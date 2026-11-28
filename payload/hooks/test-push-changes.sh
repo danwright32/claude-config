@@ -250,6 +250,15 @@ merges_asked() { if [ -f "$TMPROOT/merges" ]; then awk 'END { print NR }' "$TMPR
 if grep -q 'OWN_ONE_SUBJECT' "$TMPROOT/held-msgs" && grep -q 'OWN_TWO_SUBJECT' "$TMPROOT/held-msgs" \
    && ! grep -q 'BASE_' "$TMPROOT/held-msgs"; then ok
 else no "#3901 the subjects of a base main took as one squash commit should be left out and the branch's own kept, got [$(tr '\n' ' ' < "$TMPROOT/held-msgs")]"; fi
+# A filter that cannot run lists every subject, never none: an awk that fails on the filter alone.
+AWK_REAL="$(command -v awk)"
+FAILING_AWK="$TMPROOT/failing-awk"; mkdir -p "$FAILING_AWK"
+printf '#!/usr/bin/env bash\ncase "$*" in *"in held)"*) exit 2 ;; esac\nexec "%s" "$@"\n' "$AWK_REAL" > "$FAILING_AWK/awk"
+chmod +x "$FAILING_AWK/awk"
+( cd "$H" && pc_resolve "git push -u origin feature" >/dev/null 2>&1
+  PATH="$FAILING_AWK:$PATH" pc_messages ) > "$TMPROOT/held-nofilter" 2>/dev/null
+if [ "$(grep -c 'BASE_ONE_SUBJECT\|BASE_TWO_SUBJECT\|OWN_ONE_SUBJECT\|OWN_TWO_SUBJECT' "$TMPROOT/held-nofilter")" = 4 ]; then ok
+else no "#3901 when the subjects cannot be filtered every one should be listed, got [$(tr '\n' ' ' < "$TMPROOT/held-nofilter")]"; fi
 # The control for the count below: this branch does have commits made without main's, so git is asked.
 if [ "$(merges_asked)" -gt 0 ]; then ok; else no "#3901 (control) the counting git saw no merge on a branch with commits to ask about"; fi
 

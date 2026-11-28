@@ -333,8 +333,9 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # about, so a branch that brought in nothing made without it costs no merge. Every doubt keeps every
 # subject: no default branch known, a merge of it that could not be set apart, a default branch
 # commit not known to be out of the diff, git failing (the second question needs git 2.40), or more
-# commits to ask about than PC_HELD_MAX, a setting, at up to two git calls a commit inside the
-# gate's own deadline. PUSH_HELD_MAX_COMMITS can only lower it.
+# commits to ask about than PC_HELD_MAX. That cap is the only bound on the cost, at up to two git
+# calls a commit: nothing here reads a gate's clock, so it is a setting kept small enough that the
+# calls fit well inside a gate's time limit. PUSH_HELD_MAX_COMMITS can only lower it.
 #
 # Prints the commits whose subjects are left out, one per line.
 PC_HELD_MAX=60
@@ -392,16 +393,29 @@ LOOP_INPUT
 # brought in (pc__set_apart_merged) and those the default branch holds under another id
 # (pc__held_commits), which describe changes the diff does not show.
 pc_messages() {
-  local m held
+  local m held kept
   local -a not=()
   [ -n "${PC_MERGED:-}" ] && not=("^$PC_MERGED")
   held="$(pc__held_commits)"
-  if [ -z "$held" ]; then
-    m="$(git log --no-merges --format='- %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
-  else
+  if [ -n "$held" ]; then
+    # The held list has no size limit (a held history can be long), so it reaches awk on its input,
+    # before a line holding one control character and then the subjects, never in the environment,
+    # where a long one would stop awk starting. A filter that fails lists every subject, below.
     m="$(git log --no-merges --format='%H - %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
-    m="$(PC_HELD="$held" awk 'BEGIN { n = split(ENVIRON["PC_HELD"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") h[a[i]] = 1 } !($1 in h) { sub(/^[^ ]+ /, ""); print }' <<< "$m")"
+    if kept="$(awk 'BEGIN { mark = sprintf("%c", 1) }
+        !subjects && $0 == mark { subjects = 1; next }
+        !subjects { if ($0 != "") held[$0] = 1; next }
+        !($1 in held) { sub(/^[^ ]+ /, ""); print }' <<HELD_THEN_SUBJECTS
+$held
+$(printf '\001')
+$m
+HELD_THEN_SUBJECTS
+    )"; then
+      printf '%s' "${kept:0:4000}"
+      return 0
+    fi
   fi
+  m="$(git log --no-merges --format='- %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
   printf '%s' "${m:0:4000}"
 }
 
