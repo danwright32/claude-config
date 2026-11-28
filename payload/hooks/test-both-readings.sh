@@ -128,12 +128,11 @@ done
 
 # The limit a hook hands over is the one its registration gives it, so the second run is given
 # what is left of the time Claude Code really allows. limit_fault <hook file> <settings file>
-# prints why it is not, or nothing. A hook whose registration sets no limit runs under Claude
-# Code's own, and says UNSET_LIMIT, which is that limit as recalled from Claude Code's
-# documentation and is measured nowhere here. A hook registered to run
+# prints why it is not, or nothing. A registration that sets no limit is a fault whatever the hook
+# says: the limit that applies is then Claude Code's own, which nothing here can read, so the
+# number handed over could not be held against it. A hook registered to run
 # after the command, and only such a hook, says after: told that, the helper never says the
 # command was refused or asks for it again, and told it wrongly a gate would stop refusing.
-UNSET_LIMIT=60
 limit_fault() {
   local said declared events says_after=no name="${1##*/}"
   said="$(sed -n 's/^ps_both_readings "\$payload" \([0-9][0-9]*\)\( after\)\{0,1\}[[:space:]]*$/\1/p' "$1")"
@@ -144,7 +143,7 @@ limit_fault() {
   case "$declared" in
     '') printf 'no registration names it, so there is no limit to hold the %s it says against' "${said:-nothing}"; return 0 ;;
     *' '*) printf 'it is registered with more than one limit (%s)' "$declared"; return 0 ;;
-    none) [ "$said" = "$UNSET_LIMIT" ] || { printf 'its registration sets no limit, so it must say %s, and it says %s' "$UNSET_LIMIT" "${said:-nothing}"; return 0; } ;;
+    none) printf 'its registration sets no limit, so nothing holds Claude Code to the %s it says. Add "timeout": %s to its entry in %s' "${said:-nothing}" "${said:-<its limit>}" "${2##*/}"; return 0 ;;
     *) [ "$said" = "$declared" ] || { printf 'its registration gives it %s seconds and it says %s' "$declared" "${said:-nothing}"; return 0; } ;;
   esac
   case "$events:$says_after" in
@@ -174,12 +173,19 @@ JSON
   printf '%s\n' 'ps_both_readings "$payload" 15 after' > "$T/scan/after-right.sh"
   printf '%s\n' 'ps_both_readings "$payload" 30 after' > "$T/scan/before-says-after.sh"
   for f in unset-wrong other two stranger after-unsaid; do cp "$T/scan/right.sh" "$T/scan/$f.sh"; done
-  for f in right unset after-right; do
+  for f in right after-right; do
     why="$(limit_fault "$T/scan/$f.sh" "$T/scan/settings.json")"
     [ -z "$why" ] && check "the limit check passes a hook that says its registered limit, and after where it runs after the command ($f)" ok \
       || check "the limit check passes a hook that says its registered limit, and after where it runs after the command ($f)" "$why"
   done
-  for f in unset-wrong other two stranger no-limit after-unsaid before-says-after; do
+  for f in unset unset-wrong; do
+    why="$(limit_fault "$T/scan/$f.sh" "$T/scan/settings.json")"
+    case "$why" in
+      *'sets no limit'*) check "the limit check fails a hook whose registration sets no limit, whatever limit it says ($f)" ok ;;
+      *) check "the limit check fails a hook whose registration sets no limit, whatever limit it says ($f)" "${why:-it passed}" ;;
+    esac
+  done
+  for f in other two stranger no-limit after-unsaid before-says-after; do
     why="$(limit_fault "$T/scan/$f.sh" "$T/scan/settings.json")"
     [ -n "$why" ] && check "the limit check fails a hook that says another limit than its registered one, or after where it does not belong ($f)" ok \
       || check "the limit check fails a hook that says another limit than its registered one, or after where it does not belong ($f)" "it passed"
