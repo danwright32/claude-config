@@ -2567,70 +2567,79 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   last steps call named it, finished or not; this one follows each card through its steps calls
   and verdicts and asks for an unfinished step. By the first count's rule the same 30 days give
   25.
-- **The typed command check's misreads, narrowed rule by rule** (#3865). The second review of pull
-  request 3677 and the work MacBook's count of it listed replies read wrongly in both directions.
-  Each is a case in `tests/typed.test.ts`, the two sides of a rule in one test. A miss is the fault
-  the check exists to stop and a false hold costs one exchange, so a rule that lets a reply pass
-  recognises one harmless shape and holds everything else. The first build's passing rules were
-  wider than that: the independent review of pull request 3889 wrote 155 invented replies that
-  hand a command over to type now, and that build passed 95 of the 143 main held. Those replies,
-  with main's answer to each, are `tests/typed-replies.ts`; each of the 143 has a test of its
-  own, and the check holds all of them. No longer counted, each by one shape:
-  "you should", "you must" and "you have to" where the words before "you" make it a report ("the
-  README says you should run", "found that you must type", "explains why you should run"), a
-  sentence about another design ("In the old design you must type"), or a suggestion with
-  "should" that names no moment ("big enough that you should start", "I think you should run");
-  however else the sentence opens they are held ("After the merge you must run", "which is why
-  you must run"). "Is yours:" before two commands or more laid out as a choice, by the label's
-  noun ("The call is yours:") or by "or" between them; before one command it is held whatever is
-  said of it. An imperative after a label naming what follows as the session's own work ("After
-  you approve the plan I will do two things:", "What I will do for you next:"), unless the label
-  goes on to speak of Dan ("I will keep going after you do one thing:"). A command for a time
-  Dan is away ("for the morning", "when you are back", "when you wake", "tomorrow"), read in
-  three places only: right after the command, with nothing between but where to type it, and
-  ending its clause ("on the work MacBook tomorrow", "in the morning and the new band will
-  show"); in a label that is nothing but the time ("For the morning:"); or leading the words
-  that hand it over ("When you're back, run"). A word meaning at once in the command's own
-  words wins over any of them ("now", "tonight", "first"), and a time anywhere else is said of
-  something else ("now, the rest can wait for the morning", "in the morning-report tab", "to
-  load the guard I merged in the morning"). One offered beside a new session, named as one after
-  the command ("or start a fresh session"), and never "or" with other words ("or keep seeing the
-  old error"). And one the sentence right after puts off, where that sentence opens with the
-  command as its subject and the putting off as its verb ("It can wait for the morning.", "I
-  have put that down for the morning"), or offers a new session for ("Or open a new
-  session."); "This cannot wait", "the rest can wait", "Nothing is wrong with the merge queue,
-  and it can wait for the morning" and "Or leave it and the session ends" are held. Now counted: an imperative after ", then" where the words before
-  it are not the session's own; "go ahead and run"; "you'll have to run"; "use" after "your next
-  step is to", with a closed list of system folders (`/tmp`, `/usr`) never a command; "before
-  anything else", which is no standing rule; a command beside a web word that names something
-  built for web addresses ("the new URL guard"); a code block judged by the sentence that
-  introduces it and not the one before it on the line ("You ran the first half. Paste the
-  second:"); a list under a line saying what the session needs ("I need two things:"); and
-  whatever follows a code block that is never closed, which hides nothing. A report back that
-  names the command, or the panel a planning command starts, is the command's own step and gets
-  no second ask ("Tell me when the panel has finished"); a word of the command's own name is no
-  sign of that ("the code" after `/code-review`).
+- **The typed command check's added rules only add a hold** (#3865). The second review of pull
+  request 3677 and the work MacBook's count of it listed replies read wrongly in both directions,
+  and the first two builds of this change answered both: wordings newly held, and wordings newly
+  let pass (a report, a suggestion, a choice, the session's own list, a time for later, a new
+  session offered beside the command, a next sentence putting it off). Two independent reviews of
+  pull request 3889 wrote invented replies against the passing rules. The first found the first
+  build passing 95 of the 143 hand overs main held. The second, after a round that narrowed each
+  rule to one shape, wrote 377 more, 253 of them hand overs to type now, and the narrowed build
+  passed 88 that main held, in eleven classes. Each class was a passing rule taking a word near
+  the command ("tomorrow", "or", "found", "what I will do") as said of the command when the
+  sentence said it of something else ("For tomorrow: run `/sync-config` before you shut the lid",
+  "Type `/reload-plugins` in this tab. Or open a new tab and do it there"). Whether such a word
+  is about the command is a question of meaning, which a list of wordings cannot answer, and a
+  wrong pass is the fault the check exists to stop while a wrong hold costs one exchange. Dan's
+  choice on 2026-11-28 was "Keep holds, drop passes": every rule that could turn a hold into a
+  pass was taken out, so a reply that hands a command over "for the morning", or "or start a new
+  session", is held again as on main, and the session answers the hold in one line.
+  That holds by construction. `hooks/typed.ts` keeps main's patterns and its judges line for
+  line, and a match is held when main's judge holds it or when an added rule does, never the
+  reverse. `tests/typed-main.ts` is main's check kept whole, and a test runs it beside the check
+  over the first review's 238 replies (`tests/typed-replies.ts`) and 374 of the second's
+  (`tests/typed-replies-2.ts`; three that name a person or a home folder are left out), failing
+  when main holds a reply, a turn or a single command that the check passes. Run on 2026-11-28:
+  of the first set's 155 hand overs main holds 143 and the check 152; of the second's 251, main
+  205 (213 by turn) and the check 219 (227); none held on main is passed in either.
+  The added rules, each a hold main does not give: an imperative after ", then" or ", and then"
+  where the words before it are not the session's own; "go ahead and run"; "you'll have to run";
+  "use" after "your next step is to", with a closed list of system folders (`/tmp`, `/usr`)
+  never a command; "before anything else", which is no standing rule; a command beside a web
+  word that names something built for web addresses ("the new URL guard"); a code block judged
+  by the sentence that introduces it and not the one before it on the line ("You ran the first
+  half. Paste the second:"); a list under a line saying what the session needs ("I need two
+  things:"); and whatever follows a code block that is never closed, which hides nothing. The
+  loosened readings are asked only of a reply that carries their sign, and only about words
+  main's judge has let pass. A report back keeps its own ask wherever main gives one ("Tell me
+  when the panel has finished" after a pasted block): the words taken out before the second ask
+  are main's, plus the words that hand over a command only an added rule holds, which the ask
+  about that command already covers.
+  The cost is holds on replies that hand nothing over to type now, each one exchange. Main's are
+  back: a report ("The README says you should run"), a suggestion ("I think you should run"), a
+  choice ("The call is yours: `/plan-lite` is lighter and `/plan-council` goes deeper"), the
+  session's own list under a label that speaks to Dan, a command for the morning or beside a new
+  session. Of the first review's 72 replies that hand nothing over the check holds 19 where main
+  holds 15, and all 11 of its replies for later, as main does. Of the second review's 85 it holds
+  36 where main holds 20, and 35 of its 38 for later or beside another way, as main does. The 16
+  new ones are a described routine or the session's own plan after ", then" (7), "you will have
+  to" in a description (2), file text after a fence never closed (1), "anything else" in a
+  standing rule (1), a web route beside a guard word (1), "go ahead and" in a notice described
+  (1), and a block whose offer, past or example sits in the sentence before its lead in (3).
   Left as built, each pinned by a test named for what it does today, and put to Dan: a project
   folder of one word after "your next step is to use" is held; a loose time ("at your
   convenience", "before the next build") is held as now; the session's own plan under a label
   that names nobody ("Next: run `/code-review` on the diff, then merge.") or said as imperatives
   joined by ", then" ("Rebase first, then run `/code-review`, then merge.") is held, since "To
-  plan it: type `/plan-lite`" has the same shape and is a hand over; and a report worded
-  outside the shapes above ("The issue says: you have to type", "tell you that you have to
-  type") is held. So is a command put off in words the rules do not know: by a next sentence
-  whose verb is neither "can wait" nor "have put down" ("That is noted for the morning."), by
-  "it can wait" after a clause of that sentence, where "it" can name what the clause spoke of
-  ("Nothing tonight depends on it, and it can wait for the morning"), or
-  under a label that names the time among other words ("Something to look for in the
-  morning:"). Of the review's 72 replies that hand nothing over, 11 are held, 7 of them as on
-  main. Three of its hand overs are missed, as on main: "anything new" read as a standing rule,
-  a block fenced with tildes, and "later is too late" read as an offer.
+  plan it: type `/plan-lite`" has the same shape and is a hand over. Of two commands under one
+  verb only the first is read ("Run `/sync-config` tomorrow and `/compact` now"): the turn is
+  held, and the ask names the first. Three of the first review's hand overs are missed, as on
+  main: "anything new" read as a standing rule, a block fenced with tildes, and "later is too
+  late" read as an offer. So are 24 of the second review's 253, in wordings main never read: a
+  passive, a request put as a question, a hand over with no verb, a reason clause before the
+  verb, "Hit", "Enter", "Do run".
   The time the check takes is part of what it holds: a hook that never yields is stopped after
-  about six seconds and the turn ends unheld. The first build read "you should" only where "you"
-  led a clause, with a pattern that could start at every "and", "so" or "but" and took 7.7 to
-  8.8 seconds on 40,000 characters of them, against 16 to 20 ms on main. That pattern is gone,
-  the sentence a command sits in is found by reading back from it, and a case times 40,000
-  characters of each such word against plain words of the same length in the same run.
+  about six seconds and the turn ends unheld. The second review timed 52 shapes of 40,000
+  characters and found the narrowed build taking 4.4 to 5.6 seconds on ", then so" repeated,
+  against 16 ms on main: the words that may lead an imperative ran on from every comma. The
+  added pattern counts those words, twelve at most, and the three added wordings are read only
+  in a sentence that starts and ends within 1,000 characters of them, since each is judged from
+  its sentence's start. Timed on 2026-11-28 on the same 52 shapes, at loads of 11 to 15: no
+  shape main reads in under a second takes a second (the largest are 335 and 198 ms after a
+  fence never closed, against 105 and 54 on main), and the five main takes about a second or
+  more on take 0.99 to 1.02 times main's, its own ", so then" among them at 4.7 seconds, which
+  this change leaves as it is. A case times 40,000 characters of each such shape against plain words
+  of the same length in the same run.
   The notice Claude Code writes itself when the account is out of usage needed no change. Claude
   Code runs its StopFailure hooks there in place of Stop (its own text for that event: "Fires
   instead of Stop when an API error (rate limit, auth failure, etc.) ended the turn"), and of the
@@ -2638,15 +2647,13 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   followed by a record of stop hooks having run, against 1,659 of 3,089 other turn ends. The
   earlier counts held those turns only because a count reads the record; the count sets them
   apart now.
-  Counted on 2026-11-28 over the personal MacBook's 134 interactive sessions of the 30 days
-  before (3,141 turns; the 45 ending in Claude Code's own notice set apart, neither check holding
-  any of them; 3,096 judged): 36 held by both the check as it was and the check as it is, none
-  newly held, 3 newly passed. Read one by one, 1 of the 3 hands the command over for when Dan is
-  back and 2 offer it beside starting a new session. Each moved turn is laid to the rule that
-  moved it by running the new check with that one rule put back: 1 to a time right after the
-  command, 1 to a new session in the same sentence and 1 to the next sentence offering a new
-  session. The first build passed 6: the 3 it passed and this one holds are for the morning,
-  put off in the three wordings named above as left held.
+  Counted on 2026-11-28 over the personal MacBook's 135 interactive sessions of the 30 days
+  before (3,158 turns; the 45 ending in Claude Code's own notice set apart, neither check holding
+  any of them; 3,113 judged): 39 held by both the check as it was and the check as it is, none
+  newly held and none newly passed. The first build passed 6 of the turns main held and the
+  narrowed build 3 (1 handing the command over for when Dan is back, 2 offering it beside a new
+  session); all are held again. No turn of those 30 days used one of the added wordings in a
+  reply main let pass, so on this Mac the change moves no turn in either direction.
 - **A call the permission check refused is answered by a step pinned after it, or by one line**
   (#3842). On 2026-11-27 the permission check refused a call that set a row of Dan's to do list.
   The session rightly did not send it again, then told him in eight replies that the row was his

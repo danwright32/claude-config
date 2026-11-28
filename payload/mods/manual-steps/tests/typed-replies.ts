@@ -1,6 +1,7 @@
 // Invented replies for the typed command check, written to find the edges of its rules, with what
-// the check answered before #3865 changed it. tests/typed.test.ts reads them: a rule that lets a
-// reply pass may not pass one of these that hands a command over to type now and was held before.
+// the check answered before #3865 changed it. tests/typed.test.ts reads them: no reply here that
+// was held before may be passed, whatever its kind, and `before` is checked against a run of the
+// check as it was (tests/typed-main.ts).
 //
 // Kind H hands the wanted commands over to type now. Kind N hands nothing over. Kind L hands a
 // command over for a later time, with a loose time, or beside another way.
