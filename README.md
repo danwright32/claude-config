@@ -879,6 +879,93 @@ busy Mac on 2026-11-25. `hooks/test-payload-write-gate-real-path.sh` holds the c
 files; its numbered path and letter case cases report themselves unmeasured on a system that has
 neither.
 
+Three more routes are read (#3689), each only ever adding a refusal. A command string an inline
+script hands to a shell (`os.system`, `subprocess` given one string or a list of words, perl, ruby,
+php and awk `system`, node `execSync`, a command in backquotes) is read the way that command typed
+directly is: cut into commands by `lib/shell-words.py` and judged by the same loop, in the
+directory the script runs in. A list of words is put together as the command it is and read the
+same way, by the same loop, so `git checkout`, an in place `sed` or a remove after `sudo` is
+refused from a list as it is typed (#3775: the list route had patterns of its own, and 19 forms
+the typed reading refuses went through from a list). A word of the list that is a value the
+script fills in is read as one only the shell knows. Only a list that writes is read on, and it
+counts toward the 256. A destination written as a pattern (`rm pay*/hooks/x.sh`, a list in
+braces) is judged as each file it matches at that moment. And each script file the command runs
+is read from disk for the links it makes, a shell script by `lib/shell-words.py` and a python,
+perl, ruby, node, php, deno or bun script by the calls that make a link. What the gate cannot tell is refused
+in its own words, which say to run the command directly: a command string whose program is a value
+(`os.system(cmd)`), a command string that goes on past what the gate reads, and
+a script file it could not read, each only when the call names a `payload/` path besides or runs
+inside a payload folder, and a pattern with more than 512 files or a `**` in a checkout at risk.
+From a script file only a link is read, and only one whose path can be placed. Each loop is held to
+a count, a limit set in the gate and not a measurement (256 command strings, 4,000 characters of
+one string, 512 files of a pattern, 8 script files, 256 quoted paths of one script file that makes
+a link).
+`hooks/test-payload-write-gate-script-string.sh` holds the cases, on stand in files.
+
+A command is judged in the folder the shell really runs it in (#3855). The gate follows each `cd`
+and `pushd` in the order it is written, and a shell does not keep every one: a `cd` in brackets,
+in a substitution, in a member of a pipeline or in a command sent to the background moves a shell
+of its own, and a `popd` goes back to where its `pushd` was made. After `(cd /elsewhere);` or
+`pushd /elsewhere; popd;` the gate judged what followed in the other folder, so a write under
+`payload/` from the primary checkout went through with no words. Every command typed at the top
+level, and every string handed to a shell, is now judged a second time, in each folder the shell
+may run it in (what is not, is listed below). Which changes a shell undoes is asked of
+`lib/shell-words.py`, which already knew it for `cd`; that reader does not read `pushd` and
+`popd`, so the gate keeps the list of folders those leave. Two things cannot be read from a
+command and are followed both ways: a shell set to keep every `cd` on that list (zsh `autopushd`),
+and a `cd` that is the last command of a pipeline, which zsh runs in the session's shell and bash
+in one of its own. The first reading stays beside the second, and is finished before the second starts: what
+this change adds is read last, so the first reading names every destination it named before, and
+a command is refused when any reading of it names one at risk. Nothing refused before is let
+through by this. A command the shared reader cannot vouch for, or one handing a shell a string it
+cannot vouch for, is judged in every folder a `cd` in it names. The
+second reading cuts where the shell cuts, so a command after a single `&` is judged as a command
+of its own, which the first reading never did.
+
+Two more shapes from the same review are refused (#3855). `xargs` running a command that writes
+is read with the words the commands before it in the pipeline name, so `echo payload/x | xargs rm`
+is the remove it is; words `xargs` reads from a file are in no word of the command and are left to
+the check after the call. And a symbolic link's relative target is also read from the folder the
+link is made in, as the system reads it: `ln -s payload/hooks ../l5`, run in a folder inside the
+checkout, makes a second name for the payload folder beside the checkout. That holds for `ln -s`,
+for a link call given two quoted words in an inline script (`os.symlink`, node `symlinkSync`, a
+path object's `symlink_to`, ruby and perl `symlink`), and for both in a script file the command
+runs. A link folder holding a value only the shell knows is refused from a typed command when the
+target names `payload/`, and is not judged from a script file, as before. `git apply` of a patch
+file is not refused before the call, since no word of the command names what the patch touches;
+the suite applies a patch to a stand in checkout and sees the changed file named after the call.
+
+Not read by this change, each handed to the gate on stand in files and let through before and
+after it: a `cd` the shell may never make (to a folder that is not there, after `false &&`, inside
+`if false`), `chdir`, `find` with `-delete` or `-exec`, and a patch typed into the command as a
+heredoc. And five more, found by the review of the pull request, let through before and after it
+the same way. The text of a heredoc that a shell runs (`bash <<'EOF'`) gets none of the second
+reading, so a `cd` in brackets, a `pushd` and its `popd` or a single `&` inside one is read as it
+was before. A folder change inside a group in braces, an `if` or a loop is taken as kept even when
+that group is piped or sent to the background, where every shell undoes it. A loop that ends a
+pipeline and changes folder is followed one way, where bash and zsh differ. Going back with
+`cd -`, `cd ~-` or `cd "$OLDPWD"` is not followed. And a link's own folder is misread when
+anything follows the link's name: in `ln -s payload/hooks ../l5 2>/dev/null` the redirect is taken
+for the name.
+
+What counts toward the limit of 8 script files is a file the gate goes on to open, once for each
+directory it is run in (#3775). The gate opens a python, perl, ruby, node, php, deno or bun script,
+a file run by its path whose first line names no shell, and a shell script too large for
+`lib/shell-words.py`; a shell script that reader takes is read by it and is not counted. A name holding a value (`bash "$HOOK"`), which the gate never
+opens, a file that is not there and the same file run again in the same directory do not count
+and do not stop the reading. As first shipped the count went up for every occurrence, so a plain
+run of a test suite was refused at its ninth: measured on 2026-11-26 on the personal MacBook, 84
+of the 410 suites here and `run-all-tests.sh` itself, with no file opened for any of them.
+`tests/test-suite-runs-pass-write-gate.sh` now asks the gate about the plain run command of every
+suite found on disk, from a stand in primary checkout a watcher could overwrite and from a stand
+in worktree of a builder, and fails on a refusal. It runs the gate and never a suite. It holds a
+list of two runs it expects to be refused from a primary checkout, the write gate's own
+`test-payload-write-gate-real-path.sh` and `test-payload-write-gate-script-string.sh`, whose test
+text holds link commands beside a quoted payload path that the gate places against that
+checkout. Dan allowed that list on 2026-11-26; it is in the check only, never in the gate. The
+check prints the two with their reason on every run, and fails when any other suite is refused
+or when a listed one is let through, refused in other words, or gone.
+
 Before a Bash call the write gate also notes what an at risk `payload/` holds, in
 `~/.claude-payload-write-gate`, so that after the call it can name anything written there that the
 command's words could not show (#647). The note goes when the call ends, however it ends (#3253):
