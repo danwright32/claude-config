@@ -259,6 +259,10 @@ describe('what the refused call check could not see (#3860)', () => {
   test('a record of the session\'s own that reads like the reader\'s stopped line, carrying another word, names no limit', () => {
     const own = JSON.stringify({ type: 'reader', isCutShort: true, at: 'words out of the record' })
     expect(turnIn([own, user('p1'), said('x')].join('\n')).stoppedAt).toBeNull()
+    // Nor does a word that only begins with, holds or is spelt like one of the reader's.
+    for (const at of ['output of the record', 'at bytes', 'Time', '']) {
+      expect(turnIn([JSON.stringify({ type: 'reader', isCutShort: true, at }), user('p1'), said('x')].join('\n')).stoppedAt).toBeNull()
+    }
     // The reader's own line, printed before every record, is still the one read.
     expect(turnIn([JSON.stringify({ type: 'reader', isCutShort: true, at: 'time' }), own, user('p1'), said('x')].join('\n')).stoppedAt).toBe('time')
   })
