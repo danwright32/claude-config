@@ -363,9 +363,10 @@ for d in "$dir"/*/; do
   # that sentence and against others that share its words, so a reader is told by what it finds,
   # however it is spelled, and a mod that only says the words, or reads another service's, passes.
   # What it does not follow is said where it is written (L400). Exit 1 is a file it could not read,
-  # named among the lines; any other exit is the reader broken.
+  # named among the lines. Exit 1 with no such line is the reader broken, as any other exit is: an
+  # uncaught Python error ends in 1 too and prints no line, and that is no mod with nothing to name.
   readers="$(python3 -I "$TS_SOURCE" unanswered-readers "${d%/}")"; rc=$?
-  if [ "$rc" -gt 1 ]; then
+  if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [[ "$readers" != *$'\tcannot be read:'* ]]; }; then
     failed=1
     echo "check-mod-shared-parts: $name's hooks could not be read for a reader of an unanswered call of its own (the reader exited $rc), so they were not checked."
   fi

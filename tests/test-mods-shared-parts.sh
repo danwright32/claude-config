@@ -805,6 +805,19 @@ for m in honest-asks-shared honest-sentence honest-comment honest-own-timeout ho
   case "$out" in *"$m"*) check "#3673: a mod that reads no unanswered call of its own passes: $m" "$out" ;; *) check "#3673: a mod that reads no unanswered call of its own passes: $m" ok ;; esac
 done
 printf '%s\n' "$out" | grep -q 'planted-const keeps its own unanswered-read at hooks/register.ts:2 ' && check "#3673: a search that names a const is named at the line of the search" ok || check "#3673: a search that names a const is named at the line of the search" "$out"
+# #3673: a reader that broke is not a mod with nothing to name. An uncaught Python error ends in
+# exit 1, the exit of a file that could not be read, and prints no line, so the scan takes exit 1 as
+# read only where a line names the file. The stand in python3 ends that way for this reader alone
+# and hands every other call to the real one.
+M9B="$TMPROOT/m9-unanswered-broken"
+mkmodsrc "$M9B" planted-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+M9BIN="$TMPROOT/m9-unanswered-broken-bin"; mkdir -p "$M9BIN"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = unanswered-readers ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v python3)" > "$M9BIN/python3"
+chmod +x "$M9BIN/python3"
+out="$(PATH="$M9BIN:$PATH" bash "$SHARED" "$M9B" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q "planted-built's hooks could not be read for a reader of an unanswered call of its own (the reader exited 1)" \
+  && check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" ok \
+  || check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" "exit=$code out=$out"
 # #3321: a mod that reads the answers Claude Code's question dialog hands back acts on what Dan
 # chose, and his answer covers only text he could read, so it first judges the call with askFault
 # from the copy of mod-kit's hooks/shown.ts. A mod reading the answers without it fails the run,
