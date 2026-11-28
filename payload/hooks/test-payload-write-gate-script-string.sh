@@ -1017,6 +1017,16 @@ refused "#3775 nor a line of the script file that ran the one that never closes 
 mkscript l8j.sh '[[ -f a &&' '$b > c ]]'
 runbash "bash $FIX/scripts/l8j.sh" "$HOOKS_DIR"
 allowed "#3775 control: a test closed two lines on in the same script file is still one test"
+mkscript l8k.sh '[[ -f a &&' 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8k.sh" "$HOOKS_DIR"
+refused "#3775 a test no later line of its script file closes hides no line after it"
+says "#3775 naming the file the later line writes" "a write to $HOOKS_DIR/out.txt."
+mkscript l8l.sh 'cat <<EOF' '[[ see notes' 'EOF' 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8l.sh" "$HOOKS_DIR"
+refused "#3775 control: a heredoc body line opening with two brackets is no command, so the line after the heredoc is read"
+mkscript l8m.sh 'bash <<EOF' '[[ see notes' 'EOF' 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8m.sh" "$HOOKS_DIR"
+refused "#3775 control: nor does one in a heredoc a shell is handed hide the line after it"
 # Quotes that nest are not read flat: read so, every ]] of the first line stands inside quotes,
 # and the test it closes would be taken to cover the line after it.
 cat > "$FIX/scripts/l8g.sh" <<'L8G'

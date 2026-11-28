@@ -2061,11 +2061,20 @@ def outside_quotes(piece):
     bare = QUOTED_PIECE.sub("Q", piece)
     return None if re.search(r"[\\\x27\"]", bare) else bare
 
-def shell_redirections(text, base, bash_reads=False, depth=0):
+def closes_later(at, depth):
+    """Whether a command after every[at], among those of the same script file, holds a ]]."""
+    for _, later, _, _, d in every[at + 1:]:
+        if d < depth:
+            return False
+        if d == depth and "]]" in later:
+            return True
+    return False
+
+def shell_redirections(text, base, bash_reads=False, depth=0, at=None):
     """What the output redirections of one command of a shell script file write, each placed where
     its words say it. One whose words cannot say is left, as the name of a link that is a value is.
     depth is how many wrappers the command is inside: a test one file leaves open is no test of
-    the file that ran it."""
+    the file that ran it. at is where the command stands in every."""
     still_open, open_past_quotes[0] = open_past_quotes[0] == depth + 1, 0
     if inside_test[0] != depth + 1:
         inside_test[0] = 0
@@ -2079,7 +2088,11 @@ def shell_redirections(text, base, bash_reads=False, depth=0):
             if bash_reads and opened_here and not inside_test[0] and re.match(r"\[\[\s", rest.lstrip()):
                 bare = outside_quotes(whole)
                 open_past_quotes[0] = depth + 1 if bare is not None and "]]" not in bare else 0
-            return
+            # A test is open only while a ]] can still follow in its script file. One nothing
+            # closes hides no redirection, of this command or of those after it.
+            if not opened_here or not inside_test[0] or at is None or closes_later(at, depth):
+                return
+            inside_test[0] = 0
         if bash_reads and still_open:
             bare = outside_quotes(whole)
             if bare is not None and bare.count("]]") == 1 and ENDS_THE_TEST.search(bare):
@@ -2143,7 +2156,7 @@ try:
         else:
             # A command of a script file: a link it makes, and what its output redirections write.
             shell_links(text, b)
-            shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth)
+            shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at)
             script_links(text, b, bool(TICK_LANGUAGE.search(text)),
                          only_text(text, every[at + 1][1] if at + 1 < len(every) else ""))
         if wrapper or is_own:
