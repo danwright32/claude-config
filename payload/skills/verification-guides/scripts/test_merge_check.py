@@ -1153,6 +1153,15 @@ class Dropped(OlderRecord, unittest.TestCase):
         self.f.diffs[(BASE, OLD)] = None
         self.unreadable(self.f.judge(final=True), "HTTP 502")
 
+    def test_one_failed_read_is_said_once(self):
+        # The same compare answers both questions, whose change a listed file was and whether an
+        # unlisted one was dropped: when it fails, the area is told so once.
+        self.unchanged([MAINS_ALONE], mains=MAINS)
+        self.f.diffs[(BASE, OLD)] = None
+        out = self.f.judge(final=True)
+        self.unreadable(out, "HTTP 502")
+        self.assertEqual(len(out["problems"]), 1)
+
     def test_the_patch_at_the_record_never_answered_is_unreadable_on_the_final_ask(self):
         self.unchanged([MAINS_ALONE])
         self.f.diffs = {}
@@ -1172,17 +1181,16 @@ class Dropped(OlderRecord, unittest.TestCase):
         self.stale(out, DROP_UNTOLD % TOTAL, "as ahead", "Run it again there")
         self.assertNotIn("is no longer among the files", out["text"])
 
-    def test_a_file_such_a_compare_does_not_list_is_still_mains_alone(self):
-        self.unchanged([MAINS_ALONE], mains=MAINS)
-        self.f.diffs[(BASE, OLD)]["status"] = "ahead"
-        self.assertTrue(self.f.judge(final=True)["passed"])
-
-    def test_a_compare_that_holds_no_patch_of_the_pull_requests_tells_nothing(self):
-        for status in ("behind", "identical", None):
+    def test_a_compare_that_is_not_the_pull_requests_patch_at_the_record_tells_nothing(self):
+        # Nor is a file it does not list shown to be main's alone: only a compare GitHub reads as
+        # diverged is the pull request's patch at the record.
+        for status in ("ahead", "behind", "identical", None):
             with self.subTest(status=status):
                 self.unchanged([MAINS_ALONE], mains=MAINS)
                 self.f.diffs[(BASE, OLD)]["status"] = status
-                self.stale(self.f.judge(final=True), DROP_UNTOLD % TOTAL, "as %s" % (status or "unknown"))
+                out = self.f.judge(final=True)
+                self.stale(out, DROP_UNTOLD % TOTAL, "as %s, not as diverged" % (status or "unknown"), "Run it again there")
+                self.assertNotIn("is no longer among the files", out["text"])
 
     def test_no_answer_about_a_dropped_file_is_never_a_pass(self):
         # Whatever leaves the question unanswered without saying why, the area is not passed.

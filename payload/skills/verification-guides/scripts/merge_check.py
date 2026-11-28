@@ -318,19 +318,18 @@ def _why_dropped(then, listed, path):
     it names. Read as diverged, the base commit holds commits the record's lacks, so the compare is
     the pull request's patch at the record, measured from where the branch last took in the base
     branch: a file it lists is one the pull request changed when the run was made and no longer
-    changes. Read as ahead, the record's commit already held the base commit, so what is listed may
-    be the base branch's own change, merged in before the run. Any other reading holds no patch of
-    the pull request's. A file missing from a list at GitHub's cap may be among those left out.
+    changes, and a file it does not list is the base branch's alone. Read any other way it is not
+    known to be that patch: as ahead the record's commit already held the base commit, so the
+    changes listed may be the base branch's own, merged in before the run, and as behind or
+    identical it holds no patch at all. Then nothing is told about any file. A file missing from a
+    list at GitHub's cap may be among those left out.
     """
     status = then.get("status")
-    if status not in ("diverged", "ahead"):
-        return False, ("GitHub compares the base commit with the record's commit as %s, so this pull request's patch"
-                       " at the record cannot be read from it" % (status or "unknown"))
+    if status != "diverged":
+        return False, ("GitHub compares the base commit with the record's commit as %s, not as diverged, so this pull"
+                       " request's patch at the record cannot be read from it" % (status or "unknown"))
     if path in listed:
-        if status == "diverged":
-            return True, "GitHub lists it in this pull request's patch at the record and not in its files at the head"
-        return False, ("GitHub compares the base commit with the record's commit as ahead, so its change there may be"
-                       " the base branch's and not this pull request's")
+        return True, "GitHub lists it in this pull request's patch at the record and not in its files at the head"
     if _cut(then):
         return False, ("GitHub lists only the first %d files of this pull request's patch at the record, and it is not"
                        " among them" % COMPARE_FILES_CAP)
