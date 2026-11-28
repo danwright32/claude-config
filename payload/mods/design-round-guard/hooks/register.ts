@@ -426,13 +426,12 @@ const MID_EDITS_MAX = 64
 // An error as words, a call to another mod's noun that failed for a member its loaded copy lacks said
 // as the two mods out of step, never as the raw TypeError (#1299, mod-kit's one reader, hooks/skew.ts).
 const message = (err: unknown) => errorText(err, 'design-round-guard')
-// #3673: the guard's reads of mod-kit, each asked once more where Claude Code left the first ask
-// unanswered at its 10 seconds (mod-kit's one copy, hooks/mod-kit/reask.ts). In the personal
-// MacBook's session records of the 31 days to 2026-11-28 that silence held 6 calls here (4 the walk
-// for a file's checkout, 1 the command reader, 1 the write reader), none a fault in the call. Each
-// is a read, which changes nothing however often it is asked, and the call is judged on the second
-// answer by the same rules. A second silence, or a failure in any other words, holds the call as
-// before: nothing is let through on a failure.
+// The guard's reads of mod-kit, each asked once more where Claude Code left the first ask unanswered
+// at its limit for a call to another mod (mod-kit's one copy, hooks/mod-kit/reask.ts): that silence
+// says the session was busy and nothing about the call (#3673). Each is a read, which changes
+// nothing however often it is asked, and the call is judged on the second answer by the same rules.
+// A second silence, or a failure in any other words, holds the call: nothing is let through on a
+// failure.
 const MOD = 'design-round-guard'
 const kitTree = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['workingTree']>[0]) => askedTwice(() => $.modkit.workingTree(input), MOD)
 const kitPipeline = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['pipeline']>[0]) => askedTwice(() => $.modkit.pipeline(input), MOD)

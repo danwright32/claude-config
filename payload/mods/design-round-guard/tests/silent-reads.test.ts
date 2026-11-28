@@ -3,14 +3,11 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SKIP_QUESTION } from '../hooks/rules.ts'
 import { call, refusalOf, withSilent, world } from './world.ts'
 
-// #3673: a read the guard asks of mod-kit that Claude Code cuts off at its 10 seconds ("<noun>:
-// mod-kit did not answer within 10000ms") is no fault in the call. In the personal MacBook's session
-// records of the 31 days to 2026-11-28 that held 6 calls here (4 the walk for the checkout a file is
-// in, 1 the command reader, 1 the write reader), every one from a subagent, and each of the 4 sent
-// again unchanged went through. So such a read is asked once more, and the call is judged on the
-// second answer exactly as it would have been on the first. A second silence holds the call as
-// before, saying the read was asked twice, and a read that fails in any other words is asked once
-// and holds the call at once: a failure never lets a call through.
+// A read the guard asks of mod-kit that Claude Code cuts off unanswered ("<noun>: mod-kit did not
+// answer within 10000ms") is no fault in the call (#3673). Such a read is asked once more, and the
+// call is judged on the second answer exactly as it would have been on the first. A second silence
+// holds the call, saying the read was asked twice, and a read that fails in any other words is
+// asked once and holds the call at once: a failure never lets a call through.
 
 const SILENT = 'did not answer within 10000ms'
 const ASKED_TWICE = 'and again when asked a second time'

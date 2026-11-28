@@ -2,9 +2,9 @@ import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
 import { ASKED_TWICE, askedTwice } from '../hooks/reask.ts'
 
-// A read of another mod's noun that Claude Code left unanswered, asked once more (#3673). The
-// collision guard kept the only copy; the design round guard needed the same, so it is the one copy
-// each guard keeps at hooks/mod-kit/reask.ts, which tools/check-mod-shared-parts.sh holds to it.
+// askedTwice asks a read of another mod's noun once more only where Claude Code left the first ask
+// unanswered, and throws every other failure as it came. Each guard that asks keeps a byte for byte
+// copy at hooks/mod-kit/reask.ts, which tools/check-mod-shared-parts.sh holds to this one.
 
 // The words Claude Code fails such a call in, as the session records hold them.
 const SILENT = '$.modkit.workingTree: mod-kit did not answer within 10000ms'
