@@ -1596,16 +1596,14 @@ def redirection_writes(r, crude):
 def held_as_text(words, named):
     """How many of the names of one whole link command are text the link holds: every name but
     the last where an option written before any -- makes the link symbolic, and the one name
-    where there is only one. None where no option does, or one names the folder first (-t), so
-    that the last name is no link."""
+    where there is only one. None where no option does. The last name is always placed as
+    written, which is the stricter reading where an option names the folder first (-t)."""
     options = []
     for w in words[1:]:
         if w == "--":
             break
         if w.startswith("-"):
             options.append(w)
-    if any(re.match(r"-[A-Za-z]*t|--target", w) for w in options):
-        return 0
     if not any(w == "--symbolic" or re.match(r"-[A-Za-z]*s[A-Za-z]*\Z", w) for w in options):
         return 0
     return max(len(named) - 1, 1)

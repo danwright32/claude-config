@@ -2730,8 +2730,9 @@ were read at all, that run was let through. The text is now carried behind a mar
 is still judged by where it is, by its words and by its real path, because a link INTO a payload
 folder is a second name for it and stays refused, and a real path that cannot be read stays
 refused. It is no longer asked how many names the file there has. Which words are text: every
-name of a whole `ln` command but the last where an option makes the link symbolic and none names
-the folder first (`-t`), and the one name where there is only one; and the quoted paths beside a
+name of a whole `ln` command but the last where an option makes the link symbolic, and the one
+name where there is only one (the last name is always placed as written, which is the stricter
+reading where `-t` names the folder first); and the quoted paths beside a
 link call where every such call in the text makes a symbolic link (`os.symlink`, `symlinkSync`,
 `File.symlink`, a list of words starting `"ln", "-s"`). The link's own name is placed as it was.
 
