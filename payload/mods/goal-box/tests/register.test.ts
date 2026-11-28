@@ -3201,6 +3201,13 @@ test('a review answered, or none handed over, says no such line (#3843)', withLi
   w.review = reviewSays('answered')
   await turnEnds($)
   expect(seen).toEqual([])
+  // None handed over: his next request, a call refused the same way, and a turn's end that reads no review.
+  await says($, 'And merge PR 1701')
+  await edits(w, $, 'e2')
+  w.review = reviewSays('none')
+  expect((await box($, ASKED, 'b2')).deny).toMatch(/still to come/)
+  await turnEnds($)
+  expect(seen).toEqual([])
 })
 
 test("the session skipped the review's last step and Dan then types: the held box is asked for once at the end of that turn, the call shows it, and nothing asks again (#3843)", withLive, async ($, on) => {
