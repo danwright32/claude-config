@@ -2587,11 +2587,12 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   That holds by construction. `hooks/typed.ts` keeps main's patterns and its judges line for
   line, and a match is held when main's judge holds it or when an added rule does, never the
   reverse. `tests/typed-main.ts` is main's check kept whole, and a test runs it beside the check
-  over the first review's 238 replies (`tests/typed-replies.ts`) and 374 of the second's
-  (`tests/typed-replies-2.ts`; three that name a person or a home folder are left out), failing
-  when main holds a reply, a turn or a single command that the check passes. Run on 2026-11-28:
-  of the first set's 155 hand overs main holds 143 and the check 152; of the second's 251, main
-  205 (213 by turn) and the check 219 (227); none held on main is passed in either.
+  over the first review's 238 replies (`tests/typed-replies.ts`), 374 of the second's
+  (`tests/typed-replies-2.ts`; three that name a person or a home folder are left out) and the
+  third's 184 (`tests/typed-replies-3.ts`), failing when main holds a reply, a turn or a single
+  command that the check passes. Run on 2026-11-28: of the first set's 155 hand overs main holds
+  143 and the check 152; of the second's 251, main 205 (213 by turn) and the check 219 (227); of
+  the third's 126, main 65 and the check 106; none held on main is passed in any of the three.
   The added rules, each a hold main does not give: an imperative after ", then" or ", and then"
   where the words before it are not the session's own; "go ahead and run"; "you'll have to run";
   "use" after "your next step is to", with a closed list of system folders (`/tmp`, `/usr`)
@@ -2599,12 +2600,25 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   word that names something built for web addresses ("the new URL guard"); a code block judged
   by the sentence that introduces it and not the one before it on the line ("You ran the first
   half. Paste the second:"); a list under a line saying what the session needs ("I need two
-  things:"); and whatever follows a code block that is never closed, which hides nothing. The
-  loosened readings are asked only of a reply that carries their sign, and only about words
-  main's judge has let pass. A report back keeps its own ask wherever main gives one ("Tell me
-  when the panel has finished" after a pasted block): the words taken out before the second ask
-  are main's, plus the words that hand over a command only an added rule holds, which the ask
-  about that command already covers.
+  things:"); and whatever follows a code block that is never closed, which hides nothing. Four
+  of those are loosened readings of a sentence ("anything else", the web word, the list under
+  "I need", the words after a block never closed), and they are asked only of a reply that
+  carries one of those four signs, and only about words main's judge has let pass. The rest need
+  no sign. The three added wordings are read in any reply. The reading of a code block by its
+  introducing sentence is asked of any block main lets pass whose lead in line holds an earlier
+  sentence, or a web word naming something built for web addresses.
+  A report back keeps its own ask wherever main gives one ("Tell me when the panel has finished"
+  after a pasted block). The words taken out before the second ask are the ones main takes out,
+  and an added rule's sentence or block goes with them only for a command main names nowhere in
+  that reply, which the ask about that command already covers. So where the check names no
+  command main does not, the words left are main's and so is the second ask: the third review
+  of pull request 3889 found five replies where an added wording repeated a command main had
+  already named and took another step out with its sentence ("Type `/compact` now. You need to
+  click **Allow** on the prompt, then type `/compact` once more."), and the click keeps its ask
+  now. Two things differ from main there. A code block never closed takes out its own paragraph
+  and not the rest of the reply, which leaves more to be asked about. And the words left are
+  worked out one message of a turn at a time, so a command main names in one message and an
+  added wording repeats in another still loses that other sentence.
   The cost is holds on replies that hand nothing over to type now, each one exchange. Main's are
   back: a report ("The README says you should run"), a suggestion ("I think you should run"), a
   choice ("The call is yours: `/plan-lite` is lighter and `/plan-council` goes deeper"), the
@@ -2640,6 +2654,30 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   more on take 0.99 to 1.02 times main's, its own ", so then" among them at 4.7 seconds, which
   this change leaves as it is. A case times 40,000 characters of each such shape against plain words
   of the same length in the same run.
+  The third review of pull request 3889 timed 52 more shapes and found two over that bar. A run
+  of spaces cost 1.6 to 2.3 times main: the pattern for ", then" and "go ahead and" looked behind
+  over the white space from every space of the run, as main's own patterns do (#3891), and on a
+  hand over followed by 8,000 spaces the hook's two calls took 7.9 seconds against main's 3.4,
+  past the six second stop. A run of open brackets was read a second time by the added judge,
+  and after a fence never closed it was read where main reads nothing (about a second against
+  13 ms). The pattern now asks for a word character before it looks behind, the added judge
+  reads a run of brackets or of spaces once, and a wording that repeats a command inside the
+  sentence already held for it is not judged again. Timed on 2026-11-28 at a load of about 10,
+  least of three runs with main, the head before and the check turn about, over 129 shapes (the
+  two reviews' 104 and 25 more): 8,000 spaces after a hand over take 7,135 ms against main's
+  6,907, the hook's two calls on a hand over, 8,000 spaces and a sentence 3,640 against 3,681,
+  open brackets after a sign 968 against 973, and open brackets after a fence never closed 13
+  against 12. None of the reviews' 104 is over the bar (over a second where main is under one,
+  or over 1.2 times a main of a second or more). Two of the other 25 are, as they were before
+  this round: after a fence never closed, one sentence of 40,000 characters that hands over a
+  different command each time takes 1.25 and 1.27 times a main of 2.3 and 1.9 seconds, because
+  the added judge reads the sentence once for every command where main stops at the fence.
+  Keeping per sentence what does not depend on the wording was tried on a scratch copy the same
+  day and gave 1.22 and 1.23 (at a load near 280, the check as built reading 1.25 and 1.28
+  beside it), so it was not built: clearing the bar there means an added judge that no longer
+  follows main's line for line. Four cases time the check against the frozen copy of main's, in
+  the same run, on a run of spaces, a run of open brackets, a run of asides, and one command
+  handed over 1,300 times in a sentence.
   The notice Claude Code writes itself when the account is out of usage needed no change. Claude
   Code runs its StopFailure hooks there in place of Stop (its own text for that event: "Fires
   instead of Stop when an API error (rate limit, auth failure, etc.) ended the turn"), and of the

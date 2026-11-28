@@ -6,6 +6,7 @@ import type { StepsCard } from '../types/index.d.ts'
 import * as before from './typed-main.ts'
 import { HELD, PASSED, REPLIES, type Reply } from './typed-replies.ts'
 import { REPLIES_2, type Reply2 } from './typed-replies-2.ts'
+import { REPLIES_3 } from './typed-replies-3.ts'
 
 // #3652: a slash command Dan has to type himself, handed over in a reply, is a manual step like any
 // other, and the card is what keeps it in front of him. Only a command HANDED to him counts: one
@@ -445,14 +446,56 @@ describe('typedCommands, the cost of a long reply', () => {
       expect(fastest(of(unit)) / plain).toBeLessThan(20)
     })
   }
+
+  // What #3865 adds may not add to what a reply cost before it (third review of pull request 3889):
+  // where the check as it was takes seconds, a part more is a hold lost to the six second stop. Each
+  // reply is timed on the check as it was (tests/typed-main.ts) and on the check as it is, turn about
+  // in the same run, and the least of five kept for each, so the Mac's load falls on both alike.
+  const against = (text: string): number => {
+    let was = Number.POSITIVE_INFINITY
+    let now = Number.POSITIVE_INFINITY
+    for (let i = 0; i < 5; i++) {
+      let t0 = performance.now()
+      before.typedCommands(text)
+      was = Math.min(was, performance.now() - t0)
+      t0 = performance.now()
+      typedCommands(text)
+      now = Math.min(now, performance.now() - t0)
+    }
+    return now / was
+  }
+  test('a run of spaces costs what it cost before #3865, and not a quarter more', () => {
+    // The check as it was looks behind over the white space before every position (#3891). A wording
+    // added by #3865 that does the same from every space of a run adds its own square to that one,
+    // after a full stop and after a comma.
+    expect(against(`Type \`/reload-plugins\` in this tab.${' '.repeat(1500)}The band will change.`)).toBeLessThan(1.25)
+    expect(against(`Close the tab,${' '.repeat(1500)}`)).toBeLessThan(1.25)
+  })
+  test('a run of open brackets is not read a second time by the added judge', () => {
+    // An aside in brackets is looked for from every open bracket of a run, to the end of the line.
+    expect(against(`I need this. Type \`/reload-plugins\` if ${'('.repeat(8000)}`)).toBeLessThan(1.5)
+    // After a code block never closed the check as it was reads no sentence, and takes no time.
+    expect(against(`\`\`\`\nType \`/reload-plugins\` ${'('.repeat(40_000)}`)).toBeLessThan(5)
+  })
+  test('a run of asides in brackets, which leaves a run of spaces, is not read a second time by the added judge', () => {
+    expect(against(`I need this. Type \`/reload-plugins\` if ${'(a) '.repeat(3000)}`)).toBeLessThan(1.5)
+  })
+  test('the added judge reads a sentence once for a command it hands over 1,300 times', () => {
+    // After a code block never closed the check as it was stops at "inside a block", and the added
+    // judge reads the whole sentence: asked of every wording in it, that is the square of the sentence.
+    const said = `\`\`\`\n${'you must run `/reload-plugins` '.repeat(1300)}`
+    expect(typedCommands(said)).toEqual(['/reload-plugins'])
+    expect(against(said)).toBeLessThan(3)
+  })
 })
 
-// The two reviews of pull request 3889. A miss (a command to type now left in prose) is the fault the
+// The three reviews of pull request 3889. A miss (a command to type now left in prose) is the fault the
 // check exists to stop, and a false hold costs one exchange. So #3865 adds no rule that lets a reply
 // pass: every reply the check held before it is held now. The check as it was is kept in
-// tests/typed-main.ts and run here beside the check as it is, over every invented reply of both
-// reviews: the table of tests/typed-replies.ts (the first review's 238) and tests/typed-replies-2.ts
-// (the second review's, less three rows that name a person or a home folder).
+// tests/typed-main.ts and run here beside the check as it is, over every invented reply of the
+// reviews: the table of tests/typed-replies.ts (the first review's 238), tests/typed-replies-2.ts
+// (the second review's, less three rows that name a person or a home folder) and
+// tests/typed-replies-3.ts (the third review's 184).
 type Check = { typedCommands: (text: string) => string[]; apartFromTyped: (text: string, commands: readonly string[]) => string }
 const NOW: Check = { typedCommands, apartFromTyped }
 const BEFORE: Check = before
@@ -475,7 +518,10 @@ describe('typedCommands, never passing a reply the check held before #3865', () 
   const sets: readonly [string, readonly Reply2[], Readonly<Record<Reply2[1], readonly [all: number, before: number, now: number, turnBefore: number, turnNow: number]>>][] = [
     ['the first review, 238 replies', TABLE, { H: [155, 143, 152, 143, 152], N: [72, 15, 19, 15, 19], L: [11, 11, 11, 11, 11] }],
     ['the second review, 374 replies', REPLIES_2, { H: [251, 205, 219, 213, 227], N: [85, 20, 36, 20, 36], L: [38, 35, 35, 35, 35] }],
+    ['the third review, 184 replies', REPLIES_3, { H: [126, 65, 106, 65, 106], N: [58, 4, 14, 4, 14], L: [0, 0, 0, 0, 0] }],
   ]
+  const everyFenceCloses = (text: string): boolean => text.split('\n').filter(line => /^[ \t]*(?:```|~~~)/.test(line)).length % 2 === 0
+  const namesNothingNew = (text: string): boolean => NOW.typedCommands(text).every(c => BEFORE.typedCommands(text).includes(c))
   for (const [name, replies, figures] of sets) {
     test(`${name}: no reply held before is passed now, by command or by turn`, () => {
       expect(replies.filter(r => heldBy(BEFORE, r) && !heldBy(NOW, r)).map(r => r[0])).toEqual([])
@@ -491,7 +537,13 @@ describe('typedCommands, never passing a reply the check held before #3865', () 
     })
     test(`${name}: a second ask made before is made now, or the reply is asked about a command it was not asked about before`, () => {
       const lost = replies.filter(r => secondAsk(BEFORE, r[3]) && !secondAsk(NOW, r[3]))
-      expect(lost.filter(r => !NOW.typedCommands(r[3]).some(c => !BEFORE.typedCommands(r[3]).includes(c))).map(r => r[0])).toEqual([])
+      expect(lost.filter(r => namesNothingNew(r[3])).map(r => r[0])).toEqual([])
+    })
+    test(`${name}: where no command is named that was not named before, the words left for the second ask are the words left before`, () => {
+      // A code block never closed apart: there the words after its paragraph are left to be read.
+      const same = replies.filter(r => namesNothingNew(r[3]) && everyFenceCloses(r[3]))
+      expect(same.length).toBeGreaterThan(replies.length / 2)
+      expect(same.filter(r => NOW.apartFromTyped(r[3], NOW.typedCommands(r[3])) !== BEFORE.apartFromTyped(r[3], NOW.typedCommands(r[3]))).map(r => r[0])).toEqual([])
     })
   }
   test('the table records what the check before #3865 answers, on every row', () => {
@@ -590,6 +642,30 @@ describe('apartFromTyped', () => {
     expect(leftOver('Run `/code-review` on your branch. Tell me when the code is merged.', ['/code-review'])).not.toBeNull()
     expect(leftOver('Paste this:\n\n```\n/plan-council Plan the venue import\n```\n\nTell me when the deploy has finished.', ['/plan-council'])).not.toBeNull()
     expect(leftOver('Type `/reload-plugins`. Tell me when the panel has finished.', ['/reload-plugins'])).not.toBeNull()
+  })
+  // Third review of pull request 3889: a wording added by #3865 took its whole sentence out, and
+  // with it a step of its own that the check had asked about before.
+  for (const id of ['G01', 'G02', 'G03', 'G04', 'G06']) {
+    test(`${id}: a second step beside a command handed over again in a wording added by #3865 keeps its own ask, as before #3865`, () => {
+      const [, , want, said] = REPLIES_3.find(r => r[0] === id) as Reply2
+      expect(typedCommands(said)).toEqual([...want])
+      expect(before.typedCommands(said)).toEqual([...want])
+      expect(waitingPhrase(before.apartFromTyped(said, want))).not.toBeNull()
+      expect(leftOver(said, want)).not.toBeNull()
+      expect(apartFromTyped(said, want)).toBe(before.apartFromTyped(said, want))
+    })
+  }
+  test('a wording added by #3865 is taken out with its sentence when the command is named in no wording read before #3865', () => {
+    expect(before.typedCommands('You need to click **Allow**, then type `/compact`.')).toEqual([])
+    expect(leftOver('You need to click **Allow**, then type `/compact`.', ['/compact'])).toBeNull()
+    expect(apartFromTyped('Close the tab, then type `/compact`. The deploy is live.', ['/compact']).trim()).toBe('The deploy is live.')
+    // Every sentence that hands it over goes, one that hands the same command over again included.
+    expect(apartFromTyped('Close the tab, then type `/compact`. Wait a minute, then type `/compact` again. The deploy is live.', ['/compact']).trim()).toBe('The deploy is live.')
+    // Each command by itself: `/compact` is named as before, `/sync-config` only in the added wording.
+    const said = 'Type `/compact` now. You need to click **Allow**, then run `/sync-config`.'
+    expect(typedCommands(said)).toEqual(['/compact', '/sync-config'])
+    expect(leftOver(said, ['/compact'])).not.toBeNull()
+    expect(leftOver(said, ['/compact', '/sync-config'])).toBeNull()
   })
   test('a command in a code block never closed takes out its own paragraph, not the rest of the reply (#3865)', () => {
     const said = 'Paste this:\n\n```\n/goal clear\n\nThe deploy is still waiting on you: click **Approve** on the page.'
