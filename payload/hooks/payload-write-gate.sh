@@ -1837,36 +1837,31 @@ def file_text(p):
     except OSError as e:
         return None, e.strerror or "it could not be opened"
 
-SYMBOLIC_CALL = re.compile(r"symlink|(?<=FileUtils\.)ln_sf?\b|(?<=[\"\x27])ln(?=[\"\x27]\s*,\s*[\"\x27]-[A-Za-z]*s[A-Za-z]*[\"\x27])")
-RUNS_A_STRING = re.compile(r"(?:python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun|osascript|[a-z]*sh|eval|source|\.|exec|"
-                           r"command|builtin|env|sudo|xargs|find|parallel|time|nice|nohup|timeout|g?awk|sed|make|npx|uv|docker)\Z")
+# A LINK IS SYMBOLIC ONLY WHERE THAT IS SEEN (claude-config#3775). The text a link holds is let off
+# the count of names only where the words say the link is symbolic and leave no doubt: the program
+# is ln, and -s or --symbolic is an option word of its own. In a list of words that is the word
+# after "ln", written as one plain quoted word with a comma after it, never one picked by a
+# condition. Anywhere else the link is judged as the hard link it may be.
+# The letters of an option word of ln that take no word after them, in either ln (BSD and GNU):
+# -t and -S take the rest of their word, so an s behind one of them is part of a name.
+SYMBOLIC_OPTION = r"-[FLPTbdfhinrvw]*s[A-Za-z]*"
+PLAIN_OPTION = re.compile(r"(?:-[FLPTbdfhinrvw]+|--(?:backup|directory|force|interactive|logical|no-dereference|"
+                          r"no-target-directory|physical|relative|verbose)|--[a-z-]+=\S*)\Z")
+SYMBOLIC_WORD = re.compile(r"(?:--symbolic|" + SYMBOLIC_OPTION + r")\Z")
+SYMBOLIC_CALL = re.compile(r"symlink|(?<=FileUtils\.)ln_sf?\b|(?<=[\"\x27])ln(?=[\"\x27]\s*,\s*[\"\x27]" + SYMBOLIC_OPTION + r"[\"\x27]\s*,)")
 
-def only_text(text, after):
-    """True for a command of a shell script file whose quoted strings no shell or interpreter is
-    handed: its program is none, and the command after it, which may read what it prints, is none.
-    A link call or a link command in such a string is text the script holds, not a command of it."""
-    for t in (text, after):
-        try:
-            words = _sw.shell_split(_sw.command_rest(t)[0])
-        except Exception:
-            return False
-        if words and RUNS_A_STRING.match(words[0].rsplit("/", 1)[-1]):
-            return False
-    return True
-
-def script_links(text, base, bare, quoted=False):
+def script_links(text, base, bare):
     """The links a python, perl, ruby, node, php, deno or bun script makes, from its text: each quoted payload
     path it names, and each other quoted path by where it really is, when it calls anything that
-    makes a link; and the words of an ln command it runs as a string. quoted says the text is one
-    no shell or interpreter is handed (only_text)."""
+    makes a link; and the words of an ln command it runs as a string."""
     calls = LINK_CALLS + ((BARE_LINK,) if bare else ())
     if any(re.search(p, text) for p in calls):
         # A quoted path beside the call is one the script may write through only where some call
-        # makes a hard link, in text that runs. A call that makes a symbolic link writes through
-        # no name that is there already: it holds its first path as text, and its second is a
-        # new name or takes the place of one, which changes no file.
+        # makes a hard link. A call that makes a symbolic link writes through no name that is
+        # there already: it holds its first path as text, and its second is a new name or takes
+        # the place of one, which changes no file.
         soft = SYMBOLIC_CALL.sub("S", text)
-        written = not quoted and any(re.search(p, soft) for p in calls)
+        written = any(re.search(p, soft) for p in calls)
         named, n = set(), 0
         for m in re.finditer(SCRIPT_PATH, text):
             add_placed(m.group(1), base)
@@ -1884,7 +1879,7 @@ def script_links(text, base, bare, quoted=False):
         # LN_STRING stops at the first quote mark of either kind. Stopped at one unlike the mark
         # the string opened with, it is not read to its end, and its words are placed as written.
         whole = text[m.start(1) - 1] == text[m.end() - 1]
-        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole, quoted)
+        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole)
     # A symbolic link reads its target from its own folder (claude-config#3855). Only where that
     # folder can be placed, as with every link read from a file: add_placed drops the rest. The
     # target is text the link holds, so it is judged by where it is and never as a file written.
@@ -1961,27 +1956,30 @@ def redirection_writes(r, crude):
 
 def held_as_text(words, named):
     """How many of the names of one whole link command are text the link holds: every name but
-    the last where an option written before any -- makes the link symbolic, and the one name
-    where there is only one. None where no option does. The last name is always placed as
-    written, which is the stricter reading where an option names the folder first (-t)."""
-    options = []
-    for w in words[1:]:
-        if w == "--":
-            break
-        if w.startswith("-"):
-            options.append(w)
-    if not any(w == "--symbolic" or re.match(r"-[A-Za-z]*s[A-Za-z]*\Z", w) for w in options):
+    the last, and the one name where there is only one, where the link is seen to be symbolic
+    (SYMBOLIC_OPTION): the program is ln, and -s or --symbolic stands among its options with
+    nothing before it but options that take no word after them. 0 for the link program, which
+    makes hard links only, and wherever a name, a value, a -- or an option that takes a word
+    comes first: words cut at blanks may be a comment or part of a quoted name, and this ln
+    reads no option after its first name. The last name is always placed as written, which is
+    the stricter reading where an option names the folder first (-t)."""
+    if not words or words[0].rsplit("/", 1)[-1] != "ln":
         return 0
-    return max(len(named) - 1, 1)
+    for w in words[1:]:
+        if SYMBOLIC_WORD.match(w):
+            return max(len(named) - 1, 1)
+        if not PLAIN_OPTION.match(w):
+            break
+    return 0
 
-def place_link(text, base, crude, shell=True, whole=True, quoted=False):
+def place_link(text, base, crude, shell=True, whole=True):
     """Place what one link command writes: each word it is given that is no option, the link it
     makes in the folder it runs in when it is given one name, and what its redirections write.
     text starts at the command name. crude cuts its words at blanks alone, as the text of a string
-    or of a large script was always cut. With no shell to read it nothing is a redirection. A
-    text that is not the whole command cannot say how many names the command is given. A name
-    that is the text a symbolic link holds, or stands in a string nothing is handed to run
-    (quoted), is placed as text: judged by where it is, never as a file written (TEXT)."""
+    or of a large script was always cut, and reads its link from the folder the link is in as ln
+    whatever the program. With no shell to read it nothing is a redirection. A text that is not
+    the whole command cannot say how many names the command is given. A name that is the text a
+    symbolic link holds is placed as text: judged by where it is, never as a file written (TEXT)."""
     bare, taken = text, []
     if shell:
         try:
@@ -1997,7 +1995,7 @@ def place_link(text, base, crude, shell=True, whole=True, quoted=False):
     if words is None:
         words = bare.split()
     named = [w for w in words[1:] if not w.startswith("-")]
-    texts = len(named) if quoted else held_as_text(words, named) if whole else 0
+    texts = held_as_text(words, named) if whole else 0
     for k, w in enumerate(named):
         add_placed(w, base, k >= texts)
     # A folder written against --target-directory= is where the links are made: a write there,
@@ -2010,7 +2008,7 @@ def place_link(text, base, crude, shell=True, whole=True, quoted=False):
         add_placed("./" + last if last and not SHELL_VALUE.search(last) else ".", base)
     # A symbolic link reads its target from its own folder (claude-config#3855, link_reads): the
     # text it holds, read there as well, with the redirections already taken out of the words.
-    for w, folder in link_reads(words[0].rsplit("/", 1)[-1] if words else "", words[1:], base):
+    for w, folder in link_reads("ln" if crude else words[0].rsplit("/", 1)[-1] if words else "", words[1:], base):
         add_placed(w, folder, False)
     for f in into:
         add_placed(f, base)
@@ -2157,8 +2155,7 @@ try:
             # A command of a script file: a link it makes, and what its output redirections write.
             shell_links(text, b)
             shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at)
-            script_links(text, b, bool(TICK_LANGUAGE.search(text)),
-                         only_text(text, every[at + 1][1] if at + 1 < len(every) else ""))
+            script_links(text, b, bool(TICK_LANGUAGE.search(text)))
         if wrapper or is_own:
             # A test left open by one file covers no command of another.
             open_past_quotes[0] = inside_test[0] = 0
@@ -2205,8 +2202,8 @@ try:
             # A shell script larger than the shared reader takes: its link commands, as text. A
             # redirection that holds an & (2>&1, >&, &>) is read to its end, never cut at the &,
             # so it is taken out whole with the others (place_link, claude-config#3775).
-            for m in re.finditer(r"(?:^|[\n;&|({])[ \t]*(?:ln|link)[ \t]+((?:[<>]&|&>|[^\n;&|])+)", body):
-                place_link("ln " + m.group(1), b, True)
+            for m in re.finditer(r"(?:^|[\n;&|({])[ \t]*(ln|link)[ \t]+((?:[<>]&|&>|[^\n;&|])+)", body):
+                place_link(m.group(1) + " " + m.group(2), b, True)
             script_links(body, b, False)
     if unread:
         # ONLY THE WORD WHERE A SCRIPT IS RUN IS TAKEN OUT (claude-config#3775, found in review

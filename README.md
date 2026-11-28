@@ -910,8 +910,11 @@ itself (`.split()`) is run with no shell, so each of its words is judged as writ
 text a symbolic link of a script file holds (the `A` of `ln -s A B`, the first path of
 `os.symlink`) is judged by where it is, so a link into a payload folder is still refused, and
 never under the rule for a file with more than one name: making the link writes only the link.
-The same holds for a path in a quoted string of a shell script that no shell or interpreter is
-handed. The link's own name, a hard link, and the same command typed directly are judged as
+A link counts as symbolic only where that is plain: the program is `ln`, never `link`, and `-s`
+or `--symbolic` stands among its options before its first name (in a list of words, as the plain
+quoted word after `"ln"`). A `-s` in a comment, in a quoted name, after the names or picked by a
+condition leaves the link judged as a hard link. The link's own name, a hard link (in a quoted
+string too, whatever the string is handed to), and the same command typed directly are judged as
 before. A script line whose redirections cannot be read is refused in its own words only when
 the call names a `payload/` path or runs inside a payload folder. Each loop is held to
 a count, a limit set in the gate and not a measurement (256 command strings, 4,000 characters of
