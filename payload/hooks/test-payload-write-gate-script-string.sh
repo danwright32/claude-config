@@ -1027,6 +1027,9 @@ refused "#3775 control: a heredoc body line opening with two brackets is no comm
 mkscript l8m.sh 'bash <<EOF' '[[ see notes' 'EOF' 'echo hi > out.txt'
 runbash "bash $FIX/scripts/l8m.sh" "$HOOKS_DIR"
 refused "#3775 control: nor does one in a heredoc a shell is handed hide the line after it"
+mkscript l8n.sh '[[ -f a &&' "bash $FIX/scripts/l8h.sh" '-f b ]]'
+runbash "bash $FIX/scripts/l8n.sh" "$HOOKS_DIR"
+refused "#3775 a test open in one script file hides no line of a script file run from inside it"
 # Quotes that nest are not read flat: read so, every ]] of the first line stands inside quotes,
 # and the test it closes would be taken to cover the line after it.
 cat > "$FIX/scripts/l8g.sh" <<'L8G'
