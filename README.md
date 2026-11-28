@@ -6713,8 +6713,10 @@ red when the middle share is past 0.930 (`DRIFT_LIMIT`). The limit a run printed
 figure for that runner, so the rule lives in one place. A run the suite called unmeasured printed
 its step clock readings and is counted by them: it is read as the slow run it may be, never as a
 pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
-looking. Fewer than 9 readings is a warning that the question was not answered, never a pass. The
-same suite holds it, on notes written as a part's log holds them.
+looking. A tree whose note the reader (`tools/gate-cost-rows.py`) fails on is not called a tree
+with no reading: it is named apart, with the reader's exit status and what it printed, and counts
+toward the same four. Fewer than 9 readings is a warning that the question was not answered, never
+a pass. The same suite holds it, on notes written as a part's log holds them.
 
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,

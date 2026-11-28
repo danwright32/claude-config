@@ -295,6 +295,23 @@ grep -q 'c000000010' <<< "$(sed -n 's/^cold-drift-why=//p' <<< "$(run_case drift
   && check "#3863 and the tenth tree is named nowhere in its answer" "the answer names c000000010" \
   || check "#3863 and the tenth tree is named nowhere in its answer" ok
 
+# A reader that fails is not a tree without a reading: each cause is said in its own words, and
+# the streak, which needs no reader, still answers. The real reader is made to fail: each run's
+# records hold a FOLDER where the tool gathers the notes, so the reader is handed a folder to open.
+make_case drift-reader-broken "$(rep M 9)"
+readings drift-reader-broken 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+for n in 1 2 3 4 5 6 7 8 9; do mkdir -p "$TMPROOT/drift-reader-broken/dl-$((1000 + n))/cold-notes.txt/held"; done
+got="$(run_case drift-reader-broken)"
+case "$got" in
+  "cold-streak=green"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=only 0 of main's newest "*" commits had a cold reading (0 without one), and on 4 the note's reader failed (c000000001, c000000002, c000000003, c000000004: it exited 1, "*"could not be read"*"), where it stopped looking"*) check "#3863 a reader that fails on every note is said as that, never as trees without a reading, and the streak still answers" ok ;;
+  *) check "#3863 a reader that fails on every note is said as that, never as trees without a reading, and the streak still answers" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
+esac
+
+make_case drift-reader-broken-one "$(rep M 10)"
+readings drift-reader-broken-one 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+mkdir -p "$TMPROOT/drift-reader-broken-one/dl-1003/cold-notes.txt/held"
+drifted "#3863 one tree the reader fails on is passed over for the next older one, and the verdict names it with what the reader said" red "*took 0.950 of its limit, past 0.930*(run 1002) 0.950, c000000004 (run 1004) 0.950*(run 1010) 0.950. Passed over, the note's reader having failed (it exited 1, *could not be read*): c000000003. One run passes alone*" drift-reader-broken-one
+
 make_case drift-newest-slow "$(rep M 21)"
 readings drift-newest-slow 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
 for n in 10 11 12 13 14 15 16 17 18 19 20 21; do reading drift-newest-slow "$n" 80.0 67.2; done

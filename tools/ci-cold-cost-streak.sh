@@ -31,7 +31,8 @@
 #   red         the middle share of the newest DRIFT_RUNS trees with a reading is past DRIFT_LIMIT
 #   green       it is at or under it
 #   unmeasured  fewer than DRIFT_RUNS trees in the newest DRIFT_LOOKBACK commits had a reading; a
-#               tree with none is passed over and named, never counted as a healthy run
+#               tree with none is passed over and named, never counted as a healthy run, and a
+#               tree whose note the reader failed on is named apart, with what the reader said
 #
 # Output: four lines on stdout for GITHUB_OUTPUT, cold-streak=<answer> and cold-streak-why=<one
 # line naming the commits and runs it read>, then cold-drift=<answer> and cold-drift-why=<the
@@ -74,7 +75,8 @@ DRIFT_LOOKBACK=$((DRIFT_RUNS * 4))
 # reading has none, so without this a history holding few readings would be walked to its end on
 # every push, and a walk cut off by the job's clock loses the streak's answer with it.
 DRIFT_BARE_MAX=3
-# The reader of the suite's cold note. This tool's suite holds it to a real note.
+# The reader of the suite's cold note. This tool's suite holds it to a real note, and to a note it
+# cannot open.
 ROWS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-cost-rows.py"
 # How the suite's line for this case starts, after run-all-tests takes the SUITE-PART-UNMEASURED
 # off it, and the suite it is recorded under. tools/test-ci-cold-cost-streak.sh holds both equal to
@@ -115,12 +117,21 @@ command -v python3 > /dev/null 2>&1 || reader_missing="python3 is not installed"
 [ -f "$ROWS" ] || reader_missing="${reader_missing:+$reader_missing and }tools/gate-cost-rows.py is not beside this tool"
 
 # cold_share <a run's downloaded records>: its first cold reading as a share of the limit the run
-# printed, to three places, or nothing where the run handed back no one reading with a limit.
+# printed, to three places; nothing where the run handed back no one reading with a limit; or a
+# line starting "reader failed" where the reader could not do its work, which is its own cause
+# and never a tree without a reading.
 cold_share(){
-  local notes="$1/cold-notes.txt" rows n
+  local notes="$1/cold-notes.txt" err="$1/cold-reader.err" out rc rows n
   find "$1" -name cold-cost.txt -type f -exec cat {} + > "$notes" 2> /dev/null
   [ -s "$notes" ] || { echo "    no part of it handed back a cold reading." >&2; return 0; }
-  rows="$(python3 -B "$ROWS" rows "$notes" 2> /dev/null | awk -F'\t' '$2 == "suite-cold"')"
+  out="$(python3 -B "$ROWS" rows "$notes" 2> "$err")"; rc=$?
+  # A note holding no reading is the one thing the reader exits non zero on in words of its own.
+  if [ "$rc" -ne 0 ] && ! grep -q 'holds no drafts gate cost line' "$err"; then
+    echo "    its cold note could not be read: the reader exited $rc: $(tr '\n' ' ' < "$err" | cut -c1-300)" >&2
+    printf 'reader failed: it exited %s, %s\n' "$rc" "$(grep . "$err" | tail -n 1 | cut -c1-300)"
+    return 0
+  fi
+  rows="$(awk -F'\t' '$2 == "suite-cold"' <<< "$out")"
   n="$(grep -c . <<< "$rows" || true)"
   [ "${n:-0}" -eq 1 ] || { echo "    its parts handed back ${n:-0} cold readings where one is expected, so none was read." >&2; return 0; }
   awk -F'\t' '{ split($5, r, ", "); if ($3 ~ /^[0-9][0-9.]*$/ && $3 + 0 > 0 && r[1] ~ /^[0-9][0-9.]*$/) printf "%.3f\n", r[1] / $3 }' <<< "$rows"
@@ -130,8 +141,11 @@ cold_share(){
 # DRIFT_LOOKBACK, until the second question has its runs. read_n and skipped are the streak's own.
 read_n=0; skipped=0; seen=""; trees=" "; idx=0
 shares=""; share_n=0; share_names=""; bare=0; bare_names=""; unread=0
+# Trees whose note the reader failed on: downloaded like a tree without a reading, and counted
+# toward the same bound, but named apart with what the reader said.
+broken=0; broken_names=""; broken_why=""
 streak_open(){ [ -z "$streak" ] && [ "$idx" -le "$LOOKBACK" ]; }
-drift_open(){ [ -z "$reader_missing" ] && [ "$share_n" -lt "$DRIFT_RUNS" ] && [ "$bare" -le "$DRIFT_BARE_MAX" ]; }
+drift_open(){ [ -z "$reader_missing" ] && [ "$share_n" -lt "$DRIFT_RUNS" ] && [ "$((bare + broken))" -le "$DRIFT_BARE_MAX" ]; }
 skip(){ # skip <why>: this commit's tree could not be read, for either question
   echo "  $short: skipped, $1" >&2
   unread=$((unread + 1))
@@ -181,12 +195,13 @@ while read -r sha tree; do
   fi
   if drift_open; then
     share="$(cold_share "$d")"
-    if [ -n "$share" ]; then
-      echo "  $short: its first cold reading took $share of its limit in run $run_id." >&2
-      share_n=$((share_n + 1)); shares="$shares$share"$'\n'; share_names="$share_names, $short (run $run_id) $share"
-    else
-      bare=$((bare + 1)); bare_names="$bare_names, $short"
-    fi
+    case "$share" in
+      "reader failed: "*) broken=$((broken + 1)); broken_names="$broken_names, $short"; broken_why="${share#reader failed: }" ;;
+      "") bare=$((bare + 1)); bare_names="$bare_names, $short" ;;
+      *)
+        echo "  $short: its first cold reading took $share of its limit in run $run_id." >&2
+        share_n=$((share_n + 1)); shares="$shares$share"$'\n'; share_names="$share_names, $short (run $run_id) $share" ;;
+    esac
   fi
 done <<< "$pairs"
 
@@ -194,13 +209,21 @@ if [ -z "$streak" ]; then
   streak=unmeasured
   streak_why="only $read_n of main's newest $LOOKBACK commits had a readable record ($skipped skipped), fewer than the $STREAK it needs, so whether it has gone unmeasured $STREAK times in a row is not known."
 fi
+# What each answer says of the trees the reader failed on. Each is a line of its own because an
+# apostrophe inside a ${ } opens a quote to payload/hooks/lib/shell-words.py, which reads this
+# file's commands for the gates, and nothing after it is then read as written.
+broken_passed=""; broken_few=""
+if [ "$broken" -gt 0 ]; then
+  broken_passed=" Passed over, the note's reader having failed ($broken_why): ${broken_names#, }."
+  broken_few=", and on $broken the note's reader failed (${broken_names#, }: $broken_why)"
+fi
 if [ -n "$reader_missing" ]; then
   drift=unmeasured
   drift_why="$reader_missing, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known."
 elif [ "$share_n" -ge "$DRIFT_RUNS" ]; then
   # The middle one, as printed: the verdict reads the figure the words give.
   mid="$(sort -n <<< "$shares" | awk -v want="$(( (DRIFT_RUNS + 1) / 2 ))" 'NF { n++; if (n == want) print }')"
-  passed_over="${bare_names:+ Passed over, having no reading: ${bare_names#, }.}"
+  passed_over="${bare_names:+ Passed over, having no reading: ${bare_names#, }.}$broken_passed"
   if awk -v m="$mid" -v l="$DRIFT_LIMIT" 'BEGIN { exit !(m + 0 > l + 0) }'; then
     drift=red
     drift_why="the middle one of main's last $DRIFT_RUNS trees with a cold reading took $mid of its limit, past $DRIFT_LIMIT. Each run's first reading over the limit that run was held to, newest first: ${share_names#, }.$passed_over One run passes alone up to 1.000 of its limit, or reads as unmeasured on a slow runner, so every one of these can be green; together they say judging the command has grown dearer and stayed so (#3863)."
@@ -210,6 +233,6 @@ elif [ "$share_n" -ge "$DRIFT_RUNS" ]; then
   fi
 else
   drift=unmeasured
-  drift_why="only $share_n of main's newest $DRIFT_LOOKBACK commits had a cold reading ($bare without one${bare_names:+: ${bare_names#, }})$([ "$bare" -le "$DRIFT_BARE_MAX" ] || printf ', where it stopped looking')$([ "$unread" -eq 0 ] || printf ', and %s more could not be read at all' "$unread"), fewer than the $DRIFT_RUNS it needs, so whether the case has run slow across them is not known."
+  drift_why="only $share_n of main's newest $DRIFT_LOOKBACK commits had a cold reading ($bare without one${bare_names:+: ${bare_names#, }})$broken_few$([ "$((bare + broken))" -le "$DRIFT_BARE_MAX" ] || printf ', where it stopped looking')$([ "$unread" -eq 0 ] || printf ', and %s more could not be read at all' "$unread"), fewer than the $DRIFT_RUNS it needs, so whether the case has run slow across them is not known."
 fi
 finish
