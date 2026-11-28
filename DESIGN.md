@@ -2809,22 +2809,22 @@ which take the rest of their word or the next one. So a `-s` in a comment, insid
 or written after the names (which the `ln` of macOS reads as a name) does not make the link
 symbolic, in a script of any size or in a string. In a list of words the option is the plain
 quoted word after `"ln"` with a comma after it, never one picked by a condition
-(`"-sf" if soft else "-f"`). Anywhere else the link is judged as the hard link it may be, as it
-was before this change, so the cost of a doubt is a refusal and never a hard link let through.
+(`"-sf" if soft else "-f"`). Anywhere else the link is judged as the hard link it may be, so the
+cost of a doubt is a refusal and never a hard link let through.
 The reading of the target from the folder the link is in (#3855) is made in the same function,
 after the redirections are taken out, and its paths are text too. A folder written against
 `--target-directory=` is placed as the folder the links are made in: its leading dash had kept it
 out of the names, and the one such command in the made up cases was refused on main only because a
 redirection word was read as a target.
 
-No second reading rides on the mark. A quoted string of a shell script file is read for a link
-whatever program the string is handed to, as it is on main: the gate cannot tell a function that
-only prints its words from one that runs them, and a list of the programs that run a string
-missed python held in a value, python behind `arch`, `xcrun`, `poetry run` or `pnpm exec`,
-`perl5.34`, `pypy3`, `lua`, `nawk`, a pipe through `tee` and a file run two lines later (twelve
-made up cases, each a hard link to a file with two names let through). So a hard link in a quoted
-string is judged for its names wherever the string goes, a made up one handed to a function
-included, and only a symbolic link in a string is let off the count of names, by the rule above.
+A quoted string of a shell script file is read for a link whatever program the string is handed
+to. The gate cannot tell a function that only prints its words from one that runs them, and no
+list of the programs that run a string is whole: python held in a value, python behind `arch`,
+`xcrun`, `poetry run` or `pnpm exec`, `perl5.34`, `pypy3`, `lua`, `nawk`, a pipe through `tee`
+and a file run two lines later each run a string, and each made a hard link to a file with two
+names that such a list let through. So a hard link in a quoted string is judged for its names
+wherever the string goes, a made up one handed to a function included, and only a symbolic link
+in a string is let off the count of names, by the rule above.
 Not changed: the same commands typed directly (the reading of a typed command refuses a symbolic
 link to a file with more than one name, as it did before script files were read), and a link
 command whose options are a value.
