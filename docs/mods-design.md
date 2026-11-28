@@ -2252,11 +2252,16 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   session, or one already held because he is away, it is kept and stays held with the rest, and
   the caller is answered not shown with a value saying which hold it is (`held`, #3817):
   `unchecked` for carried steps nobody has checked in this session, `away` for a card this session
-  pinned while he was away, each with a reason in words of its own. The second is a mark on the
-  card in the session's state (`isPinnedAway`), set by the steps tool's call alone when scope modes
-  holds the card, and dropped whenever the card is kept in the store or read from it, so it is the
-  one record that this session has checked and pinned the steps it holds and no later session
-  inherits it. A later pin through the steps tool,
+  pinned while he was away or asleep, each with a reason in words of its own. The second is a mark
+  on the card in the session's state (`isPinnedAway`), set by the steps tool's call alone when
+  scope modes holds the card (which it does while he is away and while he is asleep), and dropped
+  whenever the card is kept in the store or read from it, so it is the one record that this
+  session has checked and pinned the steps it holds and no later session inherits it. The kept
+  steps are one store entry for the folder, written by every session started there, and a session
+  holds only the copy it read at its start; so a change to the card writes the store only when it
+  alters what is kept (`keptOf` and `keepsSame` in `hooks/card.ts`), and a step for this session
+  alone, added or taken back, writes nothing. A pin through the steps tool is always written,
+  since it is what the session has just found left to do. A later pin through the steps tool,
   which replaces the card, keeps such a step at its end while it is unfinished, unless the new card
   names it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
   step as checked, whichever step is open, and `$.manualSteps.withdraw({ title })` (#3770) takes it
@@ -6163,13 +6168,19 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
     card, since the steps then pinned stay held. An answer with any other value, or none, is read
     as neither and written as any other pin that was not shown. Never asking while away was not
     taken because unchecked steps would then wait for the session's next turn after he is home.
+    The mark is not cleared when he comes home: the card stays held, and answers `away`, until the
+    steps are pinned again, which only his press of the held row or the session acting on its
+    standing note asks for. Whether the goal box should ask for that pin once he is home is open.
+  - *The add and the take back write nothing to the store.* Each change to the card used to save
+    the session's copy of the carried steps as the folder's kept steps, and the goal box adds its
+    step to a held card and takes it back at every quiet turn end with a box. A session whose copy
+    was old would have put back a step another session had since marked done, and dropped one it
+    had added. Manual steps now writes the store only when what is kept changes, and the close
+    step is never kept, so neither call writes; the step taken back leaves the held card outright
+    and does not pile up on it.
   - *Not pulled:* reading manual steps' card from its state before the pin and never adding the
     step, which would save the add and the take back but rest on a second fact about another mod's
-    state. It would also end the goal box's part in one fault of manual steps' own: each add and
-    each take back on a held card saves that session's copy of the carried steps as the folder's
-    kept steps, so a session whose copy is old can put back a step another session has since
-    marked done. The add did that once per session before this change; the add and the take back
-    now do it at every quiet turn end with a box while the card stays held.
+    state, and would leave every other caller of the noun writing the store as before.
 
 ## Not design decisions
 

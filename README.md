@@ -11855,9 +11855,13 @@ with `sessionOnly` is never kept for the next session, and one with `noDone` is 
 and leaves the heading without "waiting on you" (the goal box's close this session card). A step
 added to a held card stays held with it, and the answer says which hold it is by a value, `held`
 (#3817): `unchecked` for steps carried from an earlier session that nobody has checked in this
-one, `away` for a card this session pinned while Dan was away, each with a reason in words of its
-own. The card records the second as a mark set by the steps tool's call alone and never kept in
-the store, so the next session starts with the steps unchecked. While
+one, `away` for a card this session pinned while Dan was away or asleep, each with a reason in
+words of its own. The card records the second as a mark set by the steps tool's call alone and
+never kept in the store, so the next session starts with the steps unchecked. The kept steps are
+one store entry for the folder, which every session started there writes, so a change writes it
+only when it alters what is kept (#3817): a step for this session alone added or taken back
+writes nothing, and a pin through the steps tool always writes. Such a step taken back from a
+held card leaves it outright. While
 Dan is
 away, a new card goes to the scope modes mod's held card (`$.scopeModes.hold`) instead of the Mac. A
 card pinned with a step Dan can do now also sends him a macOS notification through the goal
@@ -12504,7 +12508,9 @@ a reload of the mod while it waits, #2132), and writes one reason naming the car
 saying the session was asked, was already asked for this request, or could not be asked and why.
 A prompt that could not be sent is tried again while the session stays idle, up to three more
 times one quiet period apart, and after that only at a quiet turn end after the session's next
-turn. What is expected then, and has not yet been seen in a real session: the session pins the
+turn; each failed try is said in the log as well. A pin that threw may still have left its step
+on the steps card, so the next turn start takes it back, unless manual steps is not loaded.
+What is expected then, and has not yet been seen in a real session: the session pins the
 steps, the old steps card comes back with its notification, and the close card is added below it
 at the next quiet turn end. By the code that needs three things. Each step is pinned under the
 title and link or place it had, which is how manual steps knows it as the earlier session's (the
@@ -12514,7 +12520,10 @@ holds every card pinned while he is away, so the steps a session pins then stay 
 close card waits until he is home and they are pinned once more. And the session's reply does
 not end on a question. When every carried step is found done the close card stands alone.
 While Dan is away (Dan, 2026-11-27, by picker: "Ask only if unchecked"): a card this session
-pinned while he was away is answered with the other value, `away`. For it the goal box takes its
+pinned while he was away or asleep is answered with the other value, `away`, for as long as it
+stays held, which is until the steps are pinned again once he is home and awake. Nothing but his
+press of the held row, or the session acting on its standing note, asks for that pin. For it the
+goal box takes its
 close step back, sends no prompt, and writes one reason saying the session has pinned the steps
 already and the card can follow once they are showing. So a session is asked while he is away
 only for carried steps it has not checked, and not again once it has pinned them, at that
