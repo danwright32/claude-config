@@ -6703,6 +6703,19 @@ through that run, and that run's `part-unmeasured-<n>` records, whose retention 
 parts, is skipped and never read as measured; fewer than 5 readable trees in main's newest 20 is a
 warning that the streak was not measured, never a pass. Suite: `tools/test-ci-cold-cost-streak.sh`.
 
+The same tool, on the same walk, asks a second question of those trees (#3863): has the case run
+slow across them. One run is held to a limit that follows its runner's speed (below), with room for
+one run's scatter, so a steady rise smaller than that room passes on every run. Each part that ran
+the drafts suite keeps the line its log printed for the case and hands it on as
+`part-cold-cost-<part>`, kept 7 days. The tool takes each run's first reading as a share of the
+limit that run printed, over main's newest 9 trees that have one (`DRIFT_RUNS`), and turns `suite`
+red when the middle share is past 0.930 (`DRIFT_LIMIT`). The limit a run printed is the suite's own
+figure for that runner, so the rule lives in one place. A run the suite called unmeasured printed
+its step clock readings and is counted by them: it is read as the slow run it may be, never as a
+pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
+looking. Fewer than 9 readings is a warning that the question was not answered, never a pass. The
+same suite holds it, on notes written as a part's log holds them.
+
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
 "3.65.1 Median, limit 83.2, Linux only (Recommended)" and "3.71.1 Whole run median
@@ -6779,8 +6792,31 @@ at 10 percent, 23 against 58 at 15, 58 against 80 at 20, 69 against 83 at 25 and
 30. So a large rise on a slow runner is not caught on its pull request. It is caught on main, by
 `tools/ci-cold-cost-streak.sh` above, once the case has been unmeasured on five trees in a row. A
 rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay green at 15
-percent), and no check holds this case's readings across runs to notice one: the streak reads only
-whether the case was unmeasured.
+percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
+notices such a rise is the check over main's last nine runs, above.
+
+That check's limit was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
+the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
+windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point
+a normal curve passes once in 2,000, the rate the streak's five in a row was set at. Started at
+another run the same rule gives 0.908 to 0.941, so the third place is not measured. With no rise,
+none of the 165 windows is past it (the two attempts of run 46080507399 sit in windows of 0.841 to
+0.878), and one run made three times as dear moves no window past it.
+
+With every run made dearer by one share, the windows past 0.930 are 11 of the 165 at 5 percent, 54
+at 10, 141 at 15, 161 at 20 and all 165 at 25. Counting a run as caught when it is not green alone
+or the nine runs ending at it are past the limit, the two checks together catch 60 of the 173 at 10
+percent (the line alone 11, 83.2 caught 42), 145 at 15 (34 and 64) and 166 at 20 (84 and 90). On
+the 94 runs where the per run check can fail that is 42, 81 and 93 (the line alone 6, 23 and 58;
+83.2 caught 41, 58 and 80). A rise that starts at one run and stays turns it red within 9 runs
+from 59 of the 157 runs it could start at for 10 percent, 140 for 15 and 153 for 20.
+
+What the second check does not do. It runs on pushes to main, so it names a slowdown after it has
+merged, never on the pull request that brought it. A rise under about 11 percent passes more
+windows than it fails. It answers nothing until 9 trees on main have handed a reading back. The
+recorded runs are pull request attempts in the order they ran, standing in for main's trees, which
+it has never yet read. After a fix it stays red until five of the newest nine trees are healthy.
 
 The line is two numbers measured on one day (on the two days before, the middle run
 sits within 1 percent of it). When the gate's work for this command or GitHub's processors change

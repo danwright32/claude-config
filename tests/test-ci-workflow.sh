@@ -560,6 +560,21 @@ else
   [ -z "$bad" ] \
     && check "#3406 the fan in is red when main's cold cost case was unmeasured too long, and only then" ok \
     || check "#3406 the fan in is red when main's cold cost case was unmeasured too long, and only then" "${bad# }"
+  # The second check over main's last runs (#3863): its red turns the fan in red as the streak's
+  # does, and where both are red both are said, so neither hides behind the other's exit.
+  bad=""
+  COLD_DRIFT=red COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad 'red' passed;"
+  for cs in green unmeasured ""; do
+    COLD_DRIFT="$cs" COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 || bad="$bad '$cs' failed;"
+  done
+  COLD_STREAK=red COLD_STREAK_WHY=why COLD_DRIFT=green COLD_DRIFT_WHY=why DEAL=success PARTS=success bash -c "$verdict" > /dev/null 2>&1 && bad="$bad a red streak passed beside a green second check;"
+  both="$(COLD_STREAK=red COLD_STREAK_WHY=the-streak-why COLD_DRIFT=red COLD_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)" && bad="$bad both red passed;"
+  case "$both" in *the-streak-why*the-drift-why*) ;; *) bad="$bad with both red it said only: $(tr '\n' '|' <<< "$both" | cut -c1-300);" ;; esac
+  said="$(COLD_DRIFT=unmeasured COLD_DRIFT_WHY=the-drift-why DEAL=success PARTS=success bash -c "$verdict" 2>&1)"
+  case "$said" in *"::warning"*the-drift-why*) ;; *) bad="$bad an unmeasured second check is not a warning naming why;" ;; esac
+  [ -z "$bad" ] \
+    && check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" ok \
+    || check "#3863 the fan in is red when the cold cost case ran slow over main's last runs, and only then" "${bad# }"
 fi
 deal_code="$(wf_job_block "$REAL" deal)"
 miss=""
@@ -572,6 +587,18 @@ for want in 'cold-streak:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-st
 done
 [ -z "$miss" ] && check "#3406 the deal job asks tools/ci-cold-cost-streak.sh on a push to main and hands its answer to the fan in" ok \
   || check "#3406 the deal job asks tools/ci-cold-cost-streak.sh on a push to main and hands its answer to the fan in" "${miss# }"
+# The second check's answer (#3863) takes the same road, and a tool that exited non zero or ran past
+# its time leaves it unmeasured in words, as it does the streak.
+miss=""
+for want in 'COLD_DRIFT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift \}\}' 'COLD_DRIFT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift-why \}\}'; do
+  grep -qE "$want" <<< "$venv" || miss="$miss the verdict has no $want;"
+done
+for want in 'cold-drift:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift \}\}' 'cold-drift-why:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift-why \}\}' \
+  'cold-drift=unmeasured\\ncold-drift-why=the check of main'; do
+  grep -qE "$want" <<< "$deal_code" || miss="$miss the deal job has no $want;"
+done
+[ -z "$miss" ] && check "#3863 the deal job hands the second check's answer to the fan in, unmeasured where the tool gave none" ok \
+  || check "#3863 the deal job hands the second check's answer to the fan in, unmeasured where the tool gave none" "${miss# }"
 
 # The workflow: the parts' matrix comes from the deal job's own count, the part number reaches the
 # runner, and the job named `suite`, the check every merge reads (block-red-merge.sh and
@@ -811,6 +838,50 @@ untested_wiring(){ # untested_wiring <workflow> -> ok, or each thing missing
     || out="$out the fan in runs the tool with no checkout before it;"
   [ -z "$out" ] && echo ok || echo "${out# }"
 }
+# THE COLD COST READING EACH PART KEEPS (#3863). tools/ci-cold-cost-streak.sh holds the cold cost
+# case over main's last nine runs, and a run's reading is in its part's log and nowhere else. So the
+# part that ran the drafts gate's suite keeps that one line and hands it on as part-cold-cost-<part>,
+# kept as long as the green record of the tree. The step's own script is run here on a log holding
+# the note and on one without it: a part with no note must hand on nothing, never an empty record.
+COLD_KEEP_STEP="Keep this part's cold cost reading"
+COLD_UPLOAD_STEP="Hand this part's cold cost reading to the check over main's last runs"
+cold_kept(){ # cold_kept <workflow> -> ok, or each thing missing
+  local out="" keep up body d
+  keep="$(step_lines "$1" parts "$COLD_KEEP_STEP")"; up="$(step_lines "$1" parts "$COLD_UPLOAD_STEP")"
+  [ -n "$keep" ] || out="$out no part step keeps the cold reading;"
+  if [ -z "$up" ]; then out="$out no part step hands the cold reading on;"
+  else
+    grep -qE 'name:[[:space:]]*part-cold-cost-\$\{\{ matrix\.part \}\}' <<< "$up" && grep -qE 'path:[[:space:]]*\$\{\{ runner\.temp \}\}/cold-cost\.txt' <<< "$up" \
+      || out="$out the upload is not part-cold-cost-<part> of the kept line;"
+    grep -qE 'retention-days:[[:space:]]*7[[:space:]]*$' <<< "$up" || out="$out the reading is not kept the 7 days the tree's green record is;"
+    grep -qE 'if-no-files-found:[[:space:]]*ignore' <<< "$up" || out="$out a part with no reading does not pass over the upload quietly;"
+  fi
+  for s in "$keep" "$up"; do
+    [ -z "$s" ] && continue
+    grep -qE 'continue-on-error:[[:space:]]*true' <<< "$s" || out="$out a step of it can turn the part red;"
+    grep -qF "needs.deal.outputs.reused-run == ''" <<< "$s" || out="$out a step of it runs where no suite ran;"
+  done
+  body="$(step_run_body "$1" parts "$COLD_KEEP_STEP")"
+  if [ -n "$body" ]; then
+    d="$TMPROOT/cold-kept"; rm -rf "$d"; mkdir -p "$d/with" "$d/without"
+    printf '%s\n' "PASS test-a.sh" \
+      "          note: drafts gate on Linux, bash tests/test-claude-sync.sh from an empty cache: at 68.4 (10.66 s of processor time, unit 0.156 s, ceiling 80.0, samples 68.4) (#3167)" \
+      "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/with/run-all-tests.log"
+    printf '%s\n' "PASS test-a.sh" "          note: drafts gate phases on Linux, bash tests/test-claude-sync.sh cold (#3170): 6.884 s" > "$d/without/run-all-tests.log"
+    RUNNER_TEMP="$d/with" bash -e -c "$body" > /dev/null 2>&1 || out="$out the keep step failed on a log holding the note;"
+    [ "$(cat "$d/with/cold-cost.txt" 2>/dev/null)" = "$(sed -n 2p "$d/with/run-all-tests.log")" ] \
+      || out="$out from a log holding the note it kept '$(head -c 200 "$d/with/cold-cost.txt" 2>&1)';"
+    RUNNER_TEMP="$d/without" bash -e -c "$body" > /dev/null 2>&1 || out="$out the keep step failed on a log without the note;"
+    [ ! -e "$d/without/cold-cost.txt" ] || out="$out from a log without the note it still left a record;"
+  else
+    [ -z "$keep" ] || out="$out the keep step has no run: | script to try;"
+  fi
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(cold_kept "$REAL")"
+[ "$r" = ok ] \
+  && check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" ok \
+  || check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" "$r"
 r="$(untested_wiring "$REAL")"
 [ "$r" = ok ] \
   && check "#3312 every part records and hands on what it did not test, and the fan in says it, reporting only" ok \

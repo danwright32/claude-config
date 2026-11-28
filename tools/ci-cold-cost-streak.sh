@@ -18,8 +18,24 @@
 #   green       at least one of them measured it (passed, as a red run leaves no green record)
 #   unmeasured  fewer than STREAK trees in the newest LOOKBACK commits could be read
 #
-# Output: two lines on stdout for GITHUB_OUTPUT, cold-streak=<answer> and cold-streak-why=<one
-# line naming the commits and runs it read>. Every step is explained on stderr, the job's log. Exit
+# A SECOND QUESTION, of the same trees (claude-config#3863): has the case run slow across them. One
+# run is held to a limit that follows its runner's speed, with headroom for one run's scatter, so a
+# steady rise smaller than that headroom passes run after run, and on a slow runner a larger one
+# reads as unmeasured. Each run's part hands back the line its log printed for the case (the
+# part-cold-cost-<n> artifact), which holds the run's readings and the limit that run was held to.
+# This takes each run's FIRST reading as a share of that limit (the limit is the suite's own figure
+# for that runner, so no copy of the rule lives here), over main's newest DRIFT_RUNS trees that
+# have one, and holds the middle share to DRIFT_LIMIT. A run the suite called unmeasured printed
+# its step clock readings and is counted by them. It answers:
+#
+#   red         the middle share of the newest DRIFT_RUNS trees with a reading is past DRIFT_LIMIT
+#   green       it is at or under it
+#   unmeasured  fewer than DRIFT_RUNS trees in the newest DRIFT_LOOKBACK commits had a reading; a
+#               tree with none is passed over and named, never counted as a healthy run
+#
+# Output: four lines on stdout for GITHUB_OUTPUT, cold-streak=<answer> and cold-streak-why=<one
+# line naming the commits and runs it read>, then cold-drift=<answer> and cold-drift-why=<the
+# same for the second question>. Every step is explained on stderr, the job's log. Exit
 # 0 for every answer; the workflow reads any other exit as unmeasured. It never judges a run by its
 # conclusion alone: a tree is read only when its run handed back a record for every one of its parts.
 #
@@ -39,6 +55,27 @@ STREAK=5
 # How far back it looks for STREAK readable trees: a red run leaves no green record, and an
 # expired or incomplete one is skipped, never read as measured.
 LOOKBACK=$((STREAK * 4))
+# THE SECOND CHECK'S TWO SETTINGS (#3863). DRIFT_RUNS is how many runs are read together: nine, so
+# five slow runs move the middle one and four cannot. DRIFT_LIMIT is the share of its own limit the
+# middle run may take. Measured over the 173 pull request run attempts recorded from 2026-11-25 to
+# 2026-11-27, in the order they ran: one run's first reading took 0.606 to 1.124 of its limit, and
+# the middle one of nine in a row 0.762 to 0.903. The limit is the mean of the middles of the
+# nineteen windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028),
+# the point a normal curve passes once in 2,000, which is the rate STREAK above was set at. On
+# those runs it raises no alarm and sits 3 percent over the highest window; every window of nine
+# passes it once the case is 22 percent dearer, and the middle window at 11 percent. It is set
+# against the per run limit's line, so when that line is fitted again this is measured again (L316).
+DRIFT_RUNS=9
+DRIFT_LIMIT=0.930
+# Further back than the streak looks, by the same rule: four commits for each run it needs.
+DRIFT_LOOKBACK=$((DRIFT_RUNS * 4))
+# It stops looking once more than this many trees it downloaded had no reading. Each tree read is
+# a download inside the deal job's seconds, and every tree older than the first run that kept a
+# reading has none, so without this a history holding few readings would be walked to its end on
+# every push, and a walk cut off by the job's clock loses the streak's answer with it.
+DRIFT_BARE_MAX=3
+# The reader of the suite's cold note. This tool's suite holds it to a real note.
+ROWS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-cost-rows.py"
 # How the suite's line for this case starts, after run-all-tests takes the SUITE-PART-UNMEASURED
 # off it, and the suite it is recorded under. tools/test-ci-cold-cost-streak.sh holds both equal to
 # what payload/hooks/test-slack-drafts-only-gate.sh prints.
@@ -48,61 +85,131 @@ MARKER="#3406: bash tests/test-claude-sync.sh is judged within"
 gh="${STREAK_GH:-gh}"
 repo="${STREAK_REPO:-}"
 
-answer(){ # answer <red|green|unmeasured> <why>
-  echo "Cold cost case on main: $1. $2" >&2
-  printf 'cold-streak=%s\ncold-streak-why=%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ')"
+streak=""; streak_why=""; drift=""; drift_why=""
+finish(){ # prints both answers, each already set, and ends
+  echo "Cold cost case on main: $streak. $streak_why" >&2
+  echo "Cold cost case over main's last runs: $drift. $drift_why" >&2
+  printf 'cold-streak=%s\ncold-streak-why=%s\ncold-drift=%s\ncold-drift-why=%s\n' \
+    "$streak" "$(printf '%s' "$streak_why" | tr '\n' ' ')" "$drift" "$(printf '%s' "$drift_why" | tr '\n' ' ')"
   exit 0
 }
-[ -n "$repo" ] || answer unmeasured "no repository was named, so main's history was not read."
-command -v jq > /dev/null 2>&1 || answer unmeasured "jq is not installed, so GitHub's answers could not be read."
+neither(){ # neither <why>: main's history could not be read, so neither question has an answer
+  streak=unmeasured; streak_why="$1"; drift=unmeasured; drift_why="$1"
+  finish
+}
+[ -n "$repo" ] || neither "no repository was named, so main's history was not read."
+command -v jq > /dev/null 2>&1 || neither "jq is not installed, so GitHub's answers could not be read."
 
-commits="$("$gh" api "repos/$repo/commits?sha=main&per_page=$LOOKBACK" 2> /dev/null)" \
-  || answer unmeasured "could not list main's commits (the commits API call failed)."
+commits="$("$gh" api "repos/$repo/commits?sha=main&per_page=$DRIFT_LOOKBACK" 2> /dev/null)" \
+  || neither "could not list main's commits (the commits API call failed)."
 pairs="$(jq -r '.[] | "\(.sha) \(.commit.tree.sha)"' <<< "$commits" 2> /dev/null)" \
-  || answer unmeasured "could not read the commits API's answer."
-[ -n "$pairs" ] || answer unmeasured "the commits API listed no commit on main."
+  || neither "could not read the commits API's answer."
+[ -n "$pairs" ] || neither "the commits API listed no commit on main."
 
-dl_root="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cold-streak.XXXXXXXX")" || answer unmeasured "could not make a folder to download records into."
+dl_root="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cold-streak.XXXXXXXX")" || neither "could not make a folder to download records into."
 trap 'rm -rf "$dl_root"' EXIT
 
-read_n=0; skipped=0; seen=""; trees=" "
+# Without its reader no run's note can be read, which is said once, in words, and not once per tree.
+reader_missing=""
+command -v python3 > /dev/null 2>&1 || reader_missing="python3 is not installed"
+[ -f "$ROWS" ] || reader_missing="${reader_missing:+$reader_missing and }tools/gate-cost-rows.py is not beside this tool"
+
+# cold_share <a run's downloaded records>: its first cold reading as a share of the limit the run
+# printed, to three places, or nothing where the run handed back no one reading with a limit.
+cold_share(){
+  local notes="$1/cold-notes.txt" rows n
+  find "$1" -name cold-cost.txt -type f -exec cat {} + > "$notes" 2> /dev/null
+  [ -s "$notes" ] || { echo "    no part of it handed back a cold reading." >&2; return 0; }
+  rows="$(python3 -B "$ROWS" rows "$notes" 2> /dev/null | awk -F'\t' '$2 == "suite-cold"')"
+  n="$(grep -c . <<< "$rows" || true)"
+  [ "${n:-0}" -eq 1 ] || { echo "    its parts handed back ${n:-0} cold readings where one is expected, so none was read." >&2; return 0; }
+  awk -F'\t' '{ split($5, r, ", "); if ($3 ~ /^[0-9][0-9.]*$/ && $3 + 0 > 0 && r[1] ~ /^[0-9][0-9.]*$/) printf "%.3f\n", r[1] / $3 }' <<< "$rows"
+}
+
+# The streak reads the newest LOOKBACK commits and stops at its answer; the walk goes on, as far as
+# DRIFT_LOOKBACK, until the second question has its runs. read_n and skipped are the streak's own.
+read_n=0; skipped=0; seen=""; trees=" "; idx=0
+shares=""; share_n=0; share_names=""; bare=0; bare_names=""; unread=0
+streak_open(){ [ -z "$streak" ] && [ "$idx" -le "$LOOKBACK" ]; }
+drift_open(){ [ -z "$reader_missing" ] && [ "$share_n" -lt "$DRIFT_RUNS" ] && [ "$bare" -le "$DRIFT_BARE_MAX" ]; }
+skip(){ # skip <why>: this commit's tree could not be read, for either question
+  echo "  $short: skipped, $1" >&2
+  unread=$((unread + 1))
+  if streak_open; then skipped=$((skipped + 1)); fi
+}
 while read -r sha tree; do
   [ -n "$sha" ] || continue
+  idx=$((idx + 1))
+  if ! streak_open && ! drift_open; then break; fi
   short="${sha:0:10}"
   # Two commits holding one tree (a revert and its reapply, an empty commit) were proved by one run,
   # so the tree is read once: counted twice it would stand for two trees of the streak.
-  case "$trees" in *" $tree "*) echo "  $short: skipped, its tree was read already for a newer commit." >&2; skipped=$((skipped + 1)); continue ;; esac
+  case "$trees" in *" $tree "*) skip "its tree was read already for a newer commit."; continue ;; esac
   trees="$trees$tree "
   arts="$("$gh" api "repos/$repo/actions/artifacts?name=green-tree-$tree&per_page=20" 2> /dev/null)" \
-    || { echo "  $short: skipped, the search for its tree's green record failed." >&2; skipped=$((skipped + 1)); continue; }
+    || { skip "the search for its tree's green record failed."; continue; }
   run_id="$(jq -r '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' <<< "$arts" 2> /dev/null)"
   [[ "$run_id" =~ ^[0-9]+$ ]] \
-    || { echo "  $short: skipped, no live green record of its tree (its run failed, is still running, or the record expired)." >&2; skipped=$((skipped + 1)); continue; }
+    || { skip "no live green record of its tree (its run failed, is still running, or the record expired)."; continue; }
   parts="$("$gh" api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" 2> /dev/null | jq -r '[.jobs[] | select(.name | startswith("suites part"))] | length' 2> /dev/null)"
   recs="$("$gh" api "repos/$repo/actions/runs/$run_id/artifacts?per_page=100" 2> /dev/null | jq -r '[.artifacts[] | select(.expired == false) | select(.name | startswith("part-unmeasured-")) | .name] | unique | length' 2> /dev/null)"
   if ! [[ "$parts" =~ ^[0-9]+$ ]] || ! [[ "$recs" =~ ^[0-9]+$ ]] || [ "$parts" -eq 0 ] || [ "$recs" -ne "$parts" ]; then
-    echo "  $short: skipped, run $run_id handed back ${recs:-no} record(s) of unmeasured parts for ${parts:-an unknown number of} part(s)." >&2
-    skipped=$((skipped + 1)); continue
+    skip "run $run_id handed back ${recs:-no} record(s) of unmeasured parts for ${parts:-an unknown number of} part(s)."
+    continue
   fi
   d="$dl_root/$run_id"
   mkdir -p "$d"
-  "$gh" run download "$run_id" -R "$repo" -p 'part-unmeasured-*' -D "$d" > /dev/null 2>&1 \
-    || { echo "  $short: skipped, run $run_id's records of unmeasured parts could not be downloaded." >&2; skipped=$((skipped + 1)); continue; }
+  "$gh" run download "$run_id" -R "$repo" -p 'part-unmeasured-*' -p 'part-cold-cost-*' -D "$d" > /dev/null 2>&1 \
+    || { skip "run $run_id's records could not be downloaded."; continue; }
   got="$(find "$d" -name unmeasured.tsv -type f | grep -c . || true)"
   [ "${got:-0}" -eq "$parts" ] \
-    || { echo "  $short: skipped, run $run_id's download held ${got:-0} record(s) for $parts part(s)." >&2; skipped=$((skipped + 1)); continue; }
-  read_n=$((read_n + 1))
-  if find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" \
-      '$1 == s && index(substr($0, length($1) + 2), m) == 1 { f = 1 } END { exit !f }'; then
-    echo "  $short: unmeasured in run $run_id." >&2
-    seen="$seen $short (run $run_id)"
-  else
-    answer green "main's commit $short, run $run_id, measured it, with $((read_n - 1)) unmeasured tree(s) newer than it${seen:+:$seen}."
+    || { skip "run $run_id's download held ${got:-0} record(s) for $parts part(s)."; continue; }
+  if streak_open; then
+    read_n=$((read_n + 1))
+    if find "$d" -name unmeasured.tsv -type f -exec cat {} + | awk -F'\t' -v s="$SUITE" -v m="$MARKER" \
+        '$1 == s && index(substr($0, length($1) + 2), m) == 1 { f = 1 } END { exit !f }'; then
+      echo "  $short: unmeasured in run $run_id." >&2
+      seen="$seen $short (run $run_id)"
+      if [ "$read_n" -ge "$STREAK" ]; then
+        streak=red
+        streak_why="it was unmeasured on each of main's last $STREAK readable trees:$seen. Every sample ran out of the gate's seconds on each, so whether the gate has grown past its limit is not known; read its step clock readings in those runs' logs (#3406)."
+      fi
+    else
+      streak=green
+      streak_why="main's commit $short, run $run_id, measured it, with $((read_n - 1)) unmeasured tree(s) newer than it${seen:+:$seen}."
+    fi
   fi
-  [ "$read_n" -lt "$STREAK" ] || break
+  if drift_open; then
+    share="$(cold_share "$d")"
+    if [ -n "$share" ]; then
+      echo "  $short: its first cold reading took $share of its limit in run $run_id." >&2
+      share_n=$((share_n + 1)); shares="$shares$share"$'\n'; share_names="$share_names, $short (run $run_id) $share"
+    else
+      bare=$((bare + 1)); bare_names="$bare_names, $short"
+    fi
+  fi
 done <<< "$pairs"
 
-if [ "$read_n" -ge "$STREAK" ]; then
-  answer red "it was unmeasured on each of main's last $STREAK readable trees:$seen. Every sample ran out of the gate's seconds on each, so whether the gate has grown past its limit is not known; read its step clock readings in those runs' logs (#3406)."
+if [ -z "$streak" ]; then
+  streak=unmeasured
+  streak_why="only $read_n of main's newest $LOOKBACK commits had a readable record ($skipped skipped), fewer than the $STREAK it needs, so whether it has gone unmeasured $STREAK times in a row is not known."
 fi
-answer unmeasured "only $read_n of main's newest $LOOKBACK commits had a readable record ($skipped skipped), fewer than the $STREAK it needs, so whether it has gone unmeasured $STREAK times in a row is not known."
+if [ -n "$reader_missing" ]; then
+  drift=unmeasured
+  drift_why="$reader_missing, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known."
+elif [ "$share_n" -ge "$DRIFT_RUNS" ]; then
+  # The middle one, as printed: the verdict reads the figure the words give.
+  mid="$(printf '%s' "$shares" | sort -n | sed -n "$(( (DRIFT_RUNS + 1) / 2 ))p")"
+  passed_over="${bare_names:+ Passed over, having no reading: ${bare_names#, }.}"
+  if awk -v m="$mid" -v l="$DRIFT_LIMIT" 'BEGIN { exit !(m + 0 > l + 0) }'; then
+    drift=red
+    drift_why="the middle one of main's last $DRIFT_RUNS trees with a cold reading took $mid of its limit, past $DRIFT_LIMIT. Each run's first reading over the limit that run was held to, newest first: ${share_names#, }.$passed_over One run passes alone up to 1.000 of its limit, or reads as unmeasured on a slow runner, so every one of these can be green; together they say judging the command has grown dearer and stayed so (#3863)."
+  else
+    drift=green
+    drift_why="the middle one of main's last $DRIFT_RUNS trees with a cold reading took $mid of its limit, at or under $DRIFT_LIMIT. Each run's first reading over the limit that run was held to, newest first: ${share_names#, }.$passed_over"
+  fi
+else
+  drift=unmeasured
+  drift_why="only $share_n of main's newest $DRIFT_LOOKBACK commits had a cold reading ($bare without one${bare_names:+: ${bare_names#, }})$([ "$bare" -le "$DRIFT_BARE_MAX" ] || printf ', where it stopped looking')$([ "$unread" -eq 0 ] || printf ', and %s more could not be read at all' "$unread"), fewer than the $DRIFT_RUNS it needs, so whether the case has run slow across them is not known."
+fi
+finish

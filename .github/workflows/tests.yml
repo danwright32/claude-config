@@ -96,6 +96,9 @@ jobs:
       # elsewhere. The fan in's verdict reads them.
       cold-streak: ${{ steps.cold-streak.outputs.cold-streak }}
       cold-streak-why: ${{ steps.cold-streak.outputs.cold-streak-why }}
+      # The same tool's second answer (#3863): whether the case ran slow over main's last nine runs.
+      cold-drift: ${{ steps.cold-streak.outputs.cold-drift }}
+      cold-drift-why: ${{ steps.cold-streak.outputs.cold-drift-why }}
     steps:
       # First, as in the parts job, where the runner reads it (claude-config#1901).
       - name: Record when the job started
@@ -150,6 +153,15 @@ jobs:
       # unmeasured when the history cannot be read. On pushes to main only, here because this job
       # alone may read the Actions API; it never fails this job, and the fan in's verdict turns red
       # on its answer. A tool that exits non zero or runs past its time is an unmeasured answer.
+      #
+      # AND RUNNING SLOW OVER MAIN'S LAST RUNS (claude-config#3863). One run is held to a limit that
+      # follows its runner's speed (Dan's choice of 2026-11-27), with headroom for one run's scatter,
+      # so a steady rise under that headroom passes on every run. The same tool, on the same walk,
+      # reads the cold reading each of those runs handed back (part-cold-cost-<part>, below) and
+      # answers a second pair of lines, cold-drift and cold-drift-why: red when the middle one of the
+      # newest nine took more of its own limit than the DRIFT_LIMIT setting in the tool, unmeasured
+      # when fewer than nine had a reading. It reads nine trees where the streak often stopped at
+      # one, each three API calls and one download, inside the same 150 seconds.
       - name: Was main's cold cost case measured lately
         id: cold-streak
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -162,7 +174,7 @@ jobs:
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
-            printf 'cold-streak=unmeasured\ncold-streak-why=the check of main'"'"'s recent runs itself exited %s, so they were not read.\n' "$rc" > "$RUNNER_TEMP/cold-streak.out"
+            printf 'cold-streak=unmeasured\ncold-streak-why=the check of main'"'"'s recent runs itself exited %s, so they were not read.\ncold-drift=unmeasured\ncold-drift-why=the check of main'"'"'s recent runs itself exited %s, so they were not read.\n' "$rc" "$rc" > "$RUNNER_TEMP/cold-streak.out"
           fi
           cat "$RUNNER_TEMP/cold-streak.out"
           cat "$RUNNER_TEMP/cold-streak.out" >> "$GITHUB_OUTPUT"
@@ -558,6 +570,38 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # THE COLD COST READING, KEPT FOR THE CHECK OVER MAIN'S LAST RUNS (claude-config#3863). The
+      # drafts gate's suite prints its cold cost case's readings and the limit this runner got as one
+      # note, which run-all-tests shows under the passing suite, and until this the part's log was
+      # the only place it lived. tools/ci-cold-cost-streak.sh holds that case over main's last nine
+      # runs, so the one part that ran the suite keeps the line and hands it on, kept the seven days
+      # the tree's green record is. A part whose log holds no such line keeps nothing and uploads
+      # nothing: an empty record would read as a run with a reading that could not be read. Neither
+      # step can turn a part red. Priced on 2026-11-28: a grep of one log on every part, and one
+      # upload of about a kilobyte from one part of each full run, on a Linux runner (multiplier 1,
+      # free on this public repository).
+      - name: Keep this part's cold cost reading
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        run: |
+          rm -f "$RUNNER_TEMP/cold-cost.txt"
+          if grep -F 'bash tests/test-claude-sync.sh from an empty cache: at ' "$RUNNER_TEMP/run-all-tests.log" > "$RUNNER_TEMP/cold-cost.part"; then
+            mv "$RUNNER_TEMP/cold-cost.part" "$RUNNER_TEMP/cold-cost.txt"
+          else
+            rm -f "$RUNNER_TEMP/cold-cost.part"
+            echo "This part's log holds no cold cost reading, so it hands none on."
+          fi
+
+      - name: Hand this part's cold cost reading to the check over main's last runs
+        if: ${{ !cancelled() && needs.deal.outputs.reused-run == '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: part-cold-cost-${{ matrix.part }}
+          path: ${{ runner.temp }}/cold-cost.txt
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: The measured timings were actually used
         if: needs.deal.outputs.reused-run == ''
         # #203 and #144 both decide how work is divided from stored measurements, and the cache
@@ -715,18 +759,28 @@ jobs:
           PARTS: ${{ needs.parts.result }}
           COLD_STREAK: ${{ needs.deal.outputs.cold-streak }}
           COLD_STREAK_WHY: ${{ needs.deal.outputs.cold-streak-why }}
+          COLD_DRIFT: ${{ needs.deal.outputs.cold-drift }}
+          COLD_DRIFT_WHY: ${{ needs.deal.outputs.cold-drift-why }}
         run: |
           echo "deal: $DEAL; parts: $PARTS"
           if [ "$DEAL" != success ] || [ "$PARTS" != success ]; then
             echo "Not every job that runs the suites passed (the deal $DEAL, the parts $PARTS), so neither do the suites. The failing part's own log names the suite." >&2
             exit 1
           fi
-          # Main's cold cost case (#3406), answered by the deal job on a push to main only.
+          # Main's cold cost case (#3406, #3863), both answered by the deal job on a push to main
+          # only. Each red is said before the step ends, so one never hides the other.
+          cold=0
           case "$COLD_STREAK" in
-            red) echo "::error title=Cold cost case unmeasured on main::$COLD_STREAK_WHY"; exit 1 ;;
+            red) echo "::error title=Cold cost case unmeasured on main::$COLD_STREAK_WHY"; cold=1 ;;
             unmeasured) echo "::warning title=Cold cost case streak not measured::$COLD_STREAK_WHY" ;;
             green) echo "Cold cost case on main: $COLD_STREAK_WHY" ;;
           esac
+          case "$COLD_DRIFT" in
+            red) echo "::error title=Cold cost case slow over main's last runs::$COLD_DRIFT_WHY"; cold=1 ;;
+            unmeasured) echo "::warning title=Cold cost case over main's last runs not measured::$COLD_DRIFT_WHY" ;;
+            green) echo "Cold cost case over main's last runs: $COLD_DRIFT_WHY" ;;
+          esac
+          [ "$cold" -eq 0 ] || exit 1
 
       # On a reuse (claude-config#2690) the verdict above still runs, and this says, in the log and
       # on the run's summary page, which run and commit the green stands on. Nothing below runs.
