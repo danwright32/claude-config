@@ -325,18 +325,18 @@ export const CARRIED_RETRIES = 3
 
 /**
  * The one reason written when the steps card is held because this session pinned it while Dan was
- * away: manual steps' own words, then that nothing was asked and what the card waits for.
+ * away or asleep: manual steps' own words, then that nothing was asked and what the card waits for.
  */
 export const awayReason = (): string =>
   `the card could not be shown (${AWAY_HELD}); the session has pinned them already, so it was not asked to check them, and the card can follow at a later quiet turn end once they are showing`
 
 /**
  * The one reason written when the steps card holds carried steps nobody has checked: it names the
- * carried card in manual steps' own words, then says what was done about it. `asked`: the prompt above entered now. `asked
- * before`: it entered earlier under this request and the answer is still held. `failed`: it could
- * not be sent, and why, with whether it is tried again while the session stays idle
- * (`isTriedAgain`) or the tries allowed there are used up. The asked reason promises the card only
- * under what the code needs for it, the same two things the prompt's comment above names.
+ * carried card in manual steps' own words, then says what was done about it. `asked`: the prompt
+ * above entered now. `asked before`: it entered earlier under this request and the answer is still
+ * held. `failed`: it could not be sent, and why, with whether it is tried again while the session
+ * stays idle (`isTriedAgain`) or the tries allowed there are used up. The asked reason promises
+ * the card only under what the code needs for it: each step pinned as it was kept, and Dan at home.
  */
 export const carriedReason = (how: 'asked' | 'asked before' | { failed: string; isTriedAgain: boolean }): string => {
   const held = `the card could not be shown (${CARRIED_HELD})`

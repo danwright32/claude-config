@@ -141,7 +141,8 @@ export type ManualSteps = {
   finish: (input: { title: string }) => Promise<{ isFinished: boolean }>
   /**
    * Takes the unfinished step titled `title` off as withdrawn (#3770), drawn "taken off, not done",
-   * never as done; the card goes when nothing is left on it. False when there is none.
+   * never as done; the card goes when nothing is left on it. A step for this session alone on a
+   * held card, which is drawn nowhere, leaves the card outright (#3817). False when there is none.
    */
   withdraw: (input: { title: string }) => Promise<{ isWithdrawn: boolean }>
 }

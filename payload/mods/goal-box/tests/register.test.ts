@@ -1205,14 +1205,13 @@ test("undone steps that sessions working in other projects left under this folde
   expect(w.pinned).toHaveLength(1)
 })
 
-// #3817. Dan's first real test of the card ran in a folder with five undone steps kept from earlier
-// sessions, none checked by the test session. Manual steps holds such a card, and any step added to
-// it, until the session has checked the steps and pinned them again, which only a standing note
-// asked for, so the close card could not show there until the session did that by itself. His
-// answer on 2026-11-27: "Ask the session to check first". The session is sent one prompt of its own
-// per request of his, the close step just added to the held card is taken back, and the card can
-// follow at a later quiet turn end once the steps are showing. `OTHERS` is the shape his session
-// held: steps other sessions pinned, which hold nothing by themselves. The stand in for manual
+// #3817. Manual steps holds a card of steps kept from earlier sessions, and any step added to it,
+// until the session has checked the steps and pinned them again. Only a standing note asks for
+// that, so the close card cannot show there until the session does it unasked. So the session is
+// sent one prompt of its own per request of Dan's, the close step just added to the held card is
+// taken back, and the card can follow at a later quiet turn end once the steps are showing.
+// `OTHERS` is such a card: steps other sessions pinned, which hold nothing by themselves, and none
+// of this session's own. The stand in for manual
 // steps here only answers held or shown: that a step pinned under another title or link becomes
 // this session's own is manual steps' rule, held by its own tests and by
 // tests/test-close-card-carried-reason.sh.
