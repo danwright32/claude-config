@@ -2721,6 +2721,32 @@ both are refused, as they always were (asked of main's gate and of this one with
 commands on 2026-11-28). Taking it out there lets through commands the gate refuses today, so it
 is a choice of its own and is pinned by two cases until it is made.
 
+The text a symbolic link holds is not a file written (#3775). `ln -s A B` writes one thing, the
+link `B`; `A` is the text `B` holds. The reading of a script file placed `A` as a file the script
+writes, so the rule for a file with more than one name (#3537) refused a script that makes a link
+to such a file, in whatever folder it ran: a test script of another repository that links to a
+system program in a temporary folder, with a watcher live from another clone. Before script files
+were read at all, that run was let through. The text is now carried behind a mark of its own. It
+is still judged by where it is, by its words and by its real path, because a link INTO a payload
+folder is a second name for it and stays refused, and a real path that cannot be read stays
+refused. It is no longer asked how many names the file there has. Which words are text: every
+name of a whole `ln` command but the last where an option makes the link symbolic and none names
+the folder first (`-t`), and the one name where there is only one; and the quoted paths beside a
+link call where every such call in the text makes a symbolic link (`os.symlink`, `symlinkSync`,
+`File.symlink`, a list of words starting `"ln", "-s"`). The link's own name is placed as it was.
+
+A second reading rides on the same mark. A command of a shell script file whose program is no
+shell and no interpreter, and whose next command is none either, hands its quoted strings to
+nothing this gate follows, so a link call or an `ln` command inside one is text the script holds
+and not a command it runs. Its paths are still judged by where they are, which keeps the answer of
+2026-11-26 for a made up link command handed to a function beside a payload path; they are not
+asked how many names they have. What this lets through, on purpose: a hard link to a file with
+more than one name made by a string a function later runs, or one a variable carries to an
+interpreter on another line. Neither names a payload path, and before script files were read
+both were let through. Not changed: a hard link in text that runs, the same commands typed
+directly (the reading of a typed command refuses a symbolic link to a file with more than one
+name, as it did before script files were read), and a link command whose options are a value.
+
 Measured 2026-11-26 on the personal MacBook at a load of about 8 to 10, two rounds of 15 samples
 an arm: a command with no interpreter went from a median of 127 to 128 ms to 133 to 134 ms; a
 copy typed directly from 197 to about 210 ms (the real path step now loads two more modules); an

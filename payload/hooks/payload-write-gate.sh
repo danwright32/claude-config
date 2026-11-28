@@ -619,11 +619,16 @@ def add(tok, base):
 # taken for a write. Text that only looks like a path ("text/plain", a web address) names nothing,
 # which is an answer, so it refuses nothing.
 MAYBE = "\x03"
-def add_maybe(tok, base):
+# THE TEXT A SYMBOLIC LINK HOLDS (claude-config#3775). ln -s A B writes B, and A is only the text B
+# holds. Behind this mark a path is still judged by where it is, by its words and by its real
+# path, since a link into a payload folder is a second name for it; it is never judged for how
+# many names the file there has, because making the link writes nothing through any of them.
+TEXT = "\x05"
+def add_maybe(tok, base, written=True):
     p, known = place(tok, base)
     if p and known:
         raw = unfolded(tok, base)
-        targets.append(MAYBE + (raw or p))
+        targets.append(MAYBE + ("" if written else TEXT) + (raw or p))
 
 # Every line is read as shell, a heredoc body line included (Dan, 2026-11-02, "Also read heredoc
 # text", claude-config#2080). A body is data the shell never runs, so the text a > b in one can be refused
@@ -1388,13 +1393,13 @@ INTERPRETER_OPTIONS = {
 }
 BARE_LINK = r"(?<![A-Za-z0-9_.])(?:sym)?link\s+[\"\x27$@]"
 
-def add_placed(tok, base):
+def add_placed(tok, base, written=True):
     p, known = place(tok, base)
     if p and known:
-        targets.append(p)
+        targets.append(p if written else TEXT + p)
         raw = unfolded(tok, base)
         if raw and raw != p:
-            targets.append(raw)
+            targets.append(raw if written else TEXT + raw)
 
 def interpreter_file(text):
     """(the interpreter, the script file it is given) for one command, or None: an inline script,
@@ -1471,11 +1476,36 @@ def file_text(p):
     except OSError as e:
         return None, e.strerror or "it could not be opened"
 
-def script_links(text, base, bare):
+SYMBOLIC_CALL = re.compile(r"symlink|(?<=FileUtils\.)ln_sf?\b|(?<=[\"\x27])ln(?=[\"\x27]\s*,\s*[\"\x27]-[A-Za-z]*s[A-Za-z]*[\"\x27])")
+RUNS_A_STRING = re.compile(r"(?:python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun|osascript|[a-z]*sh|eval|source|\.|exec|"
+                           r"command|builtin|env|sudo|xargs|find|parallel|time|nice|nohup|timeout|g?awk|sed|make|npx|uv|docker)\Z")
+
+def only_text(text, after):
+    """True for a command of a shell script file whose quoted strings no shell or interpreter is
+    handed: its program is none, and the command after it, which may read what it prints, is none.
+    A link call or a link command in such a string is text the script holds, not a command of it."""
+    for t in (text, after):
+        try:
+            words = _sw.shell_split(_sw.command_rest(t)[0])
+        except Exception:
+            return False
+        if words and RUNS_A_STRING.match(words[0].rsplit("/", 1)[-1]):
+            return False
+    return True
+
+def script_links(text, base, bare, quoted=False):
     """The links a python, perl, ruby, node, php, deno or bun script makes, from its text: each quoted payload
     path it names, and each other quoted path by where it really is, when it calls anything that
-    makes a link; and the words of an ln command it runs as a string."""
-    if any(re.search(p, text) for p in LINK_CALLS + ((BARE_LINK,) if bare else ())):
+    makes a link; and the words of an ln command it runs as a string. quoted says the text is one
+    no shell or interpreter is handed (only_text)."""
+    calls = LINK_CALLS + ((BARE_LINK,) if bare else ())
+    if any(re.search(p, text) for p in calls):
+        # A quoted path beside the call is one the script may write through only where some call
+        # makes a hard link, in text that runs. A call that makes a symbolic link writes through
+        # no name that is there already: it holds its first path as text, and its second is a
+        # new name or takes the place of one, which changes no file.
+        soft = SYMBOLIC_CALL.sub("S", text)
+        written = not quoted and any(re.search(p, soft) for p in calls)
         named, n = set(), 0
         for m in re.finditer(SCRIPT_PATH, text):
             add_placed(m.group(1), base)
@@ -1488,12 +1518,12 @@ def script_links(text, base, bare):
                 untold("a script file naming more than %d paths beside a call that makes a link" % MAYBE_MAX,
                        "payload-write-gate.sh could not tell where all of them really are: it asks for at most %d." % MAYBE_MAX, base)
                 break
-            add_maybe(m.group(1), base)
+            add_maybe(m.group(1), base, written)
     for m in re.finditer(LN_STRING, text):
         # LN_STRING stops at the first quote mark of either kind. Stopped at one unlike the mark
         # the string opened with, it is not read to its end, and its words are placed as written.
         whole = text[m.start(1) - 1] == text[m.end() - 1]
-        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole)
+        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole, quoted)
 
 # A REDIRECTION IS NO WORD OF A LINK COMMAND (claude-config#3775). The shell takes every
 # redirection out of a command before the program is given its words, so one left among them is
@@ -1563,12 +1593,31 @@ def redirection_writes(r, crude):
             pass
     return r.split()
 
-def place_link(text, base, crude, shell=True, whole=True):
+def held_as_text(words, named):
+    """How many of the names of one whole link command are text the link holds: every name but
+    the last where an option written before any -- makes the link symbolic, and the one name
+    where there is only one. None where no option does, or one names the folder first (-t), so
+    that the last name is no link."""
+    options = []
+    for w in words[1:]:
+        if w == "--":
+            break
+        if w.startswith("-"):
+            options.append(w)
+    if any(re.match(r"-[A-Za-z]*t|--target", w) for w in options):
+        return 0
+    if not any(w == "--symbolic" or re.match(r"-[A-Za-z]*s[A-Za-z]*\Z", w) for w in options):
+        return 0
+    return max(len(named) - 1, 1)
+
+def place_link(text, base, crude, shell=True, whole=True, quoted=False):
     """Place what one link command writes: each word it is given that is no option, the link it
     makes in the folder it runs in when it is given one name, and what its redirections write.
     text starts at the command name. crude cuts its words at blanks alone, as the text of a string
     or of a large script was always cut. With no shell to read it nothing is a redirection. A
-    text that is not the whole command cannot say how many names the command is given."""
+    text that is not the whole command cannot say how many names the command is given. A name
+    that is the text a symbolic link holds, or stands in a string nothing is handed to run
+    (quoted), is placed as text: judged by where it is, never as a file written (TEXT)."""
     bare, taken = text, []
     if shell:
         try:
@@ -1584,8 +1633,9 @@ def place_link(text, base, crude, shell=True, whole=True):
     if words is None:
         words = bare.split()
     named = [w for w in words[1:] if not w.startswith("-")]
-    for w in named:
-        add_placed(w, base)
+    texts = len(named) if quoted else held_as_text(words, named) if whole else 0
+    for k, w in enumerate(named):
+        add_placed(w, base, k >= texts)
     if whole and len(named) == 1:
         # The link is called by the last part of the one name it is given. Where that part is a
         # value the folder is still known, and the folder is placed.
@@ -1708,7 +1758,7 @@ try:
     # other wrapper: the commands of a file follow its record, so the last record at the depth
     # above is the one that runs them.
     runner = {}
-    for d, text, wrapper, why, depth in every:
+    for at, (d, text, wrapper, why, depth) in enumerate(every):
         b = move(d, cwd) if d else cwd
         is_own = left.get((d, text, depth), 0) > 0
         if is_own:
@@ -1717,7 +1767,8 @@ try:
             # A command of a script file: a link it makes, and what its output redirections write.
             shell_links(text, b)
             shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth)
-            script_links(text, b, bool(TICK_LANGUAGE.search(text)))
+            script_links(text, b, bool(TICK_LANGUAGE.search(text)),
+                         only_text(text, every[at + 1][1] if at + 1 < len(every) else ""))
         if wrapper or is_own:
             # A test left open by one file covers no command of another.
             open_past_quotes[0] = 0
@@ -1886,7 +1937,7 @@ cwd = os.environ.get("GATE_CWD") or os.getcwd()
 ASK =sys.platform == "darwin"
 F_GETPATH = getattr(fcntl, "F_GETPATH", 50)
 O_EVTONLY = getattr(os, "O_EVTONLY", 0x8000)
-UNREAD, NAMES, MAYBE, UNTOLD = "\x01", "\x02", "\x03", "\x04"
+UNREAD, NAMES, MAYBE, UNTOLD, TEXT = "\x01", "\x02", "\x03", "\x04", "\x05"
 # A DESTINATION WRITTEN AS A PATTERN (claude-config#3689). rm pay*/hooks/x.sh names no payload
 # folder and removes a payload file: the shell writes the pattern out as the files it matches, and
 # the text judged here was the pattern. So a destination holding a pattern is written out the same
@@ -2000,9 +2051,10 @@ def real(p, depth=0):
 
 out = []
 
-def judge(a, line):
+def judge(a, line, written=True):
     """Add what the destination a really is to out: its real path when that is under a payload
-    folder, or that it could not be read, or that it is a file with more than one name."""
+    folder, or that it could not be read, or that it is a file with more than one name. The last
+    is asked only of a file that is written: the text a symbolic link holds is not."""
     try:
         r, st = real(a)
     except Unread as e:
@@ -2019,20 +2071,26 @@ def judge(a, line):
         return
     if "/payload/" in r + "/" and r != line:
         out.append(r)
-    if st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+    if written and st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
         out.append(NAMES + a + "\t" + str(st.st_nlink))
 
 for line in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"):
     if not line:
         continue
     maybe = line.startswith(MAYBE)
+    t = line[1:] if maybe else line
+    # Text a symbolic link holds is passed on as the path it names, to be judged by its words as
+    # any path is, and its real path is asked for all but the count of its names.
+    written = not t.startswith(TEXT)
+    if not written:
+        t = t[1:]
+        line = MAYBE + t if maybe else t
     if not maybe:
         out.append(line)
     if line.startswith("?") or line.startswith("/dev/") or line.startswith(UNTOLD):
         continue
-    t = line[1:] if maybe else line
     a = t if t.startswith("/") else os.path.join(cwd, t)
-    judge(a, line)
+    judge(a, line, written)
     if maybe or not any(c in a for c in "*?[{"):
         continue
     # Written as a pattern: each file it matches at this moment is judged as that file typed directly is.
@@ -2047,7 +2105,7 @@ for line in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"):
                      "at most %d of the files a pattern expands to, and none below a **." % GLOB_MAX + "\t" + d)
     if not more:
         for g in found:
-            judge(g, line)
+            judge(g, line, written)
 seen = []
 for t in out:
     if t not in seen:
@@ -2100,6 +2158,8 @@ while IFS= read -r t; do
     # A word that only may be a path, left unresolved because the watcher went between two
     # readings of it: with no watcher nothing below would refuse it either.
     $'\x03'*) continue ;;
+    # The text a symbolic link holds, left marked for the same reason: judged by its words.
+    $'\x05'*) t="${t#?}" ;;
     /*) ;;
     *)  t="$cwd/$t" ;;
   esac

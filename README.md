@@ -906,9 +906,14 @@ read, so `2>/dev/null` is no file it writes. A link command given one name makes
 folder it runs in and is judged there, except in three forms, which are let through: in a string,
 a second command written against the redirection (`2>/dev/null;true b`), a value beside the name
 (`ln $FLAGS a`), and a name that starts with a dash after `--`. A string a script cuts into words
-itself (`.split()`) is run with no shell, so each of its words is judged as written (#3775). A
-script line whose redirections cannot be read is refused in its own words only when the call
-names a `payload/` path or runs inside a payload folder. Each loop is held to
+itself (`.split()`) is run with no shell, so each of its words is judged as written (#3775). The
+text a symbolic link of a script file holds (the `A` of `ln -s A B`, the first path of
+`os.symlink`) is judged by where it is, so a link into a payload folder is still refused, and
+never under the rule for a file with more than one name: making the link writes only the link.
+The same holds for a path in a quoted string of a shell script that no shell or interpreter is
+handed. The link's own name, a hard link, and the same command typed directly are judged as
+before. A script line whose redirections cannot be read is refused in its own words only when
+the call names a `payload/` path or runs inside a payload folder. Each loop is held to
 a count, a limit set in the gate and not a measurement (256 command strings, 4,000 characters of
 one string, 512 files of a pattern, 8 script files, 256 quoted paths of one script file that makes
 a link).
