@@ -767,9 +767,8 @@ case "$out" in *clean-asks-twice*|*clean-says-it*) check "#3673: a mod asking th
 # #3673: the rule goes by trying, never by one spelling. Every pattern and every search text in a
 # mod's hooks is tried against Claude Code's sentence and against other sentences that share its
 # words, so a reader of that sentence fails however it is spelled, and a mod that only says the
-# words, or reads another service's, passes. The first seven planted readers and the first five
-# honest mods are the fixtures of the independent review of the change that added the rule, which
-# the rule as first written failed 2 of 7 and 2 of 5 of.
+# words, or reads another service's, passes. A rule that goes by one spelling passes a planted
+# reader spelled another way and fails an honest mod that holds the spelling.
 M9R="$TMPROOT/m9-unanswered-tried"
 mkmodsrc "$M9R" planted-old-copy "const UNANSWERED = /\bdid not answer within \d+ ?ms\b/
 export const twice = async ask => { try { return await ask() } catch (err) { if (!UNANSWERED.test(String(err))) throw err } return ask() }"

@@ -414,7 +414,8 @@ const fromAgent = new Set<string>()
 type Watched = { path: string; tree: string; name: string; before: string | undefined; files: ModFile[]; beyond?: ModFile[] | null; tsx?: true; record?: true }
 // The main session's passing shell calls with files to read again once they ran, by tool_use_id: set
 // by the tool.check hook, which judges them, and taken by the tool.call hook around them. With each,
-// the call's one second ask of mod-kit, so the look after the call ran gets no second one (#3673).
+// the call's one second ask of mod-kit, which the look after the call ran shares: a read there is
+// asked again only where no read of the judgement was (#3673).
 const watching = new Map<string, { watch: Watched[]; asks: SecondAsk }>()
 const WATCH_MAX = 64
 // #1756: a mod's .ts hook file an Edit, MultiEdit or Write the guard let through left with a bracket
