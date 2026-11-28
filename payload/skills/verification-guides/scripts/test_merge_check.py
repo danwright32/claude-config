@@ -1803,6 +1803,28 @@ class NextSteps(unittest.TestCase):
         said(mc.verdict(f.dir, home=f.home), "GitHub's compare of %s with the head was not JSON: " % SHOT[:7],
              ". " + SHOTS_RETRY)
 
+    def pictured(self):
+        f = self.fresh()
+        f.areas = with_screens(areas_doc())
+        f.repo = {"full_name": SLUG, "private": False}
+        return f, publish_block(f)
+
+    def test_whether_the_repository_is_public_github_never_answered(self):
+        f, _ = self.pictured()
+        f.repo = None
+        out = f.judge(final=True)
+        self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+        self.assertIn("no answer from GitHub was recorded for whether this repository is public. " + NO_RUN,
+                      out["text"])
+
+    def test_the_folder_of_the_pictures_github_never_answered_for(self):
+        f, m = self.pictured()
+        f.listings = {}
+        out = f.judge(final=True)
+        self.assertEqual(shot_kinds(out), ["screenshots-github-unreadable"])
+        self.assertIn("no answer from GitHub was recorded for %s at %s, so whether its pictures exist cannot be"
+                      " told. %s" % (m["folder"], m["commit"][:7], NO_RUN), out["text"])
+
 
 class Cli(unittest.TestCase):
     def test_the_verdict_command_prints_json(self):

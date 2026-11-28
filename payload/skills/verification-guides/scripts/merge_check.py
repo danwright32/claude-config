@@ -90,8 +90,11 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # number (measured 33188 and 33261 either side of a commit that only made a file executable). Any
 # other is a symbolic link (120000), a submodule (160000) or a folder.
 REGULAR_MODES = (0o100644, 0o100755)
-# What to do about a read of GitHub that every merge needs whatever its runs: the pull request's
-# files and comments, its head commit, a guide. A new run reads them again and fails the same way.
+# What to do about a read of GitHub that a merge needs whatever its runs: the pull request's files
+# and comments, its head commit, a guide, and for pictures an answer never recorded for whether
+# the repository is public or for their folder. A new run reads them again and fails the same way.
+# Not said where GitHub answered for the pictures' folder and could not list it: the folder may
+# not be at that commit, which no second try changes.
 AGAIN = "Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
 
 
@@ -1078,14 +1081,15 @@ class _Verdict:
                 self.need["repo"] = True
             else:
                 out["problems"].append({"kind": "screenshots-github-unreadable", "area": names, "message":
-                                        "no answer from GitHub was recorded for whether this repository is public"})
+                                        "no answer from GitHub was recorded for whether this repository is public. "
+                                        + AGAIN})
         for want in out["need"]["listings"]:
             if not final:
                 self.need["listings"].append(want)
             else:
                 out["problems"].append({"kind": "screenshots-github-unreadable", "area": names, "message":
                                         "no answer from GitHub was recorded for %s at %s, so whether its pictures"
-                                        " exist cannot be told" % (want["folder"], want["commit"][:7])})
+                                        " exist cannot be told. %s" % (want["folder"], want["commit"][:7], AGAIN)})
         self.shots = out
 
     def changed_since(self, q, areas, touched, pr_files, final):
