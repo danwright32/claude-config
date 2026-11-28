@@ -625,7 +625,8 @@ const closeCheck = async ($: EngineInterface, seq: number, tries = 0): Promise<v
   await takeBackClose($)
   // A turn that began while the pin was out: the session is working again, so it is not asked.
   if ((await $.state.get(closeSeqRef)).value !== seq) return
-  // Pinned by this session while Dan was away: its steps are checked, and the card waits for him.
+  // Pinned by this session while Dan was away or asleep: its steps are checked, and the card waits
+  // for him.
   if (held === HELD_AWAY) return writeReasons($, false, [awayReason()], seen)
   const asked = await askToCheckCarried($, prompts)
   if (typeof asked === 'string') return writeReasons($, false, [asked], seen)
