@@ -1202,9 +1202,56 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   outstanding ("has new commits since Dan chose to leave it open"), so his answer never covers
   commits he was not asked about; a head GitHub did not give is outstanding and says so. With no
   record, #856's default holds. Any answer but Leave it open withdraws an earlier one. A picker
-  Claude asks itself through AskUserQuestion is never read as his choice, since which PR it was
-  about and what the answer meant would be inferred. Nothing is asked about a PR that cannot be
+  Claude asks itself through AskUserQuestion is never read as his choice to leave a PR open or
+  closed, since which PR it was about and what the answer meant would be inferred (the one answer
+  read from such a picker since, his pick to close a PR unmerged, is the next entry, #3779).
+  Nothing is asked about a PR that cannot be
   read or is not open, and while Dan is asleep the question is noted for his morning report.
+- A PR Dan himself chose to close unmerged (#3779). On 2026-11-26 Dan picked "Close it unmerged"
+  in a session's picker about a pull request, the session closed it, and an hour later winding down
+  sent it back to be reopened and finished: `leave_pr_open` found no recorded reason in his exact
+  answer, and he was asked again. This is the one answer read from a session's own picker, and it
+  keeps what #917 was guarding, that nothing is inferred. It is read only from the dialog's result
+  as the mod's hook on AskUserQuestion receives it, which no session can write (a closing comment,
+  `dan_said` and an answer the call carries itself never count); it must be an answer the picker
+  offered and he picked alone, in words he could read whole, whose whole wording closes the pull
+  request and says it is not merged ("Close it unmerged", "Close PR 31 without merging");
+  and the words he read must name exactly one pull request as a pull request, the answer if it
+  names one and otherwise the question. Another number the question names with a # may be a pull
+  request too, so his answer counts once GitHub has said it is none, waits (never sent back to be
+  reopened) while GitHub cannot say, and where it is one stays on the record marked `notKept`,
+  settling nothing. It is kept as the same
+  `leftOpen` record a "Leave it closed" answer makes, marked `picked`, so one rule decides what is
+  left as it is. "Leave it open" and "Leave it closed" in a session's picker are still never read.
+  An independent read of the first build, before it merged, changed four things. Begins "Close" and
+  says unmerged had been two separate tests, so an answer that closes an issue and says only that
+  the pull request stays unmerged was read as closing the pull request it leaves open: now any
+  other word in the answer (another thing closed, "later", "once") makes it no decision, and he is
+  asked. The record was
+  said nowhere until winding down refused a turn end, and not at all when its pull request was the
+  last thing outstanding: now it is said to the session and in the transcript the moment it is
+  made, withdrawn or cannot be made, and every turn end of a session holding one names the pull
+  request and quotes his answer, winding down or not, in the transcript unless that turn end's own
+  refusal already lists it as left closed. A later answer of his in a picker naming that pull
+  request while it is still open, other than to close it unmerged, withdraws it, where before
+  nothing did (GitHub is asked whether it is open only then; closed, his pick has been carried out,
+  so a picker that merely mentions it never has him asked twice). And a pull
+  request named by number alone is placed by the pull requests the session opened (one under that
+  number says which repository, two record nothing), with "PR 31 in owner/name" read as naming
+  that repository, where before another repository's pull request was recorded as this one's.
+  The review of the script that counts this reading then found one pull request named twice, in
+  words and by its link, read as two, so his answer recorded nothing. It is one now where the link
+  is to the repository its number alone is placed in, and that placing is made before the picker
+  is read, only for a number a link holds. A link to another repository's pull request of the same
+  number is still a second one (taking the link's word wherever the numbers match was the looser
+  reading, not taken: asking him is the harmless side).
+  That record now has three writers (his pick, `leave_pr_open`, and the finish check placing a
+  pick's other number), and the finish check waits on GitHub between reading it and writing it. So
+  every one of them changes the record as it stands at the moment of writing (`changeLeft`: a
+  write that lands only on the version read, made again on a newer one), and what GitHub said is
+  applied only to an answer that is still the one it was asked about. A list read earlier is never
+  written back whole: the first build did that, and an answer of his recorded during the wait was
+  written over (the lessons review of this change). The rules are `hooks/closedecision.ts`.
 - Whose branch it is (#1074). On 2026-10-11 winding down refused every stop of a Slate session on a
   branch whose PR had merged a month before, because the shared primary checkout sat on it, and
   Dan's "leave it as is", given twice, had nowhere to be recorded. A branch is the session's own only
@@ -2581,6 +2628,53 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   calls the check read, 0 whose result begins otherwise. It takes a record kept under two project
   folders once; the 22 above was counted over every folder, and whether its two extra are such
   copies was not checked.
+  What that check could not see (#3860, found by the review of pull request 3854). Four misses,
+  each of which left the turn end quiet, are closed in the reader (`hooks/turn.ts`). A refused
+  call's record over 65,536 bytes was cut down like any tool result; it is now cut down to its top
+  level fields by a scan that steps over strings and nested values, so the kind is still read from
+  the record itself and a record that only holds the words nested inside it is not taken for one.
+  A refusal further back than the 4 MB window was never read; when the window holds no record of
+  another prompt, perl now walks back from the window's start a chunk at a time, printing each user
+  record cut down, each refusal and each `steps` call, and none of Claude's texts, until it meets
+  the turn's first record. The walk has three limits: 400 MB, 1.2 seconds (under the 2 seconds its
+  caller stops it at) and what it prints (`OUT_BYTES`: 3,000,000 bytes together with the window's
+  records, which are counted first and always printed). The third is there because the engine
+  keeps only the first 4,194,304 bytes a process prints, and an answer cut there is unreadable as
+  a whole: a line for each of about 30,000 tool results before the window would pass it, and the
+  turn's last words, which the window holds, would go unread with it. At any of the three the
+  reader answers with what it read and a line saying it stopped and at which, and the log says
+  so; a turn read that way, or a read that did not finish at all, is told to the turn end
+  (`UNREAD_MARK`) with two ways out: pin what a refusal left, or say "No refused call left you
+  anything to do.", a line that stays true when no call was refused (the refusal hold's own line
+  answers it too, and this line answers that hold). A step pinned in the part that was read
+  settles it as well. A turn read part of the way is told once, and a second time only when the
+  record of the first telling is itself further back than the reader got. A read that did not
+  finish cannot look for that record, so it is told once per chain of turn ends
+  (`stop_hook_active`), which can be more than once a turn. A stretch never read and a clean turn
+  no longer look alike.
+  A transcript perl names as one it could not open still asks nothing, as before. The engine's
+  types say the call is rejected when perl cannot start or is still running at its time limit
+  (read from the types, not seen in a live session: the test engine runs no process), and that
+  counts as a read that did not finish. So does every exit that is not 0 except perl's failure to
+  open the transcript. That reason alone begins with the bare path (`<path>: No such file or
+  directory`); a failure once perl is reading begins `reading <path>:` and counts as unfinished
+  like the rest.
+  A refusal after this mod's own hold in the same turn was never asked
+  about, since a turn is held once; it is now asked about once more, and only what Claude wrote
+  after it can answer it, so the line said for the first refusal does not answer the second, and
+  the hold counts only the refusals no later line answers. The walk prints none of Claude's
+  texts, so the line said unasked right after a refusal and then followed by more than 4 MB of
+  work is not read: that turn's end still holds, once, for a refusal already answered. Each
+  further hold needs a call refused since the last, so it cannot loop. A `steps` call that failed
+  counted as answering; the reader now prints each tool result's call id and whether it is an
+  error, and a call whose result is an error answers nothing. Shapes measured on 2026-11-28 over
+  the main conversations' records of 30 days on the personal MacBook (8,528 records): no user
+  record held more than one tool result (0 of 69,470), every refused or denied call's result
+  carried `is_error` and its call's id (2,320 of 2,320), every `steps` call was a block of its own
+  carrying its id after the message's (223 of 223), none of the 223 failed, and none of the 22
+  refusal records was over 65,536 bytes. Left as it is, for Dan to decide: a prompt typed while a
+  turn runs is written under the running prompt's id (98 such prompts in those 30 days), so the
+  reader starts no new turn at it.
   A phrase stays only if what it catches are steps for Dan, so the five wordings were counted twice
   that day: as first written, and again (7,603 records, 10,501 turns) after two were narrowed to
   leave out what they had wrongly caught. Counts are turns, and "newly held" is the most it could
@@ -3119,6 +3213,57 @@ both ways as could not check). Twelve planted controls went through the same jud
 required: three that must move (held, then passed), four that change or sit beside a screen file
 (held both ways), a script file handed a live substitution (held both ways), and four that pass
 both ways. Not established: the work MacBook's records, and any call older than 2026-10-26.
+
+**A word a helper names through an operator, and a loop's word inside a substitution (#3602), for
+the design round guard: both still held, and what freeing them has to show.** Two suites of this
+repository are held for text that writes nothing. `tools/test-lessons-core-rerank.sh` hands its
+helper a page's name, and the helper prints `${3:0:1500}`: `calledWith` writes out only `$1`,
+`${1}`, `$@` and `$*`, so the body is not read and the call is judged as a program the reader does
+not know. `payload/skills/disk-full/test-disk-full-skill.sh` loops over command lines and looks
+for each with a quiet grep inside a command substitution that also prints quoted text holding a
+space. mod-kit's write reader (`eachOf`) writes the loop's word in place inside the substitution
+and gives each piece of a word holding a space as a name of its own, and the guard holds those
+names. The same loop with no quoted text in the substitution
+(`check "$(grep -q "$want" notes.txt && echo ok)"`) is not held.
+Neither is freed by a rule on the body's own words, because such a rule is not true of every
+script. A piece that stands in a command that only prints it can still be the cause of a write
+to a screen file, so a reading that writes a piece out has to hold each of these:
+- a piece as the flag, the operand or the subcommand of a command the write reader knows as a
+  reader (`sed "${2:0:2}" s/a/b/ app/*` handed `-i`, `sort "${2%X}"` handed `-oapp/page.tsxX`,
+  and the same with find, awk, git, curl and dd);
+- a printed piece that reaches a writer: inside the body (a group or a subshell that is piped, a
+  process substitution, a file the body then runs), where the helper is called (the call piped,
+  inside a substitution, sent to a file that is then run, or made by a function that is itself
+  piped), through a function of the script named `echo`, or in the command that runs the script
+  (`bash suite.sh | xargs touch`);
+- a default's or an alternative's own text, given because the shell makes none or several of a
+  word of the call (`"$@"`, a bare variable, a pattern, braces, an array, a substitution);
+- a default or a usage check that gives the call's word, where that word is a flag, a program or
+  one part of a name (`sed "${2:-x}"` handed `-i`).
+A name the reader makes inside a substitution cannot be dropped either: a loop word holding a
+space, which the substitution prints, reaches the program it is handed to
+(`mystery $(echo $pair)`, `fix "$(echo "$spec" | cut -d' ' -f2)"`), and a helper can make a name
+of the text the substitution prints.
+A reading that frees the two suites has to show three things of every script it frees: that the
+helper's commands can do no more than print or compare; that `echo` and `printf` are the shell's
+own, which means reading every file the script reads in (both suites read in
+`payload/hooks/lib/suite-deadline.sh` from outside their own folder, which `readInFile` does not
+read); and where what is printed goes, in the body, at each call, in the script and in the command
+that runs it. Every script named above is a test in `tests/suite-text.test.ts` that is held, and
+the two suites' own lines stand beside them, held too. A change that frees the suites turns those
+two into runs that pass unasked and leaves the rest held.
+Not covered either, and still held: a helper that keeps what it was handed in a local variable and writes
+a file of that name under a folder the suite made with mktemp (`make_repo` in
+test-lessons-advisory.sh), which needs the body's variables followed and the folder shown to be a
+temporary one; and the values of an array assignment (`never=( "$home/x/App.swift" )`), which
+mod-kit's pipeline gives as commands of their own, so a value with a space in it is read as a
+program handed a file. Reading an array's values as no commands is a change to mod-kit's write
+reader, which every guard that reads writes shares, and two calls that do change a screen file
+are held today through that reading: an array holding a command that is run afterwards
+(`cmd=( prettier --write app/page.tsx ); "${cmd[@]}"`) and an array of names handed to a program
+the reader does not know (`files=( notes.txt app/page.tsx ); mystery "${files[@]}"`). The guard
+gives the array's own line as its reason for both, as it does for an array nothing uses. A fix
+has to go on holding the two, and `tests/suite-text.test.ts` holds a test for them.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
