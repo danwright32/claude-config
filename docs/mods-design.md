@@ -286,7 +286,11 @@ is judged on the second answer by the same rules. Nothing is let through on a fa
 again when asked a second time", which a later count can tell from a refusal after one ask, and a
 read failing in any other words refuses at once, as does the registry's own refusal inside its 8
 seconds, seen 0 times in those records. Not known: how often the second ask answers, which leaves
-no trace in a session record.
+no trace in a session record. Since 2026-11-28 one call has one second ask in all, whichever of
+those reads takes it: a later read of the same call left unanswered refuses the call at once,
+saying an earlier read had already been asked twice, so a call's reads cannot each wait again
+(the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
+why). Every case this guard's tests held before that day gives the same answer after it.
 
 A session silent for five minutes counts as closed; its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
@@ -5670,22 +5674,42 @@ reader and the repository's name.
   None of that was true of a file the walk would have found in no checkout, such as one in the
   session's scratchpad. That wording has no "could not check this call" in it, so the counts on
   this issue before 2026-11-28 could not see those 5 calls.
-- **The change.** Each of the six reads is asked a second time when the first ask got no answer,
-  through mod-kit's one copy (`hooks/reask.ts`, which the collision guard now asks through too),
-  and the call is judged on the second answer by the same rules.
+- **The change.** A read is asked a second time when its first ask got no answer, through
+  mod-kit's one copy (`hooks/reask.ts`, which the collision guard now asks through too), and the
+  call is judged on the second answer by the same rules.
+- **One call, one second ask.** A call asks several of the six reads, and each second ask can wait
+  as long as the first. So a call has one second ask in all (`secondAsk`, made where a hook starts
+  on the call and handed to every read of it; the collision guard's calls have the same). The
+  first read of a call left unanswered takes it. A later read of that call left unanswered is not
+  asked again and fails at once, as it does with no second ask at all, its words ending "and not
+  asked again, since an earlier read in this call had already been asked twice". With a second ask
+  for each read, the independent review of this change (2026-11-28) drove one call through 13
+  silences on a stand in for mod-kit where the code before the change held at the first.
 - **Nothing is let through on a failure.** A second silence holds the call as before, with "and
   again when asked a second time" in its words, which a later count can tell from a hold after one
-  ask. A read failing in any other words holds the call at once and is not asked again.
-- **The cost.** A call whose read goes unanswered twice waits about 10 seconds longer for the same
-  hold. That wait does not spend the hook's own 10 seconds: in the same records the collision
-  guard, which already asks twice, refused 5 calls after a second silence, 20 seconds of
-  waiting, each in its own words and none in the words of a hook cut for time.
+  ask and from the hold of a later read. A read failing in any other words holds the call at once
+  and is not asked again.
+- **The cost.** A second ask that also goes unanswered adds about 10 seconds before the same hold,
+  once in a call. A second ask that answers lets the guard go on to its other reads, each of which
+  can go unanswered once before the call is held, as on the code before the change. On the
+  reviewer's 400 stand in cases (2026-11-28) no call met more than one silence more than the same
+  call did before the change (326 the same number, 74 one more), and the most in one call was 3,
+  where the code before the change met 2.
+- **Not verified: that the wait does not spend the hook's own 10 seconds.** Standing rule 4's probe
+  measured a child process, which does not count against a hook, and `$.clock.sleep`, which does,
+  and nothing for a wait on another mod's noun. The only basis is 5 session records: the
+  collision guard, which already asks twice, refused 5 calls after a second silence, about 20
+  seconds of waiting, each in its own words and none in the words of a hook cut for time. If the
+  wait does count, the hook is cut and its catch holds the call, which is still a hold.
 - **Not built: letting a scratchpad or notes folder file through before the walk.** A write into
   a copy there is judged as any write is, since a copy can be a checkout that is pushed (#2792).
   Skipping the walk for such a path would change what the guard decides.
 - **Not built: the missed heartbeat.** The worker is Claude Code's, and a catch that judged the
-  call again could outlast its 1,000 ms and let the call run (`hold.ts`). Since 2026-11-25 a
-  stopped worker shows under the area check's name on this Mac, 11 times in two days.
+  call again could outlast its 1,000 ms and let the call run (`hold.ts`).
+- **Not verified: where a stopped worker shows since 2026-11-25.** No refusal for a stopped worker
+  carries this guard's name after that day, and from 2026-11-26 the area check has 11 refusals
+  that say only that it ran out of time, every one from a subagent. The worker is shared by every
+  mod, so these may be the same event under another guard's name. Nothing measured connects them.
 - **Not known.** How often the second ask answers, which leaves no trace in a session record.
 
 ## Picker manners (#615), built 2026-10-04

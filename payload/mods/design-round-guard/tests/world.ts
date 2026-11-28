@@ -132,7 +132,9 @@ export const withStalls = (n: number) => ({ plugins: [secDefault, modKit, { name
 // #1299: the same, with a mod-kit loaded before it had typedAnswer.
 export const withOldKit = { plugins: [secDefault, modKit, { name: 'kit-lacks-typed-answer', register: (() => undefined) as Register }] }
 // #3673: the same, with the first n asks of one of mod-kit's reads (named in kebab case) left unanswered.
-export const withSilent = (member: string, n: number) => ({ plugins: [secDefault, modKit, { name: `kit-silent-${member}-${n}`, register: (() => undefined) as Register }] })
+export const withSilent = (member: string, n: number) => withSilents([member, n])
+// #3673: the same for several reads at once, each as [read, n]; every ask of each is noted in `kitAsks`.
+export const withSilents = (...reads: [string, number][]) => ({ plugins: [secDefault, modKit, ...reads.map(([member, n]) => ({ name: `kit-silent-${member}-${n}`, register: (() => undefined) as Register }))] })
 
 export const HOME = `${'/Users'}/dan`
 // The moment every test's clock starts at.

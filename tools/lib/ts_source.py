@@ -34,6 +34,10 @@ As a command:
       Prints, one per line as <file>:<line><TAB><what>, each wait on real time in the mod's tests: a
       setTimeout or setInterval whose delay is not a number at or under REAL_WAIT_FLOOR_MS, Bun.sleep,
       Atomics.wait, or timers taken from timers/promises (#1789). Exit 1 when a file cannot be read.
+  ts_source.py unanswered-readers <mod dir>
+      Prints, one per line as <file>:<line><TAB><what>, each pattern or search text in the mod's
+      hooks that picks out the words Claude Code fails a call to another mod's noun in when no
+      answer came (#3673). Exit 1 when a file cannot be read.
   ts_source.py guard-catches <mod dir> [mod-kit's hooks/hold.ts]
       Prints, one per line as <file>:<line><TAB><why>, each tool.call or tool.check hook of the mod
       that does not end in a catch built by mod-kit's hooks/hold.ts (#3655), then always a last line
@@ -691,6 +695,196 @@ def real_waits(mod):
     return found, failed
 
 
+# A mod reading by itself that a call to another mod's noun went unanswered (claude-config#3673).
+# Claude Code fails such a call in the words "<noun>: <mod> did not answer within <n>ms", and which
+# failure is asked again, and how often in one call, is decided once, in mod-kit's hooks/reask.ts.
+# Told by trying, never by one spelling: every pattern and every search text in a mod's hooks is
+# tried against that sentence and against other sentences that share its words. One that finds
+# Claude Code's sentence and none of the others picks it out, however it is spelled. What this does
+# not follow: text built at run time (a template with ${}, a join, a variable that is not a const of
+# the same file holding plain text), and a comparison with === against the whole sentence.
+UNANSWERED_SAID = (
+    "$.modkit.workingTree: mod-kit did not answer within 10000ms",
+    "collision-guard: $.sessions.list: session-registry did not answer within 10000ms",
+)
+# Sentences a matcher may find without reading that failure: the same failure line with those words
+# taken out, a person who did not answer, a time limit that is not a call to a mod, and the words
+# Claude Code fails a stopped hooks worker in.
+UNANSWERED_NOT = tuple(s.replace("did not answer within", "failed after") for s in UNANSWERED_SAID) + (
+    "Dan did not answer: the dialog closed by itself while he was away",
+    "it settled within the hour",
+    "no answer to a heartbeat within 5000ms: the hooks worker is wedged",
+)
+# A call that searches text: its first argument is what is searched for. The first group names a
+# call whose text argument is read as a pattern, the second one whose text is searched for as written.
+SEARCH_CALL = re.compile(
+    r"(?<![\w$.])(?:new\s+)?(RegExp)\s*\(|\.\s*(?:(match|matchAll|search)|(includes|indexOf|lastIndexOf|startsWith|endsWith|split|replace|replaceAll))\s*\("
+)
+CONST_TEXT = re.compile(r"(?<![\w$.])const\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=")
+JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r?\n)|(.))", re.S)
+JS_ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+
+
+def _js_text(literal):
+    """What a string literal with no ${} holds, its quotes off and its escapes undone."""
+
+    def undo(m):
+        code = m.group(1) or m.group(2) or m.group(3)
+        if code:
+            return chr(int(code, 16))
+        if m.group(4):
+            return ""
+        return JS_ESCAPED.get(m.group(5), m.group(5))
+
+    return JS_ESCAPE.sub(undo, literal[1:-1])
+
+
+def _text_at(text, kind, a, b, consts):
+    """The text the expression text[a:b] holds where that can be read from the source: string
+    literals with no ${} joined by +, in brackets or not, or a const of this file that holds such
+    text. None for anything else."""
+    parts, i, code = [], a, []
+    while i < b:
+        if kind[i] == STRING:
+            # One literal, to its own closing quote: two literals never touch, and a template's
+            # ${ ends the run of string characters before any closing quote is met.
+            q, j = text[i], i + 1
+            while j < b and kind[j] == STRING and text[j] != q:
+                j += 2 if text[j] == "\\" else 1
+            if q not in "'\"`" or j >= b or kind[j] != STRING or text[j] != q:
+                return None
+            j += 1
+            literal = text[i:j]
+            parts.append(_js_text(literal))
+            i = j
+        else:
+            if kind[i] == CODE and not text[i].isspace():
+                code.append(text[i])
+            i += 1
+    spelled = "".join(code)
+    if parts and not spelled.strip("+()"):
+        return "".join(parts)
+    if not parts and IDENT.fullmatch(spelled):
+        return consts.get(spelled)
+    return None
+
+
+def _first_argument(code, open_at):
+    """The span of the first top level argument of the call whose ( is at open_at, or None."""
+    end = closing(code, open_at)
+    if end is None:
+        return None
+    depth = 0
+    for j in range(open_at + 1, end - 1):
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return open_at + 1, j
+    return open_at + 1, end - 1
+
+
+def _as_python(source, flags):
+    """A JavaScript pattern compiled as near as Python reads it, or None where it cannot."""
+    source = re.sub(r"\(\?<(?![=!])", "(?P<", source).replace("\\/", "/")
+    opts = (re.I if "i" in flags else 0) | (re.S if "s" in flags else 0) | (re.M if "m" in flags else 0)
+    try:
+        return re.compile(source, opts)
+    except (re.error, OverflowError, RecursionError):
+        return None
+
+
+# For a pattern Python cannot compile: the sentence's own words, in order and close together.
+UNANSWERED_SPELLED = re.compile(r"answer.{0,12}within", re.I | re.S)
+
+
+def _picks_unanswered(found):
+    """Whether a matcher finds Claude Code's sentence for a call left unanswered and none of the
+    sentences that only share its words. found(sentence) says whether the matcher finds one."""
+    return any(found(s) for s in UNANSWERED_SAID) and not any(found(s) for s in UNANSWERED_NOT)
+
+
+def unanswered_readers(mod):
+    """Each place a mod's hooks pick out, by a pattern or a search of their own, Claude Code's words
+    for a call to another mod left unanswered, as <file>:<line><TAB><what> (claude-config#3673), and
+    a file that cannot be read as <file><TAB>cannot be read: why. Copies of mod-kit's files (any
+    folder named mod-kit) are mod-kit's own."""
+    hooks = os.path.join(mod, "hooks")
+    found, failed = [], 0
+    if not os.path.isdir(hooks):
+        return found, failed
+    for top, dirs, files in os.walk(hooks):
+        dirs[:] = sorted(x for x in dirs if x not in ("node_modules", "mod-kit"))
+        for f in sorted(files):
+            if not f.endswith(SOURCE) or f.endswith(".d.ts"):
+                continue
+            path = os.path.join(top, f)
+            rel = os.path.relpath(path, mod)
+            try:
+                with open(path) as fh:
+                    text = fh.read()
+            except (OSError, UnicodeDecodeError) as e:
+                found.append(f"{rel}\tcannot be read: {e}")
+                failed = 1
+                continue
+            jsx = is_jsx(path)
+            kind = kinds(text, jsx)
+            code = "".join(c if kind[i] == CODE or c == "\n" else " " for i, c in enumerate(text))
+            line_of = lambda i: text.count("\n", 0, i) + 1
+            hits = {}
+            # A pattern written in place, wherever it is used.
+            i, n = 0, len(text)
+            while i < n:
+                if kind[i] != REGEX:
+                    i += 1
+                    continue
+                j = i
+                while j < n and kind[j] == REGEX:
+                    j += 1
+                literal = text[i:j]
+                close = literal.rfind("/")
+                source, flags = literal[1:close], literal[close + 1 :]
+                pattern = _as_python(source, flags)
+                if pattern is None:
+                    if UNANSWERED_SPELLED.search(source):
+                        hits.setdefault(line_of(i), "a pattern naming the words Claude Code fails an unanswered call in")
+                elif _picks_unanswered(lambda s: pattern.search(s) is not None):
+                    hits.setdefault(line_of(i), "a pattern that picks out the words Claude Code fails an unanswered call in")
+                i = j
+            # Text held by a const of this file, for a search that names the const.
+            consts = {}
+            for m in CONST_TEXT.finditer(code):
+                end = m.end()
+                depth = 0
+                while end < n and not (depth == 0 and code[end] in ";\n"):
+                    depth += (code[end] in "([{") - (code[end] in ")]}")
+                    end += 1
+                held = _text_at(text, kind, m.end(), end, {})
+                if held is not None:
+                    consts[m.group(1)] = held
+            # Text handed to a search, as a pattern or as written.
+            for m in SEARCH_CALL.finditer(code):
+                span = _first_argument(code, m.end() - 1)
+                if span is None:
+                    continue
+                said = _text_at(text, kind, span[0], span[1], consts)
+                if said is None or not said:
+                    continue
+                name = m.group(1) or m.group(2) or m.group(3)
+                if m.group(3):
+                    picks = _picks_unanswered(lambda s: said in s)
+                else:
+                    pattern = _as_python(said, "")
+                    picks = bool(UNANSWERED_SPELLED.search(said)) if pattern is None else _picks_unanswered(lambda s: pattern.search(s) is not None)
+                if picks:
+                    hits.setdefault(line_of(m.start()), f"text handed to {name} that picks out the words Claude Code fails an unanswered call in")
+            for line in sorted(hits):
+                found.append(f"{rel}:{line}\t{hits[line]}")
+    return found, failed
+
+
 # The catch every tool hook ends in (#3655). Claude Code cuts a hook at 10 s of its own time and
 # skips one that throws, and a tool.call or tool.check hook with no catch then lets the call run
 # unjudged. So each such registration ends in one of the catches mod-kit's hooks/hold.ts builds,
@@ -811,5 +1005,10 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts]", file=sys.stderr)
+    if len(sys.argv) == 3 and sys.argv[1] == "unanswered-readers":
+        lines, bad = unanswered_readers(sys.argv[2])
+        if lines:
+            print("\n".join(lines))
+        sys.exit(bad)
+    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts]", file=sys.stderr)
     sys.exit(2)

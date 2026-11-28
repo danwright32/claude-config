@@ -10224,9 +10224,17 @@ A read of another mod's noun that Claude Code cut off unanswered at its 10 secon
 2026-10-05, docs/mods-design.md standing rule 4) is asked once more only through `askedTwice` in
 `hooks/reask.ts`, kept by each guard that asks at `hooks/mod-kit/reask.ts` (#3673: the collision
 guard kept the only copy, and the design round guard, whose reads of mod-kit were cut the same way,
-needed the same). A second silence fails in the same words with "and again when asked a second
-time" added, a failure in any other words is not asked again, and the scan fails a mod matching
-the words "did not answer within" and a figure with a pattern of its own.
+needed the same). One call a guard judges has one second ask in all: the guard makes it with
+`secondAsk()` where it starts on the call and hands it to every read, the first read left
+unanswered takes it, and a later one fails at once, its words ending "and not asked again, since an
+earlier read in this call had already been asked twice". A second silence fails in the same words
+with "and again when asked a second time" added, and a failure in any other words is not asked
+again. The scan fails a mod that picks that sentence out itself, told by trying and not by a
+spelling: each pattern written in place, and each text handed to `RegExp` or a string search
+(written in place, joined by `+`, or held by a const of the same file), is tried against Claude
+Code's sentence and against others that share its words, and one that finds the first and none of
+the others fails. A mod that only says the words, or reads another service's, passes; text built
+at run time is not followed.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -10299,7 +10307,8 @@ the engine's, or refuses, which the collision guard turns into a refusal of the 
 list Claude Code itself cuts off, at the limit it gives any call to another mod (10 seconds,
 measured 2026-10-05, docs/mods-design.md standing rule 4), the collision guard asks once more, and
 judges the call on the second answer as it would have on the first; a second silence refuses the
-call, saying the list was asked twice (#3673). After
+call, saying the list was asked twice (#3673). One call has one second ask in all, so a later read
+of the same call left unanswered refuses it at once, saying an earlier read was asked twice. After
 a /clear or a resume, which go on under a new session id with no session start, the new
 conversation's record is made once the /clear's (or the /resume's) own command has run, or at the
 first write or read of the list, never left to the next beat (#735). Never from the classic

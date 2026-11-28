@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SKIP_QUESTION } from '../hooks/rules.ts'
-import { call, refusalOf, withSilent, world } from './world.ts'
+import { call, refusalOf, withSilent, withSilents, world } from './world.ts'
 
 // A read the guard asks of mod-kit that Claude Code cuts off unanswered ("<noun>: mod-kit did not
 // answer within 10000ms") is no fault in the call (#3673). Such a read is asked once more, and the
@@ -11,6 +11,7 @@ import { call, refusalOf, withSilent, world } from './world.ts'
 
 const SILENT = 'did not answer within 10000ms'
 const ASKED_TWICE = 'and again when asked a second time'
+const NOT_AGAIN = 'and not asked again, since an earlier read in this call had already been asked twice'
 const PAGE = { tool: 'Write', file_path: '/w/slate/app/page.tsx', content: 'export default function Page() { return <main className="p-4" /> }\n' }
 const ROUND_SCREEN = { tool: 'Write', file_path: '/private/tmp/claude-501/-w-slate/s1/scratchpad/round/screen.css', content: 'a{}\n' }
 const LOGIC_WRITE = "printf 'x\\n' >> /w/slate/lib/date.ts"
@@ -103,4 +104,48 @@ test("#3673: mod-kit's git read left unanswered once is asked again, and a git c
   expect(refusalOf(await call($, { tool: 'Bash', command }))).toBe('')
   expect(w.ran.map(x => x.input.command)).toEqual([command])
   expect(w.kitAsks.slice(0, 2)).toEqual(['git', 'git'])
+})
+
+// One call has one second ask in all. The first of its reads left unanswered takes it, and a later
+// read left unanswered in the same call holds the call at once, in words that say so, so the second
+// asks cost a call one wait and never one per read.
+const held = (why: string) => ({ unchecked: why.includes('could not check this call'), silent: why.includes(SILENT), notAgain: why.includes(NOT_AGAIN), twice: why.includes(ASKED_TWICE) })
+const HELD_AT_ONCE = { unchecked: true, silent: true, notAgain: true, twice: false }
+
+test('#3673: two reads each left unanswered once in one command: the first is asked again, and the second holds the command at once, saying an earlier read had been asked twice', withSilents(['pipeline', 1], ['writes', 1]), async ($, on) => {
+  const w = world($, on)
+  expect(held(refusalOf(await call($, { tool: 'Bash', command: LOGIC_WRITE })))).toEqual(HELD_AT_ONCE)
+  expect(w.ran).toEqual([])
+  expect(w.kitAsks).toEqual(['writes', 'writes', 'pipeline'])
+})
+
+test("#3673: a subagent's command with two reads each left unanswered once is held the same way", withSilents(['pipeline', 1], ['writes', 1]), async ($, on) => {
+  const w = world($, on)
+  expect(held(refusalOf(await call($, { tool: 'Bash', command: LOGIC_WRITE, agentId: 'agent-a1' })))).toEqual(HELD_AT_ONCE)
+  expect(w.ran).toEqual([])
+  expect(w.kitAsks).toEqual(['writes', 'writes', 'pipeline'])
+})
+
+test('#3673: three reads each left unanswered once in one command cost one second ask, and the command is held at the second read left unanswered', withSilents(['pipeline', 1], ['writes', 1], ['working-tree', 1]), async ($, on) => {
+  const w = world($, on)
+  expect(held(refusalOf(await call($, { tool: 'Bash', command: LOOK_WRITE })))).toEqual(HELD_AT_ONCE)
+  expect(w.ran).toEqual([])
+  expect(w.kitAsks).toEqual(['writes', 'writes', 'pipeline'])
+})
+
+test('#3673: an edit whose checkout walk was asked again and whose branch read then went unanswered is held at once, never on a third ask', withSilents(['working-tree', 1], ['branch', 1]), async ($, on) => {
+  const w = world($, on)
+  const why = refusalOf(await call($, PAGE))
+  expect([why.includes(SILENT), why.includes(NOT_AGAIN), why.includes(ASKED_TWICE)]).toEqual([true, true, false])
+  expect(w.ran).toEqual([])
+  expect(w.kitAsks).toEqual(['workingTree', 'workingTree', 'branch'])
+})
+
+test('#3673: each call has a second ask of its own: a read left unanswered in the next call is asked again', withSilents(['working-tree', 1], ['pipeline', 1]), async ($, on) => {
+  const w = world($, on)
+  expect(refusalOf(await call($, ROUND_SCREEN))).toBe('')
+  expect(refusalOf(await call($, { tool: 'Bash', command: LOGIC_WRITE }))).toBe('')
+  expect(w.ran.length).toBe(2)
+  expect(w.kitAsks.slice(0, 2)).toEqual(['workingTree', 'workingTree'])
+  expect(w.kitAsks.filter(r => r === 'pipeline').slice(0, 2)).toEqual(['pipeline', 'pipeline'])
 })
