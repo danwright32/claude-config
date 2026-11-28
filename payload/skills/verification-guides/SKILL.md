@@ -351,8 +351,9 @@ the repository to `block`. The override is `ALLOW_UNVERIFIED_MERGE=1 <the same c
 The same check judges the pictures (claude-config#2516), under `screenshots.mode` rather than
 `mode`. For a UI pull request it names, by area, screen, side, width and theme, every picture the
 body's `## Screenshots` block lacks, and refuses a block that is missing, malformed, edited after
-render, stale (taken before a later change of the pull request's own to a pictured area, judged as
-a run record's is, so a merge of the base branch alone does not make them stale,
+render, stale (taken before a later change of the pull request's own to a pictured area, taking
+back a change the pictures show included; whose change a file of a pictured area was is told by
+the rules a run record is held to, so a merge of the base branch alone does not make them stale,
 claude-config#3838), linking a file the branch does not
 hold, or showing pictures of a seed not declared synthetic in a public repository. In `warn` the
 merge is allowed and the verdict reaches the session even when the run records pass in `block`;

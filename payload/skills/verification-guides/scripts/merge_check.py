@@ -32,7 +32,8 @@ The bundle is a folder the hook writes:
                                record's area that the pull request touches changed since (all
                                three), or a file the pull request's list does not name did (the
                                first alone, #3838). Pictures taken at an older commit ask the same
-                               three about a pictured file (#3838)
+                               about a file of a pictured area: all three for one the pull request
+                               touches, the first alone for one its list does not name (#3838)
   modes.json | modes.err       GitHub's answer to the one GraphQL read the judge wrote (#3574): the
                                mode of each file those compares would let a record outlive, at the
                                four commits compared, since a compare shows no change of mode
@@ -91,11 +92,12 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # other is a symbolic link (120000), a submodule (160000) or a folder.
 REGULAR_MODES = (0o100644, 0o100755)
 # What to do about a read of GitHub that a merge needs whatever its runs: the pull request's files
-# and comments, its head commit, a guide, and for pictures an answer never recorded for whether
-# the repository is public or for their folder. A new run reads them again and fails the same way.
+# and comments, its head commit, a guide, and for pictures whether the repository is public (an
+# answer never recorded is said here, a read that failed in screenshots.py's judge) and an answer
+# never recorded for their folder. A new run reads them again and fails the same way.
 # Not said where GitHub answered for the pictures' folder and could not list it: the folder may
 # not be at that commit, which no second try changes.
-AGAIN = "Try the merge again: this is a read of GitHub that failed, and no new run replaces it"
+AGAIN = shots.AGAIN
 
 
 def _read(path):
@@ -127,6 +129,18 @@ def _paths(entries):
             if isinstance(p, str) and p and p not in out:
                 out.append(p)
     return out
+
+
+def _listed(cmp):
+    """Every path a compare's list of files names, or None when it gave no list that can be read:
+    no list at all, or one holding anything that is not an entry naming its file. Where a file's
+    absence from the list is what decides, a list that cannot be read is never an empty one."""
+    files = cmp.get("files")
+    if not isinstance(files, list):
+        return None
+    if not all(isinstance(e, dict) and isinstance(e.get("filename"), str) and e["filename"] for e in files):
+        return None
+    return _paths(files)
 
 
 def _named(paths):
@@ -664,21 +678,10 @@ class _Verdict:
         mine = [f["path"] for f in b["files"] if f["bucket"] == "area:" + name]
         gone = [p for p in changed if p not in pr_files]
         q = _Asked(lambda message: self.add("github-unreadable", name, message), "its newest record", sha, self.retry())
-        dropped = self.dropped(q, cmp, gone, final) if gone else []
-        if dropped is None and q.said:
-            own = None   # the read that failed has been said once: it is not asked for again
-        elif dropped and _merge_since(cmp):
-            own = []     # stale already, so GitHub is not asked whose change the listed files were
-        else:
-            own = self.own_changes(q, cmp, mine, final) if mine else []
-        if own is None or dropped is None:
-            # Not told is never a record that still describes the head: unless GitHub is being asked
-            # for more, or a reason was given, say so here, so no path through own_changes or dropped
-            # can leave this area with nothing against it.
-            if not q.said and (final or not (self.need["diffs"] or self.modes_missing)):
-                self.add("github-unreadable", name, "whether the changes since its newest record at %s are this pull"
-                         " request's own could not be told. %s" % (sha[:7], self.retry()))
+        told = self.changes(q, cmp, mine, gone, final)
+        if told is None:
             return False
+        own, dropped = told
         if own or dropped:
             # What GitHub's answers show the pull request changed is said as that. What was only never
             # compared is said as not told, never as a change the pull request made (L11).
@@ -727,18 +730,41 @@ class _Verdict:
               " own cannot be told. %s" % (q.it, q.sha[:7], q.retry))
         return None
 
-    def dropped(self, q, cmp, paths, final):
-        """Of `paths` (files that changed since the record at `q.sha` and that the pull request's
-        list of changed files at the head does not name): those that are not the base branch's
-        change alone, as (path, told, why) like own_changes, and None on the same terms
-        (claude-config#3838).
+    def changes(self, q, cmp, listed, gone, final):
+        """Whose change each file that changed since the commit `q.sha` was, for a run record made
+        there or for pictures taken there, as (own, dropped): own_changes' answer for `listed`
+        (those the pull request's list of changed files names) and dropped's for `gone` (those it
+        does not). None when either is not told, which is never a record that still describes the
+        head nor pictures that still show it: GitHub is then being asked for more (self.need), or
+        why was said through `q`, here when nothing else said it.
+        """
+        dropped = self.dropped(q, cmp, gone, final) if gone else []
+        if dropped is None and q.said:
+            own = None   # the read that failed has been said once: it is not asked for again
+        elif dropped and _merge_since(cmp):
+            own = []     # stale already, so GitHub is not asked whose change the listed files were
+        else:
+            own = self.own_changes(q, cmp, listed, final) if listed else []
+        if own is None or dropped is None:
+            if not q.said and (final or not (self.need["diffs"] or self.modes_missing)):
+                q.say("whether the changes since %s at %s are this pull request's own could not be told. %s" % (
+                    q.it, q.sha[:7], q.retry))
+            return None
+        return own, dropped
 
-        With no merge commit since the record every commit between is the pull request's own, so
+    def dropped(self, q, cmp, paths, final):
+        """Of `paths` (files that changed since the commit `q.sha`, a record's or the one the
+        pictures were taken at, and that the pull request's list of changed files at the head does
+        not name): those that are not the base branch's change alone, as (path, told, why) like
+        own_changes, and None on the same terms (claude-config#3838).
+
+        With no merge commit since that commit every commit between is the pull request's own, so
         each such file is one its commits changed and its list no longer names: the run described
         another patch. Nothing more is asked. After a merge, or when one may have come, the file may
         be one the base branch alone changed, which is most of what a merge of it brings. GitHub's
-        compare of the base commit with the record's commit says which, and _why_dropped holds the
-        rule.
+        compare of the base commit with that commit says which, and _why_dropped holds the rule.
+        A file's absence from that compare's list is what clears it, so a list that cannot be read
+        clears nothing: it is said as unreadable.
         """
         if not _merge_since(cmp):
             return [(p, True, None) for p in paths]
@@ -746,8 +772,12 @@ class _Verdict:
         then = self.diff(q, base, q.sha, final) if base else None
         if then is None:
             return None
-        listed = set(_paths(then["files"] if isinstance(then.get("files"), list) else []))
-        whys = [(p, _why_dropped(then, listed, p)) for p in paths]
+        listed = _listed(then)
+        if listed is None:
+            q.say("GitHub's compare of %s with %s gave no list of files that can be read, so whether this pull request"
+                  " dropped a change since %s cannot be told. %s" % (base[:7], q.sha[:7], q.it, q.retry))
+            return None
+        whys = [(p, _why_dropped(then, set(listed), p)) for p in paths]
         return [(p,) + why for p, why in whys if why]
 
     def own_changes(self, q, cmp, paths, final):
@@ -1096,9 +1126,12 @@ class _Verdict:
         """The pull request's own files changed since the pictures at `q.sha`, None when not yet
         known; a read that failed is said through `q`.
 
-        A pictured file that changed since, and that the pull request touches, is asked about as a
-        run record's is (own_changes): after a merge into the branch it counts only where the change
-        is not the base branch's alone (claude-config#3838)."""
+        A file of a pictured area that changed since is asked about as a run record's is (changes):
+        one the pull request's list names counts only where the change is not the base branch's
+        alone, and one its list does not name counts where the pull request changed it when the
+        pictures were taken and no longer does, or where that cannot be told (claude-config#3838).
+        A file of any other area or exemption that the list does not name is not asked about: the
+        pictures do not show it."""
         sha = q.sha
         err = _read(self.path("compare", sha + ".err"))
         if err is not None:
@@ -1117,20 +1150,17 @@ class _Verdict:
         if not isinstance(cmp, dict) or cmp.get("status") not in ("ahead", "identical") or len(files) >= COMPARE_FILES_CAP:
             # Rebased past the pictures, or too many files to tell: every file counts as changed.
             return sorted(pr_files)
-        since = [p for p in _paths(files) if p in pr_files]
+        changed = _paths(files)
+        since = [p for p in changed if p in pr_files]
         pictured = ["area:" + a["name"] for a in shots.ui_areas(areas, touched)]
-        shown = [f["path"] for f in v.bucket(areas, since)["files"] if f["bucket"] in pictured]
-        if not shown:
+        shown, gone = ([f["path"] for f in v.bucket(areas, paths)["files"] if f["bucket"] in pictured]
+                       for paths in (since, [p for p in changed if p not in pr_files]))
+        if not shown and not gone:
             return since
-        own = self.own_changes(q, cmp, shown, final)
-        if own is None:
-            # Not told is never pictures that still show the head: unless GitHub is being asked for
-            # more, or a reason was given, say so here.
-            if not q.said and (final or not (self.need["diffs"] or self.modes_missing)):
-                q.say("whether the changes since the pictures at %s are this pull request's own could not be told."
-                      " %s" % (sha[:7], q.retry))
+        told = self.changes(q, cmp, shown, gone, final)
+        if told is None:
             return None
-        return [p for p, _, _ in own]
+        return [p for p, _, _ in told[0] + told[1]]
 
 
 def verdict(bundle, home=None, final=False):
