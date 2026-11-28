@@ -1005,6 +1005,18 @@ refused "#3775 a test left open at the end of one script file covers no line of 
 mkscript l8f.sh "bash $FIX/scripts/l8d.sh" 'echo hi > out.txt ]]'
 runbash "bash $FIX/scripts/l8f.sh" "$HOOKS_DIR"
 refused "#3775 nor a line of the script file that ran it"
+mkscript l8g.sh '[[ -f a &&'
+mkscript l8h.sh 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8g.sh; bash $FIX/scripts/l8h.sh" "$HOOKS_DIR"
+refused "#3775 a test one script file never closes covers no line of the next script file"
+says "#3775 naming the file the next one writes" "a write to $HOOKS_DIR/out.txt."
+mkscript l8i.sh "bash $FIX/scripts/l8g.sh" 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8i.sh" "$HOOKS_DIR"
+refused "#3775 nor a line of the script file that ran the one that never closes it"
+# shellcheck disable=SC2016
+mkscript l8j.sh '[[ -f a &&' '$b > c ]]'
+runbash "bash $FIX/scripts/l8j.sh" "$HOOKS_DIR"
+allowed "#3775 control: a test closed two lines on in the same script file is still one test"
 # Quotes that nest are not read flat: read so, every ]] of the first line stands inside quotes,
 # and the test it closes would be taken to cover the line after it.
 cat > "$FIX/scripts/l8g.sh" <<'L8G'

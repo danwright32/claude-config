@@ -2030,8 +2030,10 @@ def shell_links(text, base):
 
 # The shared reader cuts a [[ ]] test at an && or || inside it, so the pieces after the first
 # reach this gate as commands of their own, and a > in one compares two strings. From the piece
-# that opens a test to the one that closes it nothing is read as a redirection.
-inside_test = [False]
+# that opens a test to the one that closes it nothing is read as a redirection. It holds one more
+# than the depth of the script file whose test is open, and 0 where none is: a test one file
+# never closes is no test of the file run after it, nor of the file that ran it.
+inside_test = [0]
 
 # Two forms of bash and zsh in which a > is no redirection, read so only for a command of a script
 # file one of those two is named to run (bash_reads): a shell with neither form runs the same
@@ -2065,13 +2067,15 @@ def shell_redirections(text, base, bash_reads=False, depth=0):
     depth is how many wrappers the command is inside: a test one file leaves open is no test of
     the file that ran it."""
     still_open, open_past_quotes[0] = open_past_quotes[0] == depth + 1, 0
+    if inside_test[0] != depth + 1:
+        inside_test[0] = 0
     try:
         whole = _sw.spaced(text)
         rest = _sw.command_rest(whole)[0]
         opens = rest.lstrip().startswith("[[")
         if opens or inside_test[0]:
             opened_here = not inside_test[0]
-            inside_test[0] = "]]" not in whole
+            inside_test[0] = 0 if "]]" in whole else depth + 1
             if bash_reads and opened_here and not inside_test[0] and re.match(r"\[\[\s", rest.lstrip()):
                 bare = outside_quotes(whole)
                 open_past_quotes[0] = depth + 1 if bare is not None and "]]" not in bare else 0
@@ -2144,7 +2148,7 @@ try:
                          only_text(text, every[at + 1][1] if at + 1 < len(every) else ""))
         if wrapper or is_own:
             # A test left open by one file covers no command of another.
-            open_past_quotes[0] = 0
+            open_past_quotes[0] = inside_test[0] = 0
         if wrapper:
             runner[depth + 1] = wrapper.rsplit("/", 1)[-1] if _sw.script_file(why) else ""
         path = _sw.script_file(why) if wrapper else None
