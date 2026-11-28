@@ -199,7 +199,7 @@ if [ -n "$reader_missing" ]; then
   drift_why="$reader_missing, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known."
 elif [ "$share_n" -ge "$DRIFT_RUNS" ]; then
   # The middle one, as printed: the verdict reads the figure the words give.
-  mid="$(printf '%s' "$shares" | sort -n | sed -n "$(( (DRIFT_RUNS + 1) / 2 ))p")"
+  mid="$(sort -n <<< "$shares" | awk -v want="$(( (DRIFT_RUNS + 1) / 2 ))" 'NF { n++; if (n == want) print }')"
   passed_over="${bare_names:+ Passed over, having no reading: ${bare_names#, }.}"
   if awk -v m="$mid" -v l="$DRIFT_LIMIT" 'BEGIN { exit !(m + 0 > l + 0) }'; then
     drift=red

@@ -846,7 +846,7 @@ untested_wiring(){ # untested_wiring <workflow> -> ok, or each thing missing
 COLD_KEEP_STEP="Keep this part's cold cost reading"
 COLD_UPLOAD_STEP="Hand this part's cold cost reading to the check over main's last runs"
 cold_kept(){ # cold_kept <workflow> -> ok, or each thing missing
-  local out="" keep up body d
+  local out="" keep up body d s
   keep="$(step_lines "$1" parts "$COLD_KEEP_STEP")"; up="$(step_lines "$1" parts "$COLD_UPLOAD_STEP")"
   [ -n "$keep" ] || out="$out no part step keeps the cold reading;"
   if [ -z "$up" ]; then out="$out no part step hands the cold reading on;"
