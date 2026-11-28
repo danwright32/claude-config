@@ -43,11 +43,12 @@ import { CLOSE_HEADING, CLOSE_TITLE, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOO
 //    review is still to come or is handed over and not on record as answered, by the review's own
 //    record (review.ts), and a box refused so and never shown is asked for once at the turn's end.
 //    Every prompt of this mod that asks for the box, and the box itself, goes out through one
-//    function (leave), which sends no prompt for a request's box while a review found handed over
-//    and not answered at a turn's end stands: the record is read at every turn's end of the main
-//    conversation and what it finds is kept until Dan types (readAtEnd). Dan is told in a line he
-//    sees, once per request, and once a message he typed has begun another request the held box
-//    is asked for once at a later turn's end (askOwed).
+//    function (leave), which sends no prompt for a box, a met /goal's included, while a review
+//    found handed over and not answered at a turn's end stands, and refuses a call made in a later
+//    turn while it does: the record is read at every turn's end of the main conversation and what
+//    it finds is kept until Dan types (readAtEnd). Dan is told in a line he sees, once per
+//    request, and once a message he typed has begun another request the held box is asked for
+//    once at a later turn's end (askOwed).
 //
 // The box is what the tool returns, drawn as mod-kit's card, its heading in the success colour, and
 // as text led by the goal wherever the card is not drawn (#2512).
@@ -337,8 +338,6 @@ type BoxPrompt = {
   end: object
   /** Whether this turn's end can send anything: not where the turn did not end with an answer. */
   sends: boolean
-  /** `goal` is the prompt for a met /goal, held only by the review of the turn now ending. */
-  kind: 'request' | 'goal'
   id: string
   what: string
   text: string
@@ -362,15 +361,15 @@ const UNANSWERED_EARLIER = 'an end of turn review handed over in an earlier turn
  * Sends a prompt that asks for the box, or shows the box.
  *
  * A call: the record is read as the call is made, with whether this turn's review is still to
- * come (reviewNow). Held, it is refused in words the session can act on and remembered for the
- * request; otherwise the box is claimed, drawn and returned.
+ * come and whether a review an earlier turn's end found unanswered still stands (reviewNow).
+ * Held, it is refused in words the session can act on and remembered for the request, so the box
+ * is asked for after Dan's next message; otherwise the box is claimed, drawn and returned.
  *
  * A prompt: what the turn ends since Dan's last typed message found of the review is asked first
  * (readAtEnd), before anything else is weighed, since a review can be found only at the end of
  * its own turn. While one found unanswered stands, nothing is sent: the prompt is spent or left
- * waiting as its `held` says, and Dan is told in the one line. A prompt for a request's box is
- * held by any such review until he types; the prompt for a met /goal only by the review of the
- * turn now ending, as its own line says. Sent, the reload of goal-box is held back until the
+ * waiting as its `held` says, and Dan is told in the one line. Every prompt is held so until he
+ * types, the prompt for a met /goal like any for a request's box. Sent, the reload of goal-box is held back until the
  * prompt has entered (#2132: it waits until the session is idle, and a reload in that time would
  * drop it), for at most mod-kit's hour, and a record that could not be read at a turn's end since
  * he last typed is said where Dan sees it, once.
@@ -385,6 +384,9 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
     if (review && 'hold' in review) {
       await noteReviewHeld($, prompts)
       await noteOwing($, prompts)
+      // Held until he types, this box has no review of this turn for him to answer and may have
+      // no prompt left to be held back at the turn's end, so he is told as it is refused.
+      if (review.untilTyped) await tellWaiting($)
       return { deny: review.hold }
     }
     // Said in the words of what is known of a picker Dan answered since (request.ts).
@@ -415,7 +417,7 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
   }
   await readAtEnd($, q.end)
   const open = (await $.state.get(reviewOpenRef)).value
-  if (q.kind === 'goal' ? open?.now === true : open?.now === true || open?.earlier === true) {
+  if (open?.now === true || open?.earlier === true) {
     await q.held?.(open?.now === true ? UNANSWERED : UNANSWERED_EARLIER)
     await tellWaiting($)
     return 'held'
@@ -481,7 +483,6 @@ const askIfDone = async ($: EngineInterface, end: object, sends: boolean): Promi
   const left = await leave($, {
     end,
     sends,
-    kind: 'request',
     id: 'ask-done',
     what: 'the prompt asking whether the work is finished',
     text: askDoneText(),
@@ -701,9 +702,11 @@ const reviewNow = async ($: EngineInterface, prompts: number): Promise<ReviewWai
   const work = (await $.state.get(reviewWorkRef)).value
   const spent = (await $.state.get(reviewAskedRef)).value
   // A review found unanswered since Dan last typed holds the request's one message too (leave),
-  // so a refusal made while it stands must not promise that message.
+  // so a refusal made while it stands must not promise that message. And it holds a call made in
+  // a later turn, which no prompt of the mod asked for, until he types.
   const open = (await $.state.get(reviewOpenRef)).value
-  return reviewWait({ read: record.read, work: work?.seq === seq ? work : undefined, command: record.command, spent: (spent !== undefined && spent >= prompts) || open?.now === true || open?.earlier === true })
+  const stands = open?.now === true || open?.earlier === true
+  return reviewWait({ read: record.read, work: work?.seq === seq ? work : undefined, command: record.command, spent: (spent !== undefined && spent >= prompts) || stands, stands })
 }
 
 /**
@@ -803,7 +806,8 @@ const metWaiting = async ($: EngineInterface, goal: ModKitGoal): Promise<{ id: s
 /**
  * Tells Dan, once per request, that a prompt about the box was held back over an unanswered review.
  * In the goal's words wherever a met /goal's own prompt is still to come, whichever prompt was
- * held: that one is sent at a later turn's end, so "after your next message" would be wrong there.
+ * held: that box can be asked for twice after his next message, the later ask and then the goal's
+ * own prompt, so "once" would be wrong there.
  */
 const tellWaiting = async ($: EngineInterface): Promise<void> => {
   const prompts = (await $.state.get(promptsRef)).value ?? 0
@@ -841,7 +845,6 @@ const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise
   const left = await leave($, {
     end,
     sends,
-    kind: 'request',
     id: 'ask-owed',
     what: "the prompt asking for an earlier request's Goal accomplished box",
     text: askOwedText(),
@@ -886,7 +889,8 @@ const askOwed = async ($: EngineInterface, end: object, sends: boolean): Promise
  * Where the request's message is already used and a call was refused since, that call's box has
  * no prompt left in this request and is asked for after his next message. Nothing is leaving
  * there, so it does not go through leave: when the review of the turn now ending is the one left
- * unanswered, Dan is told in the same line.
+ * unanswered, Dan is told in the same line. A call refused over an earlier turn's review was said
+ * to him as it was refused (leave).
  *
  * `sends` is false at a turn's end that sends nothing: the message is still weighed against the
  * review there, and nothing goes out.
@@ -907,7 +911,6 @@ const askAfterReview = async ($: EngineInterface, end: object, sends: boolean): 
   const left = await leave($, {
     end,
     sends,
-    kind: 'request',
     id: 'ask-after-review',
     what: 'the prompt asking for the Goal accomplished box again',
     text: askAgainText(),
@@ -942,9 +945,10 @@ const askAfterReview = async ($: EngineInterface, end: object, sends: boolean): 
  * ends at once send one, and released when it did not enter, so a passing failure never loses the
  * box (L368).
  *
- * An unanswered review spends a request's prompts and does not spend a met goal's: its box is the
- * one Dan set a /goal for, so it is held only at the end of the turn whose own review is left
- * unanswered, where he is told in the goal's own line, and sent at the first later turn end.
+ * An unanswered review spends a request's prompts and does not spend a met goal's: nothing is
+ * claimed while one stands, so the goal's prompt is held like every other until Dan types, he is
+ * told in the goal's own line, and it is sent at the first turn end after his message that no
+ * unanswered review holds.
  */
 const askMet = async ($: EngineInterface, end: object, sends: boolean, goal: ModKitGoal): Promise<void> => {
   const met = await metWaiting($, goal)
@@ -952,11 +956,10 @@ const askMet = async ($: EngineInterface, end: object, sends: boolean, goal: Mod
   const left = await leave($, {
     end,
     sends,
-    kind: 'goal',
     id: 'ask',
     what: 'the prompt asking for the Goal accomplished box',
     text: askText(met.condition),
-    held: async why => debug($, `${why}, so the prompt for the met /goal waits for a later turn end`),
+    held: async why => debug($, `${why}, so the prompt for the met /goal waits for Dan's next message`),
     claim: () => markAsked($, met.id),
   })
   if (typeof left === 'string') return

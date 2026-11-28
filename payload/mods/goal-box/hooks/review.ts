@@ -11,9 +11,11 @@ import { TOOL } from './box.ts'
 // was handed to the session, and the review's last step writes that he answered it (or that it
 // asked him nothing). hooks/lib/review-record.py owns that record, beside the session's transcript,
 // and is the only thing that reads or writes it: the mod runs its `state` command and is told none,
-// handed or answered for this turn. A record of an earlier turn is none, so at a call a review
-// nobody answered never holds a later turn's box. What such a review holds across turns is this
-// mod's own prompts for the box, by what register.ts keeps of each turn's end (readAtEnd).
+// handed or answered for this turn. A record of an earlier turn is none, so the record alone never
+// holds a later turn's box. What a review nobody answered holds across turns it holds by what
+// register.ts keeps of each turn's end (readAtEnd), until Dan types: this mod's own prompts for the
+// box, a met /goal's among them, and a call for the box the session makes in a later turn, which no
+// prompt of the mod asked for.
 //
 // The record cannot say a review is still to COME, and at a call made before the turn's end it has
 // not been handed over yet. So a turn that has changed something, by the review hooks' own test
@@ -183,8 +185,11 @@ export const notMainReviewText = (): string =>
 /** Whether this turn has had a call the review hooks' test counts, or why that could not be read. */
 export type TurnWork = { worked: boolean; unread?: string }
 
-/** The box waits (and the session is told what to do), or shows though something could not be read, or shows. */
-export type ReviewWait = { hold: string } | { unread: string } | null
+/**
+ * The box waits (and the session is told what to do), or shows though something could not be read,
+ * or shows. `untilTyped` marks a wait that only a message Dan types ends.
+ */
+export type ReviewWait = { hold: string; untilTyped?: true } | { unread: string } | null
 
 const WAITS = 'the box waits until Dan has answered the end of turn review'
 const LAST_STEP = (command: string) => `Once Dan has answered what the review asked, or it asked him nothing, run \`${command}\` and then call this tool again, as the review's last step`
@@ -197,13 +202,24 @@ const ASKED_ONCE = 'If no review is handed to you when the turn ends, you are as
 const NOT_ASKED_AGAIN =
   "Nothing asks you to call this tool again when this turn ends: that is done once for a request, and for this one it has been done or a review handed over for it was left unanswered. The box for this request now comes through a review that is handed to you and answered, or is asked for once after Dan's next message."
 
+// What a refusal says where no review of this turn is in question and one of an earlier turn was
+// left unanswered. No prompt of the mod started such a turn (register.ts leave sends none while
+// that review stands), so the session called unasked. Nothing on record can answer the earlier
+// review now, so the refusal names no command: the box is asked for after Dan's next message
+// (register.ts askOwed).
+const UNTIL_TYPED =
+  "No box yet: an end of turn review handed to you in an earlier turn is not on record as answered and Dan has not typed since, so the box waits for his next message. End your turn without the box. You are asked for it once at the end of a turn after Dan's next message."
+
 /**
  * Whether the review holds a box that would otherwise show. Handed and not answered: held, whatever
- * the turn did. Answered: shown. None: held only in a turn that has changed something, where the
- * review is still to come. Unread, either reading: shown, and said. `spent` says this request's one
+ * the turn did. Answered: shown, whatever an earlier turn left, since this turn's own review is the
+ * one Dan answered. None: held in a turn that has changed something, where the review is still to
+ * come, and held while a review of an earlier turn stands unanswered (`stands`), whatever this turn
+ * did. A record that cannot be read: shown, and said. What the turn did unread: shown, and said,
+ * unless an earlier review holds the box whatever the turn did. `spent` says this request's one
  * message at a turn's end has been sent, or given up over an unanswered review.
  */
-export const reviewWait = (q: { read: ReviewRead; work: TurnWork | undefined; command: string; spent?: boolean }): ReviewWait => {
+export const reviewWait = (q: { read: ReviewRead; work: TurnWork | undefined; command: string; spent?: boolean; stands?: boolean }): ReviewWait => {
   const { read, work, command } = q
   if ('unread' in read) return { unread: `the end of turn review's record could not be read (${read.unread})` }
   if (read.state === 'answered') return null
@@ -213,6 +229,7 @@ export const reviewWait = (q: { read: ReviewRead; work: TurnWork | undefined; co
     return {
       hold: `No box yet: this turn has changed something, so its end of turn review is still to come, and ${WAITS}. End your turn without the box. When the review is handed to you, do it. ${LAST_STEP(command)}. ${q.spent ? NOT_ASKED_AGAIN : ASKED_ONCE}`,
     }
+  if (q.stands) return { hold: UNTIL_TYPED, untilTyped: true }
   if (work?.unread !== undefined) return { unread: `whether this turn changed something, and so whether an end of turn review is still to come, could not be read (${work.unread})` }
   return null
 }
@@ -235,12 +252,13 @@ export const promptedUnreadText = (why: string): string =>
  * review and skipped its last step, and when the hand over was recorded and never reached the
  * session, and nothing the mod holds tells them apart (a question asked in prose leaves no picker
  * either), so the line says what is on record and what happens next, and guesses at none of the
- * three. `goal` is the prompt for a met /goal, which waits
- * for a later turn's end; any other is asked for after his next message (askOwedText).
+ * three. Both boxes are asked for after his next message and not before. `goal` is said where a
+ * met /goal's own prompt is still to come, and does not say "once": where a request's box is owed
+ * as well, the later ask goes out first (askOwedText) and the goal's own prompt after it.
  */
 export const waitingText = (kind: 'request' | 'goal'): string =>
   kind === 'goal'
-    ? 'The Goal accomplished box for the met /goal is waiting on the end of turn review, which is not on record as answered. The session is asked for it at the end of a later turn.'
+    ? 'The Goal accomplished box for the met /goal is waiting on the end of turn review, which is not on record as answered, so the session was not asked for it. It is asked for at the end of a turn after your next message.'
     : 'The Goal accomplished box is waiting on the end of turn review, which is not on record as answered, so the session was not asked for it. It is asked for once at the end of a turn after your next message.'
 
 /**

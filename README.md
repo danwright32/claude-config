@@ -12640,8 +12640,9 @@ given in `review/session-reflection.md`, which is handed over in every turn a re
 `hooks/lib/review-record.py` is the record's one owner: two files beside the session's transcript
 (`<transcript>.review-handed.json` and `<transcript>.review-answered.json`), each written whole and
 moved into place, an answer naming the hand over it answers. A record belongs to one turn, told by
-the `promptId` of the transcript's last user line, so the next prompt of any origin ends it and a
-review nobody answered holds no later turn. The mod runs its `state` command before it shows a box:
+the `promptId` of the transcript's last user line, so the next prompt of any origin ends it: the
+record alone holds no later turn, and what holds one is what the mod keeps of each turn's end,
+told below. The mod runs its `state` command before it shows a box:
 handed over and not answered refuses the box and names the command; nothing handed over refuses it
 only in a turn that has had a main conversation call the review's test counts, whatever became of
 the call, since that turn's review is still to come; answered shows it. That test runs beside the
@@ -12655,7 +12656,7 @@ itself go out through one function (`leave` in `hooks/register.ts`), which weigh
 a showing that it lists, and fails on one outside that function; a spelling it does not list passes
 it, its header says which are known, and what a site inside the function does is held by the mod's
 own tests, never by the scan. The review is weighed first because of what a prompt does: no prompt
-for a request's box is sent over a review that was handed over and that Dan has not answered,
+for a box is sent over a review that was handed over and that Dan has not answered,
 since each starts a new turn, where the record reads
 none and the box would show behind the unanswered review. The record ends with its turn, and a
 prompt can fall due in a later turn nobody typed to start (a card made there, a call refused
@@ -12667,8 +12668,18 @@ could have sent it, a refusal promises no message, and Dan is told in one line h
 request, that the box is waiting on the review (his choice of 2026-11-27: "One line, then one
 later ask"). A review found answered at a later end of the same
 turn ends what that turn end kept; one answered in a later turn does not. The prompt for a
-met /goal is held only at the end of the turn whose own review is unanswered, says so in a line
-of its own, and is sent at the first later turn end. Under a /goal that is set or cannot be read
+met /goal is held the same way until he types (his answer of 2026-11-28: "Hold it until I
+type"): it is not spent, says so in a line of its own, and is sent at the first turn end after
+his message that no unanswered review holds. A new /goal set before then replaces the met one in
+Claude Code's own record, and nothing then asks for the met goal's box. A call for the box made
+in a later turn while a review found unanswered is kept, which no prompt of the mod asked for,
+is refused until he types (his answer of 2026-11-28: "Refuse it until I type"): the refusal says
+the box is asked for once after his next message, Dan is told in the same one line as it is
+refused, and the box is owed like any other held one. A later turn whose own review is on record
+as answered is let through, which the record also reads where the review asked him nothing. A
+record that cannot be read shows the box there as everywhere, and nothing is held for such a
+call where the reviews are switched off, or while Dan is asleep unless a review was handed over
+in that same turn. Under a /goal that is set or cannot be read
 no prompt for a request's box waits, so nothing is spent there. A record that cannot be read at
 a turn's end is kept the same way, and the first prompt sent before he next types says it went
 out without knowing. A call

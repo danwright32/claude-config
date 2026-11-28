@@ -2804,16 +2804,25 @@ test("an unanswered review at the turn's end stops the question about shipped wo
   expect(prompts()).toEqual([])
 })
 
-test("an unanswered review at the turn's end holds back the prompt for a met /goal, which is sent at the next turn end without one (#3843)", withKit, async ($, on) => {
+test("an unanswered review at the turn's end holds back the prompt for a met /goal until Dan types: no later turn end sends it, and it is sent once at the end of the turn his next message starts (#3843)", withKit, async ($, on) => {
   const { w, submitted, logs } = world(on, { goal: MET, review: reviewSays('handed') })
   const prompts = () => submitted.filter(s => s.text.startsWith(GOAL_PROMPT))
   await start($)
   await turnEnds($)
   expect(prompts()).toEqual([])
-  expect(logs.filter(l => /handed over this turn and Dan has not answered it, so the prompt for the met \/goal waits for a later turn end/.test(l))).toHaveLength(1)
+  expect(logs.filter(l => /handed over this turn and Dan has not answered it, so the prompt for the met \/goal waits for Dan's next message/.test(l))).toHaveLength(1)
   w.review = reviewSays('none')
   await turnEnds($)
+  expect(prompts()).toEqual([])
+  await says($, 'A notice', 'task-notification')
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(prompts()).toEqual([])
+  expect(logs.filter(l => /handed over in an earlier turn was left unanswered and Dan has not typed since, so the prompt for the met \/goal waits for Dan's next message/.test(l)).length).toBeGreaterThan(0)
+  await says($, 'thanks')
+  await turnEnds($)
   expect(prompts()).toHaveLength(1)
+  await turnStarts($, 't3')
   await turnEnds($)
   expect(prompts()).toHaveLength(1)
 })
@@ -3129,7 +3138,7 @@ test("the note that a box was shown without waiting belongs to its request: a la
 // earlier one is asked for once, at the end of a turn with no unanswered review and nothing in
 // flight. `seen` holds only what he sees; the debug log is not in it.
 const WAITING_LINE = 'The Goal accomplished box is waiting on the end of turn review, which is not on record as answered, so the session was not asked for it. It is asked for once at the end of a turn after your next message.'
-const WAITING_GOAL_LINE = 'The Goal accomplished box for the met /goal is waiting on the end of turn review, which is not on record as answered. The session is asked for it at the end of a later turn.'
+const WAITING_GOAL_LINE = 'The Goal accomplished box for the met /goal is waiting on the end of turn review, which is not on record as answered, so the session was not asked for it. It is asked for at the end of a turn after your next message.'
 const ASKS_OWED = 'GOAL ACCOMPLISHED BOX FROM AN EARLIER REQUEST.'
 const NOT_DANS = ['plugin', 'task-notification', 'peer', 'compact', 'schedule', 'handoff']
 // A call for the box refused in a turn that changed something, whose review is then handed over
@@ -3929,10 +3938,10 @@ test("a reading of the record that comes back after a message Dan typed is dropp
 })
 
 // ---- A met /goal, and a /goal still set (#3843) ----
-// The prompt for a met /goal is held only by the review of the turn now ending, and says so in the
-// goal's own line. Under a /goal that is set or cannot be read no prompt for a request's box is
+// The prompt for a met /goal is held like every other while a review found unanswered stands, and
+// says so in the goal's own line. Under a /goal that is set or cannot be read no prompt for a request's box is
 // waiting, so nothing is spent there and no line is said.
-test("a met /goal and a card, the review left unanswered in a turn that ended aborted: Dan is told in the goal's own line, never the request's, and the goal's prompt is sent at the next turn end (#3843)", withLive, async ($, on) => {
+test("a met /goal and a card, the review left unanswered in a turn that ended aborted: Dan is told in the goal's own line, never the request's, a turn somebody else starts sends nothing, and the goal's prompt is sent after his next message (#3843)", withLive, async ($, on) => {
   const { w, submitted, seen } = world(on, { goal: MET, verdicts: CARDED })
   await start($)
   await says($, 'Finish issue 1563')
@@ -3944,6 +3953,9 @@ test("a met /goal and a card, the review left unanswered in a turn that ended ab
   w.review = reviewSays('none')
   await says($, 'A notice', NOTICE)
   await turnStarts($, 't2')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  await says($, 'thanks')
   await turnEnds($)
   expect(sentKinds(submitted)).toEqual(['MET'])
   expect(seen).toEqual([WAITING_GOAL_LINE])
@@ -4000,7 +4012,7 @@ test("a met /goal whose box was already shown, then a later request's call refus
 })
 
 for (const [how, end] of [['with an answer', {}], ['aborted', ABORTED]] as [string, Record<string, unknown>][]) {
-  test(`a met /goal whose box was refused until the review was answered, the review then left unanswered in a turn that ended ${how}: Dan is told in the goal's own line, since the goal's prompt is sent at the next turn end (#3843)`, withKit, async ($, on) => {
+  test(`a met /goal whose box was refused until the review was answered, the review then left unanswered in a turn that ended ${how}: Dan is told in the goal's own line, a turn somebody else starts sends nothing, and after his next message the later ask goes out first and the goal's own prompt at the turn end after it (#3843)`, withKit, async ($, on) => {
     const { w, submitted, seen } = world(on, { goal: MET })
     await start($)
     await says($, 'Finish issue 1563')
@@ -4014,7 +4026,13 @@ for (const [how, end] of [['with an answer', {}], ['aborted', ABORTED]] as [stri
     await says($, 'A notice', NOTICE)
     await turnStarts($, 't2')
     await turnEnds($)
-    expect(sentKinds(submitted)).toEqual(['MET'])
+    expect(sentKinds(submitted)).toEqual([])
+    await says($, 'thanks')
+    await turnEnds($)
+    expect(sentKinds(submitted)).toEqual(['OWED'])
+    await turnStarts($, 't3')
+    await turnEnds($)
+    expect(sentKinds(submitted)).toEqual(['OWED', 'MET'])
     expect(seen).toEqual([WAITING_GOAL_LINE])
   })
 }
@@ -4074,20 +4092,274 @@ test('a /goal that cannot be read, a card made, no review handed over: the quest
   expect(seen).toEqual([])
 })
 
-test("an unanswered review of an earlier turn does not hold a met /goal's prompt: it is sent at the first turn end whose own review is not left unanswered (#3843)", withKit, async ($, on) => {
-  const { w, submitted, seen } = world(on)
+// A met /goal's prompt starts a turn whose call shows the box, as every other prompt does, so it is
+// held the same way while a review found unanswered stands, in whichever turn the goal is met.
+test("an unanswered review of an earlier turn holds a met /goal's prompt too: a /goal met in a turn somebody else starts is not asked for there, Dan is told in the goal's line, and it is asked for once after his next message (#3843)", withKit, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on)
   await start($)
   await says($, 'Finish issue 1563')
   await edits(w, $)
   w.review = reviewSays('handed')
   await turnEnds($)
+  expect(seen).toEqual([])
   w.review = reviewSays('none')
   w.goal = MET
   await says($, 'A notice', NOTICE)
   await turnStarts($, 't2')
   await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_GOAL_LINE])
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  await says($, 'thanks')
+  await turnEnds($)
   expect(sentKinds(submitted)).toEqual(['MET'])
+  // The turn the goal's prompt starts: the call it asks for shows the box.
+  await turnStarts($, 't4')
+  expect((await box($, ASKED, 'met')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['met'])
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+  expect(seen).toEqual([WAITING_GOAL_LINE])
+})
+
+// The line Dan was given for a request's box stays true when a /goal is met before he types.
+test("a request's box held and the line said, then a /goal met in a turn Dan did not start: nothing is sent before he types, so the line holds, and after his message the later ask goes out once and the goal's own prompt at the turn end after it (#3843)", withKit, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  expect(seen).toEqual([WAITING_LINE])
+  w.goal = MET
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  expect(await cards()).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  await says($, 'thanks')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED', 'MET'])
+  expect(seen).toEqual([WAITING_LINE])
+})
+
+test("a met /goal's prompt held over an earlier unanswered review is held again by a review left unanswered in the turn after his message, and sent once after the message after that (#3843)", withKit, async ($, on) => {
+  const { w, submitted } = world(on, { goal: MET, review: reviewSays('handed') })
+  await start($)
+  await turnEnds($)
+  await says($, 'thanks')
+  await edits(w, $)
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  await says($, 'and thanks again')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+})
+
+// ---- A call nobody asked for, in a later turn Dan did not start (#3843) ----
+// No prompt of the mod starts a turn while a review found unanswered at a turn's end stands, so a
+// call for the box in such a turn is the session's own. It is refused until Dan types, and the box
+// is asked for once after his next message. A later turn whose own review is on record as answered
+// is let through.
+const UNTIL_TYPED = /^No box yet: an end of turn review handed to you in an earlier turn is not on record as answered and Dan has not typed since, so the box waits for his next message\. End your turn without the box\. You are asked for it once at the end of a turn after Dan's next message\.$/
+
+for (const [how, begins] of [['a task notice', ($: Engine$) => says($, 'A notice', NOTICE)], ['a turn start alone', async () => {}]] as [string, ($: Engine$) => Promise<unknown>][]) {
+  test(`a review left unanswered with nothing waiting, then ${how} starts a turn and the session calls for the box first thing, unasked: refused until Dan types, Dan is told in the one line, and the box is asked for once after his next message and shown (#3843)`, withKit, async ($, on) => {
+    const { w, submitted, seen, cards } = world(on)
+    await start($)
+    await says($, 'Run the monthly sync')
+    await edits(w, $)
+    w.review = reviewSays('handed')
+    await turnEnds($)
+    expect(seen).toEqual([])
+    w.review = reviewSays('none')
+    await begins($)
+    await turnStarts($, 't2')
+    expect((await box($, ASKED, 'unasked')).deny).toMatch(UNTIL_TYPED)
+    expect(await cards()).toEqual([])
+    // Said as the call is refused: no review of this turn is waiting on him.
+    expect(seen).toEqual([WAITING_LINE])
+    await turnEnds($)
+    expect(sentKinds(submitted)).toEqual([])
+    expect(seen).toEqual([WAITING_LINE])
+    // Asked again, unasked, in another turn he did not start: refused the same, and nothing more is said.
+    await turnStarts($, 't3')
+    expect((await box($, ASKED, 'unasked2')).deny).toMatch(UNTIL_TYPED)
+    await turnEnds($)
+    expect(sentKinds(submitted)).toEqual([])
+    expect(seen).toEqual([WAITING_LINE])
+    await says($, 'thanks')
+    await turnEnds($)
+    expect(sentKinds(submitted)).toEqual(['OWED'])
+    await turnStarts($, 't4')
+    expect((await box($, ASKED, 'asked')).deny).toBeUndefined()
+    expect((await cards()).map(c => c.toolUseId)).toEqual(['asked'])
+    await turnEnds($)
+    expect(sentKinds(submitted)).toEqual(['OWED'])
+  })
+}
+
+test("a met /goal's box called for unasked in a later turn Dan did not start, over a review left unanswered: refused until he types, and no prompt for it is sent before then (#3843)", withKit, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on, { goal: MET })
+  await start($)
+  await says($, 'Finish issue 1563')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  expect(seen).toEqual([WAITING_GOAL_LINE])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  expect((await box($, ASKED, 'unasked')).deny).toMatch(UNTIL_TYPED)
+  expect(await cards()).toEqual([])
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_GOAL_LINE])
+})
+
+test('a later turn Dan did not start whose own review is on record as answered is let through: the call shows the box though an earlier review was left unanswered (#3843)', withKit, async ($, on) => {
+  const { w, seen, cards } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await edits(w, $, 'e2')
+  // Its own review is still to come: held in the words for that, which promise no message.
+  const toCome = (await box($, ASKED, 'early')).deny
+  expect(toCome).toMatch(/still to come/)
+  expect(toCome).toMatch(/or is asked for once after Dan's next message\.$/)
+  // Handed over and not answered: held as any review of the turn is.
+  w.review = reviewSays('handed')
+  expect((await box($, ASKED, 'handed')).deny).toMatch(/was handed to you this turn and is not on record as answered/)
+  // Answered: shown.
+  w.review = reviewSays('answered')
+  expect((await box($, ASKED, 'answered')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['answered'])
+  expect(seen.filter(l => /without waiting/.test(l))).toEqual([])
+})
+
+test("the review's record cannot be read at an unasked call in a later turn, over a review left unanswered: the box shows and says it did not wait, as an unreadable record always does (#3843)", withKit, async ($, on) => {
+  const { w, cards, logs } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = UNREAD_AT_END
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  const r = await box($, ASKED, 'unread')
+  expect(r.deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['unread'])
+  expect(logs.filter(l => l.startsWith('The Goal accomplished box was shown without waiting for the end of turn review: ') && /record could not be read/.test(l))).toHaveLength(1)
+})
+
+test('whether the later turn changed something cannot be read, over a review left unanswered: the unasked call is refused all the same, since that refusal does not turn on what the turn did (#3843)', withKit, async ($, on) => {
+  const { w, cards } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  w.workTest = { exitCode: 1, stdout: '', stderr: "python3: can't open file" }
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await does(w, $, 'NotebookEdit', 'n1', { notebook_path: '/repo/a.ipynb' })
+  expect((await box($, ASKED, 'unasked')).deny).toMatch(UNTIL_TYPED)
+  expect(await cards()).toEqual([])
+})
+
+test('the reviews switched off for the conversation after a review was left unanswered: nothing is held, and the unasked call in a later turn shows the box (#3843)', withKit, async ($, on) => {
+  const { w, cards } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  w.disk[`${T}.skip-stop-hooks`] = true
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  expect((await box($, ASKED, 'off')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['off'])
+})
+
+test('sleep mode on after a review was left unanswered: nothing is held for a call while Dan is asleep, and the unasked call in a later turn shows the box (#3843)', withAll, async ($, on) => {
+  const { w, cards } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  w.asleep = true
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await edits(w, $, 'e2')
+  expect((await box($, ASKED, 'asleep')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['asleep'])
+})
+
+test("with no review left unanswered a call in a later turn Dan did not start is shown as before: only a review found unanswered refuses it, and his typed message ends that (#3843)", withKit, async ($, on) => {
+  const { w, cards } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  await turnEnds($)
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  expect((await box($, ASKED, 'free')).deny).toBeUndefined()
+  // A review left unanswered, then a message he types: the call in the turn it starts is shown.
+  await says($, 'And the weekly one')
+  await edits(w, $, 'e2')
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  await says($, 'Is it done?')
+  expect((await box($, ASKED, 'typed')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['free', 'typed'])
+})
+
+test("a call refused in a later turn after the request's one message was used, over a review left unanswered in a turn between: Dan is told as it is refused, though no prompt is left to be held back, and the box is asked for once after his next message (#3843)", withKit, async ($, on) => {
+  const { w, submitted, seen } = world(on)
+  await start($)
+  await says($, 'Run the monthly sync')
+  await edits(w, $)
+  expect((await box($, ASKED)).deny).toMatch(/still to come/)
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['AGAIN'])
+  // The turn the message starts: the session does not call, changes something, and leaves its review unanswered.
+  await turnStarts($, 't2')
+  await edits(w, $, 'e2')
+  w.review = reviewSays('handed')
+  await turnEnds($)
   expect(seen).toEqual([])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't3')
+  expect((await box($, ASKED, 'unasked')).deny).toMatch(UNTIL_TYPED)
+  expect(seen).toEqual([WAITING_LINE])
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['AGAIN'])
+  expect(seen).toEqual([WAITING_LINE])
+  await says($, 'thanks')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['AGAIN', 'OWED'])
 })
 
 // ---- A record that cannot be read at a turn end that sends nothing (#3843) ----
