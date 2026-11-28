@@ -1240,6 +1240,42 @@ class Dropped(OlderRecord, unittest.TestCase):
         self.no_list(lambda cmp: cmp.pop("files"), more=MAINS_ALONE)
 
 
+# What a list of files that cannot be read looks like, by name: no list at all, an empty value in its
+# place, names where entries belong, and one entry among good ones that names no file.
+NO_LIST = (("no files field", lambda cmp: cmp.pop("files")),
+           ("files null", lambda cmp: cmp.update(files=None)),
+           ("bare names", lambda cmp: cmp.update(files=[e["filename"] for e in cmp["files"]])),
+           ("an entry naming no file", lambda cmp: cmp["files"].append({"status": "modified"})))
+
+
+class ChangesSinceUnreadable(OlderRecord, unittest.TestCase):
+    """GitHub's compare of an older record's commit with the head, read as ahead, with a list of
+    files that cannot be read (claude-config#3838). It names no file that changed since, which is
+    never the same as nothing having changed: in each case the pull request changed a file of the
+    record's area after the run.
+    """
+
+    def changed_after_the_run(self):
+        self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), (20, 1, ["const row20 = 2001;"]), OWN[1]))
+        own_commits_only(self.f)
+        self.assertEqual(self.f.compares[OLD]["status"], "ahead")
+        self.assertEqual([e["filename"] for e in self.f.compares[OLD]["files"]], [PATH])
+
+    def test_the_premise_with_the_list_whole_the_record_is_stale(self):
+        self.changed_after_the_run()
+        self.stale(self.f.judge(), "since then this pull request changed %s in this area" % PATH)
+
+    def test_a_list_of_the_changes_since_that_cannot_be_read_is_unreadable_never_nothing_changed(self):
+        for shape, change in NO_LIST:
+            with self.subTest(shape=shape):
+                self.changed_after_the_run()
+                change(self.f.compares[OLD])
+                out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+                self.unreadable(out, "GitHub's compare of %s with the head gave no list of files that can be read,"
+                                " so whether this area changed since its newest record cannot be told" % OLD[:7])
+                self.assertEqual(len(out["problems"]), 1)
+
+
 class ModeAlone(OlderRecord, unittest.TestCase):
     """A file whose mode alone the pull request changed after the run (claude-config#3838). GitHub's
     entry for a file carries no mode, so every one of these is a file listed with no patch."""

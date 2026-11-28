@@ -658,8 +658,13 @@ class _Verdict:
                      " (GitHub compares them as %s: the branch was rebased or force pushed), so it says nothing about"
                      " the head. Run it again at %s" % (sha[:7], self.head[:7], status or "unknown", self.head[:7]))
             return False
-        files = cmp.get("files") if isinstance(cmp.get("files"), list) else []
-        if len(files) >= COMPARE_FILES_CAP:
+        changed = _listed(cmp)
+        if changed is None:
+            self.add("github-unreadable", name, "GitHub's compare of %s with the head gave no list of files that can be"
+                     " read, so whether this area changed since its newest record cannot be told. %s" % (
+                         sha[:7], self.retry()))
+            return False
+        if _cut(cmp):
             self.add("stale-record", name, "its newest record is at %s, and GitHub lists only the first %d files"
                      " changed since, so whether this area changed cannot be told. Run it again at %s" % (
                          sha[:7], COMPARE_FILES_CAP, self.head[:7]))
@@ -670,7 +675,6 @@ class _Verdict:
         # its list does not name, the change is the base's, or the pull request's own commits took
         # out a change the run saw, and dropped says which (#3838). A dropped file counts whichever
         # area or exemption owns it: the run described a patch that held it.
-        changed = _paths(files)
         b = v.bucket(areas, [p for p in changed if p in pr_files])
         mine = [f["path"] for f in b["files"] if f["bucket"] == "area:" + name]
         gone = [p for p in changed if p not in pr_files]
