@@ -12362,9 +12362,11 @@ path. The words are judged as they are typed, read from the command's own text, 
 the reader of commands hands them on: that reader leaves out an option, a dash alone, an empty
 word, an address and a path on another machine, and works a sum of whole numbers out, so each of
 those after the script holds the run. So does any text the rule cannot follow to the end of the
-script's words: an expansion, a backslash, a pattern, a quote around anything but plain characters
-and blanks, a quote or a comment before the script, or the script's path written twice. A name in
-whole quotes, redirects among the names, and a reader or a comment after them are read.
+script's words: an expansion, a backslash, a pattern, a quote of either kind (around a name, part
+of one, the folder or a redirect's file: the rule reads no quote itself, which is the reader's
+work), a quote or a comment before the script, or the script's path written twice. Redirects among
+the names, and a reader or a comment after them, are read, and a quote in what follows the script's
+own command (a pattern handed to a reader of its output) holds nothing.
 Such a run writes what a whole folder's run writes, less the record of the build the mods
 last passed on. With `CHECK_MODS_ROUND` already in the environment, a run that passes also writes
 under the home folder's state, and nothing in the checkout: it adds its round's file to

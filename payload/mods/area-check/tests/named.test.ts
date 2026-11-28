@@ -758,7 +758,7 @@ test("this repository's own tools/check-mods.sh handed its folder and the names 
 
 const NOT_NAMES = 'after its folder it is handed a word that is no plain name of a mod in it (letters, digits, dots, dashes and underscores, starting with a letter or a digit)'
 const NO_MOD = 'after its folder it is handed a name that is no mod there (no .claude-plugin/plugin.json in a folder of that name directly inside it)'
-const NOT_AS_TYPED = 'the command as typed cannot be read as the script handed its one folder and then only plain names of mods in it (a word the reader of commands leaves out or works out, an expansion, a backslash, a pattern, or a quote before the script, cannot)'
+const NOT_AS_TYPED = 'the command as typed cannot be read as the script handed its one folder and then only plain names of mods in it (a word the reader of commands leaves out or works out, an expansion, a backslash, a pattern or a quote cannot)'
 const NOT_MODS: [string, string, string][] = [
   ['a name that is no mod in the folder', 'bash tools/check-mods.sh src/ nomod', NO_MOD],
   ['a file of the folder in place of a name', 'bash tools/check-mods.sh src/ big.ts', NO_MOD],
@@ -779,7 +779,7 @@ const NOT_MODS: [string, string, string][] = [
   ['a mod named, then a long option', 'bash tools/check-mods.sh src/ manual-steps --fix', NOT_NAMES],
   ['two dashes, then a mod named', 'bash tools/check-mods.sh src/ -- manual-steps', NOT_NAMES],
   ['a mod named, then a dash alone', 'bash tools/check-mods.sh src/ manual-steps -', NOT_NAMES],
-  ['a mod named, then an empty word', "bash tools/check-mods.sh src/ manual-steps ''", NOT_NAMES],
+  ['a mod named, then an empty word', "bash tools/check-mods.sh src/ manual-steps ''", NOT_AS_TYPED],
   ['a mod named, then an option and a mod', 'bash tools/check-mods.sh src/ manual-steps -o area-check', NOT_NAMES],
   ['a mod named, then an option after a redirect', 'bash tools/check-mods.sh src/ manual-steps > /scratch/out.txt --fix', NOT_NAMES],
   ['a mod named, then a word holding a colon', 'bash tools/check-mods.sh src/ manual-steps a:b', NOT_AS_TYPED],
@@ -794,6 +794,15 @@ const NOT_MODS: [string, string, string][] = [
   ['a mod named, then a quoted > and an option', "bash tools/check-mods.sh src/ manual-steps '>' --fix", NOT_AS_TYPED],
   ['a mod named, then an escaped > and an option', 'bash tools/check-mods.sh src/ manual-steps \\> --fix', NOT_AS_TYPED],
   ['a mod named, then a quoted redirect', "bash tools/check-mods.sh src/ manual-steps '2>&1'", NOT_AS_TYPED],
+  // No quote is read in the script's own words, so one of either kind there holds the run, whatever it holds.
+  ['a name in double quotes', 'bash tools/check-mods.sh src/ "manual-steps"', NOT_AS_TYPED],
+  ['a name in single quotes', "bash tools/check-mods.sh src/ 'manual-steps'", NOT_AS_TYPED],
+  ['names in whole quotes', `bash tools/check-mods.sh src/ "manual-steps" 'area-check'`, NOT_AS_TYPED],
+  ['the folder in quotes', 'bash tools/check-mods.sh "src/" manual-steps', NOT_AS_TYPED],
+  ['a name partly in quotes', 'bash tools/check-mods.sh src/ man"ual"-steps', NOT_AS_TYPED],
+  ['a name with an empty pair of quotes after it', 'bash tools/check-mods.sh src/ manual-steps area-check""', NOT_AS_TYPED],
+  ['its output sent to a file written in double quotes', 'bash tools/check-mods.sh src/ manual-steps > "/scratch/out.txt"', NOT_AS_TYPED],
+  ['its output sent to a file written in single quotes', "bash tools/check-mods.sh src/ manual-steps 2>'/scratch/err.txt'", NOT_AS_TYPED],
   // zsh matches <1-3> against files as a range of numbers, where bash reads two redirects.
   ['a mod named, then a range of numbers zsh matches against files', 'bash tools/check-mods.sh src/ manual-steps <1-3>area-check', NOT_AS_TYPED],
   ['a mod named, with the script written in quotes', 'bash "tools/check-mods.sh" src/ manual-steps', NOT_AS_TYPED],
@@ -817,8 +826,6 @@ test('handed anything after its folder but the names of mods in it, the named sc
 })
 
 const AS_TYPED: [string, string][] = [
-  ['names in whole quotes', `bash tools/check-mods.sh src/ "manual-steps" 'area-check'`],
-  ['the folder in quotes and a name partly in quotes', 'bash tools/check-mods.sh "src/" man"ual"-steps area-check""'],
   ['its output sent to a file outside the checkout', 'bash tools/check-mods.sh src/ manual-steps > /scratch/out.txt 2>&1'],
   ['a redirect between two names', 'bash tools/check-mods.sh src/ manual-steps 2>/dev/null area-check | head -5'],
   ['nothing on its standard input', 'bash tools/check-mods.sh src/ manual-steps </dev/null'],
@@ -828,9 +835,11 @@ const AS_TYPED: [string, string][] = [
   ['a semicolon after the names', 'bash tools/check-mods.sh src/ manual-steps;'],
   ['an option of bash before the script', 'bash -x tools/check-mods.sh src/ manual-steps'],
   ['a name ending in a digit, joined to a redirect', 'bash tools/check-mods.sh src/ manual-steps m2>/dev/null'],
+  // A quote past the end of the script's own words is no word of its run.
+  ['a quoted pattern handed to the reader of its output', 'bash tools/check-mods.sh src/ manual-steps 2>&1 | grep -v "ok"'],
 ]
 
-test('handed names of mods written in quotes, among redirects, before a comment or a reader, the named script still runs (#3856)', KIT, async ($, on) => {
+test('handed names of mods among redirects, before a comment or a reader, the named script still runs (#3856)', KIT, async ($, on) => {
   const w = withMods($, on)
   const ran: string[] = []
   for (const [i, [what, command]] of AS_TYPED.entries()) {

@@ -38,7 +38,8 @@ type Run = NonNullable<ModKitWrites['runs']>[number]
  * (`bash tools/check-mods.sh <mods folder> <mod> [<mod> ...]`). A name is no path the script opens:
  * it reads `<folder>/<name>`, and refuses, before it checks anything, a name holding a slash,
  * starting with a dot or that is no mod there. Every word after the script is judged as typed
- * (typedAfter), so a word the reader of commands leaves out or works out is no name either. Such a
+ * (typedAfter), so a word the reader of commands leaves out or works out is no name either, and
+ * neither is one written with a quote, which that reading does not read. Such a
  * run writes what a whole folder's run writes, less the record of the build the mods last passed
  * on. With CHECK_MODS_ROUND already in the environment a run that passes also writes under the home
  * folder's state, and nothing in the checkout: it adds its round's file beside that record
@@ -172,7 +173,7 @@ const plainCd = (c: Read): boolean => c.words.length === 2 && FROM_A_FIXED_PLACE
 // no slash, no leading dot or dash, and nothing the shell expands or matches against files.
 const MOD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const NOT_NAMES = 'after its folder it is handed a word that is no plain name of a mod in it (letters, digits, dots, dashes and underscores, starting with a letter or a digit)'
-const NOT_AS_TYPED = 'the command as typed cannot be read as the script handed its one folder and then only plain names of mods in it (a word the reader of commands leaves out or works out, an expansion, a backslash, a pattern, or a quote before the script, cannot)'
+const NOT_AS_TYPED = 'the command as typed cannot be read as the script handed its one folder and then only plain names of mods in it (a word the reader of commands leaves out or works out, an expansion, a backslash, a pattern or a quote cannot)'
 
 // The reader of commands hands on, as a run's arguments, only the words that may name a file: it
 // leaves out an option, a dash alone, an empty word, an address and a path on another machine, and
@@ -182,10 +183,9 @@ const NOT_AS_TYPED = 'the command as typed cannot be read as the script handed i
 // a text this reading can follow to the end of the script's words lets a run through.
 //
 // A character a word may be written with: nothing the shell expands, matches against files or
-// reads as an operator.
+// reads as an operator, and no quote of either kind. Reading quotes belongs to the reader of
+// commands alone, so this reading takes none off and follows no word written with one.
 const PLAIN = /[A-Za-z0-9._\/-]/
-// What may stand between a pair of quotes. A blank there is part of the word in every shell.
-const QUOTED = /^[A-Za-z0-9._\/~ -]*$/
 // A redirect's operator where a word could begin. Digits before it name what it redirects, but for
 // `&>`, which takes none: bash hands the script the 2 of `2&>file`.
 const REDIRECT = /^(?:\d*(?:>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)|&>>|&>)/
@@ -194,34 +194,25 @@ const REDIRECT = /^(?:\d*(?:>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)|&>>|&>)/
 // as text the shell never runs, and the path this reading starts from would be no word of the run.
 const BEFORE_IT = /^(?:[A-Za-z0-9._\/~ \t\n&;!-]*[ \t\n])?$/
 
-// One word starting at `i` of `text`, its quotes taken off, and where it ends; null where the text
-// there is no word written with plain characters, whole pairs of quotes, and a ~ only at its start.
+// One word starting at `i` of `text` and where it ends; null where the text there is no word written
+// with plain characters, and a ~ only at its start. The word ends at the first character that is
+// not plain, a quote included, which the caller then cannot follow.
 const plainWord = (text: string, i: number): { word: string; end: number } | null => {
-  let word = ''
   let end = i
-  if (text[end] === '~') word += text[end++]
-  for (;;) {
-    const c = text[end]
-    if (c !== undefined && PLAIN.test(c)) word += text[end++]
-    else if (c === '"' || c === "'") {
-      const close = text.indexOf(c, end + 1)
-      const inside = close < 0 ? null : text.slice(end + 1, close)
-      if (inside === null || !QUOTED.test(inside)) return null
-      word += inside
-      end = close + 1
-    } else break
-  }
-  return end > i ? { word, end } : null
+  if (text[end] === '~') end++
+  while (PLAIN.test(text[end] ?? '')) end++
+  return end > i ? { word: text.slice(i, end), end } : null
 }
 
 // Every word the shell hands a script whose path is written once in the command, read from the text
 // after that path up to where the script's own command ends (`;`, `|`, `&`, a new line, a comment):
-// each word with its quotes taken off, and no redirect or its file among them. Null where the text
-// holds anything this reading does not follow, so a caller holds the run: the path written twice or
-// not as one plain word, an expansion, a backslash, a pattern, a brace, a colon, a quote holding
-// anything but plain characters and blanks, a redirect with no file, or anything joined to a
-// redirect's file (zsh matches `<1-3>` against files as a range of numbers, where bash reads two
-// redirects).
+// each word as it is written, and no redirect or its file among them. Null where the text holds
+// anything this reading does not follow, so a caller holds the run: the path written twice or not
+// as one plain word, an expansion, a backslash, a pattern, a brace, a colon, a quote of either kind
+// whatever it holds (around a name, a part of one, the folder or a redirect's file), a redirect
+// with no file, or anything joined to a redirect's file (zsh matches `<1-3>` against files as a
+// range of numbers, where bash reads two redirects). What follows the end of the script's own
+// command is not read, so a quote there holds nothing.
 const typedAfter = (command: string, script: string): string[] | null => {
   const at = command.indexOf(script)
   if (at < 0 || command.indexOf(script, at + 1) >= 0 || !BEFORE_IT.test(command.slice(0, at))) return null

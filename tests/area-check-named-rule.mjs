@@ -114,7 +114,10 @@ const TYPED = TAKES_NAMES ? 'the command as typed cannot be read as the script h
 await judged('handed a mod and then an option, it is judged', `bash ${S} payload/mods ${MOD} --fix`, [MODS], NAMES)
 await judged('handed two dashes and then a mod, it is judged', `bash ${S} payload/mods -- ${MOD}`, [MODS], NAMES)
 await judged('handed a mod and then a dash alone, it is judged', `bash ${S} payload/mods ${MOD} -`, [MODS], NAMES)
-await judged('handed a mod and then an empty word, it is judged', `bash ${S} payload/mods ${MOD} ''`, [MODS], NAMES)
+await judged('handed a mod and then an empty word, it is judged', `bash ${S} payload/mods ${MOD} ''`, [MODS], TYPED)
+// No quote is read in the script's own words: a name in quotes of either kind holds the run.
+await judged('handed a mod named in double quotes, it is judged', `bash ${S} payload/mods "${MOD}"`, [MODS], TYPED)
+await judged('handed a mod named in single quotes, it is judged', `bash ${S} payload/mods '${MOD}'`, [MODS], TYPED)
 await judged('handed a mod and then a word holding a colon, it is judged', `bash ${S} payload/mods ${MOD} a:b`, [MODS], TYPED)
 await judged('handed a mod and then an address, it is judged', `bash ${S} payload/mods ${MOD} https://example.com/x`, [MODS], TYPED)
 await judged('handed a mod whose name ends in a sum, it is judged', `bash ${S} payload/mods ${MOD}$((1-1))`, [MODS], TYPED)
