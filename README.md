@@ -12519,10 +12519,10 @@ close step back, sends no prompt, and writes one reason saying the session has p
 already and the card can follow once they are showing. So a session is asked while he is away
 only for carried steps it has not checked, and not again once it has pinned them, at that
 request or a later one. An answer with any other value, or with none, is neither: it is written
-as any other pin that was not shown, with nothing asked and nothing taken back. A session that does
-not pin them gets no card for that request, and a turn that began while the pin was out is not
-asked. How manual steps holds a carried card is unchanged, and a step this session pinned that
-is still undone keeps the card back as before.
+as any other pin that was not shown, with nothing asked and nothing taken back. A session that
+does not pin its carried steps gets no card for that request, and a turn that began while the
+pin was out is not asked. Which cards manual steps holds, and for how long, is unchanged, and a
+step this session pinned that is still undone keeps the card back as before.
 Invisible to both readings: a
 program that detaches itself without the
 command saying so, and an Apple signed program (a shell, sleep) left behind, whose environment
