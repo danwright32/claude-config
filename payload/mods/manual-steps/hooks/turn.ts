@@ -85,6 +85,9 @@ export const FAR_MS = 1_200
  */
 export const OUT_BYTES = 3_000_000
 
+/** The reader's words for the limit it stopped at, as its `stopped` line carries them. */
+const STOPS = ['bytes', 'time', 'output']
+
 // What perl runs: the window, read by seeking to its start, cut to Claude's text records whole and each
 // user record cut to its promptId and whether it is this mod's own block, so the answer stays small
 // however large the tool results in the window are. Only an unescaped key matches, so the same words
@@ -359,15 +362,21 @@ export const turnIn = (out: string): TurnRead => {
     if (isPinPending) isPinned = true
   }
   const stop = recs.find(r => r.type === 'reader' && r.isCutShort === true)
-  return { texts, isOurs, promptId, refused, refusedUnasked: saidAfterUnasked.length, saidAfterUnasked, refusedMet, isPinned, isCutShort: stop !== undefined, stoppedAt: typeof stop?.at === 'string' ? stop.at : null }
+  // Some of the session's own records are printed whole, so a line of this type can be one of
+  // those, carrying any words: only the reader's own are passed on to be shown.
+  const stoppedAt = typeof stop?.at === 'string' && STOPS.includes(stop.at) ? stop.at : null
+  return { texts, isOurs, promptId, refused, refusedUnasked: saidAfterUnasked.length, saidAfterUnasked, refusedMet, isPinned, isCutShort: stop !== undefined, stoppedAt }
 }
 
 /**
  * The reader's command for the last `bytes` of the transcript at this path. One spelling, so the
  * count of what the turn end check would hold (tools/steps-phrase-count.ts) runs this same reader.
+ * `-C0` because every limit is in bytes: with PERL_UNICODE set in the environment perl would read
+ * the transcript as characters and count text outside ASCII short.
  */
 export const turnReadArgv = (transcript: string, bytes: number = TURN_BYTES, far: number = FAR_BYTES, ms: number = FAR_MS, out: number = OUT_BYTES): string[] => [
   'perl',
+  '-C0',
   '-e',
   TURN_READ,
   '--',

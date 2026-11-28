@@ -77,10 +77,10 @@ describe('turnAt', () => {
     const { asked, run } = runs(ok([user('p1'), said('hello')].join('\n')))
     expect(await turnAt(T, run)).toEqual({ state: 'read', texts: ['hello'], isOurs: false, promptId: 'p1', refused: 0, refusedUnasked: 0, saidAfterUnasked: [], refusedMet: 0, isPinned: false, isCutShort: false, stoppedAt: null })
     const argv = asked[0] ?? []
-    expect(argv.slice(0, 2)).toEqual(['perl', '-e'])
-    expect(argv.slice(3)).toEqual(['--', String(TURN_BYTES), String(FAR_BYTES), String(FAR_MS), String(OUT_BYTES), T, 'mcp__manual-steps__steps', PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK])
-    expect(argv[2]).toContain('@marks')
-    expect(argv[2]).not.toContain(T)
+    expect(argv.slice(0, 3)).toEqual(['perl', '-C0', '-e'])
+    expect(argv.slice(4)).toEqual(['--', String(TURN_BYTES), String(FAR_BYTES), String(FAR_MS), String(OUT_BYTES), T, 'mcp__manual-steps__steps', PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK])
+    expect(argv[3]).toContain('@marks')
+    expect(argv[3]).not.toContain(T)
   })
 
   test('a transcript that cannot be read is said to be unreadable with the reason, never read as an empty turn', async () => {
@@ -197,9 +197,9 @@ describe('a call the permission check refused in the turn (#3842)', () => {
       return { exitCode: 0, stdout: [user('p1'), denied('automode-blocked')].join('\n'), stderr: '', isStdoutTruncated: false }
     }
     expect(await turnAt('/t.jsonl', run)).toEqual({ state: 'read', texts: [], isOurs: false, promptId: 'p1', refused: 1, refusedUnasked: 1, saidAfterUnasked: [[]], refusedMet: 1, isPinned: false, isCutShort: false, stoppedAt: null })
-    expect(asked[0]?.slice(3)).toEqual(['--', String(TURN_BYTES), String(FAR_BYTES), String(FAR_MS), String(OUT_BYTES), '/t.jsonl', 'mcp__manual-steps__steps', PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK])
-    expect(asked[0]?.[2]).toContain('toolDenialKind')
-    expect(asked[0]?.[2]).not.toContain('mcp__manual-steps__steps')
+    expect(asked[0]?.slice(4)).toEqual(['--', String(TURN_BYTES), String(FAR_BYTES), String(FAR_MS), String(OUT_BYTES), '/t.jsonl', 'mcp__manual-steps__steps', PROSE_MARK, PAGE_MARK, REFUSED_MARK, UNREAD_MARK])
+    expect(asked[0]?.[3]).toContain('toolDenialKind')
+    expect(asked[0]?.[3]).not.toContain('mcp__manual-steps__steps')
   })
 })
 
@@ -254,6 +254,13 @@ describe('what the refused call check could not see (#3860)', () => {
       expect([t.isCutShort, t.stoppedAt]).toEqual([true, at])
     }
     expect(turnIn([user('p1'), said('x')].join('\n')).stoppedAt).toBeNull()
+  })
+
+  test('a record of the session\'s own that reads like the reader\'s stopped line, carrying another word, names no limit', () => {
+    const own = JSON.stringify({ type: 'reader', isCutShort: true, at: 'words out of the record' })
+    expect(turnIn([own, user('p1'), said('x')].join('\n')).stoppedAt).toBeNull()
+    // The reader's own line, printed before every record, is still the one read.
+    expect(turnIn([JSON.stringify({ type: 'reader', isCutShort: true, at: 'time' }), own, user('p1'), said('x')].join('\n')).stoppedAt).toBe('time')
   })
 
   test('a steps tool call whose record holds the message\'s id before its own is known as failed by its own id', () => {
@@ -319,14 +326,14 @@ describe('a read that did not finish (#3860)', () => {
       asked.push([...argv])
       return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false }
     })
-    expect(asked[0]?.slice(3, 9)).toEqual(['--', String(TURN_BYTES), String(FAR_BYTES), String(FAR_MS), String(OUT_BYTES), T])
+    expect(asked[0]?.slice(4, 10)).toEqual(['--', String(TURN_BYTES), String(FAR_BYTES), String(FAR_MS), String(OUT_BYTES), T])
     expect(FAR_MS).toBeLessThan(TURN_TIMEOUT_MS)
     // What it may print is under what the engine keeps of a process's output, with room to spare.
     expect(OUT_BYTES).toBeLessThanOrEqual(4_194_304 * 0.75)
     // Only its failure to open the transcript is said with the bare path, which is how a
     // transcript that is not there is told from a read that failed part way.
-    expect(asked[0]?.[2]?.match(/die "\$f: /g)).toHaveLength(1)
-    expect(asked[0]?.[2]?.match(/die "reading \$f: /g)).toHaveLength(4)
+    expect(asked[0]?.[3]?.match(/die "\$f: /g)).toHaveLength(1)
+    expect(asked[0]?.[3]?.match(/die "reading \$f: /g)).toHaveLength(4)
   })
 })
 

@@ -285,7 +285,7 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
     runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
-    if (e.argv[0] === 'perl' && e.argv[3] === '--') {
+    if (e.argv[0] === 'perl' && e.argv[4] === '--') {
       const t = w.turn
       if (t === 'truncated') return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
       if (typeof t === 'object') return { value: { exitCode: 1, stdout: '', stderr: t.fails, isStdoutTruncated: false, isStderrTruncated: false } } as never

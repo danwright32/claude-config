@@ -202,6 +202,23 @@ has "with the mod's own limits, a turn of 80,000 small results is still read" "$
 has "and what Claude wrote inside the window is still returned" "$out" "texts=1"
 has "and the reader says it stopped before the turn's first record" "$out" "cut=true"
 
+# ---- With PERL_UNICODE set in the environment ----
+# That setting has perl read a file as characters, and the limit on what the reader prints is in
+# bytes: text outside ASCII in the window would be counted short and the walk back given room that
+# is not there. Here the window holds a step left in prose and 400 letters of three bytes each,
+# with 60 small results before it.
+{
+  prompt p0; said p0 'earlier'; prompt p1; called Bash c0; refused p1 automode-blocked
+  perl -C0 -e 'print qq({"parentUuid":"u","isSidechain":false,"promptId":"p1","type":"user","message":{"role":"user","content":[{"tool_use_id":"c$_","type":"tool_result","content":"xx"}]},"toolUseResult":{"stdout":"ok"}}\n) for 1 .. 60;'
+  said p1 "One thing is still yours to do. $(perl -C0 -e 'print "\xe2\x82\xac" x 400')"
+} > "$W/wide.jsonl"
+unset_out="$(read_turn "$W/wide.jsonl" 3000 1000000 5000 2500)"
+out="$(PERL_UNICODE=SDA read_turn "$W/wide.jsonl" 3000 1000000 5000 2500)"
+has "with nothing set, a window of text outside ASCII is printed inside the limit, the walk back stopped" "$unset_out" "at=output over=0"
+has "with PERL_UNICODE set, the reader still prints no more bytes than the limit" "$out" "over=0"
+has "and the step left in prose inside the window is still returned" "$out" "texts=1"
+check "and it answers exactly as it does with nothing set" "$([ "$out" = "$unset_out" ] && echo ok || echo "set: $out / not set: $unset_out")"
+
 # ---- A steps tool call's result ----
 { prompt p1; refused p1 automode-blocked; called "$STEPS" s1; failed p1 s1; said p1 'It is on the card.'; } > "$W/failed.jsonl"
 out="$(read_turn "$W/failed.jsonl")"

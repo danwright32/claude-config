@@ -2638,7 +2638,7 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   record cut down, each refusal and each `steps` call, and none of Claude's texts, until it meets
   the turn's first record. The walk has three limits: 400 MB, 1.2 seconds (under the 2 seconds its
   caller stops it at) and what it prints (`OUT_BYTES`: 3,000,000 bytes together with the window's
-  records, which are printed first whatever they come to). The third is there because the engine
+  records, which are counted first and always printed). The third is there because the engine
   keeps only the first 4,194,304 bytes a process prints, and an answer cut there is unreadable as
   a whole: a line for each of about 30,000 tool results before the window would pass it, and the
   turn's last words, which the window holds, would go unread with it. At any of the three the
