@@ -6329,7 +6329,14 @@ the source of a copy is touched; anywhere else it stays one more thing the path 
 target is then touched too. Those things are never read as one text, where a held file with no
 newline at its end, or one longer than the gate reads, would take in or hide the text after it:
 one reader (`ways`) lists them, and the whole call is judged once for each (`Readings`), the write
-written last first, and refused if any of those runs refuses. One too long to read whole, more
+written last first, and refused if any of those runs refuses. The first of those runs is then the
+reading of a gate that notes nothing else, so what that gate refuses is refused; that holds only
+while what a path may also hold reaches a judgement through the one thing picked for the run. A
+file that only may be there (`noted_beside`, a copy to a folder that may be a file) is listed
+with nothing picked in one place: where perl is handed a pattern, such a file's name is judged
+beside the names the pattern matches, or beside the pattern as written where it matches nothing
+else, and never in their place. The suite scans the gate's source and fails when any function but
+the ones it lists names those notes or a reader that hands them on unpicked. One too long to read whole, more
 than `MAX_WAYS` of them for one path, or more than `MAX_READINGS` runs for one call, is refused
 as a check that could not be made. A copy from a
 touched source can fail whole and leave its target as it was: after `cp post.sh b`, a heredoc

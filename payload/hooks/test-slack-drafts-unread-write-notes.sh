@@ -398,8 +398,9 @@ refused "#3884 a write read whole to a target such a text removed"
 run_s "cp -R postdir d; $(fed 'cp -R calmdir/ d; bash d/run.sh' 'rm calmdir/run.sh' "$OPEN")"
 refused "#3884 a folder with a file such a text removed, copied in text read whole over a folder copied from one that posts"
 says "#3884 and the script is judged by the folder it was copied from before" "postdir/run.sh"
-# A folder test on a path such a text copies a folder to is answered yes: the
-# copy may be one a shell runs, and then the script the test picks is the one that posts.
+# A folder test on a path such a text copies a folder to is judged both ways, with the folder
+# there and without it: the copy may be one a shell runs, and then the script the test picks is
+# the one that posts.
 run_s "$(fed 'F=calm.sh; [ -d a ] && F=post.sh; bash "$F"' 'cp -R calmdir a' "$OPEN")"
 refused "#3884 a folder test on a path such a text copies a folder to still picks the script that posts"
 # Printed text empties its target before anything is read, so its source decides nothing.
@@ -445,6 +446,14 @@ run_s "$(fed 'cp post.sh calmdir; bash calmdir' 'rm -r c?lmdir' "$OPEN")"
 refused "#3884 the same with the folder removed by a pattern"
 run_s "$(fed 'cp post.sh sub/calmdir; bash sub/calmdir' 'rm -r sub' "$OPEN")"
 refused "#3884 the same with the folder above it removed"
+# Such a folder is copied on as a file too: a copy of it may hold what was copied to its path.
+run_s "cp -R calmdir d; $(fed 'cp -R d e; bash e' 'rm -r d' 'cp post.sh d' "$OPEN")"
+refused "#3884 a copied folder such a text removes and copies the script that posts to, then copied on in text read whole and the copy run"
+says "#3884 and the copy is judged by the script that may be at the folder's path" "e is made from post.sh earlier in this command"
+run_s "$(fed 'cp -R calmdir e; . ./e' 'rm -r calmdir' 'cp post.sh calmdir' "$OPEN")"
+refused "#3884 the same with the folder one on disk and the copy of it sourced"
+run_s "cp -R calmdir d; $(fed 'cp -R d e; bash e' 'rm -r d' "$OPEN")"
+allowed "#3884 and with nothing copied to the folder's path, the copy of it holds nothing to run"
 
 echo "  each thing a path may hold is judged alone, the write as it is written among them"
 
@@ -499,6 +508,88 @@ run_s "cp -R nonldir d; $(fed 'cp -R postdir/ d; bash d/run.sh' "$(quoted 'rm -r
 refused "#3884 a folder noted from one whose script has no newline at its end, then what a folder that posts holds copied over it and its script run"
 run_s "cp -R bsdir d; $(fed 'cp -R postdir/ d; . d/run.sh' 'rm d/other.txt' "$OPEN")"
 refused "#3884 a folder noted from one whose script ends with a backslash, a file under it removed in such a text, then the same copy and its script sourced"
+
+echo "  a file that only may be there never stands in for a word as it is written"
+
+# perl's <> runs a name that starts or ends with | as a command, and bash hands a pattern that
+# matches no file on as it is written. A copy to a folder that may be a file is noted beside the
+# copy into it: the file may be there, and no shell may ever have made it. So where a pattern
+# matches nothing else, the pattern itself is judged, as it is with nothing noted, and the file
+# that may be there is judged as well, never in its place.
+ABOVE="$(quoted 'rm -r ../src')"
+run_s "perl -ne 1 '|sh p?st.sh'"
+refused "#3884 seen first, alone: perl handed a pattern that is a pipe name, which the shell it starts matches to the script that posts"
+run_s "cp -R calmdir '|sh pZst.sh'; $(fed "cp calm.sh '|sh pZst.sh'; perl -ne 1 '|sh p?st.sh'" "$ABOVE" "$OPEN")"
+refused "#3884 a calm script copied to a folder that may be a file, whose name that pattern matches, then perl handed the pattern"
+says "#3884 and the pattern is judged as it is written" "perl's <> opens '|sh p?st.sh' as a command"
+run_s "false && cp -R calmdir '|sh pZst.sh'; $(fed "false && cp calm.sh '|sh pZst.sh'; perl -ne 1 '|sh p?st.sh'" "$ABOVE" "$OPEN")"
+refused "#3884 the same with both copies behind false, where no shell makes the name and perl is handed the pattern itself"
+run_s "cp -R calmdir '|sh cZlm.sh'; $(fed "cp calm.sh '|sh cZlm.sh'; perl -ne 1 '|sh c?lm.sh'" "$ABOVE" "$OPEN")"
+allowed "#3884 the same with a pattern the shell perl starts matches to the calm script alone"
+run_s "cp -R calmdir 'sh post.sh|'; $(fed "cp calm.sh 'sh post.sh|'; perl -ne 1 [s]h*" "$ABOVE" "$OPEN")"
+refused "#3884 a pattern that is no pipe name as written, matching a file that may be there whose name runs the script that posts"
+says "#3884 and the file that may be there is judged by its name" "perl's <> opens 'sh post.sh|' as a command"
+
+echo "  what a path may also hold reaches a judgement only through the readers listed"
+
+# The run in which every path is read as the write written last left it is the reading of a gate
+# that notes nothing else, so whatever that gate refuses is refused here. That holds only while
+# what this gate notes beyond it (what a path may also hold, and which paths a text given up on
+# touched) reaches a judgement through made_from or dir_from, which pick one thing, and through
+# nothing else. So each function that names one of those notes, or calls a reader handing them on
+# with nothing picked, is listed below, and any other fails this scan of the gate's source and of
+# every file in lib beside it. Seen to fail on da02f804da, where noted_files read made_also for
+# shell_names, and on a copy of the gate with a read of made_also planted in shell_names.
+cat > "$T/readers.py" <<'PY'
+import ast, os, sys
+hooks = sys.argv[1]
+# The notes themselves, then the readers that hand them on with nothing picked: each with the
+# functions that may name it.
+MAY = {
+    "made_also": {"__init__", "note_set", "ways", "noted", "noted_beside"},
+    "made_dirs_kept": {"__init__", "note_set", "ways", "dir_ways", "noted"},
+    "rough_touched": {"__init__", "note_set", "note_touched", "touched"},
+    "rough_touched_pats": {"__init__", "note_touched", "touched"},
+    "ways": {"made_ways", "note_set"},
+    "dir_ways": {"ways", "dir_from", "dir_noted"},
+    "made_ways": {"made_from", "under_ways", "ways_of"},
+    "under_ways": {"ways"},
+    "ways_of": {"note_one"},
+    "noted": {"made_ways", "script"},
+    "noted_beside": {"shell_names"},
+    "touched": {"note_set", "dir_unsure"},
+    "dir_unsure": {"note_copy", "note_one"},
+}
+NOTES = ("made_also", "made_dirs_kept", "rough_touched", "rough_touched_pats")
+files = [os.path.join(hooks, "slack_drafts_only_gate.py")]
+files += sorted(os.path.join(hooks, "lib", f) for f in os.listdir(os.path.join(hooks, "lib")) if f.endswith(".py"))
+seen, faults = set(), []
+for path in files:
+    def walk(node, owner):
+        for child in ast.iter_child_nodes(node):
+            inner = owner
+            # A function is named by the method it is in, or by itself where it is in no class.
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) and (owner is None or isinstance(node, ast.ClassDef)):
+                inner = child.name
+            name = None
+            if isinstance(child, ast.Attribute) and child.attr in MAY:
+                name = child.attr
+            elif isinstance(child, ast.Constant) and child.value in NOTES:
+                name = child.value  # getattr by a string names the note as well
+            if name:
+                seen.add(name)
+                if owner not in MAY[name]:
+                    faults.append("%s line %d: %s names %s, which only %s may" % (
+                        os.path.relpath(path, hooks), child.lineno, owner or "code in no function", name,
+                        ", ".join(sorted(MAY[name]))))
+            walk(child, inner)
+    walk(ast.parse(open(path, encoding="utf-8").read()), None)
+# A name this scan never met is one it no longer watches: renamed, it would pass by finding nothing.
+faults += ["nothing in the gate names %s any more, so this scan no longer watches it" % n for n in sorted(set(MAY) - seen)]
+print("; ".join(faults) if faults else "ok")
+PY
+readers="$(python3 "$T/readers.py" "$DIR" 2>&1)"
+check "#3884 what a path may also hold is named only by the functions listed for it (a scan of the gate's source)" "$readers"
 
 echo "  what such a text still hides: a folder change and a variable among quoted words"
 

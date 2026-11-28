@@ -2318,8 +2318,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return bool(self.made or self.made_dirs or self.made_also or self.made_dirs_kept)
 
     def noted_files(self):
-        """The real path of each file an earlier command of this call wrote by name."""
-        return list(self.made) + [real for real in self.made_also if real not in self.made]
+        """The real path of each file an earlier command of this call wrote by name, every write
+        taken to have happened as it is written."""
+        return list(self.made)
+
+    def noted_beside(self):
+        """The real path of each file noted only as one that may be there (made_also and no note
+        of its own, a copy noted beside). No shell may ever have made it, so a reader may judge
+        it with whatever it judges without it and never in the place of any of that."""
+        return [real for real in self.made_also if real not in self.made]
 
     def made_ways(self, path, depth=0):
         """Each thing made_from can give for path, as it gives it, the write written last first:

@@ -229,7 +229,9 @@ def make(shell_bang, assign, marker, unknown_dir, max_depth, runs_refused):
             """The names the shell hands a program for word: each name a glob in it matches on disk or
             in a file written earlier in this command, in the folder it is read from, or the word
             itself where it holds no glob or matches nothing (bash hands an unmatched glob on as
-            written)."""
+            written). After those, each name the glob matches among the files that only may be
+            there (noted_beside): no shell may have made one, so it is listed with the others or
+            with the word and never decides whether the word is (claude-config#3878)."""
             if not glob.has_magic(word):
                 return [word]
             base = d or os.getcwd()
@@ -242,10 +244,12 @@ def make(shell_bang, assign, marker, unknown_dir, max_depth, runs_refused):
                     names.append("./" + rel if word.startswith("./") else rel)
             folder = os.path.realpath(os.path.join(base, os.path.dirname(word)))
             pattern = _glob_regex(os.path.basename(word))
-            for made in self.noted_files():
-                if os.path.dirname(made) == folder and re.fullmatch(pattern, os.path.basename(made)):
-                    names.append(os.path.join(os.path.dirname(word), os.path.basename(made)))
-            return names or [word]
+
+            def matched(reals):
+                return [os.path.join(os.path.dirname(word), os.path.basename(made)) for made in reals
+                        if os.path.dirname(made) == folder and re.fullmatch(pattern, os.path.basename(made))]
+            names += matched(self.noted_files())
+            return (names or [word]) + matched(self.noted_beside())
 
         def perl_opens_handed(self, words, skip):
             """Whether perl opens the names it is handed with <>'s two argument open: a switch -n, -p,
