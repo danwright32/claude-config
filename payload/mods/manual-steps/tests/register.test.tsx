@@ -1724,6 +1724,11 @@ const caller: { name: string; register: Register } = {
   register: on => {
     on('tool.call', async ($, e, next) => {
       const tool = String(e.tool)
+      // The card as manual steps holds it in the session's state, which no surface draws while held.
+      if (tool === 'HeldCard') {
+        const card = (await $.state.get({ plugin: 'manual-steps', key: 'card' } as never)).value ?? null
+        return { result: card, text: JSON.stringify(card) } as never
+      }
       if (tool !== 'AddStep' && tool !== 'FinishStep' && tool !== 'WithdrawStep') return next(e)
       const input = (e as unknown as { input: object }).input
       try {
@@ -2057,6 +2062,65 @@ test('whether this session has checked its carried steps is never read from the 
   world(on, {}, { [`card:${ROOT}`]: { ...KEPT, isPinnedAway: true } }, { AWAY: '1' })
   await start($)
   expect(await addClose($)).toMatchObject({ isShown: false, held: 'unchecked' })
+})
+
+// #3817: the store's entry is the folder's, shared by every session started in it, and a session
+// holds only the copy it read at its start. A change that alters nothing of what is kept must write
+// nothing, or that old copy replaces what another session has kept since.
+const FOLDER = `card:${ROOT}`
+const THEIRS: StepsCard = {
+  heading: 'Kept',
+  steps: [
+    { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+    { title: 'Purge the cache', url: 'https://c.example', pinnedBy: 's2' },
+  ],
+}
+
+test('a held card the goal box adds its close step to and takes it back from, twice, writes nothing to the store: a step another session in this folder has marked done since stays done, and a step it added stays kept (#3817)', withCaller, async ($, on) => {
+  const w = world(on, {}, { [FOLDER]: KEPT })
+  await start($)
+  // Another session in this folder checks the same kept steps: one found done, and one new step.
+  w.mem[FOLDER] = THEIRS
+  for (let i = 0; i < 2; i++) {
+    expect(await addClose($)).toMatchObject({ isShown: false, held: 'unchecked' })
+    expect(w.mem[FOLDER]).toEqual(THEIRS)
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+    expect(w.mem[FOLDER]).toEqual(THEIRS)
+  }
+})
+
+test('a step for this session alone, shown and then taken back in a session with no steps of its own, leaves what another session kept for this folder in the store (#3817)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.mem[FOLDER] = THEIRS
+  expect(await addClose($)).toEqual({ isShown: true })
+  expect(w.mem[FOLDER]).toEqual(THEIRS)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(w.mem[FOLDER]).toEqual(THEIRS)
+})
+
+test('steps pinned through the steps tool are always kept, the same steps pinned a second time included, since a pin is what this session found left to do (#3817)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await pinKept($)
+  const pinned = stored(w.mem)
+  expect(pinned?.steps.map(s => s.title)).toEqual(['Rotate the key', 'Renew the certificate'])
+  // Another session found them all done, which removes the folder's entry.
+  delete w.mem[FOLDER]
+  await pinKept($)
+  expect(stored(w.mem)).toEqual(pinned)
+})
+
+test('a close step taken back from a held card leaves the card as it was, however many times it is added and taken back (#3817)', withCaller, async ($, on) => {
+  world(on, {}, { [FOLDER]: KEPT })
+  await start($)
+  const before = await askNoun($, 'HeldCard', {})
+  for (let i = 0; i < 3; i++) {
+    await addClose($)
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  }
+  expect(await askNoun($, 'HeldCard', {})).toEqual(before)
+  expect((before as StepsCard).steps.map(s => s.title)).toEqual(['Rotate the key', 'Renew the certificate'])
 })
 
 test('steps this session pins for the first time while Dan is away are held for him too, and a step added says away, never unchecked (#3817)', withAwayCaller, async ($, on) => {

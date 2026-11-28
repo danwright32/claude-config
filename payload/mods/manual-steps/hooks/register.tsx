@@ -1,7 +1,7 @@
 import type { EngineInterface, Hook, Register } from 'claude-code'
 import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import type { ManualSteps, StepsCard, StepsPaneId } from '../types/index.d.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, paneColumns, pinnedBy, pressed, sent, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
@@ -47,21 +47,15 @@ const projectKeys = async ($: EngineInterface) => {
   return { key: `card:${repo?.root ?? folder}`, legacy: `card:${folder}` }
 }
 
-// Kept for the next session in this project: written whenever the card changes, removed once
-// nothing is left to do. Never with "sent", since the turn that would answer it does not reach the
-// next session, nor with either mark of a held card, since the next session has checked nothing
-// (#3817). A failure here loses only the carry over, so it is said and the action stands
-// (fail loud, not silent). A step for this session alone (#3770) is never kept: the session it is
-// about is gone by the next one.
+// Kept for the next session in this project: what card.ts's keptOf keeps of the card, removed once
+// nothing is left to do. A failure here loses only the carry over, so it is said and the action
+// stands (fail loud, not silent).
 const persist = async ($: EngineInterface) => {
-  const held = (await $.state.get(cardRef)).value ?? null
-  const card = held ? { ...held, steps: held.steps.filter(s => !s.isSessionOnly) } : null
+  const kept = keptOf((await $.state.get(cardRef)).value)
   try {
     const { key } = await projectKeys($)
-    if (card && nextStep(card) !== undefined) {
-      const { isCarried: _carried, isPinnedAway: _away, ...kept } = card
-      await $.store.set(key, { ...kept, steps: kept.steps.map(({ isSent: _sent, heldAt: _held, toldAt: _told, ...s }) => s) })
-    } else await $.store.delete(key)
+    if (kept) await $.store.set(key, kept)
+    else await $.store.delete(key)
   } catch (err) {
     $.ui.toast(`The manual steps could not be saved for the next session: ${message(err)}.`)
   }
@@ -99,14 +93,21 @@ const sessionId = async ($: EngineInterface): Promise<string | undefined> => {
 
 // Read, change and write the card with ifVersion, again on a miss, so a Done pressed twice before
 // the redraw, or a press racing Claude's verdict, both land on the card as it is (assume it runs twice).
-const change = async <T,>($: EngineInterface, fn: (card: StepsCard | null) => { card: StepsCard | null; out: T }): Promise<T> => {
+// The store's entry belongs to the folder, and other sessions started in it write it too, while
+// this session holds only the copy it last read or wrote. So the store is written only when the
+// change alters what is kept: a step for this session alone added to the card or taken back would
+// otherwise put this session's old copy over what another session has kept since (#3817). `isPin`
+// is the steps tool's pin, which is always written: it is what this session has just found left to
+// do, whatever the store holds.
+const change = async <T,>($: EngineInterface, fn: (card: StepsCard | null) => { card: StepsCard | null; out: T }, isPin = false): Promise<T> => {
   for (let attempt = 0; attempt < 10; attempt++) {
     const held = await $.state.get(cardRef)
-    const r = fn(held.value ?? null)
-    if (r.card === (held.value ?? null)) return r.out
+    const before = held.value ?? null
+    const r = fn(before)
+    if (r.card === before) return r.out
     const set = await $.state.set(cardRef, r.card, { ifVersion: held.version })
     if (set.isSet) {
-      await persist($)
+      if (isPin || !keepsSame(before, r.card)) await persist($)
       return r.out
     }
   }
@@ -663,12 +664,16 @@ const finishStep: Hook<'manualSteps.finish'> = async ($, e) => {
 
 // #3770: a step another mod takes back, because what it asked for no longer holds: off the card as
 // withdrawn (drawn "taken off, not done"), never as done, and the card goes when nothing is left.
+// A step for this session alone on a held card leaves it outright: a held card is drawn nowhere and
+// such a step is kept nowhere, so a withdrawn copy would only pile up, one for each time a mod adds
+// its step to the held card and takes it back (#3817).
 const withdrawStep: Hook<'manualSteps.withdraw'> = async ($, e) => {
   const at = await now($)
   const isWithdrawn = await change($, card => {
     const i = card ? card.steps.findIndex(s => !s.finished && s.title === e.title) : -1
     if (!card || i < 0) return { card, out: false }
-    const next = { ...card, steps: card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'withdrawn' as const, finishedAt: at } : s)) }
+    const isDropped = card.isCarried === true && card.steps[i]?.isSessionOnly === true
+    const next = { ...card, steps: isDropped ? card.steps.filter((_, k) => k !== i) : card.steps.map((s, k) => (k === i ? { ...s, isSent: false, finished: 'withdrawn' as const, finishedAt: at } : s)) }
     return { card: nextStep(next) === undefined ? null : next, out: true }
   })
   if (isWithdrawn) await refresh($)
@@ -836,11 +841,11 @@ export const register: Register = on => {
     // adding a step is told the card waits for him and not for a check.
     const held = await holdWhileAway($, card)
     if (held) {
-      await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }))
+      await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }), true)
       await hide($)
       return { result: `Dan is away, so "${card.heading}" was held for when he is home rather than shown.` }
     }
-    await change($, () => ({ card, out: undefined }))
+    await change($, () => ({ card, out: undefined }), true)
     const failed = await placeNew($, card)
     if (failed) return { result: `The steps card could not be shown: ${failed}. Give Dan the steps in your reply instead.` }
     const unsent = await tellDan($, card)

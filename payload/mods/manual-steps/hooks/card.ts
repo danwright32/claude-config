@@ -168,6 +168,26 @@ export const nextStep = (card: StepsCard): number | undefined => {
 }
 
 /**
+ * What the store keeps of `card` for the next session in this project, or null when nothing is
+ * kept: no step for this session alone (#3770), neither mark of a held card, since the next
+ * session has checked nothing (#3817), and nothing of a press still on its way to Claude, since the
+ * turn that would answer it does not reach the next session. Null once no kept step is left to do.
+ */
+export const keptOf = (card: StepsCard | null | undefined): StepsCard | null => {
+  if (!card) return null
+  const { isCarried: _carried, isPinnedAway: _away, ...rest } = card
+  const steps = rest.steps.filter(s => !s.isSessionOnly).map(({ isSent: _sent, heldAt: _held, toldAt: _told, ...s }) => s)
+  return steps.some(s => !s.finished) ? { ...rest, steps } : null
+}
+
+/**
+ * Whether the store would keep the same of `a` as of `b`. The store's entry is shared by every
+ * session started in the folder, so a change that keeps the same must write nothing (#3817). Two
+ * cards that differ only in the order of a step's fields read as different, which costs one write.
+ */
+export const keepsSame = (a: StepsCard | null | undefined, b: StepsCard | null | undefined): boolean => JSON.stringify(keptOf(a)) === JSON.stringify(keptOf(b))
+
+/**
  * The card with step `i` (0 based) marked as sent, or no longer sent. Sent marks it pressed too,
  * which only `forgetPress` takes back, for a Done that never reached Claude (#886).
  */
