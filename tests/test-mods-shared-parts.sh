@@ -747,11 +747,11 @@ for m in keys-destructure keys-kept keys-list; do
     || check "#3190: and names $m, pointing it at the copy of hooks/toolargs.ts" "$out"
 done
 case "$out" in *clean-asks-args*) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" "$out" ;; *) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" ok ;; esac
-# #3673: the collision guard kept its own reading of a call to another mod's noun that Claude Code
-# left unanswered, to ask it once more, and the design round guard needed the same. They ask through
-# askedTwice from the copy of mod-kit's hooks/reask.ts now, so a mod matching the failure's words by
-# a pattern of its own fails the run, pointed at that copy. A mod asking the copy, or only saying
-# the words in a sentence with the figure written out, passes.
+# #3673: a read of another mod's noun that Claude Code left unanswered is asked once more through
+# askedTwice from the copy of mod-kit's hooks/reask.ts, so which failure is asked again, and what a
+# second silence says, is decided in one place. A mod matching that failure's words by a pattern of
+# its own fails the run, pointed at that copy. A mod asking the copy, or only saying the words in a
+# sentence with the figure written out, passes.
 M9U="$TMPROOT/m9-unanswered-read"
 mkmodsrc "$M9U" clean-asks-twice "const tree = await askedTwice(() => \$.modkit.workingTree({ path }), 'clean-asks-twice')"
 mkmodsrc "$M9U" clean-says-it "const WHY = 'the session list did not answer within 10000ms, so the call was held'"

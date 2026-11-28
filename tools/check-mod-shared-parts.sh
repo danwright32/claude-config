@@ -123,9 +123,9 @@
 #             naming both agentId and consent: a destructure   so a key the engine added had to be learned
 #             or a list of the keys)                            by every copy). One key read alone passes.
 #   unanswered-read                                             askedTwice from the copy of hooks/reask.ts
-#             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: the
-#             noun went unanswered (a pattern matching "did    collision guard kept the only copy, and the
-#             not answer within" and a figure, \d)              design round guard needed the same)
+#             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: which
+#             noun went unanswered (a pattern matching "did    failure is asked again, and what a second
+#             not answer within" and a figure, \d)              silence says, is decided in one place)
 #   press  a hooks file with a ui.press hook that names      on('modkit.press', ...): a click and a typed
 #             mod-kit anywhere (any line, or a constant)        /press both raise it, so a button drawn as
 #                                                               "type: /press <mod> <button>" where a click
@@ -278,9 +278,10 @@ PARTS=(
   # alone, such as whether a call came from a subagent, is another question and passes.
   "engine-keys|agentId.*consent|consent.*agentId|toolArgs (a key it takes off that is wanted, such as tool_use_id, read from the event itself) from the copy of hooks/toolargs.ts kept at hooks/mod-kit/toolargs.ts"
   # #3673: the words Claude Code fails a call to another mod's noun in when it cuts it off, matched
-  # by a pattern (did not answer within \d, in a pattern or in a string a pattern is built from),
-  # as the collision guard's own copy did, to ask the read again. A sentence that only says those
-  # words, with its figure written out, is no pattern.
+  # by a pattern (did not answer within \d, in a pattern or in a string a pattern is built from)
+  # to ask the read again: which failure is asked again, and what a second silence says, is
+  # decided once, in askedTwice. A sentence that only says those words, with its figure written
+  # out, is no pattern.
   "unanswered-read|did not answer within \\\\+d|askedTwice(() => \$.noun.member(...), mod), which asks a read left unanswered once more, from the copy of hooks/reask.ts kept at hooks/mod-kit/reask.ts"
 )
 

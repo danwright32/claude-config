@@ -1,11 +1,10 @@
 // A read asked of another mod's noun that Claude Code left unanswered, asked once more (#3673).
 //
 // Claude Code gives a call to another mod's noun 10 seconds (docs/mods-design.md, standing rule 4)
-// and fails it in the words "<noun>: <mod> did not answer within 10000ms" when no answer came. A
-// guard whose judgement needs such a read then held the call, though nothing was wrong with the
-// call or with the guard's reading of it: the session was busy, and the same call sent again went
-// through. So a read left unanswered is asked once more, and the caller judges on the second
-// answer exactly as it would have on the first.
+// and fails it in the words "<noun>: <mod> did not answer within 10000ms" when no answer came. That
+// silence says the session was busy, and nothing about the call a guard is judging or about the
+// guard's reading of it. So a read left unanswered is asked once more, and the caller judges on the
+// second answer exactly as it would have on the first.
 //
 // Only for a read, which changes nothing however often it is asked, and only for that failure: any
 // other failure is thrown at once, as it came. A second silence is thrown in the same words with
