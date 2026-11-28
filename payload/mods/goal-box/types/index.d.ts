@@ -91,6 +91,19 @@ declare module 'claude-code' {
        * sent since has said so, and once he types.
        */
       reviewUnsure: string | null
+      /**
+       * #3843: every met /goal this mod found at a turn's end whose box had not been shown when
+       * the list was last written, oldest first; a reader takes off what `asked` and `shown`
+       * hold. Claude Code's record names only the newest met goal and forgets it once a new
+       * /goal is set, so a box still to be asked for then is asked for from here.
+       */
+      metKept: { id: string; condition: string }[]
+      /**
+       * #3843: the met /goal whose prompt this mod last sent, where Claude Code's record no longer
+       * named that goal: the next call shows its box. Null once a prompt for a goal the record
+       * does name has been sent.
+       */
+      metDue: { id: string; condition: string } | null
       /** #3843: the request in which Dan was last told, in a line he sees, that the box waits on the review. */
       reviewTold: number
       /** #3843: the request whose box was shown over a reading of the review that failed, and what was said of it. */

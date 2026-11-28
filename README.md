@@ -12682,17 +12682,34 @@ request, that the box is waiting on the review (his choice of 2026-11-27: "One l
 later ask"). A review found answered at a later end of the same
 turn ends what that turn end kept; one answered in a later turn does not. The prompt for a
 met /goal is held the same way until he types (his answer of 2026-11-28: "Hold it until I
-type"): it is not spent, says so in a line of its own, and is sent at the first turn end after
-his message that no unanswered review holds. A new /goal set before then replaces the met one in
-Claude Code's own record, and nothing then asks for the met goal's box. A call for the box made
+type"): it is not spent, says so in a line of its own, and after his next typed message is
+sent once, at the first turn end that ended with an answer, where the /goal reads as not set,
+with no review found unanswered since that message, and at which neither the later ask, the
+request's one message nor an older met goal's prompt goes out in its place. A new /goal set by
+that message does not drop it (his answer of 2026-11-28: "Keep it owed and show it"). Claude
+Code's own record forgets a met goal once a new /goal is set, so the mod keeps its own list of
+every met goal it has found at a turn's end until that goal's box is shown. It asks for them
+oldest first, one a turn end, once no /goal is still set, and the call a kept goal's prompt
+asks for shows that goal's box under its own condition, before the newer goal's. A met goal
+whose prompt did not go out for another reason (a turn that did not end with an answer) is
+kept the same way. One whose prompt went out while Claude Code's record still named it, and
+whose box was never shown, is not shown past a new /goal, as before this list. One asked for
+after that record forgot it stays the box the next call shows until it is shown or the prompt
+for a newer met goal goes out. The list is in the session's `$.state` like the rest. A call
+for the box made
 in a later turn while a review found unanswered is kept, which no prompt of the mod asked for,
-is refused until he types (his answer of 2026-11-28: "Refuse it until I type"): the refusal says
-the box is asked for once after his next message, Dan is told in the same one line as it is
-refused, and the box is owed like any other held one. A later turn whose own review is on record
-as answered is let through, which the record also reads where the review asked him nothing. A
+is refused until he types, whatever that later turn's own review comes to: still to come,
+handed over, or on record as answered, which the record also reads where that review asked him
+nothing (his answers of 2026-11-28: "Refuse it until I type", and, of a later turn whose own
+review was answered or asked him nothing, "Refuse until I type"). The refusal says the box is
+asked for after his next message and tells the session not to call again as that review's last
+step, Dan is told in the same one line as it is refused, and the box is owed like any other
+held one. Only a message he types ends it. A
 record that cannot be read shows the box there as everywhere, and nothing is held for such a
 call where the reviews are switched off, or while Dan is asleep unless a review was handed over
-in that same turn. Under a /goal that is set or cannot be read
+in that same turn, which holds in its own words and shows the box once it is on record as
+answered (his answer of 2026-11-28: "Leave it as built"): apart from that one case, a call
+nobody asked for is shown there, a met /goal's box included. Under a /goal that is set or cannot be read
 no prompt for a request's box waits, so nothing is spent there. A record that cannot be read at
 a turn's end is kept the same way, and the first prompt sent before he next types says it went
 out without knowing. A call
