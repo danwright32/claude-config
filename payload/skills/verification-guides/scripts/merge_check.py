@@ -91,12 +91,9 @@ HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 # number (measured 33188 and 33261 either side of a commit that only made a file executable). Any
 # other is a symbolic link (120000), a submodule (160000) or a folder.
 REGULAR_MODES = (0o100644, 0o100755)
-# What to do about a read of GitHub that a merge needs whatever its runs: the pull request's files
-# and comments, its head commit, a guide, and for pictures whether the repository is public (an
-# answer never recorded is said here, a read that failed in screenshots.py's judge) and an answer
-# never recorded for their folder. A new run reads them again and fails the same way.
-# Not said where GitHub answered for the pictures' folder and could not list it: the folder may
-# not be at that commit, which no second try changes.
+# What to do about a read of GitHub that a merge needs whatever its runs: a new run reads it again
+# and fails the same way. Never said where trying again may not help, such as a folder of pictures
+# GitHub answered for and could not list, which may not be at that commit.
 AGAIN = shots.AGAIN
 
 
