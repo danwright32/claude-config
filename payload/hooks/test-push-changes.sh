@@ -250,15 +250,24 @@ merges_asked() { if [ -f "$TMPROOT/merges" ]; then awk 'END { print NR }' "$TMPR
 if grep -q 'OWN_ONE_SUBJECT' "$TMPROOT/held-msgs" && grep -q 'OWN_TWO_SUBJECT' "$TMPROOT/held-msgs" \
    && ! grep -q 'BASE_' "$TMPROOT/held-msgs"; then ok
 else no "#3901 the subjects of a base main took as one squash commit should be left out and the branch's own kept, got [$(tr '\n' ' ' < "$TMPROOT/held-msgs")]"; fi
-# A filter that cannot run lists every subject, never none: an awk that fails on the filter alone.
+# A filter that cannot run lists every subject, never none. The lists are picked through one helper,
+# three times for this push: the commits to ask about, the held commits that change a path, and
+# last the subjects. The stand in awk fails that third pick only, and the count is the control.
 AWK_REAL="$(command -v awk)"
 FAILING_AWK="$TMPROOT/failing-awk"; mkdir -p "$FAILING_AWK"
-printf '#!/usr/bin/env bash\ncase "$*" in *"in held)"*) exit 2 ;; esac\nexec "%s" "$@"\n' "$AWK_REAL" > "$FAILING_AWK/awk"
+printf '#!/usr/bin/env bash\ncase "$*" in *"in listed)"*) echo pick >> "%s"; [ "$(wc -l < "%s")" -eq 3 ] && exit 2 ;; esac\nexec "%s" "$@"\n' \
+  "$TMPROOT/picks" "$TMPROOT/picks" "$AWK_REAL" > "$FAILING_AWK/awk"
 chmod +x "$FAILING_AWK/awk"
 ( cd "$H" && pc_resolve "git push -u origin feature" >/dev/null 2>&1
   PATH="$FAILING_AWK:$PATH" pc_messages ) > "$TMPROOT/held-nofilter" 2>/dev/null
-if [ "$(grep -c 'BASE_ONE_SUBJECT\|BASE_TWO_SUBJECT\|OWN_ONE_SUBJECT\|OWN_TWO_SUBJECT' "$TMPROOT/held-nofilter")" = 4 ]; then ok
-else no "#3901 when the subjects cannot be filtered every one should be listed, got [$(tr '\n' ' ' < "$TMPROOT/held-nofilter")]"; fi
+if [ "$(grep -c 'BASE_ONE_SUBJECT\|BASE_TWO_SUBJECT\|OWN_ONE_SUBJECT\|OWN_TWO_SUBJECT' "$TMPROOT/held-nofilter")" = 4 ] \
+   && [ "$(awk 'END { print NR }' "$TMPROOT/picks" 2>/dev/null)" = 3 ]; then ok
+else no "#3901 when the subjects cannot be filtered every one should be listed, after 3 picks, got $(awk 'END { print NR }' "$TMPROOT/picks" 2>/dev/null) pick(s) and [$(tr '\n' ' ' < "$TMPROOT/held-nofilter")]"; fi
+# A list longer than a command's environment may be (30,000 commit ids, over a megabyte) is still read.
+big="$(awk 'BEGIN { for (i = 0; i < 30000; i++) printf "%040d\n", i }')"
+picked="$(pc__pick_lines drop "$big" "$(printf '%040d - kept\n%040d - gone\n' 99999 7)")"; pick_rc=$?
+if [ "$pick_rc" = 0 ] && [ "$picked" = "$(printf '%040d - kept' 99999)" ] && [ "${#big}" -gt 1048576 ]; then ok
+else no "#3901 a list of 30,000 ids should be read whole, got exit $pick_rc and [${picked:0:120}]"; fi
 # The control for the count below: this branch does have commits made without main's, so git is asked.
 if [ "$(merges_asked)" -gt 0 ]; then ok; else no "#3901 (control) the counting git saw no merge on a branch with commits to ask about"; fi
 

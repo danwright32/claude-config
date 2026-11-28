@@ -357,7 +357,7 @@ pc__held_commits() {
   [ -n "$mt" ] || return 0
   all="$(git rev-list "$PC_MB..HEAD" "^$m" 2>/dev/null)" || return 0
   under="$(git rev-list --ancestry-path "$m..HEAD" 2>/dev/null)" || return 0
-  todo="$(PC_SKIP="$under" awk 'BEGIN { n = split(ENVIRON["PC_SKIP"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1 } $0 != "" && !($0 in skip)' <<< "$all")" || return 0
+  todo="$(pc__pick_lines drop "$under" "$all")" || return 0
   [ -n "$todo" ] || return 0
   max=$PC_HELD_MAX
   case "${PUSH_HELD_MAX_COMMITS:-}" in
@@ -385,8 +385,19 @@ LOOP_INPUT
   # Of those, only a commit that changes at least one path, merges left out, loses its subject.
   log="$(git log --no-merges --format='%x01%H' --name-only "$PC_MB..HEAD" "^$m" 2>/dev/null)" || return 0
   changed="$(awk 'BEGIN { mark = sprintf("%c", 1) } substr($0, 1, 1) == mark { c = substr($0, 2); next } $0 != "" && c != "" { print c; c = "" }' <<< "$log")"
-  PC_KEEP="$changed" awk 'BEGIN { n = split(ENVIRON["PC_KEEP"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") ch[a[i]] = 1 } ($0 in ch) && !seen[$0]++' <<< "$held"
+  pc__pick_lines keep "$changed" "$held"
   return 0
+}
+
+# The lines of $3 whose first word is (keep) or is not (drop) a line of $2, each once, in order.
+# Both lists reach awk on its input, $2 first and then a line holding one control character, never
+# in the environment: neither list has a size limit, and a long one there stops awk starting. Fails
+# when awk does, so a caller can tell no line from no answer.
+pc__pick_lines() {   # $1 = keep | drop  $2 = the lines to match against  $3 = the lines to pick from
+  awk -v want="$1" 'BEGIN { mark = sprintf("%c", 1) }
+    !picking && $0 == mark { picking = 1; next }
+    !picking { if ($0 != "") listed[$0] = 1; next }
+    $0 != "" && !seen[$0]++ && (($1 in listed) ? want == "keep" : want == "drop")' <<< "$2"$'\n\001\n'"$3"
 }
 
 # The subjects of the commits the push carries, bounded, less those a merge of the default branch
@@ -398,19 +409,9 @@ pc_messages() {
   [ -n "${PC_MERGED:-}" ] && not=("^$PC_MERGED")
   held="$(pc__held_commits)"
   if [ -n "$held" ]; then
-    # The held list has no size limit (a held history can be long), so it reaches awk on its input,
-    # before a line holding one control character and then the subjects, never in the environment,
-    # where a long one would stop awk starting. A filter that fails lists every subject, below.
+    # A filter that fails lists every subject, below, never none.
     m="$(git log --no-merges --format='%H - %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
-    if kept="$(awk 'BEGIN { mark = sprintf("%c", 1) }
-        !subjects && $0 == mark { subjects = 1; next }
-        !subjects { if ($0 != "") held[$0] = 1; next }
-        !($1 in held) { sub(/^[^ ]+ /, ""); print }' <<HELD_THEN_SUBJECTS
-$held
-$(printf '\001')
-$m
-HELD_THEN_SUBJECTS
-    )"; then
+    if kept="$(pc__pick_lines drop "$held" "$m")" && kept="$(sed 's/^[^ ]* //' <<< "$kept")"; then
       printf '%s' "${kept:0:4000}"
       return 0
     fi
