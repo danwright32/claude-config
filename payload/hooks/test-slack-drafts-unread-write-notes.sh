@@ -530,16 +530,113 @@ run_s "cp -R calmdir 'sh post.sh|'; $(fed "cp calm.sh 'sh post.sh|'; perl -ne 1 
 refused "#3884 a pattern that is no pipe name as written, matching a file that may be there whose name runs the script that posts"
 says "#3884 and the file that may be there is judged by its name" "perl's <> opens 'sh post.sh|' as a command"
 
+echo "  every call is judged first with nothing kept of such a text, and what that refuses is refused"
+
+# What the gate keeps of a text the reader gave up on can make a later command read as harmless:
+# a name it holds only as one that may be there matches a pattern, or spells a command whose
+# writes it then notes. So no call is judged by those notes alone. Every call is judged first
+# with all of it switched off (Judge.plain), and what that judgement refuses is refused in its
+# words; only what it allows is judged again with the notes, which can then only refuse more.
+run_s "$(fed "cp g2/nothere.sh '|sh pZst.sh'; perl -ne 1 '|sh p?st.sh'" 'cp -R calmdir g2' "$OPEN")"
+refused "#3884 a folder copied in such a text, a file that is not under it copied to a pipe name, then perl handed a pattern that matches the name"
+says "#3884 and the pattern is judged as it is written" "perl's <> opens '|sh p?st.sh' as a command, and that command posts: the script post.sh runs a command that posts"
+lacks "#3884 in the words of the judgement that keeps nothing of such a text" "could not read as commands for certain"
+run_s "$(fed "false && cp g2/nothere.sh '|sh pZst.sh'; perl -ne 1 '|sh p?st.sh'" 'cp -R calmdir g2' "$OPEN")"
+refused "#3884 the same with the copy to the name behind false, where no shell makes the name"
+mkdir "$S/gone"
+run_s "$(fed "false && cp -R calmdir gone; false && cp gone/run.sh '|sh pZst.sh'; perl -ne 1 '|sh p?st.sh'" 'rm -r gone' "$OPEN")"
+refused "#3884 a folder on disk such a text removes, both copies that could make the name behind false, then perl handed the pattern"
+run_s "cp post.sh t.sh; $(fed "cp -R calmdir gone; cp gone/run.sh '|cp calm.sh t.sh'; perl -ne 1 '|c? calm.sh t.sh'; bash t.sh" 'rm -r gone' "$OPEN")"
+refused "#3884 a script made from the post, a name that may be there spelling a copy of a calm script over it, perl handed a pattern that matches the name, then the script run"
+rmdir "$S/gone"
+run_s "cp post.sh t.sh; cp -R calmdir d; $(fed "cp calm.sh d; cp -R d '|cp calm.sh t.sh'; perl -ne 1 '|c? calm.sh t.sh'; bash t.sh" 'rm -r d' "$OPEN")"
+refused "#3884 the same with the name made by a copy of a folder that may be a file"
+says "#3884 and the script is read as the post it was made from" "(t.sh is made from post.sh earlier in this command"
+run_s "cp post.sh t.sh; false && cp -R calmdir d; $(fed "false && cp calm.sh d; false && cp -R d '|cp calm.sh t.sh'; perl -ne 1 '|c? calm.sh t.sh'; bash t.sh" 'rm -r d' "$OPEN")"
+refused "#3884 the same with every copy that could make the name behind false"
+# Refused by both judgements, each in words of its own: the first one's are the ones given.
+run_s "$(fed 'bash d/run.sh; bash post.sh' 'cp -R calmdir d' "$OPEN")"
+refused "#3884 a calm folder copied in such a text, its script run, and then the script that posts run by name"
+says "#3884 in the words of the judgement that keeps nothing of such a text" "REFUSED: this command posts to Slack: the script post.sh runs a command that posts"
+lacks "#3884 and not in the words of the one that keeps it" "$ROUGH"
+# Allowed by the first judgement and refused by the second: one that refuses is enough.
+run_s "cp post.sh b; $(fed 'bash b' "$(quoted 'cp calm.sh b')" "$OPEN")"
+refused "#3884 the same with the copy as quoted words a shell only prints"
+says "#3884 in the words of the judgement that keeps such a text" "$ALONE"
+
+# The switch itself, asked of the gate's own judge: on a text given up on that does each thing the
+# notes are for, the judge that keeps such a text notes something, and the one with the switch
+# off notes nothing, cannot be made to (each note is frozen empty), and says it met such a text,
+# which is what has the call judged again.
+cat > "$T/switch.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+src = sys.argv[2]
+OPEN = 'echo "never closed'
+NOTES = ("made_also", "made_dirs_kept", "rough_touched", "rough_touched_pats")
+def fed(after, *lines):
+    return "bash <<'EOF' ; %s\n%s\nEOF" % (after, "\n".join(lines + (OPEN,)))
+CASES = {
+    "a write": fed("bash made.sh", "printf true > made.sh"),
+    "a copy over a noted file": "cp post.sh b; " + fed("bash b", "cp calm.sh b"),
+    "a folder copied": fed("bash d/run.sh", "cp -R calmdir d"),
+    "a path removed, then copied to": "cp post.sh b; " + fed("cp calm.sh b; bash b", "rm b"),
+    "a pattern removed": fed("true", "rm *.sh"),
+    "a path moved away": fed("true", "mv calm.sh gone.sh"),
+    "a PYTHONPATH exported": "eval 'export PYTHONPATH=cleanlib\n%s' ; python3 run.py" % OPEN,
+    "a copy onto a folder that may be a file": "cp -R calmdir d; " + fed("cp calm.sh d; bash d", "rm -r d"),
+}
+def kept(judge):
+    return [n for n in NOTES if getattr(judge, n)] + (["exported"] if gate.PY_PATH_UNREAD in (judge.exported or []) else [])
+faults = []
+for name, cmd in CASES.items():
+    full = gate.Judge(gate.load_reader())
+    full.line(cmd, src, 0, cmd)
+    if not kept(full):
+        faults.append("%s: the judge that keeps such a text noted nothing of it, so this case tests nothing" % name)
+    plain = gate.Judge(gate.load_reader(), plain=True)
+    try:
+        plain.line(cmd, src, 0, cmd)
+    except Exception as e:
+        faults.append("%s: with the switch off the judge raised %s: %s" % (name, type(e).__name__, e))
+        continue
+    if kept(plain):
+        faults.append("%s: with the switch off the judge still kept %s" % (name, ", ".join(kept(plain))))
+    if plain.readings.taken:
+        faults.append("%s: with the switch off the judge still chose among several things a path may hold" % name)
+    if any("could not read as commands for certain" in label for _, label in plain.made_unknown):
+        faults.append("%s: with the switch off the judge still noted every file under a folder as unread" % name)
+    if not plain.rough_met:
+        faults.append("%s: with the switch off the judge did not say it met such a text, so the call would not be judged again" % name)
+plain = gate.Judge(gate.load_reader(), plain=True)
+plain.line("cp calm.sh b; bash b", src, 0, "cp calm.sh b; bash b")
+if plain.rough_met:
+    faults.append("a text read whole: with the switch off the judge said it met a text given up on")
+for note in NOTES:
+    for write in (lambda n: getattr(plain, n).update({"a": []}), lambda n: getattr(plain, n).add("a"),
+                  lambda n: getattr(plain, n).append("a"), lambda n: getattr(plain, n).__setitem__("a", [])):
+        try:
+            write(note)
+        except (AttributeError, TypeError):
+            continue
+        faults.append("with the switch off %s can still be written" % note)
+        break
+print("; ".join(faults) if faults else "ok")
+PY
+switch="$(python3 "$T/switch.py" "$DIR/slack_drafts_only_gate.py" "$S" 2>&1 | tail -c 1200)"
+check "#3884 with the switch off the judge keeps nothing of a text given up on, cannot, and says it met one (asked of the gate's own judge)" "$switch"
+
 echo "  what a path may also hold reaches a judgement only through the readers listed"
 
-# The run in which every path is read as the write written last left it is the reading of a gate
-# that notes nothing else, so whatever that gate refuses is refused here. That holds only while
-# what this gate notes beyond it (what a path may also hold, and which paths a text given up on
-# touched) reaches a judgement through made_from or dir_from, which pick one thing, and through
-# nothing else. So each function that names one of those notes, or calls a reader handing them on
-# with nothing picked, is listed below, and any other fails this scan of the gate's source and of
-# every file in lib beside it. Seen to fail on da02f804da, where noted_files read made_also for
-# shell_names, and on a copy of the gate with a read of made_also planted in shell_names.
+# What this gate notes beyond the write written last (what a path may also hold, and which paths a
+# text given up on touched) reaches a judgement through made_from or dir_from, which pick one
+# thing, and through nothing else. So each function that names one of those notes, or calls a
+# reader handing them on with nothing picked, is listed below, and any other fails this scan of
+# the gate's source and of every file in lib beside it. The switch is held the same way: each
+# function listed for it must still ask it, the mark of a text given up on is read by read_roughly
+# alone, and main() must judge with the switch off before anything else.
 cat > "$T/readers.py" <<'PY'
 import ast, os, sys
 hooks = sys.argv[1]
@@ -561,9 +658,17 @@ MAY = {
     "dir_unsure": {"note_copy", "note_one"},
 }
 NOTES = ("made_also", "made_dirs_kept", "rough_touched", "rough_touched_pats")
+# The switch (plain): each function that must ask it, so that with it off nothing is kept of a
+# text given up on and nothing kept is read. Then what only those may read: the mark of such a
+# text, and the PYTHONPATH entry one leaves.
+ASKS = {"__init__", "read_roughly", "made_ways", "dir_ways", "note_set", "touched", "path_unread", "resolve_py"}
+ONLY = {
+    "crude": {"line", "read_roughly"},
+    "PY_PATH_UNREAD": {None, "exported_path", "path_unread", "resolve_py"},
+}
 files = [os.path.join(hooks, "slack_drafts_only_gate.py")]
 files += sorted(os.path.join(hooks, "lib", f) for f in os.listdir(os.path.join(hooks, "lib")) if f.endswith(".py"))
-seen, faults = set(), []
+seen, faults, asks, judges = set(), [], set(), []
 for path in files:
     def walk(node, owner):
         for child in ast.iter_child_nodes(node):
@@ -582,14 +687,36 @@ for path in files:
                     faults.append("%s line %d: %s names %s, which only %s may" % (
                         os.path.relpath(path, hooks), child.lineno, owner or "code in no function", name,
                         ", ".join(sorted(MAY[name]))))
+            if isinstance(child, ast.Attribute) and child.attr == "plain":
+                asks.add(owner)
+            # The mark is a string, the key it is kept under; the entry is a name.
+            only = "crude" if isinstance(child, ast.Constant) and child.value == "crude" else \
+                "PY_PATH_UNREAD" if isinstance(child, ast.Name) and child.id == "PY_PATH_UNREAD" else None
+            if only:
+                seen.add(only)
+                if owner not in ONLY[only]:
+                    faults.append("%s line %d: %s names %s, which only %s may" % (
+                        os.path.relpath(path, hooks), child.lineno, owner or "code in no function", only,
+                        ", ".join(sorted(str(o) for o in ONLY[only] if o))))
+            if owner == "main" and isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == "Judge":
+                judges.append((child.lineno, [k.arg for k in child.keywords
+                                              if isinstance(k.value, ast.Constant) and k.value.value is True]))
             walk(child, inner)
     walk(ast.parse(open(path, encoding="utf-8").read()), None)
 # A name this scan never met is one it no longer watches: renamed, it would pass by finding nothing.
-faults += ["nothing in the gate names %s any more, so this scan no longer watches it" % n for n in sorted(set(MAY) - seen)]
+faults += ["nothing in the gate names %s any more, so this scan no longer watches it" % n
+           for n in sorted((set(MAY) | set(ONLY)) - seen)]
+faults += ["%s no longer asks the switch (plain), so with it off that function keeps or reads what a text "
+           "given up on leaves" % n for n in sorted(ASKS - asks)]
+# main() makes one judge, with the switch off: the judgement every call gets first. The judge that
+# keeps such a text is made from it (again), after it has allowed the call.
+if [keys for _, keys in judges] != [["plain"]]:
+    faults.append("main() must make one judge, with plain=True, and makes %s" % (
+        ", ".join("one at line %d with %s" % (line, keys or "no switch") for line, keys in judges) or "none"))
 print("; ".join(faults) if faults else "ok")
 PY
 readers="$(python3 "$T/readers.py" "$DIR" 2>&1)"
-check "#3884 what a path may also hold is named only by the functions listed for it (a scan of the gate's source)" "$readers"
+check "#3884 what a path may also hold is named only by the functions listed for it, the switch is asked by each function listed for it, and main() judges with it off first (a scan of the gate's source)" "$readers"
 
 echo "  what such a text still hides: a folder change and a variable among quoted words"
 

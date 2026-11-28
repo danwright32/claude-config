@@ -6323,20 +6323,31 @@ could not be made, while an import found beside the script is read as before. Th
 a script on disk that such a text runs or sources, since the words that run it may be quoted.
 What such a text writes, copies or moves onto, moves away, removes or makes a folder is touched
 from then on, and so is a path above or below it. A note is set in one place (`note_set`), always
-as the write written last, which is how a gate that follows no such text reads the path. What the
+with the write written last as the first thing the path may hold. What the
 path held before is gone for certain only where the text is read whole and neither the target nor
 the source of a copy is touched; anywhere else it stays one more thing the path may hold, and the
 target is then touched too. Those things are never read as one text, where a held file with no
 newline at its end, or one longer than the gate reads, would take in or hide the text after it:
 one reader (`ways`) lists them, and the whole call is judged once for each (`Readings`), the write
-written last first, and refused if any of those runs refuses. The first of those runs is then the
-reading of a gate that notes nothing else, so what that gate refuses is refused; that holds only
-while what a path may also hold reaches a judgement through the one thing picked for the run. A
+written last first, and refused if any of those runs refuses. None of those runs decides alone,
+because what the gate keeps of such a text can also make a later command read as harmless (a name
+it holds only as one that may be there matches a pattern, or spells a command whose writes are
+then noted). So every call is judged first with one switch off (`Judge.plain`): nothing is kept
+of a text given up on, the notes for one are frozen empty, and every write is taken to have
+happened as it is written, which is how the gate read a call before it kept those notes. What
+that judgement refuses is refused, in its words. Only a call it allows, in which it met such a
+text (`rough_met`, set by `read_roughly`, the one function that answers for such a text), is
+judged again with the notes, so the notes can refuse a call and can never allow one. A call with
+no such text is judged once, as before; one with such a text that is allowed is judged at least
+twice, inside the same time limit. A
 file that only may be there (`noted_beside`, a copy to a folder that may be a file) is listed
 with nothing picked in one place: where perl is handed a pattern, such a file's name is judged
 beside the names the pattern matches, or beside the pattern as written where it matches nothing
-else, and never in their place. The suite scans the gate's source and fails when any function but
-the ones it lists names those notes or a reader that hands them on unpicked. One too long to read whole, more
+else. The suite scans the gate's source and fails when any function but
+the ones it lists names those notes or a reader that hands them on unpicked, when a function
+listed for the switch stops asking it, or when `main()` makes any judge but the one with the
+switch off; and it asks that judge directly that it keeps nothing of such a text and says it met
+one. One too long to read whole, more
 than `MAX_WAYS` of them for one path, or more than `MAX_READINGS` runs for one call, is refused
 as a check that could not be made. A copy from a
 touched source can fail whole and leave its target as it was: after `cp post.sh b`, a heredoc
