@@ -385,6 +385,15 @@ run_s "cp post.sh b; $(fed 'cp -R calm.sh b; bash b' 'rm calm.sh' 'mkdir calm.sh
 refused "#3884 a file such a text removes and makes a folder of, copied onto it"
 run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'mv calm.sh gone.sh' "$OPEN")"
 refused "#3884 a file such a text moves away, copied onto it"
+# Moved away to a path that cannot be worked out, it is as gone: the word that can be worked out
+# is the one mv takes from. A copy leaves its source, so the same line with cp touches nothing.
+run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'mv calm.sh "$GONE/keep.sh"' "$OPEN")"
+refused "#3884 a file such a text moves away to a path that cannot be worked out, copied onto it"
+says "#3884 and the copy onto it is judged by what it held before the move away" "$ALONE"
+run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'mv -f spare.sh calm.sh "$GONE/keep"' "$OPEN")"
+refused "#3884 the second of two files such a text moves away, behind an option, to a path that cannot be worked out, copied onto it"
+run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'cp calm.sh "$GONE/keep.sh"' "$OPEN")"
+allowed "#3884 a file such a text only copies from, to a path that cannot be worked out, is as it was: copied onto it"
 run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'rm "$GONE"' "$OPEN")"
 refused "#3884 a removal in such a text of a path that cannot be worked out, then a copy onto it"
 run_s "cp post.sh b; $(fed 'cp calm.sh b; bash b' 'rm c*.sh' "$OPEN")"

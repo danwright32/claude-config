@@ -2669,12 +2669,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # Which word is the target, and what it is copied from, cannot be told: every word
                 # naming a file may be either, so each is unreadable from here on. A word worked out
                 # that cannot be the target is only copied from, which leaves it as it was (#2683).
+                taken = []
                 for i, (a, v) in enumerate(zip(args[1:], vals[1:]), 1):
                     if v is not None and not v.startswith("-") and not self.copy_target_may_be(name, args, vals, i):
+                        taken.append((a, v))
                         continue
                     if v is None or not v.startswith("-"):
                         self.note_unreadable(a, v, d, f"{name}, from a word that cannot be worked out",
                                              copier=True)
+                # Unless mv took it: in text the reader gave up on it may be gone now, as in
+                # note_copy, and is touched after the targets are noted (claude-config#3878).
+                if name in ("mv", "gmv") and taken and self.read_roughly():
+                    for a, v in taken:
+                        self.note_touched(a, v, d)
             else:
                 self.note_copy(name, vals[1:], d)
             # Believed only of the system's own program (lib/exact-output.py, claude-config#3440).
