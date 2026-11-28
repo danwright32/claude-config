@@ -5653,6 +5653,41 @@ whose commands after the restore provably run once it has finished.
   a file, then that file searched for `"(fail)"` and cut. None is newly held. The count is an
   upper bound, since it cannot ask git what a past checkout held.
 
+### A read of mod-kit left unanswered is asked once more (#3673, built 2026-11-28)
+
+Claude Code cuts a call to another mod's noun off at 10 seconds (standing rule 4), in the words
+"did not answer within 10000ms". The guard asks mod-kit six reads while it judges a call: the walk
+for the checkout a file is in, the command reader, the write reader, the git reader, the branch
+reader and the repository's name.
+
+- **The count.** In the personal MacBook's session records of the 31 days to 2026-11-28 the guard
+  held 29 calls because it could not check them. 22 were Claude Code stopping the hooks worker at
+  a missed heartbeat, the last on 2026-11-25. 6 were one of those reads left unanswered: 4 the
+  walk, 1 the command reader, 1 the write reader, every one from a subagent. 1 was a walk failing
+  in other words. Of the 6, 4 were sent again unchanged and all 4 went through.
+- **What an unanswered walk looked like.** The guard held it as a look changing file whose issue
+  or branch it could not tell, told Claude to check out the issue's branch, and drew Dan a card.
+  None of that was true of a file the walk would have found in no checkout, such as one in the
+  session's scratchpad. That wording has no "could not check this call" in it, so the counts on
+  this issue before 2026-11-28 could not see those 5 calls.
+- **The change.** Each of the six reads is asked a second time when the first ask got no answer,
+  through mod-kit's one copy (`hooks/reask.ts`, which the collision guard now asks through too),
+  and the call is judged on the second answer by the same rules.
+- **Nothing is let through on a failure.** A second silence holds the call as before, with "and
+  again when asked a second time" in its words, which a later count can tell from a hold after one
+  ask. A read failing in any other words holds the call at once and is not asked again.
+- **The cost.** A call whose read goes unanswered twice waits about 10 seconds longer for the same
+  hold. That wait does not spend the hook's own 10 seconds: in the same records the collision
+  guard, which already asks twice, refused 5 calls after a second silence, 20 seconds of
+  waiting, each in its own words and none in the words of a hook cut for time.
+- **Not built: letting a scratchpad or notes folder file through before the walk.** A write into
+  a copy there is judged as any write is, since a copy can be a checkout that is pushed (#2792).
+  Skipping the walk for such a path would change what the guard decides.
+- **Not built: the missed heartbeat.** The worker is Claude Code's, and a catch that judged the
+  call again could outlast its 1,000 ms and let the call run (`hold.ts`). Since 2026-11-25 a
+  stopped worker shows under the area check's name on this Mac, 11 times in two days.
+- **Not known.** How often the second ask answers, which leaves no trace in a session record.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on

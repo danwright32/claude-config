@@ -747,6 +747,23 @@ for m in keys-destructure keys-kept keys-list; do
     || check "#3190: and names $m, pointing it at the copy of hooks/toolargs.ts" "$out"
 done
 case "$out" in *clean-asks-args*) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" "$out" ;; *) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" ok ;; esac
+# #3673: the collision guard kept its own reading of a call to another mod's noun that Claude Code
+# left unanswered, to ask it once more, and the design round guard needed the same. They ask through
+# askedTwice from the copy of mod-kit's hooks/reask.ts now, so a mod matching the failure's words by
+# a pattern of its own fails the run, pointed at that copy. A mod asking the copy, or only saying
+# the words in a sentence with the figure written out, passes.
+M9U="$TMPROOT/m9-unanswered-read"
+mkmodsrc "$M9U" clean-asks-twice "const tree = await askedTwice(() => \$.modkit.workingTree({ path }), 'clean-asks-twice')"
+mkmodsrc "$M9U" clean-says-it "const WHY = 'the session list did not answer within 10000ms, so the call was held'"
+mkmodsrc "$M9U" silence-pattern "const UNANSWERED = /\bdid not answer within \d+ ?ms\b/; if (UNANSWERED.test(String(err))) return ask()"
+mkmodsrc "$M9U" silence-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+out="$(bash "$SHARED" "$M9U" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3673: a mod reading an unanswered call's words by a pattern of its own fails the run" ok || check "#3673: a mod reading an unanswered call's words by a pattern of its own fails the run" "exit=$code out=$out"
+for m in silence-pattern silence-built; do
+  printf '%s\n' "$out" | grep "$m keeps its own unanswered-read" | grep -q 'hooks/mod-kit/reask.ts' && check "#3673: and names $m, pointing it at the copy of hooks/reask.ts" ok \
+    || check "#3673: and names $m, pointing it at the copy of hooks/reask.ts" "$out"
+done
+case "$out" in *clean-asks-twice*|*clean-says-it*) check "#3673: a mod asking the copy of hooks/reask.ts, or saying the words in a sentence, passes" "$out" ;; *) check "#3673: a mod asking the copy of hooks/reask.ts, or saying the words in a sentence, passes" ok ;; esac
 # #3321: a mod that reads the answers Claude Code's question dialog hands back acts on what Dan
 # chose, and his answer covers only text he could read, so it first judges the call with askFault
 # from the copy of mod-kit's hooks/shown.ts. A mod reading the answers without it fails the run,

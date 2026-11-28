@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCheck, watchesOnly } from './mod-kit/hold.ts'
+import { askedTwice } from './mod-kit/reask.ts'
 import { editedUnder, foldWrite, followedFolders, insideRoot, isScratch, judgedWrites, latestRequest, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
 
 // Collision guard (claude-config#605): two sessions in one checkout must not edit the same file or
@@ -60,21 +61,9 @@ const asked = async ($: EngineInterface, what: string, argv: string[]): Promise<
 // read left unanswered is asked once more, and the call is judged on the second answer exactly as it
 // would have been on the first. Only a read, which changes nothing however often it is asked, and
 // only that failure: any other failure refuses the call at once as before, and a second silence
-// refuses it saying the read was asked twice, so the two can be counted apart.
-const UNANSWERED = /\bdid not answer within \d+ ?ms\b/
-const twice = async <T>(ask: () => Promise<T>): Promise<T> => {
-  try {
-    return await ask()
-  } catch (err) {
-    if (!UNANSWERED.test(errorText(err, 'collision-guard'))) throw err
-  }
-  try {
-    return await ask()
-  } catch (err) {
-    const why = errorText(err, 'collision-guard')
-    throw UNANSWERED.test(why) ? new Error(`${why}, and again when asked a second time`) : err
-  }
-}
+// refuses it saying the read was asked twice, so the two can be counted apart. The asking is
+// mod-kit's one copy (hooks/mod-kit/reask.ts), which the design round guard asks through too.
+const twice = <T>(ask: () => Promise<T>): Promise<T> => askedTwice(ask, 'collision-guard')
 // The session list, the one read every judgement here starts from.
 const sessionsNow = ($: EngineInterface) => twice(() => $.sessions.list())
 

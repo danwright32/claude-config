@@ -10220,6 +10220,13 @@ event without the keys Claude Code carries beside them (`tool`, `tool_use_id`, `
 `hooks/mod-kit/toolargs.ts` (#3190: eight mods took the keys off by hand in twelve places, so a key
 the engine added had to be learned by every copy); a site wanting `tool_use_id` or `agentId` reads
 that one key from the event, and the scan fails a mod line naming both `agentId` and `consent`.
+A read of another mod's noun that Claude Code cut off unanswered at its 10 seconds (measured
+2026-10-05, docs/mods-design.md standing rule 4) is asked once more only through `askedTwice` in
+`hooks/reask.ts`, kept by each guard that asks at `hooks/mod-kit/reask.ts` (#3673: the collision
+guard kept the only copy, and the design round guard, whose reads of mod-kit were cut the same way,
+needed the same). A second silence fails in the same words with "and again when asked a second
+time" added, a failure in any other words is not asked again, and the scan fails a mod matching
+the words "did not answer within" and a figure with a pattern of its own.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws

@@ -165,6 +165,7 @@ import {
 } from './rules.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
+import { askedTwice } from './mod-kit/reask.ts'
 import { currentText, inputTexts, type Current } from './mod-kit/inputs.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { patchedPaths, readPatch } from './mod-kit/patch.ts'
@@ -425,6 +426,20 @@ const MID_EDITS_MAX = 64
 // An error as words, a call to another mod's noun that failed for a member its loaded copy lacks said
 // as the two mods out of step, never as the raw TypeError (#1299, mod-kit's one reader, hooks/skew.ts).
 const message = (err: unknown) => errorText(err, 'design-round-guard')
+// #3673: the guard's reads of mod-kit, each asked once more where Claude Code left the first ask
+// unanswered at its 10 seconds (mod-kit's one copy, hooks/mod-kit/reask.ts). In the personal
+// MacBook's session records of the 31 days to 2026-11-28 that silence held 6 calls here (4 the walk
+// for a file's checkout, 1 the command reader, 1 the write reader), none a fault in the call. Each
+// is a read, which changes nothing however often it is asked, and the call is judged on the second
+// answer by the same rules. A second silence, or a failure in any other words, holds the call as
+// before: nothing is let through on a failure.
+const MOD = 'design-round-guard'
+const kitTree = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['workingTree']>[0]) => askedTwice(() => $.modkit.workingTree(input), MOD)
+const kitPipeline = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['pipeline']>[0]) => askedTwice(() => $.modkit.pipeline(input), MOD)
+const kitWrites = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['writes']>[0]) => askedTwice(() => $.modkit.writes(input), MOD)
+const kitGit = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['git']>[0]) => askedTwice(() => $.modkit.git(input), MOD)
+const kitBranch = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['branch']>[0]) => askedTwice(() => $.modkit.branch(input), MOD)
+const kitRepo = ($: EngineInterface, input: Parameters<EngineInterface['modkit']['repo']>[0]) => askedTwice(() => $.modkit.repo(input), MOD)
 // The catches' refusal when even naming the guard's own failure throws, built once here, so a catch
 // always ends in a refusal and never in a throw, which the engine reads as no hook at all (#2039).
 const HELD = cannotCheck('unknown failure')
@@ -529,7 +544,7 @@ const filesUnder = async ($: EngineInterface, folder: string): Promise<{ tree: s
   const at = plainPath(folder)
   let tree: string | null
   try {
-    tree = await $.modkit.workingTree({ path: at })
+    tree = await kitTree($,{ path: at })
   } catch (err) {
     return { unread: `the disk could not say which checkout ${at} is in: ${message(err)}` }
   }
@@ -628,7 +643,7 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 const beyondDefaultBranch = async ($: EngineInterface, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
-  const b = await $.modkit.branch({ path: tree })
+  const b = await kitBranch($,{ path: tree })
   const ref = b === null || 'unreadable' in b ? undefined : defaultBranchRef(b.defaultBranch)
   if (ref === undefined) return files
   const tip = await commitOf($, tree, ref)
@@ -781,10 +796,10 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   const restores: { word: string; path: string }[] = []
   let misplaced: string | undefined
   if (!/\bgit\b/.test(command)) return { targets, restores }
-  const commands = (await $.modkit.pipeline({ command, cwd: at.cwd, home: at.home })) as readonly RunCommand[]
+  const commands = (await kitPipeline($,{ command, cwd: at.cwd, home: at.home })) as readonly RunCommand[]
   const gits: (Awaited<ReturnType<typeof $.modkit.git>> | undefined)[] = []
   // With the settings each command runs with (#3337), which may name its repository (GIT_DIR, GIT_WORK_TREE).
-  for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await $.modkit.git({ words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)
+  for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await kitGit($,{ words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)
   const look = (p: string) => shapeKind(p) !== null || isModHookTs(p)
   const elsewhere = namedElsewhere(command, commands)
   for (const [i, c] of commands.entries()) {
@@ -827,7 +842,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     if (apart !== undefined) tree = apart.tree
     else
       try {
-        tree = await $.modkit.workingTree({ path: dir })
+        tree = await kitTree($,{ path: dir })
       } catch (err) {
         held(`the disk could not say which checkout ${dir} is in: ${message(err)}`)
         continue
@@ -901,7 +916,7 @@ const underTargets = async ($: EngineInterface, x: { word: string; path: string;
 const removalValues = async ($: EngineInterface, command: string, word: string, at: Where): Promise<string[] | undefined> => {
   const lead = leadingVariable(word)
   if (lead === undefined || !command.includes('mktemp')) return undefined
-  const probe = await $.modkit.writes({ command: `${command}\n: > ${lead}`, cwd: at.cwd, home: at.home })
+  const probe = await kitWrites($,{ command: `${command}\n: > ${lead}`, cwd: at.cwd, home: at.home })
   return [...probe.files].reverse().find(f => f.word === lead)?.values
 }
 
@@ -920,8 +935,8 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
   // #3057: a command running what it names through an array of plain words is read as it runs, as
   // a script's text is (spelt below).
   const typedArrays = command.includes('[@]}') ? literalArrays(command, command) : undefined
-  const read = typedArrays?.size ? (await spelt($, command, (await $.modkit.pipeline({ command, cwd: at.cwd, home: at.home })) as readonly RunCommand[], at.cwd, command, at.home)).text : command
-  const w = await $.modkit.writes({ command: read, cwd: at.cwd, home: at.home })
+  const read = typedArrays?.size ? (await spelt($, command, (await kitPipeline($,{ command, cwd: at.cwd, home: at.home })) as readonly RunCommand[], at.cwd, command, at.home)).text : command
+  const w = await kitWrites($,{ command: read, cwd: at.cwd, home: at.home })
   const targets: Target[] = []
   // Whether the command names the session's scratchpad, where a round's files go (#1191).
   const scratch = namesScratchpad(command, at.session, at.temps)
@@ -985,12 +1000,12 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
     if ('unread' in s) continue
     const cwd = s.folder ?? UNPLACED
     if (s.lang !== 'shell') {
-      readings.set(s, { read: await $.modkit.writes({ command: asProgram(s.lang, s.text), cwd, home: at.home }) })
+      readings.set(s, { read: await kitWrites($,{ command: asProgram(s.lang, s.text), cwd, home: at.home }) })
       continue
     }
-    const plain = (await $.modkit.pipeline({ command: s.text, cwd, home: at.home })) as readonly RunCommand[]
+    const plain = (await kitPipeline($,{ command: s.text, cwd, home: at.home })) as readonly RunCommand[]
     const { text, commands } = await spelt($, s.text, plain, cwd, scriptsText, at.home)
-    readings.set(s, { read: await $.modkit.writes({ command: text, cwd, home: at.home }), commands, text })
+    readings.set(s, { read: await kitWrites($,{ command: text, cwd, home: at.home }), commands, text })
   }
   // #2924: a shell script that cannot write what it is handed (rules.ts closedScripts: every file its
   // own commands write named in its own text or a temporary file it made, nothing run later from a
@@ -1154,8 +1169,8 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
         mine?.commands && mine.text !== undefined
           ? await withoutOwnCalls(
               {
-                pipeline: async (command, assignments) => (await $.modkit.pipeline({ command, cwd, home: at.home, ...(assignments ? { assignments: true } : {}) })) as readonly RunCommand[],
-                writes: async command => (await $.modkit.writes({ command, cwd, home: at.home })) as Awaited<ReturnType<Parameters<typeof withoutOwnCalls>[0]['writes']>>,
+                pipeline: async (command, assignments) => (await kitPipeline($,{ command, cwd, home: at.home, ...(assignments ? { assignments: true } : {}) })) as readonly RunCommand[],
+                writes: async command => (await kitWrites($,{ command, cwd, home: at.home })) as Awaited<ReturnType<Parameters<typeof withoutOwnCalls>[0]['writes']>>,
                 // A file the script reads in, read from the disk now (rules.ts readInFile; Dan,
                 // 2026-11-22: "Read the files a suite reads in (Recommended)"): one beside the script
                 // or below its folder, by a path the guard can work out, that neither the command
@@ -1280,7 +1295,7 @@ const patchTargets = async ($: EngineInterface, u: { words: readonly string[]; i
   const lands = new Map<string, { base: string } | { why: string }>()
   // A folder or checkout mod-kit or the disk cannot answer for is judged as before (lessons review).
   try {
-    const commands = (await $.modkit.pipeline({ command, cwd: at.cwd, home: at.home })) as readonly RunCommand[]
+    const commands = (await kitPipeline($,{ command, cwd: at.cwd, home: at.home })) as readonly RunCommand[]
     const runs = commands.filter(c => JSON.stringify(c.words) === JSON.stringify(u.words))
     if (!runs.length || runs.some(run => run.folder === null)) return undefined
     const elsewhere = namedElsewhere(command, commands)
@@ -1288,7 +1303,7 @@ const patchTargets = async ($: EngineInterface, u: { words: readonly string[]; i
       const key = JSON.stringify([run.folder ?? at.cwd, run.env ?? []])
       if (lands.has(key)) continue
       const folder = run.folder ?? at.cwd
-      const g = await $.modkit.git({ words: [...u.words], ...(run.env ? { env: [...run.env] } : {}) })
+      const g = await kitGit($,{ words: [...u.words], ...(run.env ? { env: [...run.env] } : {}) })
       if (g?.sub !== 'apply' && g?.sub !== 'am') {
         lands.set(key, { base: folder })
         continue
@@ -1308,7 +1323,7 @@ const patchTargets = async ($: EngineInterface, u: { words: readonly string[]; i
           continue
         }
       }
-      lands.set(key, { base: (await $.modkit.workingTree({ path: dir })) ?? dir })
+      lands.set(key, { base: (await kitTree($,{ path: dir })) ?? dir })
     }
   } catch {
     return undefined
@@ -1339,7 +1354,7 @@ const spelt = async ($: EngineInterface, text: string, plain: readonly RunComman
   const arrays = text.includes('[@]}') ? literalArrays(text, all) : new Map<string, string>()
   const out = arrays.size ? spellArrays(text, arrays) : text
   if (out === text) return { text, commands: plain }
-  const after = (await $.modkit.pipeline({ command: out, cwd, home })) as readonly RunCommand[]
+  const after = (await kitPipeline($,{ command: out, cwd, home })) as readonly RunCommand[]
   return spelledOnly(plain, after, arrays) ? { text: out, commands: after } : { text, commands: plain }
 }
 
@@ -1365,8 +1380,8 @@ const programGuesses = async ($: EngineInterface, read: string, folder: string |
 const scriptsRun = ($: EngineInterface, command: string, at: Where): Promise<ScriptRun[]> =>
   scriptsRunIn(
     {
-      pipeline: (line, cwd) => $.modkit.pipeline({ command: line, cwd, home: at.home }),
-      writes: (line, cwd) => $.modkit.writes({ command: line, cwd, home: at.home }),
+      pipeline: (line, cwd) => kitPipeline($,{ command: line, cwd, home: at.home }),
+      writes: (line, cwd) => kitWrites($,{ command: line, cwd, home: at.home }),
       stat: async path => (await $.fs.stat(path, { resolve: true })) as { kind: string; size?: number },
       read: async path => {
         try {
@@ -1409,10 +1424,10 @@ type Place = { main: string; repo: string; branch: string; isDefault: boolean; i
 // Where a checkout stands, by mod-kit's one reading of it (#978), and the project's name by its one
 // reading of a repository (#951); why not, with the project where git named it.
 const placeOf = async ($: EngineInterface, tree: string): Promise<Place | { why: string; main?: string; repo?: string }> => {
-  const b = await $.modkit.branch({ path: tree })
+  const b = await kitBranch($,{ path: tree })
   if (b === null) return { why: `${tree} is in no git checkout` }
   const main = b.main ?? tree
-  const repo = (await $.modkit.repo({ root: main, remote: null })).name ?? main
+  const repo = (await kitRepo($,{ root: main, remote: null })).name ?? main
   if ('unreadable' in b) return { why: b.unreadable, ...(b.main ? { main, repo } : {}) }
   return { main, repo, branch: b.branch, isDefault: b.isDefault, issues: b.issues, root: b.root }
 }
@@ -1587,11 +1602,11 @@ const BACKGROUND = /(^|[^&>|<])&(?![&>])/
 const restoreAlone = async ($: EngineInterface, command: string, named = false, sources: readonly string[] = [], sequenced = false, found: { before?: boolean } = {}): Promise<string | undefined> => {
   const notAlone = 'the command runs more than this one git checkout or restore, and what runs first may change what it puts back'
   try {
-    const read = await $.modkit.pipeline({ command })
+    const read = await kitPipeline($,{ command })
     const all = read.filter(c => c.words[0] !== 'cd')
     if (all.length !== 1 && !named) return notAlone
     const gits: (Awaited<ReturnType<typeof $.modkit.git>>)[] = []
-    for (const c of all) gits.push(await $.modkit.git({ words: c.words }))
+    for (const c of all) gits.push(await kitGit($,{ words: c.words }))
     const restoring = all.map((_, i) => all.length === 1 ? ['checkout', 'restore'].includes(gits[i]?.sub ?? '') : pathRestore(gits[i]))
     if (!restoring.some(Boolean)) return notAlone
     for (const [i, c] of all.entries()) {
@@ -1628,8 +1643,8 @@ const restoreAlone = async ($: EngineInterface, command: string, named = false, 
 const wholeSources = async ($: EngineInterface, command: string): Promise<Set<string> | null> => {
   const sources = new Set<string>()
   try {
-    for (const c of await $.modkit.pipeline({ command })) {
-      const g = await $.modkit.git({ words: c.words })
+    for (const c of await kitPipeline($,{ command })) {
+      const g = await kitGit($,{ words: c.words })
       if (!pathRestore(g)) continue
       const source = wholeRestoreSource(g)
       if (source === undefined) return null
@@ -1660,7 +1675,7 @@ const exactRestore = async ($: EngineInterface, t: { path: string; from: string 
   if (beside !== undefined || !sources?.has(t.from)) return undefined
   let ref: string | undefined
   try {
-    const b = await $.modkit.branch({ path: tree })
+    const b = await kitBranch($,{ path: tree })
     ref = b === null || 'unreadable' in b ? undefined : defaultBranchRef(b.defaultBranch)
   } catch {
     return undefined
@@ -1902,7 +1917,7 @@ const copiedFrom = async ($: EngineInterface, command: string, path: string, at:
   const shell = { why: 'a shell command, whose result cannot be read before it runs unless it is one plain cp alone' }
   let cmds: Awaited<ReturnType<EngineInterface['modkit']['pipeline']>>
   try {
-    cmds = await $.modkit.pipeline({ command })
+    cmds = await kitPipeline($,{ command })
   } catch (err) {
     return { why: `mod-kit could not read the command: ${message(err)}` }
   }
@@ -2233,7 +2248,7 @@ const judged = async ($: EngineInterface, tool: string, input: Record<string, un
       let tree: string | null | undefined
       if (folder !== undefined) {
         try {
-          tree = await $.modkit.workingTree({ path: folder })
+          tree = await kitTree($,{ path: folder })
         } catch (err) {
           unsureFiles.push(t.word)
           why ||= `the disk could not say which checkout ${folder} is in: ${message(err)}`
@@ -2311,7 +2326,7 @@ const judged = async ($: EngineInterface, tool: string, input: Record<string, un
     }
     let tree: string | null
     try {
-      tree = await $.modkit.workingTree({ path: t.path })
+      tree = await kitTree($,{ path: t.path })
     } catch (err) {
       unsureFiles.push(t.path)
       why ||= `the disk could not say which checkout ${t.path} is in: ${message(err)}`
@@ -2905,7 +2920,7 @@ const settledFor = async ($: EngineInterface, issue: number | undefined, call: u
     const abs = resolvePath(path, '/', home)
     let tree: string | null
     try {
-      tree = await $.modkit.workingTree({ path: abs })
+      tree = await kitTree($,{ path: abs })
     } catch (err) {
       return { deny: `The design round guard could not tell which checkout ${abs} is in (${message(err)}), so nothing was asked. Try again.` }
     }

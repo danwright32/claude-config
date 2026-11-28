@@ -93,6 +93,26 @@ export const modKit: { name: string; register: Register } = {
         const lacks = /^kit-lacks-([a-z-]+)$/.exec(p)?.[1]?.replace(/-([a-z])/g, (_m: string, c: string) => c.toUpperCase())
         if (lacks) delete (modkit as Record<string, unknown>)[lacks]
       }
+      // #3673: the first N asks of one read go unanswered, in the words Claude Code fails a call to
+      // another mod's noun in when it cuts it off, the read and N named by a plugin in the fold,
+      // kit-silent-<member in kebab case>-<N>. Every ask of that read is noted with the world
+      // (`__modkit asked`), answered or not, so a test can count them.
+      for (const p of e.plugins) {
+        const named = /^kit-silent-([a-z-]+)-(\d+)$/.exec(p)
+        if (!named) continue
+        const member = (named[1] as string).replace(/-([a-z])/g, (_m: string, c: string) => c.toUpperCase())
+        let silences = Number(named[2])
+        const kit = modkit as unknown as Record<string, (input: unknown) => Promise<unknown>>
+        const answer = kit[member] as (input: unknown) => Promise<unknown>
+        kit[member] = async (input: unknown) => {
+          await built.process.run(['__modkit', 'asked', member])
+          if (silences > 0) {
+            silences--
+            throw new Error(`$.modkit.${member}: mod-kit did not answer within 10000ms`)
+          }
+          return answer(input)
+        }
+      }
       return { ...built, modkit }
     })
   },
@@ -111,6 +131,8 @@ export const withKit = { plugins: [secDefault, modKit] }
 export const withStalls = (n: number) => ({ plugins: [secDefault, modKit, { name: `kit-stalls-${n}`, register: (() => undefined) as Register }] })
 // #1299: the same, with a mod-kit loaded before it had typedAnswer.
 export const withOldKit = { plugins: [secDefault, modKit, { name: 'kit-lacks-typed-answer', register: (() => undefined) as Register }] }
+// #3673: the same, with the first n asks of one of mod-kit's reads (named in kebab case) left unanswered.
+export const withSilent = (member: string, n: number) => ({ plugins: [secDefault, modKit, { name: `kit-silent-${member}-${n}`, register: (() => undefined) as Register }] })
 
 export const HOME = `${'/Users'}/dan`
 // The moment every test's clock starts at.
@@ -194,6 +216,8 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   const dialog: Dialog = {}
   const cards: Record<string, unknown>[] = []
   const gitRuns: string[] = []
+  // Each ask of the read a kit-silent plugin names (#3673), by the read's name, in the order asked.
+  const kitAsks: string[] = []
   const reads: string[] = []
   const storeGets: string[] = []
   const toasts: string[] = []
@@ -251,6 +275,10 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
       if (said !== undefined) return { value: { exitCode: 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
       if (question === 'for-each-ref') return ok('')
       return { value: { exitCode: question === 'rev-parse' ? 1 : 128, stdout: '', stderr: question === 'rev-parse' ? '' : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    }
+    if (cmd === '__modkit' && args[0] === 'asked') {
+      kitAsks.push(String(args[1]))
+      return ok('')
     }
     if (cmd === '__modkit' && args[0] === 'writes') {
       const input = JSON.parse(String(args[1])) as { command: string; cwd: string; home: string }
@@ -436,7 +464,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     if (tool === 'Bash' && ctl.readFailsAfterRun) ctl.unreadable = ctl.readFailsAfterRun
     return { result: 'written', text: 'written' } as never
   })
-  return { files, branches, store, ctl, ran, asked, dialog, cards, gitRuns, at, reads, clock, storeGets, toasts, logged, blobs, gitSays, writes, removed, sealChecks, opened, readAttempted }
+  return { files, branches, store, ctl, ran, asked, dialog, cards, gitRuns, kitAsks, at, reads, clock, storeGets, toasts, logged, blobs, gitSays, writes, removed, sealChecks, opened, readAttempted }
 }
 export type W = ReturnType<typeof world>
 
