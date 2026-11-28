@@ -2000,7 +2000,10 @@ def place_link(text, base, crude, shell=True, whole=True, quoted=False):
     texts = len(named) if quoted else held_as_text(words, named) if whole else 0
     for k, w in enumerate(named):
         add_placed(w, base, k >= texts)
-    if whole and len(named) == 1:
+    # A folder written against --target-directory= is where the links are made: a write there,
+    # which the leading dash of the option kept out of the names, and no link is made here.
+    into = [w.split("=", 1)[1] for w in words[1:] if w.startswith("--target-directory=")]
+    if whole and len(named) == 1 and not into:
         # The link is called by the last part of the one name it is given. Where that part is a
         # value the folder is still known, and the folder is placed.
         last = named[0].strip("\"\x27").rstrip("/").rsplit("/", 1)[-1]
@@ -2009,6 +2012,8 @@ def place_link(text, base, crude, shell=True, whole=True, quoted=False):
     # text it holds, read there as well, with the redirections already taken out of the words.
     for w, folder in link_reads(words[0].rsplit("/", 1)[-1] if words else "", words[1:], base):
         add_placed(w, folder, False)
+    for f in into:
+        add_placed(f, base)
     for r in taken:
         for w in redirection_writes(r, crude):
             add_placed(w, base)

@@ -2801,6 +2801,11 @@ name where there is only one (the last name is always placed as written, which i
 reading where `-t` names the folder first); and the quoted paths beside a
 link call where every such call in the text makes a symbolic link (`os.symlink`, `symlinkSync`,
 `File.symlink`, a list of words starting `"ln", "-s"`). The link's own name is placed as it was.
+The reading of the target from the folder the link is in (#3855) is made in the same function,
+after the redirections are taken out, and its paths are text too. A folder written against
+`--target-directory=` is placed as the folder the links are made in: its leading dash had kept it
+out of the names, and the one such command in the made up cases was refused on main only because a
+redirection word was read as a target.
 
 A second reading rides on the same mark. A command of a shell script file whose program is no
 shell and no interpreter, and whose next command is none either, hands its quoted strings to
