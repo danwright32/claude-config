@@ -2767,6 +2767,19 @@ base's commits. Every doubt falls to the default branch, the range both gates re
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
 
+Since claude-config#3901 the two judge gates also leave out the subject of a commit the default
+branch already holds under another id. The decision was what may say a commit is main's. A commit
+id cannot: this repository squash merges, so a base branch's commits are never on main by id. A
+subject cannot, and neither can a local ref, because the pusher writes both. GitHub's record of the
+pull request was not needed. What is used is content against the remote's default branch as last
+fetched, the ref `ps_merged_apart` already rests on: `git merge-tree` of the commit into the main
+commit the push stands on gives main's own tree back. That question has two forms because a squash
+makes one commit of many, and the early commits of a squashed branch conflict with main when taken
+alone (measured on the push refused: of its 30 commits only the base's last gave main's tree back,
+and the eight under it conflicted), so a whole history is asked first and one commit second. The
+gate reads less only in the list of subjects, which the pusher words anyway, and never in the diff,
+so an own change cannot leave what is judged by this route. Every doubt keeps the subject.
+
 ### What the thresholds measured
 
 Each is in its hook header with the date; the two that decided a design are here because they cut

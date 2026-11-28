@@ -222,6 +222,65 @@ pcd_case "a new file's own diff" "$GF_NEWFILE" "git add a.js new.js && git commi
 if [ "$(head -1 "$TMPROOT/rc")" = "0 0" ] && [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q '^+z' "$TMPROOT/diff-real"; then ok
 else no "(control) a real empty diff should be 0 and empty, and the real diff should show new.js, got [$(tr '\n' ' ' < "$TMPROOT/rc")]"; fi
 
+# ---- pc_messages: the subject of a commit the default branch already holds (claude-config#3901) ----
+# test-require-tests-before-push.sh drives every shape through the gate. These rows hold what it
+# cannot see from outside: a range the default branch commit is not under leaves nothing out, and a
+# branch that brought in nothing made without that commit asks git for no merge.
+# The repository: feature is cut from base (two commits), main takes base as one squash commit,
+# feature merges main and adds a commit. It has no upstream, so its range starts on main.
+H="$(mk_repo)"
+(
+  cd "$H" || exit 1
+  main="$(git symbolic-ref --short HEAD)"; git remote set-head origin "$main"
+  put() { printf '%s\n' "$2" > "$1.js"; git add "$1.js"; git commit -qm "$3"; }
+  git checkout -qb base; put base one "BASE_ONE_SUBJECT"; put base two "BASE_TWO_SUBJECT"
+  git checkout -qb feature; put own five "OWN_ONE_SUBJECT"
+  git checkout -q "$main"; git merge -q --squash base; git commit -qm "MAIN_SQUASH_SUBJECT"; git push -q origin "$main"
+  git checkout -q feature; git merge -q --no-edit "origin/$main"; put owntwo six "OWN_TWO_SUBJECT"
+) >/dev/null 2>&1
+# A git that counts the merges it is asked to work out, then runs the real one.
+GIT_REAL="$(command -v git)"
+COUNTING_GIT="$TMPROOT/counting-git"; mkdir -p "$COUNTING_GIT"
+printf '#!/usr/bin/env bash\n[ "${1:-}" = merge-tree ] && echo merge >> "%s"\nexec "%s" "$@"\n' "$TMPROOT/merges" "$GIT_REAL" > "$COUNTING_GIT/git"
+chmod +x "$COUNTING_GIT/git"
+merges_asked() { if [ -f "$TMPROOT/merges" ]; then awk 'END { print NR }' "$TMPROOT/merges"; else echo 0; fi; }
+
+( cd "$H" && pc_resolve "git push -u origin feature" >/dev/null 2>&1
+  PATH="$COUNTING_GIT:$PATH" pc_messages ) > "$TMPROOT/held-msgs" 2>/dev/null
+if grep -q 'OWN_ONE_SUBJECT' "$TMPROOT/held-msgs" && grep -q 'OWN_TWO_SUBJECT' "$TMPROOT/held-msgs" \
+   && ! grep -q 'BASE_' "$TMPROOT/held-msgs"; then ok
+else no "#3901 the subjects of a base main took as one squash commit should be left out and the branch's own kept, got [$(tr '\n' ' ' < "$TMPROOT/held-msgs")]"; fi
+# The control for the count below: this branch does have commits made without main's, so git is asked.
+if [ "$(merges_asked)" -gt 0 ]; then ok; else no "#3901 (control) the counting git saw no merge on a branch with commits to ask about"; fi
+
+# A range the default branch commit is not under: its content is not known to be out of the diff.
+( cd "$H" && pc_resolve "git push -u origin feature" >/dev/null 2>&1
+  printf 'on main [%s]\n' "$(pc__held_commits | tr '\n' ' ')"
+  PC_MB="$(git rev-parse base~1)"
+  printf 'under main [%s]\n' "$(pc__held_commits | tr '\n' ' ')" ) > "$TMPROOT/held-ids" 2>/dev/null
+base_two="$(git -C "$H" rev-parse base)"
+if grep -q "^on main \[.*$base_two" "$TMPROOT/held-ids" && grep -q '^under main \[\]$' "$TMPROOT/held-ids"; then ok
+else no "#3901 a range starting under the default branch commit should leave nothing out, and one starting on it the base's commits, got [$(tr '\n' ' ' < "$TMPROOT/held-ids")]"; fi
+
+# The default branch is read by its full remote ref name: a local branch with the same short name,
+# here put on the base's last commit, is not what the question is asked against.
+( cd "$H" && pc_resolve "git push -u origin feature" >/dev/null 2>&1
+  short="$(git symbolic-ref --short refs/remotes/origin/HEAD)"
+  git branch "$short" base >/dev/null 2>&1
+  printf 'shadowed [%s] local branch at [%s]\n' "$(pc__held_commits 2>/dev/null | tr '\n' ' ')" "$(git rev-parse --verify --quiet "refs/heads/$short")"
+  git branch -D "$short" >/dev/null 2>&1 ) > "$TMPROOT/held-shadow" 2>/dev/null
+if grep -q "^shadowed \[.*$base_two.*\] local branch at \[$base_two\]" "$TMPROOT/held-shadow"; then ok
+else no "#3901 with a local branch named like the remote default ref the remote one should still be read, got [$(tr '\n' ' ' < "$TMPROOT/held-shadow")]"; fi
+
+# A branch whose every commit was made on top of the default branch commit costs no merge.
+P="$(mk_repo)"
+( cd "$P" && printf 'x\n' > a.js && git add a.js && git commit -qm "PLAIN_SUBJECT" ) >/dev/null 2>&1
+rm -f "$TMPROOT/merges"
+( cd "$P" && pc_resolve "git push" >/dev/null 2>&1
+  PATH="$COUNTING_GIT:$PATH" pc_messages ) > "$TMPROOT/plain-msgs" 2>/dev/null
+if grep -q 'PLAIN_SUBJECT' "$TMPROOT/plain-msgs" && [ "$(merges_asked)" = 0 ]; then ok
+else no "#3901 an ordinary branch should keep its subject and ask git for no merge, got $(merges_asked) merge(s) and [$(tr '\n' ' ' < "$TMPROOT/plain-msgs")]"; fi
+
 # ---- pc_judge: every way the call can fail is named, and none reads as a verdict ------------------
 STUB="$TMPROOT/stub"; mkdir -p "$STUB"
 cat > "$STUB/claude" <<'S'

@@ -5030,6 +5030,22 @@ resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `o
 git cannot work out the merge (it needs 2.38 or later), the whole push is judged as before, never
 none of it, and a refusal says main's changes were in it and why.
 
+A commit can also reach main under another commit id, and then no merge brings it: a branch cut
+from another branch that main took as one squash commit still holds that branch's commits, and so
+does a branch that copied one of main's commits (#3901). The diff was already right, because it is
+read against the main commit the push stands on, which holds those changes. The list of commit
+subjects was not: on 2026-11-27 a push was refused for a change named only by the nine subjects of
+a base branch main had squash merged that evening, after the same push had passed three minutes
+earlier. So both gates leave a commit's subject out of what the judge reads when that main commit
+already holds the commit, by content: merging the commit into it gives main's own tree back (the
+commit and everything under it, a branch main took whole), or replaying the commit alone onto it
+does (a copy of one commit). Only subjects are left out, and the diff the judge is shown does not
+change. An own commit keeps its subject, as does one main holds only in part and one that changes
+nothing. Every subject stays, as before, when no default branch is known, when a merge of main
+could not be set apart, or when more than 60 commits would have to be checked
+(`PUSH_HELD_MAX_COMMITS` can only lower that). The rule reads the remote's default branch as last
+fetched, by its full ref name, so a local branch, a commit id or a subject decides nothing.
+
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
 apart the same way (#3015), through the one answer every gate reads, `ps_merged_apart` in
