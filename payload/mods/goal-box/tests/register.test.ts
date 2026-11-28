@@ -1,10 +1,7 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
-// #3817: the words for a held steps card, on a line of their own so the close card's line below
-// stays as other branches find it.
-import { CARRIED_RETRIES, CHECK_CARRIED, carriedReason } from '../hooks/close.ts'
-import * as closeCard from '../hooks/close.ts'
+import { CARRIED_RETRIES, CHECK_CARRIED, HELD_AWAY, HELD_UNCHECKED, awayReason, carriedReason, heldKind } from '../hooks/close.ts'
 import * as request from '../hooks/request.ts'
 import type { On, Register } from 'claude-code'
 import DESIGN_FIXTURE from './1563-goal-box.fixture.ts'
@@ -251,7 +248,7 @@ type World = {
   pinned: { heading: string; step: Record<string, unknown> }[]
   /**
    * How manual steps' noun answers a pin, one of everything its add can do (manual-steps
-   * hooks/register.tsx addStep and its noun): shown; not shown, with one of its four reasons;
+   * hooks/register.tsx addStep and its noun): shown; not shown, with one of its reasons;
    * refused (its deny); threw (its own method, when its hook did not answer); an answer that says
    * nothing; or no answer yet, until `releasePin` is called.
    */
@@ -281,18 +278,18 @@ type World = {
   /** #3843: what the run of the end of turn review's own test answers in place of yes or no. */
   workTest?: Gh
 }
-// manual steps' five reasons for not showing a step it was handed (addStep, word for word), and
-// four answers it never gives, which the goal box must read as it reads any other (#3817).
+// The answers for a step that was not shown: manual steps' own reasons (addStep, word for word),
+// then answers it never gives, which the goal box must read as it reads any other (#3817).
 const NOT_SHOWN = {
   'not shown: nobody at the prompt': 'this session has nobody at its prompt',
   'not shown: carried steps held': 'the steps carried from an earlier session are held until Claude checks them again',
-  'not shown: held while Dan is away': 'the steps this session pinned while Dan was away are held until they are pinned again once he is home',
+  'not shown: held while Dan is away': 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake',
   'not shown: taken away': 'the card was taken away as it was added',
   'not shown: not drawn': 'the card could not be shown (no pane)',
   'not shown: held in a third way': 'the steps card is held for a reason of a third kind',
   'not shown: the unchecked words with no value': 'the steps carried from an earlier session are held until Claude checks them again',
   'not shown: the unchecked words under the away value': 'the steps carried from an earlier session are held until Claude checks them again',
-  'not shown: the away words under the unchecked value': 'the steps this session pinned while Dan was away are held until they are pinned again once he is home',
+  'not shown: the away words under the unchecked value': 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake',
 } as const
 // #3817: the value manual steps gives beside its reason for a held card, which says why it is held.
 const HELD_AS: Partial<Record<keyof typeof NOT_SHOWN, string>> = {
@@ -1514,15 +1511,84 @@ test('Dan away and the carried steps already checked and pinned by this session:
   expect(w.pinned).toEqual([])
   expect(asksToCheck(submitted)).toEqual([])
   expect(w.withdrawn).toEqual([CLOSE_TITLE])
-  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [closeCard.awayReason()] })
-  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps this session pinned while Dan was away are held until they are pinned again once he is home\); the session has pinned them already, so it was not asked to check them/)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake\); the session has pinned them already, so it was not asked to check them/)
   expect(reasonsOf(w)?.reasons[0]).not.toMatch(/the session was asked|until Claude checks them again/)
   // His next request from away, with a box of its own: still nothing is asked.
   await says($, 'Now make the status bar quieter')
   await workedAndQuiet($, clock, { id: 'b2' })
   expect(w.pinCalls).toBe(2)
   expect(asksToCheck(submitted)).toEqual([])
-  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [closeCard.awayReason()] })
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+})
+
+test('a pin still out when a new turn starts that comes back held while Dan is away: the step is taken back, and no reason is written over a session that is working again (#3817)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: 'no answer yet', lateAnswer: AWAY })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  await turnStarts($)
+  w.releasePin()
+  await clock.settle()
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toBeNull()
+})
+
+test('Dan away and the close step could not be taken back from the held card: the reason still says the card waits for him, nothing is asked, and the next turn start takes the step back (#3817)', withAll, async ($, on) => {
+  const { w, clock, logs, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: AWAY, withdrawFails: "the manual steps mod's own hook did not answer" })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.withdrawn).toEqual([])
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
+  expect(logs.join('\n')).toMatch(/goal-box: the close step added to the held steps card could not be taken back \(.*did not answer.*\); it is tried again at the next turn/)
+  w.withdrawFails = ''
+  await turnStarts($)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  await turnStarts($, 't3')
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('a pin that threw may have left its step on the steps card, so the next turn start takes it back, once (#3817)', withAll, async ($, on) => {
+  const { w, clock } = world(on, { stepsCard: OTHERS, pinAnswer: 'threw' })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(w.withdrawn).toEqual([])
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be pinned \(/)
+  await turnStarts($)
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  await turnStarts($, 't3')
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+})
+
+test('a pin that threw because manual steps is not loaded left no step anywhere, so no turn start tries to take one back (#3817)', { plugins: [kit, registry, live, statusBar, watcher, sleepMod] }, async ($, on) => {
+  const { w, clock, logs } = world(on)
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be pinned \(/)
+  await turnStarts($)
+  await turnStarts($, 't3')
+  expect(logs.join('\n')).not.toMatch(/could not be taken down|could not be taken back/)
+})
+
+test('a prompt asking for carried steps to be checked that could not be sent is said in the log as well as in the reasons file, once for each try that failed (#3817)', withAll, async ($, on) => {
+  const { w, clock, logs, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED, submitFails: ['drop', 'drop'] })
+  const said = () => logs.filter(l => l.startsWith('Close this session: '))
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(said()).toEqual([`Close this session: ${carriedReason({ failed: 'held by a guard beneath', isTriedAgain: true })}.`])
+  await clock.advance(QUIET_MS)
+  expect(said()).toHaveLength(2)
+  // Sent at the third try: nothing more is said, since the reasons file holds the rest.
+  await clock.advance(QUIET_MS)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  expect(said()).toHaveLength(2)
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
 })
 
 test('Dan away and the carried steps not checked: the session is asked once, and after it has checked and pinned them neither the next quiet turn end nor his next request asks again (#3817)', withAll, async ($, on) => {
@@ -1538,13 +1604,13 @@ test('Dan away and the carried steps not checked: the session is asked once, and
   w.pinAnswer = AWAY
   await quietEnd($, clock)
   expect(asksToCheck(submitted)).toHaveLength(1)
-  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [closeCard.awayReason()] })
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
   await says($, 'Now make the status bar quieter')
   await workedAndQuiet($, clock, { id: 'b2' })
   await quietEnd($, clock)
   expect(asksToCheck(submitted)).toHaveLength(1)
   expect(w.pinned).toEqual([])
-  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [closeCard.awayReason()] })
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
 })
 
 test('home again: once the held steps are pinned with Dan at home, the next quiet turn end shows the close card, with nothing asked on the way (#3817)', withAll, async ($, on) => {
@@ -1598,7 +1664,7 @@ test("the value decides, never the words: the unchecked words under the away val
   await says($, 'Add the goal box')
   await workedAndQuiet($, clock)
   expect(asksToCheck(submitted)).toEqual([])
-  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [closeCard.awayReason()] })
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [awayReason()] })
   w.pinAnswer = 'not shown: the away words under the unchecked value'
   await says($, 'Now make the status bar quieter')
   await workedAndQuiet($, clock, { id: 'b2' })
@@ -1607,18 +1673,18 @@ test("the value decides, never the words: the unchecked words under the away val
 })
 
 test('the goal box knows two held answers, by two values and two reasons, and reads anything else as neither (#3817)', async () => {
-  expect(closeCard.HELD_UNCHECKED).toBe('unchecked')
-  expect(closeCard.HELD_AWAY).toBe('away')
-  expect(closeCard.HELD_UNCHECKED).not.toBe(closeCard.HELD_AWAY)
-  expect(closeCard.heldKind({ isShown: false, held: 'unchecked' })).toBe(closeCard.HELD_UNCHECKED)
-  expect(closeCard.heldKind({ isShown: false, held: 'away' })).toBe(closeCard.HELD_AWAY)
+  expect(HELD_UNCHECKED).toBe('unchecked')
+  expect(HELD_AWAY).toBe('away')
+  expect(HELD_UNCHECKED).not.toBe(HELD_AWAY)
+  expect(heldKind({ isShown: false, held: 'unchecked' })).toBe(HELD_UNCHECKED)
+  expect(heldKind({ isShown: false, held: 'away' })).toBe(HELD_AWAY)
   // Shown is never held, whatever else the answer carries; and no other value is either kind.
   for (const other of [{ isShown: true, held: 'away' }, { isShown: true, held: 'unchecked' }, { isShown: false }, { isShown: false, held: 'a third kind' }, { isShown: false, held: '' }, { isShown: false, held: true }, { isShown: false, held: ['away'] }, { held: 'away' }, null, undefined, 'away'])
-    expect(closeCard.heldKind(other)).toBeUndefined()
-  const reasons = [closeCard.awayReason(), carriedReason('asked'), carriedReason('asked before')]
+    expect(heldKind(other)).toBeUndefined()
+  const reasons = [awayReason(), carriedReason('asked'), carriedReason('asked before')]
   expect(new Set(reasons).size).toBe(3)
   // His writing rules, as for the prompt: none of the three marks as a break between words.
-  for (const mark of [String.fromCharCode(0x2014), String.fromCharCode(0x2013), ` ${String.fromCharCode(0x2d)} `]) expect(closeCard.awayReason().includes(mark)).toBe(false)
+  for (const mark of [String.fromCharCode(0x2014), String.fromCharCode(0x2013), ` ${String.fromCharCode(0x2d)} `]) expect(awayReason().includes(mark)).toBe(false)
 })
 
 test("this session's own undone step still withholds the close card, and is the only step named, beside another session's (#3770)", withAll, async ($, on) => {

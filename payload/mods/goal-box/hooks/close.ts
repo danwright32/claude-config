@@ -262,21 +262,22 @@ export const processHolds = (r: { exitCode: number; stdout: string }): ProcessRe
 
 // ---- A steps card carried from an earlier session and not yet checked (#3817) ----
 // Manual steps holds such a card, and any step added to it, until the session has checked the steps
-// and pinned them again, which nothing but a standing note asked for. So in a folder with kept
-// undone steps the close card could not show until the session had done that by itself (Dan's first
-// real test of #3770 ran in one, where it had not). Dan, 2026-11-27: "Ask the session to check first".
+// and pinned them again. Only a standing note asks a session for that, so in a folder with kept
+// undone steps the close card cannot show until the session does it unasked. The goal box asks for
+// the check itself, once per request.
 //
-// Manual steps holds a card for a second reason: this session pinned it while Dan was away, and it
-// stays held until he is home. That session has checked its steps already, so it is not asked (Dan,
-// 2026-11-27, by picker: "Ask only if unchecked"). Manual steps says which hold it is by a value,
+// Manual steps holds a card for a second reason: this session pinned it while Dan was away or
+// asleep, and it stays held until it is pinned again once he is home and awake. That session has
+// checked its steps already, so it is not asked. Manual steps says which hold it is by a value,
 // `held`, beside its reason, and only the value decides here.
 
 /**
  * The two values of `held` in manual steps' answer for a step added to a held card (HELD_UNCHECKED
  * and HELD_AWAY in payload/mods/manual-steps/hooks/register.tsx): steps carried from an earlier
- * session that nobody has checked, and a card this session pinned while Dan was away. A mod cannot
- * read another mod's files, so they are said again here, and tests/test-close-card-carried-reason.sh
- * fails when the two mods drift or the two values become one.
+ * session that nobody has checked, and a card this session pinned while Dan was away or asleep.
+ * A mod cannot read another mod's files, so they are said again here, and
+ * tests/test-close-card-carried-reason.sh fails when the two mods drift or the two values become
+ * one.
  */
 export const HELD_UNCHECKED = 'unchecked'
 export const HELD_AWAY = 'away'
@@ -300,7 +301,7 @@ export const heldKind = (answer: unknown): HeldKind | undefined => {
  * held to manual steps' words by the same suite. Nothing is decided from either.
  */
 export const CARRIED_HELD = 'the steps carried from an earlier session are held until Claude checks them again'
-export const AWAY_HELD = 'the steps this session pinned while Dan was away are held until they are pinned again once he is home'
+export const AWAY_HELD = 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake'
 
 /**
  * What the session is told, once per request of Dan's, when the close card is due and the steps

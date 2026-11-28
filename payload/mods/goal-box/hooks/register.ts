@@ -616,6 +616,9 @@ const closeCheck = async ($: EngineInterface, seq: number, tries = 0): Promise<v
     why = `the card could not be shown (${typeof r?.reason === 'string' && r.reason ? r.reason : 'its answer did not say it was shown'})`
   } catch (err) {
     why = `the card could not be pinned (${errorText(err, MOD)})`
+    // A call that threw may still have put the step on the steps card (one cut for time does), so
+    // the next turn start takes it back. Not when manual steps is not there to have taken it.
+    if (missingOf(err) === null) await $.state.set(closeStrayRef, true)
   }
   if (held === undefined) return writeReasons($, false, [why], seen)
   // Manual steps kept the step on the held card, so it is taken back whatever follows.
@@ -631,7 +634,10 @@ const closeCheck = async ($: EngineInterface, seq: number, tries = 0): Promise<v
   // it unread as it does the first. A bounded number of times: a send that can never enter is not
   // tried every few minutes for good, and the reason says which of the two it is.
   const isTriedAgain = tries < CARRIED_RETRIES
-  await writeReasons($, false, [carriedReason({ failed: asked.failed, isTriedAgain })], seen)
+  const unsent = carriedReason({ failed: asked.failed, isTriedAgain })
+  await writeReasons($, false, [unsent], seen)
+  // Said in the log too: a send that fails in every session leaves a reasons file nobody opens.
+  $.ui.log(`Close this session: ${unsent}.`)
   // Armed as the turn end arms the first, on the engine's clock, with a failure there logged alike.
   if (isTriedAgain) $.clock.after(QUIET_MS, () => void closeCheck($, seq, tries + 1).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
 }

@@ -612,9 +612,10 @@ const NOUN_UNANSWERED = "the manual steps mod's own hook did not answer"
 const HELD_UNCHECKED = 'unchecked'
 const HELD_AWAY = 'away'
 const CARRIED_HELD = 'the steps carried from an earlier session are held until Claude checks them again'
-const AWAY_HELD = 'the steps this session pinned while Dan was away are held until they are pinned again once he is home'
-// Which hold a card is under, or shown. The mark of a pin made while Dan was away is read only on a
-// held card: it is this session's record that it has checked and pinned the steps the card holds.
+const AWAY_HELD = 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake'
+// Which hold a card is under, or shown. The mark of a pin made while Dan was away or asleep is read
+// only on a held card: it is this session's record that it has checked and pinned the steps the
+// card holds.
 const holdOf = (card: StepsCard) => (!card.isCarried ? ('shown' as const) : card.isPinnedAway === true ? HELD_AWAY : HELD_UNCHECKED)
 
 const addStep: Hook<'manualSteps.add'> = async ($, e) => {
@@ -837,8 +838,9 @@ export const register: Register = on => {
     }
     // While Dan is away (#621) the steps are held for the held card he sees on coming home, not
     // shown on the Mac; kept in the store all the same. Pressing the held row asks Claude to check
-    // them again and pin them. Marked as pinned by this session while he was away (#3817), so a mod
-    // adding a step is told the card waits for him and not for a check.
+    // them again and pin them. Scope modes holds them while he is asleep too. Marked as pinned by
+    // this session under that hold (#3817), so a mod adding a step is told the card waits for him
+    // and not for a check.
     const held = await holdWhileAway($, card)
     if (held) {
       await change($, () => ({ card: { ...card, isCarried: true, isPinnedAway: true }, out: undefined }), true)

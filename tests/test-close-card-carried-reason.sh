@@ -4,7 +4,7 @@
 # 1. Why the card is held, as a value. When the close this session card is due and the steps card
 #    is held, manual steps answers the goal box's pin with "not shown", a value (`held`) and a
 #    reason. The value is HELD_UNCHECKED for steps carried from an earlier session that nobody has
-#    checked, and HELD_AWAY for a card this session pinned while Dan was away
+#    checked, and HELD_AWAY for a card this session pinned while Dan was away or asleep
 #    (payload/mods/manual-steps/hooks/register.tsx). The goal box asks the session to check its
 #    carried steps only for the first, and decides by the value alone, never by the reason's words
 #    (heldKind in payload/mods/goal-box/hooks/close.ts). A mod cannot read another mod's files, so
@@ -87,7 +87,7 @@ PY
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 REASON='the steps carried from an earlier session are held until Claude checks them again'
-AWAY_REASON='the steps this session pinned while Dan was away are held until they are pinned again once he is home'
+AWAY_REASON='the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake'
 ANSWER="  if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }"
 AWAY_ANSWER="  if (how === HELD_AWAY) return { value: { isShown: false, held: HELD_AWAY, reason: AWAY_HELD } }"
 TOLD="export const CHECK_CARRIED =

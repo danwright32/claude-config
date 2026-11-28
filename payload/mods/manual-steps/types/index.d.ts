@@ -88,14 +88,15 @@ export type StepsCard = {
   steps: StepsStep[]
   /**
    * Held, not shown: read from an earlier session and not yet re-checked by Claude in this one, or
-   * pinned by this session while Dan is away (`isPinnedAway` says which).
+   * pinned by this session while Dan is away or asleep (`isPinnedAway` says which).
    */
   isCarried?: boolean
   /**
-   * With `isCarried`: this session pinned the card through the steps tool while Dan was away, so it
-   * is held for him and not for a check (#3817). The one record that this session has checked and
-   * pinned the steps it holds; written by the steps tool's call alone, and never kept in the store,
-   * so the next session starts with them unchecked.
+   * With `isCarried`: this session pinned the card through the steps tool while scope modes held
+   * it, which it does while Dan is away and while he is asleep, so it is held for him and not for a
+   * check (#3817). The one record that this session has checked and pinned the steps it holds;
+   * written by the steps tool's call alone, and never kept in the store, so the next session starts
+   * with them unchecked.
    */
   isPinnedAway?: boolean
 }
@@ -103,8 +104,8 @@ export type StepsCard = {
 /**
  * Why a held card is held, said to a mod whose added step was not shown for it (#3817): 'unchecked'
  * for steps carried from an earlier session that nobody has checked in this one, 'away' for a card
- * this session pinned while Dan was away. A caller tells the two apart by this value, never by the
- * words of `reason`.
+ * this session pinned while Dan was away or asleep. A caller tells the two apart by this value,
+ * never by the words of `reason`.
  */
 export type ManualStepsHeld = 'unchecked' | 'away'
 

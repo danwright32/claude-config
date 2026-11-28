@@ -2036,7 +2036,7 @@ test('carried steps nobody has checked and a card held because Dan is away answe
   // card is held for him.
   expect(await pinKept($)).toMatch(/Dan is away/)
   const away = (await addClose($)) as Added
-  expect(away).toEqual({ isShown: false, held: 'away', reason: 'the steps this session pinned while Dan was away are held until they are pinned again once he is home' })
+  expect(away).toEqual({ isShown: false, held: 'away', reason: 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake' })
   // Two answers, never one: a caller that acts on the first must not act on the second.
   expect(away.held).not.toBe(unchecked.held)
   expect(away.reason).not.toBe(unchecked.reason)
