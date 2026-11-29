@@ -1365,9 +1365,9 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
 # payload path is judged as a write to that path, and as a write this gate cannot place in the
 # folder the patch is applied in; so is one applied inside a payload folder, and one whose names
 # cannot be read at all. A patch read from a file is in no word of the command and is left to the
-# check after the call. So is one read from the output of any other command, unless a heredoc or a
-# piped echo or printf stands in the same command: that cannot be told from a typed patch by the
-# names alone, and is refused in words that say so.
+# check after the call. So is one read from the output of any other command, unless << or an echo
+# or printf with a single bar after it stands in the same command: that cannot be told from a
+# typed patch by the names alone, and is refused in words that say so.
 #
 # The names. A patch writes a file it names after +++ or ---, and git writes one named only in a
 # header: a rename, a copy, a mode change, an empty file made or removed and a binary patch carry
@@ -1384,14 +1384,17 @@ PATCH_NAMES_AFTER = re.compile(r"(?=(?:diff --git|rename from|rename to|copy fro
 PRINTF_WORD = re.compile(r"(?<![\w.-])printf(?![\w.-])")
 PATCH_NAME_MAYBE = re.compile(r"(?:\*\*\*|Index:)[ \t]+(\S+)")
 PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
-# A patch command with no patch found for it, in a command that holds a here document or a piped
-# echo or printf: (what the refusal calls it, what to leave out). The patch may be the output of
-# another command and the here document a commit message, which the names alone cannot tell
-# from a typed patch, so the refusal claims only what was seen and says what passes.
-BESIDE_HEREDOC = ("git apply or patch beside a here document in one command", "the here document")
-BESIDE_ECHO = ("git apply or patch beside an echo or printf that is piped on, in one command", "that echo or printf")
-BESIDE_WHY = ("payload-write-gate.sh cannot tell that from a patch typed into the command, and %s. Apply the "
-              "patch from a file, or leave %s out of that command.")
+# A patch command with no patch found for it, in a command that holds << or an echo or printf
+# with a bar after it: (what the refusal calls it, what could not be told, what to leave out).
+# The << may stand in quotes or in arithmetic and the bar in quotes, and the patch may be the
+# output of another command, none of which the names tell from a typed patch. So the refusal
+# claims only the characters that were seen, and says what passes.
+BESIDE_HEREDOC = ("git apply or patch beside << in one command",
+                  "that << hands the patch command a here document or a here string", "the part that holds <<")
+BESIDE_ECHO = ("git apply or patch beside an echo or printf with a | after it, in one command",
+               "that echo or printf is piped to the patch command", "that echo or printf")
+BESIDE_WHY = ("payload-write-gate.sh cannot tell whether %s, which would be a patch typed into the command, "
+              "and %s. Apply the patch from a file, or leave %s out of that command.")
 PAYLOAD_NAME = re.compile(r"(?i)(?:^|/)payload/")
 # The options of git apply that take a value as a word of its own, which is then no patch file.
 APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor", "-p", "-C")
@@ -1519,14 +1522,19 @@ def typed_patch(dirs, members, bodies):
             # it a patch. It may stand in a group, a subshell, an if or a string a shell runs and
             # take what that is fed, or be fed by another command. Which heredoc or echo feeds it,
             # if any, is not followed: the names are looked for in the whole command, and with
-            # none, a heredoc or a piped echo anywhere in it is taken for the patch.
+            # none, a << or an echo with a bar after it anywhere in it is taken for the patch.
             names = patch_names(cmd)
             if not names:
                 # No patch was found, only something that may hold one: the command may be fed by
                 # another command and type no patch at all, so the refusal says what was seen.
                 if "<<" in cmd:
                     beside = BESIDE_HEREDOC
-                elif re.search(r"(?:^|[\n;&|(])\s*(?:echo|printf)\b[^\n;&]*\|", cmd):
+                # A || is no pipe. Where no single bar follows the first echo or printf written
+                # in the command and no process substitution stands in it, nothing carries what
+                # one of them writes to the patch command.
+                elif re.search(r"(?:^|[\n;&|(])\s*(?:echo|printf)\b[^\n;&]*\|", cmd) and (
+                        re.search(r"(?<!\|)\|(?!\|)", cmd[re.search(r"echo|printf", cmd).start():])
+                        or re.search(r"[<>=]\(", cmd)):
                     beside = BESIDE_ECHO
                 else:
                     continue
@@ -1556,7 +1564,7 @@ def typed_patch(dirs, members, bodies):
                 continue
             what = PATCH_WHAT
             if beside:
-                what, why = beside[0], BESIDE_WHY % (saw, beside[1])
+                what, why = beside[0], BESIDE_WHY % (beside[1], saw, beside[2])
             t = UNTOLD + what + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
             if t not in targets:
                 targets.append(t)
@@ -1576,9 +1584,12 @@ MANY_WHY =("It could not tell which folder each command after them runs in, so i
             "write in it lands.")
 MANY_DO = (" Run it as more than one command, with fewer folder changes in each, or write full paths in "
            "place of the folder changes.")
-PATCH_UNREAD_WHAT = "a patch applied by git apply or patch, in a command payload-write-gate.sh could not follow"
-PATCH_UNREAD_WHY = ("It could not tell which folder the patch is applied in, so it could not tell which files it "
-                    "changes.")
+# Said of any text PATCH_WORD meets, a listing of a file named patch among them, so the words
+# claim what the text holds and never that a patch is applied.
+PATCH_UNREAD_WHAT = ("a command payload-write-gate.sh could not follow, which holds the word patch, or git with "
+                     "the word apply after it")
+PATCH_UNREAD_WHY = ("It may apply a patch, and the gate could not tell which folder that would be in, so it could "
+                    "not tell which files it would change.")
 
 def gave_up(text, start, alone, many):
     bases = ALL_BASES if start == cwd else [start]

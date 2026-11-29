@@ -983,12 +983,13 @@ for the name.
 
 Four of the shapes named above are refused since #3872: a `cd` the shell may never make, `chdir`,
 `find` with `-delete` or `-exec`, and a patch typed into the command. One of those refusals also
-meets a command no patch is typed into. `git apply` or `patch` that names no patch file, with a
-here document anywhere in the same command (a commit message after `&&`, say), is refused in a
-checkout at risk even when the patch is the output of another command, because the gate cannot
-tell that from a patch typed in. The refusal names what it saw, `git apply or patch beside a here
-document in one command`, and says what passes: apply the patch from a file, or leave the here
-document out of that command.
+meets a command no patch is typed into. `git apply` or `patch` that names no patch file, with
+`<<` anywhere in the same command (a commit message in a here document after `&&`, say, or `<<`
+inside quotes), is refused in a checkout at risk even when the patch is the output of another
+command, because the gate cannot tell that from a patch typed in. So is one with an `echo` or
+`printf` that a single bar follows; an `echo` before `||` is not one. The refusal names what it
+saw, `git apply or patch beside << in one command`, and says what passes: apply the patch from
+a file, or leave the part that holds `<<` out of that command.
 
 What counts toward the limit of 8 script files is a file the gate goes on to open, once for each
 directory it is run in (#3775). The gate opens a python, perl, ruby, node, php, deno or bun script,

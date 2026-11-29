@@ -2724,16 +2724,20 @@ escape, or no name at all), are refused the same way. A `git apply` or `patch` t
 patch file and is fed by no heredoc, `echo` or `printf` of its own pipeline may stand in a group,
 a subshell, an `if` or a string a shell runs and take what that is fed; which heredoc or echo
 that is, is not followed, so the names are looked for in the whole command, and with none found
-a here document or a piped `echo` or `printf` anywhere in the command is taken for the patch.
-That also meets a command no patch is typed into: `git diff main -- tests | git apply -R && git
-commit -m "$(cat <<'EOF' ...)"` is refused in a checkout at risk, since the gate cannot tell the
-commit message from a patch. Its refusal has words of its own (`git apply or patch beside a here
-document in one command`) and says what passes: the patch applied from a file, or the here
-document left out of that command. Telling a piped patch from a typed one is a reading of its
+the characters `<<` anywhere in the command, or an `echo` or `printf` with a bar after it, are
+taken for the patch. The `<<` is taken wherever it stands, in quotes and in arithmetic too, and
+so is a bar inside quotes. A `||` is not a bar: where no single bar follows the first `echo` or
+`printf` of the command and no process substitution stands in it, nothing carries what they
+write to the patch command, so `git diff main -- tests | git apply -R && echo ok || echo failed`
+is let through. The refusal also meets a command no patch is typed into: `git diff main -- tests
+| git apply -R && git commit -m "$(cat <<'EOF' ...)"` is refused in a checkout at risk, since
+the gate cannot tell the commit message from a patch. Its refusal claims only what was seen
+(`git apply or patch beside << in one command`, or `beside an echo or printf with a | after
+it`), says what the gate could not tell, and says what passes: the patch applied from a file, or
+that part left out of the command. Telling a piped patch from a typed one is a reading of its
 own and is not made. `--check`, `--stat` and `--dry-run` are not read, so those are refused too.
 A patch read from a file is in no word of the command and stays with the check after the call,
-and so does one read from the output of another command when no here document and no piped
-`echo` or `printf` stands in the command.
+and so does one read from the output of another command when neither stands in the command.
 
 The shared reader can now follow `pushd`, `popd` and `chdir` wherever it follows `cd`
 (`cd_target`, `stack_change`, `folder_change`, `changed`), but only for a caller that asks:
