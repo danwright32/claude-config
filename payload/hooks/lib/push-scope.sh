@@ -1994,7 +1994,9 @@ ps__base_merge_base() {   # $1 = the base ref
   local base="${1:-}" mb="" def cand
   [ -n "$base" ] || return 0
   git rev-parse --verify --quiet "$base" >/dev/null 2>&1 || return 0
-  mb="$(git merge-base "$base" HEAD 2>/dev/null)"
+  # Asked with replace refs off: a replace ref that stands HEAD in for the pushed commit moved
+  # where the range starts, past commits no gate then read.
+  mb="$(git --no-replace-objects merge-base "$base" HEAD 2>/dev/null)"
   if [ -n "$mb" ] && ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
     def="$(ps__default_ref)"
     if [ -n "$def" ]; then

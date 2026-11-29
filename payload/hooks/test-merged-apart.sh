@@ -431,6 +431,26 @@ esac
 if [ -z "$(ls -A "$LEAK" 2>/dev/null)" ]; then ok
 else no "#3939 a throwaway folder that cannot be entered is removed, not left behind (left: $(ls -A "$LEAK" | tr '\n' ' '))"; fi
 
+# ---- where the range starts is not moved by a replace ref (pull request 3939, rows a20 and a28) ------
+# The gates find the start of the range before they ask for the merge. A replace ref that makes the
+# pushed commit read as HEAD moved that start past the branch's own commit, so its edit was before
+# the range and no gate read it.
+start_case() {   # $1 = what  $2 = setup, run inside a copy  $3... = variables for the gate's process
+  local what="$1" setup="$2" w="$TMPROOT/start.$RANDOM$RANDOM" got plain; shift 2
+  cp -R "$T/work" "$w"
+  ( cd "$w" && "$setup" ) >/dev/null 2>&1
+  plain="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" git merge-base '@{u}' HEAD 2>/dev/null)"
+  if [ "$plain" != "$START" ]; then ok
+  else no "#3939 $what fixture: git asked plainly was meant to give a start other than the pushed commit"; fi
+  got="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" bash -c '. "$1" && ps_merge_base "$(ps_base_ref)"' _ "$LIB" 2>/dev/null)"
+  if [ "$got" = "$START" ]; then ok
+  else no "#3939 $what: the range starts at the pushed commit (wanted ${START:0:12}; got: ${got:-nothing})"; fi
+}
+s_r01() { git replace "$START" "$HEADC"; }
+s_r02() { git update-ref "refs/other/$START" "$HEADC"; }
+start_case "a replace ref putting HEAD in place of the pushed commit" s_r01
+start_case "the same replace ref under the namespace GIT_REPLACE_REF_BASE names" s_r02 "GIT_REPLACE_REF_BASE=refs/other/"
+
 # ---- a git that could not answer has not said the range merges nothing (pull request 3939) -----------
 # The first question asked alone is whether the range holds a merge. A git that fails there used to
 # read as "no merge": the range was judged whole and no reason was given.

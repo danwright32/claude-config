@@ -805,6 +805,23 @@ want_rc 2 "#3939 the same push is refused in a shallow clone cut just below the 
 want_says "old/keep.ts:2: for now:" "#3939 in the shallow clone the refusal names the line put back"
 want_says "could not set main's changes apart: git merge-tree could not work out the merge" "#3939 in the shallow clone the refusal says why the push is judged more strictly"
 
+# A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
+# branch's own unpushed commit, so its deferral was read by nothing (pull request 3939, the first
+# review's rows a20 and a28). The start is found with replace refs off.
+W="$(mk_merged_main m3939r both "// the retry is good enough for now")"
+git -C "$W" replace "$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
+if mmf_built "$W" guide/old.md && [ -n "$(git -C "$W" for-each-ref refs/replace/ 2>/dev/null)" ] \
+   && [ "$(git -C "$W" merge-base '@{u}' HEAD 2>/dev/null)" != "$(git -C "$W" rev-parse '@{u}' 2>/dev/null)" ]; then check "#3939 replace ref fixture builds" ok
+else check "#3939 replace ref fixture builds" "the replace ref was meant to make git, asked plainly, start the range somewhere other than the pushed commit"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 a replace ref putting HEAD in place of the pushed commit: the push is refused"
+want_says "src/shared.ts:3: for now:" "#3939 and the refusal names the branch's own line"
+W="$(mk_merged_main m3939s both "// the retry is good enough for now")"
+git -C "$W" update-ref "refs/alt/$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
+run_push "$W" "git push" "GIT_REPLACE_REF_BASE=refs/alt/"
+want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE names: the push is refused"
+want_says "src/shared.ts:3: for now:" "#3939 and that refusal names the branch's own line"
+
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged_main m4 clean)"
