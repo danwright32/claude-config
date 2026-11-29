@@ -1363,7 +1363,10 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
 # ordinary text far more often than in a patch, so a word after one counts only when it is a
 # payload path, and is never what makes a patch one that cannot be read.
 PATCH_NAME_AFTER = re.compile(r"(?:\+\+\+|---)[ \t]+(\S+)")
-PATCH_NAMES_AFTER = re.compile(r"(?:diff --git|rename from|rename to|copy from|copy to|Binary files)[ \t]+([^\n]*)")
+# Looked for at every place in the text, so a header standing later on the same line is read too:
+# printf handed each line of a patch as a word writes the whole patch on one line of the command.
+PATCH_NAMES_AFTER = re.compile(r"(?=(?:diff --git|rename from|rename to|copy from|copy to|Binary files)[ \t]+([^\n]*))")
+PRINTF_WORD = re.compile(r"(?<![\w.-])printf(?![\w.-])")
 PATCH_NAME_MAYBE = re.compile(r"(?:\*\*\*|Index:)[ \t]+(\S+)")
 PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
 PAYLOAD_NAME = re.compile(r"(?i)(?:^|/)payload/")
@@ -1452,10 +1455,12 @@ def typed_patch(dirs, members, bodies):
         # one does, whether it stands where a file is named or is sent to the input.
         if "<<" in member or re.search(r"<\(\s*(?:echo|printf)\b", member) or any(
                 "<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
-            names = patch_names("\n".join(members[:k + 1] + bodies))
+            typed_in = "\n".join(members[:k + 1] + bodies)
+            names = patch_names(typed_in)
         elif from_file:
             continue
         else:
+            typed_in = cmd
             # It reads what it is handed, and no command of its own pipeline hands it a patch: it
             # stands in a group, a subshell, an if or a string a shell runs, and takes what that
             # is fed. Which heredoc or echo that is, is not followed: the names are looked for in
@@ -1465,7 +1470,10 @@ def typed_patch(dirs, members, bodies):
             if not names and "<<" not in cmd and not re.search(r"(?:^|[\n;&|(])\s*(?:echo|printf)\b[^\n;&]*\|", cmd):
                 continue
         folders, before = [f.strip("\"\x27") for f in folders], [f.strip("\"\x27") for f in before]
-        unread = not names or any(re.search(r"[$`\\]", w) for w in names + folders + before)
+        # A name holding a percent sign, in a patch a printf may have written, is a place printf
+        # fills from another word (a/%s), and no name of a file.
+        unread = not names or any(re.search(r"[$`\\]", w) for w in names + folders + before) or (
+            bool(PRINTF_WORD.search(typed_in)) and any("%" in n for n in names))
         for d in dirs:
             for f in folders:
                 d = move(f, d)
@@ -1478,8 +1486,8 @@ def typed_patch(dirs, members, bodies):
                 why = "It is applied inside a payload folder."
             elif unread:
                 why = ("payload-write-gate.sh could not read which files it changes: it gives no file name, or "
-                       "gives one, or the folder it is applied in, as a value only the shell knows or with an "
-                       "escape in it.")
+                       "gives one, or the folder it is applied in, as a value only the shell knows, with an "
+                       "escape in it, or as a place printf fills in.")
             else:
                 continue
             t = UNTOLD + PATCH_WHAT + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)

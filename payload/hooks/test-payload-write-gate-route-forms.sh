@@ -452,6 +452,33 @@ allowed "F10 control: a patch handed over by a process substitution that names n
 runbash "(git apply $ELSE/p.patch) <<EOF"$'\n'"a note"$'\n'"EOF" "$FIX/dev"
 allowed "F10 control: a patch file applied in a subshell beside a heredoc is still left to that check"
 
+echo "F11: every header on a line of the command is read, and a name printf fills in is not one the gate can read"
+
+runbash "printf '%s\\n' 'diff --git a/tests/a.sh b/tests/a.sh' '--- a/tests/a.sh' '+++ b/tests/a.sh' '@@ -1 +1 @@' '-a' '+b' 'diff --git a/payload/hooks/x.sh b/payload/hooks/x.sh' 'old mode 100644' 'new mode 100755' | git apply" "$FIX/dev"
+refused "F11 a mode change of a payload file in a second header that printf writes on the same line"
+says "F11 and the refusal names the file" "$FIX/dev/payload/hooks/x.sh"
+runbash "printf '%s\\n' 'diff --git a/tests/a.sh b/tests/b.sh' 'rename from tests/a.sh' 'rename to tests/b.sh' 'diff --git a/payload/hooks/x.sh b/payload/hooks/z.sh' 'rename from payload/hooks/x.sh' 'rename to payload/hooks/z.sh' | git apply" "$FIX/dev"
+refused "F11 a rename of a payload file after the rename of another file"
+runbash "printf '%s\\n' 'diff --git a/tests/a.sh b/tests/a.sh' 'old mode 100644' 'new mode 100755' 'diff --git a/payload/hooks/x.sh b/payload/hooks/x.sh' 'old mode 100644' 'new mode 100755' | git apply" "$FIX/dev"
+refused "F11 two mode changes, the second of a payload file"
+runbash "printf \"%s\\n\" \"diff --git a/tests/a.sh b/tests/a.sh\" \"--- a/tests/a.sh\" \"+++ b/tests/a.sh\" \"@@ -1 +1 @@\" \"-a\" \"+b\" \"diff --git a/payload/hooks/x.sh b/payload/hooks/x.sh\" \"deleted file mode 100644\" \"index e69de29..0000000\" | git apply" "$FIX/dev"
+refused "F11 the removal of an empty payload file in a second header, in double quotes"
+runbash "printf 'diff --git a/%s b/%s\\nold mode 100644\\nnew mode 100755\\n' payload/hooks/x.sh payload/hooks/x.sh | git apply" "$FIX/dev"
+refused "F11 a header whose names printf fills in"
+runbash "printf -- '--- a/%s\\n+++ b/%s\\n@@ -1 +1 @@\\n-a\\n+b\\n' payload/hooks/x.sh payload/hooks/x.sh | git apply" "$FIX/dev"
+refused "F11 names after --- and +++ that printf fills in"
+runbash "printf -- '--- a/%s/hooks/x.sh\\n+++ b/%s/hooks/x.sh\\n@@ -1 +1 @@\\n-a\\n+b\\n' payload payload | patch -p1" "$FIX/dev"
+refused "F11 a name printf fills in part of"
+says "F11 and the refusal says the names could not be read" "could not read which files it changes"
+runbash "printf -- '--- a/%b\\n+++ b/%b\\n@@ -1 +1 @@\\n-a\\n+b\\n' 'pay\\x6coad/hooks/x.sh' 'pay\\x6coad/hooks/x.sh' | git apply" "$FIX/dev"
+refused "F11 a name printf fills in from a word with an escape"
+runbash "printf '%s\\n' 'diff --git a/tests/a.sh b/tests/b.sh' 'rename from tests/a.sh' 'rename to tests/b.sh' 'diff --git a/tests/c.sh b/tests/c.sh' 'old mode 100644' 'new mode 100755' | git apply" "$FIX/dev"
+allowed "F11 control: two headers on one line that name no payload path"
+runbash "printf -- '--- a/tests/a.sh\\n+++ b/tests/a.sh\\n@@ -1 +1 @@\\n-a\\n+100%% done\\n' | patch -p1" "$FIX/dev"
+allowed "F11 control: a percent sign in a line of the patch that is no name"
+runbash "git apply <<EOF"$'\n'"--- a/tests/100%.sh"$'\n'"+++ b/tests/100%.sh"$'\n'"@@ -1 +1 @@"$'\n'"-a"$'\n'"+b"$'\n'"EOF" "$FIX/dev"
+allowed "F11 control: a percent sign in a name of a patch no printf writes"
+
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 
 # The lines above that make the throwaway folder and set the trap that removes it, run on their
