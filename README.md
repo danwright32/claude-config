@@ -9749,8 +9749,8 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   left out, and is counted by type on NOT_SENT. The one exception is the prompt snapshot: it has
   no `rendered` text, yet what it records is sent with every request, so each request carries the
   newest snapshot's size once (a later one replaces it, never adds to it), on its own SNAPSHOT
-  line. A snapshot holds the system prompt, and holds the tool list only when it has a
-  `tools` key. For the requests after one with none, no tool list is counted, and
+  line. A snapshot holds the system prompt, and holds a tool list only when its `tools` key is
+  there and not null. For the requests after one holding none, no tool list is counted, and
   SNAPSHOT gives their number as `requests_without_tool_list` beside the system prompt and tool
   list tokens. Whether those requests were sent tools is not known, so for them the figure is a
   lower bound. That differs from the issue's wording, which left the snapshot out; leaving it out

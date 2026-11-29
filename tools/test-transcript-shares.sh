@@ -458,6 +458,24 @@ out="$(python3 "$TOOL" --root "$R" --since 2026-03-02 --until 2026-03-09 --tz Am
 check "the system prompt and tool list tokens add up to the carried total printed beside them" \
   $'\tcarried_tokens=5\tshare_of_measured=0.5%\tsystem_prompt_tokens=3\ttools_tokens=2\t' "$out"
 
+# A tools key whose value is null holds no tool list, the same as no key. One snapshot, system
+# prompt 2,780 JSON characters (1,000 tokens), tools null, then one request of 2,000 tokens.
+U="$WORK/projects-null"
+mkdir -p "$U/-fx-null"
+python3 - "$U" <<'PY'
+import json, os, sys
+a = {"type": "prompt_snapshot", "systemPrompt": "p" * 2778, "tools": None}
+lines = [json.dumps({"type": "attachment", "timestamp": "2026-03-03T10:00:00Z", "attachment": a}),
+         json.dumps({"type": "assistant", "entrypoint": "cli", "timestamp": "2026-03-03T10:00:01Z",
+                     "message": {"id": "q1", "model": "m", "content": [],
+                                 "usage": {"input_tokens": 2000, "output_tokens": 0}}})]
+with open(os.path.join(sys.argv[1], "-fx-null", "null.jsonl"), "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+PY
+out="$(python3 "$TOOL" --root "$U" --since 2026-03-02 --until 2026-03-09 --tz America/New_York --settings "$WORK/settings.json" 2>&1)"
+check "a tools key that is null counts no tool list, and the request is counted as carried without one" \
+  $'\tcarried_tokens=1000\tshare_of_measured=50.0%\tsystem_prompt_tokens=1000\ttools_tokens=0\trequests_without_tool_list=1\t' "$out"
+
 # ---- Faults inside a file and inside the folder tree, in a root of their own so the counts above
 # stay as worked out. Every number here is set by this fixture, not measured.
 Q="$WORK/projects-faults"
