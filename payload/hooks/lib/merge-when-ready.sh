@@ -812,7 +812,8 @@ rerun_failed_start(){
 # head's tree holds that tool; in a tree without it, or when MWR_UNTESTED_SKIP skips that step, a
 # failed read is just said here and the merge goes on. A head whose checks reused an earlier green
 # run of the same tree carries no notice; untested_step follows it to that run's, which is printed
-# too, naming the run. A head whose checks carry no such notice and reused none (another
+# too, naming the run. When MWR_UNTESTED_SKIP skips that step, the reused run is not followed and
+# its notice is neither read nor printed. A head whose checks carry no such notice and reused none (another
 # repository's, or a check that is not an Actions job) prints nothing. Once per head; each read is
 # asked again as every other read here is (with_retries).
 UNTESTED_TITLE_PREFIX="Not tested by the checks"
