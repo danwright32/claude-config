@@ -410,6 +410,27 @@ else
   no "#3908 fixture: the shallow clone was meant to hold the pushed commit and main's, lack the first commit, and still give the plain merge when git is asked plainly"
 fi
 
+# ---- two things the first review's mutants showed no row held (pull request 3939) --------------------
+# The start is handed in as whatever names the commit, here a tag object. Asked alone git knows no
+# name, so the start is made a commit id first; without that the merge could not be asked alone.
+TAGW="$TMPROOT/tag.work"; cp -R "$T/work" "$TAGW"
+g -C "$TAGW" tag -a -m "the pushed commit" pushed-tag "$START" >/dev/null 2>&1
+ans="$(cd "$TAGW" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" pushed-tag 2>/dev/null)"
+if [ "$(git -C "$TAGW" cat-file -t pushed-tag 2>/dev/null)" = tag ] && [ "$ans" = "apart $PLAIN $M" ]; then ok
+else no "#3939 a start handed in as a tag: the merge the gates read is the plain one (wanted: apart ${PLAIN:0:12} ${M:0:12}; got: ${ans:-nothing})"; fi
+# The throwaway folder is made and then cannot be entered: nothing of it is left behind.
+LEAK="$TMPROOT/leak"; mkdir -p "$LEAK"
+ans="$(cd "$T/work" && env "HOME=$HOME" "PATH=$PATH_BASE" "TMPDIR=$LEAK" bash -c '. "$1"
+  cd() { case "$1" in */ps-merge.*/git) builtin cd "$@" ;; */ps-merge.*) return 1 ;; *) builtin cd "$@" ;; esac; }
+  ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+case "$ans" in
+  "apart $PLAIN $M") no "#3939 fixture: entering the new throwaway folder was meant to fail, and the merge was asked alone all the same" ;;
+  "apart "*" $M") ok ;;
+  *) no "#3939 a throwaway folder that cannot be entered: the push is judged from the stricter tree (got: ${ans:-nothing})" ;;
+esac
+if [ -z "$(ls -A "$LEAK" 2>/dev/null)" ]; then ok
+else no "#3939 a throwaway folder that cannot be entered is removed, not left behind (left: $(ls -A "$LEAK" | tr '\n' ' '))"; fi
+
 # ---- a git that could not answer has not said the range merges nothing (pull request 3939) -----------
 # The first question asked alone is whether the range holds a merge. A git that fails there used to
 # read as "no merge": the range was judged whole and no reason was given.

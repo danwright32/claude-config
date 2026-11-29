@@ -2275,9 +2275,9 @@ ps__stricter_tree() {   # $1 = the start  $2 = the checkout's merged tree  $3 = 
 # graph, because that file is a local record of who each commit's parents are, kept beside the
 # objects. Prints the folder's path; nonzero when it could not be made.
 ps__alone_open() {
-  local dir
-  dir="$(mktemp -d "${TMPDIR:-/tmp}/ps-merge.XXXXXX" 2>/dev/null)" && [ -d "$dir" ] || return 1
-  dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  local dir made
+  made="$(mktemp -d "${TMPDIR:-/tmp}/ps-merge.XXXXXX" 2>/dev/null)" && [ -d "$made" ] || return 1
+  dir="$(cd "$made" 2>/dev/null && pwd -P)" || { rmdir "$made" 2>/dev/null; return 1; }
   if mkdir "$dir/git" "$dir/git/objects" "$dir/git/refs" "$dir/home" 2>/dev/null \
      && printf 'ref: refs/heads/none\n' > "$dir/git/HEAD" \
      && printf '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tcommitGraph = false\n' > "$dir/git/config"; then
