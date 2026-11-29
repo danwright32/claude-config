@@ -1396,12 +1396,22 @@ runbash "cd \"\$T\" && echo x > out.txt" "$WT2128"
 allowed "#2128 control: a write after a cd to a variable that names no payload path is not refused"
 runbash "cat \"\$P/payload/LESSONS.md\" > /tmp/out" "$P2128/pri"
 allowed "#2128 control: reading a variable's payload/ path is still a read"
+printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$HOLD"
+runbash "cp /tmp/x \"\$P/payload/LESSONS.md\"" "$P2128/pri"
+allowed "#2128 a hold of this session's lets a path only the shell knows through"
+rm -f "$HOLD"
+# With the reading of where wrapped commands run failing, a cd is still followed, never dropped.
+HOOK_SAVED="$HOOK"; HOOK="$FIX/brokenreader/payload-write-gate.sh"
+runbash "cd $P2128/pri && bash -c 'touch payload/LESSONS.md'" "$WT2128"
+refused "#2128 with the wrapped reading failing, a wrapped write after a cd into the primary checkout is refused"
+HOOK="$HOOK_SAVED"
 
 echo "payload write gate: pushd, popd and chdir are followed where the shell follows them (claude-config#3872)"
 
-# The shared reader followed cd alone, so a command after chdir (the name zsh also gives cd) was
-# judged where the session was, and a script file run after a pushd was looked for there. Asked
-# from the builder worktree above and from a folder outside any checkout.
+# A command after chdir (the name zsh also gives cd) runs where the chdir went, and a script file
+# run after a pushd is the one in the folder the pushd went to, so each is judged there as well as
+# where the session is. Asked from the #2128 builder worktree and from a folder outside any
+# checkout.
 printf '#!/bin/bash\nln -s payload/hooks made-link\n' > "$P2128/pri/rel.sh"
 runbash "chdir $P2128/pri; echo x > payload/LESSONS.md" "$WT2128"
 refused "#3872 a redirect after a chdir into the primary checkout is refused"
@@ -1431,15 +1441,6 @@ refused "#3872 control: the script file is still read from the session folder as
 runbash "cd $P2128/pri; bash rel.sh" "$FIX/elsewhere"
 refused "#3872 control: a script file run after a cd was always read from where the cd went"
 rm -f "$P2128/pri/rel.sh"
-printf '%s\n' "$(( $(date +%s) + 3600 ))" > "$HOLD"
-runbash "cp /tmp/x \"\$P/payload/LESSONS.md\"" "$P2128/pri"
-allowed "#2128 a hold of this session's lets a path only the shell knows through"
-rm -f "$HOLD"
-# With the reading of where wrapped commands run failing, a cd is still followed, never dropped.
-HOOK_SAVED="$HOOK"; HOOK="$FIX/brokenreader/payload-write-gate.sh"
-runbash "cd $P2128/pri && bash -c 'touch payload/LESSONS.md'" "$WT2128"
-refused "#2128 with the wrapped reading failing, a wrapped write after a cd into the primary checkout is refused"
-HOOK="$HOOK_SAVED"
 
 echo "payload write gate: the files of a worktree a command removed are not edits at risk (claude-config#3165)"
 

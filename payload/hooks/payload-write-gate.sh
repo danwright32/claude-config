@@ -76,13 +76,16 @@
 #
 # Four routes more are read, each only ever adding a refusal (claude-config#3872). A find that
 # deletes, or that runs a command, names its files only by the folders it searches, so it is judged
-# as that remove or that command on each folder. A cd the shell may never make (one a list or an
-# if makes conditional, or one to a folder that is not there) leaves the next command where the
-# shell already was, so a command after one is judged in every folder it may run in. A patch typed
-# into the command writes the files its +++ and --- lines name, so those names are read, and a
-# typed patch whose names cannot be read is refused. And pushd, popd and chdir move the shell as cd
-# does, so one more reading follows them. The readings that were there go on following cd alone:
-# what they refuse rests on it, and following the others in them would let some of that through.
+# as that remove or that command on each folder, also when xargs runs the find. A cd the shell may
+# never make (one a list or an if makes conditional, one to a folder that is not there, or one
+# written in a form the shell itself refuses) leaves the next command where the shell already was,
+# so a command after one is judged in every folder it may run in; where there are more such ways
+# than are followed, the command is refused in a checkout at risk. A patch typed into the command
+# writes the files it names, in its +++ and --- lines and in its headers, so those names are read,
+# and a typed patch whose names cannot be read is refused. And pushd, popd and chdir move the shell
+# as cd does, so one more reading follows them. The readings that were there go on following cd
+# alone: what they refuse rests on it, and following the others in them would let some of that
+# through.
 #
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
@@ -1118,8 +1121,9 @@ def segments_of(text):
 # after each the shell runs what follows where it was. So the commands are read once more
 # (may_fail), keeping for each shell the folders it may be in when the last command ended well and
 # when it did not: a command after && runs only in the first, after || only in the second, and
-# after anything else in both. A cd leaves the folder it left among the second unless the folder
-# it names is there now and nothing makes the cd conditional. This reading too is only added.
+# after anything else in both. A cd leaves the folder it left among the second unless it is written
+# in the plain form (plain_move), the folder it names is there now and nothing makes the cd
+# conditional. This reading too is only added.
 WORLDS_MAX = 16
 TOO_MANY_WAYS = "more ways than are followed"
 CONDITIONAL_OPENERS = ("if", "while", "until", "{")
@@ -1314,12 +1318,15 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
 #
 # The names. A patch writes a file it names after +++ or ---, and git writes one named only in a
 # header: a rename, a copy, a mode change, an empty file made or removed and a binary patch carry
-# no +++ or --- line, and patch reads a name after Index: or ***. Each is read wherever it stands
-# in a line, since echo and printf hold a whole patch in one. A name holding a value only the
-# shell knows, or an escape (git reads a quoted name with its escapes undone, printf writes them
-# out), is one this gate cannot read, and a patch holding one is refused.
-PATCH_NAME_AFTER = re.compile(r"(?:\+\+\+|---|\*\*\*|Index:)[ \t]+(\S+)")
+# no +++ or --- line. Each is read wherever it stands in a line, since echo and printf hold a
+# whole patch in one. A name holding a value only the shell knows, or an escape (git reads a
+# quoted name with its escapes undone, printf writes them out), is one this gate cannot read, and
+# a patch holding one is refused. patch also takes a name after Index: or ***; those two stand in
+# ordinary text far more often than in a patch, so a word after one counts only when it is a
+# payload path, and is never what makes a patch one that cannot be read.
+PATCH_NAME_AFTER = re.compile(r"(?:\+\+\+|---)[ \t]+(\S+)")
 PATCH_NAMES_AFTER = re.compile(r"(?:diff --git|rename from|rename to|copy from|copy to|Binary files)[ \t]+([^\n]*)")
+PATCH_NAME_MAYBE = re.compile(r"(?:\*\*\*|Index:)[ \t]+(\S+)")
 PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
 PAYLOAD_NAME = re.compile(r"(?i)(?:^|/)payload/")
 # The options of git apply that take a value as a word of its own, which is then no patch file.
@@ -1336,12 +1343,15 @@ def patch_names(text):
             if w[-1:] in ("\"", "\x27"):
                 # The quote that closes the word echo or printf is handed: the line ends here.
                 break
+    names += [n for n in PATCH_NAME_MAYBE.findall(text) if PAYLOAD_NAME.search(n.strip("\"\x27"))]
     return [n.strip("\"\x27") for n in names]
 
 def patch_command(member):
-    """(the folders it names to apply in, in order; whether it names a file to read the patch
-    from) for a command that is git apply or patch, or None for any other command. In doubt it
-    names no file, so it reads what it is handed."""
+    """(the folders it moves to before it applies, in order; the folders it puts before every
+    name; whether it names a file to read the patch from) for a command that is git apply or
+    patch, or None for any other command. git apply --directory puts its folder before every
+    name, counted from the top of the checkout wherever the command runs, so it is no folder to
+    move to. In doubt the command names no file, so it reads what it is handed."""
     words = member.split()
     k = 0
     while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
@@ -1354,7 +1364,7 @@ def patch_command(member):
             return None
         front, rest = found[1], list(found[2])
         folders = [front[i + 1] for i in range(len(front) - 1) if front[i] == "-C"]
-        files, i = [], 0
+        before, files, i = [], [], 0
         while i < len(rest):
             a = rest[i]
             i += 1
@@ -1362,15 +1372,15 @@ def patch_command(member):
                 # A redirect is no patch file, and neither is the word it names.
                 i += 1 if re.fullmatch(r"(?:\d*|&)[<>]+&?", a) else 0
             elif a == "--directory" and i < len(rest):
-                folders.append(rest[i])
+                before.append(rest[i])
                 i += 1
             elif a.startswith("--directory="):
-                folders.append(a.split("=", 1)[1])
+                before.append(a.split("=", 1)[1])
             elif a in APPLY_VALUED:
                 i += 1
             elif not a.startswith("-"):
                 files.append(a)
-        return folders, bool(files)
+        return folders, before, bool(files)
     head, args = past_launchers(words[k:])
     if head != "patch":
         return None
@@ -1382,14 +1392,14 @@ def patch_command(member):
             folders.append(a.split("=", 1)[1] if a.startswith("--") else a[2:])
         elif a in ("-i", "--input") or a.startswith("--input=") or re.match(r"-i.", a):
             named = True
-    return folders, named
+    return folders, [], named
 
 def typed_patch(dirs, members, bodies):
     for k, member in enumerate(members):
         read = patch_command(member)
         if read is None:
             continue
-        folders, from_file = read
+        folders, before, from_file = read
         if "<<" in member or any("<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
             names = patch_names("\n".join(members[:k + 1] + bodies))
         elif from_file:
@@ -1403,8 +1413,8 @@ def typed_patch(dirs, members, bodies):
             names = patch_names(cmd)
             if not names and "<<" not in cmd and not re.search(r"(?:^|[\n;&|(])\s*(?:echo|printf)\b[^\n;&]*\|", cmd):
                 continue
-        folders = [f.strip("\"\x27") for f in folders]
-        unread = not names or any(re.search(r"[$`\\]", w) for w in names + folders)
+        folders, before = [f.strip("\"\x27") for f in folders], [f.strip("\"\x27") for f in before]
+        unread = not names or any(re.search(r"[$`\\]", w) for w in names + folders + before)
         for d in dirs:
             for f in folders:
                 d = move(f, d)
@@ -1413,7 +1423,7 @@ def typed_patch(dirs, members, bodies):
                 add(n[PAYLOAD_NAME.search(n).start():].lstrip("/"), d)
             if named or re.search(NAMES_PAYLOAD, member):
                 why = "It names a payload/ path, in the patch or in its own words, so applying it writes there."
-            elif re.search(IN_PAYLOAD, d.lstrip(UNKNOWN)):
+            elif re.search(IN_PAYLOAD, d.lstrip(UNKNOWN)) or any(re.search(IN_PAYLOAD, f) for f in before):
                 why = "It is applied inside a payload folder."
             elif unread:
                 why = ("payload-write-gate.sh could not read which files it changes: it gives no file name, or "

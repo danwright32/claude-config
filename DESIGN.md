@@ -2674,7 +2674,9 @@ code.
 **Four of those are now refused (#3872).** A delete done by `find` names no file, so `-delete` is
 judged as a remove of each folder the `find` searches and a command it runs (`-exec`, `-execdir`,
 `-ok`, `-okdir`) as that command given the folder; which words are folders is read in
-`lib/shell-words.py` (`find_writes`). A search that starts above a payload folder is judged as a
+`lib/shell-words.py` (`find_writes`), which takes the word after `--` as a folder and fills
+escaped braces as find does. A find that `xargs` runs, itself or in a string it hands a shell, is
+judged as that find over the words `xargs` is fed. A search that starts above a payload folder is judged as a
 remove of that folder is, and so is still left to the check after the call: refusing every
 `find . -name x -delete` at the root of a checkout would refuse the commonest tidy up there is.
 
@@ -2689,24 +2691,52 @@ followed by a write on the next line would be refused from the primary checkout 
 write names a relative payload path, and the count over recorded commands would say how often.
 An `exit` after `||` is not read as ending the shell, so `cd gone || exit 1; rm payload/x` is
 refused though the remove never runs: one refusal too many, in exchange for not reading `exit`.
+A move is also taken for made only when it is written in the one form every shell makes
+(`plain_move`): `cd` or `pushd` with at most one folder, or a bare `popd`, and nothing more but
+redirects. zsh refuses a second word, an option it does not know and a quoted folder name that
+ends in a blank, and stays where it was, and `pushd -n` moves nothing, so each of those is a move
+that may not be made and both folders are judged.
+
+Where that reading gives up. It follows at most 16 ways a shell may be, which four folder changes
+that may fail already pass, and the shared reader does not vouch for every text. The segments
+are then judged by the crude cut in the folders the text names, which knows the folder each `cd`
+names and the folder they all lead to but none that only some of them lead to, and which reads
+no patch. So what that cut cannot stand in for is refused, never passed (`gave_up`): a `git
+apply` or `patch` anywhere in the text, in every folder there is; and, when the reading that
+takes every `cd` for made could be made and only this one gave up, the whole command, in every
+folder there is and anywhere when it names a payload path.
 
 A patch typed into the command. `git apply` and `patch` fed a heredoc, a here string or the
-output of `echo` or `printf` are read only for the names after `+++` and `---`, never as a patch.
+output of `echo` or `printf` are read only for the names the patch gives, never as a patch: the
+names after `+++` and `---`, and those in the headers git writes a file from with no such line
+(`diff --git`, `rename from`, `rename to`, `copy from`, `copy to`, a binary patch). A word after
+`Index:` or `***`, where `patch` also takes a name, counts only when it is a payload path: those
+two stand in ordinary text far more often than in a patch.
 A name that is a payload path is judged as a write to it, and the patch as a write the gate
 cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
-through in a builder's own worktree. A patch applied inside a payload folder, and one whose names
-cannot be read (a value, or no name at all), are refused the same way. `--check`, `--stat` and
+through in a builder's own worktree. A patch applied inside a payload folder (the folder `git
+apply --directory` names is read as that folder), and one whose names cannot be read (a value, an
+escape, or no name at all), are refused the same way. A `git apply` or `patch` that names no
+patch file and is fed by no command of its own pipeline stands in a group, a subshell, an `if` or
+a string a shell runs and takes what that is fed; which heredoc or echo that is, is not followed,
+so the names are looked for in the whole command. `--check`, `--stat` and
 `--dry-run` are not read, so those are refused too. A patch read from a file, or from the output
 of another command, is in no word of the command and stays with the check after the call.
 
-The shared reader now follows `pushd`, `popd` and `chdir` wherever it follows `cd` (`cd_target`,
-`stack_change`, `folder_change`, `changed`), for every gate that asks it. This gate could not
-simply take that reading: on main it refuses `chdir worktree; rm payload/x` from the primary
-checkout because it never follows `chdir`, and reads a script file run after `pushd` from the
-session folder, and following them would let both through. So the reader offers the older
-reading too (`follow_stack(False)`), the gate sets it once as it loads, every reading it had runs
-on it unchanged, and the new reading is added beside them: in the second reading above, and in a
-second pass over the script files a command runs.
+The shared reader can now follow `pushd`, `popd` and `chdir` wherever it follows `cd`
+(`cd_target`, `stack_change`, `folder_change`, `changed`), but only for a caller that asks:
+`follow_stack(True)`. Unasked it follows `cd` alone, exactly as on main, so every other gate
+reads as it did. The shell does not make every one of the three that is written (`pushd -n`
+moves nothing, a `pushd` to a folder that is not there fails, bash has no `chdir`), and a gate
+that takes one answer from a reading that follows them places the next command in a folder the
+shell never entered: with the three followed for everyone, the gate for worktrees under a temp
+folder let through 6 of 14 commands it refuses on main. Following them is for a caller that
+judges a command both ways and keeps the stricter answer, and this gate is the only one that
+asks. It asks twice, and sets the reader back to `cd` alone after each: for the second pass of
+the reading of folder changes above (`every_way`), and for a second pass over the script files a
+command runs. Every reading it had runs with `cd` alone, unchanged, so `chdir worktree; rm
+payload/x` from the primary checkout and a script file run after `pushd` are still judged in the
+session folder as on main. Giving the other gates both readings is a change of its own.
 
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
