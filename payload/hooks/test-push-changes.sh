@@ -476,6 +476,29 @@ block_is "$N39" "git commit lib/own.js -m only && git push" '  - lib/own.js
 N40="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && printf "echo x\n" > exp.sh && git add exp.sh && git commit -qm "an experiment"')"
 block_is "$N40" "git revert --no-edit HEAD && git push" '  - exp.sh
   - lib/own.js' "a command that reverts a commit before it pushes should be headed as what the gate read"
+# awk itself failing where the list is checked against the code read is not the paths disagreeing.
+# The gates' file list goes to awk through the environment, and one longer than the system allows
+# stops awk from starting at all. That is a fault with its own status (14), so a pass says so, and
+# it is never recorded as status 11, which is silent. Both paths named are in the listing, so the
+# check would have agreed had awk run.
+( cd "$N40" && pc_resolve "git push" >/dev/null 2>&1; PC_GATE=tests
+  pc_paths > "$TMPROOT/paths-awk-ok"; echo "$?" > "$TMPROOT/paths-awk-ok-rc"
+  PC_FILES="$(awk 'BEGIN { for (i = 0; i < 150000; i++) print "exp.sh\nlib/own.js" }')"
+  pc_paths > "$TMPROOT/paths-awk"; echo "$?" > "$TMPROOT/paths-awk-rc"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-awk-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-awk-ok-rc")" = 0 ] && [ -s "$TMPROOT/paths-awk-ok" ]; then ok
+else no "#3901 (control) the same push with a file list awk can be handed should be listed, got rc [$(cat "$TMPROOT/paths-awk-ok-rc")]"; fi
+if [ "$(cat "$TMPROOT/paths-awk-rc")" = 14 ] && [ ! -s "$TMPROOT/paths-awk" ] \
+   && [ "$(cat "$TMPROOT/note-awk-set")" = "|the list of paths could not be checked against the code this gate reads|1" ]; then ok
+else no "#3901 awk failing to start in the check of the list should give no list, its own status and a reason that is a fault, got rc [$(cat "$TMPROOT/paths-awk-rc")] set [$(cat "$TMPROOT/note-awk-set")]"; fi
+# The same for an awk that starts and fails with a status that is not 1.
+FAKE_AWK="$TMPROOT/fake-awk"; mkdir -p "$FAKE_AWK"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"need[p] = 1"*) exit 2 ;; esac; done\nexec "%s" "$@"\n' "$(command -v awk)" > "$FAKE_AWK/awk"; chmod +x "$FAKE_AWK/awk"
+( cd "$N40" && pc_resolve "git push" >/dev/null 2>&1; PC_GATE=tests
+  PATH="$FAKE_AWK:$PATH"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-awk2-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/note-awk2-set")" = "|the list of paths could not be checked against the code this gate reads|1" ]; then ok
+else no "#3901 awk failing with a status that is not 1 should leave no block and a reason that is a fault, got [$(cat "$TMPROOT/note-awk2-set")]"; fi
 # Each reason is worded, and only a fault is marked as one.
 ( cd "$N" && pc_resolve "git add lib/pend.js && git commit -m pend && git push" >/dev/null 2>&1; PC_GATE=tests
   pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-net-set"

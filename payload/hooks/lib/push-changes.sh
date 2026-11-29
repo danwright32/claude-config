@@ -382,9 +382,10 @@ PC_PATHS_MAX=20000
 #   4  git failed listing the pending commit      11  the code read and the delivered tree disagree
 #   7  the list is longer than PC_PATHS_MAX       12  the delivered tree could not be worked out
 #   8  the list came back empty                    13  the command's git add could not be read
+#                                                  14  the check of the list against the code failed
 # pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
 pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
-  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark out=""
+  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark out="" rc=0
   # The whole working tree was counted in place of a git add that could not be read, so a path
   # listed from it can be a file the commit does not take, and nothing here can tell which.
   [ "${PC_WIDENED:-0}" -ne 1 ] || return 13
@@ -414,7 +415,10 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
     BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") need[a[i]] = 1 }
     $0 == "//" { second = 1; next }
     NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); if (second) need[p] = 1; else st[p] = substr($1, 1, 1) }
-    END { for (p in need) if (!(p in st)) exit 1; for (p in st) print p "\t" st[p] }' <<< "$net"$'\n'"//"$'\n'"$seen")" || return 11
+    END { for (p in need) if (!(p in st)) exit 1; for (p in st) print p "\t" st[p] }' <<< "$net"$'\n'"//"$'\n'"$seen")" || rc=$?
+  # Status 1 is the END rule finding a path the listing lacks. Any other is awk itself failing, as
+  # when the file list is too long for the system to hand it over, and says nothing of the paths.
+  case "$rc" in 0) ;; 1) return 11 ;; *) return 14 ;; esac
   [ -n "$raw" ] || return 8
   # Before the marks are worked out, so a push of many thousand paths costs one comparison.
   [ "${#raw}" -le "$PC_PATHS_MAX" ] || return 7
@@ -455,6 +459,7 @@ pc_paths_failure() {   # $1 = the status
     11) printf 'the code this gate reads and the tree this push delivers do not change the same paths' ;;
     12) printf 'the tree this push delivers could not be worked out' ;;
     13) printf 'the git add in this command could not be read, so the paths its commit takes are not known' ;;
+    14) printf 'the list of paths could not be checked against the code this gate reads' ;;
     *) printf 'the list of every path this push changes could not be built (status %s)' "$1" ;;
   esac
 }
@@ -486,7 +491,7 @@ pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show
 #   PC_NOTE_OFF    why there is no block, empty when there is one; pc_record puts it on every line
 #                  written after this, and a gate's refusal says it
 #   PC_NOTE_FAULT  1 when that reason is a fault a person should look into (git failed, nothing
-#                  listed, no wording, no delivered tree) and 0 when the push is only one no list
+#                  listed, no wording, no delivered tree, the list not checked) and 0 when the push is only one no list
 #                  can be given for: too long, holding a counted copy, read as other paths than it
 #                  delivers, or made by a command whose git add could not be read
 # A gate sets these three itself, with its own reason, when this function is not there to call: a

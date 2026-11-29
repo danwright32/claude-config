@@ -367,6 +367,15 @@ rm -f "$JUDGE_IN"
 STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git revert --no-edit HEAD && git push"
 note_shown "the note and the heading where the command reverts a commit before it pushes"
 listed "lib/exp.py" "(control) the file of the commit the command reverts is in what the gate read"
+# awk failing where the list is checked against the code read is a fault, not a push no list fits:
+# no note, the judge reads what it read before there was a note, and a pass says so.
+FAKE_AWK_3901="$TMPROOT/fake-awk-3901"; mkdir -p "$FAKE_AWK_3901"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"need[p] = 1"*) exit 2 ;; esac; done\nexec "%s" "$@"\n' "$(command -v awk)" > "$FAKE_AWK_3901/awk"; chmod +x "$FAKE_AWK_3901/awk"
+W="$(mk_repo)"; seed_source "$W"
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push" "$FAKE_AWK_3901:$PATH_STUB"
+note_absent "awk failing in the check of the list"
+want_allowed_notice "a pass with no note because awk failed says so" "SIMPLIFY GATE judged this push with no note on how to read its commit subjects \(the list of paths could not be checked against the code this gate reads"
 
 # --- the judge runs isolated: --setting-sources local keeps the global config out -----------------
 W="$(mk_repo)"; seed_source "$W"
