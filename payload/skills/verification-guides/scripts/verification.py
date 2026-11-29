@@ -692,10 +692,20 @@ def load_guide(path):
         fail("guide-missing", "%s does not exist" % path)
 
 
+def _git_paths(repo, what, args):
+    """The NUL separated paths one git command prints, as bytes; git-failed, naming the command,
+    when it exits anything but 0, so a compare that did not run is never read as no change."""
+    r = subprocess.run(["git", "-C", repo] + args, capture_output=True, timeout=120)
+    if r.returncode != 0:
+        fail("git-failed", "%s failed in %s: %s" % (what, repo, first_line(r.stderr.decode("utf-8", "replace"))))
+    return r.stdout
+
+
 def guide_stale(areas_path, area_name, repo):
     """Whether a model check guide must be checked again (claude-config#3471): the files its area
-    owns that differ between the commit the guide was last checked against and the working tree of
-    `repo`, whether committed since, changed and not committed, or new and not yet tracked.
+    owns that differ from the commit the guide was last checked against in the working tree of
+    `repo`, in its HEAD or in its index, and the new ones git does not track yet. Stale is the
+    stricter answer, so one difference in any of them is enough.
     Returns {"area", "last_checked", "changed"}; raises guide-stale when anything changed or the
     guide was never checked, so a caller cannot read a stale guide as a current one."""
     doc = load_areas(areas_path)
@@ -715,25 +725,22 @@ def guide_stale(areas_path, area_name, repo):
         if known.returncode != 0:
             fail("commit-missing", "%s was last checked against %s, which this checkout does not hold: fetch it,"
                  " or run the model check again" % (area["guide"], commit))
-        # Against the working tree, not HEAD: code on disk that differs from the checked commit is
-        # unchecked whether or not it is committed. --no-renames: a file moved out of the area is
-        # listed by its old path, which the area owns.
-        diff = subprocess.run(["git", "-C", repo, "diff", "--no-renames", "--name-only", "-z", commit, "--"],
-                              capture_output=True, timeout=120)
+        # --no-renames: a file moved out of the area is listed by its old path, which the area owns.
+        diff = ["diff", "--no-renames", "--name-only", "-z"]
+        # The working tree: code on disk that differs from the checked commit is unchecked whether
+        # or not it is committed.
+        on_disk = _git_paths(repo, "git diff %s" % commit[:7], diff + [commit, "--"])
+        # HEAD is what gets pushed and merged, and the index is what the next commit holds. Either
+        # can differ from the checked commit while the copy on disk was set back to it.
+        committed = _git_paths(repo, "git diff %s HEAD" % commit[:7], diff + [commit, "HEAD", "--"])
+        staged = _git_paths(repo, "git diff --cached %s" % commit[:7], diff + ["--cached", commit, "--"])
         # A file git does not track yet is in no diff. One git ignores is in no commit either, so no
         # model was written from it, and it is left out.
-        new = subprocess.run(["git", "-C", repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z"],
-                             capture_output=True, timeout=120)
+        new = _git_paths(repo, "git ls-files --others", ["ls-files", "--others", "--exclude-standard", "--full-name", "-z"])
     except (OSError, subprocess.TimeoutExpired) as e:
         fail("git-failed", "git could not be run in %s to compare against %s: %s" % (repo, commit[:7], e))
-    if diff.returncode != 0:
-        fail("git-failed", "git diff %s failed in %s: %s"
-             % (commit[:7], repo, first_line(diff.stderr.decode("utf-8", "replace"))))
-    if new.returncode != 0:
-        fail("git-failed", "git ls-files --others failed in %s: %s"
-             % (repo, first_line(new.stderr.decode("utf-8", "replace"))))
-    paths = [x for x in (diff.stdout + new.stdout).decode("utf-8", "strict").split("\0") if x]
-    changed = sorted(x for x in paths if any(glob_matches(g, x) for g in area["owns"]))
+    paths = [x for x in (on_disk + committed + staged + new).decode("utf-8", "strict").split("\0") if x]
+    changed = sorted({x for x in paths if any(glob_matches(g, x) for g in area["owns"])})
     out = {"area": area_name, "last_checked": commit, "changed": changed}
     if changed:
         print(json.dumps(out, indent=2))

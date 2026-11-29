@@ -572,6 +572,46 @@ class GuideStaleTests(unittest.TestCase):
         r = self.stale()
         self.assertEqual((r.returncode, json.loads(r.stdout)["changed"]), (9, ["src/sync/queue.ts"]))
 
+    def test_a_committed_change_is_stale_though_the_working_tree_copy_was_put_back(self):
+        """What is pushed and merged is the commit, not the folder: a change committed since the
+        check is unchecked even when the file on disk was set back to the checked content."""
+        self.write("src/sync/send.ts", "export const a = 2\n")
+        self.git("commit", "-q", "-a", "-m", "owned")
+        self.write("src/sync/send.ts", "export const a = 1\n")
+        r = self.stale()
+        self.assertEqual(r.returncode, 9, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/send.ts"])
+
+    def test_a_staged_change_is_stale_though_the_working_tree_copy_was_put_back(self):
+        """The next commit holds what is staged, whatever the file on disk says."""
+        self.write("src/sync/send.ts", "export const a = 2\n")
+        self.git("add", "src/sync/send.ts")
+        self.write("src/sync/send.ts", "export const a = 1\n")
+        r = self.stale()
+        self.assertEqual(r.returncode, 9, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/send.ts"])
+
+    def test_an_owned_file_that_changed_in_two_ways_is_listed_once(self):
+        """Taken out of the index and left on disk, it is both a staged removal and a new file."""
+        self.git("rm", "-q", "--cached", "src/sync/send.ts")
+        r = self.stale()
+        self.assertEqual((r.returncode, json.loads(r.stdout)["changed"]), (9, ["src/sync/send.ts"]), r.stderr)
+
+    def commit_a_path_that_is_not_utf8(self, path):
+        """Through the index, since a file system may refuse such a name where git takes it. The
+        working tree never holds the file."""
+        blob = subprocess.run(["git", "-C", self.repo, "hash-object", "-w", "--stdin"], input=b"x\n", check=True,
+                              capture_output=True).stdout.strip()
+        subprocess.run([b"git", b"-C", os.fsencode(self.repo), b"update-index", b"--add", b"--cacheinfo",
+                        b"100644," + blob + b"," + path], check=True, capture_output=True)
+        self.git("commit", "-q", "-m", "a path that is not UTF-8")
+
+    def test_an_owned_path_committed_since_the_check_that_the_working_tree_lacks_is_never_current(self):
+        self.commit_a_path_that_is_not_utf8(b"src/sync/caf\xe9.ts")
+        r = self.stale()
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertNotIn('"changed": []', r.stdout)
+
     def test_uncommitted_work_outside_the_area_leaves_it_up_to_date(self):
         """A new file git ignores is in no commit, so no model was written from it: build output
         under an owned folder must not make the guide stale for ever on one machine."""
