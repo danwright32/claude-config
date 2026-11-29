@@ -1384,6 +1384,14 @@ def patch_names(text):
     names += [n for n in PATCH_NAME_MAYBE.findall(text) if PAYLOAD_NAME.search(n.strip("\"\x27"))]
     return [n.strip("\"\x27") for n in names]
 
+OWN_INPUT = re.compile(r"(?:/dev/(?:stdin|fd/\d+)|/proc/(?:self|\d+)/fd/\d+|-)\Z")
+
+def own_input(word):
+    """Whether a word written where a patch file is named is the input the command is handed
+    (-, /dev/stdin, a descriptor by its number). The patch is then whatever the command is fed,
+    exactly as when no file is named."""
+    return bool(OWN_INPUT.match(os.path.normpath(word.strip("\"\x27") or "-")))
+
 def patch_command(member):
     """(the folders it moves to before it applies, in order; the folders it puts before every
     name; whether it names a file to read the patch from) for a command that is git apply or
@@ -1416,7 +1424,7 @@ def patch_command(member):
                 before.append(a.split("=", 1)[1])
             elif a in APPLY_VALUED:
                 i += 1
-            elif not a.startswith("-"):
+            elif not a.startswith("-") and not own_input(a):
                 files.append(a)
         return folders, before, bool(files)
     head, args = past_launchers(words[k:])
@@ -1428,8 +1436,10 @@ def patch_command(member):
             folders.append(args[i + 1])
         elif a.startswith("--directory=") or re.match(r"-d.", a):
             folders.append(a.split("=", 1)[1] if a.startswith("--") else a[2:])
-        elif a in ("-i", "--input") or a.startswith("--input=") or re.match(r"-i.", a):
-            named = True
+        elif a in ("-i", "--input"):
+            named = named or (i + 1 < len(args) and not own_input(args[i + 1]))
+        elif a.startswith("--input=") or re.match(r"-i.", a):
+            named = named or not own_input(a.split("=", 1)[1] if a.startswith("--") else a[2:])
     return folders, [], named
 
 def typed_patch(dirs, members, bodies):
@@ -1438,7 +1448,10 @@ def typed_patch(dirs, members, bodies):
         if read is None:
             continue
         folders, before, from_file = read
-        if "<<" in member or any("<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
+        # A process substitution that opens on echo or printf types the patch as a pipe from
+        # one does, whether it stands where a file is named or is sent to the input.
+        if "<<" in member or re.search(r"<\(\s*(?:echo|printf)\b", member) or any(
+                "<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
             names = patch_names("\n".join(members[:k + 1] + bodies))
         elif from_file:
             continue
