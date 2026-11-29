@@ -545,12 +545,6 @@ try:
     _sw = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_sw)
     git_command, GIT_VALUED = _sw.git_command, _sw.GIT_VALUED
-    # Every reading below follows cd alone unless it asks that file for pushd, popd and chdir too,
-    # and each that asks sets it back: a command after one of those words is judged where the
-    # shell was, and where the word goes is judged beside that, never in its place (every_way,
-    # below). Said here as well as being what that file gives unasked, so that no reading below
-    # rests on what another reading left set.
-    _sw.follow_stack(False)
 except Exception:
     GIT_VALUED = {"-C"}
     def git_command(words):
@@ -559,6 +553,21 @@ except Exception:
             if "git" in names and w in GIT_WRITERS:  # gh-reader: the crude reading, when there is no other
                 return (w, [], words[k + 1:])
         return None
+# Every reading below follows cd alone unless it asks that file for pushd, popd and chdir too,
+# and each that asks sets it back: a command after one of those words is judged where the
+# shell was, and where the word goes is judged beside that, never in its place (every_way,
+# below). Said here as well as being what that file gives unasked, so that no reading below
+# rests on what another reading left set.
+#
+# Said outside the try above, so that no answer to it can reach the except that swaps the
+# reading of git for the crude one: a reader with no such setting follows cd alone whatever it
+# is asked, and its reading of git is still the one that keeps the folder git -C names. An
+# answer that is an error is not judged here. The same question is asked again at the end,
+# where what it left unsettled is.
+try:
+    _sw.follow_stack(False)
+except Exception:
+    pass
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
 targets = []
 

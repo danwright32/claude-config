@@ -775,6 +775,36 @@ for _state in "noreader:the reader missing" "raisingreader:the reader failing as
   runbash "echo x > $FIX/elsewhere/f" "$FIX/elsewhere"
   allowed "$_w control: a write outside every checkout is allowed"
 done
+# Beside a reader that loads whole and has no setting for pushd, popd and chdir (one written
+# before follow_stack, which an install holds when the gate arrives ahead of its reader), the gate
+# keeps that reader's reading of git, so a write is still judged in the folder git -C names.
+# Judged where the session is instead, it is let through (claude-config#3872). The reader is the
+# real one with that one name taken out, so it cannot drift from the real one.
+mkdir -p "$FIX/olderreader"
+cp "$HOOK" "$FIX/olderreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/olderreader/lib"
+printf '\ndel follow_stack\n' >> "$FIX/olderreader/lib/shell-words.py"
+python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+whole = all(hasattr(m, name) for name in ("git_command", "GIT_VALUED", "commands", "every_command"))
+sys.exit(0 if whole and not hasattr(m, "follow_stack") else 1)
+' "$FIX/olderreader/lib/shell-words.py" 2>/dev/null \
+  && check "#3872 the reader older than the pushd setting is in place" ok \
+  || check "#3872 the reader older than the pushd setting is in place" "it does not load whole, or it still has follow_stack"
+HOOK="$FIX/olderreader/payload-write-gate.sh"; _w="#3872 beside a reader older than the pushd setting,"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+runbash "git -C $FIX/dev rm -r payload" "$FIX/elsewhere"
+refused "$_w a git -C rm of the config folder typed outside every checkout is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+runbash "git -C $FIX/elsewhere checkout -- payload" "$FIX/elsewhere"
+allowed "$_w control: a git -C checkout in a folder outside every checkout is allowed"
+runbash "ls" "$FIX/dev"
+allowed "$_w control: a command that writes nothing is allowed"
 HOOK="$HOOK_SAVED"
 # restore --staged rewrites only the index, never the file, and -s names a commit, not a path.
 runbash "git restore --staged LESSONS.md" "$FIX/dev/payload"
