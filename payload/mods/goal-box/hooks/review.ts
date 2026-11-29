@@ -1,4 +1,4 @@
-import { TOOL, YOURS_DONE, heldTail } from './box.ts'
+import { HELD_SAY, TOOL, YOURS_DONE, heldTail } from './box.ts'
 
 // The box waits for the end of turn review (claude-config#3843, second half). Pure, so every rule
 // is tested without a session.
@@ -283,10 +283,12 @@ export const waitingText = (kind: 'request' | 'goal'): string =>
 /**
  * What the session is told, once, at a turn's end after a message Dan typed, when the box of an
  * earlier request of his was held for the review and never shown. Worded for a request that has
- * passed: he has asked for something since, so it never says "this request".
+ * passed: he has asked for something since, so it never says "this request". It counts every
+ * part of that request, not only the session's own, and where the box is held it asks for the
+ * one line every prompt about the box asks for, never for silence (#3864).
  */
 export const askOwedText = (): string =>
-  `GOAL ACCOMPLISHED BOX FROM AN EARLIER REQUEST. For an earlier request of Dan's in this session the Goal accomplished box was held back for the end of turn review, and no box has been shown since. He has sent a message since then. If every part of what he asked for is finished, call ${TOOL} now, with goal set to what he asked for and shipped listing what shipped, one short line each. Call it before anything else in this turn: a command or an edit first makes this a turn with a review of its own to come, and the call waits again. If part of it is still to do, or his message since has changed what he wants, do not call it and say nothing of the box.`
+  `GOAL ACCOMPLISHED BOX FROM AN EARLIER REQUEST. For an earlier request of Dan's in this session the Goal accomplished box was held back for the end of turn review, and no box has been shown since. He has sent a message since then. If every part of what he asked for is finished, call ${TOOL} now, with goal set to what he asked for and shipped listing what shipped, one short line each. Call it before anything else in this turn: a command or an edit first makes this a turn with a review of its own to come, and the call waits again. If part of it is still to do, or his message since has changed what he wants, do not call it, and ${HELD_SAY}.`
 
 /**
  * What the session is told, once per request, when a box was refused until the review had been

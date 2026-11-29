@@ -4874,6 +4874,19 @@ test('the question about shipped work asks for one line where the box is held, i
   expect(asked[0]?.text).toContain(`If ${YOURS_DONE}, call ${TOOL} now`)
 })
 
+test("the later ask for an earlier request's box asks for one line where the box is held, in place of silence, and still counts every part of that request (#3864, #3843)", withKit, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'thanks')
+  await turnEnds($)
+  const asked = submitted.filter(s => s.text.startsWith(ASKS_OWED))
+  expect(asked).toHaveLength(1)
+  expect(asked[0]?.text.endsWith('If part of it is still to do, or his message since has changed what he wants, do not call it, and say in one line what the box is waiting on, unless you have said so already and it has not changed.')).toBe(true)
+  expect(asked[0]?.text).not.toMatch(/say nothing/)
+  expect(asked[0]?.text).toContain(`If every part of what he asked for is finished, call ${TOOL} now`)
+})
+
 // ---- The prompt once the last step on the steps card is recorded (#3864) ----
 // The end of turn review asks for the box while a card's steps are still open, and nothing asked
 // again once Dan had done them. Manual steps keeps a record of the session recording a card's last
@@ -5311,4 +5324,153 @@ test('a card that emptied after the last box shown is asked about under work Dan
   w.stepsEmptied = { at: NOW + 5_001, done: 1 }
   await turnEnds($)
   expect(cardAsks(submitted)).toHaveLength(1)
+})
+
+// ---- The card's prompt and the box it asks for wait on the review like every other (#3864, #3843) ----
+// A steps card worked through leaves only what is Dan's, which holds no box. The end of turn review
+// and a met /goal's box still hold it: the card's prompt leaves through the one way out, and the
+// call it asks for is judged as any call is.
+
+test("a review still to come holds the box after the card's prompt: a call in the turn the prompt starts, made after that turn changed something, is refused until its review is answered (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, cards } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toHaveLength(1)
+  await turnStarts($, 't2')
+  await edits(w, $)
+  w.review = reviewSays('none')
+  expect((await box($, ASKED, 'early')).deny).toMatch(/its end of turn review is still to come/)
+  expect(await cards()).toEqual([])
+  w.review = reviewSays('answered')
+  expect((await box($, ASKED, 'late')).deny).toBeUndefined()
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['late'])
+})
+
+test("a review handed over this turn and not answered holds the card's prompt: nothing is sent, Dan is told in the one line, and the box is asked for once after his next message by the later ask, never by the card's prompt (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on, { stepsEmptied: EMPTIED })
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  // No call for the box is made, so the card's held prompt alone is what leaves the box owed.
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  // A turn somebody else starts sends nothing either, and says nothing more.
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  expect(await cards()).toEqual([])
+  // His typed message: the line's promise is kept by the later ask, once.
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  expect(cardAsks(submitted)).toEqual([])
+})
+
+test("a review left unanswered in an earlier turn holds the card's prompt until Dan types: a card worked through in a turn somebody else starts is not asked about there, a call there is refused, Dan is told, and the box is asked for once after his next message (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  // No prompt was due there, so no line promises one.
+  expect(seen).toEqual([])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  // A call nobody asked for, in another turn he did not start, with nothing left but his own steps.
+  await turnStarts($, 't3')
+  expect((await box($, ASKED, 'early')).deny).toMatch(UNTIL_TYPED)
+  expect(await cards()).toEqual([])
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  expect(cardAsks(submitted)).toEqual([])
+  expect((await box($, ASKED, 'asked')).deny).toBeUndefined()
+})
+
+test("a met /goal's box still owed holds the card's prompt: with a kept goal's box to come past a /goal set and cleared, the turn end sends the goal's prompt alone, the card's record waits while that box is not shown, and the call shows the goal's box (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, cards } = world(on, { goal: MET })
+  await start($)
+  await says($, 'Finish issue 1563')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  w.review = reviewSays('none')
+  w.goal = SET_2
+  await says($, '/goal complete issue 1600')
+  await turnEnds($)
+  // Cleared unmet: no /goal is set and Claude Code's record names no met one, so only this mod's
+  // list holds the goal whose box is owed.
+  w.goal = { state: 'none' }
+  await says($, '/goal clear')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+  // Asked for and not yet shown: the card's record still waits, however many turns end.
+  await turnStarts($, 't2')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+  expect(cardAsks(submitted)).toEqual([])
+  const first = await box($, ASKED, 'first')
+  expect(first.deny).toBeUndefined()
+  expect(heading(first)).toBe('GOAL ACCOMPLISHED: complete issue 1563')
+  expect((await cards()).map(c => c.toolUseId)).toEqual(['first'])
+  // That box covers his latest request, so the card that emptied under it asks nothing after.
+  await turnEnds($)
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['MET'])
+})
+
+test("one prompt a turn end: the later ask for an earlier request's box stands in for the card's prompt, which is not sent after it (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'thanks')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  await turnStarts($, 't2')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+})
+
+test("one prompt a turn end: a later ask that could not be sent is not followed by the card's prompt, and stands in for it once it is sent (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen } = world(on)
+  await start($)
+  await heldAndUnanswered(w, $)
+  await says($, 'thanks')
+  w.stepsEmptied = EMPTIED
+  w.submitFails = ['drop']
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen.filter(l => /could not be asked for the Goal accomplished box of an earlier request/.test(l))).toHaveLength(1)
+  await turnStarts($, 't2')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
 })
