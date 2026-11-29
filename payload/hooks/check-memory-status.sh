@@ -24,7 +24,9 @@
 # or issue that names its repository: `owner/repo#N` (at the start of the line or after anything
 # but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
 # but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What a Markdown
-# link points at is never a reference; its text is read. GitHub is asked once per distinct
+# link points at, with its title, is never a reference unless it is a github.com pull or issues
+# link: an inline link's or an image's target, or a reference definition's ([label]: target on a
+# line that starts with the label). The link's text is read. GitHub is asked once per distinct
 # reference, never once per line. A status word with no number, or a number
 # with no status word, is not a pair and is passed over. A status about anything else (a missing
 # file, a vendor's check) is not GitHub's to confirm, yet on a line that also names a reference it
@@ -32,7 +34,8 @@
 #
 # A NUMBER WITH NO REPOSITORY IS NEVER GUESSED. `#N`, `PR N`, `issue N`, or `repo#N` without its
 # owner, on a status line, is skipped and said to be, with the line numbers, so a stale line there
-# is not mistaken for a checked one.
+# is not mistaken for a checked one. Outside a link, a path tail or heading anchor leaves a bare #N
+# behind, so its line is skipped too.
 #
 # VOLUME. One call per distinct reference on a status line, so a folder that copies few statuses
 # costs few calls. Each call is bounded by MEMORY_STATUS_CALL_SECONDS (default 15) and the run by
@@ -144,8 +147,8 @@ for f in "${FILES[@]}"; do
     ln=$((ln + 1))
     # Names come out of the line before status words are read, so a word inside one (an
     # organisation called open-something) is never read as a status: each reference, any other
-    # link, the file a link points at, and a link's text that is the repo#N of a reference on the
-    # line. What a link points at, with its title, goes before short references are read, so a path
+    # link, what a link points at with its title, and a link's text that is the repo#N of a
+    # reference on the line. What a link points at, with its title, goes before short references are read, so a path
     # or anchor there is never sent to GitHub. A word in a link's text is still read.
     # A definition is cut out before links are, since with its link already gone the word after it
     # would be taken for its target and lost; a github.com link as its target is read from the cut.
@@ -307,7 +310,7 @@ fi
 [ -n "$CANNOT" ] && printf '%s' "$CANNOT" | while IFS= read -r l; do say "$l"; done
 for u in $UNREADABLE; do say "could not read $u, so any status in it was not checked."; done
 if [ "$skipped_n" -gt 0 ]; then
-  say "skipped $skipped_n line(s) naming a number with no repository (${SKIPPED#; }). A repository is never guessed, so write it as owner/repo#N, or a pointer with no status word."
+  say "skipped $skipped_n line(s) naming a number with no repository (${SKIPPED#; }). A repository is never guessed. Where the number is a pull request or issue, write it as owner/repo#N, or keep a pointer with no status word; where it is part of a path or a heading anchor, nothing was sent and the line can stay."
 fi
 
 if [ "$status_lines" -eq 0 ] && [ -z "$UNREADABLE" ]; then

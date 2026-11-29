@@ -383,6 +383,13 @@ check "and says how many lines were skipped" "$(has "$OUT" "3 line(s)")"
 check "and names their line numbers" "$(has "$OUT" "MEMORY.md lines 2, 3, 4")"
 check "and says no repository is guessed" "$(has "$OUT" "guess")"
 check "and never asks GitHub" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+# Outside a link, a heading anchor or a path tail leaves a bare #N behind, so its line is skipped
+# too, and the notice says that such a line needs no change.
+d="$(mem anchoronly "- see notes/decisions#3-rollout, still pending")"
+run "$d" ""
+check "a status line whose only number is a heading anchor is skipped, exit 4" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
+check "and the notice says a number that is not a pull request or issue needs no change" "$(has "$OUT" "part of a path or a heading anchor, nothing was sent and the line can stay")"
+check "and never asks GitHub" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
 
 # ---------------------------------------------------------------------------
 # VOLUME: one call per distinct reference, however many lines and files name it. The entry files
