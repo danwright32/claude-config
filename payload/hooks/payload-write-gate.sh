@@ -2796,18 +2796,32 @@ if XARGS_UNREAD:
 # them unasked and may have placed a command in a folder the shell never entered. Refused in its
 # own words, never by ending in an error: the refusal for a reading that failed asks only where
 # the session is, and lets a command through when that is a worktree of the session itself.
-# With the reader missing or failing as it loaded there is no such setting to find, and asking
-# for it must not be what ends this in an error: the targets found above without the reader
-# are still to be judged.
+# With the reader missing, failing as it loaded, or written before it had the setting, there is
+# no such setting to find, and asking for it must not be what ends this in an error: the targets
+# found above are still to be judged. That is told by the name alone, apart from the asking, so
+# that a setting that is there and fails when asked is never taken for one that is not there:
+# what it was left as is then unknown, which is refused as left following is, in words of its
+# own, and never by ending in an error either.
 try:
-    left_following = _sw.follow_stack(False)
+    ask_following = _sw.follow_stack
 except (NameError, AttributeError):
-    left_following = False
+    ask_following = None
+left_following = could_not_ask = False
+if ask_following is not None:
+    try:
+        left_following = ask_following(False)
+    except Exception:
+        could_not_ask = True
 if left_following:
     untold_everywhere("a command payload-write-gate.sh read with its reader left following pushd, popd and chdir",
                       "A reading that did not ask for them may have followed them, and placed a command in a folder "
                       "the shell never entered, so no answer about this command can be trusted. This is a fault in "
                       "the gate, not in the command.")
+if could_not_ask:
+    untold_everywhere("a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir",
+                      "Asking the reader failed, so a reading that did not ask for them may have followed them, and "
+                      "placed a command in a folder the shell never entered, and no answer about this command can be "
+                      "trusted. This is a fault in the gate or its reader, not in the command.")
 
 seen = []
 for t in targets:

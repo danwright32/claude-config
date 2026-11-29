@@ -781,7 +781,7 @@ done
 # Judged where the session is instead, it is let through (claude-config#3872). The reader is the
 # real one with that one name taken out, so it cannot drift from the real one.
 mkdir -p "$FIX/olderreader"
-cp "$HOOK" "$FIX/olderreader/payload-write-gate.sh"
+cp "$HOOK_SAVED" "$FIX/olderreader/payload-write-gate.sh"
 cp -R "$DIR/lib" "$FIX/olderreader/lib"
 printf '\ndel follow_stack\n' >> "$FIX/olderreader/lib/shell-words.py"
 python3 -B -c '
@@ -803,6 +803,59 @@ refused "$_w a git -C rm of the config folder typed outside every checkout is re
 says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
 runbash "git -C $FIX/elsewhere checkout -- payload" "$FIX/elsewhere"
 allowed "$_w control: a git -C checkout in a folder outside every checkout is allowed"
+runbash "ls" "$FIX/dev"
+allowed "$_w control: a command that writes nothing is allowed"
+# A reader that has the setting and fails when asked about it cannot say whether a reading was
+# left following pushd, popd and chdir, so no answer about the command can be trusted: what was
+# found is still refused as itself, and the whole command is refused in a checkout at risk, in
+# words of its own. Ending in an error instead hands the call to the refusal for a reading that
+# failed, which lets through every text that does not hold payload/ (claude-config#3872). The
+# reader is the real one with that one function replaced.
+mkdir -p "$FIX/badfollowreader"
+cp "$HOOK_SAVED" "$FIX/badfollowreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/badfollowreader/lib"
+printf '\ndef follow_stack(on):\n    raise TypeError("broken for the test")\n' >> "$FIX/badfollowreader/lib/shell-words.py"
+python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+whole = all(hasattr(m, name) for name in ("git_command", "GIT_VALUED", "commands", "every_command"))
+try:
+    m.follow_stack(False)
+    raised = False
+except TypeError:
+    raised = True
+sys.exit(0 if whole and raised else 1)
+' "$FIX/badfollowreader/lib/shell-words.py" 2>/dev/null \
+  && check "#3872 the reader whose pushd setting fails when asked is in place" ok \
+  || check "#3872 the reader whose pushd setting fails when asked is in place" "it does not load whole, or follow_stack does not raise"
+HOOK="$FIX/badfollowreader/payload-write-gate.sh"; _w="#3872 beside a reader whose pushd setting fails when asked,"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+runbash "ls" "$FIX/dev"
+refused "$_w a command in a checkout at risk is refused, since no reading of it can be trusted"
+says "$_w and the refusal says the reader could not be asked" "REFUSED a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir"
+case "$OUT" in
+  *"could not work out which files it writes"*) check "$_w and it is not the refusal for a reading that failed" "it said the reading failed partway" ;;
+  *) check "$_w and it is not the refusal for a reading that failed" ok ;;
+esac
+runbash "ls" "$FIX/elsewhere"
+allowed "$_w control: a command outside every checkout is allowed"
+# With no path to the reader at all there is no reader to ask, which is not a failure to answer:
+# the gate finishes on its own readings, as it does with the reader missing.
+mkdir -p "$FIX/nopathreader"
+cp "$HOOK_SAVED" "$FIX/nopathreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/nopathreader/lib"
+sed -i.bak 's|^PS_SHELL_WORDS=.*$|PS_SHELL_WORDS=""|' "$FIX/nopathreader/lib/push-scope.sh"
+[ "$(grep -c '^PS_SHELL_WORDS=""$' "$FIX/nopathreader/lib/push-scope.sh")" = 1 ] && [ "$(grep -c '^PS_SHELL_WORDS=' "$FIX/nopathreader/lib/push-scope.sh")" = 1 ] \
+  && check "#3872 the hook with no path to its reader is in place" ok \
+  || check "#3872 the hook with no path to its reader is in place" "the line that sets the path was not the one line replaced"
+HOOK="$FIX/nopathreader/payload-write-gate.sh"; _w="#3872 with no path to the reader,"
+runbash "cd payload && echo x > hooks/x.sh" "$FIX/dev"
+refused "$_w a write after a cd into the config folder is refused"
+says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
 runbash "ls" "$FIX/dev"
 allowed "$_w control: a command that writes nothing is allowed"
 HOOK="$HOOK_SAVED"

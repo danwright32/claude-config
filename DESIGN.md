@@ -2802,6 +2802,16 @@ command runs. Every reading it had runs with `cd` alone, unchanged, so `chdir wo
 payload/x` from the primary checkout and a script file run after `pushd` are still judged in the
 session folder as on main. Giving the other gates both readings is a change of its own.
 
+The gate also tells the reader to follow `cd` alone before its first reading and asks it once
+more at the end, and neither can cost it a reading it already has. A reader with no such setting
+(none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
+ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
+reading of git is kept, with the folder `git -C` names, and the passes that ask for the three
+followed are taken for readings that failed, which the gate already answers on the stricter
+side. A setting that is there and found left on, or that fails when asked, means some reading may
+have placed a command in a folder the shell never entered: the whole command is refused in every
+checkout at risk, each in words of its own, beside whatever was found.
+
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
 script too large for the shared reader); a shell script that reader takes is not counted. What
