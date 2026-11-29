@@ -1646,8 +1646,8 @@ ps_probe "$PS_PARENTED" "$((1 * GB))"
 check "a long runner whose parent is alive is not named (control)" \
   "$([ "$PROBE_RC" -eq 3 ] && ! grep -qF "$ORPHAN_HEAD" <<< "$PROBE_MSG" && ! grep -qF '8001' <<< "$PROBE_MSG" && echo ok || echo "exit $PROBE_RC, said: $PROBE_MSG")"
 # The case the parent term alone decides: a busy child of the parentless runner is in the same gone
-# group, but its parent is alive (the runner), so only the runner is named. A rule without the
-# parent term passed every other case here and failed only this one (seen on 2026-11-26).
+# group, but its parent is alive (the runner), so only the runner is named. Without the parent
+# term, the gone group alone would name the child too.
 ROW_ORPHAN_CHILD=" 7003  7001  6990    01:30:00    25:12.00 python3"
 PS_ORPHAN_CHILD="$(ps_table orphan-child "$ROW_RUNNER" "$ROW_ORPHAN_CHILD")"
 ps_probe "$PS_ORPHAN_CHILD" "$((1 * GB))"
@@ -1713,8 +1713,9 @@ for cap_i in $(seq 7101 7119); do
 done
 PS_CAP="$(ps_table cap "${cap_rows[@]}")"
 ps_probe "$PS_CAP" "$((1 * GB))"; cap_msg="$PROBE_MSG"
+cap_named="$(grep -E '^  [^ ].* \(pid [0-9]+\): ' <<< "$cap_msg" | sed -E 's/.*\(pid ([0-9]+)\).*/\1/' | paste -sd, -)"
 check "19 parentless runners name the first 10 and say how many more there are" \
-  "$([ "$PROBE_RC" -eq 3 ] && [ "$(grep -cE '^  [^ ].* \(pid [0-9]+\): ' <<< "$cap_msg")" -eq 10 ] && grep -qF '  bash (pid 7110): ' <<< "$cap_msg" && ! grep -qF '(pid 7111)' <<< "$cap_msg" && grep -qxF '  and 9 more, listed by the command below.' <<< "$cap_msg" && echo ok || echo "exit $PROBE_RC, said: $cap_msg")"
+  "$([ "$PROBE_RC" -eq 3 ] && [ "$cap_named" = "$(seq 7101 7110 | paste -sd, -)" ] && grep -qxF '  and 9 more, listed by the command below.' <<< "$cap_msg" && echo ok || echo "exit $PROBE_RC, named: $cap_named, said: $cap_msg")"
 check "and the command that reads them names all 19" \
   "$(grep -qxF "ps -o pid,ppid,etime,time,command -p $cap_pids" <<< "$cap_msg" && echo ok || echo "said: $cap_msg")"
 
