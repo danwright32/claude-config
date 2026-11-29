@@ -513,6 +513,14 @@ def find_files(root, projects, since):
     return len(names), found, old, unlisted
 
 
+def home_relative(path):
+    """A path under the home folder shown from ~, so pasted output never names the account."""
+    home = os.path.expanduser("~").rstrip(os.sep)
+    if home and (path == home or path.startswith(home + os.sep)):
+        return "~" + path[len(home):]
+    return path
+
+
 def pct(a, b):
     return "n/a" if not b else "%.1f%%" % (100.0 * a / b)
 
@@ -630,7 +638,7 @@ def main(argv):
     out.append("HOOKNUMBERS\tsettings=%s\tread=%s\tnote=a hook recorded as command hook N is named as the Nth "
                "command hook of its event in these settings as they are today, a repeated command counted once; "
                "adding a hook renumbers those after it, so a name for an older transcript can be wrong"
-               % (a.settings, "yes" if numbers is not None else "no"))
+               % (home_relative(a.settings), "yes" if numbers is not None else "no"))
     for kind, g in sorted(groups.items(), key=lambda x: (-x[1]["agg"]["measured"], x[0])):
         s = g["agg"]
         m, c = s["measured"], s["carried"]

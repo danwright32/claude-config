@@ -332,6 +332,19 @@ check "settings that cannot be read leave the number unnamed, and say so" \
   $'HOOK\tinteractive\tPostToolUse:Bash\tcommand hook 2\tname_inferred_from_todays_settings=unknown\t' "$out"
 check "and the header says the settings were not read" $'HOOKNUMBERS\tsettings='"$WORK/no-such-settings.json"$'\tread=no' "$out"
 
+# The output is pasted into issues, so a settings path under the home folder is shown from ~ and
+# never names the account. HOME is an invented folder, so this does not depend on the Mac.
+FXHOME="$WORK/home-fx"
+mkdir -p "$FXHOME/.claude"
+cp "$WORK/settings.json" "$FXHOME/.claude/settings.json"
+out="$(HOME="$FXHOME" srun)"
+check "the default settings path under the home folder is shown from ~, and still read" \
+  $'HOOKNUMBERS\tsettings=~/.claude/settings.json\tread=yes' "$out"
+absent "and the home folder itself is not printed" "$FXHOME" "$out"
+out="$(HOME="$FXHOME" srun --settings "${FXHOME}2/settings.json")"
+check "a folder whose name only starts like the home folder's is printed in full" \
+  $'HOOKNUMBERS\tsettings='"${FXHOME}2/settings.json"$'\tread=no' "$out"
+
 # ---- The prompt snapshot, the one attachment with no `rendered` that is counted: it records the
 # system prompt and tool list every request is sent (claude-config#3646). Every number is set here.
 # Interactive snap (-fx-snap): snapshot A (systemPrompt and tools 2,780 JSON characters, 1,000
