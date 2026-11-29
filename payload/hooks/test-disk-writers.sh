@@ -155,6 +155,21 @@ sed -e 's/"window": 900000000/"window": 1e308/' -e 's/"window": 5000000}/"window
 shape "readings whose windows add up past what a float holds" "$TMP/sum-window.json" '"window"'
 sed -e 's/"free": \[60000000000, 59000000000\]/"free": [1e308, -1e308]/' "$GOOD" > "$TMP/sum-free.json"
 shape "readings whose free space readings differ by more than a float holds" "$TMP/sum-free.json" '"free"'
+# A process id is a pid_t, and no count of programs can exceed how many pids there are, so a count
+# past what a pid_t holds is not a reading of this Mac.
+for field in pid total read root other gone refused new; do
+  python3 -c 'import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8")); f = sys.argv[2]; big = 2 ** 31
+if f == "pid": s["rows"][0]["pid"] = big
+elif f in ("total", "read"): s[f] = big
+else: s["unread"][f] = big
+json.dump(s, open(sys.argv[3], "w", encoding="utf-8"))' "$GOOD" "$field" "$TMP/count-$field.json"
+  shape "readings whose $field is past what a pid_t holds" "$TMP/count-$field.json" "\"$field\""
+done
+# json.load recurses once per level of nesting, and a deep enough file exhausts the stack whichever
+# python3 reads it.
+python3 -c 'import sys; n = 3000000; open(sys.argv[1], "w").write("[" * n + "]" * n)' "$TMP/deep.json"
+shape "readings nested three million deep" "$TMP/deep.json" 'could not read the readings in DISK_WRITERS_SAMPLES'
 
 # ---- 4. a live reading it cannot make ends in one line and exit 2, never a report of nothing ----
 # Free space is read before the process table, so a volume that is not there fails on any machine.

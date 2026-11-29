@@ -9210,8 +9210,9 @@ letters, digits and `._+-` only, at most 16 characters. It exits 2 when it could
 all, when it could not read free space or the process table, and for a `--seconds` or `--top` it
 refuses. It is read only. `DISK_WRITERS_SAMPLES` hands it a JSON file of readings in place of this
 Mac's, which is how `skills/disk-full/test-disk-full-skill.sh` runs it on any machine. Readings it
-cannot use (not there, not JSON, or missing or mistyping a field, a number too large for a float
-included) end in one line naming what is wrong and exit 2, never a traceback.
+cannot use end in one line naming what is wrong and exit 2, never a traceback: not there, not JSON,
+nested deeper than the parser's stack, missing or mistyping a field, a number too large for a
+float, a byte figure past an exabyte, or a pid or count of programs past what a `pid_t` holds.
 `hooks/test-disk-writers.sh` runs those paths, the options it refuses, and the reading itself on a
 made up process table. The disk-full suite reads no other program: it checks the libproc field on
 its own process, writing 8 MiB and reading its own count. The same step totals the space held by

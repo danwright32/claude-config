@@ -200,8 +200,12 @@ def _bytes(v):
     return _number(v) and abs(v) <= MAX_BYTES
 
 
+# A process id is a pid_t, and no count of programs can exceed how many pids there are.
+MAX_COUNT = 2 ** 31 - 1
+
+
 def _count(v):
-    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_COUNT
 
 
 def shape_fault(s):
@@ -341,11 +345,12 @@ def main():
     path = os.environ.get("DISK_WRITERS_PATH", "/System/Volumes/Data")
     if fixture:
         # A byte that is not UTF-8, in a program's name, is decoded as a replacement character, which
-        # the name cleaning then drops, rather than costing the whole report.
+        # the name cleaning then drops, rather than costing the whole report. json.load recurses once
+        # per level of nesting, so a deeply nested file is refused like one that is not JSON.
         try:
             with open(fixture, encoding="utf-8", errors="replace") as f:
                 s = json.load(f)
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             print("disk-writers: could not read the readings in DISK_WRITERS_SAMPLES (%s): %s" % (fixture, e), file=sys.stderr)
             return 2
         fault = shape_fault(s)
