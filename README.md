@@ -994,8 +994,8 @@ as in `git diff main -- tests | git apply -R && echo ok || echo failed`, the com
 through, unless a single bar is written somewhere after the place the letters `echo` or `printf`
 first stand in the command, or the command holds `<(`, `>(` or `=(` anywhere, which a process
 substitution, an array (`files=(a b)`) and those characters inside quotes all do. A command
-whose name only starts with `echo` or `printf` (`echo-server`, `./printf-patch.sh`) is no `echo`
-and no `printf`. The refusal names what it
+whose name goes on after `echo` or `printf` with a letter, a digit, `_`, a dash or a dot
+(`echo-server`, `./printf-patch.sh`) is no `echo` and no `printf`. The refusal names what it
 saw, `git apply or patch beside << in one command` or `beside an echo or printf with a | after
 it`, and says what passes: apply the patch from a file, or leave that part out of that command.
 

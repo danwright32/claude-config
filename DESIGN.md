@@ -2717,8 +2717,9 @@ names after `+++` and `---`, and those in the headers git writes a file from wit
 two stand in ordinary text far more often than in a patch. An `echo` or `printf` counts when it
 is named by a path or written after the bare word `command` or `builtin` (not after `command -p`
 or `command --`), in a pipe and where it opens a process substitution (`<(`, and `=(` as zsh
-writes it). Only the whole word counts: `echo-server` and `./printf-patch.sh` are other commands,
-and their output is no typed patch. A patch file named as the command's own input (`-`,
+writes it). A name that goes on after the word with a letter, a digit, `_`, a dash or a dot
+(`echo-server`, `./printf-patch.sh`) is another command, and its output is no typed patch; any
+other character ends the word (`echo$IFS`). A patch file named as the command's own input (`-`,
 `/dev/stdin`, a descriptor by its number, with any number of slashes) is no file.
 A name that is a payload path is judged as a write to it, and the patch as a write the gate
 cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
