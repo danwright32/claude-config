@@ -739,8 +739,15 @@ def guide_stale(areas_path, area_name, repo):
         new = _git_paths(repo, "git ls-files --others", ["ls-files", "--others", "--exclude-standard", "--full-name", "-z"])
     except (OSError, subprocess.TimeoutExpired) as e:
         fail("git-failed", "git could not be run in %s to compare against %s: %s" % (repo, commit[:7], e))
-    paths = [x for x in (on_disk + committed + staged + new).decode("utf-8", "strict").split("\0") if x]
-    changed = sorted({x for x in paths if any(glob_matches(g, x) for g in area["owns"])})
+    paths = []
+    for raw in (on_disk + committed + staged + new).split(b"\0"):
+        try:
+            paths.append(raw.decode("utf-8", "strict"))
+        except UnicodeDecodeError:
+            # Refused under its own name: the byte is in a path git printed, not in a file read here.
+            fail("path-not-utf8", "git lists a changed path whose name is not UTF-8, %r, so whether %s owns it cannot be"
+                 " told and the guide is not read as current: rename that path" % (raw, area_name))
+    changed = sorted({x for x in paths if x and any(glob_matches(g, x) for g in area["owns"])})
     out = {"area": area_name, "last_checked": commit, "changed": changed}
     if changed:
         print(json.dumps(out, indent=2))

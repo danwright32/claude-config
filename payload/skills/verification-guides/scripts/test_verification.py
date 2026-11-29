@@ -612,6 +612,19 @@ class GuideStaleTests(unittest.TestCase):
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertNotIn('"changed": []', r.stdout)
 
+    def test_a_changed_path_that_is_not_utf8_is_refused_as_a_path_not_as_a_file(self):
+        """The byte is in a name git printed, not in a file this reads, and the refusal says so and
+        shows the name, inside the area or out of it."""
+        for path in (b"src/sync/caf\xe9.ts", b"docs/caf\xe9.md"):
+            with self.subTest(path=path):
+                self.commit_a_path_that_is_not_utf8(path)
+                r = self.stale()
+                self.assertEqual(r.returncode, 4, r.stderr)
+                self.assertIn("verification: path-not-utf8:", r.stderr)
+                self.assertIn("caf\\xe9", r.stderr)
+                self.assertNotIn("file-not-utf8", r.stderr)
+                self.assertEqual(r.stdout, "")
+
     def test_uncommitted_work_outside_the_area_leaves_it_up_to_date(self):
         """A new file git ignores is in no commit, so no model was written from it: build output
         under an owned folder must not make the guide stale for ever on one machine."""
