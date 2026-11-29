@@ -1493,6 +1493,10 @@ isolated (`python3 -I`), because the folder a hook is started in can be the proj
 and a file there named like a module the check imports (`json.py`, `shlex.py`, a folder named
 `importlib`) would otherwise be loaded in place of the standard one: it would run inside the check
 and could pass a builder that had read nothing, or hold every subagent. The suite plants each.
+The two libraries the check calls start Python plainly (one cleans a payload holding a lone
+surrogate escape, one writes the notice), so the check leaves the folder it was started in before
+it calls either, and holds an agent's edit where it cannot leave. A transcript the payload names
+by a relative path is still read against that folder.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.
