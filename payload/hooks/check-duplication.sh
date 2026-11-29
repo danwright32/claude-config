@@ -279,7 +279,7 @@ fi
 # The refusal may claim only what it measured (L11).
 {
   base_label="$(git rev-parse --short "$mb" 2>/dev/null)"
-  [ -n "$base" ] && base_label="$base_label (the merge base with $base)"
+  [ -n "$base" ] && base_label="$base_label (the merge base with $(ps_ref_label "$base"))"
   [ "$from" != "$mb" ] && base_label="$base_label with the default branch it merges in"
   if [ "$from_worktree" -eq 1 ]; then
     echo "PUSH BLOCKED: the commit this command is about to make would add duplicated code"

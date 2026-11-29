@@ -434,6 +434,19 @@ run_hook "$W" "git push"
 want_code 2 "#3054 with no default branch known the merge is not set apart, so main's asset is judged as before"
 want_says "could not be told from the branch's" "#3054 and the refusal says why the merge was not set apart"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own asset sits after the merge, under one later clean commit;
+# control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mk_merged "s-$shape")"
+  ( cd "$W" && printf '<svg/>\n' > public/mine.svg && git add public/mine.svg && git -c user.name=t -c user.email=t@t commit -qm mine ) >/dev/null 2>&1
+  if sbf_apply "$W" "$shape"; then ok; else bad "#3906 $shape: fixture: the shape does not hold on this repository"; fi
+  run_hook "$W" "git push"
+  want_code 2 "#3906 $shape: an asset the branch adds is still refused"
+  want_says "public/mine.svg" "#3906 $shape: the refusal names the branch's asset"
+done
+
 # The real detector on a real repo, driven the same way, still reaches the real arm.
 W="$(mk_repo real)"
 echo more >> "$W/README.md"; commit_all "$W"

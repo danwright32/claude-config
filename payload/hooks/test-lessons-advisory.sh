@@ -1170,6 +1170,18 @@ if mmf_built "$M" scripts/clean.sh; then PASS=$((PASS+1)); else FAIL=$((FAIL+1))
 out=$(run_hook "git push" "$M")
 assert_silent "#3054 a line already on main, arriving only through a merge of main, raises nothing" "$out"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own line is in the merge's resolution, under one later clean
+# commit; control is the same push with no such name, and every shape must answer as it does.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  M="$(mk_merged "s-$shape" conflict "$DESTROY_LINE")"
+  if sbf_apply "$M" "$shape"; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  out=$(run_hook "git push" "$M")
+  assert_contains "#3906 $shape: the branch's own line still raises its lesson" 'L5' "$out"
+  assert_contains "#3906 $shape: and names the file the branch added it to" 'scripts/shared.sh' "$out"
+done
+
 M="$(mk_merged mm2 conflict "$DESTROY_LINE")"
 if mmf_built "$M" scripts/clean.sh && grep -q "as the branch has it" "$M/scripts/shared.sh"; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3054 the conflict fixture did not build"; fi
 out=$(run_hook "git push" "$M")

@@ -117,7 +117,7 @@ sb__and() {   # $1 = the list so far, or empty  $2 = the item
 }
 
 sb__answer() {
-  local dir="$1" floor="$2" head branch def tip ref near="" i j n holds
+  local dir="$1" floor="$2" head branch def dref tip ref near="" i j n holds
   local -a tips=() refs=()
   cd "$dir" 2>/dev/null || { sb__none "$dir is not a directory that can be entered"; return 1; }
   head="$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)"
@@ -125,9 +125,11 @@ sb__answer() {
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"
   [ -n "$branch" ] || { sb__none "HEAD is detached, so this branch's own copy on origin cannot be told from a base"; return 1; }
   declare -F ps__default_ref >/dev/null || { sb__none "lib/push-scope.sh is missing, so origin's default branch could not be read"; return 1; }
-  def="$(ps__default_ref)"
-  [ -n "$def" ] || { sb__none "this checkout knows no default branch for origin"; return 1; }
-  [ -n "$floor" ] || floor="$(git merge-base "$def" "$head" 2>/dev/null)"
+  # git is asked by the full name, dref; def is its short form, for the reasons a person reads.
+  dref="$(ps__default_ref)"
+  [ -n "$dref" ] || { sb__none "this checkout knows no default branch for origin"; return 1; }
+  def="$(ps_ref_label "$dref")"
+  [ -n "$floor" ] || floor="$(git merge-base "$dref" "$head" 2>/dev/null)"
   floor="$(git rev-parse --verify --quiet "$floor^{commit}" 2>/dev/null)"
   [ -n "$floor" ] || { sb__none "this branch has no merge base with $def"; return 1; }
 
@@ -139,12 +141,12 @@ sb__answer() {
   while read -r tip ref; do
     [ -n "$ref" ] || continue
     case "$ref" in
-      refs/remotes/origin/HEAD|"refs/remotes/$def"|"refs/remotes/origin/$branch") continue ;;
+      refs/remotes/origin/HEAD|"$dref"|"refs/remotes/origin/$branch") continue ;;
     esac
     [ "$tip" = "$head" ] && continue
     [ "$tip" = "$floor" ] && continue
     git merge-base --is-ancestor "$floor" "$tip" 2>/dev/null || continue
-    git merge-base --is-ancestor "$tip" "$def" 2>/dev/null && continue
+    git merge-base --is-ancestor "$tip" "$dref" 2>/dev/null && continue
     tips+=("$tip"); refs+=("$ref")
   done <<SB_REFS
 $listing

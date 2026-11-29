@@ -711,6 +711,19 @@ want_rc 0 "#3015 a deferral already on main, arriving only through a merge of ma
 run_push "$W" "git commit -q --allow-empty -m more && git push"
 want_rc 0 "#3015 the same holds when the command commits before it pushes"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own deferral is in the merge's resolution, under one later
+# clean commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mk_merged_main "s-$shape" conflict "// the retry is good enough for now")"
+  if sbf_apply "$W" "$shape"; then check "#3906 $shape: fixture holds" ok
+  else check "#3906 $shape: fixture holds" "the short name does not resolve to HEAD apart from the reference in full"; fi
+  run_push "$W" "git push"
+  want_rc 2 "#3906 $shape: the branch's own deferral is still refused"
+  want_says "src/shared.ts:2: for now:" "#3906 $shape: the refusal names the branch's own line"
+done
+
 W="$(mk_merged_main m2 conflict "// the retry is good enough for now")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/src/shared.ts" 2>/dev/null; then check "#3015 conflict fixture builds" ok
 else check "#3015 conflict fixture builds" "the conflict was not resolved into one merge commit"; fi

@@ -52,14 +52,15 @@ wnm_push_messages() {   # $1 = the push command
     return 3
   fi
   git rev-parse --verify --quiet HEAD >/dev/null 2>&1 || return 0
-  up="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"
-  git rev-parse --verify --quiet "$up" >/dev/null 2>&1 || up=""
+  # Both named in full, so a local branch or tag called origin/<branch> cannot answer for either.
+  up="$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
+  case "$up" in refs/?*) git rev-parse --verify --quiet "$up^{commit}" >/dev/null 2>&1 || up="" ;; *) up="" ;; esac
   def="$(ps__default_ref 2>/dev/null)"
   [ -n "$up" ] && not+=("^$up")
   [ -n "$def" ] && [ "$def" != "$up" ] && not+=("^$def")
-  if [ -n "$up" ] && [ -n "$def" ] && [ "$up" != "$def" ]; then WNM_JUDGED="the commits on neither $up nor $def"
-  elif [ -n "$up" ]; then WNM_JUDGED="the commits not on $up"
-  elif [ -n "$def" ]; then WNM_JUDGED="the commits not on $def (the branch has no upstream yet)"
+  if [ -n "$up" ] && [ -n "$def" ] && [ "$up" != "$def" ]; then WNM_JUDGED="the commits on neither $(ps_ref_label "$up") nor $(ps_ref_label "$def")"
+  elif [ -n "$up" ]; then WNM_JUDGED="the commits not on $(ps_ref_label "$up")"
+  elif [ -n "$def" ]; then WNM_JUDGED="the commits not on $(ps_ref_label "$def") (the branch has no upstream yet)"
   else WNM_JUDGED="every commit, since this repository knows no remote branch to compare against"; fi
   WNM_BASE="$(git merge-base HEAD "${up:-$def}" 2>/dev/null)"
   [ -f "$scanner" ] || { WNM_OUT="the work names scanner $scanner is missing"; return 2; }

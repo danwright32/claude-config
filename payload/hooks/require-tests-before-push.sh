@@ -268,7 +268,7 @@ stacked_note() {
   # judged, and the reason is what the person refused can act on (L11).
   if [ -z "${PC_STACKED:-}" ] && [ -n "${PC_STACKED_WHY:-}" ]; then
     echo "Note: another branch on origin lies under this one, and the gate still judged this"
-    echo "branch from ${PC_BASE:-its base}, that branch's changes included, because:"
+    echo "branch from $(ps_ref_label "${PC_BASE:-its base}"), that branch's changes included, because:"
     echo "$PC_STACKED_WHY."
     echo ""
     return 0
@@ -522,12 +522,15 @@ branch_tests() {
   if [ -n "${PC_STACKED:-}" ]; then
     BRANCH_DEF="$PC_BASE"; BRANCH_BASE="$PC_MB"; return 0
   fi
-  BRANCH_DEF="$(ps__default_ref)" || BRANCH_DEF=""
-  if [ -z "$BRANCH_DEF" ]; then
+  # git is asked by the full name; BRANCH_DEF is its short form, for the messages and the prompt.
+  local def
+  def="$(ps__default_ref)" || def=""
+  BRANCH_DEF="$(ps_ref_label "$def")"
+  if [ -z "$def" ]; then
     BRANCH_NOTE="this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master)"; return 0
   fi
   # The shared reading (#457), never a hook's own: it prints nothing when there is no merge base.
-  BRANCH_BASE="$(ps__base_merge_base "$BRANCH_DEF")" || BRANCH_BASE=""
+  BRANCH_BASE="$(ps__base_merge_base "$def")" || BRANCH_BASE=""
   if [ -z "$BRANCH_BASE" ]; then
     BRANCH_NOTE="git found no point where this branch left $BRANCH_DEF"; return 0
   fi
@@ -1082,7 +1085,7 @@ first_t=$JUDGE_TIMEOUT; [ "$first_left" -lt "$first_t" ] && first_t=$first_left
 # leaves its base up to that commit, whatever commits the push command names, and a branch whose in
 # between commits are red cannot be pushed one at a time past the whole repository scanners anyway.
 range_note() {
-  printf 'The gate reads every commit the checked out commit adds to %s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}"
+  printf 'The gate reads every commit the checked out commit adds to %s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "$(ps_ref_label "${PC_BASE:-its base}")"
 }
 first_cut() {   # $1 = why the reading was not made or not finished
   refuse cantjudge "$1" "${2:-}" <<REFUSAL
@@ -1194,7 +1197,7 @@ push does not make them smaller; if they alone are too many, split the branch."$
       # are the reviewer or the clock, which the same push sent again can get past.
       case "$RT_CAUSE" in
         cap) rt_advice="The branch's test changes are more than the gate reads for one push. Move a self
-contained part of the work to its own branch cut from ${PC_BASE:-its base} and push that first." ;;
+contained part of the work to its own branch cut from $(ps_ref_label "${PC_BASE:-its base}") and push that first." ;;
         time|notime) rt_advice="Nothing in the push needs to change for this: how long the readings take depends on
 how busy the Mac is, so send the same push again, when fewer test suites are running if you can." ;;
         split) rt_advice="That was the gate's own scratch work failing, not a finding about the push. Nothing

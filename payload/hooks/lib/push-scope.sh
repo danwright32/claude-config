@@ -2010,14 +2010,39 @@ ps__base_merge_base() {   # $1 = the base ref
 # The remote's default branch as a remote tracking ref: what origin/HEAD names, then the usual
 # names. Remote refs only, never a local branch, because the question is where the branch leaves
 # what the remote holds.
+#
+# Printed as a reference named in full, refs/remotes/origin/<branch>, and only one that names a
+# commit (claude-config#3906). git resolves a short name such as origin/main to a tag of that name
+# first, then a local branch, and only then the remote tracking reference, so a short name means
+# whatever a local `git branch origin/main` says it does. An origin/HEAD that names no commit, or
+# points outside refs/remotes/origin, is passed over for the usual names.
 ps__default_ref() {
   local def c
-  def="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's#^refs/remotes/##')"
-  if [ -n "$def" ]; then printf '%s' "$def"; return 0; fi
-  for c in origin/main origin/master; do
-    if git rev-parse --verify --quiet "$c" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+  def="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
+  case "$def" in
+    refs/remotes/origin/?*) if ps__names_commit "$def"; then printf '%s' "$def"; return 0; fi ;;
+  esac
+  for c in refs/remotes/origin/main refs/remotes/origin/master; do
+    if ps__names_commit "$c"; then printf '%s' "$c"; return 0; fi
   done
   return 1
+}
+
+# Does $1, a reference named in full, name a commit? A short name is never asked about: it is
+# refused, so no caller can hand one on by mistake.
+ps__names_commit() {   # $1 = a reference named in full
+  case "${1:-}" in refs/?*) ;; *) return 1 ;; esac
+  git rev-parse --verify --quiet "$1^{commit}" >/dev/null 2>&1
+}
+
+# A reference named in full as a person writes it (origin/main, main), for a message. Never handed
+# back to git: the short form is the one a local branch or tag can answer for.
+ps_ref_label() {   # $1 = a reference named in full
+  case "${1:-}" in
+    refs/remotes/*) printf '%s' "${1#refs/remotes/}" ;;
+    refs/heads/*) printf '%s' "${1#refs/heads/}" ;;
+    *) printf '%s' "${1:-}" ;;
+  esac
 }
 
 # Is the checkout at $1 standing on the remote's default branch (claude-config#599)? Work there is
@@ -2030,7 +2055,7 @@ ps_on_default_branch() {   # $1 = a directory inside the repository
   [ -n "$branch" ] || return 1
   def="$(cd "$1" 2>/dev/null && ps__default_ref)"
   if [ -n "$def" ]; then
-    [ "$branch" = "${def#origin/}" ]
+    [ "$branch" = "${def#refs/remotes/origin/}" ]
     return
   fi
   case "$branch" in main|master) return 0 ;; esac
@@ -2053,7 +2078,8 @@ ps_pending_base() {   # $1 = the base ref, usually from ps_base_ref
   [ -n "$head" ] || return 1
   if [ -n "$base" ] && git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
     mb="$(ps__base_merge_base "$base")"
-    full="$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)"
+    full="$base"
+    case "$base" in refs/?*) ;; *) full="$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)" ;; esac
     case "$full" in
       refs/remotes/*)
         if [ "$mb" = "$head" ]; then printf '%s' "$head"; return 0; fi ;;
@@ -2126,7 +2152,7 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
     printf 'apart %s %s\n' "$tree" "$m"
     return 0
   fi
-  printf 'whole %s\n' "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later)"
+  printf 'whole %s\n' "git merge-tree could not work out the merge of $(ps_ref_label "$def") into the last pushed commit (exit $rc; it needs git 2.38 or later)"
 }
 
 # ---- a merge of the default branch still in progress, concluded by the pushing command (claude-config#3062) ----
@@ -2170,7 +2196,7 @@ ps_pending_merge_of_default() {   # $1 = the command  $2 = the repository direct
     m="$(git -C "$d" merge-base "$def" "$sha" 2>/dev/null)" || continue
     [ -n "$m" ] || continue
     git -C "$d" merge-base --is-ancestor "$m" HEAD 2>/dev/null && continue
-    printf '%s' "$def"
+    ps_ref_label "$def"
     return 0
   done < "$mh"
   return "$PS_NO"
@@ -3153,14 +3179,17 @@ ps__push_dests() {   # $1 = the repository directory
 # Prints the ref and returns 0, or prints nothing and returns 1. A caller that gets nothing must
 # decide for itself what to do; there is no fallback here, because "judge against HEAD~1" and
 # "judge nothing" are different decisions and the gates do not make them the same way.
+#
+# Every answer is a reference named in full, for the reason ps__default_ref gives
+# (claude-config#3906): the upstream as git records it, the remote's default branch from
+# ps__default_ref, then the local main or master as refs/heads/<name>.
 ps_base_ref() {
-  local up base c
-  up="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"
-  if [ -n "$up" ]; then printf '%s' "$up"; return 0; fi
-  base="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null | sed 's#^refs/remotes/##')"
-  if [ -n "$base" ]; then printf '%s' "$base"; return 0; fi
-  for c in origin/main origin/master main master; do
-    if git rev-parse --verify --quiet "$c" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+  local up c
+  up="$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
+  case "$up" in refs/?*) printf '%s' "$up"; return 0 ;; esac
+  if ps__default_ref; then return 0; fi
+  for c in refs/heads/main refs/heads/master; do
+    if ps__names_commit "$c"; then printf '%s' "$c"; return 0; fi
   done
   return 1
 }

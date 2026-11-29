@@ -224,7 +224,7 @@ if ! ps_has_override "$cmd" ALLOW_DIRECT_MAIN_PUSH; then
   if [ -n "$repo_dir" ]; then
     # Resolved: the push is judged by where it actually goes. Only a destination on the shared
     # repository counts, whatever the remote is called, and whatever this checkout looks like.
-    _ls_def="$(ps__default_ref 2>/dev/null)"; _ls_def="${_ls_def#*/}"; _ls_def="${_ls_def:-main}"
+    _ls_def="$(ps__default_ref 2>/dev/null)"; _ls_def="${_ls_def#refs/remotes/origin/}"; _ls_def="${_ls_def:-main}"
     while IFS=$'\x1f' read -r _ls_r _ls_d; do
       [ -n "$_ls_d" ] || continue
       case "$_ls_d" in ALL|"$_ls_def") ;; *) continue ;; esac

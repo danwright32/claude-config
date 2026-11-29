@@ -166,7 +166,8 @@ if . "$HOOK_DIR/lib/stacked-base.sh" 2>/dev/null && declare -F sb_stacked_base >
     STACK_NOTE=" This branch is stacked on $review_base (pull request #$(sb_field "$stacked" pr), open), so the review read only what the branch adds to that branch's head ${stacked_tip:0:7}; that branch's own changes are read on its own pull request."
   fi
 fi
-[ -n "$review_base" ] || review_base="$(cd "$top" 2>/dev/null && ps__default_ref)" || review_base=""
+# lib/pr-review.sh fetches and reads its base by the short origin/<branch> form, so that is what it is handed.
+[ -n "$review_base" ] || review_base="$(cd "$top" 2>/dev/null && ps_ref_label "$(ps__default_ref)")" || review_base=""
 
 args=(check --gate push --dir "$top" --sha "$head")
 [ -n "$branch" ] && args+=(--branch "$branch")

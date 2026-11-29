@@ -5101,6 +5101,22 @@ Reading the pending merge as a merge of its second parent was the other option, 
 each gate reads a pending commit its own way, so it would have been one change per gate, and a gate
 added later would miss it without a word.
 
+Every base a push gate works from is named in full (#3906). `ps_base_ref` and `ps__default_ref` in
+`lib/push-scope.sh` print `refs/remotes/origin/<branch>` for the upstream and for the remote's
+default branch, and `refs/heads/main` or `refs/heads/master` for the last local fallback, each
+checked to name a commit, never the short `origin/<branch>`. git resolves a short name to a tag of
+that name first, then a local branch, and only then the remote tracking reference, so one local
+`git branch origin/main HEAD` (or a tag of that name) made the short name mean the commit being
+pushed. The merge of main a gate sets apart was then the push itself, and the gate read nothing: the
+deferral, style, duplication, grep quiet invert, simplify, scanners and test gates each let through a
+push they refuse without that branch, and the lessons advisory said nothing about it. An
+`origin/HEAD` that names no commit, or that was pointed at a local branch, is passed over for
+`refs/remotes/origin/main` and then `refs/remotes/origin/master`. A message still shows the name as a
+person writes it, through `ps_ref_label`. Each suite proves it with the same five shapes, made by
+`lib/shadowed-base-fixture.sh`. What this does not cover: a remote tracking reference is itself a
+file in the checkout, so `git update-ref refs/remotes/origin/main HEAD` still moves it, and the
+lessons review engine (`lib/pr-review.sh`) still takes its base as a short name from its callers.
+
 A commit written inside brackets is read like any other (#3091): `(git commit -m x) && git push`
 and `x=$(git merge --continue) && git push` were read as no commit, because the pattern that finds
 where a git starts left out the opener of a subshell and of a command substitution, so the pending

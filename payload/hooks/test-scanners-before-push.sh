@@ -2588,6 +2588,50 @@ grep -q -F "tests/test-old.sh" <<< "$out" \
 grep -q -F "scan(s) passed" <<< "$out" \
   && check "#2330 and refuses before any scanner suite is spent" "out=$out" \
   || check "#2330 and refuses before any scanner suite is spent" ok
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). A pushed branch adds a suite that does not arm, merges main, and commits
+# once more; control is that push with no such name, and every shape must answer as it does. Each
+# shape gets a copy of the repository and of its remote, since one of them renames the remote's
+# default branch.
+. "$DIR/lib/shadowed-base-fixture.sh" || check "#3906 lib/shadowed-base-fixture.sh loads" "it is missing"
+for shape in $SBF_SHAPES; do
+  SB="$TMPROOT/rd-3906-$shape"
+  cp -R "$RD" "$SB"; cp -R "$DLB" "$SB.origin.git"; git -C "$SB" remote set-url origin "$SB.origin.git"
+  git -C "$SB" checkout -q main; git -C "$SB" checkout -q -B feat
+  printf 'feat\n' >> "$SB/README.md"; commit_all "$SB"; git -C "$SB" push -q -u origin feat >/dev/null 2>&1
+  git -C "$SB" checkout -q main; printf 'main side\n' > "$SB/MAIN.md"; commit_all "$SB"
+  git -C "$SB" push -q origin main >/dev/null 2>&1; git -C "$SB" fetch -q origin >/dev/null 2>&1
+  git -C "$SB" checkout -q feat
+  printf '#!/usr/bin/env bash\necho new\n' > "$SB/payload/hooks/test-s3906.sh"; commit_all "$SB"
+  git -C "$SB" merge -q --no-edit origin/main >/dev/null 2>&1
+  [ "$(git -C "$SB" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] && sbf_apply "$SB" "$shape" \
+    && check "#3906 $shape: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full" ok \
+    || check "#3906 $shape: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full" "it did not build"
+  out="$(wn_fire "$SB" "git push")"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-s3906.sh" <<< "$out" && grep -q -F "$DL_WHY" <<< "$out" \
+    && check "#3906 $shape: a suite the branch adds that does not arm is still refused, naming it" ok \
+    || check "#3906 $shape: a suite the branch adds that does not arm is still refused, naming it" "exit=$rc out=${out:0:400}"
+done
+# The commit message check reads the same two names (lib/work-names-messages.sh): a commit the
+# branch adds whose message names a work organisation is still refused under every shape.
+for shape in $SBF_SHAPES; do
+  WS="$(mkrepo "wn3906-$shape")"; add_scanner "$WS" alpha 0; commit_all "$WS"
+  git init -q --bare "$WS.origin.git"
+  git -C "$WS" branch -M main; git -C "$WS" remote add origin "$WS.origin.git"
+  git -C "$WS" push -q origin main >/dev/null 2>&1; git -C "$WS" fetch -q origin >/dev/null 2>&1
+  git -C "$WS" checkout -q -b feat
+  wn_commit "$WS" "Add the reader"; git -C "$WS" push -q -u origin feat >/dev/null 2>&1
+  wn_commit "$WS" "Quote the refusal
+
+it named acme-hq/widget#4 in the fixture"
+  named="$(git -C "$WS" rev-parse --short HEAD)"
+  sbf_apply "$WS" "$shape" && check "#3906 $shape: fixture for the commit messages holds" ok \
+    || check "#3906 $shape: fixture for the commit messages holds" "the shape does not hold on this repository"
+  out="$(wn_fire "$WS" "git push")"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q -F "commit $named:3: a work organisation name" <<< "$out" \
+    && check "#3906 $shape: a commit the branch adds whose message names a work organisation is still refused" ok \
+    || check "#3906 $shape: a commit the branch adds whose message names a work organisation is still refused" "exit=$rc out=${out:0:400}"
+done
 # The same suite, armed, goes through.
 dl_branch add-armed; dl_armed "$RD/tests/test-armed.sh" armed; commit_all "$RD"
 out="$(wn_fire "$RD" "git push -u origin add-armed")"; rc=$?

@@ -870,6 +870,19 @@ want_style_code 0 "#3015 a forbidden character already on main, arriving only th
 run_style_hook "$E2E" "cd $W && git commit -q --allow-empty -m more && git push"
 want_style_code 0 "#3015 the same holds when the command commits before it pushes"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own forbidden character is in the merge's resolution, under one
+# later clean commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mk_merged_main_repo conflict "$BAD")"
+  if sbf_apply "$W" "$shape"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 $shape: the branch's own forbidden character is still refused"
+  want_says "app/shared.ts" "#3906 $shape: the refusal names the branch's own line"
+done
+
 W="$(mk_merged_main_repo conflict "$BAD")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/app/shared.ts"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3015 fixture: the conflict was not resolved into one merge commit"; fi

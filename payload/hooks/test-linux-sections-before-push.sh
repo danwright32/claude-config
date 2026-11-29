@@ -586,6 +586,38 @@ else
   echo "SUITE-PART-UNMEASURED run-on-linux.sh naming its container: this copy of the hooks is in no claude-config checkout holding tests/run-on-linux.sh"
 fi
 
+# --- the base handed to the audit is never the commit being pushed, whatever local branch or tag
+#     is named like a remote tracking reference (claude-config#3906). The stub prints what changed
+#     against its base, which is nothing when the base is the pushed commit. The branch tracks
+#     origin/feature; for the shapes on the default branch's name it has no upstream, so the base
+#     is the remote's default branch.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  R39="$(mkrepo "s3906-$shape" 0)"
+  s39_seed="$(git -C "$R39" rev-parse HEAD)"
+  {
+    git -C "$R39" branch -D origin/main
+    git -C "$R39" remote add origin "$TMPROOT/s3906-$shape-origin.git"
+    git -C "$R39" update-ref refs/remotes/origin/main "$s39_seed"
+    git -C "$R39" update-ref refs/remotes/origin/feature "$s39_seed"
+    git -C "$R39" branch --set-upstream-to=origin/feature
+    cat > "$R39/tests/audit-changed-sections.sh" <<'AUDIT'
+#!/usr/bin/env bash
+echo "stub audit: against its base these changed: $(git diff --name-only "${1:-}" 2>/dev/null | tr '\n' ' ')"
+echo "  == LISTED alpha =="
+exit 1
+AUDIT
+    git -C "$R39" add -A
+    git -C "$R39" -c user.email=p@l -c user.name=p commit -qm "the branch's change"
+  } >/dev/null 2>&1
+  if sbf_apply "$R39" "$shape"; then check "#3906 $shape: fixture holds" ok
+  else check "#3906 $shape: fixture holds" "the shape does not hold on this repository"; fi
+  case "$shape" in master-branch|default-branch|default-tag) git -C "$R39" branch -q --unset-upstream >/dev/null 2>&1 ;; esac
+  run "$R39" 'git push'
+  case "$OUT" in *"these changed:"*"tests/audit-changed-sections.sh"*) check "#3906 $shape: the audit is handed a base the branch's change shows against" ok ;;
+                 *) check "#3906 $shape: the audit is handed a base the branch's change shows against" "rc=$RC out=$OUT" ;; esac
+done
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

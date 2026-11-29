@@ -119,6 +119,23 @@ want_code 2 "canary: judge BLOCK must block"
 want_stderr "unused import sys" "canary: the block names the finding"
 want_stderr "SKIP_SIMPLIFY_CHECK=1" "canary: the block names the override"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own source line is in a merge's resolution, under one later
+# clean commit, and the judge refuses whatever it is shown; control is the same push with no such
+# name, and every shape must answer as it does, where a push read as empty never asks the judge.
+. "$DIR/lib/merged-main-fixture.sh"
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mmf_repo "$TMPROOT/s3906-$shape" conflict lib/main_side.py $'def main_side():\n    return 1\n' lib/shared.py $'import sys  # OWN_LINE_3906\n')"
+  if mmf_built "$W" lib/main_side.py && sbf_apply "$W" "$shape"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-3906-$shape"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  want_code 2 "#3906 $shape: the branch's own source change is still refused"
+  if [ -f "$JUDGE_IN" ] && grep -q "OWN_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: the judge was not shown the branch's own line (or never asked)"; fi
+done
+
 # --- judge PASS allows, silently ------------------------------------------
 W="$(mk_repo)"; seed_source "$W"
 STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"

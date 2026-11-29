@@ -1411,6 +1411,24 @@ not_in_stderr "lib/big\.js" "the refusal does not name main's change"
 in_call "$JUDGE_LOG/call.1" "tests/shared.test.js" "the untested push is judged against the test the branch pushed earlier"
 not_in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "the untested push is judged without main's change"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The same untested change under one later clean commit; control is the push
+# with no such name, and every shape must answer as it does: refused, the judge asked, and the
+# record holding a refusal, never "empty".
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  JUDGE_LOG="$TMPROOT/judge-log-3906-$shape"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" untested
+  if sbf_apply "$W" "$shape"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 $shape: the branch's own untested change is still refused"
+  want_stderr "lib/own\.js" "#3906 $shape: the refusal names the branch's change"
+  in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 $shape: the judge is asked about the branch's change"
+  if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
+done
+
 # A conflict resolution is a change in the merge result in neither parent: it is still judged.
 JUDGE_LOG="$TMPROOT/judge-log-2028c"; mkdir -p "$JUDGE_LOG"
 merge_block_rules lib/shared.js

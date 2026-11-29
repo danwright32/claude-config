@@ -365,18 +365,82 @@ trap 'rm -rf "$BR"' EXIT
 git init -q "$BR/r" 2>/dev/null
 ( cd "$BR/r" && printf 'x\n' > f && git add f && git -c user.email=p@l -c user.name=p commit -qm seed ) >/dev/null 2>&1
 
-# With no upstream and no remote at all, it falls through to the local names it knows.
+# With no upstream and no remote at all, it falls through to the local names it knows, as branches
+# named in full, so a tag called main cannot answer for the branch (claude-config#3906).
 got="$( cd "$BR/r" && ps_base_ref || true )"
-[ "$got" = "main" ] || [ "$got" = "master" ] \
+[ "$got" = "refs/heads/main" ] || [ "$got" = "refs/heads/master" ] \
   && check "ps_base_ref falls back to the local default branch" ok \
   || check "ps_base_ref falls back to the local default branch" "got=$got"
 
 # And it prefers what the remote itself says over guessing from a list of names.
-( cd "$BR/r" && git branch -f origin/zeta HEAD && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/zeta ) >/dev/null 2>&1
+( cd "$BR/r" && git update-ref refs/remotes/origin/zeta HEAD && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/zeta ) >/dev/null 2>&1
 got2="$( cd "$BR/r" && ps_base_ref || true )"
-[ "$got2" = "origin/zeta" ] \
+[ "$got2" = "refs/remotes/origin/zeta" ] \
   && check "ps_base_ref prefers the remote's own default branch" ok \
   || check "ps_base_ref prefers the remote's own default branch" "got=$got2"
+
+# --- a base is named in full (claude-config#3906). git resolves a short name such as origin/main
+#     to a tag of that name first, then a local branch, and only then the remote tracking reference,
+#     so one local `git branch origin/main HEAD` moved where every push gate thought a push started.
+#     The repository is lib/merged-main-fixture.sh's: branch feat tracks origin/feat, holds a line
+#     of its own in a merge of origin/main, then one later commit (lib/shadowed-base-fixture.sh).
+. "$DIR/lib/merged-main-fixture.sh"
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  S6="$(mmf_repo "$BR/s-$shape" conflict src/main_side.ts $'export const m = 1;\n' src/shared.ts $'// the branch own line\n')"
+  if mmf_built "$S6" src/main_side.ts && sbf_apply "$S6" "$shape"; then check "#3906 $shape: fixture holds" ok
+  else check "#3906 $shape: fixture holds" "one merge of main, and the short name resolving to HEAD apart from the reference in full"; fi
+  s6_def="$(sbf__default "$S6")"
+  s6_up="$(git -C "$S6" rev-parse refs/remotes/origin/feat)"
+  s6_main="$(git -C "$S6" rev-parse "refs/remotes/origin/$s6_def")"
+  s6_head="$(git -C "$S6" rev-parse HEAD)"
+  got="$( cd "$S6" && ps_base_ref )"
+  [ "$got" = refs/remotes/origin/feat ] \
+    && check "#3906 $shape: with an upstream, ps_base_ref names the remote tracking reference in full" ok \
+    || check "#3906 $shape: with an upstream, ps_base_ref names the remote tracking reference in full" "got=$got"
+  got="$( cd "$S6" && ps__default_ref )"
+  [ "$got" = "refs/remotes/origin/$s6_def" ] \
+    && check "#3906 $shape: ps__default_ref names the remote's default branch reference in full" ok \
+    || check "#3906 $shape: ps__default_ref names the remote's default branch reference in full" "got=$got"
+  got="$( cd "$S6" && ps_merge_base "$(ps_base_ref)" )"
+  [ "$got" = "$s6_up" ] \
+    && check "#3906 $shape: a plain push starts at the upstream's commit" ok \
+    || check "#3906 $shape: a plain push starts at the upstream's commit" "got=$got upstream=$s6_up head=$s6_head"
+  got="$( cd "$S6" && ps_pending_base "$(ps_base_ref)" )"
+  [ "$got" = "$s6_up" ] \
+    && check "#3906 $shape: a push that commits first starts at the upstream's commit" ok \
+    || check "#3906 $shape: a push that commits first starts at the upstream's commit" "got=$got upstream=$s6_up head=$s6_head"
+  got="$( cd "$S6" && ps_merged_apart "$s6_up" )"
+  [ "${got%% *}" = apart ] && [ "${got##* }" = "$s6_main" ] \
+    && check "#3906 $shape: the merge set apart is the remote default branch's commit, never HEAD" ok \
+    || check "#3906 $shape: the merge set apart is the remote default branch's commit, never HEAD" "got=$got main=$s6_main head=$s6_head"
+  # A first push of the branch: no upstream, so the base is the remote's default branch.
+  git -C "$S6" branch -q --unset-upstream >/dev/null 2>&1
+  got="$( cd "$S6" && ps_base_ref )"
+  [ "$got" = "refs/remotes/origin/$s6_def" ] \
+    && check "#3906 $shape: with no upstream, ps_base_ref names the remote's default branch reference in full" ok \
+    || check "#3906 $shape: with no upstream, ps_base_ref names the remote's default branch reference in full" "got=$got"
+  got="$( cd "$S6" && ps_merge_base "$(ps_base_ref)" )"
+  [ "$got" = "$s6_main" ] \
+    && check "#3906 $shape: a first push starts where the branch leaves the remote's default branch" ok \
+    || check "#3906 $shape: a first push starts where the branch leaves the remote's default branch" "got=$got main=$s6_main head=$s6_head"
+  # What the review after a push reads (ps_pushed_base), with no earlier upstream tip to go by.
+  got="$( cd "$S6" && ps_pushed_base )"
+  [ "$got" = "$s6_main" ] \
+    && check "#3906 $shape: after a first push, what it added starts where the branch leaves the remote's default branch" ok \
+    || check "#3906 $shape: after a first push, what it added starts where the branch leaves the remote's default branch" "got=$got main=$s6_main head=$s6_head"
+done
+# A default branch reference that names nothing is not an answer: the usual names are tried.
+( cd "$BR/r" && git update-ref refs/remotes/origin/main HEAD && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone ) >/dev/null 2>&1
+got="$( cd "$BR/r" && ps__default_ref || true )"
+[ "$got" = refs/remotes/origin/main ] \
+  && check "#3906 an origin/HEAD that names no commit falls through to the usual names" ok \
+  || check "#3906 an origin/HEAD that names no commit falls through to the usual names" "got=$got"
+( cd "$BR/r" && git symbolic-ref refs/remotes/origin/HEAD refs/heads/"$(git -C "$BR/r" symbolic-ref --short HEAD)" ) >/dev/null 2>&1
+got="$( cd "$BR/r" && ps__default_ref || true )"
+[ "$got" = refs/remotes/origin/main ] \
+  && check "#3906 an origin/HEAD pointed at a local branch is not taken as the remote's default" ok \
+  || check "#3906 an origin/HEAD pointed at a local branch is not taken as the remote's default" "got=$got"
 
 # Nothing at all to compare with is a refusal, never a guess: "judge against HEAD~1" and "judge
 # nothing" are different decisions and the gates do not make them the same way.

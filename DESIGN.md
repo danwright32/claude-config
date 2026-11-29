@@ -2932,6 +2932,35 @@ after a response (all measured for #446). The doc reference guard anchors every 
 past tense verb, because a first draft matching the phrase anywhere in the sentence named 50
 issues of which 44 were closed and about 10 were genuine pending claims.
 
+### The base of a push is a reference named in full (#3906)
+
+Where a push starts is worked out from two references: the branch's upstream, and the remote's
+default branch. `lib/push-scope.sh` handed both back as short names (`origin/feat`, `origin/main`),
+and every gate handed that name to git. git resolves a short name to a tag of that name first, then
+a local branch, and only then the remote tracking reference. So `git branch origin/main HEAD`, one
+local command no gate judges, made "the remote's default branch" the commit being pushed, and a
+push with a merge in its range was read as holding nothing by every gate that sets a merge of main
+apart.
+
+Three ways out were weighed.
+
+- Keep the short name and check it is not ambiguous before use. Rejected: the check and the use are
+  two reads of the repository, and a name that is safe only when checked is one a later caller
+  forgets to check.
+- Refuse the command that makes the shadowing branch or tag. Not taken as the fix: a hook sees only
+  the commands a session runs, never a name made in a terminal, so the gates have to be right
+  without it. It stays open as a second layer (open question 3 on the issue).
+- Name the reference in full. Taken. `refs/remotes/origin/main` is resolved before any tag or
+  branch is looked at, so nothing made under `refs/heads` or `refs/tags` can answer for it.
+  `ps_base_ref` and `ps__default_ref` now print full names, checked to name a commit, and
+  `ps_ref_label` turns one back into the short form for a message only.
+
+What naming in full cannot do: a remote tracking reference is a file in the checkout too, and
+`git update-ref refs/remotes/origin/main HEAD` moves it. Only the remote can say what it holds, and
+asking it is a network call in every push gate. That, and judging a push whose base cannot be placed
+at all as everything no remote tracking reference holds, are left as decisions on the issue. The
+lessons review engine still takes its base as a short name from its four callers.
+
 ## What native path scoped rules do at user level
 
 Measured on 2026-09-19 against Claude Code 2.1.278, because #394 wanted instructions that load only
