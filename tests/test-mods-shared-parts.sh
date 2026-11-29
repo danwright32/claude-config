@@ -747,6 +747,76 @@ for m in keys-destructure keys-kept keys-list; do
     || check "#3190: and names $m, pointing it at the copy of hooks/toolargs.ts" "$out"
 done
 case "$out" in *clean-asks-args*) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" "$out" ;; *) check "#3190: a mod asking the copy of hooks/toolargs.ts, or reading one key alone, passes" ok ;; esac
+# #3673: a read of another mod's noun that Claude Code left unanswered is asked once more through
+# askedTwice from the copy of mod-kit's hooks/reask.ts, so which failure is asked again, and what a
+# second silence says, is decided in one place. A mod matching that failure's words by a pattern of
+# its own fails the run, pointed at that copy. A mod asking the copy, or only saying the words in a
+# sentence with the figure written out, passes.
+M9U="$TMPROOT/m9-unanswered-read"
+mkmodsrc "$M9U" clean-asks-twice "const tree = await askedTwice(() => \$.modkit.workingTree({ path }), 'clean-asks-twice')"
+mkmodsrc "$M9U" clean-says-it "const WHY = 'the session list did not answer within 10000ms, so the call was held'"
+mkmodsrc "$M9U" silence-pattern "const UNANSWERED = /\bdid not answer within \d+ ?ms\b/; if (UNANSWERED.test(String(err))) return ask()"
+mkmodsrc "$M9U" silence-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+out="$(bash "$SHARED" "$M9U" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3673: a mod reading an unanswered call's words by a pattern of its own fails the run" ok || check "#3673: a mod reading an unanswered call's words by a pattern of its own fails the run" "exit=$code out=$out"
+for m in silence-pattern silence-built; do
+  printf '%s\n' "$out" | grep "$m keeps its own unanswered-read" | grep -q 'hooks/mod-kit/reask.ts' && check "#3673: and names $m, pointing it at the copy of hooks/reask.ts" ok \
+    || check "#3673: and names $m, pointing it at the copy of hooks/reask.ts" "$out"
+done
+case "$out" in *clean-asks-twice*|*clean-says-it*) check "#3673: a mod asking the copy of hooks/reask.ts, or saying the words in a sentence, passes" "$out" ;; *) check "#3673: a mod asking the copy of hooks/reask.ts, or saying the words in a sentence, passes" ok ;; esac
+# #3673: the rule goes by trying, never by one spelling. Every pattern and every search text in a
+# mod's hooks is tried against Claude Code's sentence and against other sentences that share its
+# words, so a reader of that sentence fails however it is spelled, and a mod that only says the
+# words, or reads another service's, passes. A rule that goes by one spelling passes a planted
+# reader spelled another way and fails an honest mod that holds the spelling.
+M9R="$TMPROOT/m9-unanswered-tried"
+mkmodsrc "$M9R" planted-old-copy "const UNANSWERED = /\bdid not answer within \d+ ?ms\b/
+export const twice = async ask => { try { return await ask() } catch (err) { if (!UNANSWERED.test(String(err))) throw err } return ask() }"
+mkmodsrc "$M9R" planted-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+mkmodsrc "$M9R" planted-no-figure "const again = /did not answer within/.test(why)"
+mkmodsrc "$M9R" planted-digit-class "const again = /did not answer within [0-9]+ ?ms/.test(why)"
+mkmodsrc "$M9R" planted-includes "const again = why.includes('did not answer within')"
+mkmodsrc "$M9R" planted-spaced "const again = /did\s+not\s+answer\s+within\s+\d+/.test(why)"
+mkmodsrc "$M9R" planted-split "const again = new RegExp('did not answer ' + 'within \\\\d+').test(why)"
+mkmodsrc "$M9R" planted-const "const WORDS = 'did not answer within'
+const again = why.indexOf(WORDS) >= 0"
+mkmodsrc "$M9R" planted-any-case "const again = /DID NOT ANSWER WITHIN/i.test(why)"
+mkmodsrc "$M9R" planted-not-python "const again = /mod-kit did not answer within \p{Nd}+ms/u.test(why)"
+mkmodsrc "$M9R" honest-asks-shared "import { askedTwice } from './mod-kit/reask.ts'
+const tree = await askedTwice(() => \$.modkit.workingTree({ path }), 'honest-asks-shared', call)"
+mkmodsrc "$M9R" honest-sentence "const WHY = 'the session list did not answer within 10000ms, so the call was held'"
+mkmodsrc "$M9R" honest-comment "// Claude Code's words are matched elsewhere by /did not answer within \d+ ?ms/, never here.
+export const register = on => { on('tool.call', async (\$, e, next) => next(e)) }"
+mkmodsrc "$M9R" honest-own-timeout "const SLOW = /GitHub did not answer within \d+ seconds/
+export const slow = why => SLOW.test(why)"
+mkmodsrc "$M9R" honest-says-pattern "const HELP = 'search the log for: did not answer within \\\\d+ms'"
+mkmodsrc "$M9R" honest-person "const away = /did not answer/.test(said) || said.includes('did not answer:')"
+mkmodsrc "$M9R" honest-duration "const ms = /(\d+) ?ms\b/.exec(why); const soon = why.includes('within')"
+mkmodsrc "$M9R" honest-says-template "const why = \`\${who} did not answer within \${limit / 1000} seconds\`"
+mkmodsrc "$M9R" honest-not-python "const word = /\p{Lu}\p{Ll}+/u.test(name)"
+out="$(bash "$SHARED" "$M9R" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3673: mods reading an unanswered call's words their own way fail the run, among mods that do not" ok || check "#3673: mods reading an unanswered call's words their own way fail the run, among mods that do not" "exit=$code out=$out"
+for m in planted-old-copy planted-built planted-no-figure planted-digit-class planted-includes planted-spaced planted-split planted-const planted-any-case planted-not-python; do
+  printf '%s\n' "$out" | grep "$m keeps its own unanswered-read" | grep -q 'hooks/mod-kit/reask.ts' && check "#3673: a reader of an unanswered call's words fails however it is spelled: $m" ok \
+    || check "#3673: a reader of an unanswered call's words fails however it is spelled: $m" "$out"
+done
+for m in honest-asks-shared honest-sentence honest-comment honest-own-timeout honest-says-pattern honest-person honest-duration honest-says-template honest-not-python; do
+  case "$out" in *"$m"*) check "#3673: a mod that reads no unanswered call of its own passes: $m" "$out" ;; *) check "#3673: a mod that reads no unanswered call of its own passes: $m" ok ;; esac
+done
+printf '%s\n' "$out" | grep -q 'planted-const keeps its own unanswered-read at hooks/register.ts:2 ' && check "#3673: a search that names a const is named at the line of the search" ok || check "#3673: a search that names a const is named at the line of the search" "$out"
+# #3673: a reader that broke is not a mod with nothing to name. An uncaught Python error ends in
+# exit 1, the exit of a file that could not be read, and prints no line, so the scan takes exit 1 as
+# read only where a line names the file. The stand in python3 ends that way for this reader alone
+# and hands every other call to the real one.
+M9B="$TMPROOT/m9-unanswered-broken"
+mkmodsrc "$M9B" planted-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
+M9BIN="$TMPROOT/m9-unanswered-broken-bin"; mkdir -p "$M9BIN"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = unanswered-readers ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v python3)" > "$M9BIN/python3"
+chmod +x "$M9BIN/python3"
+out="$(PATH="$M9BIN:$PATH" bash "$SHARED" "$M9B" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q "planted-built's hooks could not be read for a reader of an unanswered call of its own (the reader exited 1)" \
+  && check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" ok \
+  || check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" "exit=$code out=$out"
 # #3321: a mod that reads the answers Claude Code's question dialog hands back acts on what Dan
 # chose, and his answer covers only text he could read, so it first judges the call with askFault
 # from the copy of mod-kit's hooks/shown.ts. A mod reading the answers without it fails the run,
