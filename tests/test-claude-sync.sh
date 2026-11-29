@@ -13307,16 +13307,16 @@ rm -f "$RVF.lock"
 # three. The control, the same clock with one holder that never lets go, must still be refused.
 #
 # Every one of these waits is judged by the reads of that clock and by nothing else. The wait's own
-# poll is a sleep put first on the PATH that returns at once, so no check waits for real (L524), and
-# the clock ends any wait still going at its fortieth read by letting the lock go and writing that
-# down, so a wait that never gives up fails its check within those reads rather than hanging until
-# the suite's ceiling (L110). The same sleep can let a named lock go at the first poll, and the date
-# beside it writes down each read of the real clock; the marker checks further down use both.
-RV_BIN="$WORK/rv1148-bin"; mkdir -p "$RV_BIN"
-rv_real_date="$(command -v date)"
-printf '#!/usr/bin/env bash\necho poll >> %q\n[ -n "${RV_SLEEP_FREES:-}" ] && rm -f "$RV_SLEEP_FREES"\nexit 0\n' "$WORK/rv1148-polls" > "$RV_BIN/sleep"
-printf '#!/usr/bin/env bash\necho read >> %q\nexec %q "$@"\n' "$WORK/rv1148-real-reads" "$rv_real_date" > "$RV_BIN/date"
-chmod +x "$RV_BIN/sleep" "$RV_BIN/date"
+# poll is a sleep that returns at once, so no check waits for real (L524), and the clock ends any
+# wait still going at its fortieth read by letting the lock go and writing that down, so a wait that
+# never gives up fails its check within those reads rather than hanging until the suite's ceiling
+# (L110). That sleep can also let a named lock go at the first poll, and a date beside it writes
+# down each read of the real clock; the marker checks further down use both. The two are functions,
+# taken on only by the subshell that then calls the lock, so nothing else in this suite sees them.
+_rv_stand_ins(){
+  sleep(){ echo poll >> "$WORK/rv1148-polls"; [ -n "${RV_SLEEP_FREES:-}" ] && rm -f "$RV_SLEEP_FREES"; return 0; }
+  date(){ echo read >> "$WORK/rv1148-real-reads"; command date "$@"; }
+}
 RV_STEP_CAP=40
 # The four holders are live processes of this suite's own, kept and reaped by name (L1035, #2040).
 _rv_h=(); for _rv_i in 1 2 3 4; do sleep 300 & _rv_h+=("$!"); done
@@ -13337,9 +13337,9 @@ chmod +x "$WORK/rv1148-step-clock"
 _rv_steplock(){
   local rc=0 capped=""
   rm -f "$WORK/rv1148-step-n" "$WORK/rv1148-step-capped"; printf '%s\n' "${_rv_h[0]}" > "$RVF.lock"
-  # A subshell of its own, so the marker, the PATH and the clock reach nothing else in this suite.
-  ( export RV_HANDOFF="$1" RV_BAD_FROM="${2:-}" RV_CLOCK_BASE="${3:-1000}" PATH="$RV_BIN:$PATH"
-    export HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-step-clock"
+  # A subshell of its own, so the marker, the stand ins and the clock reach nothing else in this suite.
+  ( export RV_HANDOFF="$1" RV_BAD_FROM="${2:-}" RV_CLOCK_BASE="${3:-1000}" HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-step-clock"
+    _rv_stand_ins
     take_pid_lock "$RVF.lock" 5 ) 2> "$WORK/rv1148-step.err" || rc=$?
   [ -e "$WORK/rv1148-step-capped" ] && capped=" capped"
   echo "$rc $(cat "$WORK/rv1148-step-n" 2>/dev/null || echo none)$capped"
@@ -13374,10 +13374,9 @@ rm -f "$RVF.lock"
 # The test clock names a command the lock runs, and the push scanners gate takes this lock, so it is
 # honoured only under the hooks' test marker, as that gate's own settings are (claude-config#2399):
 # anywhere else the variable is ignored and the real clock is read. Driven behind a live holder, with
-# a clock that would give the wait up at its first read and writes down that it was run. The sleep
-# first on the PATH lets the holder go at the wait's first poll, and the date beside it writes down
-# each read of the real clock, so the take waits one turn by the real clock and no check waits for
-# real (L524).
+# a clock that would give the wait up at its first read and writes down that it was run. The stand
+# in sleep lets the holder go at the wait's first poll, and the stand in date writes down each read
+# of the real clock, so the take waits one turn by the real clock and no check waits for real (L524).
 printf '#!/usr/bin/env bash\necho read >> %q\necho soon\n' "$WORK/rv1148-decoy-reads" > "$WORK/rv1148-decoy-clock"
 chmod +x "$WORK/rv1148-decoy-clock"
 _rv_count(){ if [ -e "$1" ]; then grep -c . "$1" || true; else echo 0; fi; }   # the lines a file holds, 0 when it is not there
@@ -13385,9 +13384,10 @@ _rv_marker_take(){   # $1 = the marker's value, or unset -> exit code, decoy rea
   local rc=0
   rm -f "$WORK/rv1148-polls" "$WORK/rv1148-real-reads" "$WORK/rv1148-decoy-reads"
   printf '%s\n' "$rv_live_pid" > "$RVF.lock"
-  # A subshell of its own, so the marker, the PATH and the clock reach nothing else in this suite.
-  ( if [ "$1" = unset ]; then unset HOOK_TESTS_RUNNING; else export HOOK_TESTS_RUNNING="$1"; fi
-    export PATH="$RV_BIN:$PATH" RV_SLEEP_FREES="$RVF.lock" PID_LOCK_TEST_CLOCK="$WORK/rv1148-decoy-clock"
+  # A subshell of its own, so the marker, the stand ins and the clock reach nothing else in this suite.
+  ( export RV_SLEEP_FREES="$RVF.lock" PID_LOCK_TEST_CLOCK="$WORK/rv1148-decoy-clock"
+    if [ "$1" = unset ]; then unset HOOK_TESTS_RUNNING; else export HOOK_TESTS_RUNNING="$1"; fi
+    _rv_stand_ins
     take_pid_lock "$RVF.lock" 60 ) 2> "$WORK/rv1148-marker.err" || rc=$?
   echo "$rc $(_rv_count "$WORK/rv1148-decoy-reads") $(_rv_count "$WORK/rv1148-polls") $(_rv_count "$WORK/rv1148-real-reads")"
 }
@@ -20338,10 +20338,10 @@ DL_CEIL=30
 # a suite killed outright leaves no witness behind for long.
 DL_POLL=0.1
 DL_WITNESS_LINES=9000
-DL_WITNESS_PERL='my ($file, $every, $parent, $lines) = @ARGV;
-open(my $h, ">>", $file) or exit 1;
-select($h); $| = 1;
-while ($lines-- > 0 && kill(0, $parent)) { printf "%.0f\n", Time::HiRes::time() * 1000; Time::HiRes::sleep($every); }'
+DL_WITNESS_PERL='my ($dlw_file, $dlw_every, $dlw_parent, $dlw_left) = @ARGV;
+open(my $dlw_h, ">>", $dlw_file) or exit 1;
+select($dlw_h); $| = 1;
+while ($dlw_left-- > 0 && kill(0, $dlw_parent)) { printf "%.0f\n", Time::HiRes::time() * 1000; Time::HiRes::sleep($dlw_every); }'
 DL_WITNESS_PID=""
 DL_WITNESS_FILE=""
 dl_witness_start(){   # $1 = label: returns once the witness has written its first line
