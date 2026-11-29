@@ -233,6 +233,10 @@ case "$1 $2" in
       *redtest-byte*)
         printf '\ntests/a.test.ts:\n(fail) byte > a test printing a byte that is not UTF-8 [1.00ms]\n  Received: \377\n'
         printf '\n 0 pass\n 1 fail\n'; exit 1 ;;
+      *redtest-rowbyte*)
+        printf '\ntests/a.test.ts:\n(fail) rowbyte > a test named with \377 in it [1.00ms]\n  AssertionError: the first message\n'
+        printf '(fail) rowbyte > the test after it [2.00ms]\n  AssertionError: the second message\n'
+        printf '\n 0 pass\n 2 fail\n'; exit 1 ;;
       *redtest-silent*) exit 139 ;;
       *redtest-killed*) pass_rows 3 killed; exit 137 ;;
       *redtest-between*)
@@ -367,6 +371,22 @@ d="$(detail_of redtest-byte)"
 [ "$code" -eq 1 ] && printf '%s\n' "$d" | grep -qF '(fail) byte > a test printing a byte that is not UTF-8' && printf '%s\n' "$d" | grep -qF ' 1 fail' \
   && check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" ok \
   || check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" "exit=$code detail=$d"
+# The same byte in a failing test's name must not cut the failure line short: the Mac's paste stops
+# at it under a UTF-8 locale, dropping every later row. The locale comes from LANG, as in a Mac's
+# Terminal, because a locale set in reason()'s own shell and not exported reaches its commands only
+# when the caller already exported LC_ALL. The helper measures no paste, so this case measures it,
+# and says UNMEASURED where paste does not stop at the byte.
+BB_LOC="$(bad_byte_locale)"
+case "$(printf 'a\377b\nc\n' | env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" paste -sd';' -)" in
+  *';c') echo "SUITE-PART-UNMEASURED #3924 a failing test named with a byte that is not UTF-8: paste under $BB_LOC here reads such a byte without stopping, so this case passes with or without its fix" ;;
+esac
+M3V="$TMPROOT/m3v"; mkmod "$M3V" redtest-rowbyte; printf 'x\n' > "$M3V/redtest-rowbyte/hooks/a.test.ts"
+out="$(env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3V" 2>&1)"; code=$?
+line="$(printf '%s\n' "$out" | grep -a 'check-mods: redtest-rowbyte failed claude plugin test')"
+case "$line" in
+  *" in it [1.00ms];(fail) rowbyte > the test after it [2.00ms]; 2 fail"*) check "#3924 a failing test named with a byte that is not UTF-8 keeps the rest of the failure line" ok ;;
+  *) check "#3924 a failing test named with a byte that is not UTF-8 keeps the rest of the failure line" "exit=$code line=$line" ;;
+esac
 
 # 3b. Every mod ships its own tsconfig.json (Dan, 2026-10-04, after #638): one without it gets the
 #     copy Claude Code generates, which the sync then sends up as a local edit.

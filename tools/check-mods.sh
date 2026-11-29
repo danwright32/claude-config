@@ -912,7 +912,7 @@ fi
 # is a count of none, which would read as nothing failed. When there is no such line, the exit code
 # and the last lines of output besides passing rows instead, never an empty reason (#740).
 reason(){   # $1 = output  $2 = exit code
-  local r n
+  local r n; local -x LC_ALL=C   # else the Mac's paste stops at a byte that is not UTF-8; -x for LANG
   r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
   if [ -n "$r" ]; then
     n="$(printf '%s\n' "$1" | grep -cE '^\(fail\) ')"
