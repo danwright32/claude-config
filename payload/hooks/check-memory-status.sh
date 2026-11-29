@@ -14,15 +14,18 @@
 #
 # PRINT ONLY. It reads the folder and asks GitHub; it writes no file and changes no memory file.
 # What it sends GitHub is the owner, repository and number of each reference it finds, under the
-# account gh is signed in as, and nothing else from the folder.
+# account gh is signed in as, and no other text of the line. A path written in the shape
+# owner/repo#N is taken for a reference, so its two parts are sent as an owner and a repository.
 # Its output goes to the terminal that ran it and nowhere else, because a memory folder holds
 # private notes and on the work MacBook names work repositories.
 #
 # WHAT IT READS. Every line of MEMORY.md and of each other *.md file directly in the folder that
 # holds BOTH a status word from STATUS_WORDS (matched as a whole word, any case) AND a pull request
 # or issue that names its repository: `owner/repo#N` (at the start of the line or after anything
-# but a letter, digit, underscore, dot, slash or hyphen), or a github.com pull or issues link. GitHub is
-# asked once per distinct reference, never once per line. A status word with no number, or a number
+# but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
+# but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What a Markdown
+# link points at is never a reference; its text is read. GitHub is asked once per distinct
+# reference, never once per line. A status word with no number, or a number
 # with no status word, is not a pair and is passed over. A status about anything else (a missing
 # file, a vendor's check) is not GitHub's to confirm, yet on a line that also names a reference it
 # is held against that reference, which is one reason a printed line is a lead and not a verdict.

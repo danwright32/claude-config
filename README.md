@@ -1387,15 +1387,20 @@ longer open"), puts it in the past ("was open"), quotes it, uses "open" as a ver
 A line counts only when it names its repository (`owner/repo#N`, or a github.com pull or issues
 link). A short reference starts the line or follows a character that cannot be part of a path
 (anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
-parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`) is not one; anything else shaped like `owner/repo#N` is
-taken for a reference, printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in
-a guessed repository: those lines are skipped and listed by number. Status words are read with names
-taken out of the line: each reference, any other link, a link's text that is the `repo#N` of a
-reference on the line, and the file a link points at. A word anywhere else, a link's title
-included, is read as a status.
+parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
+`notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. What a Markdown
+link points at (a file, a page, an anchor) is never a reference, while the link's text is read like
+the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference, printed,
+and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository: those
+lines are skipped and listed by number. Status words are read with names taken out of the line:
+each reference, any other link, the file a link points at, and a link's text that is the `repo#N`
+of a reference on the line. A word anywhere else, a link's own text included, is read as a status.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
-each, under the account `gh` is signed in as; never a line's text or a file name. Each distinct
+each, under the account `gh` is signed in as, and no other text of the line. A path written in the
+shape `owner/repo#N` is taken for a reference, so its two parts are sent as an owner and a
+repository. Each distinct
 reference is asked about once, each call bounded by `MEMORY_STATUS_CALL_SECONDS` (15) and all of
 them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit code says what happened: 0 every named
 reference agrees (or no line pairs one with a status word, which it says), 1 at least one line was
