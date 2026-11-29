@@ -367,7 +367,8 @@ const UNANSWERED_EARLIER = 'an end of turn review handed over in an earlier turn
  * A call: the record is read as the call is made, with whether this turn's review is still to
  * come and whether a review an earlier turn's end found unanswered still stands (reviewNow).
  * Held, it is refused in words the session can act on and remembered for the request, so the box
- * is asked for after Dan's next message; otherwise the box is claimed, drawn and returned.
+ * is asked for after Dan's next message, and a met /goal's box refused so is named as the one the
+ * next call shows (noteDue); otherwise the box is claimed, drawn and returned.
  *
  * A prompt: what the turn ends since Dan's last typed message found of the review is asked first
  * (readAtEnd), before anything else is weighed, since a review can be found only at the end of
@@ -388,6 +389,10 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
     if (review && 'hold' in review) {
       await noteReviewHeld($, prompts)
       await noteOwing($, prompts)
+      // A met /goal's box refused here stays the one the next call shows. Its prompt may be out
+      // already, which takes it off the kept list, and Claude Code's record forgets it at a new
+      // /goal, so the call the later ask starts would show the newer goal's box in its place.
+      if (q.entry.kind === 'goal') await noteDue($, { id: q.entry.key.slice('goal:'.length), condition: q.goal })
       // Held until he types, this box has no review of this turn for him to answer and may have
       // no prompt left to be held back at the turn's end, so he is told as it is refused.
       if (review.untilTyped) await tellWaiting($)
@@ -798,6 +803,19 @@ const noteOwing = async ($: EngineInterface, prompts: number | null): Promise<vo
     await $.state.set(reviewOwingRef, prompts)
   } catch (err) {
     debug($, `that a box is held for the review could not be kept (${errorText(err, MOD)}), so it may not be asked for after Dan's next message`)
+  }
+}
+
+/**
+ * Names the met /goal whose box the next call shows, ahead of every other met goal's (the box's
+ * own hook): one whose call was refused for the review. Never throws: a name that cannot be kept
+ * is said in the debug log, and the refusal goes on.
+ */
+const noteDue = async ($: EngineInterface, met: { id: string; condition: string }): Promise<void> => {
+  try {
+    await $.state.set(metDueRef, met)
+  } catch (err) {
+    debug($, `which met /goal's box the next call shows could not be kept (${errorText(err, MOD)}), so the call asked for after Dan's next message may show another met goal's box`)
   }
 }
 
@@ -1278,7 +1296,8 @@ export const register: Register = on => {
     const shown = (await $.state.get(shownRef)).value ?? []
     const prompts = (await $.state.get(promptsRef)).value ?? 0
     // #3843: the met goals of this mod's own list go before the one Claude Code's record names:
-    // the one whose prompt is out (askMet), then those not yet asked for, oldest first (keepMet).
+    // the one whose prompt is out (askMet) or whose call was refused for the review (noteDue),
+    // then those not yet asked for, oldest first (keepMet).
     const due = (await $.state.get(metDueRef)).value
     const askedFor = (await $.state.get(askedRef)).value ?? []
     const kept = [...(due ? [due] : []), ...((await $.state.get(metKeptRef)).value ?? []).filter(k => !askedFor.includes(k.id))]

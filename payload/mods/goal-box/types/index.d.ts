@@ -99,9 +99,9 @@ declare module 'claude-code' {
        */
       metKept: { id: string; condition: string }[]
       /**
-       * #3843: the met /goal whose prompt this mod last sent, where Claude Code's record no longer
-       * named that goal: the next call shows its box. Null once a prompt for a goal the record
-       * does name has been sent.
+       * #3843: the met /goal whose box the next call shows: the one whose prompt this mod last
+       * sent where Claude Code's record no longer named that goal, or one whose call was refused
+       * for the review since. Null once a prompt for a goal the record does name has been sent.
        */
       metDue: { id: string; condition: string } | null
       /** #3843: the request in which Dan was last told, in a line he sees, that the box waits on the review. */

@@ -12691,11 +12691,13 @@ Code's own record forgets a met goal once a new /goal is set, so the mod keeps i
 every met goal it has found at a turn's end until that goal's box is shown. It asks for them
 oldest first, one a turn end, once no /goal is still set, and the call a kept goal's prompt
 asks for shows that goal's box under its own condition, before the newer goal's. A met goal
-whose prompt did not go out for another reason (a turn that did not end with an answer) is
-kept the same way. One whose prompt went out while Claude Code's record still named it, and
-whose box was never shown, is not shown past a new /goal, as before this list. One asked for
-after that record forgot it stays the box the next call shows until it is shown or the prompt
-for a newer met goal goes out. The list is in the session's `$.state` like the rest. A call
+whose prompt did not go out for another reason (a turn that did not end with an answer, or a
+prompt that failed) is kept the same way. One whose prompt went out while Claude Code's record
+still named it, and whose box was never called for, is not shown past a new /goal, as before
+this list. One asked for after that record forgot it, or whose call was refused for the review,
+stays the box the next call shows until it is shown or the prompt for a newer met goal goes out,
+so the later ask after a new /goal shows the refused goal's box and the newer goal's follows.
+The list is in the session's `$.state` like the rest. A call
 for the box made
 in a later turn while a review found unanswered is kept, which no prompt of the mod asked for,
 is refused until he types, whatever that later turn's own review comes to: still to come,

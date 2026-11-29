@@ -67,8 +67,8 @@
 #     only through the box's text, card or heading. tool.register, which the mod calls once at a
 #     session's start, puts the tool's description before the model and is left alone.
 #   A call a later release of Claude Code adds. The list above was made from the typings Claude
-#     Code installs beside a mod (.claude-plugin/types/claude-code/index.d.ts), which hold calls
-#     the copy in tools/typescript/claude-code-types does not.
+#     Code installs beside a mod (.claude-plugin/types/claude-code/index.d.ts): add to it from
+#     that file as installed, never from another copy of the typings.
 #
 # WHAT CLAUDE CODE REFUSES BY ITSELF. Not measured by this suite, and seen when each was tried
 # on this mod: Claude Code does not load a mod that takes `$` apart in a parameter or by a
