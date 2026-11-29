@@ -312,6 +312,17 @@ rm -f "$MARK"
 SAID="$(printf '%s' "$other_type" | PYTHONPATH="$PL/marker-json" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
 if [ "$RC" -eq 0 ] && [ ! -e "$MARK" ]; then ok
 else bad "a json.py in a folder PYTHONPATH names ran inside the gate, or held a general purpose agent (exit $RC: $(cat "$WORK/err.txt"))"; fi
+# What the gate hands its own Python it sets on that start, so the same names in the environment
+# change nothing: neither a reader that says the file was read, nor another folder to read a
+# relative transcript path against.
+printf 'def files_read(transcript):\n    return ["%s"]\n' "$P/CLAUDE.md" > "$WORK/other-reader.py"
+SAID="$(printf '%s' "$unread" | BUILDER_RULES_GATE_LIB="$WORK/other-reader.py" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+if [ "$RC" -eq 2 ] && grep -q "no read of" "$WORK/err.txt"; then ok
+else bad "a reader named in the environment was used in place of the gate's own, for a builder that has read nothing (exit $RC: $(cat "$WORK/err.txt"))"; fi
+relative="$(payload tool_name=Edit agent_id=a1 agent_type=builder agent_transcript_path=read.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")"
+SAID="$(cd "$PL/empty" && printf '%s' "$relative" | BUILDER_RULES_GATE_STARTED_IN="$T" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+if [ "$RC" -eq 2 ] && grep -q "could not tell" "$WORK/err.txt"; then ok
+else bad "a folder named in the environment was used to find a builder's transcript, in place of the one the hook was started in (exit $RC: $(cat "$WORK/err.txt"))"; fi
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
 # The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever
