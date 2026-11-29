@@ -1,4 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
+import { cutCall } from './mod-kit/hold.ts'
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { ghApiOf, judgeAdminMerge } from './adminmerge.ts'
 import { gateOf, judgeRequiredLabel, openedFrom } from './requiredlabel.ts'
@@ -46,6 +47,7 @@ import {
   type Scripts,
 } from './mergedeploy.ts'
 import { NEVER_ASKED, overnightRefusal, primaryFrom, readableWay, repoFromRemotes, type GithubOf, type Look } from './overnight.ts'
+import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, type GitRead } from './gitplace.ts'
 import { committedHosts, groupAfter, tabsAfter, type Browser, type BrowserTabs, type TabsAcross, type TestHosts } from './browser.ts'
 import { wakeCheck, workedOn } from './wakecheck.ts'
 import { lastSource, powerChange, powerOf, sleepRefusal, type Power } from './power.ts'
@@ -114,6 +116,7 @@ import {
 import { claimEntry, closeMatchIn, declinedEntry, declinedIn, filedEntry, issueLinkIn, judgeProposal, proposalPath, type ProposalState } from './proposals.ts'
 import { answeredIn, distinctQuestions, judgeNamed, linkNumber, linksIn as questionLinks, namedItems, settledKey, type ItemState, type Named } from './settled.ts'
 import { ENDED_SAID, MORNING_HEADING, morningStep, pickerAnswered, reviewsIn, stalePending, withDone, withPending, type MorningReview } from './morning.ts'
+import { changeLeft, notedSaid, notePicked, picksSaid, placePicked, type PickedIo, type PlaceIo } from './closedecision.ts'
 import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldUntilWake, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
@@ -1165,15 +1168,16 @@ const askIssues = async ($: EngineInterface, dir: string, repos: string[], round
 }
 
 // What a Bash call would merge, deploy or push to a default branch tonight that the night's lists
-// refuse, with the branch and package scripts read only when the call needs them.
-const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[]) => {
+// refuse, with the branch and package scripts read only when the call needs them. `raw` is the
+// call's text, which says whether it names GIT_DIR or GIT_WORK_TREE apart from any command (#3398).
+const mergeDeployRefusal = async ($: EngineInterface, night: unknown, commands: Cmd[], raw: string) => {
   // A call with nothing to refuse even judged at its strictest (no folder, branch or scripts known)
   // is most calls, and needs nothing read.
   // A push or a gh call is never let through on that pass: which branch is the default is only
   // known once the folder is read (`develop` is neither main nor master).
   if (!needsOf(commands).branch && !judgeNight(night, commands, commands.map(() => null))) return undefined
   const needs = needsOf(commands)
-  const dirs = dirsOf(commands, await $.session.cwd(), (await $.env.get('HOME')) ?? '')
+  const dirs = dirsOf(commands, await $.session.cwd(), (await $.env.get('HOME')) ?? '', raw)
   // What each folder a command runs in says: its origin, branches and package scripts, read once.
   const read = new Map<string, Place>()
   const placeAt = async (dir: string): Promise<Place> => {
@@ -3335,11 +3339,34 @@ const hold = async ($: EngineInterface, label: string, prompt: string) => {
 // reads as the gh pr merge it runs (#1251). Every command is asked, since only mod-kit can say which
 // runs the helper; a reading mod-kit cannot give throws, and every check judging a call refuses it
 // (or leaves its permission prompt for Dan) on a throw, so no merge is judged unread (L42, #961).
+// #3398: the git reading is asked with the settings written in front of the command (GIT_DIR and
+// GIT_WORK_TREE reach git as its options do) and carried whole, every way the command names its
+// repository included (gitplace.ts), so each rule places it by what it names. Until then only the
+// last -C was carried and no setting was handed over. A mod-kit loaded before it could say all of
+// that (a mod reloaded before the one it depends on keeps the older copy, #1281) would answer with
+// no naming at all, which reads as a command naming nothing, so the reader is first asked about a
+// line whose answer is known, and one that cannot give it throws like any reading it cannot give.
+// One function asks, for every place that places a git command from the reader's answer: the patch
+// note asks the reader for itself, and until it asked this too an older mod-kit had it read a patch
+// applied in a repository named apart as landing in the session's checkout (#3398 lessons review).
+const GIT_NAMING_PROBE = { words: ['git', '-C', '/a', '-C', 'b', '--git-dir=/x', 'status'], env: ['GIT_WORK_TREE=/y'] }
+// Its own kind of error, so a note made after every call can say it once (noteBranches).
+class GitNamingSkew extends Error {}
+const gitNamingKnown = async ($: EngineInterface): Promise<void> => {
+  const known = await $.modkit.git(GIT_NAMING_PROBE)
+  if (known?.chained !== '/a/b' || known.gitDir !== '/x' || known.workTree !== '/y')
+    throw new GitNamingSkew('the mod-kit loaded in this session does not say which repository a git command names (it is older than scope modes, #3398); /reload-plugins loads the current one')
+}
 const readCommands = async ($: EngineInterface, raw: string): Promise<Cmd[]> => {
   const out: Cmd[] = []
+  let probed = false
   for (const c of await $.modkit.pipeline({ command: raw })) {
-    const g = await $.modkit.git({ words: c.words })
-    const cmd: Cmd = g ? { ...c, git: { sub: g.sub, args: g.args, ...(g.dir !== undefined ? { dir: g.dir } : {}) } } : { ...c }
+    const g = await $.modkit.git({ words: c.words, ...(c.env?.length ? { env: c.env } : {}) })
+    if (g && !probed) {
+      await gitNamingKnown($)
+      probed = true
+    }
+    const cmd: Cmd = g ? { ...c, git: gitRead(g) } : { ...c }
     const ghAt = ghWords(c.words)
     const gh = ghAt ? await $.modkit.gh({ words: ghAt }) : undefined
     if (gh) cmd.gh = gh
@@ -4512,7 +4539,35 @@ const keepFound = async ($: EngineInterface, t: ScopeModesTarget, found: Found |
   return kept
 }
 
-const leftOpenOf = async ($: EngineInterface) => (await $.state.get(leftOpenRef)).value ?? []
+// Dan's own pick to close a PR unmerged (#3779), whose rules are closedecision.ts's: this mod's
+// record of his answers, its repository and link reader and its one way of asking GitHub whether a
+// number is a PR (namedPr, budgeted as every such read is, #1777), each spelled here. gh starts in
+// the home folder, since the session's own may be a worktree winding down has removed (#1059).
+const pickedIo = ($: EngineInterface, o: Lookup = {}): PickedIo & PlaceIo => {
+  const gh: GhRead = async args => {
+    const home = await $.env.get('HOME')
+    return $.process.run(['gh', ...args], { timeoutMs: RUN_MS, ...(home ? { cwd: home } : {}) }).catch(err => ({ exitCode: -1, stdout: '', stderr: msg(err) }))
+  }
+  return {
+    slug: () => sessionSlug($),
+    opened: () => openedOf($),
+    // Asked only of a PR he picked to close that a later picker of his names again.
+    state: async (repo, number) => {
+      const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', 'state'])
+      if (res.exitCode !== 0) return { unreadable: res.stderr.trim() || `gh exited ${res.exitCode}` }
+      try {
+        return String((JSON.parse(res.stdout) as { state?: unknown }).state ?? '')
+      } catch {
+        return { unreadable: 'GitHub answered something that is not JSON' }
+      }
+    },
+    linkRepo: link => $.modkit.linkRepo({ link }),
+    left: () => $.state.get(leftOpenRef),
+    setLeft: (all, ifVersion) => $.state.set(leftOpenRef, all, { ifVersion }),
+    log: line => $.ui.log(`scope-modes: ${line}`, { to: 'debug' }),
+    named: (repo, refs, where) => namedPr($, gh, repo, refs, where, o),
+  }
+}
 // owner/name a PR's link names, read by mod-kit's one reader of a github.com link (#961), or
 // undefined for no link or none it names.
 const repoOfLink = async ($: EngineInterface, url: string | undefined): Promise<string | undefined> => (url ? ((await $.modkit.linkRepo({ link: url })) ?? undefined) : undefined)
@@ -4531,6 +4586,17 @@ const keptSaid = (kept: readonly ScopeModesLeftAsIs[], whose: string): string =>
   const open = kept.filter(d => !isLeftClosed(d)).map(keptLine)
   const closed = kept.filter(isLeftClosed).map(keptLine)
   return `${open.length ? ` Left open by ${whose} choice: ${open.join('; ')}.` : ''}${closed.length ? ` Left closed by ${whose} choice: ${closed.join('; ')}.` : ''}`
+}
+// Every turn end names each PR Dan chose to close unmerged and quotes his answer (#3779), in the
+// transcript, where it stays: one the turn end's own refusal lists as left closed is not said twice.
+// A record that cannot be read is said too, never passed over.
+const sayPicks = async ($: EngineInterface, refusal = '') => {
+  try {
+    const said = picksSaid((await $.state.get(leftOpenRef)).value ?? [], d => refusal.includes(keptLine(d)))
+    if (said) $.ui.log(said)
+  } catch (err) {
+    $.ui.log(`Scope modes could not read the record of Dan's answers at this turn end (${msg(err)}), so a pull request he chose to close unmerged is not named here.`)
+  }
 }
 
 // The branches this session made its own (#1074): created, committed to or pushed.
@@ -4580,8 +4646,10 @@ const check = ($: EngineInterface, fresh = false, inFlight?: unknown): Promise<C
       // A PR is left as it is only on Dan's own answer to leave_pr_open, recorded against its
       // repository and number: open at its head (#917), or closed without merging (#1033). With none
       // recorded, #856's default holds and it is outstanding. A branch is left as it is only on his
-      // answer to leave_branch, by repository and name (#1074).
-      const choices = await leftOpenOf($)
+      // answer to leave_branch, by repository and name (#1074). His own pick to close a PR unmerged
+      // (#3779) is on the same record, and counts once GitHub has placed any other number its picker
+      // named; why one is still unplaced is said with its PR.
+      const { choices, unread: unplaced } = await placePicked(pickedIo($))
       // The branches this session pushed its branch into (#2533): with no PR of its own, theirs is its PR.
       const ownBranch = t.branch
       const into = ((await $.state.get(pushedIntoRef)).value ?? []).filter(p => p.from === ownBranch).map(p => p.to)
@@ -4596,7 +4664,8 @@ const check = ($: EngineInterface, fresh = false, inFlight?: unknown): Promise<C
         const pr = r.pr
         const d = repo && pr && !('unreadable' in pr) ? choiceFor(choices, repo, pr.number) : undefined
         const b = repo && r.branch ? branchChoiceFor(branchChoices, repo, r.branch) : undefined
-        const withChoice: Reading = { ...r, ...(d ? { choice: d } : {}), ...(b ? { branchLeft: b } : {}) }
+        const choiceUnread = d ? unplaced.get(d) : undefined
+        const withChoice: Reading = { ...r, ...(d ? { choice: d } : {}), ...(choiceUnread ? { choiceUnread } : {}), ...(b ? { branchLeft: b } : {}) }
         if (d && settledByDan(withChoice)) kept.push(d)
         // Said as kept by his choice only where his answer settled something (lessons review).
         if (b && settledByBranchChoice(withChoice) && !keptBranches.includes(b)) keptBranches.push(b)
@@ -4734,6 +4803,16 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   let asked: string
   let why: string
   if (read.state === 'CLOSED') {
+    // His own pick to close it unmerged, in a picker that named it (#3779), already settles it, so
+    // nothing more is asked; a number of that picker's GitHub could not place is asked about again now.
+    const placed = await placePicked(pickedIo($, { retry: true }), d => d.number === number && d.repo.toLowerCase() === repo.toLowerCase())
+    const had = choiceFor(placed.choices, repo, number)
+    // One not kept as his choice (its picker named a second PR) settles nothing, and is said below.
+    const notKept = had && isLeftClosed(had) && had.notKept ? ` ${had.why}, but that answer is not kept as his choice to close it: ${had.notKept}.` : ''
+    if (had && isLeftClosed(had) && had.picked && !notKept) {
+      const unplaced = placed.unread.get(had)
+      return unplaced ? unread(unplaced) : `${pr} is already left closed by Dan's own choice (${had.why}), so he was not asked again: winding down counts it settled unless it is reopened.`
+    }
     // Claude asks once, to put a question to Dan, so a read that failed is asked again now (#1777).
     let reason = await closingReason($, gh, repo, { ...read, number }, { retry: true })
     if (reason && 'unreadable' in reason) return unread(reason.unreadable)
@@ -4748,7 +4827,7 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
     }
     if (!reason) {
       const dan = danSaid ? "Dan's words given as dan_said name no PR" : "no words of Dan's naming one were given as dan_said"
-      return `${pr} has no recorded reason it will never merge (no closing comment names the PR that superseded it, and ${dan}), so Dan was not asked and nothing was recorded: reopen it (gh pr reopen ${number} --repo ${repo}) and finish it, as he would rather merge it.`
+      return `${pr} has no recorded reason it will never merge (no closing comment names the PR that superseded it, and ${dan}), so Dan was not asked and nothing was recorded: reopen it (gh pr reopen ${number} --repo ${repo}) and finish it, as he would rather merge it.${notKept}`
     }
     asked = neverMergeSaid(reason, true)
     why = neverMergeWhy(reason)
@@ -4767,14 +4846,15 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   } catch (err) {
     return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still waits on ${pr}.`
   }
-  // One answer per PR: a new one, open or closed, replaces whatever he said about it before.
-  const others = (await leftOpenOf($)).filter(d => !(d.number === number && d.repo.toLowerCase() === repo.toLowerCase()))
+  // One answer per PR: a new one, open or closed, replaces whatever he said about it before, on the
+  // record as it stands when written, so an answer of his recorded since is never written over (#3779).
+  const others = (all: readonly ScopeModesLeftAsIs[]) => all.filter(d => !(d.number === number && d.repo.toLowerCase() === repo.toLowerCase()))
   if (answer === asIs.keep) {
-    await $.state.set(leftOpenRef, [...others, asIs.record(repo, number, why, head)])
+    await changeLeft(pickedIo($), all => [...others(all), asIs.record(repo, number, why, head)])
     return asIs.keptSaid(pr, head)
   }
   // Only his keep answer leaves it as it is: the other choice or anything typed withdraws an earlier one.
-  await $.state.set(leftOpenRef, others)
+  await changeLeft(pickedIo($), others)
   if (answer === asIs.other) return asIs.otherSaid(pr)
   return `Dan did not choose to leave ${pr} ${asIs.as}, so winding down still waits on it. He wrote: ${answer}`
 }
@@ -4925,32 +5005,63 @@ const sameText = (a: string, b: string) => a === b
 // The branches a Bash call made this session's own (#1074), whatever mode is on, from the session or
 // any of its agents: one it created or pushed by name, and for a commit or a push naming none, the
 // branch checked out where it ran. That is known only for the session's own call with no `cd` before
-// it (an agent works in a folder of its own), in its folder or the absolute one `git -C` names. A
-// note that cannot be made is said, since winding down would then not finish that branch.
+// it (an agent works in a folder of its own), in its folder or the one `git -C` names in full: where
+// every -C leads, since git reads each from the one before it (#3398; until then the last -C alone
+// was read, so `git -C /a -C b commit` named none). A commit into a repository named apart
+// (--git-dir, GIT_DIR) is of a branch no folder answers for: until #3398 it made the branch of the
+// folder it was typed in the session's own. Each commit, and each push naming no branch, is placed
+// by its own reading (#3398 lessons review): until then the first git command in the call that
+// named a place answered for every one of them, so `git -C /here log && git --git-dir=/o/.git
+// commit` made the branch of /here the session's own, and a commit behind a read of a folder not
+// written in full named none. A note that cannot be made is said, since winding down would then not
+// finish that branch.
+let namingSkewSaid = false
 const noteBranches = async ($: EngineInterface, raw: string, agentId: unknown) => {
   try {
     const cmds = await readCommands($, raw)
-    const { named, current } = branchesTouched(cmds)
-    const pushed = branchesPushedInto(cmds)
-    const add = [...named]
-    const moved = cmds.some(c => c.words[0] === 'cd' || c.words[0] === 'pushd')
-    // The branch checked out where the call ran, read only where it is known and needed.
-    let here: string | undefined
-    if ((current || pushed.some(p => p.from === null)) && agentId === undefined && !moved) {
-      const dir = cmds.find(c => c.git?.dir !== undefined)?.git?.dir
-      const path = dir === undefined ? await $.session.cwd() : dir.startsWith('/') ? dir : undefined
-      const at = path ? await $.modkit.branch({ path }) : null
-      if (at && 'unreadable' in at && at.unreadable !== DETACHED) throw new Error(at.unreadable)
-      if (at && !('unreadable' in at) && at.branch) here = at.branch
+    const add = [...branchesTouched(cmds).named]
+    const into: ScopeModesPushedInto[] = []
+    const known = agentId === undefined && !cmds.some(c => c.words[0] === 'cd' || c.words[0] === 'pushd')
+    const envNamed = gitEnvNamed(raw, cmds)
+    // The session's folder, read once a call and only for a command that names no folder of its own
+    // (no -C), the one case `branchFolder` reads it for. Until the review of #3532 it was read ahead
+    // of every call with no cd, so one that could not be read cost the note of a branch the call
+    // names itself (`git checkout -b`, a push by name) or commits to in a folder written in full,
+    // none of which ask for it, and said so on each such call.
+    let cwd: string | undefined
+    // The branch checked out where one command ran, read only where it is known and needed, once a folder.
+    const read = new Map<string, string | undefined>()
+    let untold: string | undefined
+    const hereOf = async (g: GitRead): Promise<string | undefined> => {
+      if (g.dir === undefined) cwd ??= await $.session.cwd()
+      const at = branchFolder(g, cwd ?? null, envNamed)
+      if (at === 'none') return undefined
+      if ('untold' in at) {
+        untold ??= at.untold
+        return undefined
+      }
+      if (!read.has(at.path)) {
+        const b = await $.modkit.branch({ path: at.path })
+        if (b && 'unreadable' in b && b.unreadable !== DETACHED) throw new Error(b.unreadable)
+        read.set(at.path, b && !('unreadable' in b) && b.branch ? b.branch : undefined)
+      }
+      return read.get(at.path)
     }
-    if (current && here) add.push(here)
+    for (const c of cmds) {
+      const current = branchesTouched([c]).current
+      const pushed = branchesPushedInto([c])
+      const here = c.git && known && (current || pushed.some(p => p.from === null)) ? await hereOf(c.git) : undefined
+      if (current && here) add.push(here)
+      // Which branch each push into another came from (#2533), so the finish check reads that one's PR.
+      for (const p of pushed) {
+        const from = p.from ?? here
+        if (from && from !== p.to) into.push({ from, to: p.to })
+      }
+    }
     await addToList({ get: () => $.state.get(branchesRef), set: (l, v) => $.state.set(branchesRef, l, { ifVersion: v }) }, add, sameText)
-    // Which branch each push into another came from (#2533), so the finish check reads that one's PR.
-    const into = pushed.flatMap(p => {
-      const from = p.from ?? here
-      return from && from !== p.to ? [{ from, to: p.to }] : []
-    })
     await addToList({ get: () => $.state.get(pushedIntoRef), set: (l, v) => $.state.set(pushedIntoRef, l, { ifVersion: v }) }, into, (a, b) => a.from === b.from && a.to === b.to)
+    // Said once the branches the call names are noted, so only the one that cannot be told is lost.
+    if (untold) throw new Error(untold)
   } catch (err) {
     // A skew is said once, never on every call that notes a branch (#1281), with what it costs
     // until then, since every later note is dropped too (lessons review).
@@ -4959,7 +5070,16 @@ const noteBranches = async ($: EngineInterface, raw: string, agentId: unknown) =
       if (news) $.ui.toast(`${news} ${NOTES_LOST}`)
       return
     }
-    $.ui.toast(`Scope modes could not note which branch this call made the session's own (${msg(err)}), so winding down may not finish it.`)
+    const said = `Scope modes could not note which branch this call made the session's own (${msg(err)}), so winding down may not finish it.`
+    // The same for a mod-kit that cannot say which repository a git command names (#3398): every
+    // call that reaches this note fails it the same way until the mods are reloaded.
+    if (err instanceof GitNamingSkew) {
+      if (namingSkewSaid) $.ui.log(`scope-modes: ${said}`, { to: 'debug' })
+      else $.ui.toast(`${said} Until then no call that commits, pushes or starts a branch has its branch noted; later ones go to the debug log.`)
+      namingSkewSaid = true
+      return
+    }
+    $.ui.toast(said)
   }
 }
 
@@ -5051,7 +5171,7 @@ const noteWritten =async ($: EngineInterface, tool: string, input: Record<string
     // other route (#1123 lessons review).
     let patched: string[] = []
     try {
-      patched = await patchedFiles($, writes)
+      patched = await patchedFiles($, writes, raw)
     } catch (err) {
       // Reading the patch file and finding the checkout it applies in can each fail; the cause in
       // brackets says which, and the sentence claims only that the files could not be told.
@@ -5070,31 +5190,59 @@ const noteWritten =async ($: EngineInterface, tool: string, input: Record<string
   }
 }
 
-// The checkout a git command in a call works in (#1123): its -C folder, else the session's. A folder
+// The checkout a git command in a call works in (#1123): the folder its -C options lead to, each
+// read from the one before it (#3398; until then the last one alone), else the session's. A folder
 // spelled with a variable cannot be followed, so it names none, and neither does a folder in no
-// checkout. A cd earlier in the call is not followed: knowingly loose, since a stash and a patch's
+// checkout, nor a command naming its repository or its working folder apart (--git-dir,
+// --work-tree, GIT_DIR, GIT_WORK_TREE; `envNamed` says the call names one of those variables), whose
+// files land where only git can say: until #3398 such a stash or patch was read in the session's
+// own checkout. A cd earlier in the call is not followed: knowingly loose, since a stash and a patch's
 // paths both belong to the whole checkout, so only a cd into another checkout reads the wrong one.
-const gitCheckout = async ($: EngineInterface, dir: string | undefined): Promise<string | null> => {
-  if (dir !== undefined && /[$`]/.test(dir)) return null
-  const cwd = await $.session.cwd()
-  return $.modkit.workingTree({ path: dir === undefined ? cwd : dir.startsWith('/') ? dir : `${cwd}/${dir}` })
+const gitCheckout = async ($: EngineInterface, g: GitRead, envNamed: boolean): Promise<string | null> => {
+  const path = checkoutFolder(g, await $.session.cwd(), envNamed)
+  return path === null ? null : $.modkit.workingTree({ path })
 }
 
 // The files a patch git applies in a call changes (#1123), read from each patch file the write
 // reader names, as paths in the checkout git applies it in. A patch read from a device or a fifo is
 // never opened (#1765), as a missing one never was: the read waits for ever, so the call's result
 // never came back. Its files cannot be told, and those the call wrote by other routes still count.
-const patchedFiles = async ($: EngineInterface, writes: ModKitWrites): Promise<string[]> => {
+const patchedFiles = async ($: EngineInterface, writes: ModKitWrites, raw: string): Promise<string[]> => {
   const out: string[] = []
+  // Whether the call names GIT_DIR or GIT_WORK_TREE, read once and only for a call applying a patch:
+  // the write reader hands on a command's words without the settings in front of it (#3398). The
+  // reader is asked about the known line at the same moment, once, as readCommands asks it: this
+  // note takes the reader's answer for itself, and one that cannot say which repository a command
+  // names would have the patch read in the session's checkout. The call's commands are read as
+  // every rule reads them (readCommands), each with its git reading, so what is plain data to the
+  // other rules (a commit's message) is plain data here too (the review of #3532).
+  let envNamed: boolean | undefined
+  let cmds: Cmd[] | undefined
+  // What names a patch's repository apart, for the first one in the call that is (see below).
+  let apart: string | undefined
   for (const u of writes.unnamed) {
     if (u.what !== 'a patch') continue
     const g = await $.modkit.git({ words: u.words })
     if (g?.sub !== 'apply' && g?.sub !== 'am') continue
-    const root = await gitCheckout($, g.dir)
-    if (!root) continue
+    if (envNamed === undefined) await gitNamingKnown($)
+    cmds ??= await readCommands($, raw)
+    envNamed ??= gitEnvNamed(raw, cmds)
+    // The command's own reading among the call's commands, which carries the settings in front of
+    // it, where the call holds it word for word; else the reading of its words alone.
+    const reading = cmds.find(c => c.git && c.words.length === u.words.length && c.words.every((w, i) => w === u.words[i]))?.git ?? gitRead(g)
+    const root = await gitCheckout($, reading, envNamed)
+    if (!root) {
+      apart ??= checkoutApart(reading, envNamed)
+      continue
+    }
     const texts = await inputTexts({ exists: p => $.fs.exists(p), stat: (p, o) => $.fs.stat(p, o), read: p => $.fs.read(p) }, u.inputs)
     for (const t of texts) for (const p of patchedPaths(g.args, true, t)) out.push(`${root}/${p}`)
   }
+  // A patch applied in a repository or a working folder named apart lands where only git can say,
+  // so its files are not counted, and that is said: one line a call, as the branch note says a
+  // commit named apart (the review of #3532; until then it dropped with no word). A folder that
+  // only cannot be followed names no checkout without a word, as it always did.
+  if (apart) $.ui.toast(`Scope modes could not tell which files the patch this call applied changed (${apart}), so winding down may not count them as this session's.`)
   return out
 }
 
@@ -5105,12 +5253,19 @@ let stashSaid = false
 const stashedFiles = async ($: EngineInterface, raw: string): Promise<string[]> => {
   if (!/\bstash\b/.test(raw)) return []
   const out: string[] = []
+  // What names a stash's repository apart, for the first one in the call that is.
+  let apart: string | undefined
   try {
-    for (const c of await readCommands($, raw)) {
+    const cmds = await readCommands($, raw)
+    const envNamed = gitEnvNamed(raw, cmds)
+    for (const c of cmds) {
       const ref = c.git?.sub === 'stash' ? stashTaken(c.git.args) : undefined
-      if (!ref) continue
-      const root = await gitCheckout($, c.git?.dir)
-      if (!root) continue
+      if (!ref || !c.git) continue
+      const root = await gitCheckout($, c.git, envNamed)
+      if (!root) {
+        apart ??= checkoutApart(c.git, envNamed)
+        continue
+      }
       // -z: one name per NUL, never quoted, so a name with a space or an accent is read as it is.
       const r = await run($, ['git', '-C', root, 'stash', 'show', '--include-untracked', '--name-only', '-z', ref])
       if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `git stash show exited ${r.exitCode}`)
@@ -5122,6 +5277,11 @@ const stashedFiles = async ($: EngineInterface, raw: string): Promise<string[]> 
     else $.ui.toast(`${said} Later failures go to the debug log.`)
     stashSaid = true
   }
+  // A stash taken in a repository or a working folder named apart is read from no checkout, so its
+  // files are not counted, and that is said: one line a call, as the branch note says a commit
+  // named apart (the review of #3532; until then it dropped with no word). Said whether or not
+  // another stash in the call could not be read, which is its own cause and has its own line.
+  if (apart) $.ui.toast(`Scope modes could not tell which files the stash this call takes holds (${apart}), so winding down may not count them as this session's.`)
   return out
 }
 
@@ -5276,7 +5436,26 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
     }
     // Nothing uncommitted is no cleanup to carry, so an answer left over covers nothing (lessons review).
     const covered = Array.isArray(now) && now.length ? agreed.filter(c => (now as string[]).every(f => c.files.includes(f))) : []
-    const cleanBranches = covered.map(c => c.branch)
+    // #3398: he agreed to each for this checkout, where the uncommitted files are, so one starts only
+    // where the command acts on this checkout: the folder it runs in, a cd and its -C followed as
+    // the merge and deploy rule follows them (dirsOf), null where that cannot be followed or the
+    // command names its repository apart. Until #3398 the start was placed nowhere, so the same
+    // name started in any other repository went through as the cleanup, and used his answer up.
+    let elsewhere: { branch: string; where: string | null } | undefined
+    if (root && covered.length) {
+      const dirs = dirsOf(commands, await $.session.cwd(), (await $.env.get('HOME')) ?? '', raw)
+      for (const [i, c] of commands.entries()) {
+        const started = newBranchOf(c)
+        if (!started?.moves || !started.name || !covered.some(k => k.branch === started.name)) continue
+        const at = dirs[i] ?? null
+        // A checkout that cannot be looked for is one that cannot be told, which refuses.
+        const tree = at === null ? undefined : await $.modkit.workingTree({ path: at }).catch(() => undefined)
+        if (tree === root) continue
+        elsewhere = { branch: started.name, where: tree === undefined ? null : (tree ?? at) }
+        break
+      }
+    }
+    const cleanBranches = covered.filter(c => c.branch !== elsewhere?.branch).map(c => c.branch)
     let r = newWork({ tool, input, commands, issues: ownNumbers(t, opened), cleanBranches })
     // An agent named after this branch's PR or an issue it closes is this issue's work, so a PR not
     // looked up yet is looked up before the agent is refused (#702). A branch that is not the
@@ -5289,7 +5468,9 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
       // A branch Dan agreed to that is refused says why his answer did not cover it.
       const asked = r.branch ? agreed.find(c => c.branch === r?.branch) : undefined
       let why = ''
-      if (asked && now && !Array.isArray(now)) why = ` Dan agreed to ${asked.branch}, but what is uncommitted could not be read (${now.unreadable}).`
+      if (asked && elsewhere?.branch === asked.branch)
+        why = ` Dan agreed to ${asked.branch} for ${root} only, and this would start it ${elsewhere.where === null ? 'where the repository it names could not be told' : `in ${elsewhere.where}`}.`
+      else if (asked && now && !Array.isArray(now)) why = ` Dan agreed to ${asked.branch}, but what is uncommitted could not be read (${now.unreadable}).`
       else if (asked && Array.isArray(now) && !now.length) why = ` Dan agreed to ${asked.branch} to commit ${filesSaid(asked.files)}, and nothing is uncommitted now.`
       else if (asked && Array.isArray(now)) {
         const beyond = now.filter(f => !asked.files.includes(f))
@@ -5365,7 +5546,7 @@ const useCleanups = async ($: EngineInterface, cleanups: readonly ScopeModesClea
 // Just don't start any new work". So no way out is ever offered; the issue is finished.
 const FINISH_ISSUES =
   'Every issue this session worked is finished, the verification its fix still owes included (a live check, a measurement, a follow up PR the fix needs), and closed only once that is done. Never ask Dan whether to turn winding down off or to close an issue unfinished, and never close one before what is left on it is done: do it. Only new work is refused.'
-const FINALIZE_ALL = `Winding down finalizes everything this session has open: every PR it opened is merged, never left open waiting on Dan. A PR stays open only on Dan's own answer to mcp__scope-modes__leave_pr_open, asked when he may want it left (for a reviewer outside this session, say), and a push after he answers asks again. A PR closed without merging is reopened and finished, as Dan would rather merge it, and left closed only on his answer to the same tool, asked only when its closing comment or his own earlier answer names the PR that superseded it. A branch, a worktree on it or uncommitted work stays as it is only on his answer to ${LEAVE_BRANCH_TOOL}, and a new branch to commit uncommitted work starts only on his answer to ${CLEANUP_TOOL}. ${FINISH_ISSUES}`
+const FINALIZE_ALL = `Winding down finalizes everything this session has open: every PR it opened is merged, never left open waiting on Dan. A PR stays open only on Dan's own answer to mcp__scope-modes__leave_pr_open, asked when he may want it left (for a reviewer outside this session, say), and a push after he answers asks again. A PR closed without merging is reopened and finished, as Dan would rather merge it, and left closed only on his own answer: his pick of an answer to close it unmerged in a picker that named it, with nothing more asked, or his answer to the same tool, asked only when its closing comment or his own earlier answer names the PR that superseded it. A branch, a worktree on it or uncommitted work stays as it is only on his answer to ${LEAVE_BRANCH_TOOL}, and a new branch to commit uncommitted work starts only on his answer to ${CLEANUP_TOOL}. ${FINISH_ISSUES}`
 const ASK_THEN_MERGE = 'When a decision or sign off is needed, ask Dan right then with an AskUserQuestion picker, one question at a time, and merge once he answers; never end the turn waiting on him.'
 
 // Each mode's note opens with its one definition (hooks/modes.ts), the same words the
@@ -5494,7 +5675,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'leave_pr_open',
       description:
-        "Ask Dan whether a PR stays as it is rather than being merged, the question following the PR's state on GitHub: an open PR left open, for when he may want it left (a reviewer outside this session, say), or a PR closed without merging left closed. Dan would rather merge a closed PR, so it is asked about only on a recorded reason it will never merge: its closing comment, or his own earlier words passed as dan_said, naming the PR that superseded it, quoted to him; with neither, nothing is asked, and you reopen it and finish it. Only his \"Leave it open\" (recorded against the PR's current head, and settled until it is pushed to again) or \"Leave it closed\" (settled unless it is reopened) is recorded. Every other PR is merged; never call this to end a turn sooner.",
+        "Ask Dan whether a PR stays as it is rather than being merged, the question following the PR's state on GitHub: an open PR left open, for when he may want it left (a reviewer outside this session, say), or a PR closed without merging left closed. Dan would rather merge a closed PR, so it is asked about only on a recorded reason it will never merge: its closing comment, or his own earlier words passed as dan_said, naming the PR that superseded it, quoted to him; with neither, nothing is asked, and you reopen it and finish it. A PR he already chose to close unmerged, by picking that answer in a picker that named it, is settled without this tool, and nothing more is asked. Only his \"Leave it open\" (recorded against the PR's current head, and settled until it is pushed to again) or \"Leave it closed\" (settled unless it is reopened) is recorded. Every other PR is merged; never call this to end a turn sooner.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -5979,10 +6160,16 @@ export const register: Register = on => {
       if (mayOpen && !r.deny) await noteOpened($, raw, r)
       if (filing && !r.deny) await noteProposalFiled($, filing.dir, r)
       // A morning picker of proposals Dan answered: what he left is declined (#1389).
+      let picked: string[] = []
       if (tool === 'AskUserQuestion' && !r.deny && pickerAnswered(r) === true) {
         await noteDeclined($, input, r)
         // And each overnight question he answered (3.n) is recorded answered (#3018).
         await noteAnswered($, input, r)
+        // And his pick to close a PR unmerged, in a picker naming it, is his decision that it stays
+        // closed (#3779). What his answer recorded, withdrew or could not record is said at once: to
+        // him in the transcript, and to the session with this result, below.
+        picked = notedSaid(await notePicked(pickedIo($), input, r))
+        for (const line of picked) $.ui.log(line)
       }
       if (mayBranch && !r.deny) await noteBranches($, raw, input.agentId)
       // A call refused here or beneath never ran, so it wrote nothing (#1108).
@@ -5999,7 +6186,7 @@ export const register: Register = on => {
       // next tool result; a subagent's result is not the main conversation's, and a refusal carries none.
       // What a judge said beside allowing this call (#3439) goes with its own result, to whichever of
       // the session or its agents made it; a refusal here or beneath carries none, as the call never ran.
-      const own = r.deny ? [] : said
+      const own = r.deny ? [] : [...said, ...picked]
       const held = input.agentId !== undefined || r.deny || !mid.notes.length ? [] : takeNotes(mid)
       if (!own.length && !held.length) return r
       return { ...r, context: [...(r.context ?? []), ...own, ...held] } as typeof r
@@ -6014,7 +6201,7 @@ export const register: Register = on => {
     if (sleeping.state === 'asleep' && raw) {
       let over: Awaited<ReturnType<typeof mergeDeployRefusal>>
       try {
-        over = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw))
+        over = await mergeDeployRefusal($, sleeping.record.repos, await readCommands($, raw), raw)
       } catch (err) {
         // #1281: a member mod-kit's loaded copy lacks is no merge found, and no one call's fault:
         // every call is refused alike (fail closed, none can be told from one that merges), Dan is
@@ -6108,7 +6295,12 @@ export const register: Register = on => {
     }
     if (verdict && 'deny' in verdict) return verdict
     return go(verdict?.cleanups ?? [], verdict?.notes ?? [])
-  })
+    // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A
+    // TaskStop is the one call this catch does not refuse (`mine`): by the same decision (#1495,
+    // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers
+    // nothing for it, which Claude Code reads as the hook absent, so the stop goes on as it did
+    // before this catch existed. It is this mod's only tool.call hook, so no other catch is asked.
+  }).catch(($, e, next) => cutCall('scope modes', e, next, { mine: () => e.tool !== 'TaskStop' }))
 
   // A held row's button: asks Claude to do that one thing, now that Dan is here and chose it. Pressed
   // by a click or by /press (#939): mod-kit raises both as modkit.press.
@@ -6224,32 +6416,38 @@ export const register: Register = on => {
     // breaker), and the night's limits held only while a goal happened to be met. The settings Stop
     // hooks beneath stand down while asleep, so ending the chain here takes nothing from the night.
     hear(e)
-    const driven = await driveStop($, (e as { background_tasks?: unknown }).background_tasks)
-    if (driven !== 'not-driven') {
-      // The driver has this turn now, so the start /sleep owed it at the turn's end is not (#3136).
-      drivenStop(mid)
-      return driven ?? {}
-    }
-    // A turn end asks GitHub afresh about everything that can still change (#1037), with Claude
-    // Code's list of the session's work in flight, from which a PR can be in hand (#2901).
-    const c = await check($, true, (e as { background_tasks?: unknown }).background_tasks)
-    if (c === null) return next(e)
-    const inHand = c.inHand ?? []
-    if (c.left.length === 0) {
-      // Nothing outstanding but PRs this session's own merge runs are merging, unread only for the
-      // minute's looks (#2901): the turn ends, winding down stays on, and the next stop reads again.
-      if (inHand.length) {
-        $.ui.log(`scope-modes: winding down let the turn end with ${inHand.join('; ')} in hand, read again at the next stop`, { to: 'debug' })
-        return next(e)
+    // However this turn ends (driven overnight, not winding down, in hand, finished or refused),
+    // each PR Dan chose to close unmerged is named with his answer (#3779), in the one place below.
+    let refusal = ''
+    try {
+      const driven = await driveStop($, (e as { background_tasks?: unknown }).background_tasks)
+      if (driven !== 'not-driven') {
+        // The driver has this turn now, so the start /sleep owed it at the turn's end is not (#3136).
+        drivenStop(mid)
+        return driven ?? {}
       }
-      await finish($, c)
-      return next(e)
-    }
-    // A PR Dan chose to leave open (#917) or closed (#1033), and a branch he chose to leave as it is
-    // (#1074), are said apart, never as outstanding; so are the PRs in hand (#2901).
-    const kept = `${keptSaid(c.kept, "Dan's")}${keptBranchesSaid(c.keptBranches, "Dan's")}${inHandSaid(inHand)}`
-    return {
-      block: `Winding down is not finished: ${c.left.join('; ')}.${kept} ${FINALIZE_ALL} Keep watching CI and the deploy, fix only what blocks a merge or deploy, and file anything else. ${ASK_THEN_MERGE}`,
+      // A turn end asks GitHub afresh about everything that can still change (#1037), with Claude
+      // Code's list of the session's work in flight, from which a PR can be in hand (#2901).
+      const c = await check($, true, (e as { background_tasks?: unknown }).background_tasks)
+      if (c === null) return await next(e)
+      const inHand = c.inHand ?? []
+      if (c.left.length === 0) {
+        // Nothing outstanding but PRs this session's own merge runs are merging, unread only for the
+        // minute's looks (#2901): the turn ends, winding down stays on, and the next stop reads again.
+        if (inHand.length) {
+          $.ui.log(`scope-modes: winding down let the turn end with ${inHand.join('; ')} in hand, read again at the next stop`, { to: 'debug' })
+          return await next(e)
+        }
+        await finish($, c)
+        return await next(e)
+      }
+      // A PR Dan chose to leave open (#917) or closed (#1033), and a branch he chose to leave as it is
+      // (#1074), are said apart, never as outstanding; so are the PRs in hand (#2901).
+      const kept = `${keptSaid(c.kept, "Dan's")}${keptBranchesSaid(c.keptBranches, "Dan's")}${inHandSaid(inHand)}`
+      refusal = `Winding down is not finished: ${c.left.join('; ')}.${kept} ${FINALIZE_ALL} Keep watching CI and the deploy, fix only what blocks a merge or deploy, and file anything else. ${ASK_THEN_MERGE}`
+      return { block: refusal }
+    } finally {
+      await sayPicks($, refusal)
     }
   })
 
@@ -6283,6 +6481,7 @@ export const register: Register = on => {
     await $.state.set(writtenPartsRef, 0)
     writtenHeld = null
     writeNoteSaid = false
+    namingSkewSaid = false
     // What was held overnight, the night seen and the morning put are this session's (#1284, #1285, #1383), so a new session starts with none.
     heldNow = []
     heldLoaded = true
