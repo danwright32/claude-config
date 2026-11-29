@@ -1179,7 +1179,12 @@ def plain_move(text):
     begins or ends in a blank, and stays where it was; pushd -n moves nothing in any shell. Which
     options a shell takes differs between shells, so a move given any is not one of these."""
     try:
-        words = _sw.shell_split(_sw.spaced(_sw.join_continuations(text)))
+        joined = _sw.join_continuations(text)
+        words = _sw.shell_split(_sw.spaced(joined))
+        # The same words with the redirects the shell itself reads taken out first. A word that
+        # only looks like one once its quotes are gone (a quoted or escaped >x) is left in here,
+        # as the shell leaves it: a second word of the move.
+        unquoted = _sw.shell_split(_sw.unredirected(joined)[0])
     except ValueError:
         return False
     i = 0
@@ -1197,6 +1202,9 @@ def plain_move(text):
             i += 1 if re.fullmatch(r"(?:\d*|&)[<>]+&?", w) else 0
             continue
         given.append(w)
+    # Both readings must find the plain form: where they differ, the move is one that may fail.
+    if what not in unquoted or len(unquoted) - unquoted.index(what) - 1 > (0 if what == "popd" else 1):
+        return False
     if what == "popd":
         return not given
     return len(given) < 2 and not any(

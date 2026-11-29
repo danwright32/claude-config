@@ -518,6 +518,33 @@ allowed "F12 control: an option of patch that only starts like the folder option
 runbash "(git apply --index $ELSE/p.patch) <<EOF"$'\n'"a note"$'\n'"EOF" "$FIX/dev"
 allowed "F12 control: an option that only starts like one taking a value leaves the patch file a file"
 
+echo "F13: a quoted second word that reads as a redirect is a second word"
+
+runbash "cd $ELSE '>x'; $RM" "$FIX/dev"
+refused "F13 cd with a second word in single quotes that opens on >"
+runbash "cd $ELSE \\>x; $RM" "$FIX/dev"
+refused "F13 cd with a second word whose > is escaped"
+runbash "cd $ELSE \"2>/dev/null\"; $RM" "$FIX/dev"
+refused "F13 cd with a second word in double quotes that reads as errors sent away"
+runbash "cd $ELSE '>' extra; $RM" "$FIX/dev"
+refused "F13 cd with a quoted > and a word after it"
+runbash "cd $ELSE '<x'; $RM" "$FIX/dev"
+refused "F13 cd with a second word in single quotes that opens on <"
+runbash "pushd $ELSE '>x'; $RM" "$FIX/dev"
+refused "F13 pushd with a second word in single quotes that opens on >"
+runbash "cd $ELSE '>x' && true; $RM" "$FIX/dev"
+refused "F13 the same cd before && and a command that ends well"
+runbash "cd $ELSE > $ELSE/out.txt; $RM" "$FIX/dev"
+allowed "F13 control: cd with its output sent to a file is still a move the shell makes"
+runbash "cd $ELSE 2>&1; $RM" "$FIX/dev"
+allowed "F13 control: cd with its errors sent to its output"
+runbash "cd $ELSE >$ELSE/out.txt 2>/dev/null; $RM" "$FIX/dev"
+allowed "F13 control: cd with two redirects written against their words"
+runbash "pushd $ELSE >/dev/null; $RM" "$FIX/dev"
+allowed "F13 control: pushd with its output sent away"
+runbash "cd '$ELSE'; $RM" "$FIX/dev"
+allowed "F13 control: cd to a folder in single quotes"
+
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 
 # The lines above that make the throwaway folder and set the trap that removes it, run on their
