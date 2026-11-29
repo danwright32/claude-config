@@ -115,7 +115,7 @@ check "and the summary counts it as agreeing" "$(has "$OUT" "1 agree")"
 check "and GitHub was asked once" "$([ "$(calls_to repos/fixture-org/alpha/issues/10)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 
 # ---------------------------------------------------------------------------
-# DISAGREES: the false line from the measurement, a merged pull request said to be open. The output
+# DISAGREES: a merged pull request written as open, the fault this check exists for. The output
 # names the file, the line number and GitHub's state.
 # ---------------------------------------------------------------------------
 d="$(mem disagrees "# Memory
@@ -187,7 +187,7 @@ check "and as one reference, not two" "$(has "$OUT" 'MEMORY.md line 1 names fixt
 check "and counted once" "$(has "$OUT" "1 do not fit")"
 
 # "not merged" agrees with an open or closed pull request and disagrees with a merged one. Case is
-# ignored, because the measured line wrote "NOT merged".
+# ignored: "NOT merged" is the same words as "not merged".
 d="$(mem notmerged "- fixture-org/beta#12 open against main, NOT merged
 - fixture-org/beta#13 NOT merged")"
 run "$d" "repos/fixture-org/beta/issues/12|0|$OPEN_PR
@@ -264,8 +264,9 @@ names_case "a link to an entry file whose name holds pending" \
   "- [Notes on fixture-org/ref#9](pending-notes.md) merged" \
   "repos/fixture-org/ref/issues/9|0|$MERGED_PR"
 
-# A reference starts the line or follows a space, bracket, quote or parenthesis. The tail of a
-# longer path shaped like owner/repo#N is not one: it is never sent to GitHub and never printed.
+# A reference starts the line or follows any character that cannot be part of a path, that is
+# anything but a letter, digit, underscore, dot, slash or hyphen. The tail of a longer path shaped
+# like owner/repo#N is not one: it is never sent to GitHub and never printed.
 d="$(mem edgeless "- payload/hooks/x#5 still pending")"
 run "$d" "repos/hooks/x/issues/5|0|$MERGED_PR"
 check "the tail of a longer path is not taken for a reference" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
@@ -275,17 +276,21 @@ d="$(mem edges "fixture-org/edge#1 open
 - [fixture-org/edge#3] open
 - \"fixture-org/edge#4\" open
 - 'fixture-org/edge#5' open
-- see fixture-org/edge#6 open")"
+- see fixture-org/edge#6 open
+- see,fixture-org/edge#7 open
+- see:fixture-org/edge#8 open")"
 run "$d" "repos/fixture-org/edge/issues/1|0|$OPEN_PR
 repos/fixture-org/edge/issues/2|0|$OPEN_PR
 repos/fixture-org/edge/issues/3|0|$OPEN_PR
 repos/fixture-org/edge/issues/4|0|$OPEN_PR
 repos/fixture-org/edge/issues/5|0|$OPEN_PR
-repos/fixture-org/edge/issues/6|0|$OPEN_PR"
-for k in 1 2 3 4 5 6; do
-  check "a reference at the start of a line or after a space, bracket, quote or parenthesis is looked up ($k)" "$([ "$(calls_to "repos/fixture-org/edge/issues/$k")" -eq 1 ] && echo ok || echo "calls: $CALLS")"
+repos/fixture-org/edge/issues/6|0|$OPEN_PR
+repos/fixture-org/edge/issues/7|0|$OPEN_PR
+repos/fixture-org/edge/issues/8|0|$OPEN_PR"
+for k in 1 2 3 4 5 6 7 8; do
+  check "a reference at the start of a line or after a character that cannot be part of a path is looked up ($k)" "$([ "$(calls_to "repos/fixture-org/edge/issues/$k")" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 done
-check "and all six agree" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
+check "and all eight agree" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
 
 # ---------------------------------------------------------------------------
 # SKIPPED: a number with no repository is never guessed. Its lines are counted and named, gh is not

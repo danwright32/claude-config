@@ -1385,8 +1385,9 @@ longer open"), puts it in the past ("was open"), quotes it, uses "open" as a ver
 "open-source", or means something else on the line (a vendor's check still pending).
 
 A line counts only when it names its repository (`owner/repo#N`, or a github.com pull or issues
-link). A short reference starts the line or follows a space, bracket, quote or parenthesis, so the
-tail of a longer path (`payload/hooks/x#5`) is not one; anything else shaped like `owner/repo#N` is
+link). A short reference starts the line or follows a character that cannot be part of a path
+(anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
+parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`) is not one; anything else shaped like `owner/repo#N` is
 taken for a reference, printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in
 a guessed repository: those lines are skipped and listed by number. Status words are read with names
 taken out of the line: each reference, any other link, a link's text that is the `repo#N` of a

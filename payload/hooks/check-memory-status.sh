@@ -20,8 +20,8 @@
 #
 # WHAT IT READS. Every line of MEMORY.md and of each other *.md file directly in the folder that
 # holds BOTH a status word from STATUS_WORDS (matched as a whole word, any case) AND a pull request
-# or issue that names its repository: `owner/repo#N` (at the start of the line or after a space,
-# bracket, quote or parenthesis), or a github.com pull or issues link. GitHub is
+# or issue that names its repository: `owner/repo#N` (at the start of the line or after anything
+# but a letter, digit, underscore, dot, slash or hyphen), or a github.com pull or issues link. GitHub is
 # asked once per distinct reference, never once per line. A status word with no number, or a number
 # with no status word, is not a pair and is passed over. A status about anything else (a missing
 # file, a vendor's check) is not GitHub's to confirm, yet on a line that also names a reference it
