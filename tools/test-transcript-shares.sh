@@ -310,6 +310,8 @@ check "a hook whose command was recorded is named by its script" \
 check "the settings the numbers were read against are named, with the warning that numbers shift" \
   $'HOOKNUMBERS\tsettings='"$WORK/settings.json"$'\tread=yes' "$out"
 absent "a hook with nothing rendered is not listed as carried" "fx-quiet.sh" "$out"
+n="$(printf '%s\n' "$out" | grep -c $'^HOOK\t')"
+check "and exactly the three hooks with rendered text get a HOOK line" "hook_lines=3" "hook_lines=$n"
 absent "no transcript text is printed" "Invented" "$out"
 
 cp "$S/-fx-sent/main.jsonl" "$S/-fx-sent/main2.jsonl"
@@ -320,12 +322,12 @@ check "and the attachments not sent" $'NOT_SENT\tinteractive\tattachments=4\t' "
 check "and the hooks" $'command hook 2\tname_inferred_from_todays_settings=fx-post-two.sh\tcarried_tokens=800\t' "$out"
 rm "$S/-fx-sent/main2.jsonl"
 
-printf '%s\n' '{"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": null}, {"hooks": [{"type": "command", "command": "bash fx-only.sh"}]}]}}' > "$WORK/odd-settings.json"
+printf '%s\n' '{"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": null}, {"hooks": [{"type": "command", "command": "bash fx-only.sh"}, {"type": "command", "command": "bash fx-only-two.sh"}]}]}}' > "$WORK/odd-settings.json"
 out="$(srun --settings "$WORK/odd-settings.json")"; rc=$?
 exit_is "a settings group whose hooks are not a list does not stop the run" "$rc" 0
 absent "and leaves no traceback" "Traceback" "$out"
 check "and the groups that are lists are still numbered" \
-  $'command hook 2\tname_inferred_from_todays_settings=unknown\t' "$out"
+  $'command hook 2\tname_inferred_from_todays_settings=fx-only-two.sh\t' "$out"
 
 out="$(srun --settings "$WORK/no-such-settings.json")"
 check "settings that cannot be read leave the number unnamed, and say so" \
@@ -349,7 +351,8 @@ check "a folder whose name only starts like the home folder's is printed in full
 # system prompt and tool list every request is sent (claude-config#3646). Every number is set here.
 # Interactive snap (-fx-snap): snapshot A (systemPrompt and tools 2,780 JSON characters, 1,000
 # tokens), requests q1 1,000 and q2 2,000 tokens, snapshot B (5,560 characters, 2,000 tokens), then
-# q3 3,000 tokens: 6,000 measured. Nothing else is in the file.
+# q3 3,000 tokens: 6,000 measured. The only other line is a deferred tools record, never sent, so
+# NOT_SENT has a line in this run and a snapshot listed there would show.
 #   Right, the newest snapshot once per request: 1,000 + 1,000 + 2,000 = 4,000 tokens, 0.67.
 #   Adding them up: 1,000 + 1,000 + 3,000 = 5,000 (0.83). Dropping them: 0 (0.00). Never
 #   replacing the first: 3,000 (0.50). Each wrong reading gives a different line.
@@ -373,7 +376,9 @@ def snap(at, n):
     return json.dumps({"type": "attachment", "timestamp": at, "attachment": a})
 
 
-lines = [snap("2026-03-03T10:00:00Z", 2776), asst("q1", "2026-03-03T10:00:01Z", 1000),
+lines = [json.dumps({"type": "attachment", "timestamp": "2026-03-03T09:59:59Z",
+                     "attachment": {"type": "deferred_tools_record", "tools": ["fx"]}}),
+         snap("2026-03-03T10:00:00Z", 2776), asst("q1", "2026-03-03T10:00:01Z", 1000),
          asst("q2", "2026-03-03T10:00:02Z", 2000), snap("2026-03-03T10:00:03Z", 5556),
          asst("q3", "2026-03-03T10:00:04Z", 3000)]
 with open(os.path.join(N, "-fx-snap", "snap.jsonl"), "w") as fh:
@@ -385,6 +390,7 @@ check "the newest snapshot is carried once per request, replaced by a later one,
 check "and stated on its own line as the one exception, with why" \
   $'SNAPSHOT\tinteractive\tsnapshots=2\tcarried_tokens=4000\tshare_of_measured=66.7%\tsystem_prompt_tokens=3998\ttools_tokens=2\trequests_without_tool_list=0\tnote=' "$out"
 absent "a snapshot is not listed as never sent" "prompt_snapshot" "$out"
+check "where the record that is never sent is the only type listed" $'\ttypes=deferred_tools_record:1\n' "$out"
 
 # A snapshot can hold no tools key at all, only its system prompt. Every number is set here.
 # Interactive notools (-fx-notools): snapshot A (system prompt 2,780 JSON characters, 1,000 tokens,
