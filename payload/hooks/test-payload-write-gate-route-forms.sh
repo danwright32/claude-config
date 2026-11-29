@@ -587,6 +587,42 @@ allowed "F14 control: the same with the message as a word"
 runbash "git diff main -- tests | git apply -R && $NOTE_DOC" "$FIX/elsewhere"
 allowed "F14 control: the same command outside any checkout"
 
+echo "F15: a chdir is never taken for made, a folder must be one that can be entered, and the reader is left as it was found"
+
+runbash "cd /n1-3872; chdir $ELSE; $RM" "$FIX/dev"
+refused "F15 a remove after a cd that fails and then a chdir, which bash does not run"
+says "F15 and the refusal names the file in the checkout the session is in" "$FIX/dev/payload/hooks/x.sh"
+runbash "cd /n1-3872; chdir $ELSE && true; $RM" "$FIX/dev"
+refused "F15 the same with the chdir joined to another command"
+runbash "(cd /n1-3872; chdir $ELSE; $RM)" "$FIX/dev"
+refused "F15 the same in a subshell"
+runbash "cd /n1-3872; cd $ELSE; $RM" "$FIX/dev"
+allowed "F15 control: the same with a cd in the place of the chdir"
+
+mkdir -p "$FIX/noenter"
+chmod 000 "$FIX/noenter"
+if (cd "$FIX/noenter") 2>/dev/null; then
+  # Whoever runs this may enter any folder, so no folder here is one that cannot be entered.
+  echo "NOT MEASURED: a cd to a folder that cannot be entered (this user may enter a folder with no permissions)"
+else
+  # A write by its own path after such a cd is refused whatever this rule says, as one whose real
+  # place cannot be read. What turns on the rule is a command that names no path of its own.
+  runbash "cd $FIX/noenter; bash rel.sh" "$FIX/dev"
+  refused "F15 a script file run after a cd to a folder that is there and cannot be entered"
+  runbash "cd $FIX/noenter; git apply <<EOF"$'\n'"$PH"$'\n'"EOF" "$FIX/dev/payload"
+  refused "F15 a typed patch applied after such a cd, asked from inside a payload folder"
+fi
+chmod 700 "$FIX/noenter"
+runbash "cd $FIX/noenter; bash rel.sh" "$FIX/dev"
+allowed "F15 control: the same script file once the folder can be entered"
+runbash "cd $FIX/noenter; git apply <<EOF"$'\n'"$PH"$'\n'"EOF" "$FIX/dev/payload"
+allowed "F15 control: the same patch once the folder can be entered"
+
+runbash "pushd $ELSE; bash list.sh" "$FIX/dev"
+allowed "F15 control: a script file run after a pushd is read with the reader left as it was found"
+runbash "pushd $ELSE && bash list.sh; popd" "$FIX/dev"
+allowed "F15 control: the same with a popd after it"
+
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 
 # The lines above that make the throwaway folder and set the trap that removes it, run on their

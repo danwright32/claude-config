@@ -1334,8 +1334,9 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
             # Made for certain only where nothing makes it conditional, it is written in the form
             # every shell makes (plain_move), and the folder it goes to is there to enter at this
             # moment. In any doubt it is one that may not be made, and both folders are judged. A
-            # chdir, which only zsh runs, needs no rule of its own: the reading that follows cd
-            # alone never follows it, so where the shell was is judged.
+            # chdir is never one of the plain forms (plain_move takes cd, pushd and popd alone):
+            # bash has no such command and runs nothing for the word, so the folder the shell was
+            # in is always kept beside the one the chdir names.
             sure = not conditional and plain_move(t) and all(
                 not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) and os.access(w[0], os.X_OK) for w in moved) and (
                 change[1] is None or all(way_there(change[1], w[0]) for w in worlds))
@@ -2738,6 +2739,25 @@ try:
 except Exception:
     untold("a command whose script files this gate could not read",
            "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
+
+def untold_everywhere(what, why):
+    """Note the whole command as one this gate could not tell the writes of, in every folder a
+    command of it may run in, whatever it names. What was found before stays."""
+    for d in ALL_BASES:
+        t = UNTOLD + what + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
+        if t not in targets:
+            targets.append(t)
+
+# Every reading above that asks the reader to follow pushd, popd and chdir sets it back to cd
+# alone when it ends. Found still set here, some reading after the one that left it followed
+# them unasked and may have placed a command in a folder the shell never entered. Refused in its
+# own words, never by ending in an error: the refusal for a reading that failed asks only where
+# the session is, and lets a command through when that is a worktree of the session itself.
+if _sw.follow_stack(False):
+    untold_everywhere("a command payload-write-gate.sh read with its reader left following pushd, popd and chdir",
+                      "A reading that did not ask for them may have followed them, and placed a command in a folder "
+                      "the shell never entered, so no answer about this command can be trusted. This is a fault in "
+                      "the gate, not in the command.")
 
 seen = []
 for t in targets:
