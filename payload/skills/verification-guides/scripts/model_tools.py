@@ -66,10 +66,20 @@ def check_tools():
     else:
         out["java"] = java
         try:
-            r = subprocess.run([java, "-version"], capture_output=True, text=True, timeout=JAVA_TIMEOUT_S)
+            # Read as bytes: a runtime may print in an encoding that is not UTF-8, and that is a
+            # reason to give, not a crash.
+            r = subprocess.run([java, "-version"], capture_output=True, timeout=JAVA_TIMEOUT_S)
+            said = r.stderr + r.stdout
             if r.returncode != 0:
-                first = v.first_line((r.stderr or "") + (r.stdout or "")) or "(it printed nothing)"
+                first = v.first_line(said.decode("utf-8", "replace")) or "(it printed nothing)"
                 problems.append(_problem("model-tools-broken", "%s -version exited %d: %s" % (java, r.returncode, first)))
+            else:
+                try:
+                    said.decode("utf-8", "strict")
+                except UnicodeDecodeError:
+                    # Strict, so the tools are never called ready on output that could not be read.
+                    problems.append(_problem("model-tools-broken", "%s -version printed a byte that is not UTF-8, so"
+                                             " what it said could not be read" % java))
         except subprocess.TimeoutExpired:
             problems.append(_problem("model-tools-broken", "%s -version did not finish in %d seconds" % (java, JAVA_TIMEOUT_S)))
         except OSError as e:

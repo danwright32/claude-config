@@ -86,6 +86,21 @@ class ModelToolsCheckTests(unittest.TestCase):
         # What java said is quoted, so the person reading it learns why it would not start.
         self.assertIn("Unable to locate a Java Runtime", r.stderr)
 
+    def test_a_java_that_prints_a_byte_that_is_not_utf8_is_could_not_run_not_a_crash(self):
+        """Whatever it exits: the helper ends with a named reason and its JSON, never a traceback,
+        and never calls the tools ready on output it could not read."""
+        for exit_code in (0, 1):
+            with self.subTest(exit_code=exit_code):
+                path = os.path.join(self.bin, "java")
+                with open(path, "w") as f:
+                    f.write("#!/bin/sh\nprintf 'openjdk caf\\351 21\\n' >&2\nexit %d\n" % exit_code)
+                os.chmod(path, 0o755)
+                self.put_jar()
+                r, out = self.check()
+                self.assertNotIn("Traceback", r.stderr)
+                self.assert_cannot_run(r, out, "model-tools-broken", 4)
+                self.assertIn("java -version", r.stderr)
+
     def test_no_jar_is_could_not_run(self):
         self.java()
         r, out = self.check()
