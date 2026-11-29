@@ -610,6 +610,16 @@ class GuideStaleTests(unittest.TestCase):
         r = self.stale()
         self.assertEqual((r.returncode, json.loads(r.stdout)["changed"]), (9, ["src/sync/send.ts"]), r.stderr)
 
+    def test_a_compare_git_could_not_make_is_refused_never_read_as_no_change(self):
+        """An index git cannot read fails each compare that needs it, while the checkout and the
+        checked commit are still found."""
+        with open(os.path.join(self.repo, ".git", "index"), "wb") as f:
+            f.write(b"not an index\n")
+        r = self.stale()
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("verification: git-failed: git diff", r.stderr)
+        self.assertEqual(r.stdout, "")
+
     def commit_a_path_that_is_not_utf8(self, path):
         """Through the index, since a file system may refuse such a name where git takes it. The
         working tree never holds the file."""

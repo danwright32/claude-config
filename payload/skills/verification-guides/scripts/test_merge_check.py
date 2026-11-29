@@ -645,6 +645,16 @@ class ModelCheckArea(unittest.TestCase):
         out = self.f.judge(final=True)
         self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("model-check-area", "clients")])
 
+    def test_a_by_hand_area_after_a_model_check_area_is_still_judged(self):
+        """The model check area is skipped, not the rest of the pull request: the by hand area
+        that comes after it still needs a record of its own, and is told so."""
+        self.f.files.append({"filename": "src/clients/list.ts", "status": "modified"})
+        self.f.view["changedFiles"] = 2
+        self.f.guides["invoices"] = MODEL_GUIDE
+        out = self.f.judge(final=True)
+        self.assertEqual(sorted((p["kind"], p["area"]) for p in out["problems"]),
+                         [("model-check-area", "invoices"), ("no-record", "clients")])
+
 
 PATH = "src/invoices/list.ts"
 MB_THEN = "4444444444444444444444444444444444444444"   # where the branch left main, as of the record
