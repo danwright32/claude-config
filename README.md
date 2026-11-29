@@ -706,6 +706,10 @@ exits 2. `claude-sync retire --yes` is the inverse of `install-autosync`:
    `install-autosync` replaces, through the same helper `install-autosync` uses for those.
 3. It reads `launchctl list` back and says whether any of them is still loaded, exiting 1 if one is
    or if launchd cannot be read, rather than trusting the unload's exit code.
+4. It names a watcher launchd did not start that is still running, with the command that ends it.
+   When what the process in the watcher's pid file is could not be read, it says `NOT confirmed`
+   and names the command that failed, where it used to say nothing (#3584). Neither changes the
+   exit code, since such a watcher's next send refuses.
 
 It deletes nothing in `~/.claude` or the shared repo, and leaves this Mac's lesson number band and
 lesson counts in the repo for history. Running it again is safe: the first record is kept and it
@@ -1487,7 +1491,16 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
 - **Never twice at once.** The rerun runs with the sync lock released, like every verdict, so it
   takes its own claim, `.hook-tests-rerun` (the lock in `hooks/lib/pid-lock.sh`). A receive that
   finds it held by a live claude-sync names that run's pid and runs nothing. A claim whose pid has
-  gone, or is now some other program after a restart, is taken over.
+  gone, or is now some other program after a restart, is taken over. Who holds it has three
+  answers, held, none, or could not be read (#3584): what the process is comes from `ps`, and a
+  `ps` that fails, is missing or says nothing about a running process used to read as nobody
+  holding it, so the claim was taken from a run that still held it. Now a claim held by a process
+  the shell can signal is left alone, the suite is not run, and the closing line says that it could
+  not be read, naming the `ps` command that failed and how it ended, that this is not the same as
+  no run holding it, and what settles it: that command run where `ps` answers, and
+  `claude-sync recheck` if the process is something else. `claude-sync status` says the same on its
+  hook suite line. A claim held by a process the shell may not signal is still taken over, because
+  `hooks/lib/pid-lock.sh` reads that process as gone before `ps` is asked.
 - **Who is told.** Nobody, for the first stopped run: a rerun usually clears it. A rerun that
   passes replaces the record with the pass; one that FAILS is notified like any failed run. A
   second run stopped at the deadline, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP`
@@ -8917,7 +8930,7 @@ left) stops after `FREE_SPACE_DERIVED_DATA_SECONDS` (default 6), the process gro
 runs out killed, and then the notice says it did not finish. Both keep the prompt hook inside its 10 second timeout (all three are settings,
 not measurements), so the free space warning itself always arrives. A bound of 0 turns that step
 off (no sizing, or no Xcode step at all) rather than leaving it unbounded. The disk-full skill's
-step 7 runs the listing and `--last`.
+step 8 runs the listing and `--last`.
 
 `derived-data-sweep.sh --remove-one <folder>` removes one named folder for `disk-remove.sh` below.
 It takes the automatic sweep's own lock first (exit 75 and nothing touched while a sweep holds it),
@@ -9194,6 +9207,40 @@ bare repository it merely finds at a folder.
 builds a repository whose own settings name a marker program, sees the marker run with the call as
 the scripts used to write it, and sees nothing run through `dc_git`. `test-disk-remove.sh` and
 `test-disk-clean-categories.sh` then run the remover and two judges on such a repository.
+
+## Naming the writer: disk-writers.py
+
+`hooks/lib/disk-writers.py` is the disk-full skill's step 4 (claude-config#3589). A folder ranking
+cannot say which program is filling the disk, and on 2026-11-24 and 25 the writers sat where no
+`du` of the home folder reaches. macOS keeps a count of the bytes each running program has written
+since it started (`proc_pid_rusage`, `ri_diskio_byteswritten`); this reads it twice, 10 seconds
+apart (`--seconds`, at most 120), and prints free space at both readings, what each program wrote in
+between, and what each has written since it started. The programs are listed again at the second
+reading, so one that started in between is listed with its whole count, and the total counts the
+programs seen at either reading. One case is missed: a program started in between on a pid already
+listed at the first reading, when either it or the program that had the pid could not be read,
+since nothing it can read shows the pid changed hands. Who an unread program runs as is read at the
+first reading. It reads only programs running as the user, and counts the rest by
+who they run as (root, other system users, started in between), as unknown, never as zero, and says
+so in a line of its own when free space fell by much more than the programs it read wrote. Every
+program name it prints is cleaned as `check-free-space.sh` cleans one: first word, last path piece,
+letters, digits and `._+-` only, at most 16 characters. It exits 2 when it could read no program at
+all, when it could not read free space or the process table, and for a `--seconds` or `--top` it
+refuses. It is read only. `DISK_WRITERS_SAMPLES` hands it a JSON file of readings in place of this
+Mac's, which is how `skills/disk-full/test-disk-full-skill.sh` runs it on any machine. Readings it
+cannot use end in one line naming what is wrong and exit 2, never a traceback: not there, not JSON,
+nested deeper than the parser's stack, missing or mistyping a field, a number too large for a
+float, a byte figure past an exabyte, or a pid or count of programs past what a `pid_t` holds.
+`hooks/test-disk-writers.sh` runs those paths, the options it refuses, and the reading itself on a
+made up process table. The disk-full suite checks the libproc field on its own process, writing 8
+MiB as one 64 KiB buffer 128 times, so a reader pointed at a memory field reads too little, and runs
+the reading once on the Mac's real process table, printing counts only (no name, pid or path) and
+checking only that it ran and its buckets add up. The same step totals the space held by
+files deleted while still open, which only `lsof` sees, totals one program's open files by folder
+without printing a file name or the login name (a folder named as the login, on any disk, shows as
+`<login>`; a listing by file name is Dan's own read in a Terminal window of his, never one a
+session runs into its transcript), and reads the file event
+log's entry count from its folder's size.
 
 ## Removing anything: disk-remove.sh
 
@@ -9630,12 +9677,29 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   `--check` exits 1 and names the first line that differs when a written copy is stale. `--decisions`
   prints, for each section of `CLAUDE.md`, whether a builder carries it, how much, and why.
   `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed.
-- **No rendered copy is in the repository, and the sync does not install one yet.** The sources
-  changed in 103 commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull
-  request, so a committed copy would be stale within hours and two Macs would collide over it
-  (L554). The type exists on a Mac only where it has been rendered into an agents folder. Dan
-  chose on 2026-11-25 that the sync writes it on each Mac from that Mac's rules and never carries
-  it ("Each Mac writes its own (Recommended)"); that step is not built yet (#3389).
+- **No rendered copy is in the repository: each Mac writes its own.** The sources changed in 103
+  commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull request, so a
+  committed copy would be stale within hours and two Macs would collide over it (L554). Dan chose
+  on 2026-11-25 that the sync writes it on each Mac from that Mac's rules and never carries it
+  ("Each Mac writes its own (Recommended)"). So at every apply and every send, `claude-sync` runs
+  the renderer installed on that Mac against the rules installed on that Mac and writes
+  `~/.claude/agents/builder.md`, only when the result differs from the copy there
+  (`write_builder_type`). A pull lists the file among what it changed. A Mac with no renderer
+  installed is left alone. A render that fails is said on stderr and in the sync log, fails
+  nothing else, and leaves the earlier copy as it was.
+- **That one file is kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
+  both directions, so without an exclusion a send would publish one Mac's copy and an apply would
+  delete the copy from a Mac because the payload does not hold it. That copy carries every file
+  the Mac's rules import as a top line of their own and every section the table below does not
+  name, so it can hold text only that Mac has. `WRITTEN_HERE` in `claude-sync`
+  holds the one path, `agents/builder.md`, and every reading of the mirrored trees leaves it out:
+  the send, the apply, the comparisons either makes first, `status`, and the test for whether a
+  tree holds anything to carry, so an agents folder holding only this file still reads as a fresh
+  Mac's empty one. The entry names its tree, so it reaches no other file. It protects the copy in
+  a Mac's config folder. A copy already lying at `payload/agents/builder.md` in a clone is not
+  covered: a send stages the whole payload, so that copy would be published, and
+  `tests/test-builder-type-install.sh` fails while the checkout it runs in holds one. A session
+  lists agent types when it starts, so a newly written type is used from the next session on.
 - **What a builder carries is one table.** `builder-type-rules.tsv` has a row for every section of
   `CLAUDE.md`: `carry`, `leave`, and `drop` or `keep` for one item named by its opening words. A
   section with no row is carried, a `drop` row that matches nothing drops nothing, and a `keep`
@@ -9645,9 +9709,32 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 - **What the type does not load, beyond the rule files.** The project's own `CLAUDE.md` or
   `AGENTS.md` and its memory index go with the rule files, because Claude Code leaves them out
   together. The head tells a builder to read the project's file first, and the orchestrate skill
-  tells the session to name any memory file in the brief. Nothing enforces either yet: Dan chose
-  on 2026-11-25 a check that holds a builder's first edit until it has read the project's file
-  ("Add a guard (Recommended)"), to be built with the install step.
+  tells the session to name any memory file in the brief. Nothing enforces the memory half.
+- **A builder's edit is held until it has read the project's file.** Dan chose this on 2026-11-25
+  ("Add a guard (Recommended)"). `hooks/builder-project-rules-gate.sh` (PreToolUse, Edit, Write,
+  MultiEdit and NotebookEdit) holds an agent of the builder type, read from the hook
+  payload's `agent_type` or, where a subagent's payload has none, from the record Claude Code
+  writes beside the agent's transcript. The file is the `CLAUDE.md` at the root of the checkout
+  the edited file is in (the worktree's own copy in a worktree), or its `AGENTS.md` where it has
+  no `CLAUDE.md`; an edit in a project with neither, or outside any repository, passes. It counts
+  as read once the agent's own transcript holds a Read tool call on that file whose result came
+  back without an error, a read of part of it included. A read through the shell does not count.
+  The refusal names the file. Where the gate cannot tell whether a builder read it (no
+  transcript, a reader that fails) it refuses, naming the file; where the call gives no file
+  path it refuses and says to read the `CLAUDE.md` at the root of the repository being edited.
+  It never holds the main session. An agent of another type passes in silence, except where the
+  gate cannot read the call at all and so cannot know that no builder is calling: a payload it
+  cannot parse whose text names an agent, and a Mac where `python3` is missing or gives no
+  verdict. Those two hold an agent of any type. A subagent whose type neither source gives is
+  let through with a notice. Where the transcript the gate reads is named by a relative path and
+  the gate cannot tell the folder the hook was started in, or is named by a path that starts with
+  `/dev/null/`, it is not found and no other is read in its place: a builder's edit in a project
+  that has the file is held, and a subagent whose payload gives no type is held whatever it edits.
+  The gate does not see a file written by a shell command. Its own Python
+  starts isolated (`python3 -I`), and it leaves the folder the hook is started in, which can be
+  the project being edited, before it calls a library, because the two it calls start Python
+  plainly. So a file in that folder is not loaded in place of a standard module, by the gate or
+  by what it calls, and where the gate cannot leave that folder it holds an agent's edit.
 - **The two UI sections are left out and named instead.** "Progress & Feedback (UI)" and "Building
   UI" are rules only screen work needs, about 5,900 characters every builder read again on each
   request (Dan, 2026-11-25: "Cut the UI sections first"). The head tells a builder whose item
@@ -9665,8 +9752,11 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   before where it does not.
 - Tests: `skills/orchestrate/test-builder-type.sh` (the renderer on a fixture, its failures, the
   stale copy check, the payload's table, tool list and size budget of 92,000 bytes, against 88,281
-  rendered on 2026-11-25 once the UI sections were left out) and
-  `hooks/test-builder-model-gate.sh`.
+  rendered on 2026-11-25 once the UI sections were left out),
+  `hooks/test-builder-model-gate.sh`, `tests/test-builder-type-install.sh` (two fixture Macs and
+  a fixture shared repository: the written file is never sent and never deleted across two sends
+  and two pulls, a fresh Mac holding only it clears nothing, and the write follows each Mac's own
+  rules) and `hooks/test-builder-project-rules-gate.sh`.
 
 ## The context line and the long session nudge
 
@@ -9850,7 +9940,8 @@ work, which the drift report already lists. Past the window below, status prints
 which mods are behind and when the oldest change this Mac lacks landed, then the likely causes it
 can read, each only when it is true now: the clone stopped mid rebase, the CI gate holding receives
 (a red or unreadable verdict), a watcher hold, a launch agent not installed, the watcher installed
-but not running, and the clone itself being behind (with when it last received) or level with the
+but not running, or, when whether it is running could not be read, that and the command that
+failed (#3584), and the clone itself being behind (with when it last received) or level with the
 repo but not applied here (what a pull that stops before its apply leaves). The causes are read from
 the clone status runs in, which it names, so run it from the scheduled clone for that clone's
 records.
@@ -12105,7 +12196,14 @@ marked "an earlier session" by the session that carries it in. Another mod adds
 a step through `$.manualSteps.add`, takes it off as done with `finish` and as withdrawn with
 `withdraw` (#3770: drawn "taken off, not done", the card going when nothing is left); a step it adds
 with `sessionOnly` is never kept for the next session, and one with `noDone` is drawn with no Done
-and leaves the heading without "waiting on you" (the goal box's close this session card). While
+and leaves the heading without "waiting on you" (the goal box's close this session card). When
+Claude's `steps_done` verdict finishes the last open step of a card, the mod keeps in its state
+(`emptied`, #3864) when that was and how many of the card's steps were done in this session and
+were this session's own: checked or taken on Dan's word, never one taken off undone, found done
+when pinned, added by another mod, or pinned by another session (a step that names no session is
+counted, and while this session's id cannot be read so is one that names any session but an
+earlier one). The goal box reads it to ask the session about its box. A step finished or taken off
+through the noun writes none. While
 Dan is
 away, a new card goes to the scope modes mod's held card (`$.scopeModes.hold`) instead of the Mac. A
 card pinned with a step Dan can do now also sends him a macOS notification through the goal
@@ -12707,7 +12805,21 @@ the session is sent one prompt of the mod's own once the turn has ended, asking 
 once per met goal. It reads the transcript from the session's own session registry record. With
 no `/goal` set, the session calls the tool when it
 judges the work Dan asked for finished, reminded by the SESSION REFLECTION's last line after every
-turn that changed something (#1749). Refused, naming what, while a `/goal` is still set or cannot be
+turn that changed something (#1749). What is left for Dan alone is not work still open (#3864).
+The tool's description and that line name what does not hold the box: a step only he can take (a
+draft he sends, a command he types, and in the description a setting he changes), a check
+`/check-later` has put on the To Do list, and work he declined in a picker. The description alone
+adds that a step of his on the steps card holds the box only
+while the session has work of its own waiting behind it. The tool refuses for none of these,
+since only the session can tell whose a step is. So both also say the other side, in one
+sentence: work the session could do itself now is still its own, and holds the box, when it has
+pinned it as a step or put it on the To Do list. That is a rule in words alone: nothing reads
+whether a session kept to it. A session that holds the box back for work of
+its own says in one line what the box waits on, on the turn it first holds it and again only when
+that changes, so Dan can tell a box held on purpose from one forgotten (`NOT_HELD` and `HELD_SAY`
+in `hooks/box.ts`, which the tool's description is built from;
+`tests/test-goal-box-wording.sh` holds the two end of turn review instructions to the same rule).
+Refused, naming what, while a `/goal` is still set or cannot be
 read, an agent the session started is still running, is it live's record shows a merge owed its card
 or a deploy deploying or unconfirmed, or a pull request the session touched (Claude Code's `pr-link`
 transcript records) is still open on GitHub, asked as each account, or cannot be asked. A merge the
@@ -12818,7 +12930,36 @@ refused after the request's message was used has no prompt left in that request,
 left unanswered is said in the same line, and its box is asked for after his next message.
 The record reads the same when he left a picker unanswered, when the session did the review and
 skipped its last step, and when the hand over never reached the session, and the mod cannot tell
-them apart (a question asked in prose leaves no picker either), so it guesses at none. A message
+them apart (a question asked in prose leaves no picker either), so it guesses at none.
+One more prompt at a turn's end asks about a steps card the session has worked through (#3864),
+because the end of turn review asks for the box while the card's steps are still open, and the
+turn a card empties on is often the one the work finishes on. It goes out through `leave` like
+every other prompt for the box. Manual steps keeps, in its state (`emptied`), when the session's
+`steps_done` verdict last finished the last open step of a card, and how many of that card's
+steps were done in this session and were the session's own. With no `/goal` set and no met
+goal's box still to be shown, the mod asks the session once for each such record whether the
+work is finished (`askAfterCard` in `hooks/register.ts`). It sends nothing, for that record for
+good, when no step was done in this session, when the card emptied before Dan had asked the
+session for anything, when a box was already shown for the request, when the card emptied before
+his latest message or before the newest box shown (so a record that waited is never asked about
+under a later request), when a `/goal` is still set, when the later ask, the message or the
+question was sent at that turn end in its place, and after a review of that turn that was handed
+over once the card had emptied, since that review asked for the box already. While a review
+found unanswered is kept, the record is spent unsent like the question about shipped work: the
+request's box is owed, Dan is told in the same one line, and the later ask asks for it after his
+next message. It waits for a later turn end while a met `/goal`'s box is still to be shown, since
+the call the prompt asks for would show that goal's box in its place, while something the box
+refuses for is in flight, while the `/goal` cannot be read, while the later ask, the message or
+the question was tried at that turn end and did not enter, at a turn end that did not end with
+an answer, and while a step is open on the steps card or the card cannot be read: the prompt says
+every step on the card has been recorded, so the card is read when it is sent. A record waiting
+on a met goal's box, on what is in flight or on the card is not weighed against the review until
+that clears, so nothing is spent or said for it meanwhile, and his next typed message passes it
+over. A record the mod cannot read asks nothing and is said in the debug log.
+`tests/test-goal-box-card-prompt-records.sh` runs manual steps' own code and the review's record
+into the mod's readers, so a key or a field renamed on one side fails there. A step another mod
+finishes or takes off through manual steps' noun writes no record, so the close this session
+card asks nothing. A message
 Dan types drops a hold left from the request before, so the message is never sent under a later
 request, and ends what the turn ends before it found of the review. The held box is not
 forgotten: it is asked for once, in words for an earlier
@@ -14059,8 +14200,15 @@ the loop has gone
 absent means no watcher has started here since this was added, and the next one starts normally. The
 pid in it is confirmed against what that process actually IS before it is believed, because a stale
 pid is reused by the system constantly and a guard that trusts the number refuses to start over
-something unrelated. It is removed on the way out, and only by the watcher whose own pid it holds,
-so one watcher exiting cannot clear another's record
+something unrelated. That reading has three answers, live, none, or could not be read (#3584): when
+the file names a running process and `ps` fails, is missing or says nothing about it, or the file
+is there and cannot be read, a starting watcher refuses rather than start beside what may be a live
+one, naming the `ps` command that failed and what to remove once that process is seen to be
+something else; a running watcher's loop sends nothing on that wake, says so, and looks again at
+the next one without stepping down. A process the shell may not signal is not read as gone: `ps`
+is asked what it is, and when `ps` cannot say, the message says the shell could not test it either.
+It is removed on the way out, and only by the watcher whose own pid it holds, so one watcher
+exiting cannot clear another's record
 
 </td></tr>
 <tr><td>

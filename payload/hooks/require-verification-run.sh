@@ -306,8 +306,11 @@ judge || judge_failed
 # older record whose area changed since, after a merge into the branch, takes up to three more
 # (#3574): the pull request's patch at the record's commit and at the head, then the base branch's
 # own change between the two commits those name, then, only when those leave every file as the base
-# branch's change alone, each such file's mode at the four commits, which no compare shows. The last
-# round's answer is final: what is still missing then is GitHub unreadable, never a pass.
+# branch's change alone, each such file's mode at the four commits, which no compare shows. A merge
+# that changed only files the pull request does not list takes one more, the patch at the record's
+# commit, which says whether the pull request dropped a change (#3838). Pictures taken at an older
+# commit are asked about in the same rounds, by the same reads. The last round's answer is final:
+# what is still missing then is GitHub unreadable, never a pass.
 NEED_ROUNDS=4
 round=0
 while [ "$(printf '%s' "$verdict" | jq -r 'has("need")' 2>/dev/null)" = "true" ]; do
