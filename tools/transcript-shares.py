@@ -31,7 +31,7 @@ November 2026) both used, so figures from this tool are comparable with them:
   them by type (claude-config#3646).
 - The one exception is the prompt snapshot. It has no `rendered` text, yet what it records is sent
   with every request, so each request carries the newest snapshot's size once (a later snapshot
-  replaces it, never adds to it), reported on SNAPSHOT. A snapshot always holds the system prompt,
+  replaces it, never adds to it), reported on SNAPSHOT. A snapshot holds the system prompt,
   and holds the tool list only when it has a `tools` key. One with none counts no tool list for the
   requests after it, which SNAPSHOT counts as `requests_without_tool_list`; whether those requests
   were sent tools is not known, so for them the figure is a lower bound.
@@ -150,7 +150,8 @@ def new_agg():
 # The one attachment with no `rendered` text that is counted: what a prompt snapshot records is sent
 # with every request, so each request carries the NEWEST snapshot once. A later snapshot replaces it
 # rather than adding to it, because each one records the whole prompt again. A snapshot with no
-# `tools` key replaces the tool list too: nothing in the transcript says the earlier list was sent.
+# `tools` key replaces the tool list too: the transcript does not record whether the earlier list
+# was sent.
 SNAPSHOT_PROMPT_KEY = "snapshot_system_prompt"
 SNAPSHOT_TOOLS_KEY = "snapshot_tools"
 SNAPSHOT_NOTE = ("the one attachment with no rendered text that is counted: the newest snapshot is carried once "
