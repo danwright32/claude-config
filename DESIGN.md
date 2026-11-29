@@ -2695,7 +2695,10 @@ A move is also taken for made only when it is written in the one form every shel
 (`plain_move`): `cd` or `pushd` with at most one folder, or a bare `popd`, and nothing more but
 redirects. zsh refuses a second word, an option it does not know and a quoted folder name that
 ends in a blank, and stays where it was, and `pushd -n` moves nothing, so each of those is a move
-that may not be made and both folders are judged.
+that may not be made and both folders are judged. A word that only reads as a redirect once its
+quotes are gone (`'>x'`, `\>x`) is a second word, as it is to the shell: the words are read both
+with the quotes gone and with the shell's own redirects taken out first, and both readings must
+find the plain form.
 
 Where that reading gives up. It follows at most 16 ways a shell may be, which four folder changes
 that may fail already pass, and the shared reader does not vouch for every text. The segments
@@ -2718,11 +2721,19 @@ through in a builder's own worktree. A patch applied inside a payload folder (th
 apply --directory` names is read as that folder, with the option spelled in full or cut short the
 way git and `patch` take it, `--dir=payload`), and one whose names cannot be read (a value, an
 escape, or no name at all), are refused the same way. A `git apply` or `patch` that names no
-patch file and is fed by no command of its own pipeline stands in a group, a subshell, an `if` or
-a string a shell runs and takes what that is fed; which heredoc or echo that is, is not followed,
-so the names are looked for in the whole command. `--check`, `--stat` and
-`--dry-run` are not read, so those are refused too. A patch read from a file, or from the output
-of another command, is in no word of the command and stays with the check after the call.
+patch file and is fed by no heredoc, `echo` or `printf` of its own pipeline may stand in a group,
+a subshell, an `if` or a string a shell runs and take what that is fed; which heredoc or echo
+that is, is not followed, so the names are looked for in the whole command, and with none found
+a here document or a piped `echo` or `printf` anywhere in the command is taken for the patch.
+That also meets a command no patch is typed into: `git diff main -- tests | git apply -R && git
+commit -m "$(cat <<'EOF' ...)"` is refused in a checkout at risk, since the gate cannot tell the
+commit message from a patch. Its refusal has words of its own (`git apply or patch beside a here
+document in one command`) and says what passes: the patch applied from a file, or the here
+document left out of that command. Telling a piped patch from a typed one is a reading of its
+own and is not made. `--check`, `--stat` and `--dry-run` are not read, so those are refused too.
+A patch read from a file is in no word of the command and stays with the check after the call,
+and so does one read from the output of another command when no here document and no piped
+`echo` or `printf` stands in the command.
 
 The shared reader can now follow `pushd`, `popd` and `chdir` wherever it follows `cd`
 (`cd_target`, `stack_change`, `folder_change`, `changed`), but only for a caller that asks:

@@ -545,6 +545,48 @@ allowed "F13 control: pushd with its output sent away"
 runbash "cd '$ELSE'; $RM" "$FIX/dev"
 allowed "F13 control: cd to a folder in single quotes"
 
+echo "F14: a patch command beside a here document is refused in words that are true of it"
+
+NOTE_DOC="git commit -m \"\$(cat <<'EOF'"$'\n'"Take the tests change back."$'\n'"EOF"$'\n'")\""
+runbash "git diff main -- tests | git apply -R && $NOTE_DOC" "$FIX/dev"
+refused "F14 a patch piped from another command, beside a commit message in a here document, is still refused"
+says "F14 and the refusal says what was seen" "git apply or patch beside a here document in one command"
+says "F14 and that the gate cannot tell it from a typed patch" "cannot tell that from a patch typed into the command"
+says "F14 and what works" "Apply the patch from a file, or leave the here document out of that command"
+case "$OUT" in
+  *"REFUSED a patch typed into the command"*) check "F14 and it is not called a patch typed into the command" "it was" ;;
+  *) check "F14 and it is not called a patch typed into the command" ok ;;
+esac
+runbash "gh pr diff 12 | git apply; git commit -F - <<EOF"$'\n'"Bring the change over."$'\n'"EOF" "$FIX/dev"
+refused "F14 the same with the message fed to the commit as a here document"
+says "F14 and that refusal says what was seen too" "git apply or patch beside a here document in one command"
+runbash "echo done | tee $ELSE/log.txt; git diff main -- tests | git apply -R" "$FIX/dev"
+refused "F14 a patch piped from another command, beside an echo that is piped on, is still refused"
+says "F14 and the refusal names the echo" "git apply or patch beside an echo or printf that is piped on, in one command"
+says "F14 and what works there" "or leave that echo or printf out of that command"
+runbash "cd payload && git diff main -- hooks | git apply -R && $NOTE_DOC" "$FIX/dev"
+refused "F14 the same patch command applied inside a payload folder"
+says "F14 and the refusal says where it is applied" "inside a payload folder"
+says "F14 and what was seen" "git apply or patch beside a here document in one command"
+runbash "(git apply) <<EOF"$'\n'"$PX"$'\n'"EOF" "$FIX/dev"
+refused "F14 control: a patch typed into the command and fed to a subshell is refused"
+case "$OUT" in
+  *"beside a here document"*) check "F14 control: and is not called a patch command beside a here document" "it was" ;;
+  *) check "F14 control: and is not called a patch command beside a here document" ok ;;
+esac
+runbash "(git apply) <<EOF"$'\n''--- a/$F'$'\n''+++ b/$F'$'\n'"@@ -1 +1 @@"$'\n'"-a"$'\n'"+b"$'\n'"EOF" "$FIX/dev"
+refused "F14 control: a typed patch fed to a subshell, whose names are values only the shell knows"
+says "F14 control: and is still called a patch typed into the command" "REFUSED a patch typed into the command"
+runbash "(git apply) <<EOF"$'\n'"@@ -1 +1 @@"$'\n'"-a"$'\n'"+b"$'\n'"EOF" "$FIX/dev"
+refused "F14 a here document fed to a patch command in a subshell, with no name in it"
+says "F14 and that refusal says what was seen" "git apply or patch beside a here document in one command"
+runbash "git diff main -- tests | git apply -R" "$FIX/dev"
+allowed "F14 control: the same patch command with no here document"
+runbash "git diff main -- tests | git apply -R && git commit -m 'Take the tests change back.'" "$FIX/dev"
+allowed "F14 control: the same with the message as a word"
+runbash "git diff main -- tests | git apply -R && $NOTE_DOC" "$FIX/elsewhere"
+allowed "F14 control: the same command outside any checkout"
+
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 
 # The lines above that make the throwaway folder and set the trap that removes it, run on their
