@@ -153,6 +153,16 @@ tried("R4 two -exec give two commands",
       lambda: sw.find_writes("a -exec cat {} ; -ok rm {} ;".split()), (["a"], False, ["cat a", "rm a"]))
 tried("R4 a quoted {} is filled too",
       lambda: sw.find_writes(["a", "-exec", "rm", "'{}'", "+"]), (["a"], False, ["rm 'a'"]))
+tried("R4 a folder after -- is a folder",
+      lambda: sw.find_writes("-- payload/hooks -name x.sh -delete".split()), (["payload/hooks"], True, []))
+tried("R4 and so is one after an option and --",
+      lambda: sw.find_writes("-P -- a b -delete".split()), (["a", "b"], True, []))
+tried("R4 the word after -- is a folder even when it starts with a dash",
+      lambda: sw.find_writes("-- -odd -delete".split()), (["-odd"], True, []))
+tried("R4 escaped braces are filled as plain ones are",
+      lambda: sw.find_writes(["a", "-exec", "rm", "\\{\\}", "\\;"]), (["a"], False, ["rm a"]))
+tried("R4 and so are braces with one of the two escaped",
+      lambda: sw.find_writes(["a", "-exec", "rm", "\\{}", "+"]), (["a"], False, ["rm a"]))
 tried("R4 control: a folder whose name holds the word is no action",
       lambda: sw.find_writes("x-delete -name y".split()), (["x-delete"], False, []))
 PY
@@ -167,8 +177,8 @@ while IFS=$'\t' read -r verdict what why; do
   if [ "$verdict" = "ok" ]; then check "$what" ok; else check "$what" "${why:-no reason given}"; fi
 done < "$T/rows.tsv"
 # A suite that asked nothing passes nothing: the count is what says the rows were there.
-[ "$rows" -eq 53 ] && check "every one of the 53 rows gave an answer" ok \
-  || check "every one of the 53 rows gave an answer" "$rows rows answered"
+[ "$rows" -eq 58 ] && check "every one of the 58 rows gave an answer" ok \
+  || check "every one of the 58 rows gave an answer" "$rows rows answered"
 
 echo
 echo "passed: $pass, failed: $fail"

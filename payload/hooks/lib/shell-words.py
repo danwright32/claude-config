@@ -2833,6 +2833,8 @@ def find_writes(args):
     -ok and -okdir run, once for each root with that root where {} stands, so a caller judges
     `find payload -exec rm {} +` as the `rm payload` it comes to. A word that is only the value of
     another test (-name -delete) is read as the action too: one refusal too many, never one too few.
+    The word after -- is a folder whatever it starts with, and braces the shell is handed escaped
+    (\\{\\}) are the braces find is given.
     """
     bare_word = lambda w: w.strip("\"'").replace("\\", "")
     roots, k = [], 0
@@ -2840,6 +2842,9 @@ def find_writes(args):
         w = bare_word(args[k])
         if w == "-f" and k + 1 < len(args):
             roots.append(args[k + 1])
+            k += 2
+        elif w == "--" and not roots:
+            roots += args[k + 1:k + 2]
             k += 2
         elif re.fullmatch(r"-[HLPEXdsx]+|-O\d*", w):
             k += 1
@@ -2859,6 +2864,7 @@ def find_writes(args):
             while end < len(args) and bare_word(args[end]) not in (";", "+"):
                 end += 1
             run = args[k + 1:end]
+            run = [re.sub(r"\\([{}])", r"\1", w) for w in run]
             commands += [" ".join(w.replace("{}", root) for w in run) for root in roots if run]
             k = end
         k += 1

@@ -1015,28 +1015,59 @@ def fed_words(seg):
         return []
     return [w for w in past_launchers(words[k:])[1] if not w.startswith("-") and not re.match(r"[0-9&]*[<>]", w)]
 
-def xargs_writes(seg):
-    """Whether seg is xargs running a command that writes to the words it is given."""
+XARGS_FED = "\x05"
+
+def xargs_command(seg):
+    """(name, words) of the command seg runs through xargs, or None when seg runs no xargs."""
     words = seg.split()
     k = 0
     while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
         k += 1
     names = [w.lstrip("({").rsplit("/", 1)[-1] for w in words[k:]]
     if "xargs" not in names:
-        return False
+        return None
     at = k + names.index("xargs")
     # xargs is the command here, past sudo and the like, never a word given to another command:
     # a word put in its place is read as the command.
-    fed = "\x05"
-    if past_launchers(words[k:at] + [fed])[0] != fed:
-        return False
+    if past_launchers(words[k:at] + [XARGS_FED])[0] != XARGS_FED:
+        return None
     head, args = past_launchers(words[k:])
     if head == "xargs":
         head, args = past_launchers(words[at + 1:]) if words[at + 1:] else ("", [])
+    return head, args
+
+def xargs_writes(seg):
+    """Whether seg is xargs running a command that writes to the words it is given."""
+    run = xargs_command(seg)
+    if run is None:
+        return False
+    head, args = run
     found = git_command([head] + args) if head else None
     if found:
-        return bool(git_writes((found[0], found[1], list(found[2]) + [fed]), cwd))
-    return bool(head) and bool(plain_writes(head, args + [fed]))
+        return bool(git_writes((found[0], found[1], list(found[2]) + [XARGS_FED]), cwd))
+    return bool(head) and bool(plain_writes(head, args + [XARGS_FED]))
+
+def xargs_finds(seg):
+    """The words after find for each find seg runs through xargs, itself or in a string it hands a
+    shell. xargs puts the words it is fed where the find names its folders (find {} -delete), so
+    a caller judges the find with those words as the folders it searches."""
+    run = xargs_command(seg)
+    if run is None:
+        return []
+    if run[0] == "find":
+        return [" ".join(run[1])]
+    try:
+        string = _sw.wrapped(_sw.command_rest(seg)[0])
+    except Exception:
+        # A string the reader does not vouch for is no find read here: shell_runs raises on the
+        # same string, and the command is then judged as one that cannot be read.
+        string = None
+    out = []
+    for piece in (re.split(SEP, string[1]) if string and string[1] is not None else ()):
+        words = piece.split()
+        if words and past_launchers(words)[0] == "find":
+            out.append(" ".join(past_launchers(words)[1]))
+    return out
 
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
@@ -1049,6 +1080,9 @@ def segments_of(text):
         try:
             if fed and xargs_writes(seg):
                 out.append(Fed(seg + " " + " ".join(fed)))
+            # A find that xargs runs is judged as that find over the words xargs is fed
+            # (claude-config#3872): they stand where the find names the folders it searches.
+            out += [Fed("find " + " ".join(fed) + " " + rest) for rest in (xargs_finds(seg) if fed else ())]
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
         except Exception:
             fed = []
