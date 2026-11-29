@@ -13,7 +13,26 @@
 #   F4  a typed patch is read when it is fed to a group, a subshell, an if or a shell string;
 #   F5  a typed patch is read for the names in its diff, rename, copy and binary headers, and
 #       refused when a header is there whose names cannot be read;
-#   F6  a folder option that names the payload folder with no slash is read.
+#   F6  a folder option that names the payload folder with no slash is read;
+#   F7  a move to a path whose missing part is followed by .. is not taken for made;
+#   F8  a script file run after a move that may not be made is read where the session is too;
+#   F9  a find that xargs runs is read when a here string or a process substitution feeds it;
+#   F10 a typed patch is read in a group whose command names its own input, and when a process
+#       substitution hands it over;
+#   F11 every header on a line of the command is read, and a name printf fills in is not one the
+#       gate can read;
+#   F12 a folder option cut short is read as git and patch take it;
+#   F13 a quoted second word that reads as a redirect is a second word;
+#   F14 a patch command beside a here document is refused in words that are true of it;
+#   F15 a chdir is never taken for made, a folder must be one that can be entered, and the reader
+#       is left as it was found;
+#   F16 the refusal for more folder changes than are followed says what to do, and a command
+#       xargs runs that the reader fails on is refused;
+#   F17 a refusal for a patch command says only what is true of the command it is printed on;
+#   F18 an echo or printf named by its path or after command types a patch too, and own input may
+#       be written with more slashes;
+#   F19 a command whose name only starts with echo or printf is no echo and no printf;
+#   and, last, that the suite makes and removes nothing when no throwaway folder can be made.
 # Each has a control beside it: a harmless command of the same shape that stays allowed.
 #
 # Every file here is a stand in under a temporary folder. The watcher is a real process with a
@@ -790,6 +809,8 @@ refused "F19 control: a real echo piped to the patch command, after a command wh
 runbash "$TAKE_BACK; echo -n a.b-c | cat" "$FIX/dev"
 refused "F19 control: an echo whose words hold a dot and a dash, piped on beside a piped patch"
 says "F19 control: and the refusal names the echo" "git apply or patch beside an echo or printf with a | after it, in one command"
+runbash "echo=1 printf '%s\\n' \"\$PATCH\" | git apply" "$FIX/dev"
+refused "F19 control: an equals sign ends the word, so a printf typed after an assignment to a variable named echo stays refused"
 
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 

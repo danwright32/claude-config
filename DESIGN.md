@@ -2698,8 +2698,10 @@ judged as a remove of each folder the `find` searches and a command it runs (`-e
 `-ok`, `-okdir`) as that command given the folder; which words are folders is read in
 `lib/shell-words.py` (`find_writes`), which takes the word after `--` as a folder and fills
 escaped braces as find does. A find that `xargs` runs, itself or in a string it hands a shell, is
-judged as that find over the words `xargs` is fed. A search that starts above a payload folder is judged as a
-remove of that folder is, and so is still left to the check after the call: refusing every
+judged as that find over the words `xargs` is fed. Where the reader fails on the command `xargs`
+is given, the whole command is refused in a checkout at risk, whatever it names (`XARGS_UNREAD`):
+it may be a find that deletes in the folders `xargs` is fed. A search that starts above a
+payload folder is judged as a remove of that folder is, and so is still left to the check after the call: refusing every
 `find . -name x -delete` at the root of a checkout would refuse the commonest tidy up there is.
 
 A folder change the shell may never make. The second reading took every `cd` for made. It is now
@@ -2708,7 +2710,9 @@ last command ended well and when it did not. A command after `&&` is judged in t
 `||` in the second, and after anything else in both. A `cd` leaves the folder it left among the
 second unless nothing makes it conditional (no reserved word before it, not inside an `if`, a
 loop, a `case` or a group in braces of its shell) and the folder it names is there to enter at
-the moment the gate reads the command. That last test is a choice: without it, `cd worktree;`
+the moment the gate reads the command, with every folder its path steps back out of by a `..`
+there as well (`way_there`: a shell refuses `cd gone/..`, though the path with the step taken out
+names a folder that is there). The test that the folder is there is a choice: without it, `cd worktree;`
 followed by a write on the next line would be refused from the primary checkout whenever the
 write names a relative payload path, and the count over recorded commands would say how often.
 An `exit` after `||` is not read as ending the shell, so `cd gone || exit 1; rm payload/x` is
@@ -2750,7 +2754,10 @@ cannot place in the folder it is applied in, so it is refused in a checkout at r
 through in a builder's own worktree. A patch applied inside a payload folder (the folder `git
 apply --directory` names is read as that folder, with the option spelled in full or cut short the
 way git and `patch` take it, `--dir=payload`), and one whose names cannot be read (a value, an
-escape, or no name at all), are refused the same way. A `git apply` or `patch` that names no
+escape, no name at all, or a name holding a percent sign in a patch a `printf` may have written,
+which is a place `printf` fills in), are refused the same way. The headers are looked for at
+every place in the command, not only at the start of a line, since one `printf` may write
+several on a line. A `git apply` or `patch` that names no
 patch file and is fed by no heredoc, `echo` or `printf` of its own pipeline may stand in a group,
 a subshell, an `if` or a string a shell runs and take what that is fed; which heredoc or echo
 that is, is not followed, so the names are looked for in the whole command, and with none found
@@ -2766,7 +2773,9 @@ b)`) and the same characters inside quotes keep the refusal as a process substit
 `git diff main -- tests | git apply -R && echo ok || echo failed` is let through. So is a typed
 patch that reaches the patch command by a route those two tests do not look for, a file, a named
 pipe, a descriptor, a coprocess or a string for `eval` (`printf ... > f || exit 1; git apply <
-f`), exactly as with no `||` in the command: a patch written to a file and applied by the same
+f`), where the gate reads no name from the command (with a payload name written plainly in it,
+the same command is refused, since the names are looked for in the whole command), exactly as
+with no `||` in the command: a patch written to a file and applied by the same
 command is left to the check after the call. The refusal also meets a command no patch is typed
 into: `git diff main -- tests
 | git apply -R && git commit -m "$(cat <<'EOF' ...)"` is refused in a checkout at risk, since
