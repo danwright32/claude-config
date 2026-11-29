@@ -2,7 +2,8 @@
 # Tests for lib/disk-writers.py, the reading of which programs are writing to the disk (claude-config#3589).
 #
 # The disk-full skill's own suite runs the reading as the skill writes it, on one good set of
-# readings, and reads its own process's count of bytes written as the check on the libproc field.
+# readings, reads its own process's count of bytes written as the check on the libproc field, and
+# runs the reading once on the real process table, printing counts only.
 # This suite runs every other path the script has: the options it refuses, each bucket of programs
 # it could not read and the line that says so, a readings file it cannot use, which must end in one
 # line saying what is wrong and exit 2, never a traceback and never a report built from half of it,
