@@ -13332,11 +13332,13 @@ echo \$(( \${RV_CLOCK_BASE:-1000} + n ))
 RVSTEP
 chmod +x "$WORK/rv1148-step-clock"
 # $1 = 1 to hand the lock on  [$2 = the read the clock prints no number from  $3 = the time the
-# clock starts at] -> the wait's exit code, the clock reads it took, and "capped" when the clock
-# had to end it. What the wait wrote to stderr is left in rv1148-step.err.
+# clock starts at  $4 = what the lock holds at the start: the first holder's pid when not given,
+# nothing at all when given empty] -> the wait's exit code, the clock reads it took, and "capped"
+# when the clock had to end it. What the wait wrote to stderr is left in rv1148-step.err.
 _rv_steplock(){
   local rc=0 capped=""
-  rm -f "$WORK/rv1148-step-n" "$WORK/rv1148-step-capped"; printf '%s\n' "${_rv_h[0]}" > "$RVF.lock"
+  rm -f "$WORK/rv1148-step-n" "$WORK/rv1148-step-capped"
+  if [ "$#" -ge 4 ] && [ -z "$4" ]; then : > "$RVF.lock"; else printf '%s\n' "${4:-${_rv_h[0]}}" > "$RVF.lock"; fi
   # A subshell of its own, so the marker, the stand ins and the clock reach nothing else in this suite.
   ( export RV_HANDOFF="$1" RV_BAD_FROM="${2:-}" RV_CLOCK_BASE="${3:-1000}" HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-step-clock"
     _rv_stand_ins
@@ -13351,6 +13353,19 @@ rv_keep="$(_rv_steplock 0)"; rv_keep_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -
 # clock would see the holder as having kept the lock for less than no time, and never give up.
 rv_badin="$(_rv_steplock 0 4 9000000000)"; rv_badin_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
 rv_badin_said=0; grep -q 'PID_LOCK_TEST_CLOCK' "$WORK/rv1148-step.err" && rv_badin_said=1
+# The same wait where there is no live holder to keep the lock, on the same clock. A lock left empty,
+# and one holding words, show the wait no holder at all, so it is timed from its first read and a
+# limit of five ends it at the sixth. A dead holder whose takeover is wedged, its break folder left
+# behind by a run killed mid takeover, is first seen at the second read as a live one is, so the wait
+# ends at the seventh. A wait that started again at each such read would end only at the clock's cap.
+# The dead pid is made here, an instant before it is used, so nothing else has had time to be given it.
+rv_empty="$(_rv_steplock 0 "" "" "")"
+rv_empty_left=changed; [ -e "$RVF.lock" ] && [ ! -s "$RVF.lock" ] && rv_empty_left=empty; rm -f "$RVF.lock"
+rv_words="$(_rv_steplock 0 "" "" "not a pid")"; rv_words_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+rv_dead_now="$(bash -c 'echo $$')"; mkdir -p "$RVF.lock.break"
+rv_deadw="$(_rv_steplock 0 "" "" "$rv_dead_now")"; rv_deadw_lock="$(cat "$RVF.lock" 2>/dev/null)"
+rv_deadw_break=gone; [ -d "$RVF.lock.break" ] && rv_deadw_break=there
+rm -rf "$RVF.lock" "$RVF.lock.break"
 kill "${_rv_h[@]}" 2>/dev/null; wait "${_rv_h[@]}" 2>/dev/null
 dbg "#3683 lock handed on: rc and clock reads '$rv_hand'; kept: '$rv_keep'; clock bad from its fourth read: '$rv_badin'"
 check "#3683 a lock passed from holder to holder is waited for past the deadline and then taken" \
@@ -13365,6 +13380,13 @@ check "#3683 and that wait ended at its deadline, never because the test clock's
   "case '$rv_keep' in *capped) false ;; *) [ \"\${rv_keep%% *}\" = 1 ] ;; esac"
 check "#3683 a lock test clock that turns bad inside the wait gives it up on that read, saying so, and never goes ahead without the lock" \
   "[ '$rv_badin' = '1 4' ] && [ '$rv_badin_said' -eq 1 ] && [ \"\$rv_badin_lock\" = '${_rv_h[0]}' ]"
+dbg "#3683 lock left empty: '$rv_empty', then $rv_empty_left; holding words: '$rv_words'; dead holder with its takeover wedged: '$rv_deadw', break folder $rv_deadw_break"
+check "#3683 a lock left empty is refused at the read where no holder has been seen for the limit, never waited on until the clock's cap, and is left empty" \
+  "[ '$rv_empty' = '1 6' ] && [ '$rv_empty_left' = empty ]"
+check "#3683 a lock holding words is refused at that same read, never waited on until the clock's cap, and is left as it was" \
+  "[ '$rv_words' = '1 6' ] && [ \"\$rv_words_lock\" = 'not a pid' ]"
+check "#3683 a dead holder whose takeover is wedged is refused at the read where it has been seen for the limit, never waited on until the clock's cap, the lock and the break folder left as they were" \
+  "[ '$rv_deadw' = '1 7' ] && [ \"\$rv_deadw_lock\" = '$rv_dead_now' ] && [ '$rv_deadw_break' = there ]"
 printf '#!/usr/bin/env bash\necho soon\n' > "$WORK/rv1148-bad-clock"; chmod +x "$WORK/rv1148-bad-clock"
 rv_badclk_rc=0
 rv_badclk="$(printf '%s\n' "$$" > "$RVF.lock"; export HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-bad-clock"; take_pid_lock "$RVF.lock" 5 2>&1)" || rv_badclk_rc=$?
@@ -13427,12 +13449,14 @@ rm -f "$RVF"
 # spinning for ever; the wait is shortened to one second so the deadline is proved in one.
 mkdir -p "$RVF.lock.break"; printf '%s\n' "$rv_dead_pid" > "$RVF.lock"
 # This one is on the real clock, where a wait that never gives up would hang until the suite's
-# ceiling. So it runs only once the control further up has shown, on the test clock and within its
-# cap on reads, that a wait for a lock one holder keeps does give up; otherwise both checks fail here.
-if [ "${rv_keep%% *}" = 1 ] && [ "${rv_keep%capped}" = "$rv_keep" ]; then
+# ceiling. So it runs only once two waits further up have been seen, on the test clock and within
+# its cap on reads, to give up at their deadline: the control, behind a live holder that keeps the
+# lock, and this same wedged takeover, behind a dead one. Otherwise both checks fail here, unrun.
+if [ "${rv_keep%% *}" = 1 ] && [ "${rv_keep%capped}" = "$rv_keep" ] \
+   && [ "${rv_deadw%% *}" = 1 ] && [ "${rv_deadw%capped}" = "$rv_deadw" ]; then
   rv_wedged_rc=0; rv_wedged="$(SYNC_LESSON_LOCK_WAIT=1 _rv1148 next-lesson)" || rv_wedged_rc=$?
 else
-  rv_wedged_rc=0; rv_wedged="not run: the control further up read '$rv_keep', so a wait for this lock was not seen to give up at its deadline"
+  rv_wedged_rc=0; rv_wedged="not run: further up, on the test clock, the control read '$rv_keep' and the wedged takeover read '$rv_deadw', so a wait for this lock was not seen to give up at its deadline both times"
 fi
 check "#1148 a takeover that cannot happen stops at its deadline" \
   "[ \"\$rv_wedged_rc\" -ne 0 ] && ! grep -qE '^L[0-9]+\$' <<< \"\$rv_wedged\""
