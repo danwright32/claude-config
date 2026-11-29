@@ -230,6 +230,9 @@ case "$1 $2" in
         printf '\n 0 pass\n 5 fail\nRan 5 tests across 1 file. [1.00s]\n'; exit 1 ;;
       *redtest-zero*)
         printf '\ntests/a.test.ts:\n'; pass_rows 2 zero; printf '\n 2 pass\n 0 fail\n'; exit 1 ;;
+      *redtest-byte*)
+        printf '\ntests/a.test.ts:\n(fail) byte > a test printing a byte that is not UTF-8 [1.00ms]\n  Received: \377\n'
+        printf '\n 0 pass\n 1 fail\n'; exit 1 ;;
       *redtest-killed*) printf '\ntests/a.test.ts:\n'; pass_rows 3 killed; exit 137 ;;
       *redtest-between*)
         printf '\ntests/a.test.ts:\n'; pass_rows 3 between
@@ -309,7 +312,7 @@ case "$line" in
 esac
 # Every line check-mods prints about the mod after its failure line, up to the next mod's.
 detail_of(){   # $1 = mod name -> the lines printed under its failure line
-  printf '%s\n' "$out" | awk -v m="check-mods: $1 failed claude plugin test" '
+  printf '%s\n' "$out" | LC_ALL=C awk -v m="check-mods: $1 failed claude plugin test" '
     index($0, m) == 1 && !done { on = 1; next }
     on && /^check-mods: [^ ]/ { on = 0; done = 1 }
     on { print }'
@@ -344,6 +347,14 @@ printf '%s\n' "$d" | grep -q "not shown here; its line above says where the whol
 printf '%s\n' "$out" | grep -q '^check-mods: zz-fine ok' \
   && check "#3924 and the mod that passed is still said after them" ok \
   || check "#3924 and the mod that passed is still said after them" "out=$(printf '%s\n' "$out" | tail -n 8)"
+# A test printing a byte that is not valid UTF-8, run on its own and in a UTF-8 locale, as on a Mac,
+# where the system awk stops at such a byte.
+M3U="$TMPROOT/m3u"; mkmod "$M3U" redtest-byte; printf 'x\n' > "$M3U/redtest-byte/hooks/a.test.ts"
+out="$(LC_ALL=en_US.UTF-8 CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3U" 2>&1)"; code=$?
+d="$(detail_of redtest-byte)"
+[ "$code" -eq 1 ] && printf '%s\n' "$d" | grep -qF '(fail) byte > a test printing a byte that is not UTF-8' && printf '%s\n' "$d" | grep -qF ' 1 fail' \
+  && check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" ok \
+  || check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" "exit=$code detail=$d"
 
 # 3b. Every mod ships its own tsconfig.json (Dan, 2026-10-04, after #638): one without it gets the
 #     copy Claude Code generates, which the sync then sends up as a local edit.

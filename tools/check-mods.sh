@@ -936,7 +936,7 @@ reason(){   # $1 = output  $2 = exit code
 # how many were not shown.
 FAIL_PART_MAX=20
 failing_part(){   # $1 = output -> the lines
-  printf '%s\n' "$1" | awk -v max="$FAIL_PART_MAX" '
+  printf '%s\n' "$1" | LC_ALL=C awk -v max="$FAIL_PART_MAX" '
     function add(s, c, b) { n++; line[n] = s; cls[n] = c; blk[n] = b }
     /^\((pass|skip|todo)\) / { inblk = 0; next }
     /^\(fail\) / {
