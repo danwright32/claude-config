@@ -822,6 +822,18 @@ run_push "$W" "git push" "GIT_REPLACE_REF_BASE=refs/alt/"
 want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE names: the push is refused"
 want_says "src/shared.ts:3: for now:" "#3939 and that refusal names the branch's own line"
 
+# A repository whose objects are SHA-256 (pull request 3939, the first review's row a43). Git asked
+# alone reads no object there, so the push is judged more strictly: main's line is read as the
+# branch's and the refusal says why. Main's hooks allow this push. This row records the stricter
+# answer given today; whether to teach the throwaway folder the object format is not decided here.
+W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939h clean)"
+if mmf_built "$W" guide/old.md && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 fixture builds" ok
+else check "#3939 SHA-256 fixture builds" "the repository was meant to hold SHA-256 objects and main's guide through one merge"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 SHA-256: a push that only merged main is refused today, the stricter answer"
+want_says "guide/old.md:2: for now:" "#3939 SHA-256: main's line is read as the branch's"
+want_says "could not set main's changes apart: git could not list the commits being pushed" "#3939 SHA-256: the refusal says why"
+
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged_main m4 clean)"
