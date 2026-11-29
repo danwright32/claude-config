@@ -1427,12 +1427,15 @@ def patch_names(text):
     return [n.strip("\"\x27") for n in names]
 
 OWN_INPUT = re.compile(r"(?:/dev/(?:stdin|fd/\d+)|/proc/(?:self|\d+)/fd/\d+|-)\Z")
+# echo or printf as the word a command opens on: bare, by a path, or after command or builtin.
+ECHO_HEAD = r"\s*(?:(?:command|builtin)\s+)*(?:[^\s()]*/)?(?:echo|printf)\b"
 
 def own_input(word):
     """Whether a word written where a patch file is named is the input the command is handed
     (-, /dev/stdin, a descriptor by its number). The patch is then whatever the command is fed,
     exactly as when no file is named."""
-    return bool(OWN_INPUT.match(os.path.normpath(word.strip("\"\x27") or "-")))
+    # normpath keeps two slashes at the start of a path, which the system reads as one.
+    return bool(OWN_INPUT.match(os.path.normpath(re.sub(r"/{2,}", "/", word.strip("\"\x27")) or "-")))
 
 def patch_command(member):
     """(the folders it moves to before it applies, in order; the folders it puts before every
@@ -1509,9 +1512,10 @@ def typed_patch(dirs, members, bodies):
         folders, before, from_file = read
         beside = None
         # A process substitution that opens on echo or printf types the patch as a pipe from
-        # one does, whether it stands where a file is named or is sent to the input.
-        if "<<" in member or re.search(r"<\(\s*(?:echo|printf)\b", member) or any(
-                "<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
+        # one does, whether it stands where a file is named or is sent to the input. =( is the
+        # form zsh writes to a file of its own; after any other character it is an assignment.
+        if "<<" in member or re.search(r"(?:<|(?<=\s)=)\(" + ECHO_HEAD, member) or any(
+                "<<" in m or re.match(ECHO_HEAD, m) for m in members[:k]):
             typed_in = "\n".join(members[:k + 1] + bodies)
             names = patch_names(typed_in)
         elif from_file:

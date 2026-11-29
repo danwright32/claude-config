@@ -2714,7 +2714,10 @@ output of `echo` or `printf` are read only for the names the patch gives, never 
 names after `+++` and `---`, and those in the headers git writes a file from with no such line
 (`diff --git`, `rename from`, `rename to`, `copy from`, `copy to`, a binary patch). A word after
 `Index:` or `***`, where `patch` also takes a name, counts only when it is a payload path: those
-two stand in ordinary text far more often than in a patch.
+two stand in ordinary text far more often than in a patch. An `echo` or `printf` counts when it
+is named by a path or written after `command` or `builtin`, in a pipe and where it opens a
+process substitution (`<(`, and `=(` as zsh writes it). A patch file named as the command's own
+input (`-`, `/dev/stdin`, a descriptor by its number, with any number of slashes) is no file.
 A name that is a payload path is judged as a write to it, and the patch as a write the gate
 cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
 through in a builder's own worktree. A patch applied inside a payload folder (the folder `git
