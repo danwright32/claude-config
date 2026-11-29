@@ -422,6 +422,33 @@ STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git pus
 if grep -q '"symbol"' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not ask an unused finding for its symbol"; fi
 if grep -qi 'lines the diff does not show' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not tell the judge the diff is not the whole file"; fi
 
+# --- claude-config#3908: nothing set in the checkout answers for git in the merge that sets main apart
+# The pushed commit and main each changed lib/nine.js, the merge of main is clean, and the line to
+# judge is in a commit of the branch's own that was never pushed. A merge driver in the
+# repository's own settings that writes the pushed file made the set apart merge already hold that
+# line, so the push read as touching no source and the judge was never asked.
+. "$DIR/lib/merged-main-fixture.sh"
+OWN_SOURCE='export const own = 22; // OWN_SOURCE_MARK'
+JUDGE_IN="$TMPROOT/judge-stdin-3908"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the branch's own line must be in lib/nine.js, which both sides changed, through one clean merge"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3908 control: a finding in the branch's own unpushed commit, in a file both sides changed, is refused"
+if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: the judge was not shown the branch's own line (or never asked)"; fi
+mmf_pushed_file_driver "$W" lib/nine.js
+if mmf_driver_answers "$W" lib/nine.js; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was not shown the branch's own line (or never asked)"; fi
+if [ -f "$JUDGE_IN" ] && ! grep -q "as main has it" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set main's line is still set apart from what the judge is shown"; fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

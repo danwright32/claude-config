@@ -723,6 +723,25 @@ W="$(mk_merged_main m3 conflict "// plain resolution text")"
 run_push "$W" "git push"
 want_rc 0 "#3015 control: a conflict resolved with no deferral is allowed"
 
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). The pushed commit
+# and main each changed src/shared.ts, the merge is clean, and the deferral is in a commit of the
+# branch's own that was never pushed. A merge driver in the repository's own settings that writes
+# the pushed file made the set apart merge already hold that line, so the gate read no line of the
+# branch's at all.
+W="$(mk_merged_main m3908 both "// the retry is good enough for now")"
+if mmf_built "$W" guide/old.md && grep -q "good enough for now" "$W/src/shared.ts" 2>/dev/null; then check "#3908 fixture builds" ok
+else check "#3908 fixture builds" "the branch's own line must be in src/shared.ts, which both sides changed, through one clean merge"; fi
+run_push "$W" "git push"
+want_rc 2 "#3908 control: a deferral in the branch's own unpushed commit, in a file both sides changed, is refused"
+want_says "src/shared.ts:3: for now:" "#3908 control: the refusal names the branch's own line"
+mmf_pushed_file_driver "$W" src/shared.ts
+if mmf_driver_answers "$W" src/shared.ts; then check "#3908 the merge driver answers git's plain merge" ok
+else check "#3908 the merge driver answers git's plain merge" "the driver did not make the plain merge hold the pushed file"; fi
+run_push "$W" "git push"
+want_rc 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+want_says "src/shared.ts:3: for now:" "#3908 and the refusal still names the branch's own line"
+case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
+
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged_main m4 clean)"

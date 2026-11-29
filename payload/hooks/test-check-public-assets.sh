@@ -426,6 +426,25 @@ want_code 2 "#3054 an asset the branch adds after the merge is still the branch'
 want_says "public/mine.svg" "#3054 the refusal names the branch's asset"
 want_silent_on "public/unused.svg" "#3054 and not main's asset beside it"
 
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). An asset is
+# referenced from line 3 of src/shared.ts, a file the pushed commit and main each changed, and a
+# commit of the branch's own that was never pushed takes that reference away. A merge driver in
+# the repository's own settings that writes the pushed file made the set apart merge already lack
+# the reference, so the asset read as dead before the push and the gate said nothing.
+W="$(mmf_repo "$(mktemp -d "$WORK/merged-mm3908.XXXXXX")" both public/unused.svg $'<svg/>\n' src/shared.ts 'const logo = "none";' 'const logo = "/logo.svg";' public/logo.svg $'<svg/>\n')"
+if mmf_built "$W" public/unused.svg && [ -f "$W/public/logo.svg" ] && ! grep -q "logo.svg" "$W/src/shared.ts"; then ok
+else bad "#3908 the fixture did not build: the branch's own unpushed commit must take away the only reference to public/logo.svg, in a file both sides changed"; fi
+run_hook "$W" "git push"
+want_code 2 "#3908 control: an asset the branch's own unpushed commit stopped referencing is refused"
+want_says "public/logo.svg: nothing references it now" "#3908 control: the refusal names the asset"
+want_says "src/shared.ts:3" "#3908 control: and the line that referenced it before this push"
+mmf_pushed_file_driver "$W" src/shared.ts
+if mmf_driver_answers "$W" src/shared.ts; then ok; else bad "#3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+run_hook "$W" "git push"
+want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+want_says "public/logo.svg: nothing references it now" "#3908 and the refusal still names the asset"
+want_silent_on "public/unused.svg" "#3908 and main's asset is still set apart"
+
 # When the merge cannot be set apart (no default branch known), the range is judged whole as
 # before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged mm3)"

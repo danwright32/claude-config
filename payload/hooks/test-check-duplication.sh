@@ -516,6 +516,21 @@ W="$(mk_merged mm3 conflict "plain resolution text")"
 run_hook "$W" "git push"
 want_eq "#3054 control: a conflict resolved with text that copies nothing is allowed" 0 "$HOOK_RC"
 
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). The pushed commit
+# and main each changed src/shared.py, the merge is clean, and the copy is in a commit of the
+# branch's own that was never pushed. A merge driver in the repository's own settings that writes
+# the pushed file made the set apart merge already hold that copy, so the gate saw no new group.
+W="$(mk_merged mm3908 both "$DUP_LINE")"
+if mmf_built "$W" src/dupe.py && grep -qF -- "$DUP_LINE" "$W/src/shared.py"; then ok; else bad "#3908 the fixture did not build: the branch's own copy must be in src/shared.py, which both sides changed, through one clean merge"; fi
+run_hook "$W" "git push"
+want_eq "#3908 control: a copy in the branch's own unpushed commit, in a file both sides changed, is refused" 2 "$HOOK_RC"
+want_has "#3908 control: the refusal names the branch's file" "src/shared.py" "$HOOK_ERR"
+mmf_pushed_file_driver "$W" src/shared.py
+if mmf_driver_answers "$W" src/shared.py; then ok; else bad "#3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+run_hook "$W" "git push"
+want_eq "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" 2 "$HOOK_RC"
+want_has "#3908 and the refusal still names the branch's file" "src/shared.py" "$HOOK_ERR"
+
 # When the merge cannot be set apart (no default branch known), the range is judged whole as
 # before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged mm4 clean)"

@@ -1177,6 +1177,29 @@ assert_contains "#3054 a line the conflict resolution adds is still the branch's
 assert_contains "#3054 and names the file the resolution added it to" 'scripts/shared.sh' "$out"
 assert_absent "#3054 and not main's file beside it" 'scripts/clean.sh' "$out"
 
+# Nothing set in the checkout answers for git in that merge (claude-config#3908). The pushed commit
+# and main each changed scripts/shared.sh, the merge is clean, and the matching line is in a commit
+# of the branch's own that was never pushed. A merge driver in the repository's own settings that
+# writes the pushed file made the set apart merge already hold that line, so nothing was raised.
+M="$(mk_merged mm3908 both "$DESTROY_LINE")"
+if mmf_built "$M" scripts/clean.sh && grep -qF -- "$DESTROY_LINE" "$M/scripts/shared.sh"; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3908 the fixture did not build"; fi
+out=$(run_hook "git push" "$M")
+assert_contains "#3908 control: a line in the branch's own unpushed commit, in a file both sides changed, raises its lesson" 'L5' "$out"
+assert_contains "#3908 control: and names the branch's file" 'scripts/shared.sh' "$out"
+# The driver is made the default for every merge (merge.default) and named in no attributes file:
+# this hook reads a file's merge attribute for a question of its own, whether the file is generated
+# (claude-config#1525), and a file it takes as generated raises no lesson whatever the merge gave.
+git -C "$M" config merge.pushedfile.driver "git show HEAD:scripts/shared.sh > %A"
+git -C "$M" config merge.default pushedfile
+if mmf_driver_answers "$M" scripts/shared.sh; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+# The control just raised this finding and the hook stays quiet on a repeat of the same one, so
+# its stamps go first, or silence here would be the cooldown's.
+rm -f "$WORK/tmp"/.claude-lessons-advisory-*
+out=$(run_hook "git push" "$M")
+assert_contains "#3908 the same push raises its lesson with a merge driver set that writes the pushed file into the merge" 'L5' "$out"
+assert_contains "#3908 and still names the branch's file" 'scripts/shared.sh' "$out"
+assert_absent "#3908 and main's file is still set apart" 'scripts/clean.sh' "$out"
+
 # When the merge cannot be set apart (no default branch known), the range is scanned whole as
 # before, never not at all, and the advice says part of it came in through the merge (L93).
 M="$(mk_merged mm3 clean)"

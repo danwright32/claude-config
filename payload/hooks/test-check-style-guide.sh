@@ -884,6 +884,25 @@ W="$(mk_merged_main_repo conflict "plain resolution text")"
 run_style_hook "$E2E" "cd $W && git push"
 want_style_code 0 "#3015 a conflict resolved with clean text is allowed"
 
+# --- nothing set in the checkout answers for git in that merge (claude-config#3908) ---
+# The pushed commit and main each changed app/shared.ts, the merge is clean, and the forbidden
+# character is in a commit of the branch's own that was never pushed. A merge driver in the
+# repository's own settings that writes the pushed file made the set apart merge already hold that
+# line, so the gate read no line of the branch's at all and let the push go.
+W="$(mk_merged_main_repo both "$BAD")"
+if mmf_built "$W" guide/old.md && grep -qF -- "$BAD" "$W/app/shared.ts"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the branch's own line must be in app/shared.ts, which both sides changed, through one clean merge"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3908 control: a forbidden character in the branch's own unpushed commit, in a file both sides changed, is refused"
+want_says "app/shared.ts" "#3908 control: the refusal names the branch's own line"
+mmf_pushed_file_driver "$W" app/shared.ts
+if mmf_driver_answers "$W" app/shared.ts; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+want_says "app/shared.ts" "#3908 and the refusal still names the branch's own line"
+want_silent_on "guide/old.md" "#3908 and main's line is still set apart"
+
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged_main_repo clean)"

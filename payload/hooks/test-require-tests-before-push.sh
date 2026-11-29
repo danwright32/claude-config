@@ -1455,6 +1455,36 @@ want_code 2 "#2028 when the merge cannot be worked out, the whole push is judged
 in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "when the merge cannot be worked out, main's change is judged too"
 want_stderr "could not set apart" "#2028 the refusal says why main's changes were judged"
 
+# --- claude-config#3908: nothing set in the checkout answers for git in that merge ------------------
+# The pushed commit and main each changed lib/nine.js, the merge is clean, and the untested change
+# is in a commit of the branch's own that was never pushed. A merge driver in the repository's own
+# settings that writes the pushed file made the set apart merge already hold that change, so the
+# judge was shown no code and no source file for it. The stub refuses whatever shows it the mark.
+. "$DIR/lib/merged-main-fixture.sh"
+OWN_UNTESTED='export const own = 22; // OWN_UNTESTED_MARK'
+BOTH_RULES="$TMPROOT/judge-rules-3908"
+printf 'OWN_UNTESTED_MARK\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 3 has no test\"]}"}' > "$BOTH_RULES"
+JUDGE_LOG="$TMPROOT/judge-log-3908a"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the branch's own untested line must be in lib/nine.js, which both sides changed, through one clean merge"; fi
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3908 control: an untested change in the branch's own unpushed commit, in a file both sides changed, is refused"
+want_stderr "lib/nine\.js line 3 has no test" "#3908 control: the refusal names the branch's change"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: the judge was not shown the branch's own line (or never called)"; fi
+mmf_pushed_file_driver "$W" lib/nine.js
+if mmf_driver_answers "$W" lib/nine.js; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3908b"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
+want_stderr "lib/nine\.js line 3 has no test" "#3908 and the refusal still names the branch's change"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was not shown the branch's own line (or never called)"; fi
+if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q "as main has it" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set main's line is still set apart from what the judge is shown"; fi
+
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate
 # refused a new mod for them alone (a new guard, 2026-11-04, for hold.ts and skew.ts). A copy
