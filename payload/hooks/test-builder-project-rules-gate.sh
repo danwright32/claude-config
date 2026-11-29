@@ -312,6 +312,14 @@ passes_silently "and so does one whose transcript is found beside a parent's nam
 RUN_IN="$T"
 held "a session started as the builder type, its transcript named by a relative path, is still held on the file" \
   "$(payload tool_name=Edit agent_type=builder transcript_path=none.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")" "$P/CLAUDE.md" "no read of"
+# That folder places a transcript path and nothing else. The file a call edits, named by a relative
+# path with no folder on the payload, is not read against it: which project it edits cannot be told.
+RUN_IN="$P"
+held "a file named by a relative path with no folder on the payload is not read against the folder the hook was started in" \
+  "$(payload tool_name=Edit agent_id=a1 agent_type=builder "agent_transcript_path=$T/none.jsonl" in.file_path=src/x.sh)" "could not tell which project"
+RUN_IN="$OUT"
+held "nor where that folder is outside any repository" \
+  "$(payload tool_name=Edit agent_id=a1 agent_type=builder "agent_transcript_path=$T/none.jsonl" in.file_path=notes/x.md)" "could not tell which project"
 RUN_IN=""
 # Where the gate cannot leave that folder it holds an agent's edit, and the main session still
 # passes at the first line. A cd that fails for / alone stands in for a folder that cannot be left.
