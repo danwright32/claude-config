@@ -53,6 +53,27 @@
 # before (lib/sync-clone.sh, sc_is_plain_copy). A call this gate cannot READ is refused there too:
 # where it writes is unknown, so the copy it was made from decides nothing.
 #
+# A destination is judged by its text AND by where it really is (claude-config#3537): the kernel is
+# asked for the real path of each one, which sees through a path by disk and file number, a link
+# that lives outside payload/ and another letter case of the folder name. A real path that cannot
+# be read, and a file with more than one name, are refused in their own words, never let through.
+# Making a link is a write, by ln, by the link command or by an inline script.
+#
+# Three routes more are read, each only ever adding a refusal (claude-config#3689): the command
+# string an inline script hands to a shell, read the way that command typed directly is; a
+# destination written as a pattern, judged as each file it matches; and the links a script FILE
+# the command runs makes. What cannot be told (a string whose program is a value, a string longer
+# than is read, a script file that cannot be read, a pattern with more files than are read) is
+# refused in words that say so and that say to run the command directly, where this gate can
+# read it.
+#
+# A command is judged in the folder the shell really runs it in (claude-config#3855). The gate
+# followed every cd and pushd it met, and a shell undoes some: one in brackets, in a pipeline or
+# sent to the background, and a pushd at its popd. Every command is judged again in each folder the
+# shell may run it in, beside the reading that was there, so this too only ever adds a refusal.
+# With it: xargs running a command that writes is given the words the pipeline before it names,
+# and a symbolic link's relative target is read from the folder the link is made in.
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
@@ -559,7 +580,9 @@ def resolve(tok, base):
         return p
     # A value only the shell knows. Counted only when its words name payload, as before, and then
     # judged as the payload write it may be, marked with a leading ? (claude-config#2128).
-    return "?" + p if re.search(r"(^|/)payload(/|$)", p) else None
+    # In any letter case: on a volume that does not tell case apart, PAYLOAD is the same folder
+    # (claude-config#3537).
+    return "?" + p if re.search(r"(^|/)payload(/|$)", p, re.I) else None
 
 def move(dest, base):
     """Where a cd to dest leaves the commands after it: a path, or the words behind UNKNOWN."""
@@ -570,15 +593,54 @@ def move(dest, base):
         return base
     return p if known else UNKNOWN + p.lstrip(UNKNOWN)
 
+def unfolded(tok, base):
+    """tok from base with its .. steps kept, when it has any and its place is known, or None. The
+    reading above folds a/b/.. into a by its words; where b is a link to a folder elsewhere the
+    system climbs out of THAT folder, so the path is also judged as written (claude-config#3537)."""
+    if ".." not in re.split(r"/+", tok.strip().strip("\"\x27")):
+        return None
+    p, known = place(tok, base)
+    if not p or not known:
+        return None
+    raw = tok.strip().strip("\"\x27")
+    if raw.startswith("~"):
+        raw = os.path.expanduser(raw)
+    if HOME:
+        raw = re.sub(r"\$(?:HOME|\{HOME\})(?![A-Za-z0-9_])", lambda m: HOME, raw)
+    raw = re.sub(r"\$(?:PWD|\{PWD\})(?![A-Za-z0-9_])", lambda m: base, raw)
+    return raw if raw.startswith("/") else os.path.join(base, raw)
+
 def add(tok, base):
     p = resolve(tok, base)
     if p:
         targets.append(p)
+        raw = unfolded(tok, base)
+        if raw and raw != p:
+            targets.append(raw)
+
+# A quoted word in a script that writes, which may be a path and does not name payload: judged
+# only by where it REALLY is, never by its words, so a link into payload or a file named by disk
+# and file number is still seen (claude-config#3537). Behind this mark the step after this reading
+# asks where it really is and drops it unless that is under a payload folder, cannot be read, or is
+# a file with more than one name: the script may be writing there, as a quoted payload path is
+# taken for a write. Text that only looks like a path ("text/plain", a web address) names nothing,
+# which is an answer, so it refuses nothing.
+MAYBE = "\x03"
+# THE TEXT A SYMBOLIC LINK HOLDS (claude-config#3775). ln -s A B writes B, and A is only the text B
+# holds. Behind this mark a path is still judged by where it is, by its words and by its real
+# path, since a link into a payload folder is a second name for it; it is never judged for how
+# many names the file there has, because making the link writes nothing through any of them.
+TEXT = "\x05"
+def add_maybe(tok, base, written=True):
+    p, known = place(tok, base)
+    if p and known:
+        raw = unfolded(tok, base)
+        targets.append(MAYBE + ("" if written else TEXT) + (raw or p))
 
 # Every line is read as shell, a heredoc body line included (Dan, 2026-11-02, "Also read heredoc
 # text", claude-config#2080). A body is data the shell never runs, so the text a > b in one can be refused
 # as a redirect; that was chosen over a reading of where a body ends that could ever hide a command
-# after it, as the pattern this gate kept did with <<'E'OF, <<END-OF and a << inside a quoted string.
+# after it, as the pattern this gate kept did with <<E"OF", <<END-OF and a << inside a quoted string.
 # Where a body really ends is read by lib/shell-words.py, below, for the commands the shell runs.
 #
 # Two narrowings. The single quoted arguments of a plain printf or echo (claude-config#3152,
@@ -789,10 +851,335 @@ except Exception:
 # Commands whose arguments ARE what they write. Scanned per segment, in order, so a read in one
 # segment is not blamed on a write in the next, and a cd moves where the rest resolve.
 WRITERS = ("tee", "cp", "mv", "rm", "touch", "mkdir", "patch", "install", "rsync", "truncate",
-           "ln", "ditto", "unlink", "rmdir")
+           "ln", "link", "ditto", "unlink", "rmdir")
+
+# WHAT A COMMAND WRITES, ASKED IN ONE PLACE (claude-config#3775). The three functions below were
+# the body of the loop that judges a typed command. They are functions so that a command an inline
+# script runs from a list of words is asked the same questions by the same code, never by patterns
+# kept beside it: two reviews in a row each found a typed form such patterns did not mirror.
+def past_launchers(words):
+    """The command name and the arguments of a command, past the launchers that run the command
+    after them: sudo, env, nohup, timeout, xargs and the rest (lib/shell-words.py RUNNERS,
+    claude-config#1478), so sudo cp x payload/y is the copy it runs."""
+    try:
+        past = _sw.command_rest(" ".join(words))[0].split() or words
+    except Exception:
+        past = words
+    return past[0].lstrip("(").rsplit("/", 1)[-1], past[1:]
+
+def git_writes(found, base):
+    """Each path a git command rewrites, with the directory it resolves in. found is what
+    git_command read: the subcommand, the options before it and the words after it."""
+    gbase, (sub, front, rest) = base, found
+    # Past the options git itself takes to the subcommand: -C names the directory the paths
+    # resolve against, and the others that take a value are not the subcommand.
+    i = 0
+    while i < len(front):
+        if front[i] == "-C" and i + 1 < len(front):
+            gbase = move(front[i + 1], gbase)
+        i += 2 if front[i] in GIT_VALUED else 1
+    if sub not in GIT_WRITERS:
+        return []
+    # checkout and restore name a branch or commit before the -- separator, and only the paths
+    # after it are rewritten; a bare git checkout main switches branches and names no path.
+    if sub == "restore":
+        # --staged alone rewrites the index, never the file; -s/--source names a commit.
+        if ("--staged" in rest or "-S" in rest) and not ("--worktree" in rest or "-W" in rest):
+            rest = []
+        kept, skip = [], False
+        for w in rest:
+            if skip:
+                skip = False
+            elif w in ("-s", "--source"):
+                skip = True
+            elif w != "--":
+                kept.append(w)
+        rest = kept
+    elif sub == "checkout" and "--" in rest:
+        rest = rest[rest.index("--") + 1:]
+    elif sub == "checkout":
+        rest = []
+    return [(w, gbase) for w in rest if not w.startswith("-")]
+
+def plain_writes(head, args):
+    """The words a command that is not git writes to. A flag is never a path, so none is given."""
+    if head == "sed" and any(w == "-i" or w.startswith("-i") for w in args):
+        return [w for w in args if not w.startswith("-")]
+    if head in ("perl", "ruby") and any(re.match(r"^-[A-Za-z]*i", w) for w in args):
+        return [w for w in args if not w.startswith("-")]
+    if head == "dd":
+        return [w[3:] for w in args if w.startswith("of=")]
+    if head in WRITERS:
+        return [w for w in args if not w.startswith("-")]
+    return []
+
+# A SYMBOLIC LINK READS ITS TARGET FROM ITS OWN FOLDER (claude-config#3855). The system resolves a
+# relative target from the folder the link is in, never from where the command ran, and every word
+# of ln was read from where the command ran. So ln -s payload/hooks ../l5, run in the tests folder
+# of a checkout, made a second name for the payload folder beside the checkout and was let through
+# (found in the review of 2026-11-27, on stand in files). The target is now ALSO read from the
+# folder the link is made in: the folder of the last word, and that word itself, since ln makes
+# the link inside it when it is a folder. A target written in full, or from the home folder, reads
+# the same from anywhere. A hard link names a file from where the command runs, as it was read.
+def from_link(target, folders, base):
+    """(target, folder) for each folder a symbolic link is made in, when its target is relative."""
+    t = target.strip().strip("\"\x27")
+    if not t or t[0] in "/~$`":
+        return []
+    out = []
+    for f in folders:
+        b = move(f, base) if f.strip().strip("\"\x27") else base
+        if b != base and (target, b) not in out:
+            out.append((target, b))
+    return out
+
+def link_reads(head, args, base):
+    """What ln -s writes besides its words read where it runs: each relative target, read from the
+    folder its link is made in."""
+    if head != "ln" or not any(a == "--symbolic" or re.match(r"-[A-Za-z]*s", a) for a in args):
+        return []
+    names, into, k = [], None, 0
+    while k < len(args):
+        a = args[k]
+        if a in ("-t", "--target-directory") and k + 1 < len(args):
+            into, k = args[k + 1], k + 1
+        elif a.startswith("--target-directory="):
+            into = a.split("=", 1)[1]
+        elif not a.startswith("-"):
+            names.append(a)
+        k += 1
+    if into is not None:
+        folders, targets = [into], names
+    elif len(names) > 1:
+        last = names[-1].strip().strip("\"\x27")
+        folders, targets = [os.path.dirname(last.rstrip("/")), last], names[:-1]
+    else:
+        return []
+    out = []
+    for t in targets:
+        out += from_link(t, folders, base)
+    return out
+
+# The same for a link an inline script or a script file makes by a call given two quoted words:
+# os.symlink and node symlinkSync (the target, then the link), ruby File.symlink and FileUtils
+# ln_s, perl and php symlink, and a path object linking to a target (the link, then the target).
+# A call given a value for either word names nothing to read here, and is judged by its words.
+QUOTED_WORD = r"[rbuRBU]{0,2}\\?[\"\x27]([^\"\x27\n]+?)\\?[\"\x27]"
+LINK_PAIR = re.compile(r"(?:symlink(?:Sync)?|ln_sf?)\s*\(?\s*" + QUOTED_WORD + r"\s*,\s*" + QUOTED_WORD)
+LINK_TO = re.compile(QUOTED_WORD + r"\s*\)\s*\.symlink_to\(\s*" + QUOTED_WORD)
+def script_link_reads(text, base):
+    """(target, folder) for each symbolic link a script text makes from two quoted words."""
+    pairs = [(m.group(1), m.group(2)) for m in LINK_PAIR.finditer(text)]
+    pairs += [(m.group(2), m.group(1)) for m in LINK_TO.finditer(text)]
+    out = []
+    for target, link in pairs:
+        out += from_link(target, [os.path.dirname(link.rstrip("/")), link], base)
+    return out
+
+SEP = r"&&|\|\||;|\||\n"
+
+# A COMMAND XARGS RUNS IS GIVEN ITS WORDS BY THE PIPELINE BEFORE IT (claude-config#3855). xargs is
+# read as a launcher, so xargs rm payload/x is the remove it runs, but in echo payload/x | xargs rm
+# the remove was read with no words and nothing was judged (found in the review of 2026-11-27).
+# So after an xargs that runs a command that writes to its words, one more segment is read: that
+# command with every word the commands before it in the pipeline name, which the loop below judges
+# as it judges the typed form. Whether the command writes is asked of the same functions the loop
+# asks. Words the pipeline reads from a file (xargs rm < list) are in no word of the command, and
+# are left to the check after the call.
+class Fed(str):
+    """A segment put together here, never one the command holds: it fills nothing in placed_own."""
+
+def fed_words(seg):
+    """The words a command of a pipeline names, which an xargs after it may be given."""
+    words = seg.split()
+    k = 0
+    while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
+        k += 1
+    if k >= len(words):
+        return []
+    return [w for w in past_launchers(words[k:])[1] if not w.startswith("-") and not re.match(r"[0-9&]*[<>]", w)]
+
+def xargs_writes(seg):
+    """Whether seg is xargs running a command that writes to the words it is given."""
+    words = seg.split()
+    k = 0
+    while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
+        k += 1
+    names = [w.lstrip("({").rsplit("/", 1)[-1] for w in words[k:]]
+    if "xargs" not in names:
+        return False
+    at = k + names.index("xargs")
+    # xargs is the command here, past sudo and the like, never a word given to another command:
+    # a word put in its place is read as the command.
+    fed = "\x05"
+    if past_launchers(words[k:at] + [fed])[0] != fed:
+        return False
+    head, args = past_launchers(words[k:])
+    if head == "xargs":
+        head, args = past_launchers(words[at + 1:]) if words[at + 1:] else ("", [])
+    found = git_command([head] + args) if head else None
+    if found:
+        return bool(git_writes((found[0], found[1], list(found[2]) + [fed]), cwd))
+    return bool(head) and bool(plain_writes(head, args + [fed]))
+
+def segments_of(text):
+    """text cut into segments at each separator, as it always was, with one more after each xargs
+    that runs a command that writes: that command given the words the pipeline before it names."""
+    bits = re.split("(" + SEP + ")", text)
+    out, fed = [], []
+    for i in range(0, len(bits), 2):
+        seg = bits[i]
+        out.append(seg)
+        try:
+            if fed and xargs_writes(seg):
+                out.append(Fed(seg + " " + " ".join(fed)))
+            fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
+        except Exception:
+            fed = []
+    return out
+
+# WHERE THE SHELL REALLY RUNS EACH COMMAND (claude-config#3855).
+#
+# The loop below follows every cd and pushd it meets, in the order they are written. The shell does
+# not keep every one: a cd in brackets, in a substitution, in a member of a pipeline or in a
+# command sent to the background moves a shell of its own and ends with it, and a popd goes back
+# to where its pushd was made. So after (cd /elsewhere); or pushd /elsewhere; popd; the loop judged
+# the commands after it in the other folder while the shell ran them where the session was, and a
+# write under payload/ from the primary checkout was let through with no words (found in the
+# review of 2026-11-27, on stand in files).
+#
+# Which folder changes a shell undoes is asked of lib/shell-words.py, the reader every gate shares
+# (commands): it keeps a folder for each shell a command opens and drops it when that shell ends,
+# and says how each command ended. It reads cd alone. A pushd and a popd it does not know, so that
+# one rule is kept here, read the way it reads a cd (stack_change), over the same shells.
+#
+# What comes back is every folder the shell MAY run a command in, since two things cannot be read
+# from the command. A shell set to keep every cd on its list of folders (zsh autopushd) goes back
+# on a popd that a plain shell refuses. And the last command of a pipeline runs in the session
+# shell in zsh and in a shell of its own in bash. Each is followed both ways.
+#
+# This reading is ADDED to the reading the loop makes, never put in its place: the loop still judges
+# every segment in the folder it always believed, so nothing it refused is let through by this.
+WORLDS_MAX = 16
+STACK_ENTRY = re.compile(r"[+-][0-9]+\Z")
+
+def stack_change(text):
+    """(pushd or popd, the word it is given or None) for a command that is one, read the way
+    lib/shell-words.py reads a cd (cd_target), or None."""
+    text = _sw.spaced(_sw.join_continuations(text))
+    try:
+        words = _sw.shell_split(text)
+    except ValueError:
+        words = text.split()
+    i, n = 0, len(words)
+    while i < n and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+        i += 1
+    if i >= n or words[i] not in ("pushd", "popd"):
+        return None
+    what, dest = words[i], None
+    i += 1
+    while i < n and dest is None:
+        w = words[i]
+        if re.match(r"\d*[<>]", w):
+            # A redirect is not the folder, and neither is the word it sends its output to.
+            i += 2 if re.fullmatch(r"\d*[<>]+&?", w) else 1
+            continue
+        if STACK_ENTRY.match(w) or (what == "pushd" and not w.startswith("-")):
+            dest = w
+        i += 1
+    return what, dest
+
+def stepped(world, change):
+    """One way the shell may be after a folder change: (the folder it is in, the folders pushd
+    left, whether this shell keeps every cd on that list too)."""
+    d, stack, keeps = world
+    what, dest = change
+    if dest is not None and STACK_ENTRY.match(dest):
+        # An entry of the list by its number, written as the shell writes one: only it knows it.
+        return (UNKNOWN + "~" + dest, stack, keeps)
+    if what == "cd":
+        return (move(dest, d), stack + (d,) if keeps else stack, keeps)
+    if what == "pushd" and dest is not None:
+        return (move(dest, d), stack + (d,), keeps)
+    if what == "pushd":
+        # With no word it swaps the folder with the last one left.
+        return (stack[-1], stack[:-1] + (d,), keeps) if stack else world
+    return (stack[-1], stack[:-1], keeps) if stack else world
+
+def shell_runs(text, start, shown=None, depth=0):
+    """(folders, text) for each pipeline text runs, each string one of its commands hands a shell
+    and each heredoc body it holds, with every folder the shell may run it in. shown is text with
+    the bodies that are only copied blanked, and is where a body is read from. Raises when the
+    shared reader cannot vouch for its reading, so the caller judges every folder there is."""
+    parts, spans, heredocs, unsure = [], [], [], []
+    found = _sw.commands(text, "", heredocs=heredocs, parts=parts, spans=spans, unsure=unsure)
+    if unsure or len(found) != len(parts) or len(heredocs) != len(spans):
+        raise ValueError("a reading lib/shell-words.py does not vouch for")
+    shells = {0: {"worlds": [(start, (), False), (start, (), True)], "pipe": [], "in": None, "piped": False}}
+    def folders(worlds):
+        out = []
+        for w in worlds:
+            if w[0] not in out:
+                out.append(w[0])
+        return out
+    out, ran_in = [], []
+    for (_, t), p in zip(found, parts):
+        scope = p["scope"]
+        f = shells.get(scope[-1])
+        if f is None:
+            # A shell of its own starts where the shell that opened it is, and what it changes ends
+            # with it: nothing is ever copied back.
+            opened_by = next(shells[i] for i in reversed(scope[:-1]) if i in shells)
+            f = shells[scope[-1]] = {"worlds": list(opened_by["worlds"]), "pipe": [], "in": None, "piped": False}
+        worlds = f["worlds"]
+        ran_in.append(folders(worlds))
+        if f["in"] is None:
+            f["in"] = folders(worlds)
+        f["pipe"].append(t)
+        if p["how"] == "|":
+            f["piped"] = True
+            continue
+        dirs, members, piped = f["in"], f["pipe"], f["piped"]
+        f["pipe"], f["in"], f["piped"] = [], None, False
+        out.append((dirs, " | ".join(members)))
+        if depth < 4:
+            for member in members:
+                try:
+                    string = _sw.wrapped(_sw.command_rest(member)[0])
+                except Exception:
+                    string = None
+                # Outside the try: a string the reader cannot vouch for raises here, to the caller,
+                # so the whole command is judged in every folder as one it cannot read is. Caught
+                # here, the string was read by nothing new and said nothing (L42).
+                if string and string[1] is not None:
+                    for d in dirs:
+                        out += shell_runs(string[1], d, None, depth + 1)
+        target = _sw.cd_target(t)
+        change = ("cd", target) if target is not None else stack_change(t)
+        if change is None or p["how"] == "&":
+            continue
+        moved = [stepped(w, change) for w in worlds]
+        f["worlds"] = []
+        for w in (worlds + moved if piped else moved):
+            if w not in f["worlds"]:
+                f["worlds"].append(w)
+        if len(f["worlds"]) > WORLDS_MAX:
+            raise ValueError("more ways than are followed")
+    for f in shells.values():
+        if f["pipe"]:
+            out.append((f["in"], " | ".join(f["pipe"])))
+    for opener, body_start, body_end in spans:
+        at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
+        if at is None:
+            raise ValueError("a heredoc body no command was found for")
+        out.append((ran_in[at], (shown if shown is not None else text)[body_start:body_end]))
+    return out
+
 base = cwd
 CD_TO = object()  # marks a segment that is a directory the commands after it run in
-segments = re.split(r"&&|\|\||;|\||\n", shell_text)
+AGAIN = object()  # marks segments added by claude-config#3855, read after every segment read before it
+crude = segments_of(shell_text)
+segments = list(crude)
 # The commands a shell runs from its -c string, eval from its words and env -S from its string
 # (claude-config#1478), read by lib/shell-words.py as commands of their own, each after a cd to the
 # directory it runs in, so a cd inside one moves only what follows it there. Only added to the
@@ -823,7 +1210,7 @@ except Exception:
         for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
             last = move(m.group(1), last)
             bases += [move(m.group(1), cwd), last]
-        for m in re.finditer(r"[^\s\"\x27;&|<>()]*payload/[^\s\"\x27;&|<>()]*", cmd):
+        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", cmd):
             for b in bases:
                 add(m.group(0), b)
 # An inline script that can write, and names a payload path. Most of this repo own payload edits
@@ -833,15 +1220,401 @@ WRITE_CALLS = (r"open\([^)]*,\s*[\"\x27][^\"\x27]*[wax+]", r"\.write_(text|bytes
                r"shutil\.(copy|copy2|copyfile|copytree|move|rmtree)\(",
                r"os\.(replace|rename|remove|unlink|makedirs|mkdir|rmdir)\(", r"\.unlink\(",
                r"\.rename\(", r"\.touch\(", r"writeFileSync|appendFileSync|File\.write")
+# MAKING A LINK IS A WRITE (claude-config#3537). A hard link or a symbolic link is a second name
+# for a payload file, and a write through that name names no payload folder. So the call that makes
+# one is refused where its script names a payload path, as ln is among the commands below: os.link,
+# os.symlink, a path object linking to or from another, the Sync forms node has, File and FileUtils
+# in ruby, link and symlink called bare as perl and php call them, with or without brackets, and a
+# script that runs ln itself. Never readlink or unlink, which hold the same letters: the first
+# reads, and the second is in the list above.
+LINK_CALLS = (r"\.(?:sym|hard)?link(?:Sync|_to)?\(",
+              r"(?<![A-Za-z0-9_.])(?:sym)?link(?:Sync)?\(",
+              r"File\.(?:sym)?link\b|FileUtils\.(?:ln|link|symlink)",
+              r"(?:^|[\s;&|(])(?:perl|ruby|php)\b[^\n]*?(?<![A-Za-z0-9_.])(?:sym)?link\s+[\"\x27$@]",
+              r"[\[(,]\s*[\"\x27]ln[\"\x27]\s*[,\])]")
+WRITE_CALLS += LINK_CALLS
+# A script that runs a command from a list of words, as subprocess is given one, is read further
+# down (word_lists, claude-config#3689 and #3775): no pattern for it is kept in this list.
+# A script that runs ln as one string (os.system, subprocess, perl and ruby system, with or
+# without brackets): the words of that string are what ln is given, so each is judged as a
+# destination below, as the arguments of ln itself are. Only after a call that runs a command,
+# never any quoted text starting with ln: a search of a payload file for those letters reads.
+LN_STRING = r"(?:system|popen|Popen|exec[a-z]*|spawn[A-Za-z]*|run|call|check_call|check_output|getoutput)\s*\(?\s*[\"\x27](ln\s[^\"\x27]*)[\"\x27]"
 WRITE_SCRIPT = any(re.search(p, shell_text) for p in WRITE_CALLS)
-SCRIPT_PATH = r"[\"\x27]([^\"\x27\s]*payload/[^\"\x27\s]*)[\"\x27]"
+# payload in any letter case: a volume that does not tell case apart opens the same folder.
+SCRIPT_PATH = r"[\"\x27]([^\"\x27\s]*(?i:payload)/[^\"\x27\s]*)[\"\x27]"
+# Any other quoted word holding a slash, or starting at the home folder: it may be a path.
+MAYBE_PATH = r"[\"\x27]((?:~|[^\"\x27\s]*/)[^\"\x27\s]*)[\"\x27]"
 # The original single line form, kept: a literal opened for writing in place.
 OPENED_PATH = r"open\(\s*([\"\x27][^\"\x27]+[\"\x27])\s*,\s*[\"\x27][wa]"
+
+# A COMMAND STRING AN INLINE SCRIPT HANDS TO A SHELL IS A COMMAND (claude-config#3689).
+#
+# os.system, subprocess given one string, perl, ruby, php and awk system, node execSync: each runs
+# the words of a quoted string as a shell command, and nothing above read them, because a quoted
+# word with a space in it is no payload path to SCRIPT_PATH. LN_STRING read such a string for ln
+# alone. On stand in files, a copy, a move, a remove and a redirect through a link were each let
+# through from inside one.
+#
+# So the string is read the way a command typed directly is, by the same two readers and no third:
+# it is cut into commands by lib/shell-words.py, the reader every gate shares, and each is judged by
+# the loop below, the one that judges a typed command, in the directory the script runs in. The
+# string is ADDED to what is read: every segment read before is still read. That alone did not
+# keep every refusal. The segments of a string also filled the set of paths the read of the whole
+# command leaves out, and a write the gate on main refused was let through that way until the
+# string was given no say in that set (placed_own, below). With that, the 99 made up commands of
+# the review of 2026-11-27 hold none that main refuses and this gate lets through; that is a
+# measurement over those commands, and no proof for every command (L42).
+#
+# A string put together as the script runs is read as far as its words go, each value marked as
+# one only the shell knows, so a path with one in it is judged as a typed path holding a variable
+# is. Where the PROGRAM is a value (os.system(cmd), f"{tool} a b"), what will run cannot be told,
+# and that is refused in its own words (UNTOLD) when the call names a payload/ path or runs inside
+# one: the same narrowing an unreadable call gets above, so a script in another project that runs
+# a value is not refused for a config it never touches.
+#
+# Held to a count: at most STRINGS_MAX strings are read from one command, a string inside a string
+# included, and one more is refused as a command this gate could not finish reading.
+UNTOLD = "\x04"
+STRINGS_MAX = 256
+HOLE = "$_"
+NAMES_PAYLOAD = r"(?i)(?:^|[^A-Za-z0-9_.-])payload/|/payload(?:$|[^A-Za-z0-9_.-])"
+IN_PAYLOAD = r"(?i)(?:^|/)payload(?:/|$)"
+QUOTE = r"(\\?(?:\"\"\"|\x27\x27\x27|[\"\x27]))"
+RUN_NAME = (r"(?<![A-Za-z0-9_])(?:system|popen|Popen|exec[A-Za-z]*|spawn[A-Za-z]*|run|call|check_call"
+            r"|check_output|getoutput|getstatusoutput|shell_exec|passthru|proc_open|do\s+shell\s+script)")
+# A shell named as the first word of a list, with its -c: the word after is its command string.
+SHELL_LIST = r"[\"\x27](?:[^\"\x27\s]*/)?(?:ba|z|da|k)?sh[\"\x27]\s*,\s*\[?\s*[\"\x27]-[a-z]*c[\"\x27]\s*,\s*"
+# A string of up to STRING_CHARS characters, so that a quote that never closes costs each call that
+# opens one a bounded search, never the rest of a long command. In the string, a backslash is only
+# ever read together with the character after it, and anything else alone: were a backslash also
+# readable alone, a run of them before a quote that never closes could be read in a number of ways
+# that doubles every two characters, and the search would never end.
+STRING_CHARS = 4000
+RUN_STRING = re.compile(r"(?:" + RUN_NAME + r"\s*(\(?)\s*|" + SHELL_LIST + r")([rbuRBUfF]{0,2})" + QUOTE
+                        + r"((?:\\.|(?!\3)[^\\]){0,%d}?)\3\s*(\.format\b|[+%%.])?" % STRING_CHARS, re.S)
+# Where such a string OPENS. One that opens with more than STRING_CHARS characters after it and
+# does not close within them is one the bound cut off: refused as untold, never let through unread
+# (L42). Only then: in a shorter command a quote that never closes is no string a script runs, as
+# the script would not parse, and is most often a quote of the shell read as one opening, the
+# closing quote of grep -n "system" or "os.system(".
+RUN_OPEN = re.compile(r"(?:" + RUN_NAME + r"\s*(\(?)\s*|" + SHELL_LIST + r")([rbuRBUfF]{0,2})" + QUOTE, re.S)
+UNTOLD_LONG = ("payload-write-gate.sh could not tell what that string will run: it reads a command string an "
+               "inline script hands to a shell only up to %d characters, and this one goes on past that "
+               "without its quote closing." % STRING_CHARS)
+# perl, ruby and php run a command written in backquotes, or after qx or %x. Read only in a command
+# that runs one of them on an inline script, never wherever the word appears: a template string in
+# node is written in backquotes too, and so is Markdown.
+TICK_LANGUAGE = re.compile(r"(?:^|[^A-Za-z0-9_.-])(?:(?:perl|ruby)\s+(?:-\S+\s+)*-[A-Za-z0-9]*e"
+                           r"|php\s+(?:-\S+\s+)*-r|(?:perl|ruby|php)\s+(?:-\S+\s+)*(?:-(?:\s|$)|<<))")
+TICKED = re.compile(r"`([^`\n]+)`|(?:qx|%x)\s*[({\[<|/!]([^)}\]>|/!\n]+)[)}\]>|/!]")
+# A call that hands a shell a value, where no string can be read at all. Never one whose value
+# starts with a dot: os.system(...) is how prose writes the call.
+RUN_VALUE = re.compile(
+    r"(?<![A-Za-z0-9_])((?:os\.system|os\.popen|subprocess\.(?:run|call|check_call|check_output|Popen"
+    r"|getoutput|getstatusoutput)|commands\.getoutput|child_process\.exec|execSync|execFileSync|spawnSync"
+    r"|shell_exec|passthru|proc_open|system|popen)\s*\(\s*(?![rbuRBUfF]{0,2}\\?[\"\x27])(?!\[)"
+    r"[^\s,).\"\x27][^,)\n]{0,60}\)?|system\s+[$@][A-Za-z_{][^\s;]{0,60})")
+ALL_BASES = [cwd]
+_last = cwd
+for m in re.finditer(r"(?:^|[\s;&|(])(?:cd|pushd)\s+([^\s;&|<>()]+)", cmd):
+    _last = move(m.group(1), _last)
+    for b in (move(m.group(1), cwd), _last):
+        if b not in ALL_BASES:
+            ALL_BASES.append(b)
+
+def untold(what, about, base):
+    """Note a part of the command this gate could not tell the writes of, when the call names a
+    payload path or runs inside a payload folder."""
+    if re.search(NAMES_PAYLOAD, cmd) or re.search(IN_PAYLOAD, base.lstrip(UNKNOWN)):
+        t = UNTOLD + re.sub(r"\s+", " ", what) + "\t" + re.sub(r"\s+", " ", about) + "\t"
+        if t not in targets:
+            targets.append(t)
+
+UNTOLD_STRING = ("payload-write-gate.sh could not tell what that string will run: it is put together as the "
+                 "script runs (a value, or a program word that is filled in), so a copy, move, redirect or "
+                 "remove in it cannot be read from the command.")
+
+def told(prefix, body, tail):
+    """The readings of a string a script hands a shell: its words, with each value the script fills
+    in marked as one only the shell knows, as written and with its escaped quotes undone."""
+    outs = []
+    b = re.sub(r"#\{[^{}\n]*\}", HOLE, body)
+    if "f" in prefix.lower() or tail == ".format":
+        b = re.sub(r"\{[^{}\n]*\}", HOLE, b)
+    if tail == "%":
+        b = re.sub(r"%(?:\([^)\n]*\))?[-0-9.]*[sdrif]", HOLE, b)
+    for v in (b, re.sub(r"\\([\"\x27\\])", r"\1", b)):
+        for w in ((v, v + HOLE) if tail in ("+", ".") else (v,)):
+            if w not in outs:
+                outs.append(w)
+    return outs
+
+def string_segments(text, b):
+    """The segments of one command string, run in directory b: its own, cut as a typed command is,
+    and those of each command a shell inside it runs, as the whole command has them above."""
+    own = segments_of(text)
+    out = [(CD_TO, b)] + own
+    try:
+        for d, inner, _, _, depth in _sw.every_command(text):
+            if depth > 0 or "$(" in text or "`" in text or "<<" in text:
+                out += [(CD_TO, move(d, b) if d else b)] + re.split(SEP, inner)
+    except Exception:
+        for m in re.finditer(r"[^\s\"\x27;&|<>()]*(?i:payload)/[^\s\"\x27;&|<>()]*", text):
+            add(m.group(0), b)
+    # And each command of the string in the folder the shell really runs it in (claude-config#3855,
+    # shell_runs). A string that reading cannot vouch for has each segment judged where the string
+    # starts as well, whatever cd it holds.
+    # Held back behind the AGAIN mark, as the same reading of the whole command is (below).
+    again = []
+    try:
+        for dirs, inner in shell_runs(text, b):
+            for d in dirs:
+                again += [(CD_TO, d)] + segments_of(inner)
+    except Exception:
+        again = []
+        for seg in own:
+            again += [(CD_TO, b), seg]
+    out.append((AGAIN, again))
+    return out
+
+def program_is_value(text):
+    """Whether a command in text names its program by a value, so what runs cannot be told. A
+    reading of it that fails is not one that found a program, so that cannot be told either (L11)."""
+    try:
+        for _, inner, _, why, _ in _sw.every_command(text):
+            w = _sw.first_word(_sw.command_rest(inner)[0])[0]
+            if (w and w[0] in "$`") or why == _sw.WHY_VARIABLE:
+                return True
+    except Exception:
+        return True
+    return False
+
+# A COMMAND AN INLINE SCRIPT RUNS FROM A LIST OF WORDS IS A COMMAND TOO (claude-config#3775).
+#
+# subprocess given a list, node spawnSync given a program and a list, perl and ruby system given
+# several words: each runs its first word with the rest as arguments. 3747 judged a list by a
+# pattern of its own, a list that STARTS with one of a set of commands, and on 2026-11-26, on stand
+# in files, 19 forms the typed reading refuses went through with exit 0 from a list beside a payload
+# path: patch, an in place sed, perl and ruby, a dd writing to of=, git checkout, restore, rm and mv,
+# and a remove or a move after sudo, env, nohup and timeout.
+#
+# So a list is no longer judged by a pattern. Its words are put together as the command they are
+# and handed to the reading a command string gets (string_segments, above), which is the loop that
+# judges a typed command. And whether the list writes at all, which decides whether a payload path
+# quoted elsewhere in the script is taken for where it writes (WRITE_SCRIPT), is asked of the same
+# three functions that loop asks. One judge, so nothing here can fall behind it.
+#
+# Two things are this route alone, because a list has no typed form to share them with. Finding the
+# list: an opening bracket, a quoted first word and a comma, the test 3747 had, so every list it
+# counted is still counted. And a word that is a value the script fills in: it is read as one only
+# the shell knows (HOLE), as a value in a command string is. Only a list that writes is handed on
+# and counted toward STRINGS_MAX, so a script full of calls that take quoted words costs nothing.
+import shlex
+LIST_OPEN = re.compile(r"[\[(]\s*(?=[rbuRBUfF]{0,2}[\"\x27])")
+LIST_STRING = re.compile(r"([rbuRBUfF]{0,2})([\"\x27])((?:\\.|(?!\2)[^\\\n]){0,400}?)\2")
+LIST_VALUE = re.compile(r"[^,\"\x27\[\](){}\s]+")
+LIST_GAP = re.compile(r"\s*")
+LIST_WORDS_MAX = 64
+
+def word_lists(text):
+    """(the text of the list, the command its words make) for each list of words in text."""
+    out = []
+    for m in LIST_OPEN.finditer(text):
+        i, words, promised = m.end(), [], False
+        while len(words) < LIST_WORDS_MAX:
+            s = LIST_STRING.match(text, i)
+            v = None if s else LIST_VALUE.match(text, i)
+            if s:
+                word = re.sub(r"\\([\"\x27\\])", r"\1", s.group(3))
+                holed = re.sub(r"\{[^{}\n]*\}", HOLE, word) if "f" in s.group(1).lower() else word
+                word, i = (shlex.quote(word) if holed == word else holed), s.end()
+            elif v:
+                word, i = HOLE, v.end()
+            else:
+                break
+            promised = False
+            j = LIST_GAP.match(text, i).end()
+            if text[j:j + 1] != ",":
+                # The end of the list, or a word with more joined to it (a value, a call): what is
+                # joined is one only the script knows, and the reading of the list stops there.
+                words.append(word if text[j:j + 1] in ("]", ")", "") else word + HOLE)
+                i = j
+                break
+            # A comma promises a word. A list opened straight after one, as node is given a program
+            # and then its arguments, goes on with the same command.
+            words.append(word)
+            promised = True
+            i = LIST_GAP.match(text, j + 1).end()
+            if text[i:i + 1] == "[":
+                i = LIST_GAP.match(text, i + 1).end()
+        if promised:
+            words.append(HOLE)
+        if len(words) > 1:
+            out.append((text[m.start():i], " ".join(words)))
+    return out
+
+def list_writes(command):
+    """Whether the command a list of words makes writes to any of its words: asked of the functions
+    the loop that judges a typed command asks, on the words that loop would see."""
+    words = command.split()
+    found = git_command(words)
+    if found:
+        return bool(git_writes(found, cwd))
+    return bool(plain_writes(*past_launchers(words)))
+
+# A script holding a list that writes, and naming a payload path, is one that may write there, as
+# a script holding any other writing call is. A reading of the lists that fails is taken for one
+# that found a write, the reading that sees more writes, never fewer (L42).
+try:
+    WRITE_SCRIPT = WRITE_SCRIPT or any(list_writes(c) for _, c in word_lists(shell_text))
+except Exception:
+    WRITE_SCRIPT = True
+
+strings_read = [0]
+strings_ran = set()
+def read_strings(text, bases, cut):
+    """The segments to read for every command string in text that a script hands a shell. cut asks
+    for the strings holding a command separator, which the cut into segments splits, and not cut
+    for the rest, which a segment holds whole."""
+    out = []
+    # Whether a string whose program is a value is refused as untold: only one a call hands over in
+    # brackets, a list naming a shell, or perl system and exec, which take none. A word such as run
+    # or call straight before a quote is as often a shell function given a value, or prose, and a
+    # string in backquotes as often a template: their words are read, and nothing more is claimed.
+    found = [(m.group(2), m.group(4), m.group(5) or "", m.group(0),
+              m.group(1) != "" or re.match(r"(?:system|exec)\b", m.group(0)) is not None)
+             for m in RUN_STRING.finditer(text)]
+    if TICK_LANGUAGE.search(cmd):
+        found += [("", m.group(1) or m.group(2), "", m.group(0), False) for m in TICKED.finditer(text)]
+    # A string the bound cut off (RUN_OPEN). Asked of the whole command only: a segment is cut at
+    # every separator, those inside a string included, so in a segment a string that closes can look open.
+    # And only of a string a call hands over, by the same test as a value above: a word such as run
+    # before a quote is as often prose.
+    if cut:
+        for m in RUN_OPEN.finditer(text):
+            if (len(text) - m.end() > STRING_CHARS and (m.group(1) != "" or re.match(r"(?:system|exec)\b", m.group(0)))
+                    and RUN_STRING.match(text, m.start()) is None):
+                for b in bases:
+                    untold("a command string an inline script hands to a shell: " + m.group(0)[:80], UNTOLD_LONG, b)
+    # What to read: each string as its readings, and each list of words that writes as the command
+    # its words make. Where a separator falls is asked of the text as it stands in the command, so
+    # a list written over several lines is read whole, from the whole command.
+    todo = [(body, told(prefix, body, tail), whole, called) for prefix, body, tail, whole, called in found]
+    todo += [(raw, [command], raw, False) for raw, command in word_lists(text) if list_writes(command)]
+    for stands, readings, whole, called in todo:
+        if bool(re.search(SEP, stands)) != cut:
+            continue
+        for s in readings:
+            for b in bases:
+                if (s, b) in strings_ran:
+                    continue
+                strings_ran.add((s, b))
+                strings_read[0] += 1
+                if strings_read[0] > STRINGS_MAX:
+                    untold("a command holding more than %d command strings for a shell" % STRINGS_MAX,
+                           "payload-write-gate.sh could not tell what all of them run: it reads at most "
+                           "%d command strings an inline script hands to a shell from one command." % STRINGS_MAX, b)
+                    return out
+                out += string_segments(s, b)
+                if called and program_is_value(s):
+                    untold("a command string an inline script hands to a shell: " + whole[:80], UNTOLD_STRING, b)
+    return out
+
+# How many segments the command itself holds: every one after them is added from a command string
+# or a list of words, here or as the loop below reads on.
+OWN_SEGMENTS = len(segments)
+try:
+    for extra in read_strings(shell_text, ALL_BASES, True):
+        segments.append(extra)
+except Exception:
+    untold("a command string an inline script hands to a shell", UNTOLD_STRING, cwd)
+
+# EVERY COMMAND AGAIN, IN THE FOLDER THE SHELL REALLY RUNS IT IN (claude-config#3855, shell_runs
+# above). Added after the segments of the command itself, which are read first and exactly as they
+# were. This reading also cuts where the shell cuts: a command after a single &, which the cut
+# into segments above never splits, is a command of its own here and is judged.
+#
+# A command the shared reader cannot vouch for (a quote left open, a line it is not sure the shell
+# runs) has every segment judged in every folder a cd in it could have left the shell, the session
+# folder first, with no cd followed, and cut at a single & as well: which of those folders it runs
+# in cannot be read, so it is judged in each (L42).
+#
+# READ LAST, SO THE READING THAT WAS THERE IS NOT TOUCHED BY IT. These segments, those the same
+# reading adds for a command string (string_segments) and each one put together for an xargs (Fed)
+# are held back behind the AGAIN mark until every segment the gate read before this change has
+# been read, strings found on the way included. So those are read in the order and with the notes
+# (placed, the strings already read) they always had, and every destination they named is still
+# named. What is read after them can only name more. The step that refuses asks each destination
+# by itself and refuses on the first that is at risk, so a command is refused when ANY reading
+# of it names one.
+SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
+again = []
+try:
+    for dirs, text in shell_runs(cmd, cwd, shell_text):
+        for d in dirs:
+            again += [(CD_TO, d)] + segments_of(text)
+except Exception:
+    again = []
+    for b in ALL_BASES:
+        for seg in crude:
+            for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)):
+                again += [(CD_TO, b), piece]
+segments.append((AGAIN, again))
+
 placed = set()
-for seg in segments:
+# WHAT THE SEGMENTS OF THE COMMAND ITSELF PLACED, AND NOTHING A STRING ADDED (claude-config#3775). The read
+# of the whole command, below the loop, leaves out a path a segment placed. A segment added from a
+# command string or a list of words filled the one set too, at the directory this gate believes the
+# script runs in. So an open( call written over two lines, which only the read of the whole command
+# sees, was let through when a string in the same script named the same path in an open( call
+# after a cd this gate follows and the shell does not, one in brackets or a pushd and a popd: a
+# write to the checkout the command runs in, which the gate on main refused (found in review,
+# 2026-11-27). Such a segment still fills placed, for the segments read after it, and never this
+# set, so that read leaves out exactly what it left out before any string was read.
+placed_own = set()
+# The list grows as it is read: a command string found in a segment is added to its end, with the
+# directory it runs in before it, and read in its turn (claude-config#3689, STRINGS_MAX).
+read_at = set()
+# Any segment holding the letters of cd or pushd, however it is written: one too many is read
+# twice, and one too few would leave the segments after it in the wrong folder.
+FOLDER_CHANGE = re.compile(r"cd|pushd")
+# What claude-config#3855 added is held here until the list as it was has been read to its end,
+# and is then read in its turn (READ LAST, above).
+held_back = []
+reading_held = [False]
+def in_turn():
+    at = 0
+    while True:
+        if at == len(segments):
+            if reading_held[0] or not held_back:
+                return
+            reading_held[0] = True
+            segments.extend(held_back)
+            continue
+        yield at, segments[at]
+        at += 1
+for at, seg in in_turn():
+    # A segment put together here from the words a pipeline feeds xargs (Fed) is no segment of the
+    # command itself, wherever it stands in the list.
+    typed = at < OWN_SEGMENTS and not isinstance(seg, Fed)
+    if isinstance(seg, tuple) and seg[0] is AGAIN:
+        (segments if reading_held[0] else held_back).extend(seg[1])
+        continue
+    if isinstance(seg, Fed) and not reading_held[0]:
+        # With the folder it stood in, since the segments held back are read after a cd of their own.
+        held_back.extend([(CD_TO, base), seg])
+        continue
     if isinstance(seg, tuple) and seg[0] is CD_TO:
         base = seg[1]
         continue
+    # A segment held back that was already read in this folder says nothing new, so it is not read
+    # twice (claude-config#3855: every command is added again in the folder the shell runs it in,
+    # which for most commands is the folder it was read in). Never one that changes folder, which
+    # moves the segments after it, and never a segment of the list as it was.
+    if reading_held[0] and (base, seg.strip()) in read_at and not FOLDER_CHANGE.search(seg):
+        continue
+    read_at.add((base, seg.strip()))
     # A redirect TARGET: the word after > or >> (or 2>, &>, a fd form), attached or separated.
     for m in re.finditer(r"(?:^|[^0-9<>&|])(?:[0-9]*|&)>>?\s*([^\s;&|<>]+)", seg):
         add(m.group(1), base)
@@ -850,9 +1623,36 @@ for seg in segments:
     for m in (re.finditer(SCRIPT_PATH, seg) if WRITE_SCRIPT else ()):
         add(m.group(1), base)
         placed.add(m.group(1))
+        if typed:
+            placed_own.add(m.group(1))
+    for m in (re.finditer(MAYBE_PATH, seg) if WRITE_SCRIPT else ()):
+        if m.group(1) not in placed:
+            add_maybe(m.group(1), base)
+    # A redirection among these words is placed with them, unlike in place_link below: this loop
+    # and plain_writes judge a command as it is typed, and a typed link command with 2>/dev/null
+    # run inside a payload folder is refused for that word. Taking it out here lets through
+    # commands this gate has always refused, so it waits for an answer of its own (claude-config#3775).
+    for m in re.finditer(LN_STRING, seg):
+        for w in m.group(1).split()[1:]:
+            if not w.startswith("-"):
+                add(w, base)
+        for w, folder in link_reads("ln", m.group(1).split()[1:], base):
+            add(w, folder)
+    # A link a script makes from two quoted words, its target read from the folder the link is in
+    # (claude-config#3855, script_link_reads).
+    for w, folder in script_link_reads(seg, base):
+        add(w, folder)
+    try:
+        segments += read_strings(seg, [base], False)
+        for m in RUN_VALUE.finditer(seg):
+            untold("a command an inline script hands to a shell as a value: " + m.group(1)[:80], UNTOLD_STRING, base)
+    except Exception:
+        untold("a command string an inline script hands to a shell", UNTOLD_STRING, base)
     for m in re.finditer(OPENED_PATH, seg):
         add(m.group(1), base)
         placed.add(m.group(1))
+        if typed:
+            placed_own.add(m.group(1))
     words = seg.split()
     if not words:
         continue
@@ -861,79 +1661,584 @@ for seg in segments:
         k += 1
     if k >= len(words):
         continue
-    # Past the launchers that run the command after them, sudo, env, nohup, timeout, xargs and the rest
-    # (lib/shell-words.py RUNNERS, claude-config#1478), so sudo cp x payload/y is the copy it runs.
-    try:
-        past = _sw.command_rest(" ".join(words[k:]))[0].split() or words[k:]
-    except Exception:
-        past = words[k:]
-    head = past[0].lstrip("(").rsplit("/", 1)[-1]
-    args = past[1:]
+    # What the command writes is asked of past_launchers, git_writes and plain_writes, above, which
+    # a command an inline script runs from a list of words is asked too (claude-config#3775).
+    head, args = past_launchers(words[k:])
     found = git_command(words[k:])
     if found:
-        # Past the options git itself takes to the subcommand: -C names the directory the paths
-        # resolve against, and the others that take a value are not the subcommand.
-        gbase, (sub, front, rest) = base, found
-        i = 0
-        while i < len(front):
-            if front[i] == "-C" and i + 1 < len(front):
-                gbase = move(front[i + 1], gbase)
-            i += 2 if front[i] in GIT_VALUED else 1
-        if sub in GIT_WRITERS:
-            # checkout and restore name a branch or commit before the -- separator, and only the paths
-            # after it are rewritten; a bare git checkout main switches branches and names no path.
-            if sub == "restore":
-                # --staged alone rewrites the index, never the file; -s/--source names a commit.
-                if ("--staged" in rest or "-S" in rest) and not ("--worktree" in rest or "-W" in rest):
-                    rest = []
-                kept, skip = [], False
-                for w in rest:
-                    if skip:
-                        skip = False
-                    elif w in ("-s", "--source"):
-                        skip = True
-                    elif w != "--":
-                        kept.append(w)
-                rest = kept
-            elif sub == "checkout" and "--" in rest:
-                rest = rest[rest.index("--") + 1:]
-            elif sub == "checkout":
-                rest = []
-            for w in rest:
-                if not w.startswith("-"):
-                    add(w, gbase)
+        for w, gbase in git_writes(found, base):
+            add(w, gbase)
         continue
     if head in ("cd", "pushd"):
         dest = next((w for w in args if w == "-" or not w.startswith("-")), "~")
         base = move(dest, base)
         continue
-    # A flag is never a path, so none is resolved against where the command runs.
-    if head == "sed" and any(w == "-i" or w.startswith("-i") for w in args):
-        for w in args:
-            if not w.startswith("-"):
-                add(w, base)
-    elif head in ("perl", "ruby") and any(re.match(r"^-[A-Za-z]*i", w) for w in args):
-        for w in args:
-            if not w.startswith("-"):
-                add(w, base)
-    elif head == "dd":
-        for w in args:
-            if w.startswith("of="):
-                add(w[3:], base)
-    elif head in WRITERS:
-        for w in args:
-            if not w.startswith("-"):
-                add(w, base)
+    for w in plain_writes(head, args):
+        add(w, base)
+    # A symbolic link reads its target from its own folder (claude-config#3855, link_reads).
+    for w, folder in link_reads(head, args, base):
+        add(w, folder)
 
 # Read over the whole command too, for a script path the cut into segments split (a quoted path
-# holding a ; or |): one no segment placed is judged where the session is, as it always was,
-# rather than not at all (L42).
+# holding a ; or |): one no segment of the command itself placed is judged where the session is,
+# as it always was, rather than not at all (L42). Asked of placed_own, never placed: a path a
+# command string placed is still judged here.
 for m in (re.finditer(SCRIPT_PATH, shell_text) if WRITE_SCRIPT else ()):
-    if m.group(1) not in placed:
+    if m.group(1) not in placed_own:
         add(m.group(1), cwd)
 for m in re.finditer(OPENED_PATH, shell_text):
-    if m.group(1) not in placed:
+    if m.group(1) not in placed_own:
         add(m.group(1), cwd)
+
+# A LINK MADE BY A SCRIPT FILE THE COMMAND RUNS (claude-config#3689).
+#
+# Making a link is a write (#3537), read above from a command and from an inline script. A script
+# FILE was read by nothing, so bash mk.sh, ./mk.sh and python3 mk.py made the second name unseen.
+# Each script file the command runs is now read as it is on disk at this moment. A shell script is
+# read by lib/shell-words.py, which already reads the script files a command runs for the other
+# gates (its scripts list, claude-config#2301), a script it runs included; one larger than that
+# reader takes is searched for its link commands as text. A python, perl, ruby, node, php, deno or bun script
+# is searched for the calls that make a link, the ones LINK_CALLS and LN_STRING name for an inline
+# script.
+#
+# ONLY a link is read from a file, and only where it can be PLACED, with the file an output
+# redirection names: one of that link command (place_link), and one of any command of a shell
+# script file the shared reader takes (shell_redirections). Every other write a script file
+# makes is still caught after the call, by its destination, as before. A link whose path holds a
+# value only the script knows is not judged here: the suites of this repository make such links in
+# temporary folders by the hundred, and judging each as the payload write it may be would refuse
+# running them. That is a choice left to Dan in the pull request of #3689.
+#
+# A script file that CANNOT BE READ (no file there now, a name holding a value, larger than
+# FILE_MAX, not openable) is refused in its own words when the command names a payload/ path besides
+# the script itself, or runs inside a payload folder. Only for a script the command itself runs,
+# never one a script file runs. A file the command writes from a heredoc of its own is read from
+# that text, which is in the command. A compiled program is no script and is left as it was.
+#
+# Held to a count: at most FILES_MAX script files are OPENED BY THIS GATE from one command. Those
+# are a python, perl, ruby, node, php, deno or bun script, a file run by its path whose first line
+# names no shell, and a shell script larger than the shared reader takes. A shell script the shared
+# reader takes is read by that reader and is not counted here, however many the command runs: on
+# 2026-11-27 a command running eleven of them was read through, and the link in the last refused.
+#
+# WHAT COUNTS IS A FILE THIS GATE GOES ON TO OPEN (claude-config#3775). The count went up for every
+# occurrence of a script being run, before anything was known about the file: a name holding a
+# value, which is never opened, a file that is not there, and the same file again. So a plain run
+# of a test suite was refused at its ninth `bash "$HOOK"`, with no file opened for any of them. On
+# 2026-11-26 on the personal MacBook that was 84 of the 410 suites of this repository and the
+# whole run: 1,937 occurrences counted in them, 1,935 a name holding a value, and no file this
+# loop would have opened had it gone on. Now a file is found first (file_found), and only one that
+# is there to open is counted, once for each directory it is run in: a relative path in it lands
+# somewhere else when it is run from somewhere else, so it is read again there, and that reading
+# counts. What is not counted is treated as it was inside the first FILES_MAX: nothing is read
+# from it, and a script the command itself runs that cannot be read keeps its refusal below.
+# Carrying the loop on past those occurrences also reads the link commands after them, which the
+# stop left unread.
+FILE_MAX = 4 * 1024 * 1024
+FILES_MAX = 8
+MAYBE_MAX = 256
+INTERPRETER = re.compile(r"(?:python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)\Z")
+# The options each interpreter takes before its script file, since they differ: -I takes a folder
+# in perl and ruby and nothing in python, and -c is an inline script in python, a check in node and
+# a settings file in php. For each: the letters that end the options with an inline script or with
+# no script file at all, the letters whose value is the rest of the word or else the next word, the
+# letters whose value is the rest of the word alone, the long options that take the next word, and
+# the long options that mean no script file is run.
+INTERPRETER_OPTIONS = {
+    "python": ("cm", "WX", "", ("--check-hash-based-pycs",), ()),
+    "perl": ("eE", "I", "MmiFCDxV", (), ()),
+    "ruby": ("e", "IrCE", "FixKTW", ("--encoding", "--external-encoding", "--internal-encoding"), ()),
+    "node": ("epic", "r", "", ("--require", "--import", "--loader", "--experimental-loader", "--env-file", "--conditions"),
+             ("--eval", "--print", "--check", "--interactive", "--test")),
+    "php": ("rRBEaS", "dcz", "", ("--define", "--php-ini"), ("--run", "--interactive", "--server")),
+}
+BARE_LINK = r"(?<![A-Za-z0-9_.])(?:sym)?link\s+[\"\x27$@]"
+
+def add_placed(tok, base, written=True):
+    p, known = place(tok, base)
+    if p and known:
+        targets.append(p if written else TEXT + p)
+        raw = unfolded(tok, base)
+        if raw and raw != p:
+            targets.append(raw if written else TEXT + raw)
+
+def interpreter_file(text):
+    """(the interpreter, the script file it is given) for one command, or None: an inline script,
+    a module, a script read from its input, or no interpreter at all."""
+    try:
+        words = _sw.shell_split(_sw.command_rest(text)[0])
+    except Exception:
+        return None
+    if not words:
+        return None
+    head = words[0].rsplit("/", 1)[-1]
+    if not INTERPRETER.match(head):
+        return None
+    kind = "python" if head.startswith("python") else "node" if head == "nodejs" else head
+    ends, valued, glued, longs_valued, longs_end = INTERPRETER_OPTIONS.get(kind, ("", "", "", (), ()))
+    k = 1
+    if kind in ("deno", "bun"):
+        # Their script follows the word run; any other first word is a command of the tool itself.
+        if len(words) > 1 and not words[1].startswith("-") and "/" not in words[1] and "." not in words[1]:
+            if words[1] != "run":
+                return None
+            k = 2
+    while k < len(words):
+        w = words[k]
+        if _sw.REDIRECT_WORD.match(w):
+            return None
+        if w == "-" or w in ("--version", "--help") or w in longs_end:
+            return None
+        if w.startswith("--"):
+            k += 2 if w in longs_valued else 1
+            continue
+        if w.startswith("-"):
+            # A word of one letter options, read a letter at a time as the interpreter reads it: a
+            # letter that ends them with an inline script or no script at all, one whose value is the
+            # rest of the word or the next word, one whose value is the rest of the word alone.
+            step = 1
+            for j, c in enumerate(w[1:], 1):
+                if c == "f" and kind == "php":
+                    rest = w[j + 1:]
+                    return (head, rest) if rest else ((head, words[k + 1]) if k + 1 < len(words) else None)
+                if c in ends:
+                    return None
+                if c in valued:
+                    step = 1 if w[j + 1:] else 2
+                    break
+                if c in glued:
+                    break
+            k += step
+            continue
+        return head, w
+    return None
+
+def file_found(tok, base):
+    """(its full path, "") for a script file that is there to open now, or (its path as far as it
+    can be told, why it cannot be read). Nothing is opened here."""
+    p, known = place(tok, base)
+    if not p or not known:
+        return tok, "its name holds a value only the shell can work out"
+    try:
+        if not os.path.isfile(p):
+            return p, "no file is there now"
+        if os.path.getsize(p) > FILE_MAX:
+            return p, "it is larger than %d MB" % (FILE_MAX // (1024 * 1024))
+    except OSError as e:
+        return p, e.strerror or "it could not be opened"
+    return p, ""
+
+def file_text(p):
+    """(its text, "") for the script file at a full path file_found gave, as it is on disk now, or
+    (None, why it could not be read)."""
+    try:
+        with open(p, "rb") as f:
+            return f.read(FILE_MAX).decode("utf-8", "replace"), ""
+    except OSError as e:
+        return None, e.strerror or "it could not be opened"
+
+# A LINK IS SYMBOLIC ONLY WHERE THAT IS SEEN (claude-config#3775). The text a link holds is let off
+# the count of names only where the words say the link is symbolic and leave no doubt: the program
+# is ln, and -s or --symbolic is an option word of its own. In a list of words that is the word
+# after "ln", written as one plain quoted word with a comma after it, never one picked by a
+# condition. Anywhere else the link is judged as the hard link it may be.
+# The letters of an option word of ln that take no word after them, in either ln (BSD and GNU):
+# -t and -S take the rest of their word, so an s behind one of them is part of a name.
+SYMBOLIC_OPTION = r"-[FLPTbdfhinrvw]*s[A-Za-z]*"
+PLAIN_OPTION = re.compile(r"(?:-[FLPTbdfhinrvw]+|--(?:backup|directory|force|interactive|logical|no-dereference|"
+                          r"no-target-directory|physical|relative|verbose)|--[a-z-]+=\S*)\Z")
+SYMBOLIC_WORD = re.compile(r"(?:--symbolic|" + SYMBOLIC_OPTION + r")\Z")
+SYMBOLIC_CALL = re.compile(r"symlink|(?<=FileUtils\.)ln_sf?\b|(?<=[\"\x27])ln(?=[\"\x27]\s*,\s*[\"\x27]" + SYMBOLIC_OPTION + r"[\"\x27]\s*,)")
+
+def script_links(text, base, bare):
+    """The links a python, perl, ruby, node, php, deno or bun script makes, from its text: each quoted payload
+    path it names, and each other quoted path by where it really is, when it calls anything that
+    makes a link; and the words of an ln command it runs as a string."""
+    calls = LINK_CALLS + ((BARE_LINK,) if bare else ())
+    if any(re.search(p, text) for p in calls):
+        # A quoted path beside the call is one the script may write through only where some call
+        # makes a hard link. A call that makes a symbolic link writes through no name that is
+        # there already: it holds its first path as text, and its second is a new name or takes
+        # the place of one, which changes no file.
+        soft = SYMBOLIC_CALL.sub("S", text)
+        written = any(re.search(p, soft) for p in calls)
+        named, n = set(), 0
+        for m in re.finditer(SCRIPT_PATH, text):
+            add_placed(m.group(1), base)
+            named.add(m.group(1))
+        for m in re.finditer(MAYBE_PATH, text):
+            if m.group(1) in named:
+                continue
+            n += 1
+            if n > MAYBE_MAX:
+                untold("a script file naming more than %d paths beside a call that makes a link" % MAYBE_MAX,
+                       "payload-write-gate.sh could not tell where all of them really are: it asks for at most %d." % MAYBE_MAX, base)
+                break
+            add_maybe(m.group(1), base, written)
+    for m in re.finditer(LN_STRING, text):
+        # LN_STRING stops at the first quote mark of either kind. Stopped at one unlike the mark
+        # the string opened with, it is not read to its end, and its words are placed as written.
+        whole = text[m.start(1) - 1] == text[m.end() - 1]
+        place_link(m.group(1), base, True, whole and not CUT_BY_THE_SCRIPT.match(text, m.end()), whole)
+    # A symbolic link reads its target from its own folder (claude-config#3855). Only where that
+    # folder can be placed, as with every link read from a file: add_placed drops the rest. The
+    # target is text the link holds, so it is judged by where it is and never as a file written.
+    for w, folder in script_link_reads(text, base):
+        add_placed(w, folder, False)
+
+# A REDIRECTION IS NO WORD OF A LINK COMMAND (claude-config#3775). The shell takes every
+# redirection out of a command before the program is given its words, so one left among them is
+# placed as a file the command writes: 2>/dev/null is relative, and lands in the folder the
+# command runs in. The shared reader takes them out (unredirected, which tells a quoted > from
+# the operator), after a space is written before one glued to the word before it (spaced): read
+# without it, the second of </dev/null>out.txt was part of the target of the first, and a read.
+#
+# What a redirection WRITES is a write: the file an output redirection names is placed. One that
+# only reads, or copies or closes a descriptor, writes no file. A descriptor written as a name in
+# braces is read as one written as a number. Where the words cannot say what is written (the
+# target holds a value, the redirection runs a command, or its form is not read here) every word
+# of a redirection of a link command is placed, the reading that sees more writes, never fewer.
+#
+# WHAT A REFUSAL FOR THE WORD ALSO COVERED. A script refused for a redirection word is refused
+# whatever else it does, so a reading that no longer places the word has to read for itself each
+# write that refusal covered, where a rule true of every script can:
+#   a link command given ONE name makes the link in the folder it runs in (place_link);
+#   a string the script cuts into words itself is run with no shell, so nothing in it is a
+#   redirection and each word is a word of the link command (CUT_BY_THE_SCRIPT);
+#   what an output redirection of ANY command of a shell script file writes is a write
+#   (shell_redirections).
+# What a program writes by its own arguments (touch, tee, cp, an inline script) is not read from a
+# script file, and a link whose name is a value is not judged: no rule says where either lands, so
+# both are named after the call, and the suite pins them as let through until Dan decides.
+#
+# WHAT THOSE THREE READINGS DO NOT REACH. Each is let through, and pinned in the suite the same way:
+#   one name in a string with a second command written against the redirection (2>/dev/null;true b),
+#   whose word is counted as a second name; one name beside a value (ln $FLAGS a), which is counted
+#   as a name; a name that starts with a dash after --, which is dropped as an option;
+#   an output redirection whose target holds a value (out.$$), one written >|, one of a line that
+#   opens with a test or an arithmetic, and a relative one after a move the shell does not make.
+CUT_BY_THE_SCRIPT = re.compile(r"\s*\.\s*split\b")
+NAMED_DESCRIPTOR = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}(?=[<>])")
+
+def redirection_told(r):
+    """The files one redirection writes, as it is written: none for one that only reads, or copies
+    or closes a descriptor. None where its words cannot say."""
+    named_one = NAMED_DESCRIPTOR.match(r)
+    m = _sw.REDIRECT_WORD.match(r[named_one.end():] if named_one else r)
+    if not m or "(" in r or "`" in r:
+        return None
+    op = m.string[:m.start(1)].lstrip("0123456789")
+    target = m.group(1).strip()
+    if op in ("<", "<<", "<<-", "<<<", "<&"):
+        return []
+    if op == ">&" and re.match(r"(?:[0-9]+-?|-)\Z", target):
+        return []
+    if target and not SHELL_VALUE.search(target):
+        try:
+            named = _sw.shell_split(target)
+        except Exception:
+            named = []
+        if len(named) == 1:
+            return named
+    return None
+
+def redirection_writes(r, crude):
+    """The words to place for one redirection of a link command, as it is written."""
+    told = redirection_told(r)
+    if told is not None:
+        return told
+    if not crude:
+        try:
+            return _sw.shell_split(r)
+        except Exception:
+            pass
+    return r.split()
+
+def held_as_text(words, named):
+    """How many of the names of one whole link command are text the link holds: every name but
+    the last, and the one name where there is only one, where the link is seen to be symbolic
+    (SYMBOLIC_OPTION): the program is ln, and -s or --symbolic stands among its options with
+    nothing before it but options that take no word after them. 0 for the link program, which
+    makes hard links only, and wherever a name, a value, a -- or an option that takes a word
+    comes first: words cut at blanks may be a comment or part of a quoted name, and this ln
+    reads no option after its first name. The last name is always placed as written, which is
+    the stricter reading where an option names the folder first (-t)."""
+    if not words or words[0].rsplit("/", 1)[-1] != "ln":
+        return 0
+    for w in words[1:]:
+        if SYMBOLIC_WORD.match(w):
+            return max(len(named) - 1, 1)
+        if not PLAIN_OPTION.match(w):
+            break
+    return 0
+
+def place_link(text, base, crude, shell=True, whole=True):
+    """Place what one link command writes: each word it is given that is no option, the link it
+    makes in the folder it runs in when it is given one name, and what its redirections write.
+    text starts at the command name. crude cuts its words at blanks alone, as the text of a string
+    or of a large script was always cut, and reads its link from the folder the link is in as ln
+    whatever the program. With no shell to read it nothing is a redirection. A text that is not
+    the whole command cannot say how many names the command is given. A name that is the text a
+    symbolic link holds is placed as text: judged by where it is, never as a file written (TEXT)."""
+    bare, taken = text, []
+    if shell:
+        try:
+            bare, taken = _sw.unredirected(_sw.spaced(text))
+        except Exception:
+            bare, taken = text, []
+    words = None
+    if not crude:
+        try:
+            words = _sw.shell_split(bare)
+        except Exception:
+            words = None
+    if words is None:
+        words = bare.split()
+    named = [w for w in words[1:] if not w.startswith("-")]
+    texts = held_as_text(words, named) if whole else 0
+    for k, w in enumerate(named):
+        add_placed(w, base, k >= texts)
+    # A folder written against --target-directory= is where the links are made: a write there,
+    # which the leading dash of the option kept out of the names, and no link is made here.
+    into = [w.split("=", 1)[1] for w in words[1:] if w.startswith("--target-directory=")]
+    if whole and len(named) == 1 and not into:
+        # The link is called by the last part of the one name it is given. Where that part is a
+        # value the folder is still known, and the folder is placed.
+        last = named[0].strip("\"\x27").rstrip("/").rsplit("/", 1)[-1]
+        add_placed("./" + last if last and not SHELL_VALUE.search(last) else ".", base)
+    # A symbolic link reads its target from its own folder (claude-config#3855, link_reads): the
+    # text it holds, read there as well, with the redirections already taken out of the words.
+    for w, folder in link_reads("ln" if crude else words[0].rsplit("/", 1)[-1] if words else "", words[1:], base):
+        add_placed(w, folder, False)
+    for f in into:
+        add_placed(f, base)
+    for r in taken:
+        for w in redirection_writes(r, crude):
+            add_placed(w, base)
+
+def shell_links(text, base):
+    """The words of one command of a shell script file when it is a link command, each placed."""
+    try:
+        rest = _sw.command_rest(text)[0]
+        words = _sw.shell_split(rest)
+    except Exception:
+        rest, words = text, text.split()
+    if words and words[0].rsplit("/", 1)[-1] in ("ln", "link"):
+        place_link(rest, base, False)
+
+# The shared reader cuts a [[ ]] test at an && or || inside it, so the pieces after the first
+# reach this gate as commands of their own, and a > in one compares two strings. From the piece
+# that opens a test to the one that closes it nothing is read as a redirection. It holds one more
+# than the depth of the script file whose test is open, and 0 where none is: a test one file
+# never closes is no test of the file run after it, nor of the file that ran it.
+inside_test = [0]
+
+# Two forms of bash and zsh in which a > is no redirection, read so only for a command of a script
+# file one of those two is named to run (bash_reads): a shell with neither form runs the same
+# line as a command with a redirection, which writes. Each is read only where the reading above
+# would go on to place a redirection, and only where nothing else in the line can write.
+#   The old arithmetic, $[ 1 > 0 ]. A line is taken to hold no redirection only when every < and
+#   > in it stands inside one, and the line holds no quote, backslash, parenthesis or brace, so
+#   that nothing in it makes the $[ text or runs a command. A $[ after a $ opens none.
+#   A test whose first piece holds ]] only inside quotes is still open there. The command right
+#   after it is the rest of that test when it ends at the one ]] it holds, so that no redirection
+#   follows the closing brackets inside it. Quotes are read flat, which is how the shell reads
+#   them only where nothing nests: a piece holding a substitution, a ${ } or a parenthesis, or a
+#   quote left open, is read as it was.
+OLD_ARITHMETIC = re.compile(r"(?<![$\\])\$\[[^\[\]]*\]")
+NOT_PLAIN = re.compile(r"[\\\x27\"`(){}]")
+QUOTED_PIECE = re.compile(r"\\[\s\S]|\x27[^\x27]*\x27|\"(?:[^\"\\]|\\[\s\S])*\"")
+ENDS_THE_TEST = re.compile(r"(?:^|\s)\]\]\s*\Z")
+open_past_quotes = [0]
+
+def outside_quotes(piece):
+    """piece with each quoted or escaped run written as one letter, or None where its quotes
+    cannot be read flat."""
+    if re.search(r"[`(]|\$[{\x27]", piece):
+        return None
+    bare = QUOTED_PIECE.sub("Q", piece)
+    return None if re.search(r"[\\\x27\"]", bare) else bare
+
+def closes_later(at, depth):
+    """Whether a command after every[at], among those of the same script file, holds a ]]."""
+    for _, later, _, _, d in every[at + 1:]:
+        if d < depth:
+            return False
+        if d == depth and "]]" in later:
+            return True
+    return False
+
+def shell_redirections(text, base, bash_reads=False, depth=0, at=None):
+    """What the output redirections of one command of a shell script file write, each placed where
+    its words say it. One whose words cannot say is left, as the name of a link that is a value is.
+    depth is how many wrappers the command is inside: a test one file leaves open is no test of
+    the file that ran it. at is where the command stands in every."""
+    still_open, open_past_quotes[0] = open_past_quotes[0] == depth + 1, 0
+    if inside_test[0] != depth + 1:
+        inside_test[0] = 0
+    try:
+        whole = _sw.spaced(text)
+        rest = _sw.command_rest(whole)[0]
+        opens = rest.lstrip().startswith("[[")
+        if opens or inside_test[0]:
+            opened_here = not inside_test[0]
+            inside_test[0] = 0 if "]]" in whole else depth + 1
+            if bash_reads and opened_here and not inside_test[0] and re.match(r"\[\[\s", rest.lstrip()):
+                bare = outside_quotes(whole)
+                open_past_quotes[0] = depth + 1 if bare is not None and "]]" not in bare else 0
+            # A test is open only while a ]] can still follow in its script file. One nothing
+            # closes hides no redirection, of this command or of those after it.
+            if not opened_here or not inside_test[0] or at is None or closes_later(at, depth):
+                return
+            inside_test[0] = 0
+        if bash_reads and still_open:
+            bare = outside_quotes(whole)
+            if bare is not None and bare.count("]]") == 1 and ENDS_THE_TEST.search(bare):
+                return
+        if (bash_reads and "$[" in text and not NOT_PLAIN.search(text)
+                and not re.search(r"[<>]", OLD_ARITHMETIC.sub("", text))):
+            return
+        # A redirection written before the command name is no part of the rest.
+        before = whole[:len(whole) - len(rest)] if rest and whole.endswith(rest) else ("" if rest else whole)
+        taken = _sw.unredirected(before)[1] + _sw.unredirected(rest)[1]
+    except Exception:
+        # A reading that failed is not one that found no redirection.
+        untold("a command of a script file whose redirections this gate could not read",
+               "payload-write-gate.sh could not read which files a command of a script file sends its output to: "
+               "the reading of its redirections failed.", base)
+        return
+    for r in taken:
+        for w in redirection_told(r) or ():
+            add_placed(w, base)
+
+def heredoc_written():
+    """The files this command writes from a heredoc of its own, whose text is in the command."""
+    out = set()
+    try:
+        parts = []
+        _sw.commands(cmd, heredocs=[], parts=parts, spans=[])
+        for p in parts:
+            if p["openers"]:
+                for f in copy_targets(cmd[p["start"]:p["end"]]):
+                    q, known = place(f, cwd)
+                    if q and known:
+                        out.add(q)
+    except Exception:
+        pass
+    return out
+
+RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|[^\s\"\x27=]*/[^\s\"\x27]*")
+try:
+    own = every = []
+    read_by_reader = []
+    if RUNS_A_FILE.search(cmd):
+        cwd_abs = cwd if os.path.isabs(cwd) else ""
+        own = _sw.every_command(cmd, cwd_abs)
+        every = own
+        if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
+            every = _sw.every_command(cmd, cwd_abs, read_by_reader)
+    left = {}
+    for d, text, _, _, depth in own:
+        left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
+    files_read, unread, own_scripts = 0, [], []
+    readings = set()
+    # The shell named to run the script file whose commands stand one wrapper deeper, "" for any
+    # other wrapper: the commands of a file follow its record, so the last record at the depth
+    # above is the one that runs them.
+    runner = {}
+    for at, (d, text, wrapper, why, depth) in enumerate(every):
+        b = move(d, cwd) if d else cwd
+        is_own = left.get((d, text, depth), 0) > 0
+        if is_own:
+            left[(d, text, depth)] -= 1
+        else:
+            # A command of a script file: a link it makes, and what its output redirections write.
+            shell_links(text, b)
+            shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at)
+            script_links(text, b, bool(TICK_LANGUAGE.search(text)))
+        if wrapper or is_own:
+            # A test left open by one file covers no command of another.
+            open_past_quotes[0] = inside_test[0] = 0
+        if wrapper:
+            runner[depth + 1] = wrapper.rsplit("/", 1)[-1] if _sw.script_file(why) else ""
+        path = _sw.script_file(why) if wrapper else None
+        head = ""
+        if path is None:
+            found = interpreter_file(text)
+            if not found:
+                continue
+            head, path = found
+        elif _sw.compiled_program(path, d, wrapper):
+            continue
+        elif _sw.script_text(path, d, wrapper) is not None:
+            if is_own:
+                own_scripts.append(path)
+            continue
+        if is_own:
+            own_scripts.append(path)
+        full, why_not = file_found(path, b)
+        body = None
+        if not why_not:
+            # Read once for each directory it is run in, and counted only now that it is there to
+            # open (claude-config#3775).
+            if (full, b) in readings:
+                continue
+            files_read += 1
+            if files_read > FILES_MAX:
+                untold("a command that runs more than %d script files" % FILES_MAX,
+                       "payload-write-gate.sh could not tell what all of them do: it reads at most %d script files "
+                       "of a command for the links they make." % FILES_MAX, b)
+                break
+            readings.add((full, b))
+            body, why_not = file_text(full)
+        if body is None:
+            if is_own:
+                unread.append((path, full, why_not, b))
+            continue
+        first = body.split("\n", 1)[0]
+        if head or (first.startswith("#!") and not re.search(r"(?:^|[/\s])(?:ba|z|da|k)?sh(?:\s|$)", first[2:])):
+            script_links(body, b, bool(re.search(r"perl|ruby|php", head or first)))
+        else:
+            # A shell script larger than the shared reader takes: its link commands, as text. A
+            # redirection that holds an & (2>&1, >&, &>) is read to its end, never cut at the &,
+            # so it is taken out whole with the others (place_link, claude-config#3775).
+            for m in re.finditer(r"(?:^|[\n;&|({])[ \t]*(ln|link)[ \t]+((?:[<>]&|&>|[^\n;&|])+)", body):
+                place_link(m.group(1) + " " + m.group(2), b, True)
+            script_links(body, b, False)
+    if unread:
+        # ONLY THE WORD WHERE A SCRIPT IS RUN IS TAKEN OUT (claude-config#3775, found in review
+        # 2026-11-27). Every occurrence of every script path the command runs was taken out as plain
+        # text before a payload path was looked for, so a script named a took each letter a out of
+        # payload/, and a script run by its payload path took out the same path given as a word to
+        # the script that could not be read: both let through, against the answer recorded in the
+        # pull request of #3689 ("3.103.1 Keep refusing it"). Now a path is taken out only where it
+        # stands as a whole word, and once for each time the command runs it. Which of several
+        # equal words goes makes no difference to what is left to search.
+        rest_of_it = cmd
+        for p in own_scripts:
+            if p:
+                rest_of_it = re.sub(r"(?:^|(?<=[\s\"\x27`;&|()<>]))" + re.escape(p) + r"(?=[\s\"\x27`;&|()<>]|$)",
+                                    " ", rest_of_it, count=1)
+        # THE SEARCH AS IT WAS IS GONE (claude-config#3855). Taking every occurrence out could also
+        # MAKE the word payload/ appear, where a script name sat against it inside a longer word:
+        # a script named x beside xpayload/hooks, or one named s beside /payloads. Those two
+        # refusals were for a path that is no payload path, and the gate on main lets both
+        # through. The pull request of #3775 asked the old search as well until Dan chose, and on
+        # 2026-11-27 he chose "Keep now, drop in #3855". Only the search above is asked now.
+        written = heredoc_written()
+        for path, full, why_not, b in unread:
+            if full in written:
+                continue
+            if re.search(NAMES_PAYLOAD, rest_of_it) or re.search(IN_PAYLOAD, b.lstrip(UNKNOWN)):
+                t = UNTOLD + re.sub(r"\s+", " ", "a command that runs the script file %s, which this gate could not read" % full) \
+                    + "\t" + re.sub(r"\s+", " ", "payload-write-gate.sh could not read the script file %s (%s), so a link or "
+                    "a write it makes cannot be read from it, and the command names a payload/ path besides it or "
+                    "runs inside a payload folder." % (full, why_not)) + "\t"
+                if t not in targets:
+                    targets.append(t)
+except Exception:
+    untold("a command whose script files this gate could not read",
+           "payload-write-gate.sh could not tell which script files this command runs: the reading of them failed partway.", cwd)
 
 seen = []
 for t in targets:
@@ -945,14 +2250,280 @@ print("\n".join(seen))
   *) exit 0 ;;
 esac
 
+# WHERE EACH DESTINATION REALLY IS (claude-config#3537).
+#
+# Everything below judged a destination by its text, and three kinds of text reach a payload file
+# with no part of them under payload/: the volume folder with a disk number and a file number
+# (/.vol/<disk>/<file>, which macOS resolves to the file itself), a symbolic link that lives
+# elsewhere, and a hard link, a second name for the same file. So does the folder name in another
+# letter case on a volume that does not tell case apart. Resolving the text the usual way leaves
+# the first and the last exactly as written.
+#
+# So the system is asked: the destination is opened for nothing but its path (O_EVTONLY, which
+# reads and writes nothing) and the kernel names the file it holds (fcntl F_GETPATH). That sees
+# through the numbers, every link on the way, and the letter case. A destination not made yet is
+# its nearest folder that exists, asked the same way, plus the rest; a link to a file not made yet
+# is followed by hand. On a system without that call the links are followed by the usual resolving.
+#
+# Each destination is STILL judged by its text below, exactly as before, and its real path is
+# judged as well, so this step can only add a refusal (L42). A real path is passed on only when it
+# holds a folder named payload, the one thing the judging below can refuse, so a write anywhere
+# else costs it nothing.
+#
+# Two answers are refused in their own words, while a watcher could revert the write and no hold
+# covers this session: a real path that COULD NOT BE READ (links that never end, a folder this
+# account may not look into, a numbered path it may not open), and a file with MORE THAN ONE NAME,
+# since the kernel names only one of them and where the others are cannot be read. Neither is let
+# through for want of an answer. A device, a pipe or a socket is none of these and is left to its
+# text.
+#
+# Run only when there is something to resolve: never for a command that writes nothing, nor for
+# one whose only destinations are the devices every command writes to, and never once it is
+# settled that no watcher is live.
+real_path_wanted(){
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      ""|"?"*|$'\x04'*|/dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) ;;
+      *) return 0 ;;
+    esac
+  done <<WANTED
+$targets
+WANTED
+  return 1
+}
+refuse_real_step(){
+  sc_hold_covers "$sid" && return 0
+  local what="a write whose destination this gate could not read" about="payload-write-gate.sh could not read where this call's destinations really are: the step that asks the system for the real path of each one failed before it answered, so whether one of them is a file under a development checkout's payload/ by another name is unknown. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#3537)."
+  watcher_seen || refuse_watcher_unread "$what" "$about"
+  others_note "the second way below"
+  cat >&2 <<MSG
+claude-sync: REFUSED $what.
+
+$about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
+
+${OTHERS_NOTE}Two ways on:
+
+  1. Edit ~/.claude directly. That is the copy the daemon mirrors FROM, so nothing can revert it.
+  2. Take a hold first, then run this again:
+
+     claude-sync hold 120 "why you are editing the checkout"
+MSG
+  exit 2
+}
+if real_path_wanted && sc_watcher_possible; then
+  targets="$(printf '%s\n' "$targets" | GATE_CWD="$cwd" python3 -B -S -c '
+import errno, fcntl, glob, os, re, stat, sys
+
+sys.stdout.reconfigure(errors="replace")
+cwd = os.environ.get("GATE_CWD") or os.getcwd()
+ASK =sys.platform == "darwin"
+F_GETPATH = getattr(fcntl, "F_GETPATH", 50)
+O_EVTONLY = getattr(os, "O_EVTONLY", 0x8000)
+UNREAD, NAMES, MAYBE, UNTOLD, TEXT = "\x01", "\x02", "\x03", "\x04", "\x05"
+# A DESTINATION WRITTEN AS A PATTERN (claude-config#3689). rm pay*/hooks/x.sh names no payload
+# folder and removes a payload file: the shell writes the pattern out as the files it matches, and
+# the text judged here was the pattern. So a destination holding a pattern is written out the same
+# way, as the files it matches at this moment and each word of a list in braces, and every one is
+# judged as that file typed directly is. Held to a count: at most GLOB_MAX files are read from one
+# pattern, and a pattern that expands to more, or holds ** and may reach any folder below, is one
+# this gate could not tell, refused in its own words where its fixed part is in a checkout at risk.
+GLOB_MAX = 512
+
+def spelled(a):
+    """a with each list in braces written out, or None past GLOB_MAX of them."""
+    done, todo = [], [a]
+    while todo:
+        s = todo.pop()
+        m = re.search(r"\{([^{}]*,[^{}]*)\}", s)
+        if m is None:
+            done.append(s)
+        else:
+            todo += [s[:m.start()] + alt + s[m.end():] for alt in m.group(1).split(",")]
+        if len(done) + len(todo) > GLOB_MAX + 1:
+            return None
+    return done
+
+def expanded(a):
+    """(the files the pattern a matches at this moment, whether there are more than can be read)."""
+    names = spelled(a)
+    if names is None:
+        return [], True
+    found = []
+    for n in names:
+        if any(c in n for c in "*?["):
+            try:
+                for g in glob.iglob(n):
+                    found.append(g)
+                    if len(found) > GLOB_MAX:
+                        return found, True
+            except Exception:
+                return found, True
+        elif n != a:
+            found.append(n)
+            if len(found) > GLOB_MAX:
+                return found, True
+    return found, False
+
+class Unread(Exception):
+    pass
+
+def asked(p):
+    """The path the kernel gives for what p names, which exists."""
+    if not ASK:
+        return os.path.realpath(p)
+    fd = os.open(p, O_EVTONLY | os.O_NONBLOCK)
+    try:
+        return os.fsdecode(fcntl.fcntl(fd, F_GETPATH, b"\0" * 1024).split(b"\0", 1)[0])
+    finally:
+        os.close(fd)
+
+def real(p, depth=0):
+    """(the real path of p, its stat or None when nothing is there yet), or (None, None) for a
+    device, pipe or socket. Raises Unread with the reason when it cannot be read."""
+    if depth > 40:
+        raise Unread("its links never end")
+    try:
+        st = os.stat(p)
+    except (FileNotFoundError, NotADirectoryError):
+        st = None
+    except OSError as e:
+        # A name longer than any file can have names nothing, as text read for a redirect often
+        # does: that is a settled answer, and its folder is asked instead.
+        if e.errno != errno.ENAMETOOLONG:
+            raise Unread(e.strerror or "it could not be looked at")
+        st = None
+    why = None
+    if st is not None:
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+            return None, None
+        try:
+            return asked(p), st
+        except OSError as e:
+            why = e.strerror or "it could not be opened"
+    # Nothing there yet, or something this account may not open: its folder, plus its name.
+    p = p.rstrip("/") or "/"
+    if p == "/":
+        return "/", st
+    head, leaf = os.path.split(p)
+    try:
+        lst = os.lstat(p)
+    except (FileNotFoundError, NotADirectoryError):
+        lst = None
+    except OSError as e:
+        if e.errno != errno.ENAMETOOLONG:
+            raise Unread(e.strerror or "it could not be looked at")
+        lst = None
+    if lst is not None and stat.S_ISLNK(lst.st_mode):
+        try:
+            to = os.readlink(p)
+        except OSError as e:
+            raise Unread(e.strerror or "its link could not be read")
+        parent, _ = real(head, depth + 1)
+        if parent is None:
+            return None, None
+        return real(os.path.join(parent, to), depth + 1)
+    parent, _ = real(head, depth + 1)
+    if parent is None:
+        return None, None
+    out = os.path.normpath(os.path.join(parent, leaf))
+    # A numbered path that exists and could not be opened has no folder to go by.
+    if st is not None and (out == "/.vol" or out.startswith("/.vol/")):
+        raise Unread(why or "it could not be opened")
+    return out, st
+
+out = []
+
+def judge(a, line, written=True):
+    """Add what the destination a really is to out: its real path when that is under a payload
+    folder, or that it could not be read, or that it is a file with more than one name. The last
+    is asked only of a file that is written: the text a symbolic link holds is not."""
+    try:
+        r, st = real(a)
+    except Unread as e:
+        # For a word that only may be a path too: a script that writes may be writing there, and
+        # a word that names nothing never ends here, since nothing being there is an answer.
+        out.append(UNREAD + a + "\t" + str(e))
+        return
+    except Exception as e:
+        # Anything else that stops one destination being read is that destination unread, never
+        # the whole step and never an answer.
+        out.append(UNREAD + a + "\t" + (type(e).__name__ if not isinstance(e, RecursionError) else "its links never end"))
+        return
+    if r is None:
+        return
+    if "/payload/" in r + "/" and r != line:
+        out.append(r)
+    if written and st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+        out.append(NAMES + a + "\t" + str(st.st_nlink))
+
+for line in sys.stdin.buffer.read().decode("utf-8", "replace").split("\n"):
+    if not line:
+        continue
+    maybe = line.startswith(MAYBE)
+    t = line[1:] if maybe else line
+    # Text a symbolic link holds is passed on as the path it names, to be judged by its words as
+    # any path is, and its real path is asked for all but the count of its names.
+    written = not t.startswith(TEXT)
+    if not written:
+        t = t[1:]
+        line = MAYBE + t if maybe else t
+    if not maybe:
+        out.append(line)
+    if line.startswith("?") or line.startswith("/dev/") or line.startswith(UNTOLD):
+        continue
+    a = t if t.startswith("/") else os.path.join(cwd, t)
+    judge(a, line, written)
+    if maybe or not any(c in a for c in "*?[{"):
+        continue
+    # Written as a pattern: each file it matches at this moment is judged as that file typed directly is.
+    found, more = expanded(a)
+    if more or "**" in a:
+        d = re.split(r"[*?\[{]", a, 1)[0].rsplit("/", 1)[0] or "/"
+        while d != "/" and not os.path.isdir(d):
+            d = os.path.dirname(d) or "/"
+        why = "expands to more than %d files" % GLOB_MAX if more else "holds ** and may reach any folder below"
+        out.append(UNTOLD + "a write to the pattern %s, which %s" % (a, why) + "\t"
+                   + "payload-write-gate.sh could not tell where everything that pattern stands for really is: it reads "
+                     "at most %d of the files a pattern expands to, and none below a **." % GLOB_MAX + "\t" + d)
+    if not more:
+        for g in found:
+            judge(g, line, written)
+seen = []
+for t in out:
+    if t not in seen:
+        seen.append(t)
+print("\n".join(seen))
+' 2>/dev/null)" || refuse_real_step
+fi
+
 # Which clone each target is in, and whether that clone is at risk. Asked per target, because one
 # command can name paths in two checkouts.
 refuse_root=""
 refuse_path=""
 refuse_unplaced=""
+refuse_real=""
+refuse_untold=""
 while IFS= read -r t; do
   [ -n "$t" ] || continue
   case "$t" in
+    # A part of the command this gate could not tell the writes of (claude-config#3689): a command
+    # string an inline script puts together as it runs, a script file it could not read, a pattern
+    # with more files than it reads. Its three fields are what is refused, why it could not be
+    # told, and for a pattern the folder its fixed part is in. Refused on the terms a path that
+    # cannot be placed is, and for a pattern only where that folder is in a checkout at risk.
+    $'\x04'*)
+      sc_watcher_possible || continue
+      sc_hold_covers "$sid" && continue
+      untold_dir="${t##*$'\t'}"
+      if [ -n "$untold_dir" ]; then
+        root="$(sc_clone_root_of "$untold_dir")" || continue
+        [ -n "$root" ] || continue
+        sc_is_this_clone "$root" "$SC_WATCHER_CMD" && continue
+        sc_is_own_worktree "$root" && continue
+        sc_is_plain_copy "$root" && continue
+      fi
+      refuse_untold="${t#?}"; break ;;
     # A path only the shell can work out, whose words name payload/ (claude-config#2128). Which
     # checkout it lands in cannot be read, so it is judged as the payload write it may be: refused
     # while a watcher could revert it, unless this session holds the watcher off. Never let through
@@ -961,6 +2532,17 @@ while IFS= read -r t; do
       sc_watcher_possible || continue
       sc_hold_covers "$sid" && continue
       refuse_unplaced="${t#?}"; break ;;
+    # A destination whose real path could not be read, or a file with more than one name
+    # (claude-config#3537): where it lands is unknown, so it is refused on the same terms.
+    $'\x01'*|$'\x02'*)
+      sc_watcher_possible || continue
+      sc_hold_covers "$sid" && continue
+      refuse_real="$t"; break ;;
+    # A word that only may be a path, left unresolved because the watcher went between two
+    # readings of it: with no watcher nothing below would refuse it either.
+    $'\x03'*) continue ;;
+    # The text a symbolic link holds, left marked for the same reason: judged by its words.
+    $'\x05'*) t="${t#?}" ;;
     /*) ;;
     *)  t="$cwd/$t" ;;
   esac
@@ -1072,6 +2654,58 @@ note_worktrees_before(){
   rm -f "$STATE_DIR/$state_key.st"
   return 0
 }
+
+if [ -n "$refuse_real" ]; then
+  real_body="${refuse_real#?}"
+  real_dest="${real_body%%$'\t'*}"
+  real_detail="${real_body#*$'\t'}"
+  case "$refuse_real" in
+    $'\x01'*)
+      real_what="a write to $real_dest: this gate could not read where it really is"
+      real_about="The system was asked for the real path of that destination and gave none ($real_detail), so whether it is a file under a development checkout's payload/ by another name (a link, or a path by disk and file number) is unknown. A destination that cannot be read is judged as the payload write it may be, never let through (claude-config#3537)." ;;
+    *)
+      real_what="a write to $real_dest, a file with more than one name"
+      real_about="That file has $real_detail names (hard links) and the system gives only the one written here, so whether another of them is under a development checkout's payload/ cannot be read. A write through one name changes the file under all of them, so it is judged as the payload write it may be, never let through (claude-config#3537)." ;;
+  esac
+  watcher_seen || refuse_watcher_unread "$real_what" "$real_about"
+  others_note "the second way below"
+  cat >&2 <<MSG
+claude-sync: REFUSED $real_what.
+
+$real_about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
+
+${OTHERS_NOTE}Two ways on:
+
+  1. Edit ~/.claude directly. That is the copy the daemon mirrors FROM, so nothing can revert it.
+  2. Take a hold first, then run this again:
+
+     claude-sync hold 120 "why you are editing the checkout"
+MSG
+  exit 2
+fi
+
+if [ -n "$refuse_untold" ]; then
+  untold_what="${refuse_untold%%$'\t'*}"
+  untold_about="${refuse_untold#*$'\t'}"
+  untold_about="${untold_about%%$'\t'*}"
+  untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full."
+  watcher_seen || refuse_watcher_unread "$untold_what" "$untold_about What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689). $untold_way"
+  others_note "the third way below"
+  cat >&2 <<MSG
+claude-sync: REFUSED $untold_what.
+
+$untold_about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently. What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689).
+
+${OTHERS_NOTE}Three ways on:
+
+  1. $untold_way
+  2. Edit ~/.claude directly. That is the copy the daemon mirrors FROM, so nothing can revert it.
+  3. Take a hold first, then run this again:
+
+     claude-sync hold 120 "why you are editing the checkout"
+MSG
+  exit 2
+fi
 
 if [ -n "$refuse_unplaced" ]; then
   watcher_seen || refuse_watcher_unread "a write to $refuse_unplaced, a path only the shell can work out" "Its words name payload/, but they hold a value this gate cannot read (a variable, a command's output, or a cd to one of those), so which checkout it lands in is unknown. A path that cannot be placed is judged as the payload write it may be, never let through (claude-config#2128). Writing the path out in full lets it be judged where it really lands."
