@@ -9200,17 +9200,24 @@ cannot say which program is filling the disk, and on 2026-11-24 and 25 the write
 `du` of the home folder reaches. macOS keeps a count of the bytes each running program has written
 since it started (`proc_pid_rusage`, `ri_diskio_byteswritten`); this reads it twice, 10 seconds
 apart (`--seconds`, at most 120), and prints free space at both readings, what each program wrote in
-between, and what each has written since it started. It reads only programs running as the user,
-and counts the rest by who they run as (root, other system users), as unknown, never as zero; it
-exits 2 when it could read no program at all, when it could not read free space or the process
-table, and for a `--seconds` or `--top` it refuses. It is read only. `DISK_WRITERS_SAMPLES` hands it a
-JSON file of readings in place of this Mac's, which is how `skills/disk-full/test-disk-full-skill.sh`
-runs it on a machine without macOS's libproc. Readings it cannot use (not there, not JSON, or
-missing or mistyping a field) end in one line naming what is wrong and exit 2, never a traceback,
-and a name it cannot print as it stands is shown with the bad part replaced.
-`hooks/test-disk-writers.sh` runs those paths, and the options it refuses. The same step totals the space held by files deleted
-while still open, which only `lsof` sees, and reads the file event log's entry count from its
-folder's size.
+between, and what each has written since it started. The programs are listed again at the second
+reading, so one that started in between is listed with its whole count, and the total counts every
+program seen at either reading. It reads only programs running as the user, and counts the rest by
+who they run as (root, other system users, started in between), as unknown, never as zero, and says
+so in a line of its own when free space fell by much more than the programs it read wrote. Every
+program name it prints is cleaned as `check-free-space.sh` cleans one: first word, last path piece,
+letters, digits and `._+-` only, at most 16 characters. It exits 2 when it could read no program at
+all, when it could not read free space or the process table, and for a `--seconds` or `--top` it
+refuses. It is read only. `DISK_WRITERS_SAMPLES` hands it a JSON file of readings in place of this
+Mac's, which is how `skills/disk-full/test-disk-full-skill.sh` runs it on any machine. Readings it
+cannot use (not there, not JSON, or missing or mistyping a field, a number too large for a float
+included) end in one line naming what is wrong and exit 2, never a traceback.
+`hooks/test-disk-writers.sh` runs those paths, the options it refuses, and the reading itself on a
+made up process table. The disk-full suite reads no other program: it checks the libproc field on
+its own process, writing 8 MiB and reading its own count. The same step totals the space held by
+files deleted while still open, which only `lsof` sees, totals one program's open files by folder
+without printing a file name (a listing by file name is Dan's to type), and reads the file event
+log's entry count from its folder's size.
 
 ## Removing anything: disk-remove.sh
 
