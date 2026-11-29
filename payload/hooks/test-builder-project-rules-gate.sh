@@ -296,8 +296,15 @@ if . "$DIR/lib/no-python-path.sh" 2>/dev/null && npp_build_bin "$WHERE" \
   SAID="$(cd "$PL/empty" && printf '%s' "$both" | PATH="$WHERE" "$WHERE/bash" "$HOOK" 2> "$WORK/err.txt")"; RC=$?
   if [ "$RC" -eq 0 ] && [[ "$SAID" == *"DID NOT RUN"* ]] && [ "$(grep -c . "$STARTS" 2>/dev/null)" = 3 ]; then ok
   else bad "(control) one call reaching both libraries starts Python three times and is let through SAYING SO (exit $RC, starts: $(cat "$STARTS" 2>/dev/null | tr '\n' ' '), said: $SAID)"; fi
-  if [ -s "$STARTS" ] && ! grep -qvx / "$STARTS"; then ok
-  else bad "the gate started a Python in the folder the hook was started in, where a file named like a module would be loaded (starts: $(cat "$STARTS" 2>/dev/null | tr '\n' ' '))"; fi
+  # Counted line by line in the shell: at least one start was written down, and every one is /.
+  starts=0; elsewhere=0
+  if [ -f "$STARTS" ]; then
+    while IFS= read -r started_in || [ -n "$started_in" ]; do
+      starts=$((starts + 1)); [ "$started_in" = / ] || elsewhere=$((elsewhere + 1))
+    done < "$STARTS"
+  fi
+  if [ "$starts" -gt 0 ] && [ "$elsewhere" -eq 0 ]; then ok
+  else bad "the gate started a Python in the folder the hook was started in, where a file named like a module would be loaded, or no start was written down (starts: $(cat "$STARTS" 2>/dev/null | tr '\n' ' '))"; fi
 else bad "(premise) a PATH whose python3 writes down where it is started could not be built, so where the gate starts Python is not measured"; fi
 # A transcript the payload names by a relative path is still read against the folder the hook was
 # started in, though the gate has left it.
