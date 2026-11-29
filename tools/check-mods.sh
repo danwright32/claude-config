@@ -923,7 +923,7 @@ reason(){   # $1 = output  $2 = exit code
   [ -n "$r" ] && { printf '%s' "$r"; return; }
   r="$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | grep -vE '^\((pass|skip|todo)\) ' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
   printf 'no verdict line; exit %s, %s' "$2" "${r:+last output: $r}"
-  [ -n "$r" ] || printf 'and it printed no line but passing rows'
+  [ -n "$r" ] || { grep -q '[^[:space:]]' <<< "$1" && printf 'and it printed no line but passing rows' || printf 'and it printed nothing'; }
 }
 # What a failed `claude plugin test` printed besides its passing rows, set under the mod's failure
 # line so it reaches the run's own output (#3924): each (fail) row with the message indented under

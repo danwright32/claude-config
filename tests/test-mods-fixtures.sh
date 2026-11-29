@@ -233,7 +233,8 @@ case "$1 $2" in
       *redtest-byte*)
         printf '\ntests/a.test.ts:\n(fail) byte > a test printing a byte that is not UTF-8 [1.00ms]\n  Received: \377\n'
         printf '\n 0 pass\n 1 fail\n'; exit 1 ;;
-      *redtest-killed*) printf '\ntests/a.test.ts:\n'; pass_rows 3 killed; exit 137 ;;
+      *redtest-silent*) exit 139 ;;
+      *redtest-killed*) pass_rows 3 killed; exit 137 ;;
       *redtest-between*)
         printf '\ntests/a.test.ts:\n'; pass_rows 3 between
         printf '\ntests/b.test.ts:\nerror: Cannot find module "./gone" from "tests/b.test.ts"\n'; exit 1 ;;
@@ -249,6 +250,7 @@ mkmod "$M3D" redtest-between; printf 'x\n' > "$M3D/redtest-between/hooks/a.test.
 mkmod "$M3D" redtest-five; printf 'x\n' > "$M3D/redtest-five/hooks/a.test.ts"
 mkmod "$M3D" redtest-zero; printf 'x\n' > "$M3D/redtest-zero/hooks/a.test.ts"
 mkmod "$M3D" redtest-killed; printf 'x\n' > "$M3D/redtest-killed/hooks/a.test.ts"
+mkmod "$M3D" redtest-silent; printf 'x\n' > "$M3D/redtest-silent/hooks/a.test.ts"
 K3D="$TMPROOT/kept-3d"
 out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
@@ -307,8 +309,15 @@ esac
 line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-killed failed claude plugin test')"
 case "$line" in
   *"(pass)"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" "line=$line" ;;
-  *"exit 137"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" ok ;;
+  *"exit 137"*"passing rows"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" ok ;;
   *) check "#3924 a run killed after passing rows gives its exit code and no passing row" "line=$line" ;;
+esac
+# A run that printed nothing at all is never said to have printed passing rows.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-silent failed claude plugin test')"
+case "$line" in
+  *"passing"*) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" "line=$line" ;;
+  *"exit 139"*"printed nothing"*) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" ok ;;
+  *) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" "line=$line" ;;
 esac
 # Every line check-mods prints about the mod after its failure line, up to the next mod's.
 detail_of(){   # $1 = mod name -> the lines printed under its failure line
