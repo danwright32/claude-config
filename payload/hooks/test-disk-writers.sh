@@ -91,6 +91,9 @@ run "$GOOD" --top 1
 w_first="$(grep -A2 'Written in those' <<< "$out")"
 check "--top 1 lists only the highest writer in the window" \
   "$([ "$rc" -eq 0 ] && grep -qF 'Photo-Editor' <<< "$w_first" && ! grep -qF 'sync-client' <<< "$w_first" && echo ok || echo "exit $rc, said: $out")"
+life_rows="$(awk '/since each started/ { on = 1; next } on' <<< "$out")"
+check "--top 1 lists only one program since each started, too" \
+  "$([ "$rc" -eq 0 ] && [ "$(grep -c 'pid ' <<< "$life_rows")" -eq 1 ] && grep -qF 'Photo-Editor' <<< "$life_rows" && echo ok || echo "exit $rc, said: $out")"
 # The readings list the programs in neither order, so an unsorted list fails this as a reversed one does.
 run "$GOOD"
 life_order="$(awk '/since each started/ { on = 1; next } on { print $NF }' <<< "$out" | tr '\n' ' ')"
@@ -373,6 +376,20 @@ check "a fall of 6000 MB against 905 MB written by the programs read says the wr
 run "$GOOD"
 check "and a fall of 1000 MB against 905 MB written says nothing of the kind" \
   "$([ "$rc" -eq 0 ] && ! grep -qF 'the fall is larger' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+# More than twice what was read but under 500 MB more: free space moves by that much for reasons no
+# program's count shows, so the gap is left unsaid.
+sed -e 's/"free": \[60000000000, 59000000000\]/"free": [60000000000, 59400000000]/' \
+  -e 's/"window": 900000000/"window": 195000000/' "$GOOD" > "$TMP/small-gap.json"
+run "$TMP/small-gap.json"
+check "and a fall of 600 MB against 200 MB written, under 500 MB apart, says nothing of the kind either" \
+  "$([ "$rc" -eq 0 ] && grep -qF 'fell 600 MB' <<< "$out" && grep -qF '200 MB in all' <<< "$out" && ! grep -qF 'the fall is larger' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+# Programs that were read but wrote nothing in the window are not writers.
+sed -e 's/"free": \[60000000000, 59000000000\]/"free": [60000000000, 60000000000]/' \
+  -e 's/"window": 900000000/"window": 0/' -e 's/"window": 5000000}/"window": 0}/' "$GOOD" > "$TMP/all-zero.json"
+run "$TMP/all-zero.json"
+w_block="$(awk '/^Written in those/ { on = 1; next } on && /^$/ { exit } on' <<< "$out")"
+check "readings in which no program wrote in the window say exactly that, and list no program under it" \
+  "$([ "$rc" -eq 0 ] && [ "$w_block" = '  none of them wrote anything in the window' ] && echo ok || echo "exit $rc, under the heading: $w_block")"
 
 echo ""
 echo "passed: $pass, failed: $fail"
