@@ -929,11 +929,11 @@ reason(){   # $1 = output  $2 = exit code
 # line so it reaches the run's own output (#3924): each (fail) row with the message indented under
 # it and the file it is in, the totals, and anything else the runner printed (a test's own console
 # output, an error between tests). The kept file is on the machine that ran the check, which on
-# GitHub's runner is gone with it. At most FAIL_PART_MAX lines, so a part's other mods still fit in
-# what run-all-tests.sh prints of a failing suite (HOOK_TESTS_FAIL_DETAIL_MAX, which keeps a
-# message's first lines): every (fail) row, file name and total is kept, then each failure an equal
-# share of its message's first lines, then the other output's first lines, and a last line says
-# how many were not shown.
+# GitHub's runner is gone with it. At most FAIL_PART_MAX lines, half what run-all-tests.sh prints of
+# a failing suite (HOOK_TESTS_FAIL_DETAIL_MAX), so one failing mod leaves room for the rest of its
+# part. Past it, the (fail) rows, file names and totals come first, in order, up to one line short
+# of it, so later rows and the totals are what that cuts; what is left is shared equally among the
+# failures' first message lines, then the other output, and a last line counts what was not shown.
 FAIL_PART_MAX=20
 failing_part(){   # $1 = output -> the lines
   printf '%s\n' "$1" | LC_ALL=C awk -v max="$FAIL_PART_MAX" '
