@@ -14,7 +14,7 @@ macOS keeps, for every running program, a count of the bytes it has written to d
 (10 by default), and prints:
   - free space on the data volume at both readings, so the window's writes can be set against what
     the disk actually lost;
-  - how many programs it read, of every program running at either reading, and how many it could
+  - how many programs it read, of those it saw at either reading, and how many it could
     NOT read, by who they run as. The count is readable only for programs running as the same user,
     so system services (root) and other system users are never read without a password. Those are
     reported as unread, never as zero (L90);
@@ -117,10 +117,15 @@ def sample_this_mac(seconds, path):
     free0 = volume_free(path)
     t0 = time.monotonic()
     first = {}
+    # Who a program unread now runs as is read now too, before its pid can pass to a program started
+    # in the window, which would then lend it its own owner.
+    owners = {}
     for pid in pids:
         w = proc.written(pid)
         if w is not None:
             first[pid] = w
+        else:
+            owners[pid] = proc.owner(pid)
     time.sleep(seconds)
     second = {}
     # A program that started during the window: everything it has written since it started falls in
@@ -155,14 +160,16 @@ def sample_this_mac(seconds, path):
         name, start = proc.info(pid)
         rows.append({"pid": pid, "name": name or "", "start": start,
                      "lifetime": w1, "window": w1, "new": True})
-    # Every program seen at either reading and not reported is counted under the reason it is
-    # missing, never dropped (L540). A pid read at the first reading and not as the same program at
-    # the second is in "gone", and any new program it now names is a row of its own.
+    # A program seen at either reading and not reported is counted under the reason it is missing
+    # (L540). A pid read at the first reading and not as the same program at the second is in "gone",
+    # and a new program it now names is a row of its own when it can be read. A new program is in no
+    # count when it cannot be read on a pid read at the first reading, or when it took the pid of a
+    # program that could not be read then: nothing it can read shows that such a pid changed hands.
     unread = {"root": 0, "other": 0, "gone": len(first) - len(second), "new": new_unread}
     for pid in pids:
         if pid in first:
             continue
-        uid = proc.owner(pid)
+        uid = owners[pid]
         if uid is None:
             unread["gone"] += 1
         elif uid == 0:

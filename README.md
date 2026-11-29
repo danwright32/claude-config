@@ -9201,8 +9201,11 @@ cannot say which program is filling the disk, and on 2026-11-24 and 25 the write
 since it started (`proc_pid_rusage`, `ri_diskio_byteswritten`); this reads it twice, 10 seconds
 apart (`--seconds`, at most 120), and prints free space at both readings, what each program wrote in
 between, and what each has written since it started. The programs are listed again at the second
-reading, so one that started in between is listed with its whole count, and the total counts every
-program seen at either reading. It reads only programs running as the user, and counts the rest by
+reading, so one that started in between is listed with its whole count, and the total counts the
+programs seen at either reading. One case is missed: a program started in between on a pid already
+listed at the first reading, when either it or the program that had the pid could not be read,
+since nothing it can read shows the pid changed hands. Who an unread program runs as is read at the
+first reading. It reads only programs running as the user, and counts the rest by
 who they run as (root, other system users, started in between), as unknown, never as zero, and says
 so in a line of its own when free space fell by much more than the programs it read wrote. Every
 program name it prints is cleaned as `check-free-space.sh` cleans one: first word, last path piece,

@@ -153,7 +153,9 @@ running; its second, what each has written since it started and when that was, s
 the window lands in a flat stretch between bursts. It can read only programs running as Dan, and
 its second line says how many it could not (on 2026-11-25, 259 of 901: 164 running as root and 95
 as other system users). Their writes are unknown, never zero. A program that started during the
-window is listed with all it has written, or counted on its own line when it cannot be read. When
+window is listed with all it has written, or counted on its own line when it cannot be read; one
+that took over the pid of a program listed at the first reading can be missed when either of the
+two could not be read. When
 free space fell by much more than the programs it read wrote, it says so in a line of its own, with
 both figures: the rest is in those it could not read, and the sync and backup clients of step 6 are
 the first to suspect, since some of them run as root. It exits 2 when it could not read at all,

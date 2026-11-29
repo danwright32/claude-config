@@ -391,6 +391,16 @@ check "the buckets add up to every program seen at either reading, and the repor
     && grep -qxF '1 running as this user refused the read too: their writes are unknown, not zero.' <<< "$out" \
     && grep -qxF '3 ended or could not be read again, and are left out: their writes are unknown, not zero.' <<< "$out" && echo ok || echo "said: $out")"
 
+# Pid 30 runs as root at the first reading, ends in the window, and a program of this user's that
+# refuses the read takes its pid before the second.
+TABLE="$TMP/table-reused.json"
+printf '%s\n' '{"free": [60000000000, 59000000000], "readings": [' \
+  ' {"10": {"uid": "me", "start": 500, "w": 100000000}, "30": {"uid": 0, "start": 400, "w": null}},' \
+  ' {"10": {"uid": "me", "start": 500, "w": 600000000}, "30": {"uid": "me", "start": 999, "w": null}}]}' > "$TABLE"
+drive "$TABLE"
+check "a program unread at the first reading is counted by who it ran as then, even once its pid has passed to another" \
+  "$([ "$rc" -eq 0 ] && sums "$out" && grep -qE '^total=2 read=1 root=1 other=0 gone=0 refused=0 new=0 ' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+
 # ---- 8. a fall much larger than what the programs read wrote is said so, with both figures ----
 sed -e 's/"free": \[60000000000, 59000000000\]/"free": [60000000000, 54000000000]/' "$GOOD" > "$TMP/big-fall.json"
 run "$TMP/big-fall.json"
