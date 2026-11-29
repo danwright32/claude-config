@@ -337,6 +337,50 @@ else
   echo "SUITE-PART-UNMEASURED the writer reading of this suite's own bytes written, which needs macOS's libproc and so was not run on $(uname -s)"
 fi
 
+# The reading itself, once, on this Mac's real process table, so the parts that read it (the pid
+# list, each program's count, its owner, its name and start) run somewhere. It prints counts only,
+# never a name, a pid or a path, and asserts only that it ran and that its buckets add up to its
+# total. Any error is shown by its type alone, since a traceback names the script's path and with it
+# the home folder. Elsewhere than macOS, or where libproc refuses the table or no program can be
+# read, it says so (L411); any other error, a missing libproc function included, is a failure, since
+# on macOS that is a fault in the script.
+if [ "$(uname -s)" = Darwin ]; then
+  live_out="$(python3 -B -c '
+import sys
+try:
+    import importlib.util
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("disk_writers", sys.argv[1])
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    try:
+        s = m.sample_this_mac(0.1, "/System/Volumes/Data")
+    except OSError as e:
+        print("the process table could not be read (%s)" % type(e).__name__)
+        sys.exit(3)
+    if not s["read"]:
+        print("no program could be read")
+        sys.exit(3)
+    u = s["unread"]
+    parts = s["read"] + u["root"] + u["other"] + u["gone"] + u.get("refused", 0) + u.get("new", 0)
+    print("total %d, read %d, buckets add up to %d" % (s["total"], s["read"], parts))
+    sys.exit(0 if parts == s["total"] else 1)
+except SystemExit:
+    raise
+except BaseException as e:
+    print("the reading failed (%s)" % type(e).__name__)
+    sys.exit(1)
+' "$HOOKS/lib/disk-writers.py" 2>&1)"; live_rc=$?
+  if [ "$live_rc" -eq 3 ]; then
+    echo "SUITE-PART-UNMEASURED the writer reading on this Mac's process table, because ${live_out}"
+  else
+    check "the writer reading runs on this Mac's process table, and its buckets add up to its total" \
+      "$([ "$live_rc" -eq 0 ] && echo ok || echo "exit $live_rc, said: $live_out")"
+  fi
+else
+  echo "SUITE-PART-UNMEASURED the writer reading on a real process table, which needs macOS's libproc and so was not run on $(uname -s)"
+fi
+
 # The two lsof commands a session runs, run as written on made up lsof output: an lsof of the
 # suite's own on PATH prints it, so no real lsof runs and no real program is read. The output must
 # hold sizes, counts, program names and folders only, never a file name or the login name.

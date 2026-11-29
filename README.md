@@ -9217,8 +9217,10 @@ cannot use end in one line naming what is wrong and exit 2, never a traceback: n
 nested deeper than the parser's stack, missing or mistyping a field, a number too large for a
 float, a byte figure past an exabyte, or a pid or count of programs past what a `pid_t` holds.
 `hooks/test-disk-writers.sh` runs those paths, the options it refuses, and the reading itself on a
-made up process table. The disk-full suite reads no other program: it checks the libproc field on
-its own process, writing 8 MiB and reading its own count. The same step totals the space held by
+made up process table. The disk-full suite checks the libproc field on its own process, writing 8
+MiB as one 64 KiB buffer 128 times, so a reader pointed at a memory field reads too little, and runs
+the reading once on the Mac's real process table, printing counts only (no name, pid or path) and
+checking only that it ran and its buckets add up. The same step totals the space held by
 files deleted while still open, which only `lsof` sees, totals one program's open files by folder
 without printing a file name or the login name (a folder named as the login, on any disk, shows as
 `<login>`; a listing by file name is Dan's own read in a Terminal window of his, never one a
