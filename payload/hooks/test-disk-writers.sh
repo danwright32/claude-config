@@ -256,8 +256,8 @@ check "a name holding a slash is named by its last path piece" \
 
 # ---- 7. the reading itself, sample_this_mac, run on a made up process table ----
 # Every section above hands the script finished readings, so the part that computes the window, the
-# buckets and the rows is run here: the script is loaded with its process reader, free space and
-# sleep replaced by a table this suite writes, and its own sample_this_mac and report are run.
+# buckets and the rows is run here: the script is loaded with its process reader, free space,
+# sleep and clock replaced by a table this suite writes, and its own sample_this_mac and report are run.
 # Nothing here reads a real process. A table names, for each of the two readings, every pid then
 # running: who it runs as ("me" for this user), when it started, and its count of bytes written,
 # null where the read is refused. A pid missing from the second reading has ended.
@@ -301,19 +301,25 @@ class FakeProc:
 m.Proc = FakeProc
 m.volume_free = lambda path: table["free"][phase["n"]]
 slept = []
+clock = {"t": 1000.0}
 
 
+# The clock moves a second past the sleep asked for, as a loaded machine oversleeps, so the seconds
+# reported can be told apart from the seconds asked for.
 def fake_sleep(s):
     slept.append(s)
     phase["n"] = 1
+    clock["t"] += s + 1
 
 
 m.time.sleep = fake_sleep
+m.time.monotonic = lambda: clock["t"]
 s = m.sample_this_mac(10, "/fixture")
 u = s["unread"]
 print("total=%d read=%d root=%d other=%d gone=%d refused=%d new=%d slept=%s"
       % (s["total"], s["read"], u["root"], u["other"], u["gone"], u.get("refused", 0), u.get("new", 0), slept))
 print("free=%d,%d" % tuple(s["free"]))
+print("seconds=%g" % s["seconds"])
 for r in sorted(s["rows"], key=lambda r: r["pid"]):
     print("row pid=%d window=%d lifetime=%d%s" % (r["pid"], r["window"], r["lifetime"], " new" if r.get("new") else ""))
 print("----")
@@ -364,6 +370,8 @@ printf '%s\n' '{"free": [60000000000, 59000000000], "readings": [' \
 drive "$TABLE"
 check "the reading sleeps the seconds asked for, between free space read before and after" \
   "$([ "$rc" -eq 0 ] && grep -qE ' slept=\[10\]$' <<< "$out" && grep -qx 'free=60000000000,59000000000' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+check "the seconds it reports are the seconds the window took, measured, not the seconds asked for" \
+  "$(grep -qx 'seconds=11' <<< "$out" && grep -qF 'Written in those 11 seconds' <<< "$out" && echo ok || echo "said: $out")"
 check "a program's window is its count at the second reading less its count at the first" \
   "$(grep -qx 'row pid=10 window=500000000 lifetime=600000000' <<< "$out" && echo ok || echo "said: $out")"
 check "a program that wrote nothing in the window is still read, with a window of 0" \
