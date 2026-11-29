@@ -350,8 +350,8 @@ PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The 
 # refuses a long push for a migration or a template past the cut that it passed before there was a
 # note. The intent is that it judges what it is shown, as it did then; whether a judge reads these
 # sentences that way is not something a suite with a stand in can show. The first sentence says
-# what may be so and never that something is missing: on a push that fits, every listed path is
-# shown whole.
+# what may be so and never that something is missing: on a push that fits and holds no path left
+# out by rule, every listed path is shown whole.
 PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
 PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
