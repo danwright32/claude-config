@@ -1072,6 +1072,21 @@ def xargs_finds(seg):
             out.append(" ".join(past_launchers(words)[1]))
     return out
 
+HERE_STRING = re.compile(r"<<<\s*(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s;&|<>()]+)")
+HANDED_BY_COMMAND = re.compile(r"<\(([^()]*)")
+
+def handed_words(text):
+    """The words a here string holds and the words the command of a process substitution names,
+    anywhere in text: an xargs reads either as it reads a pipe. Which command of text is handed
+    them is not followed, so a caller gives them to every find an xargs of text runs."""
+    out = []
+    for m in HERE_STRING.finditer(text):
+        out += m.group(1).strip("\"\x27").split()
+    for m in HANDED_BY_COMMAND.finditer(text):
+        for piece in re.split(SEP, m.group(1)):
+            out += fed_words(piece)
+    return out
+
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
     that runs a command that writes: that command given the words the pipeline before it names."""
@@ -1084,8 +1099,13 @@ def segments_of(text):
             if fed and xargs_writes(seg):
                 out.append(Fed(seg + " " + " ".join(fed)))
             # A find that xargs runs is judged as that find over the words xargs is fed
-            # (claude-config#3872): they stand where the find names the folders it searches.
-            out += [Fed("find " + " ".join(fed) + " " + rest) for rest in (xargs_finds(seg) if fed else ())]
+            # (claude-config#3872): they stand where the find names the folders it searches. The
+            # words come from the pipeline before it, from a here string and from a process
+            # substitution; a remove fed the last two is judged by those words where they stand
+            # in the command, and a find reads only the words before its first test.
+            finds = xargs_finds(seg) if "xargs" in seg else ()
+            given = merged(fed, handed_words(text)) if finds else []
+            out += [Fed("find " + " ".join(given) + " " + rest) for rest in (finds if given else ())]
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []
         except Exception:
             fed = []
