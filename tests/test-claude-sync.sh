@@ -13302,6 +13302,19 @@ rm -f "$RVF.lock"
 # clock that moves one second per read and hands the lock to the next live holder every third read,
 # then lets it go: eleven seconds of waiting against a deadline of five, no holder keeping it past
 # three. The control, the same clock with one holder that never lets go, must still be refused.
+#
+# Every one of these waits is judged by the reads of that clock and by nothing else. The wait's own
+# poll is a sleep put first on the PATH that returns at once, so no check waits for real (L524), and
+# the clock ends any wait still going at its fortieth read by letting the lock go and writing that
+# down, so a wait that never gives up fails its check within those reads rather than hanging until
+# the suite's ceiling (L110). The same sleep can let a named lock go at the first poll, and the date
+# beside it writes down each read of the real clock; the marker checks further down use both.
+RV_BIN="$WORK/rv1148-bin"; mkdir -p "$RV_BIN"
+rv_real_date="$(command -v date)"
+printf '#!/usr/bin/env bash\necho poll >> %q\n[ -n "${RV_SLEEP_FREES:-}" ] && rm -f "$RV_SLEEP_FREES"\nexit 0\n' "$WORK/rv1148-polls" > "$RV_BIN/sleep"
+printf '#!/usr/bin/env bash\necho read >> %q\nexec %q "$@"\n' "$WORK/rv1148-real-reads" "$rv_real_date" > "$RV_BIN/date"
+chmod +x "$RV_BIN/sleep" "$RV_BIN/date"
+RV_STEP_CAP=40
 # The four holders are live processes of this suite's own, kept and reaped by name (L1035, #2040).
 _rv_h=(); for _rv_i in 1 2 3 4; do sleep 300 & _rv_h+=("$!"); done
 cat > "$WORK/rv1148-step-clock" <<RVSTEP
@@ -13310,25 +13323,45 @@ n=\$(( \$(cat '$WORK/rv1148-step-n' 2>/dev/null || echo 0) + 1 )); echo "\$n" > 
 if [ "\${RV_HANDOFF:-}" = 1 ]; then
   case "\$n" in 3) echo ${_rv_h[1]} > '$RVF.lock' ;; 6) echo ${_rv_h[2]} > '$RVF.lock' ;; 9) echo ${_rv_h[3]} > '$RVF.lock' ;; 12) rm -f '$RVF.lock' ;; esac
 fi
-echo \$(( 1000 + n ))
+if [ "\$n" -ge $RV_STEP_CAP ]; then echo "\$n" > '$WORK/rv1148-step-capped'; rm -f '$RVF.lock'; fi
+if [ -n "\${RV_BAD_FROM:-}" ] && [ "\$n" -ge "\$RV_BAD_FROM" ]; then echo soon; exit 0; fi
+echo \$(( \${RV_CLOCK_BASE:-1000} + n ))
 RVSTEP
 chmod +x "$WORK/rv1148-step-clock"
-_rv_steplock(){   # $1 = 1 to hand the lock on -> the wait's exit code, then the clock reads it took
-  local rc=0
-  rm -f "$WORK/rv1148-step-n"; printf '%s\n' "${_rv_h[0]}" > "$RVF.lock"
-  # A subshell of its own, so the clock reaches nothing else in this suite.
-  ( export RV_HANDOFF="$1" HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-step-clock"
-    take_pid_lock "$RVF.lock" 5 ) 2>/dev/null || rc=$?
-  echo "$rc $(cat "$WORK/rv1148-step-n" 2>/dev/null || echo none)"
+# $1 = 1 to hand the lock on  [$2 = the read the clock prints no number from  $3 = the time the
+# clock starts at] -> the wait's exit code, the clock reads it took, and "capped" when the clock
+# had to end it. What the wait wrote to stderr is left in rv1148-step.err.
+_rv_steplock(){
+  local rc=0 capped=""
+  rm -f "$WORK/rv1148-step-n" "$WORK/rv1148-step-capped"; printf '%s\n' "${_rv_h[0]}" > "$RVF.lock"
+  # A subshell of its own, so the marker, the PATH and the clock reach nothing else in this suite.
+  ( export RV_HANDOFF="$1" RV_BAD_FROM="${2:-}" RV_CLOCK_BASE="${3:-1000}" PATH="$RV_BIN:$PATH"
+    export HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-step-clock"
+    take_pid_lock "$RVF.lock" 5 ) 2> "$WORK/rv1148-step.err" || rc=$?
+  [ -e "$WORK/rv1148-step-capped" ] && capped=" capped"
+  echo "$rc $(cat "$WORK/rv1148-step-n" 2>/dev/null || echo none)$capped"
 }
 rv_hand="$(_rv_steplock 1)"; rv_hand_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
 rv_keep="$(_rv_steplock 0)"; rv_keep_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+# A clock that is good for three reads and prints no number from the fourth, which is inside the
+# wait. Its times are later than the real clock's can be, so a wait that quietly went on by the real
+# clock would see the holder as having kept the lock for less than no time, and never give up.
+rv_badin="$(_rv_steplock 0 4 9000000000)"; rv_badin_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+rv_badin_said=0; grep -q 'PID_LOCK_TEST_CLOCK' "$WORK/rv1148-step.err" && rv_badin_said=1
 kill "${_rv_h[@]}" 2>/dev/null; wait "${_rv_h[@]}" 2>/dev/null
-dbg "#3683 lock handed on: rc and clock reads '$rv_hand'; kept: '$rv_keep'"
+dbg "#3683 lock handed on: rc and clock reads '$rv_hand'; kept: '$rv_keep'; clock bad from its fourth read: '$rv_badin'"
 check "#3683 a lock passed from holder to holder is waited for past the deadline and then taken" \
   "[ \"\${rv_hand%% *}\" = 0 ] && [ \"\${rv_hand#* }\" = 12 ] && [ \"\$rv_hand_lock\" = '$$' ]"
 check "#3683 the control: one holder keeping it past the deadline is still refused, its lock left alone" \
   "[ \"\${rv_keep%% *}\" = 1 ] && [ \"\$rv_keep_lock\" = '${_rv_h[0]}' ]"
+# The holder is first seen at the second read, so a limit of five ends the wait at the seventh: the
+# sixth is one second early and the eighth one second late.
+check "#3683 and it is refused at the read where that holder has kept it for the limit, not a second sooner or later" \
+  "[ '$rv_keep' = '1 7' ]"
+check "#3683 and that wait ended at its deadline, never because the test clock's cap on reads ended it" \
+  "case '$rv_keep' in *capped) false ;; *) [ \"\${rv_keep%% *}\" = 1 ] ;; esac"
+check "#3683 a lock test clock that turns bad inside the wait gives it up on that read, saying so, and never goes ahead without the lock" \
+  "[ '$rv_badin' = '1 4' ] && [ '$rv_badin_said' -eq 1 ] && [ \"\$rv_badin_lock\" = '${_rv_h[0]}' ]"
 printf '#!/usr/bin/env bash\necho soon\n' > "$WORK/rv1148-bad-clock"; chmod +x "$WORK/rv1148-bad-clock"
 rv_badclk_rc=0
 rv_badclk="$(printf '%s\n' "$$" > "$RVF.lock"; export HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-bad-clock"; take_pid_lock "$RVF.lock" 5 2>&1)" || rv_badclk_rc=$?
@@ -13338,16 +13371,12 @@ rm -f "$RVF.lock"
 # The test clock names a command the lock runs, and the push scanners gate takes this lock, so it is
 # honoured only under the hooks' test marker, as that gate's own settings are (claude-config#2399):
 # anywhere else the variable is ignored and the real clock is read. Driven behind a live holder, with
-# a clock that would give the wait up at its first read and writes down that it was run. A sleep
-# first on the PATH lets the holder go at the wait's first poll, and a date beside it writes down
+# a clock that would give the wait up at its first read and writes down that it was run. The sleep
+# first on the PATH lets the holder go at the wait's first poll, and the date beside it writes down
 # each read of the real clock, so the take waits one turn by the real clock and no check waits for
 # real (L524).
-RV_BIN="$WORK/rv1148-bin"; mkdir -p "$RV_BIN"
-rv_real_date="$(command -v date)"
-printf '#!/usr/bin/env bash\necho poll >> %q\n[ -n "${RV_SLEEP_FREES:-}" ] && rm -f "$RV_SLEEP_FREES"\nexit 0\n' "$WORK/rv1148-polls" > "$RV_BIN/sleep"
-printf '#!/usr/bin/env bash\necho read >> %q\nexec %q "$@"\n' "$WORK/rv1148-real-reads" "$rv_real_date" > "$RV_BIN/date"
 printf '#!/usr/bin/env bash\necho read >> %q\necho soon\n' "$WORK/rv1148-decoy-reads" > "$WORK/rv1148-decoy-clock"
-chmod +x "$RV_BIN/sleep" "$RV_BIN/date" "$WORK/rv1148-decoy-clock"
+chmod +x "$WORK/rv1148-decoy-clock"
 _rv_count(){ if [ -e "$1" ]; then grep -c . "$1" || true; else echo 0; fi; }   # the lines a file holds, 0 when it is not there
 _rv_marker_take(){   # $1 = the marker's value, or unset -> exit code, decoy reads, polls, real clock reads
   local rc=0
@@ -13367,7 +13396,7 @@ for _rv_m in unset 0; do
   check "#3683 outside a test run (marker $_rv_m) the clock named in PID_LOCK_TEST_CLOCK is never run" \
     "[ \"\$(cut -d' ' -f2 <<< '$rv_mk')\" = 0 ] && ! grep -q 'PID_LOCK_TEST_CLOCK' '$WORK/rv1148-marker.err'"
   check "#3683 outside a test run (marker $_rv_m) a take behind a live holder waits by the real clock and takes the lock once it is free" \
-    "[ \"\$(cut -d' ' -f1 <<< '$rv_mk')\" = 0 ] && [ \"\$(cut -d' ' -f3 <<< '$rv_mk')\" = 1 ] && [ \"\$(cut -d' ' -f4 <<< '$rv_mk')\" -ge 2 ] && [ '$rv_mk_lock' = '$$' ]"
+    "[ \"\$(cut -d' ' -f1 <<< '$rv_mk')\" = 0 ] && [ \"\$(cut -d' ' -f3 <<< '$rv_mk')\" = 1 ] && [ \"\$(cut -d' ' -f4 <<< '$rv_mk')\" = 2 ] && [ '$rv_mk_lock' = '$$' ]"
 done
 # The control: under the marker the clock named is the one read, once, and the wait is given up on
 # that read, before any poll and with the real clock never asked.
@@ -13394,7 +13423,14 @@ rm -f "$RVF"
 # the deadline and say so. It used to loop straight back without reaching the deadline or the sleep,
 # spinning for ever; the wait is shortened to one second so the deadline is proved in one.
 mkdir -p "$RVF.lock.break"; printf '%s\n' "$rv_dead_pid" > "$RVF.lock"
-rv_wedged_rc=0; rv_wedged="$(SYNC_LESSON_LOCK_WAIT=1 _rv1148 next-lesson)" || rv_wedged_rc=$?
+# This one is on the real clock, where a wait that never gives up would hang until the suite's
+# ceiling. So it runs only once the control further up has shown, on the test clock and within its
+# cap on reads, that a wait for a lock one holder keeps does give up; otherwise both checks fail here.
+if [ "${rv_keep%% *}" = 1 ] && [ "${rv_keep%capped}" = "$rv_keep" ]; then
+  rv_wedged_rc=0; rv_wedged="$(SYNC_LESSON_LOCK_WAIT=1 _rv1148 next-lesson)" || rv_wedged_rc=$?
+else
+  rv_wedged_rc=0; rv_wedged="not run: the control further up read '$rv_keep', so a wait for this lock was not seen to give up at its deadline"
+fi
 check "#1148 a takeover that cannot happen stops at its deadline" \
   "[ \"\$rv_wedged_rc\" -ne 0 ] && ! grep -qE '^L[0-9]+\$' <<< \"\$rv_wedged\""
 check "#1148 and names the folder left behind" "grep -q 'lesson-reservations.tsv.lock.break' <<< \"\$rv_wedged\""
