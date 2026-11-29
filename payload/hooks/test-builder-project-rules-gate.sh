@@ -429,8 +429,8 @@ mkdir -p "$WORK/dot/tp"
 transcript "$WORK/dot/tp/a.jsonl" "Read|$P/src/x.sh|ok"
 if [ "$(cd "$WORK/dot" && env PWD=. bash -c 'printf %s "${PWD-}"' 2>/dev/null)" = . ]; then
   SAID="$(cd "$WORK/dot" && printf '%s' "$swapped" | env PWD=. bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
-  if [ "$RC" -eq 2 ]; then ok
-  else bad "with PWD given as a dot, a builder whose own transcript shows no read was passed on the transcript beside the parent's (exit $RC: $(cat "$WORK/err.txt"))"; fi
+  if [ "$RC" -eq 2 ] && grep -q "relative path" "$WORK/err.txt"; then ok
+  else bad "with PWD given as a dot, a builder whose own transcript shows no read was passed on the transcript beside the parent's, or held for another reason (exit $RC: $(cat "$WORK/err.txt"))"; fi
 else
   printf 'SUITE-PART-UNMEASURED %s\n' "a PWD the environment gives as a dot: this bash does not keep one, so the check that the transcript beside the parent's is not read in its place could not fail here"
 fi
