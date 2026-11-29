@@ -294,7 +294,9 @@ check "and fails loudly, exit 2, when it could read no program at all, never rep
 
 # The positive control that the script reads the right libproc field: a process of this suite's own
 # writes and flushes 8 MiB to a file in the suite's folder and reads its own count, through the
-# script's own reader, before and after. It reads no other program. Elsewhere than macOS, or where its
+# script's own reader, before and after. It reads no other program. The 8 MiB goes out as one 64 KiB
+# buffer written 128 times, so the process's memory grows by far less than it writes, and a reader
+# pointed at a memory field of the same record reads too little and fails. Elsewhere than macOS, or where its
 # own process refuses the read, it cannot be measured and says so rather than passing (L411).
 if [ "$(uname -s)" = Darwin ]; then
   self_out="$(python3 -B -c '
@@ -309,9 +311,11 @@ before = proc.written(me)
 if before is None:
     print("its own process refused the read")
     sys.exit(3)
-size = 8 * 1024 * 1024
+chunk = os.urandom(64 * 1024)
+size = 128 * len(chunk)
 with open(sys.argv[2], "wb") as f:
-    f.write(os.urandom(size))
+    for _ in range(128):
+        f.write(chunk)
     f.flush()
     os.fsync(f.fileno())
 after = proc.written(me)
