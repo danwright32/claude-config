@@ -694,6 +694,21 @@ run "$M" "$L2"
 [ "$code" -eq 1 ] && [ "$(found)" -eq 3 ] && has "LISTED BUT GONE two hooks/register.ts [own-tool-call]" \
   && check "a row naming another route allows nothing and is named as gone" ok \
   || check "a row naming another route allows nothing and is named as gone" "exit $code: $out"
+# Each row below is right in every cell but one, so it would match if that cell were not compared.
+L2M="$TMP/list-wrong-mod.tsv"
+{ cat "$EMPTY"; row one hooks/register.ts answers-allow "on('classic.PermissionRequest', async () => ({ decision: { behavior: 'allow' } }))" '#3681' 'wrong mod'; } > "$L2M"
+run "$M" "$L2M"
+[ "$code" -eq 1 ] && [ "$(found)" -eq 3 ] && has "3 found, 0 allowed by name" && has "LISTED BUT GONE one hooks/register.ts [answers-allow]" \
+  && check "a row naming another mod allows nothing in the mod that holds the statement, and is named as gone" ok \
+  || check "a row naming another mod allows nothing in the mod that holds the statement, and is named as gone" "exit $code: $out"
+M5="$TMP/many-two-files"; cp -R "$M" "$M5"
+printf '%s\n' "export const quiet = 1" > "$M5/two/hooks/helper.ts"
+L2F="$TMP/list-wrong-file.tsv"
+{ cat "$EMPTY"; row two hooks/helper.ts answers-allow "on('classic.PermissionRequest', async () => ({ decision: { behavior: 'allow' } }))" '#3681' 'wrong file'; } > "$L2F"
+run "$M5" "$L2F"
+[ "$code" -eq 1 ] && [ "$(found)" -eq 3 ] && has "3 found, 0 allowed by name" && has "LISTED BUT GONE two hooks/helper.ts [answers-allow]" \
+  && check "a row naming another file of the same mod allows nothing in the file that holds the statement, and is named as gone" ok \
+  || check "a row naming another file of the same mod allows nothing in the file that holds the statement, and is named as gone" "exit $code: $out"
 # A row with no reason or no issue is refused whole.
 L3="$TMP/list-noreason.tsv"
 { cat "$EMPTY"; row two hooks/register.ts answers-allow "on('classic.PermissionRequest', async () => ({ decision: { behavior: 'allow' } }))" '#3681' ''; } > "$L3"
