@@ -439,6 +439,28 @@ class ModelCheckGuideTests(unittest.TestCase):
         self.refused(MODEL_GUIDE.replace("## Known traps", "## Roles\nAn owner.\n\n## Known traps"),
                      "guide-mixed-kinds")
 
+    def test_the_mixed_kinds_refusal_says_what_to_change(self):
+        """Its reader is often somebody whose by hand guide passed until a heading took on a
+        meaning, so the message names which headings are which kind's and what to do to each."""
+        with self.assertRaises(v.VerificationError) as cm:
+            v.parse_guide(GUIDE + "\n## Model\nAn invoice belongs to one client.\n")
+        self.assertEqual(kinds_of(cm.exception), ["guide-mixed-kinds"])
+        said = cm.exception.problems[0][1]
+        for phrase in ("a by hand guide (Roles, Reach, State setup) and of a model check guide (Model)",
+                       "a guide is one kind",
+                       "Only a model check guide has Rules, Not covered, Model and Last checked",
+                       "only a by hand guide has Roles, Reach and State setup",
+                       "To keep this a by hand guide, rename or remove '## Model'",
+                       "To keep it a model check guide (model-check-template.md), rename or remove"
+                       " '## Roles', '## Reach' and '## State setup'"):
+            self.assertIn(phrase, said)
+        with self.assertRaises(v.VerificationError) as cm:
+            v.parse_guide(MODEL_GUIDE.replace("## Known traps", "## Reach\nNothing.\n\n## Known traps"))
+        said = cm.exception.problems[0][1]
+        self.assertIn("To keep this a by hand guide, rename or remove '## Rules', '## Not covered', '## Model'"
+                      " and '## Last checked'", said)
+        self.assertIn("rename or remove '## Reach'", said)
+
     def test_each_model_section_is_required(self):
         for s in ("Not covered", "Model", "Last checked", "Checks", "Known traps"):
             self.refused(MODEL_GUIDE.replace("## " + s + "\n", "## Other\n"), "guide-missing-section")

@@ -572,14 +572,25 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 LAST_FIELD = re.compile(r"^\s*[-*]\s+(Commit|Result):\s*(.*?)\s*\Z")
 
 
+def _and(names, wrap="%s"):
+    names = [wrap % n for n in names]
+    return names[0] if len(names) == 1 else "%s and %s" % (", ".join(names[:-1]), names[-1])
+
+
 def guide_kind(secs):
     """'model-check' when the guide has a section only that kind has, else 'by-hand'. A guide holding
-    sections of both kinds is refused, so neither reading is a guess."""
+    sections of both kinds is refused, so neither reading is a guess. The refusal says which
+    headings are which kind's and what to do to each, since it can land on a by hand guide whose
+    writer never meant a model check."""
     by_hand = [s for s in BY_HAND_ONLY if s in secs]
     model = [s for s in MODEL_ONLY if s in secs]
     if by_hand and model:
-        fail("guide-mixed-kinds", "the guide has sections of a by hand guide (%s) and of a model check guide (%s): a guide is one kind"
-             % (", ".join(by_hand), ", ".join(model)))
+        fail("guide-mixed-kinds", "the guide has sections of a by hand guide (%s) and of a model check guide (%s): a"
+             " guide is one kind. Only a model check guide has %s, and only a by hand guide has %s. To keep this a by"
+             " hand guide, rename or remove %s. To keep it a model check guide (model-check-template.md), rename or"
+             " remove %s"
+             % (", ".join(by_hand), ", ".join(model), _and(MODEL_ONLY), _and(BY_HAND_ONLY),
+                _and(model, "'## %s'"), _and(by_hand, "'## %s'")))
     return "model-check" if model else "by-hand"
 
 
