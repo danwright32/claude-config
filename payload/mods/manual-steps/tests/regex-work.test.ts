@@ -35,10 +35,18 @@ describe('workOf', () => {
     })
   }
 
-  // A pattern that runs on through a whole reply costs many times what the check as it was counts on
-  // the reply it is worst on, while what the check holds since #3865 adds only a part to any reply.
+  test('outside a count, counted() hands back the very pattern it was given, so a pattern wrapped in it runs as it ran unwrapped', () => {
+    const rx = /a/g
+    rx.lastIndex = 1
+    expect([counted(rx) === rx, rx.lastIndex, Object.getOwnPropertyNames(rx)]).toEqual([true, 1, ['lastIndex']])
+  })
+
+  // Both arms run the wrapped check, so this shows the count changes no answer; that wrapping changes
+  // none is the test above. A pattern that runs on through a whole reply costs many times what the
+  // check as it was counts on the reply it is worst on, while what the check holds since #3865 adds
+  // only a part to any reply.
   const MORE_THAN_BEFORE = 4
-  test('every reply of the three reviews gets the same answers counted as not, from the check as it is and as it was, and counts under four times on the check as it is what it counts on the check as it was', () => {
+  test('counting changes no answer: every reply of the three reviews gets the same answers counted as not, from the check as it is and as it was, and counts under four times on the check as it is what it counts on the check as it was', () => {
     const texts = [...REPLIES.map(r => r[4]), ...REPLIES_2.map(r => r[3]), ...REPLIES_3.map(r => r[3])]
     const answers = (check: Check, text: string) => {
       const commands = check.typedCommands(text)

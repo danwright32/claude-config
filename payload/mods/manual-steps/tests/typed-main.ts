@@ -3,8 +3,10 @@
 // that one passes. Nothing loads this file but the tests. It is never edited to follow hooks/typed.ts.
 // It differs from the file it was copied from in this opening paragraph, the path of the waiting.ts
 // import, and the import of counted(), which every pattern is handed through where it runs so the
-// cost tests can count its steps (#3924). That changes no answer: tests/regex-work.test.ts runs every
-// reply of the three reviews through it counted and not, and finds the same answers.
+// cost tests can count its steps (#3924). Outside a count counted() hands back the very pattern it was
+// given (tests/regex-work.test.ts), so a pattern wrapped in it runs as it ran unwrapped. That test
+// file also runs every reply of the three reviews through this copy counted and not counted and finds
+// the same answers, which shows that counting changes no answer.
 //
 // #3652: a slash command Dan has to type himself, handed over in a reply. On 2026-11-25 a session
 // told Dan his next move was to start `/plan-council`, with the brief in a code block near the end of
