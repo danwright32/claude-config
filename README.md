@@ -13397,12 +13397,10 @@ Each finding prints the mod, the file and line, the route and the statement, and
 printed. `tools/mod-approvals-allowed.tsv` lists the statements allowed by name, one row each with
 the issue that decided it and the reason. A row allows one statement, follows its text and not
 its line number, and fails the run once the statement has gone. Adding a row is Dan's decision.
-The list holds no row yet. The check finds three statements in `payload/mods` (scope-modes
-approving a permission prompt for an overnight worker, job-watcher stopping a background task, and
-scope-modes holding the word approve in a list of verbs), each waiting on Dan's answer in #3681, so
-until a row is added the check itself exits 1 on `payload/mods`, and the suite prints one
-`SUITE-PART-UNMEASURED` line for each and checks the rest against a copy of the list with the rows
-added.
+Three rows are on it, each allowed by Dan on #3681: scope-modes approving the permission prompt
+for an enrolled overnight worker while he is asleep, job-watcher stopping a background task by the
+id Claude Code gave it, and scope-modes holding the word approve in the list of verbs that mark a
+connector tool as one that writes. The suite fails if any row, or the statement it names, goes.
 The check's last line says what it cannot see: a decision built while running from pieces of a
 word or read from outside the mod's folder, a decision word written without quotes in a file of
 the mod that is not its code, the word `approve` or `ask` read back out of a property it was

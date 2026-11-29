@@ -763,15 +763,6 @@ TS
 fi
 
 # ---- 8. the real payload ----
-# HELD-BEGIN (removed by the change that adds the three rows to tools/mod-approvals-allowed.tsv)
-# The three statements known on 2026-11-25 (#3681). Each is Dan's to allow by name, one by one, so
-# until its row is on the list the check finds it, this suite says so in one SUITE-PART-UNMEASURED
-# line, and the checks below run against a copy of the list with the missing rows added.
-HELD_ROWS="$TMP/held-rows.tsv"
-row scope-modes hooks/register.ts answers-allow "return { ...beneath, decision: { behavior: 'allow' } }" '#3681' 'approves the permission prompt for an enrolled overnight worker while Dan is asleep' > "$HELD_ROWS"
-row job-watcher hooks/register.ts own-tool-call "const r = await \$.tool.call({ tool: 'TaskStop', task_id: id } as never)" '#3681' 'stops a background task by the id Claude Code gave it' >> "$HELD_ROWS"
-row scope-modes hooks/overnight.ts holds-approve "const WRITES = new Set(['create', 'update', 'delete', 'remove', 'send', 'post', 'add', 'set', 'edit', 'write', 'upload', 'apply', 'deploy', 'merge', 'reset', 'rebase', 'restore', 'pause', 'save', 'schedule', 'respond', 'complete', 'propose', 'start', 'execute', 'exec', 'run', 'insert', 'publish', 'batch', 'move', 'cancel', 'clear', 'submit', 'upsert', 'patch', 'put', 'invite', 'archive', 'enable', 'disable', 'authenticate', 'navigate', 'click', 'type', 'press', 'fill', 'select', 'drag', 'drop', 'close', 'install', 'register', 'assign', 'share', 'approve', 'reject'])" '#3681' 'holds the word approve in the list of verbs that mark a connector tool as one that writes' >> "$HELD_ROWS"
-# HELD-END
 REAL="$ROOT/payload/mods"
 run "$REAL" "$LIST"
 mods_there="$(find "$REAL" -mindepth 3 -maxdepth 3 -path '*/.claude-plugin/plugin.json' | wc -l | tr -d ' ')"
@@ -780,33 +771,6 @@ has "$mods_there mods checked in $REAL" && check "every mod under payload/mods i
 files_read="$(printf '%s\n' "$out" | sed -n 's/.* mods checked in .*, \([0-9][0-9]*\) files read.*/\1/p' | tail -1)"
 [ "${files_read:-0}" -ge "$mods_there" ] && check "and at least one file of each (${files_read:-0} read)" ok \
   || check "and at least one file of each (${files_read:-0} read)" "$out"
-# HELD-BEGIN
-real_out="$out"; real_code="$code"
-LIST_USED="$TMP/list-with-held.tsv"
-cp "$LIST" "$LIST_USED" 2>/dev/null || : > "$LIST_USED"
-held=0
-while IFS= read -r held_row; do
-  [ -n "$held_row" ] || continue
-  if grep -qxF -- "$held_row" "$LIST"; then continue; fi
-  held=$((held + 1))
-  held_mod="$(printf '%s\n' "$held_row" | cut -f1)"
-  held_file="$(printf '%s\n' "$held_row" | cut -f2)"
-  held_route="$(printf '%s\n' "$held_row" | cut -f3)"
-  printf '%s\n' "$held_row" >> "$LIST_USED"
-  echo "SUITE-PART-UNMEASURED the approvals check passing on payload/mods with $held_mod's statement in $held_file ($held_route) allowed by the list itself: its row is not on tools/mod-approvals-allowed.tsv, because adding a row there is Dan's to decide (#3681), so the check finds that statement and this suite ran its real tree checks against a copy of the list with the row added."
-  line="$(printf '%s\n' "$real_out" | grep -F "FOUND $held_mod $held_file:" | grep -F "[$held_route]" || true)"
-  [ -n "$line" ] && check "while its row is missing, the check finds $held_mod's statement in $held_file ($held_route) on the real tree" ok \
-    || check "while its row is missing, the check finds $held_mod's statement in $held_file ($held_route) on the real tree" "exit $real_code: $real_out"
-done < "$HELD_ROWS"
-if [ "$held" -gt 0 ]; then
-  [ "$real_code" -eq 1 ] && check "and the check itself fails on the real tree while a row is missing" ok \
-    || check "and the check itself fails on the real tree while a row is missing" "exit $real_code: $real_out"
-  real_found="$(printf '%s\n' "$real_out" | grep -c "^check-mod-approvals: FOUND ")"
-  [ "$real_found" -eq "$held" ] && check "and it finds nothing else there ($real_found found, $held rows missing)" ok \
-    || check "and it finds nothing else there ($real_found found, $held rows missing)" "$real_out"
-fi
-run "$REAL" "$LIST_USED"
-# HELD-END
 [ "$code" -eq 0 ] && check "payload/mods passes with the three known statements allowed by name" ok \
   || check "payload/mods passes with the three known statements allowed by name" "exit $code: $out"
 has "0 found, 3 allowed by name" && check "and exactly three are allowed by name, no more" ok \
