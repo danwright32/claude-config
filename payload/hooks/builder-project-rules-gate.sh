@@ -20,9 +20,12 @@
 # agentType): measured on the personal MacBook on 2026-11-26, all 502 subagent runs of one session
 # had that record with the field. So the guard does not go quiet if the payload field is absent
 # (L506). A subagent whose type neither source gives is let through, SAYING SO, since it cannot be
-# held as a builder on no evidence. The main session always passes in silence. Every other agent
-# type passes in silence too, except where this check cannot read the call at all (below): then it
-# cannot know the caller is not a builder, and it holds whatever agent is calling.
+# held as a builder on no evidence. One whose record could not be looked for is held instead: its
+# transcript is named by a relative path and the folder to read that against could not be told
+# (below), so its type is not known to be missing. The main session always passes in silence.
+# Every other agent type passes in silence too, except where this check cannot read the call at
+# all (below): then it cannot know the caller is not a builder, and it holds whatever agent is
+# calling.
 #
 # WHICH FILE: the edit's own project. The folder holding the file being edited is walked upward to
 # the first one holding .git (a folder in a checkout, a file in a worktree), and that root's
@@ -54,7 +57,8 @@
 # those two cases hold an agent of any type, and so does a start in a folder this check cannot
 # leave (below). A payload naming no agent is the main session's and passes at the first line,
 # parsed or not. The one thing let through with a notice
-# (lib/hook-notice.sh) is a subagent whose payload parses and whose type neither source gives.
+# (lib/hook-notice.sh) is a subagent whose payload parses and whose type neither source gives,
+# where the record beside its transcript could be looked for.
 #
 # COST. The main session never reaches python3: a payload naming neither agent_id nor agent_type
 # leaves at the first line. Another agent type costs one parse. Only a builder's edit reads a
@@ -74,7 +78,7 @@ case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
 # in: bash keeps one handed down in the environment when it names that folder by a relative path,
 # which names another folder once the hook has left, and keeps any at all, or none, when the folder
 # has been removed. Otherwise a relative path is read against a place that holds no file, and the
-# transcript is not found.
+# transcript is not found. No other transcript is read in its place, so the edit is held.
 STARTED_IN="${PWD-}"
 case "$STARTED_IN" in /*) [ "$STARTED_IN" -ef . ] || STARTED_IN=/dev/null ;; *) STARTED_IN=/dev/null ;; esac
 cd / || { echo "HELD (builder-project-rules-gate.sh): this check could not leave the folder it was started in, so it holds an edit it cannot check. Stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2; exit 2; }
@@ -109,11 +113,14 @@ agent = d.get("agent_id") if isinstance(d.get("agent_id"), str) else ""
 # not be told. A full path is returned as it is.
 def placed(p):
     return os.path.join(os.environ["BUILDER_RULES_GATE_STARTED_IN"], p)
-# The agent own transcript, never the parent one.
+# The agent own transcript, never the parent one. A relative path that could not be placed lands
+# under /dev/null and stays the answer: the transcript beside the parent one is another file, and
+# read in its place it could pass a builder on a transcript the payload did not name.
+UNPLACED = "/dev/null/"
 own = ""
 if "agent_id" in d:
     t = d.get("agent_transcript_path")
-    if isinstance(t, str) and t and os.path.isfile(placed(t)):
+    if isinstance(t, str) and t and (os.path.isfile(placed(t)) or placed(t).startswith(UNPLACED)):
         own = placed(t)
     else:
         parent = d.get("transcript_path")
@@ -136,6 +143,10 @@ if not (isinstance(kind, str) and kind):
         except (OSError, ValueError):
             pass
     if kind is None:
+        # The record beside a transcript that could not be placed was not found because it could
+        # not be looked for, so the type is not known to be missing: held, not let through.
+        if own.startswith(UNPLACED):
+            out("unplaced", agent or "?")
         out("untyped", agent or "?")
 if kind != BUILDER_TYPE:
     out("allow")
@@ -178,6 +189,8 @@ for name in ("CLAUDE.md", "AGENTS.md"):
 if need is None:
     out("allow")
 if not own or not os.path.isfile(own):
+    if own.startswith(UNPLACED):
+        out("unsure", tool, need, "this agent own transcript is at a relative path (%s) and the folder this hook was started in could not be told, so it could not be found" % own[len(UNPLACED):])
     out("unsure", tool, need, "this agent own transcript could not be found (%s)" % (own or "the hook payload names none"))
 try:
     spec = importlib.util.spec_from_file_location("agent_overrides", os.environ["BUILDER_RULES_GATE_LIB"])
@@ -214,6 +227,10 @@ case "$what" in
     ;;
   untyped)
     hook_allow_notice "BUILDER PROJECT RULES CHECK DID NOT RUN: builder-project-rules-gate.sh could not tell which agent type agent $a is (the hook payload carries no agent_type, and the record beside its transcript gave none), so this edit was let through without checking that a builder had read the project's CLAUDE.md."
+    ;;
+  unplaced)
+    echo "HELD (builder-project-rules-gate.sh): this check could not tell which agent type agent $a is: the hook payload carries no agent_type, and the transcript whose record would give it is at a relative path, which names no file this check can find, because the folder this hook was started in could not be told. So whether a builder is editing before reading the project's own CLAUDE.md could not be told. It holds an edit it cannot check. Stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2
+    exit 2
     ;;
   unreadable)
     echo "HELD (builder-project-rules-gate.sh): this check could not read the hook payload of this call ($a), and the payload's text names an agent, so whether a builder is editing before reading the project's own CLAUDE.md could not be told. It holds an edit it cannot check. Send the call again exactly as it was; if it is held again with these same words, stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2

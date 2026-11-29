@@ -399,6 +399,29 @@ if [ "$(cd "$WORK/deep$T" && env "PWD=$rel_pwd" bash -c 'printf %s "${PWD-}"' 2>
 else
   printf 'SUITE-PART-UNMEASURED %s\n' "a PWD the environment gives as a relative path: this bash does not keep one, so the check that a transcript is not read against it could not fail here"
 fi
+# Where that folder cannot be told, a transcript the payload names by a relative path is not
+# swapped for the one beside the parent's, and a caller with no type is not let through on a notice.
+mkdir -p "$WORK/swap/subagents"
+transcript "$WORK/swap/subagents/agent-a1.jsonl" "Read|$P/CLAUDE.md|ok"
+swapped="$(payload tool_name=Edit agent_id=a1 agent_type=builder agent_transcript_path=tp/a.jsonl "transcript_path=$WORK/swap.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")"
+run_gone "$swapped" env -u PWD
+if [ "$RC" -eq 2 ] && [[ "$ERR" == *"could not tell"* ]] && [[ "$ERR" == *"relative path"* ]]; then ok
+else bad "started in a folder that is gone, a builder whose transcript is named by a relative path was passed on the transcript beside the parent's (exit $RC: $ERR)"; fi
+run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/nothing-here.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
+if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"relative path"* ]] && [[ "$ERR" == *"Stop editing and say so in your hand back"* ]]; then ok
+else bad "started there, a subagent with no type whose transcript is named by a relative path was let through, or held without saying why and what to do (exit $RC: $SAID $ERR)"; fi
+run_gone "$(payload tool_name=Edit agent_id=a1 transcript_path=par.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
+if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"relative path"* ]]; then ok
+else bad "started there, a subagent with no type whose transcript lies beside a parent's named by a relative path was let through (exit $RC: $SAID $ERR)"; fi
+mkdir -p "$WORK/dot/tp"
+transcript "$WORK/dot/tp/a.jsonl" "Read|$P/src/x.sh|ok"
+if [ "$(cd "$WORK/dot" && env PWD=. bash -c 'printf %s "${PWD-}"' 2>/dev/null)" = . ]; then
+  SAID="$(cd "$WORK/dot" && printf '%s' "$swapped" | env PWD=. bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  if [ "$RC" -eq 2 ]; then ok
+  else bad "with PWD given as a dot, a builder whose own transcript shows no read was passed on the transcript beside the parent's (exit $RC: $(cat "$WORK/err.txt"))"; fi
+else
+  printf 'SUITE-PART-UNMEASURED %s\n' "a PWD the environment gives as a dot: this bash does not keep one, so the check that the transcript beside the parent's is not read in its place could not fail here"
+fi
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
 # The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever
