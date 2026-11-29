@@ -236,6 +236,8 @@ r = subprocess.run([sys.executable, '-I', '-B', RECORD, 'answered'], capture_out
 check('the last step with no session and no transcript named is an error that says so', None if r.returncode == 2 and r.stderr.strip() else 'exit %d, err %r' % (r.returncode, r.stderr))
 code, out, err = record('answered', env={'CLAUDE_CODE_SESSION_ID': '../../etc/passwd', 'CLAUDE_TRANSCRIPT_ROOT': root})
 check('a session id that is not one never goes into a path', None if code == 2 and 'not a session id' in err else 'exit %d, err %r' % (code, err))
+code, out, err = record('answered', env={'CLAUDE_CODE_SESSION_ID': '0a1b2c3d-session\n', 'CLAUDE_TRANSCRIPT_ROOT': root})
+check('a session id with a line end after it is not one, and never goes into a path', None if code == 2 and 'not a session id' in err else 'exit %d, err %r' % (code, err))
 
 # ---- A record that cannot be read is said, never taken for none or answered ----
 t4 = transcript('broken', WORKED('p1'))
@@ -255,6 +257,21 @@ got = state(t4)
 check('an answer file that cannot be read is "cannot be read", never answered and never handed', None if got.startswith('exit 3: ') and 'review-answered.json' in got else got)
 code, out, err = record('answered', '--transcript', t4)
 check('the last step writes over an answer file that could not be read', None if code == 0 and state(t4) == 'answered' else 'exit %d, err %r, state %r' % (code, err, state(t4)))
+# A byte that is not UTF-8. Every record is written as ASCII, so such a byte is damage: the file is
+# "cannot be read" in one line, never a traceback, and never read around the byte, which would make
+# a hand over of a damaged id that no answer could ever name.
+t4b = transcript('badbyte', WORKED('p1'))
+with open(HANDED(t4b), 'wb') as f:
+    f.write(b'{"v": 1, "turn": "p1", "id": "h1\xff", "at": 1800000000.0, "label": ""}\n')
+code, out, err = record('state', '--transcript', t4b)
+check('a hand over file holding a byte that is not UTF-8 is "cannot be read" in one line, with no traceback, never read around the byte', None if code == 3 and not out and len(err.splitlines()) == 1 and 'Traceback' not in err and 'review-handed.json' in err else 'exit %d, out %r, err %r' % (code, out, err))
+code, out, err = record('answered', '--transcript', t4b)
+check('and the last step for it is one line of error, with no traceback and no answer written', None if code == 2 and len(err.splitlines()) == 1 and 'Traceback' not in err and not os.path.exists(ANSWERED(t4b)) else 'exit %d, out %r, err %r, answer file there: %r' % (code, out, err, os.path.exists(ANSWERED(t4b))))
+record('handed', '--transcript', t4b)
+with open(ANSWERED(t4b), 'wb') as f:
+    f.write(b'{"v": 1, "turn": "p1", "handed": "\xc3\x28", "at": 1800000000.0}\n')
+code, out, err = record('state', '--transcript', t4b)
+check('an answer file holding a byte that is not UTF-8 is "cannot be read" in one line, with no traceback', None if code == 3 and not out and len(err.splitlines()) == 1 and 'Traceback' not in err and 'review-answered.json' in err else 'exit %d, out %r, err %r' % (code, out, err))
 got = state(os.path.join(work, 'nowhere', 'gone.jsonl'))
 check('a transcript that is not there is "cannot be read", never none', None if got.startswith('exit 3: ') else got)
 code, out, err = record('handed', '--transcript', os.path.join(work, 'nowhere', 'gone.jsonl'))
@@ -415,10 +432,23 @@ kept += [os.path.basename(put(n, t, age=a)) for n, t, a in (
     # A record's ending on a file not named for a transcript, and a record's name with more after it.
     ('x.review-handed.json', A_RECORD, 2 * HOUR),
     ('lost.jsonl.review-handed.json.bak', A_RECORD, 2 * HOUR),
+    # A record's name, or a temp file's, with a line end after it: the name must end where the
+    # record's does, and each of these has its transcript there.
+    ('kept.jsonl.review-handed.json\n', A_RECORD, 2 * HOUR),
+    ('other.jsonl.review-answered.json\n', A_RECORD, 2 * HOUR),
+    ('kept.jsonl.review-handed.json.tmp.4245.0a1b2c40\n', A_RECORD, 2 * HOUR),
     # Named exactly as a record of a transcript that is gone, and holding something else.
     ('mine.jsonl.review-handed.json', 'my own notes, not a record', 2 * HOUR),
     ('mine.jsonl.review-answered.json', '{"turn": "p1"}', 2 * HOUR),
     ('list.jsonl.review-handed.json', '[1, 2]', 2 * HOUR),
+    # Another tool's file under a record's name: it carries the version, and none of a record's fields.
+    ('tool.jsonl.review-handed.json', '{"v": 1, "notes": "kept by another tool"}', 2 * HOUR),
+    ('tool.jsonl.review-answered.json', json.dumps({'v': 1, 'turn': 'p1', 'id': 'h1', 'at': 1800000000.0, 'label': ''}), 2 * HOUR),
+    # A hand over's fields with no version, with a time that is no number, and with no time.
+    ('nov.jsonl.review-handed.json', json.dumps({'turn': 'p1', 'id': 'h1', 'at': 1800000000.0, 'label': ''}), 2 * HOUR),
+    ('soon.jsonl.review-handed.json', json.dumps({'v': 1, 'turn': 'p1', 'id': 'h1', 'at': 'soon', 'label': ''}), 2 * HOUR),
+    ('when.jsonl.review-answered.json', json.dumps({'v': 1, 'turn': 'p1', 'handed': 'h1'}), 2 * HOUR),
+    ('noid.jsonl.review-handed.json', json.dumps({'v': 1, 'turn': 'p1', 'at': 1800000000.0, 'label': ''}), 2 * HOUR),
     # Reads as a record, and is far larger than any record this file writes.
     ('big.jsonl.review-handed.json', A_RECORD + ' ' * 70000, 2 * HOUR),
 )]
@@ -434,6 +464,11 @@ kept += ['dir.jsonl.review-handed.json', 'link.jsonl.review-handed.json', 'benea
 os.symlink(os.path.join(folder, 'nowhere.jsonl'), os.path.join(folder, 'dangling.jsonl'))
 put('dangling.jsonl.review-handed.json', A_RECORD, age=2 * HOUR)
 kept += ['dangling.jsonl', 'dangling.jsonl.review-handed.json']
+# Named as a record of a transcript that is gone, and holding a byte that is not UTF-8: it is never
+# read around the byte, so it is not known to be a record, and it stays.
+with open(os.path.join(folder, 'bytes.jsonl.review-handed.json'), 'wb') as f:
+    f.write(b'{"v": 1, "turn": "p1", "id": "h1", "at": 1800000000.0, "label": "\xff"}')
+kept += ['bytes.jsonl.review-handed.json']
 before = sorted(os.listdir(folder))
 check('the tidy up test starts with every file it means to plant', None if before == sorted(kept + removed) else 'the folder holds %r' % before)
 code, out, err = record('handed', '--transcript', t9)

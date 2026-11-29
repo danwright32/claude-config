@@ -236,14 +236,18 @@ export type Decision = { show: { kind: GoalBoxShown['kind']; key: string; goal: 
  * claim on the session's record allows once per request of his (register.ts, the one place that
  * rule is kept, since it must be judged and written in one step). `prompts` counts his requests: each
  * message he typed, and each answer he gave in a picker that the session then did work after
- * (#3843, request.ts).
+ * (#3843, request.ts). `kept` is the met goals of the mod's own list whose box goes before the
+ * one `goal` names, in the order their prompts ask: the one whose prompt is out where `goal` no
+ * longer names it, then those not yet asked for, oldest first. `goal` names only the newest met
+ * goal and forgets it once a new /goal is set, so without them the call an older goal's prompt
+ * asks for would show the newer goal's box under the newer condition.
  */
-export const decide = (q: { goal: ModKitGoal; input: BoxInput; shown: GoalBoxShown[]; prompts: number; holds: Holds }): Decision => {
+export const decide = (q: { goal: ModKitGoal; input: BoxInput; shown: GoalBoxShown[]; prompts: number; holds: Holds; kept?: { id: string; condition: string }[] }): Decision => {
   const { goal, input, shown, prompts, holds } = q
   if (goal.state === 'unreadable') return { refuse: [`this session's /goal could not be read (${goal.why}), so whether one is still open is not known`] }
   if (goal.state === 'set') return { refuse: [`the /goal "${goal.condition}" is still set and its own check has not found it met; the box comes when it does`] }
   if (holds.length) return { refuse: holds }
-  const met = goal.met && !shown.some(s => s.key === `goal:${goal.met?.id}`) ? goal.met : undefined
+  const met = [...(q.kept ?? []), ...(goal.met ? [goal.met] : [])].find(m => !shown.some(s => s.key === `goal:${m.id}`))
   return met ? { show: { kind: 'goal', key: `goal:${met.id}`, goal: met.condition } } : { show: { kind: 'request', key: `request:${prompts}`, goal: input.goal } }
 }
 
