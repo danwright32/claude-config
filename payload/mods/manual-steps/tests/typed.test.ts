@@ -429,8 +429,8 @@ describe('typedCommands, the misreads of #3865', () => {
 // length, or against the check as it was, never against a fixed number.
 describe('typedCommands, the cost of a long reply', () => {
   const work = (text: string): number => workOf(() => typedCommands(text))
-  // Long enough that every slowdown the limits below guard against shows: at 10,000 characters the
-  // check as it is counts at most 2.403 times plain words, and the least of those slowdowns 17.497.
+  // Long enough that every slowdown the limits below guard against shows, each limit set between
+  // what the check as it is counts and what the least of those slowdowns counts.
   const of = (unit: string): string => unit.repeat(Math.ceil(10_000 / unit.length))
   let plainWords = 0
   const plain = (): number => (plainWords ||= work(of('word ')))
@@ -447,31 +447,31 @@ describe('typedCommands, the cost of a long reply', () => {
 
   // What #3865 adds may not add to what a reply cost before it (third review of pull request 3889):
   // where the check as it was takes seconds, a part more is a hold lost to the six second stop. Each
-  // reply is counted on the check as it was (tests/typed-main.ts) and on the check as it is. Beside
-  // each limit, what the check as it is counts, and what the slowdown it guards against counts.
+  // reply is counted on the check as it was (tests/typed-main.ts) and on the check as it is, and each
+  // limit is set between what the check as it is counts and what the slowdown it guards against counts.
   const against = (text: string): number => work(text) / workOf(() => before.typedCommands(text))
   test('a run of spaces costs what it cost before #3865, and not a tenth more', () => {
     // The check as it was looks behind over the white space before every position (#3891). A wording
     // added by #3865 that does the same from every space of a run adds its own square to that one,
     // after a full stop and after a comma.
-    expect(against(`Type \`/reload-plugins\` in this tab.${' '.repeat(375)}The band will change.`)).toBeLessThan(1.1) // 1.012; 1.248 for ", then" alone
-    expect(against(`Close the tab,${' '.repeat(375)}`)).toBeLessThan(1.1) // 1.002; 1.437
+    expect(against(`Type \`/reload-plugins\` in this tab.${' '.repeat(375)}The band will change.`)).toBeLessThan(1.1)
+    expect(against(`Close the tab,${' '.repeat(375)}`)).toBeLessThan(1.1)
   })
   test('a run of open brackets is not read a second time by the added judge', () => {
     // An aside in brackets is looked for from every open bracket of a run, to the end of the line.
-    expect(against(`I need this. Type \`/reload-plugins\` if ${'('.repeat(2000)}`)).toBeLessThan(1.5) // 1.010; 1.982
+    expect(against(`I need this. Type \`/reload-plugins\` if ${'('.repeat(2000)}`)).toBeLessThan(1.5)
     // After a code block never closed the check as it was reads no sentence, and does little work.
-    expect(against(`\`\`\`\nType \`/reload-plugins\` ${'('.repeat(10_000)}`)).toBeLessThan(5) // 1.508; 212
+    expect(against(`\`\`\`\nType \`/reload-plugins\` ${'('.repeat(10_000)}`)).toBeLessThan(5)
   })
   test('a run of asides in brackets, which leaves a run of spaces, is not read a second time by the added judge', () => {
-    expect(against(`I need this. Type \`/reload-plugins\` if ${'(a) '.repeat(750)}`)).toBeLessThan(1.5) // 1.021; 1.970
+    expect(against(`I need this. Type \`/reload-plugins\` if ${'(a) '.repeat(750)}`)).toBeLessThan(1.5)
   })
   test('the added judge reads a sentence once for a command it hands over 400 times', () => {
     // After a code block never closed the check as it was stops at "inside a block", and the added
     // judge reads the whole sentence: asked of every wording in it, that is the square of the sentence.
     const said = `\`\`\`\n${'you must run `/reload-plugins` '.repeat(400)}`
     expect(typedCommands(said)).toEqual(['/reload-plugins'])
-    expect(against(said)).toBeLessThan(3) // 1.030; 8.187
+    expect(against(said)).toBeLessThan(3)
   })
 
   // A count sees only the steps the patterns take, and the hook is stopped about six seconds in
