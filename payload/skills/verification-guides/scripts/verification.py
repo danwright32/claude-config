@@ -720,6 +720,12 @@ def guide_stale(areas_path, area_name, repo):
     if commit is None:
         fail("guide-stale", "%s has never been checked (Last checked says never): run its model check" % area["guide"])
     try:
+        # Asked first, so a folder git cannot read is not reported as a commit to fetch.
+        inside = subprocess.run(["git", "-C", repo, "rev-parse", "--git-dir"], capture_output=True, timeout=60)
+        if inside.returncode != 0:
+            fail("repo-not-git", "git does not read %s as a checkout (%s), so nothing there can be compared against %s:"
+                 " pass the project's checkout as --repo"
+                 % (repo, first_line(inside.stderr.decode("utf-8", "replace")) or "git rev-parse said nothing", commit[:7]))
         known = subprocess.run(["git", "-C", repo, "cat-file", "-e", commit + "^{commit}"],
                                capture_output=True, text=True, timeout=60)
         if known.returncode != 0:

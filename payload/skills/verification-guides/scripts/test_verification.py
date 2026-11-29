@@ -7,6 +7,7 @@ it, and its kind is asserted, because distinct causes must stay distinct message
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -661,6 +662,25 @@ class GuideStaleTests(unittest.TestCase):
         r = self.stale()
         self.assertEqual(r.returncode, 3, r.stderr)
         self.assertIn("verification: commit-missing:", r.stderr)
+
+    def test_a_repo_that_is_not_a_git_checkout_is_named_as_that(self):
+        """Not commit-missing: fetching the commit, which that refusal asks for, cannot help in a
+        folder git does not read as a checkout."""
+        with tempfile.TemporaryDirectory() as plain:
+            for rel in (".claude/verification/areas.json", ".claude/verification/guides/sync-retries.md"):
+                os.makedirs(os.path.dirname(os.path.join(plain, rel)), exist_ok=True)
+                shutil.copyfile(os.path.join(self.repo, rel), os.path.join(plain, rel))
+            # The ceiling keeps git from finding a checkout above the temp folder.
+            r = subprocess.run([sys.executable, os.path.join(HERE, "verification.py"), "guide", "stale",
+                                os.path.join(plain, ".claude/verification/areas.json"), "sync-retries", "--repo", plain],
+                               capture_output=True, text=True,
+                               env=dict(os.environ, GIT_CEILING_DIRECTORIES=os.path.dirname(os.path.realpath(plain))))
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("verification: repo-not-git:", r.stderr)
+        self.assertIn("git does not read", r.stderr)
+        self.assertIn("--repo", r.stderr)
+        self.assertNotIn("commit-missing", r.stderr)
+        self.assertEqual(r.stdout, "")
 
     def test_a_by_hand_guide_is_refused_by_name(self):
         r = self.stale("invoices")
