@@ -232,27 +232,28 @@ done
 # The lsof commands. What a session runs lands in its transcript, so the two it runs print no file
 # name and no login name: one totals deleted files held open per program, the other totals one
 # program's open files per folder, a home folder shown as ~ and any path piece equal to lsof's USER
-# column, on any disk, as <login>. A listing by file name is Dan's to type
-# with the ! prefix. Every one carries -b, so a network volume that has stopped answering cannot
+# column, on any disk, as <login>. A listing by file name prints both, so it is Dan's own read in a
+# Terminal window of his, named in the prose and in no block, never one a session runs into its
+# transcript. Every one carries -b, so a network volume that has stopped answering cannot
 # stall it, and -w, so no warning naming a mount point is printed. Each is found by how it starts,
 # run as written further down where it can be, and pinned to the exact text step 4 shows by its
 # checksum: any change to a command changes its checksum, so the figures below change with it. The text is
 # not copied here because a copy holds pipes into head, which the pipefail scan counts as pipelines.
+# The prose read as one line, since a sentence wraps across lines of the file.
+writer_prose="$(tr '\n' ' ' <<< "$writer_section")"
 held_line="$(grep -m 1 -E '^lsof -b -w \+c 0 -n -P \+L1 ' <<< "$writer_code")"
 folder_line="$(grep -m 1 -E '^lsof -b -w -a -n -P -p <pid> ' <<< "$writer_code")"
-dan_line="$(grep -m 1 -E '^! lsof -b -w -a -n -P -p <pid> ' <<< "$writer_code")"
+dan_line="$(grep -m 1 -oE '`lsof -b -w -a -n -P -p <pid> [^`]*`' <<< "$writer_prose")"
 check "the writer step runs the held files total, exactly the command this suite checks" \
   "$([ "$(cksum <<< "$held_line")" = '1837232333 203' ] && echo ok || echo "the line is: $held_line")"
 check "the writer step runs the one program folder total, exactly the command this suite checks" \
   "$([ "$(cksum <<< "$folder_line")" = '26833054 488' ] && echo ok || echo "the line is: $folder_line")"
-check "the writer step hands Dan the listing by file name, with the ! prefix, exactly the command this suite checks" \
-  "$([ "$(cksum <<< "$dan_line")" = '1226215137 77' ] && grep -qF "awk '\$5 == \"REG\"'" <<< "$dan_line" && echo ok || echo "the line is: $dan_line")"
-check "and runs no other lsof: those three are every lsof in its blocks" \
-  "$([ "$(grep -c 'lsof' <<< "$writer_code")" -eq 3 ] && echo ok || echo "lsof lines: $(grep 'lsof' <<< "$writer_code")")"
-# The prose read as one line, since a sentence wraps across lines of the file.
-writer_prose="$(tr '\n' ' ' <<< "$writer_section")"
-check "and says in a sentence that a listing by file name is Dan's to type with the ! prefix" \
-  "$(grep -qiE 'listing by file name is a read Dan types himself with the `!` prefix' <<< "$writer_prose" && echo ok || echo "the step does not say so")"
+check "the writer step names the listing by file name in its prose, exactly the command this suite checks" \
+  "$([ "$(cksum <<< "$dan_line")" = '3189840469 77' ] && grep -qF "awk '\$5 == \"REG\"'" <<< "$dan_line" && echo ok || echo "the command is: $dan_line")"
+check "and runs no other lsof: those two are every lsof in its blocks, and none is a ! command" \
+  "$([ "$(grep -c 'lsof' <<< "$writer_code")" -eq 2 ] && ! grep -qE '^!' <<< "$writer_code" && echo ok || echo "lsof lines: $(grep 'lsof' <<< "$writer_code")")"
+check "and says in a sentence that a listing by file name is Dan's own read, never one a session runs into its transcript" \
+  "$(grep -qF "listing by file name is Dan's own read in a Terminal window of his, never one a session runs into its transcript" <<< "$writer_prose" && ! grep -qF '`!` prefix' <<< "$writer_prose" && echo ok || echo "the step does not say so")"
 check "and says stopping a writer is Dan's decision, and that nothing in the step stops anything" \
   "$(grep -qF "is Dan's decision, and nothing in this step stops anything" <<< "$writer_prose" && echo ok || echo "the step does not say so")"
 # The file event log's entry count, read from its folder's size and link count (the folder itself

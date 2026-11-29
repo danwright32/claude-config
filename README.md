@@ -9221,7 +9221,8 @@ made up process table. The disk-full suite reads no other program: it checks the
 its own process, writing 8 MiB and reading its own count. The same step totals the space held by
 files deleted while still open, which only `lsof` sees, totals one program's open files by folder
 without printing a file name or the login name (a folder named as the login, on any disk, shows as
-`<login>`; a listing by file name is Dan's to type), and reads the file event
+`<login>`; a listing by file name is Dan's own read in a Terminal window of his, never one a
+session runs into its transcript), and reads the file event
 log's entry count from its folder's size.
 
 ## Removing anything: disk-remove.sh

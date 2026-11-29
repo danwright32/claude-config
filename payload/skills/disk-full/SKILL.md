@@ -187,12 +187,10 @@ lsof -b -w -a -n -P -p <pid> | awk 'NR > 1 && $5 == "REG" { i = index($0, " /");
 ```
 
 Every `lsof` here carries `-b`, so a network volume that has stopped answering cannot stall it, and
-`-w`, so no warning naming a mount point is printed. A listing by file name is a read Dan types
-himself with the `!` prefix, and this is the one to give him:
-
-```bash
-! lsof -b -w -a -n -P -p <pid> | awk '$5 == "REG"' | sort -k7 -rn | head -20
-```
+`-w`, so no warning naming a mount point is printed. A listing by file name is Dan's own read in
+a Terminal window of his, never one a session runs into its transcript, since it prints every path
+and the login name:
+`lsof -b -w -a -n -P -p <pid> | awk '$5 == "REG"' | sort -k7 -rn | head -20`.
 
 The remedy for a writer is stopping it, by letting the job finish or quitting the program; deleting
 what it holds frees nothing while it holds it. Whether to stop or quit one is Dan's decision, and
