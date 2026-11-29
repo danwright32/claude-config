@@ -325,6 +325,14 @@ export const i = (s: string) => `${s.match(/y/g)}`
 export const j = (s: string) => [NAME].some(rx => counted(rx).test(s))
 export const k = (s: string) => (s ? NAME : NAME).test(s)
 export const l = (s: string) => counted(NAME).test(s) && 'NAME.test(s)'.length > 0 && s.replace(`a`, 'b') !== ''
+export const m = (s: string) => NAME['test'](s)
+export const n = (s: string) => s.replace?.(NAME, '')
+export const o = (s: string) => [...(s.matchAll?.(/a/g) ?? [])]
+export const p = (s: string) => NAME[Symbol.replace](s, '')
+export const q = (s: string) => counted(NAME).test.call(NAME, s)
+export const r = () => ['a'].some(NAME.test, NAME)
+export const t = (s: string) => counted(NAME)['test'](s) && counted(NAME)?.test(s) && s.split?.('x') && counted(NAME).exec.call(counted(NAME), s)
+export const u = (s: string) => Reflect.apply(RegExp.prototype.exec, NAME, [s])
 TS
 printf "export const p = (s: string) => /x/.test(s)\n" > "$M9CP/counts/hooks/plain.ts"
 mkdir -p "$M9CP/counts/tests"
@@ -332,14 +340,14 @@ printf "import { counted } from '../hooks/counted.ts'\nconst T = /t/\nexport con
 out="$(bash "$SHARED" "$M9CP" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#3924: a pattern run without counted() in a file that imports it fails the run" ok \
   || check "#3924: a pattern run without counted() in a file that imports it fails the run" "exit=$code out=$out"
-for at in "hooks/judge.ts:4" "hooks/judge.ts:5" "hooks/judge.ts:7" "hooks/judge.ts:8" "hooks/judge.ts:10" "hooks/judge.ts:12" "hooks/judge.ts:14" "tests/frozen.ts:4"; do
+for at in "hooks/judge.ts:4" "hooks/judge.ts:5" "hooks/judge.ts:7" "hooks/judge.ts:8" "hooks/judge.ts:10" "hooks/judge.ts:12" "hooks/judge.ts:14" "hooks/judge.ts:16" "hooks/judge.ts:17" "hooks/judge.ts:18" "hooks/judge.ts:19" "hooks/judge.ts:20" "hooks/judge.ts:21" "hooks/judge.ts:23" "tests/frozen.ts:4"; do
   printf '%s\n' "$out" | grep -F "counts's $at " | grep -qF 'counted(' \
     && check "#3924: $at is named, pointing at counted()" ok \
     || check "#3924: $at is named, pointing at counted()" "$out"
 done
 n="$(printf '%s\n' "$out" | grep -c "counts's .* counted(")"
-[ "$n" -eq 8 ] && check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" ok \
-  || check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" "named $n, not 8: $out"
+[ "$n" -eq 15 ] && check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" ok \
+  || check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" "named $n, not 15: $out"
 listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" uncounted-patterns "$M9CP/counts" | tail -n 1)"
 [ "$listed" = "$(printf 'counted\thooks/judge.ts tests/frozen.ts')" ] && check "#3924: the files under the rule are listed, so a file that drops the import is seen" ok \
   || check "#3924: the files under the rule are listed, so a file that drops the import is seen" "$listed"
