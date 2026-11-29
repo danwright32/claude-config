@@ -175,6 +175,9 @@ passes_silently "the agent's own transcript is found beside the parent's when th
 # The parent's transcript is never the one read: a read recorded there is not this agent's.
 cp "$T/read.jsonl" "$WORK/parent.jsonl"
 held "a read in the PARENT's transcript is not this agent's read" "$(builder "$T/none.jsonl" "in.file_path=$P/src/x.sh")" "$P/CLAUDE.md"
+# Nor does the parent's stand in where the agent's own is missing: none lies beside it for a9.
+held "a builder whose own transcript is missing is not judged on the parent's" \
+  "$(payload tool_name=Edit agent_id=a9 agent_type=builder "transcript_path=$WORK/parent.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" "$P/CLAUDE.md" "could not tell"
 
 # ---------------------------------------------------------------- 3. which file
 held "in a worktree the file is the worktree's own copy, and the main checkout's does not stand in" \
