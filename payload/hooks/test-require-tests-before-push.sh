@@ -2025,6 +2025,39 @@ case "$(ledger_last 14)" in
   "no note on the commit subjects (a path in this range is named like one of the marks of the list)"*) pass=$((pass+1)) ;;
   *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push with a file named like the never shown mark should say so, got [$(ledger_last 14)]" ;;
 esac
+# A mark's words and then only what a reader of the line cannot tell from its end (blanks, and the
+# closing quote git puts round a name it prints in quotes): each line would still read as a marked
+# path. The judge gets no note and no list, a pass says nothing, the record says why, and what the
+# judge reads is what it read before there was a note.
+mark_more_n=0
+mark_more_case() {   # $1 = shell text that makes the push  $2 = the command  $3 = label
+  local now old
+  mark_more_n=$((mark_more_n+1))
+  now="$TMPROOT/judge-log-3901-markmore-$mark_more_n"; old="$now-oldlib"; mkdir -p "$now" "$old"
+  W="$(mk_repo)"; mk_net_push "$W" "$1"
+  JUDGE_LOG="$now"
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "$2"
+  want_code 0 "#3901 a push with $3 is still judged, and passes"
+  note_absent "$3"
+  if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass with $3 should say nothing, got [$OUT]"; fi
+  case "$(ledger_last 14)" in
+    "no note on the commit subjects (a path in this range is named like one of the marks of the list)"*) pass=$((pass+1)) ;;
+    *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push with $3 should say so, got [$(ledger_last 14)]" ;;
+  esac
+  JUDGE_LOG="$old"; HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "$2"
+  HOOK="$HOOK_NOW"
+  if [ -s "$old/call.1" ] && cmp -s "$old/call.1" "$now/call.1"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 a push with $3 should hand the judge the input it had before there was a note, byte for byte"; fi
+}
+mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted) "; git add lib; git commit -qm "an odd name"' \
+  "git push" "a new file whose name is the deleted mark and a space"
+mark_more_case 'mkdir -p zz; printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file) "; git add zz; git commit -qm "an odd script name"' \
+  "git push" "a new file whose name is the never shown mark and a space"
+mark_more_case 'printf "export const z = 1;\n" > "$(printf "lib/z\303\251d.js (deleted)")"; git add lib; git commit -qm "an odd name"' \
+  "git push" "a new file named like the deleted mark that git prints in quotes"
+mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted) "' \
+  "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate

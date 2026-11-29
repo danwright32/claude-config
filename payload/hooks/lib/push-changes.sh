@@ -387,7 +387,7 @@ PC_PATHS_MAX=20000
 #  15  a path is named like one of the marks      14  awk failed where the list is held to the code
 # pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
 pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
-  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark out="" rc=0
+  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark bare out="" rc=0
   local gone=" (deleted)" never=" (never shown: a generated, lock or image file)"
   # The whole working tree was counted in place of a git add that could not be read, so a path
   # listed from it can be a file the commit does not take, and nothing here can tell which.
@@ -430,8 +430,11 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
     [ -n "$p" ] || continue
     mark=""
     # A mark is put after the path with nothing between them, so the line of a path whose own name
-    # ends in a mark's words would read as another path carrying that mark.
-    case "$p" in *"$gone"|*"$never") return 15 ;; esac
+    # ends in a mark's words would read as another path carrying that mark. So would one whose name
+    # goes on past those words only with what a reader of the line cannot tell from its end: the
+    # closing quote of a name git prints in quotes, and blanks.
+    bare="${p%\"}"; bare="${bare%"${bare##*[![:space:]]}"}"
+    case "$bare" in *"$gone"|*"$never") return 15 ;; esac
     if [ "$chain" -eq 1 ]; then
       # A path git printed in quotes cannot be looked up as printed, so its state is not known.
       case "$p" in '"'*) return 11 ;; esac

@@ -2841,7 +2841,10 @@ a listed path could be a new file the commit does not take), when the check of t
 code read could not run (awk failing to start is a fault and is said as one, never recorded as the
 paths disagreeing), when a path's own name ends in the words of one of the list's marks (a mark
 follows its path with nothing between them, so a new file named `lib/zed.js (deleted)` would read
-as `lib/zed.js` removed; a fifth review made that line), and in two more cases. One is a push holding a copy the test gate counted as
+as `lib/zed.js` removed; a fifth review made that line, and a seventh showed it must also hold for
+a name that goes on past those words only with what a reader of the line cannot tell from its end,
+blanks or the closing quote git puts round a name it prints in quotes; a name that holds a mark's
+words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in two more cases. One is a push holding a copy the test gate counted as
 tested (#2258): such a copy is never
 named to the judge, and a list without it is not every path. The other is a push the gates read as
 other paths than it delivers. The code is read in parts (the committed range, then the working tree
