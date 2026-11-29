@@ -446,9 +446,11 @@ for shape in no-remote-names no-base local-upstream; do
     [ "$got" = "$s7_want" ] \
       && check "#3906 $shape: $s7_fn starts at the most the push could hold" ok \
       || check "#3906 $shape: $s7_fn starts at the most the push could hold" "got=$got want=$s7_want head=$(git -C "$S7" rev-parse HEAD)"
-    git -C "$S7" diff "$got" HEAD -- src/shared.ts 2>/dev/null | grep -q 'the branch own line' \
-      && check "#3906 $shape: and the range from $s7_fn shows the branch's own line" ok \
-      || check "#3906 $shape: and the range from $s7_fn shows the branch's own line" "got=$got"
+    s7_diff="$(git -C "$S7" diff "$got" HEAD -- src/shared.ts 2>/dev/null)"
+    case "$s7_diff" in
+      *'the branch own line'*) check "#3906 $shape: and the range from $s7_fn shows the branch's own line" ok ;;
+      *) check "#3906 $shape: and the range from $s7_fn shows the branch's own line" "got=$got" ;;
+    esac
   done
 done
 # The widest start is never later than the one the base gave: with HEAD already on a remote there is
