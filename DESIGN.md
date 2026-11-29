@@ -2768,7 +2768,7 @@ are not waived by where they point: matching a finding against the base's own re
 exemption list keyed on a model's wording, and was left for a decision rather than built.
 
 Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
-read them, and still list every subject. The fault was a judge naming a change from the subject of
+read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
 a commit the default branch already held under another id (a base branch main had squash merged),
 which is in no diff. Two designs were weighed and the first was built, reviewed and taken out.
 
@@ -2782,15 +2782,42 @@ copy of main's commit lost its subject while the diff showed its file. The one r
 refused exactly as it was, since all nine stray commits touch files the branch's own work is in,
 which is what a branch stacked on another normally does.
 
-So nothing is left out, and nothing a pusher controls can remove anything from what the judge is
-shown. The note (`PC_MESSAGES_NOTE` in `lib/push-changes.sh`, one wording for both gates) says the
-subjects are context only, that work a subject describes which is in none of the files and code
-shown is not a change in this push, and that every change that is in them is judged in full
-whatever a subject says. It names the file lists as well as the code so that a change whose code
-falls past the diff's size cut is still a change. No subject is marked as held by main: a mark would
-rest on the same question the review showed local settings can move, and a wrong mark on an own
-commit could lead a judge to discount code it is shown. What this rests on is the judge following
-the note, which is a rule in a prompt and not a check in code.
+So no subject is left out for it, and this change takes nothing out of what the judge was shown
+before it. What a local merge driver already kept out of the code shown, it still keeps out, and
+out of the list of paths below too (claude-config#3908).
+
+The note (`PC_MESSAGES_NOTE` in `lib/push-changes.sh`, with a sentence or two of each gate's own)
+rests on a list and not on the code shown. It first said that what the push changes is "the files
+and the code shown below, and nothing else", and a second review showed that false wherever the
+code is cut at the size limit: the gates' own file lists name only test and source files that were
+added or changed, so a script, a template or a deleted file past the cut was named by its subject
+alone, and the note told the judge to disregard it. A cut is not rare: of 3,084 pushes the test gate
+had put to a judge on one Mac, up to 1,374 were long enough to be cut. So under the subjects each
+gate now prints every path git reports as changed in the range it judges (`pc_paths`: the range the
+code shown is read from, with no pathspec and no exclude, a removed path marked deleted, a renamed
+file as its old path deleted and its new path, and a path no gate shows marked never shown). The
+note says the subjects are context only, that work a subject describes which is in none of the
+listed paths is treated as context and asked nothing, and that every change in a listed path must
+be judged whatever a subject says. The test gate adds that a listed path whose changes a cut hid is
+still a change, judged by its name and the tests shown, and counted as a change with no test seen
+where it is code and no test shown is for it. The simplify gate, which shows source files only, adds
+that no finding is raised about code it is not shown.
+
+Every sentence of the note has to be true whenever it is printed. Where the list cannot be built
+whole, because git failed a listing or the list is longer than `PC_PATHS_MAX`, the gate prints no
+note and no list, and the judge's input is byte for byte what it was before there was a note. The
+bound is 20,000 bytes: a third of the 60,000 bytes of diff a gate shows, so the list is never the
+larger part of what the judge reads, and above the longest list any of the last 3,000 commits on
+this repository's default branch would have made (measured 2026-11-28, each commit a whole pull
+request: 100 bytes at the median, 1,819 at the 99th percentile, 12,712 at the longest, which changed
+126 paths). A judge that read the subjects with no note is said: on the record's line, under a
+refusal, and in a visible line on a pass when the reason is a fault and not only a long list (a
+failed listing, or a gate beside a library older than itself, which has no note to print).
+
+No subject is marked as held by main: a mark would rest on the same question the review showed local
+settings can move, and a wrong mark on an own commit could lead a judge to discount code it is
+shown. What this rests on is the judge following the note, which is a rule in a prompt and not a
+check in code.
 
 ### What the thresholds measured
 

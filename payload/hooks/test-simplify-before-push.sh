@@ -189,13 +189,106 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PA
 want_code 0 "judge is called on a source change"
 if grep -q 'def area' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the changed source never reached the judge"; fi
 if grep -qi 'duplicat' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: the rubric does not tell the judge to leave duplication to the other gate"; fi
-# The judge is shown the commit subjects and, right under them, the note on how to read them
-# (claude-config#3901): a subject is context, and only what the code shown holds is judged.
-after="$(awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { n++; next } on { print n " " $0; exit }' "$JUDGE_IN" 2>/dev/null)"
-case "$after" in
-  [1-9]*" NOTE ON THE COMMIT MESSAGES ABOVE: they are context only."*"is not a change in this push"*"must be judged, whatever any commit message says"*) pass=$((pass+1)) ;;
-  *) fail=$((fail+1)); echo "FAIL: #3901 the line under the subjects the simplify judge is shown is not the note, got [${after:0:160}]" ;;
+# The judge is shown the commit subjects and, right under them, the note on how to read them with the
+# list of every path the note rests on (claude-config#3901). The note is compared whole: its wording
+# is the instruction, so a row matching pieces of it would pass with a sentence turned round.
+NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.
+PATHS THIS PUSH CHANGES (every one; a path this push removes is marked deleted):'
+under_subjects() {   # "<how many subjects>" and the first two lines under the last one
+  awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { n++; next } on { if (!m) print n + 0; print; m++; if (m == 2) exit }' "$JUDGE_IN" 2>/dev/null
+}
+note_shown() {   # <label>
+  local after; after="$(under_subjects)"
+  if [ "${after%%$'\n'*}" -ge 1 ] 2>/dev/null && [ "${after#*$'\n'}" = "$NOTE_3901" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 $1: the lines under the subjects the simplify judge is shown are not the note and its list, got [${after:0:900}]"; fi
+}
+# The judge was called and shown neither: under the subjects is the empty line that stood there before.
+note_absent() {   # <label>
+  local after; after="$(under_subjects)"
+  if [ -f "$JUDGE_IN" ] && ! grep -q 'NOTE ON THE COMMIT MESSAGES\|PATHS THIS PUSH CHANGES' "$JUDGE_IN" \
+     && [ "${after%%$'\n'*}" -ge 1 ] 2>/dev/null && [ "$(sed -n 2p <<< "$after")" = "" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 $1: the simplify judge should be shown no note and no list, got [${after:0:300}]"; fi
+}
+listed() {   # <a line of the list, without its dash> <label>
+  if LINE="  - $1" awk '/^PATHS THIS PUSH CHANGES/ { on = 1; next } on && /^$/ { exit } on && $0 == ENVIRON["LINE"] { found = 1 } END { exit !found }' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 $2: the list of every path does not hold [$1]"; fi
+}
+note_shown "the note sits right under the subjects"
+listed "lib/calc.py" "the source file of an ordinary push"
+
+# The note rests on the list, never on the code shown: a source diff cut at the size limit, with a
+# second source file past the cut, a script and a test this gate never shows, and a removed file.
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib tests zz \
+    && { printf 'def aa():\n    return 1\n'; awk 'BEGIN { for (i = 0; i < 1400; i++) printf "filler_%04d = \"0123456789012345678901234567890\"\n", i }'; } > lib/aa.py \
+    && printf 'import late_unused_module  # LATE_SOURCE_CODE\n' > lib/zz_late.py \
+    && printf 'def test_aa():\n    assert True\n' > tests/test_aa.py && printf 'rm -rf "$1"\n' > zz/tool.sh \
+    && git add -A && git rm -q README.md && git commit -qm "CUT_SUBJECT a large change" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+want_code 0 "#3901 a push whose source diff is cut is judged"
+if grep -q 'only the first' "$JUDGE_IN" 2>/dev/null && ! grep -q 'LATE_SOURCE_CODE' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 (control) the source diff should be cut before the late file"; fi
+note_shown "the note is shown on a push whose source diff is cut"
+listed "lib/zz_late.py" "a source file past the cut"
+listed "zz/tool.sh" "a script this gate never shows"
+listed "tests/test_aa.py" "a test this gate never shows"
+listed "README.md (deleted)" "a file the push removes"
+if grep -q 'and nothing else' "$JUDGE_IN" 2>/dev/null; then fail=$((fail+1)); echo "FAIL: #3901 the note says the push changes nothing but what is shown, which is untrue of a cut diff"; else pass=$((pass+1)); fi
+# The note is shown where the command commits before it pushes, too.
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib && printf 'def foo_area(w, h):\n    return w * h\n' > lib/foo.py ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git add lib/foo.py && git commit -m addfoo && git push"
+# No commit holds the change yet, so no subject is listed and the note stands under an empty line.
+if grep -qxF -- "${NOTE_3901%%$'\n'*}" "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 the note is not shown, whole, where the command commits before it pushes"; fi
+listed "lib/foo.py" "a source file the pending commit takes"
+
+# A list longer than the bound is not shown in part: no note, no list, the record says so, and a
+# pass is silent, since a long list is no fault. A block says it under its findings.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && mkdir -p docs && pad="$(printf '%140s' '' | tr ' ' x)" && i=0 \
+    && while [ "$i" -lt 100 ]; do printf 'w\n' > "docs/a-long-document-name-that-fills-the-list-of-paths-$pad-$i.md"; i=$((i+1)); done \
+    && git add -A && git commit -qm "many documents" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+want_code 0 "#3901 a push whose list of paths is over the bound is still judged"
+want_silent "#3901 a pass with the list over the bound"
+note_absent "a list over the bound"
+case "$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)" in
+  "no note on the commit subjects (the list of every path this push changes is longer than 20000 bytes)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push judged with no note should say so, got [$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)]" ;;
 esac
+STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3901 a push judged with no note is blocked on the judge's findings as before"
+want_stderr "with no note on how to read them" "#3901 the block says the judge had no note"
+
+# A list git failed to give is no list: no note, the push judged as before, and a pass says so.
+FAKE_GIT_3901="$TMPROOT/fake-git-3901"; mkdir -p "$FAKE_GIT_3901"
+printf '#!/usr/bin/env bash\ncase " $* " in *" --name-status "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$FAKE_GIT_3901/git"; chmod +x "$FAKE_GIT_3901/git"
+W="$(mk_repo)"; seed_source "$W"
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push" "$FAKE_GIT_3901:$PATH_STUB"
+note_absent "a list git failed to give"
+want_allowed_notice "a pass with no note for a failed listing says so" "SIMPLIFY GATE judged this push with no note on how to read its commit subjects \(git failed listing the paths"
+STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push" "$FAKE_GIT_3901:$PATH_STUB"
+want_code 2 "#3901 a failed listing never lets a finding through"
+
+# The gate beside a library older than itself, which has no note: judged as before, and said.
+OLD_LIB_HOOKS="$TMPROOT/old-lib-hooks"; mkdir -p "$OLD_LIB_HOOKS"
+cp "$HOOK" "$OLD_LIB_HOOKS/"; cp -R "$DIR/lib" "$OLD_LIB_HOOKS/lib"
+printf '\nunset -f pc_subjects_note_set pc_subjects_note pc_paths pc_paths_failure\nunset PC_MESSAGES_NOTE PC_NOTE_TESTS PC_NOTE_SIMPLIFY PC_PATHS_MAX\n' >> "$OLD_LIB_HOOKS/lib/push-changes.sh"
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+W="$(mk_repo)"; seed_source "$W"
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+note_absent "a library older than the gate"
+want_allowed_notice "a pass beside a library with no note says so" "SIMPLIFY GATE judged this push with no note on how to read its commit subjects \(lib/push-changes.sh beside this gate is older than the gate"
+STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3901 beside a library with no note a finding still blocks"
+want_stderr "is older than the gate and holds no note" "#3901 the block says the library has no note"
+HOOK="$HOOK_NOW"
 
 # --- the judge runs isolated: --setting-sources local keeps the global config out -----------------
 W="$(mk_repo)"; seed_source "$W"

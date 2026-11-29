@@ -112,15 +112,27 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 
 # A silent allow, recorded. A record that could not be written is said in one line (a systemMessage,
 # the push still runs), never swallowed and never turned into a refusal.
+#
+# A pass by a judge that read the commit subjects with no note (PC_NOTE_OFF, set where the judge's
+# input is built) speaks when the missing note is a fault. A list too long to show is a property of
+# the push, and is on the record's line only (pc_record).
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
-  pc_record "$1" "${2:-}" "${3:-}" && exit 0
+  if pc_record "$1" "${2:-}" "${3:-}"; then
+    [ "$1" = pass ] && [ -n "${PC_NOTE_OFF:-}" ] && [ "${PC_NOTE_FAULT:-0}" -eq 1 ] \
+      && hook_allow_notice "TEST GATE judged this push with no note on how to read its commit subjects ($PC_NOTE_OFF). The judge passed it, so the push is allowed."
+    exit 0
+  fi
   hook_allow_notice "TEST GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
 }
 
 # A refusal, recorded, its message on stdin. A record that could not be written is added to the
-# message rather than lost.
+# message rather than lost. A judge that read the subjects with no note is said under the message.
 refuse() {   # $1 = outcome  $2 = detail  $3 = judged
   cat >&2
+  if [ -n "${PC_NOTE_OFF:-}" ]; then
+    echo "Note: the judge was shown this push's commit subjects with no note on how to read them" >&2
+    echo "and no list of every path the push changes, because $PC_NOTE_OFF." >&2
+  fi
   pc_record "$1" "${2:-}" "${3:-}" || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)" >&2
   exit 2
 }
@@ -750,10 +762,19 @@ source_list_str="$source_list"; [ -n "$source_list_str" ] || source_list_str="  
 # can tell which changes it is judging (only the push's) from which tests it may count (both).
 earlier_str=""
 [ -n "$earlier_list" ] && earlier_str="$(printf 'TEST FILES ALREADY ON THIS BRANCH, pushed earlier (they count as tests too):\n%s' "$earlier_list")"$'\n'
-# The note on how to read the subjects sits right under them (lib/push-changes.sh, #3901). Only this
-# first reading names changes, so the further readings, which judge its numbered list, do not carry it.
-judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n\nTEST FILES CHANGED IN THIS PUSH, new OR modified existing -- all count as tests:\n%s\n%sSOURCE FILES CHANGED IN THIS PUSH:\n%s\nFAILURE HANDLING FILES (their added code catches, raises, branches on an error or status, or retries):\n%s\nDIFF:\n%s\n' \
-  "$msgs" "$PC_MESSAGES_NOTE" "$test_list_str" "$earlier_str" "$source_list_str" "$failure_files" "$diff")"
+# The note on how to read the subjects sits right under them, with the list of every path it rests
+# on (lib/push-changes.sh, #3901). Only this first reading names changes, so the further readings,
+# which judge its numbered list, do not carry it. Where the list could not be built whole, or the
+# library beside this gate is older than the gate and has no note, the judge is shown neither, and
+# PC_NOTE_OFF says why: every record and refusal after this carries it, and a pass says it too when
+# it is a fault and not only a long list (PC_NOTE_FAULT).
+PC_NOTE_BLOCK=""; PC_NOTE_FAULT=1
+PC_NOTE_OFF="lib/push-changes.sh beside this gate is older than the gate and holds no note"
+if declare -F pc_subjects_note_set >/dev/null 2>&1; then
+  pc_subjects_note_set "$(printf '%s' "$modkit_list" | sed 's/^  - //')"
+fi
+judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\nTEST FILES CHANGED IN THIS PUSH, new OR modified existing -- all count as tests:\n%s\n%sSOURCE FILES CHANGED IN THIS PUSH:\n%s\nFAILURE HANDLING FILES (their added code catches, raises, branches on an error or status, or retries):\n%s\nDIFF:\n%s\n' \
+  "$msgs" "$PC_NOTE_BLOCK" "$test_list_str" "$earlier_str" "$source_list_str" "$failure_files" "$diff")"
 
 # ---------------------------------------------------------------------------
 # 6. The rest of the tests, when the first call was cut short of them (claude-config#1998).

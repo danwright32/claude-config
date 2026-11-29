@@ -5036,16 +5036,25 @@ does a branch that copied one of main's commits (#3901). The diff was already ri
 read against the main commit the push stands on, which holds those changes. The list of commit
 subjects was not: on 2026-11-27 a push was refused for a change named only by the nine subjects of
 a base branch main had squash merged that evening, after the same push had passed three minutes
-earlier. Every subject is still listed. Right under the list both gates now print one note, kept in
-`lib/push-changes.sh` (`PC_MESSAGES_NOTE`), telling the judge how to read it: the subjects are
-context only, what the push changes is the files and the code shown, work a subject describes that
-is in none of them is not a change in this push and is asked nothing, and every change that is in
-them is judged in full whatever a subject says. Nothing is left out of what the judge is shown, so
-nothing in the pusher's repository can remove a subject or a line of code from it. Leaving such
-subjects out was built first and taken out: whether main holds a commit can only be asked of the
-pusher's own repository, where a merge driver or a history built by hand answered for git and an
-own commit lost its subject. The note rests on the judge following it, which no test here can
-show, since the judge in the suites is a stand in.
+earlier. Every subject the gates listed before is still listed. Right under the list both gates now
+print a note, kept in `lib/push-changes.sh` (`PC_MESSAGES_NOTE`), and under the note a list of every
+path git reports as changed in the range the gate judges, a removed path marked deleted
+(`pc_paths`). The note tells the judge how to read the subjects: they are context only, work a
+subject describes that is in none of the listed paths is treated as context and asked nothing, and
+every change in a listed path must be judged whatever a subject says. The note rests on that list
+and not on the code shown, because the code is cut at a size limit and the gates' other lists name
+only test and source files: a script or a deleted file past the cut is in the list of every path,
+and the test gate's judge is told to count such a path as a change with no test seen where it is
+code and no test shown is for it. Where the list cannot be built whole (git failed a listing, or
+the list is over 20,000 bytes, `PC_PATHS_MAX`), no note and no list are printed, the judge reads
+exactly what it read before there was a note, and the gate says so: on its record's line, under a
+refusal, and in a visible line on a pass when the cause is a fault, which a gate beside a library
+older than itself is too. This change takes nothing out of what the judge was shown before it. What
+a local merge driver already kept out of the code shown, it still keeps out, and out of the list of
+paths (#3908). Leaving such subjects out was built first and taken out: whether main holds a commit
+can only be asked of the pusher's own repository, where a merge driver or a history built by hand
+answered for git and an own commit lost its subject. The note rests on the judge following it,
+which no test here can show, since the judge in the suites is a stand in.
 
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main

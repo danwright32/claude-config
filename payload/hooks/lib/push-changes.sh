@@ -22,6 +22,9 @@
 #   pc_diff <pathspec>..  the diff of what the push carries, limited to the pathspecs; nonzero, named
 #                         by pc_diff_failure, when git failed reading it
 #   pc_messages           the subjects of the commits it carries
+#   pc_subjects_note      the note on how a judge reads those subjects, with the list of every path
+#                         the push changes (pc_paths) that the note rests on; nonzero, worded by
+#                         pc_paths_failure, when that list could not be built whole
 #   pc_judge ...          one isolated model call, its envelope read, its failures named
 #   pc_record ...         one line in the ledger of what the gate did
 #
@@ -322,12 +325,136 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # push does not make. No subject is left out for it, because whether the default branch holds a
 # commit can only be asked of the pusher's own repository, whose settings and history can answer
 # for git, and a subject left out wrongly is an own change the judge reads with no word about it.
-# Every subject is listed and the judge is told what a subject is. Each gate prints this one line
-# right under the subjects it shows, so the wording has one home.
+# Every subject the gate listed before is still listed, and the judge is told what a subject is.
+# Each gate prints the note right under the subjects it shows (pc_subjects_note), so the wording has
+# one home.
 #
-# The last sentence is the one that must never be lost: the note narrows what a subject can make
-# the judge ask for, and never what the judge reads in the files and the code.
-PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. What this push changes is the files and the code shown below, and nothing else. A commit message can describe work that is in none of them, for example a commit the default branch already holds under another id. Such work is not a change in this push: do not list it, ask no test for it and raise no finding about it. Every change that is in the files or the code shown below must be judged, whatever any commit message says or does not say about it.'
+# The note rests on a list, never on the code shown. The code is cut at a size limit, and the gates'
+# own file lists name only test and source files, so a script, a template or a deleted file past the
+# cut is named by its subject alone, and a note resting on the code shown would tell the judge to
+# disregard that change. So the judge is given every path of the range the code is read from
+# (pc_paths), and the note says a subject is context only where its work is in none of them. Each
+# sentence has to be true whenever the note is printed, so where that list cannot be built whole
+# the gate prints no note and no list, and the judge reads the subjects with no word about them.
+# The list is as right as git's reading of the range: a local merge driver that keeps an edit out
+# of the code keeps its path out of the list too (claude-config#3908). The last sentence of
+# PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
+# judge ask for, and never what the judge reads in the paths.
+PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
+# What each gate adds, since they show different parts of the push. The test gate shows the tests and
+# the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
+# The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
+# shows the judge that word.
+PC_NOTE_TESTS='When a heading below says it shows only the first part of its bytes, a listed path whose changes are not shown is still a change in this push. Judge it by its name and by the tests you are shown: when it is code a test should cover and no test shown is for it, count it as a change with no test seen. A path marked never shown is left out by rule and is not judged.'
+# The simplify gate shows the source files only, so most listed paths are never in front of it.
+PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.'
+
+# The longest list of paths a judge is handed, in bytes: a third of the diff a gate shows, so the
+# list is never the larger part of what the judge reads, and above the longest list a whole pull
+# request merged into this repository would have made (DESIGN.md has the measurement).
+PC_PATHS_MAX=20000
+
+# Every path the push changes, one "  - <path>" a line in byte order, from the same range pc_diff
+# reads: the committed range from PC_FROM and, when the command commits first, the index and the
+# working tree against HEAD, with every file of PC_FILES. No pathspec, no exclude and no rename
+# pairing, so a renamed file is its old path deleted and its new path. A path the push removes is
+# marked "(deleted)". A path no gate ever shows (PC_EXCLUDES) and a path the calling gate left out
+# as tested ($1, one a line) are marked "never shown", so the judge can tell them from a path the
+# size cut hid. Runs inside a command substitution, so the status is the only channel:
+#   3  git failed listing the committed range     7  the list is longer than PC_PATHS_MAX
+#   4  git failed listing the pending commit      8  the list came back empty
+# pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
+pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
+  local committed="" staged="" pending="" raw p s x pat mark out="" counted="${1:-}"
+  if [ -n "${PC_FROM:-}" ]; then
+    committed="$(git diff --name-status --no-renames "$PC_FROM" HEAD 2>/dev/null)" || return 3
+  fi
+  if [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ]; then
+    staged="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
+    pending="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
+  fi
+  # One status a path, the last listing that names it winning: PC_FILES first (present), then the
+  # committed range, the index and the working tree. The list goes in through the environment, as in
+  # pc_diff. A failed join leaves nothing, which is status 8 below.
+  raw="$(PC_WANT="${PC_FILES:-}" LC_ALL=C awk -F '\t' '
+    BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") st[a[i]] = "M" }
+    NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); st[p] = substr($1, 1, 1) }
+    END { for (p in st) print p "\t" st[p] }' <<< "$committed"$'\n'"$staged"$'\n'"$pending" | LC_ALL=C sort)" || true
+  [ -n "$raw" ] || return 8
+  # Before the marks are worked out, so a push of many thousand paths costs one comparison.
+  [ "${#raw}" -le "$PC_PATHS_MAX" ] || return 7
+  while IFS=$'\t' read -r p s; do
+    [ -n "$p" ] || continue
+    mark=""
+    if [ "$s" = D ]; then
+      mark=" (deleted)"
+    else
+      for x in "${PC_EXCLUDES[@]}"; do
+        pat="${x#:(exclude)}"
+        # shellcheck disable=SC2254
+        case "$p" in $pat) mark=" (never shown: a generated, lock or image file)"; break ;; esac
+      done
+      if [ -z "$mark" ]; then
+        case $'\n'"$counted"$'\n' in *$'\n'"$p"$'\n'*) mark=" (never shown: a copy counted as tested)" ;; esac
+      fi
+    fi
+    out="$out  - $p$mark"$'\n'
+  done <<< "$raw"
+  [ "${#out}" -le "$PC_PATHS_MAX" ] || return 7
+  printf '%s' "$out"
+}
+
+# What pc_paths' or pc_subjects_note's status $1 says, for a gate that then prints no note.
+pc_paths_failure() {   # $1 = the status
+  case "$1" in
+    3) printf 'git failed listing the paths the commits since %s change' "${PC_FROM:-the base}" ;;
+    4) printf 'git failed listing the paths the commit in this command changes' ;;
+    7) printf 'the list of every path this push changes is longer than %s bytes' "$PC_PATHS_MAX" ;;
+    8) printf 'the list of every path this push changes came back empty' ;;
+    9) printf 'the shared library holds no note for this gate' ;;
+    *) printf 'the list of every path this push changes could not be built (status %s)' "$1" ;;
+  esac
+}
+
+# The note and the list it rests on, as the block a gate prints right under the subjects: the note
+# with the calling gate's own sentences (PC_GATE) on one line, a heading, then pc_paths' list.
+# Prints nothing and returns pc_paths' status when the list could not be built whole, and 9 when
+# there is no wording for the gate: the gate then shows the judge no note at all.
+pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show, one a line
+  local list more=""
+  case "${PC_GATE:-}" in
+    tests) more="${PC_NOTE_TESTS:-}" ;;
+    simplify) more="${PC_NOTE_SIMPLIFY:-}" ;;
+  esac
+  [ -n "${PC_MESSAGES_NOTE:-}" ] && [ -n "$more" ] || return 9
+  list="$(pc_paths "${1:-}")" || return $?
+  [ -n "$list" ] || return 8
+  printf '%s %s\nPATHS THIS PUSH CHANGES (every one; a path this push removes is marked deleted):\n%s' \
+    "$PC_MESSAGES_NOTE" "$more" "$list"
+}
+
+# pc_subjects_note for a gate's input, called in the gate's own shell since it sets globals:
+#   PC_NOTE_BLOCK  the block with its line end, or empty: the judge's input is then exactly what it
+#                  was before there was a note
+#   PC_NOTE_OFF    why there is no block, empty when there is one; pc_record puts it on every line
+#                  written after this, and a gate's refusal says it
+#   PC_NOTE_FAULT  1 when that reason is a fault a person should look into (git failed, nothing
+#                  listed, no wording) and 0 when it is only a list too long to show
+# A gate sets these three itself, with its own reason, when this function is not there to call: a
+# library older than the gate beside it.
+pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not show, one a line
+  local rc
+  PC_NOTE_BLOCK="$(pc_subjects_note "${1:-}")"; rc=$?
+  PC_NOTE_OFF=""; PC_NOTE_FAULT=0
+  if [ "$rc" -eq 0 ] && [ -n "$PC_NOTE_BLOCK" ]; then
+    PC_NOTE_BLOCK="$PC_NOTE_BLOCK"$'\n'
+    return 0
+  fi
+  [ "$rc" -ne 0 ] || rc=8
+  PC_NOTE_BLOCK=""; PC_NOTE_OFF="$(pc_paths_failure "$rc")"
+  [ "$rc" -eq 7 ] || PC_NOTE_FAULT=1
+  return 0
+}
 
 # The subjects of the commits the push carries, bounded, less those a merge of the default branch
 # brought in (pc__set_apart_merged), which describe changes the diff no longer shows.
@@ -510,6 +637,9 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   # empty push records the same prefix and judged nothing. pc_base_judged reads the outcome and the
   # tree columns, never this text.
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
+  # A judge that read the commit subjects with no note is said the same way, and for the same
+  # reason: the record of a gate that showed the judge less must say so (claude-config#3901).
+  [ -n "${PC_NOTE_OFF:-}" ] && detail="no note on the commit subjects ($PC_NOTE_OFF)${detail:+; $detail}"
   detail="$(printf '%s' "$detail" | tr '\t\n\r' '   ' | cut -c 1-400)"
   local model="" wall="" ms="" cost="" bytes="" start="$now"
   if [ "$judged" = judged ]; then

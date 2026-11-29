@@ -1458,10 +1458,11 @@ want_stderr "could not set apart" "#2028 the refusal says why main's changes wer
 # --- claude-config#3901: the judge is told how to read a subject, and is still shown every one ----
 # The rows above (#2028) are the controls for a plain merge of main: its changes leave the DIFF. A
 # commit that reached main under ANOTHER id is in no diff either, but its subject is still listed,
-# and the judge named a change from the subject alone. No subject is left out for that: a rule that
-# leaves one out is decided from the pusher's repository, and lost the subject of an own commit in
-# every shape from "undone" down. The judge is shown a note under the subjects instead, and these
-# rows hold that every subject and the note reach it. The shapes, each on branch feature:
+# and the judge named a change from the subject alone. No subject is left out for that: whether main
+# holds a commit can only be asked of the pusher's repository, where the shapes from "undone" down
+# give a wrong answer about an own commit. The judge is shown a note under the subjects, with the
+# list of every path the note rests on, and these rows hold that every subject, the note and the
+# list reach it. The shapes, each on branch feature:
 #   squash      cut from branch base, which main then took as ONE squash commit; base moved on
 #               (merged main), so the upstream is no ancestor and the range starts on main
 #   untested    the same, and the branch's last change has no test
@@ -1635,13 +1636,30 @@ held_push() {   # <kind> <log name> [setup run in the repo before the push]
   STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push ${PUSH_ARGS:-}"
 }
 
-note_shown() {   # <label>: the line right under the last subject is the note, saying each thing it must
-  local after
-  after="$(awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { next } on { print; exit }' "$JUDGE_LOG/call.1" 2>/dev/null)"
-  case "$after" in
-    "NOTE ON THE COMMIT MESSAGES ABOVE: they are context only."*"is not a change in this push"*"must be judged, whatever any commit message says"*) pass=$((pass+1)) ;;
-    *) fail=$((fail+1)); echo "FAIL: #3901 $1: the line under the subjects is not the note, got [${after:0:160}]" ;;
-  esac
+# The note is compared whole, with the heading of the list under it: its wording is the instruction,
+# so a row that matched pieces of it would pass with a sentence turned round.
+NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. When a heading below says it shows only the first part of its bytes, a listed path whose changes are not shown is still a change in this push. Judge it by its name and by the tests you are shown: when it is code a test should cover and no test shown is for it, count it as a change with no test seen. A path marked never shown is left out by rule and is not judged.
+PATHS THIS PUSH CHANGES (every one; a path this push removes is marked deleted):'
+under_subjects() {   # the first two lines under the last subject the judge was shown
+  awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { next } on { print; n++; if (n == 2) exit }' "$JUDGE_LOG/call.1" 2>/dev/null
+}
+note_shown() {   # <label>: right under the last subject is the note, whole, then the list's heading
+  local after; after="$(under_subjects)"
+  if [ "$after" = "$NOTE_3901" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 $1: the lines under the subjects are not the note and its list, got [${after:0:900}]"; fi
+}
+# The judge was called and shown neither the note nor the list: under the subjects is the empty line
+# that stood there before there was a note, then the test files' heading.
+note_absent() {   # <label>
+  local after as_before=0; after="$(under_subjects)"
+  case "$after" in $'\n'"TEST FILES CHANGED IN THIS PUSH"*) as_before=1 ;; esac
+  if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q 'NOTE ON THE COMMIT MESSAGES\|PATHS THIS PUSH CHANGES' "$JUDGE_LOG/call.1" \
+     && [ "$as_before" -eq 1 ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 $1: the judge should be shown no note and no list, with the subjects as before, got [${after:0:300}]"; fi
+}
+listed() {   # <a line of the list, without its dash> <label>
+  if LINE="  - $1" awk '/^PATHS THIS PUSH CHANGES/ { on = 1; next } on && /^$/ { exit } on && $0 == ENVIRON["LINE"] { found = 1 } END { exit !found }' "$JUDGE_LOG/call.1" 2>/dev/null; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3901 $2: the list of every path does not hold [$1]"; fi
 }
 
 # The refused push: the base's two commits are under the branch, main holds them as one squash.
@@ -1723,8 +1741,8 @@ shown "BASE_ONE_SUBJECT" "with a default branch ref behind the squash the base's
 shown "BASE_TWO_SUBJECT" "with a default branch ref behind the squash every base subject stays"
 shown "lib/base.js" "and the base's change is judged as the branch's"
 
-# The shapes an independent review built, each of which lost a subject while subjects were left out
-# for commits main held. An own commit undone inside the push:
+# Shapes where asking the pusher's repository whether main holds a commit answers wrongly about an
+# own commit: each keeps every subject. An own commit undone inside the push:
 PUSH_ARGS="-u origin feature" held_push undone l
 want_code 0 "#3901 an own file added and removed again passes beside a tested change"
 shown "UNDONE_ADD_SUBJECT" "an own commit undone inside the push keeps its subject"
@@ -1762,6 +1780,131 @@ PUSH_ARGS="-u origin feature" held_push driverdefault t
 want_code 2 "#3901 an untested own edit is refused with a local default merge driver"
 shown "OWN_EDIT_SUBJECT" "a local default merge driver drops no own subject"
 note_shown "the note is shown whatever the local merge settings"
+
+# The note rests on the list of every path, never on the code shown. A push whose code is cut at the
+# size limit, with a script past the cut that no file list names, a removed file and a lock file:
+mk_cut_push() {   # $1 = repo  ->  a tested change of about 80 KB, then the script, the removal, the lock file
+  (
+    cd "$1" || exit 1
+    mkdir -p lib tests zz
+    { printf 'export function aa() { return 1; }\n'
+      awk 'BEGIN { for (i = 0; i < 1400; i++) printf "export const filler_%04d = \"0123456789012345678901234567\";\n", i }'; } > lib/aa.js
+    printf 'test("aa", () => { expect(aa()).toBe(1); });\n' > tests/aa.test.js
+    git add lib/aa.js tests/aa.test.js; git commit -qm "CUT_BIG_SUBJECT a large tested file"
+    printf 'rm -rf "$1"   # LATE_SCRIPT_CODE\n' > zz/tool.sh; printf 'lock\n' > yarn.lock
+    git add zz/tool.sh yarn.lock; git rm -q README.md
+    git commit -qm "CUT_LATE_SUBJECT make the tool delete its argument"
+  ) >/dev/null 2>&1
+}
+held_rules "NOTHING_MATCHES=none"
+JUDGE_LOG="$TMPROOT/judge-log-3901-cut"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_cut_push "$W"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+shown "THE REST OF THE DIFF (everything that is not a test file; TRUNCATED" "(control) the code shown is cut at the size limit"
+unshown "LATE_SCRIPT_CODE" "(control) the script's code is past the cut"
+shown "CUT_LATE_SUBJECT" "the subject of the commit past the cut is shown"
+note_shown "the note is shown on a push whose code is cut"
+listed "zz/tool.sh" "a script past the cut, which no file list names"
+listed "README.md (deleted)" "a file the push removes"
+listed "yarn.lock (never shown: a generated, lock or image file)" "a file no gate shows"
+listed "lib/aa.js" "the source file"
+listed "tests/aa.test.js" "the test file"
+unshown "and nothing else" "the note does not say the push changes nothing but what is shown"
+# A judge that reads the list can refuse the script: its name reaches the judge beside the note.
+held_rules "  - zz/tool.sh=zz/tool.sh has no test"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3901 a judge that reads the list refuses an untested script past the cut"
+
+# The note is shown on the other kinds of push too: one where a merge of main was set apart,
+held_rules "NOTHING_MATCHES=none"
+JUDGE_LOG="$TMPROOT/judge-log-3901-apart"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_merged_main "$W" own
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+unshown "BIG_MAIN_MARKER" "(control) the merge of main was set apart"
+note_shown "the note is shown where a merge of main was set apart"
+listed "lib/own.js" "the branch's own file beside a merge of main set apart"
+# and one whose command commits before it pushes, where no commit holds the file yet.
+JUDGE_LOG="$TMPROOT/judge-log-3901-first"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"
+( cd "$W" && mkdir -p lib tests zz && printf 'export const p = 1;\n' > lib/pend.js \
+    && printf 'test("p", () => { expect(p).toBe(1); });\n' > tests/pend.test.js && printf 'echo hi\n' > zz/pend.sh ) >/dev/null 2>&1
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" \
+  run_hook "$W" "git add lib/pend.js tests/pend.test.js zz/pend.sh && git commit -m pend && git push"
+# No commit holds the change yet, so no subject is listed and the note stands under an empty line.
+if grep -qxF -- "${NOTE_3901%%$'\n'*}" "$JUDGE_LOG/call.1" 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 the note is not shown, whole, where the command commits before it pushes"; fi
+listed "zz/pend.sh" "a script the pending commit takes"
+listed "lib/pend.js" "a source file the pending commit takes"
+
+# A list longer than the bound is not shown in part: the judge gets no note and no list, reads the
+# subjects as it did before there was a note, and the record and a refusal say so. A pass is silent,
+# since a long list is no fault.
+# Few files with names of about 200 bytes, never many files: the gate's work before the judge grows
+# with the count of files, and under load a push of hundreds runs into the gate's own deadline.
+mk_long_list_push() {   # $1 = repo  ->  a tested change beside 100 documents with names of 200 bytes
+  (
+    cd "$1" || exit 1
+    mkdir -p lib tests docs
+    printf 'export function add(a, b) { return a + b; }\n' > lib/calc.js
+    printf 'test("add", () => { expect(add(1,2)).toBe(3); });\n' > tests/calc.test.js
+    pad="$(printf '%140s' '' | tr ' ' x)"
+    i=0; while [ "$i" -lt 100 ]; do printf 'w\n' > "docs/a-long-document-name-that-fills-the-list-of-paths-$pad-$i.md"; i=$((i+1)); done
+    git add -A; git commit -qm "LONG_LIST_SUBJECT many documents beside a tested change"
+  ) >/dev/null 2>&1
+}
+JUDGE_LOG="$TMPROOT/judge-log-3901-long"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_long_list_push "$W"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#3901 a push whose list of paths is over the bound is still judged, and passes"
+shown "LONG_LIST_SUBJECT" "the subject is shown with the list over the bound"
+note_absent "a list over the bound"
+if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass with the list over the bound should say nothing, got [$OUT]"; fi
+case "$(ledger_last 14)" in
+  "no note on the commit subjects (the list of every path this push changes is longer than 20000 bytes)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push judged with no note should say so, got [$(ledger_last 14)]" ;;
+esac
+held_rules "lib/calc.js=lib/calc.js has no test"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3901 a push judged with no note is refused on the judge's word as before"
+want_stderr "with no note on how to read them" "#3901 the refusal says the judge had no note"
+want_stderr "longer than 20000 bytes" "#3901 the refusal says why the judge had no note"
+
+# A list git failed to give is no list: no note, the push judged as before, and a pass says so,
+# since this one is a fault.
+FAKE_GIT_3901="$TMPROOT/fake-git-3901"; mkdir -p "$FAKE_GIT_3901"
+printf '#!/usr/bin/env bash\ncase " $* " in *" --name-status "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$GIT_REAL" > "$FAKE_GIT_3901/git"; chmod +x "$FAKE_GIT_3901/git"
+held_rules "NOTHING_MATCHES=none"
+JUDGE_LOG="$TMPROOT/judge-log-3901-unread"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; seed_source_and_test "$W"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$FAKE_GIT_3901:$PATH_STUB"
+note_absent "a list git failed to give"
+want_allowed_notice "a pass with no note for a failed listing says so" "TEST GATE judged this push with no note on how to read its commit subjects \(git failed listing the paths"
+held_rules "lib/calc.js=lib/calc.js has no test"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$FAKE_GIT_3901:$PATH_STUB"
+want_code 2 "#3901 a failed listing never lets an untested change through"
+want_stderr "because git failed listing the paths" "#3901 the refusal says the listing failed"
+# The control: the same push with git whole carries the note.
+JUDGE_LOG="$TMPROOT/judge-log-3901-unread-control"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+note_shown "(control) the same push with git whole"
+
+# The gate beside a library older than itself, which has no note: the push is judged as before, and
+# the gate says the note was not there instead of judging in silence.
+OLD_LIB_HOOKS="$TMPROOT/old-lib-hooks"; mkdir -p "$OLD_LIB_HOOKS"
+cp "$HOOK" "$OLD_LIB_HOOKS/"; cp -R "$DIR/lib" "$OLD_LIB_HOOKS/lib"
+printf '\nunset -f pc_subjects_note_set pc_subjects_note pc_paths pc_paths_failure\nunset PC_MESSAGES_NOTE PC_NOTE_TESTS PC_NOTE_SIMPLIFY PC_PATHS_MAX\n' >> "$OLD_LIB_HOOKS/lib/push-changes.sh"
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+held_rules "NOTHING_MATCHES=none"
+JUDGE_LOG="$TMPROOT/judge-log-3901-oldlib"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; seed_source_and_test "$W"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+note_absent "a library older than the gate"
+want_allowed_notice "a pass beside a library with no note says so" "TEST GATE judged this push with no note on how to read its commit subjects \(lib/push-changes.sh beside this gate is older than the gate"
+held_rules "lib/calc.js=lib/calc.js has no test"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3901 beside a library with no note an untested change is still refused"
+want_stderr "is older than the gate and holds no note" "#3901 the refusal says the library has no note"
+HOOK="$HOOK_NOW"
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate
@@ -1886,7 +2029,11 @@ W="$(mk_modkit_repo)"; put_copy "$W" hold.ts 'export const HOLD = 1\n'
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#2258 a mod with its own tested code and an identical copy passes"
 call_has "$JUDGE_LOG/call.1" "payload/mods/newmod/hooks/index.ts" "the mod's own code is judged"
-call_lacks "$JUDGE_LOG/call.1" "$COPY/hold.ts" "the counted copy is left out of what the judge reads"
+# The one line of the input that names the copy is its line in the list of every path the push
+# changes (#3901), marked as never shown: it is in no file list, no heading and no diff.
+copy_lines="$(P="$COPY/hold.ts" awk 'index($0, ENVIRON["P"]) { if ($0 == "  - " ENVIRON["P"] " (never shown: a copy counted as tested)") marked++; else other++ } END { print marked + 0, other + 0 }' "$JUDGE_LOG/call.1" 2>/dev/null)"
+if [ "$copy_lines" = "1 0" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #2258 the counted copy is left out of what the judge reads: it should be named once, in the list of every path, marked never shown, and nowhere else, got [marked, elsewhere: $copy_lines]"; fi
 
 # claude-config#2337: when the gate cannot read the tree or git fails part way, an otherwise
 # identical, tested copy counts as nothing and is judged as untested source (refused, as before

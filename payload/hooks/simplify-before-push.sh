@@ -57,8 +57,16 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 
 # A silent allow, recorded. A record that could not be written is said in one line (a systemMessage,
 # the push still runs), never swallowed and never turned into a refusal.
+#
+# A pass by a judge that read the commit subjects with no note (PC_NOTE_OFF, set where the judge's
+# input is built) speaks when the missing note is a fault. A list too long to show is a property of
+# the push, and is on the record's line only (pc_record).
 allow() {   # $1 = outcome  $2 = detail  $3 = judged
-  pc_record "$1" "${2:-}" "${3:-}" && exit 0
+  if pc_record "$1" "${2:-}" "${3:-}"; then
+    [ "$1" = pass ] && [ -n "${PC_NOTE_OFF:-}" ] && [ "${PC_NOTE_FAULT:-0}" -eq 1 ] \
+      && hook_allow_notice "SIMPLIFY GATE judged this push with no note on how to read its commit subjects ($PC_NOTE_OFF). The judge passed it, so the push is allowed."
+    exit 0
+  fi
   hook_allow_notice "SIMPLIFY GATE allowed this push ($1), but its record could not be written to $(pc_ledger_path)."
 }
 
@@ -179,8 +187,14 @@ Set verdict to "block" only if findings is non-empty. Keep summaries short and s
 EOF
 )"
 
-# The note on how to read the subjects sits right under them (lib/push-changes.sh, #3901).
-judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n\n%s\nSOURCE DIFF:\n%s\n' "$msgs" "$PC_MESSAGES_NOTE" "$trunc_note" "$diff")"
+# The note on how to read the subjects sits right under them, with the list of every path it rests
+# on (lib/push-changes.sh, #3901). Where the list could not be built whole, or the library beside
+# this gate is older than the gate and has no note, the judge is shown neither, and PC_NOTE_OFF says
+# why: the record and a block carry it, and a pass says it too when it is a fault (PC_NOTE_FAULT).
+PC_NOTE_BLOCK=""; PC_NOTE_FAULT=1
+PC_NOTE_OFF="lib/push-changes.sh beside this gate is older than the gate and holds no note"
+if declare -F pc_subjects_note_set >/dev/null 2>&1; then pc_subjects_note_set; fi
+judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n%s\nSOURCE DIFF:\n%s\n' "$msgs" "$PC_NOTE_BLOCK" "$trunc_note" "$diff")"
 
 # One isolated model call, shared with the test gate (lib/push-changes.sh). It names a judge that was
 # missing, timed out, returned nothing, an error envelope or no JSON object, and this gate fails open
@@ -275,6 +289,11 @@ case "$verdict" in
       echo "BEFORE overriding you MUST explain to the user, in plain non-technical language, WHAT"
       echo "was flagged and WHY shipping it as-is is the right call, so they can judge. Never"
       echo "override silently."
+      if [ -n "${PC_NOTE_OFF:-}" ]; then
+        echo ""
+        echo "Note: the judge was shown this push's commit subjects with no note on how to read them"
+        echo "and no list of every path the push changes, because $PC_NOTE_OFF."
+      fi
       pc_record block "$(printf '%s\n' "$verdict" | sed -n 's/^  - //p' | paste -sd '|' -)${withdrawn:+ | withdrawn: $(printf '%s\n' "$withdrawn" | paste -sd '|' -)}" judged \
         || echo "(This block could not be written to the gate's record, $(pc_ledger_path).)"
     } >&2
