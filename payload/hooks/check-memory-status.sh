@@ -113,8 +113,10 @@ done
 
 URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)'
 # A short reference starts the line or follows a character that cannot be part of a path, so the
-# tail of a longer path (payload/hooks/x#5) is never taken for owner/repo#N, printed, or sent.
-SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)'
+# tail of a longer path (payload/hooks/x#5) is never taken for owner/repo#N, printed, or sent. Its
+# number ends the line or is followed by anything but a letter, digit, underscore or hyphen, so a
+# heading anchor (decisions#3-rollout) is not read as number 3.
+SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)([^[:alnum:]_-]|$)'
 OTHER_URL_RE='https?://[^[:space:]<>()]+'
 LINK_TARGET_RE='[]][(][^)]*[)]'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
@@ -136,23 +138,24 @@ for f in "${FILES[@]}"; do
     ln=$((ln + 1))
     # Names come out of the line before status words are read, so a word inside one (an
     # organisation called open-something) is never read as a status: each reference, any other
-    # link, a link's text that is the repo#N of a reference on the line, and the file a link
-    # points at. A word in a link's own words, such as a title, is still read.
+    # link, the file a link points at, and a link's text that is the repo#N of a reference on the
+    # line. The file a link points at goes before short references are read, so a path or anchor
+    # there is never sent to GitHub. A word in a link's text is still read.
     rest="$line"; refs=""
     while [[ "$rest" =~ $URL_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"
     done
     while [[ "$rest" =~ $OTHER_URL_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/ }"; done
+    while [[ "$rest" =~ $LINK_TARGET_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/] }"; done
     while [[ "$rest" =~ $SHORT_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[4]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"
     done
     for r in $refs; do
-      link_text="[${r#*/}]("
-      rest="${rest//"$link_text"/[](}"
+      link_text="[${r#*/}]"
+      rest="${rest//"$link_text"/[]}"
     done
-    while [[ "$rest" =~ $LINK_TARGET_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/] }"; done
     words=""
     for w in "${STATUS_WORDS[@]}"; do
       [ "$w" = open ] && [[ "$words" == *"still open"* ]] && continue

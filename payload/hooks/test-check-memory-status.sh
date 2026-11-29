@@ -173,7 +173,7 @@ lead_case "a status word about something else on the line" \
   "- fixture-org/lead#13 merged; the vendor check is still pending" \
   "repos/fixture-org/lead/issues/13|0|$MERGED_PR" \
   'MEMORY.md line 1 names fixture-org/lead#13 and holds "pending"; GitHub reports it merged.'
-lead_case "a status word in a link's title" \
+lead_case "a status word in a link's text" \
   "- [Open questions on fixture-org/lead#8](open-questions.md): merged in September" \
   "repos/fixture-org/lead/issues/8|0|$MERGED_PR" \
   'MEMORY.md line 1 names fixture-org/lead#8 and holds "open"; GitHub reports it merged.'
@@ -291,6 +291,50 @@ for k in 1 2 3 4 5 6 7 8; do
   check "a reference at the start of a line or after a character that cannot be part of a path is looked up ($k)" "$([ "$(calls_to "repos/fixture-org/edge/issues/$k")" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 done
 check "and all eight agree" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
+# A dot or an underscore is part of a path too, so what follows one is the tail of a longer name.
+d="$(mem leftdot "- see notes.d/fixture-deal#2 still pending")"
+run "$d" "repos/d/fixture-deal/issues/2|0|$MERGED_PR"
+check "a path tail after a dot is not taken for a reference" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and is not printed" "$(lacks "$OUT" "fixture-deal#2")"
+d="$(mem leftunderscore "- see notes_d/fixture-deal#3 still pending")"
+run "$d" "repos/d/fixture-deal/issues/3|0|$MERGED_PR"
+check "a path tail after an underscore is not taken for a reference" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and is not printed" "$(lacks "$OUT" "fixture-deal#3")"
+
+# A number followed by a hyphen, a letter or an underscore is part of a longer name (a heading
+# anchor such as #3-rollout), so it is neither sent nor printed.
+d="$(mem rightedge "- fixture-org/anchor#3-rollout pending
+- fixture-org/anchor#39abc pending
+- fixture-org/anchor#7_x pending")"
+run "$d" "repos/fixture-org/anchor/issues/3|0|$MERGED_PR
+repos/fixture-org/anchor/issues/39|0|$MERGED_PR
+repos/fixture-org/anchor/issues/7|0|$MERGED_PR"
+check "a number followed by a hyphen, a letter or an underscore is not a reference" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and is not printed as one" "$(lacks "$OUT" "fixture-org/anchor#")"
+d="$(mem rightok "- still open: fixture-org/edge#9.
+- still open: fixture-org/edge#10")"
+run "$d" "repos/fixture-org/edge/issues/9|0|$OPEN_PR
+repos/fixture-org/edge/issues/10|0|$OPEN_PR"
+check "a reference before a full stop is still looked up" "$([ "$(calls_to repos/fixture-org/edge/issues/9)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
+check "and one at the end of the line" "$([ "$(calls_to repos/fixture-org/edge/issues/10)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
+
+# A link's target is a file or a page, never a reference, whatever it holds: a heading anchor, or a
+# path in the shape owner/repo#N, there is neither sent to GitHub nor printed.
+names_case "a link to a heading anchor in an entry file" \
+  "- [rollout](notes/decisions.md#3-rollout) pending" \
+  "repos/notes/decisions.md/issues/3|0|$MERGED_PR"
+names_case "a link to a path in the shape owner/repo#N" \
+  "- [the plan](fixture-org/notes#4) still pending" \
+  "repos/fixture-org/notes/issues/4|0|$MERGED_PR"
+d="$(mem targetbeside "- fixture-org/anchor#64 open, see [plan](notes/plan.md#2-steps)")"
+run "$d" "repos/fixture-org/anchor/issues/64|0|$OPEN_PR"
+check "a link target beside a real reference costs no call of its own" "$([ "$CALLS" = "repos/fixture-org/anchor/issues/64" ] && echo ok || echo "calls: $CALLS")"
+check "and the real reference agrees, exit 0" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
+# The link's text is the part a person wrote as the reference, so it is still read.
+d="$(mem linktextref "- [fixture-org/anchor#9](plan.md) still open")"
+run "$d" "repos/fixture-org/anchor/issues/9|0|$MERGED_PR"
+check "a reference written as a link's text is looked up" "$([ "$(calls_to repos/fixture-org/anchor/issues/9)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
+check "and printed when it does not fit" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/anchor#9 and holds "still open"; GitHub reports it merged.')"
 
 # ---------------------------------------------------------------------------
 # SKIPPED: a number with no repository is never guessed. Its lines are counted and named, gh is not
