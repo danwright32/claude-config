@@ -910,7 +910,7 @@ fi
 # the lines naming a failure, a few at most. A passing row is never a verdict, since a test's name
 # can hold any of those words and passing rows print before a later file's failure (#3924), and nor
 # is a count of none, which would read as nothing failed. When there is no such line, the exit code
-# and the last lines of output instead, never an empty reason (#740).
+# and the last lines of output besides passing rows instead, never an empty reason (#740).
 reason(){   # $1 = output  $2 = exit code
   local r n
   r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
@@ -920,8 +920,10 @@ reason(){   # $1 = output  $2 = exit code
     r="$r$(printf '%s\n' "$1" | grep -E '^ *[0-9]+ fail$' | sed -n '1p' | sed 's/^ */; /')"
   fi
   [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) |^ *0 (fail|errors?)$' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
-  [ -n "$r" ] || r="no verdict line; exit $2, last output: $(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
-  printf '%s' "$r"
+  [ -n "$r" ] && { printf '%s' "$r"; return; }
+  r="$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | grep -vE '^\((pass|skip|todo)\) ' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
+  printf 'no verdict line; exit %s, %s' "$2" "${r:+last output: $r}"
+  [ -n "$r" ] || printf 'and it printed no line but passing rows'
 }
 # What a failed `claude plugin test` printed besides its passing rows, set under the mod's failure
 # line so it reaches the run's own output (#3924): each (fail) row with the message indented under
