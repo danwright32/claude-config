@@ -225,6 +225,9 @@ case "$1 $2" in
       *redtest-four*)
         printf '\ntests/four.test.ts:\n'; pass_rows 2 four; fail_rows 4 four
         printf '\n 2 pass\n 4 fail\nRan 6 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-between*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 3 between
+        printf '\ntests/b.test.ts:\nerror: Cannot find module "./gone" from "tests/b.test.ts"\n'; exit 1 ;;
     esac; printf ' 1 pass\n 0 fail\n' ;;
   *) exit 2 ;;
 esac
@@ -233,6 +236,7 @@ chmod +x "$FAKE3D"
 M3D="$TMPROOT/m3d"; mkmod "$M3D" redtest-named; printf 'x\n' > "$M3D/redtest-named/hooks/a.test.ts"
 mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts"; mkmod "$M3D" zz-fine
 mkmod "$M3D" redtest-four; printf 'x\n' > "$M3D/redtest-four/hooks/a.test.ts"
+mkmod "$M3D" redtest-between; printf 'x\n' > "$M3D/redtest-between/hooks/a.test.ts"
 K3D="$TMPROOT/kept-3d"
 out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
@@ -258,6 +262,17 @@ done
 case "$line" in
   *"failing test 4"*|*AssertionError*) check "#3924 and holds neither the fourth row nor any message" "line=$line" ;;
   *) check "#3924 and holds neither the fourth row nor any message" ok ;;
+esac
+# An error between tests prints no (fail) row, so the line falls back to the lines naming a failure,
+# and a passing row named "refused" is still never one of them.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-between failed claude plugin test')"
+case "$line" in
+  *'error: Cannot find module "./gone"'*) check "#3924 with no (fail) row the failure line names the error" ok ;;
+  *) check "#3924 with no (fail) row the failure line names the error" "line=$line" ;;
+esac
+case "$line" in
+  *"(pass)"*) check "#3924 and names no test that passed though their names say refused" "line=$line" ;;
+  *) check "#3924 and names no test that passed though their names say refused" ok ;;
 esac
 # Every line check-mods prints about the mod after its failure line, up to the next mod's.
 detail_of(){   # $1 = mod name -> the lines printed under its failure line
