@@ -342,7 +342,7 @@ if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2
    && git -C "$SH/work" update-ref refs/remotes/origin/main "$M" \
    && git -C "$SH/work" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main \
    && [ -s "$SH/work/.git/shallow" ] && ! git -C "$SH/work" cat-file -e "$(git -C "$T/work" rev-list --max-parents=0 HEAD)" 2>/dev/null \
-   && [ "$(cd "$SH/work" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null | head -n 1)" = "$PLAIN" ]; then
+   && { SH_OUT="$(cd "$SH/work" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"; [ "${SH_OUT%%$'\n'*}" = "$PLAIN" ]; }; then
   ok
   ans="$(cd "$SH/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
   case "$ans" in
