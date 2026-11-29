@@ -907,10 +907,10 @@ else
 fi
 
 # The engine's verdict lines: the test runner's (fail) rows and its count of failures first, else
-# the lines naming a failure, a few at most. A passing row is never a verdict, whatever its test's
-# name says: the manual steps mod's passing tests say "refused", and three of them filled the line
-# while the failing test went unnamed (#3924). When there is no such line, the exit code and the last
-# lines of output instead, never an empty reason (#740).
+# the lines naming a failure, a few at most. A passing row is never a verdict, since a test's name
+# can hold any of those words and passing rows print before a later file's failure (#3924). When
+# there is no such line, the exit code and the last lines of output instead, never an empty reason
+# (#740).
 reason(){   # $1 = output  $2 = exit code
   local r n
   r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
@@ -971,7 +971,7 @@ failing_part(){   # $1 = output -> the lines
         else show = (++others <= other)
         if (show) { print line[i]; shown++ }
       }
-      printf "...and %d more line(s) of its output not shown here; the whole output is kept in the file its line names\n", n - shown
+      printf "...and %d more line(s) of its output not shown here; its line above says where the whole output is, or why it is not kept\n", n - shown
     }'
 }
 # Claude Code's refusal to run any plugin's code at all (2.1.289: "hooks modules are turned off in

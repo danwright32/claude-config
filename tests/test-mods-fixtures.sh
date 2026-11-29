@@ -195,8 +195,8 @@ printf '%s\n' "$out" | grep 'redtest-prune' | grep -q 'whole output not kept: CH
 #     own output, never only a file on the machine that ran it (#3924). The stub prints the engine's
 #     own format, read from a failing copy of the manual steps mod on Claude Code 2.1.332: a (fail)
 #     row with its message indented under it, passing rows around it, and the totals last. The
-#     passing rows come first and their names say "refused", as the manual steps mod's do: the
-#     runner's line printed three of them, and which test failed was never known.
+#     passing rows come first and their names say "refused", as the manual steps mod's do, so a
+#     reason read from words alone would name passing tests and never the failing one.
 FAKE3D="$TMPROOT/claude-3d"
 cat > "$FAKE3D" <<'STUB'
 #!/bin/bash
@@ -271,7 +271,7 @@ for want in '(fail) a > the first failing test' 'AssertionError: the first messa
     || check "#3924 and the cut keeps: $want" "detail=$(printf '%s\n' "$d" | head -n 60)"
 done
 p="$(kept_path redtest-flood)"
-printf '%s\n' "$d" | grep -q "not shown here; the whole output is kept in the file its line names" && [ -n "$p" ] && grep -q 'flood line 2000 of the second failure' "$p" \
+printf '%s\n' "$d" | grep -q "not shown here; its line above says where the whole output is" && [ -n "$p" ] && grep -q 'flood line 2000 of the second failure' "$p" \
   && check "#3924 and says the rest is in the kept file, which holds all of it" ok \
   || check "#3924 and says the rest is in the kept file, which holds all of it" "kept=$p; detail=$(printf '%s\n' "$d" | tail -n 5)"
 printf '%s\n' "$out" | grep -q '^check-mods: zz-fine ok' \
