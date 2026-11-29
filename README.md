@@ -12711,8 +12711,9 @@ record that cannot be read shows the box there as everywhere, and nothing is hel
 call where the reviews are switched off, or while Dan is asleep unless a review was handed over
 in that same turn, which holds in its own words and shows the box once it is on record as
 answered (his answer of 2026-11-28: "Leave it as built"): apart from that one case, a call
-nobody asked for is shown there, a met /goal's box included. Under a /goal that is set or cannot be read
-no prompt for a request's box waits, so nothing is spent there. A record that cannot be read at
+nobody asked for is shown there, a met /goal's box included. Under a /goal that is set or
+cannot be read no prompt for a request's box waits, so nothing is spent there. A record that
+cannot be read at
 a turn's end is kept the same way, and the first prompt sent before he next types says it went
 out without knowing. A call
 refused after the request's message was used has no prompt left in that request, so its review
