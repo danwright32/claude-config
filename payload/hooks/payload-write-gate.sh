@@ -1488,10 +1488,12 @@ def gave_up(text, start, alone, many):
     if alone:
         untold(what, MANY_WHY, start)
 
-def every_way(text, start, shown, unread):
+def every_way(text, start, shown, unread, ran=None):
     """The segments of text once for each folder the shell may run them in, by the reading that
     takes every cd for made and then by the one that does not (may_fail). unread gives the
-    segments to judge instead when a reading is one the shared reader does not vouch for."""
+    segments to judge instead when a reading is one the shared reader does not vouch for. ran, a
+    list, is given (folders, text) for each pipeline as the second reading places it, or None in
+    place of them all when that reading gave up."""
     again, fell_back = [], False
     for may_fail in (False, True):
         typed, many = [] if may_fail else None, False
@@ -1504,6 +1506,8 @@ def every_way(text, start, shown, unread):
             _sw.follow_stack(False)
         except Exception:
             pass
+        if may_fail and ran is not None:
+            ran += [None] if runs is None else [(dirs, " | ".join(members)) for dirs, members, _ in typed]
         if runs is None:
             if may_fail:
                 gave_up(text, start, not fell_back, many)
@@ -1883,9 +1887,12 @@ except Exception:
 # by itself and refuses on the first that is at risk, so a command is refused when ANY reading
 # of it names one.
 SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
+# Where the reading of moves that may fail places each pipeline of the command, kept for the pass
+# over script files below.
+MAY_RUN = []
 segments.append((AGAIN, every_way(cmd, cwd, shell_text, lambda: [
     x for b in ALL_BASES for seg in crude
-    for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)) for x in ((CD_TO, b), piece)])))
+    for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)) for x in ((CD_TO, b), piece)], MAY_RUN)))
 
 placed = set()
 # WHAT THE SEGMENTS OF THE COMMAND ITSELF PLACED, AND NOTHING A STRING ADDED (claude-config#3775). The read
@@ -2468,15 +2475,35 @@ def heredoc_written():
     return out
 
 RUNS_A_FILE = re.compile(r"(?:^|[\s;&|(){}\"\x27`])(?:(?:ba|z|da|k)?sh|source|\.|python[0-9.]*|perl|ruby|node|nodejs|php|deno|bun)(?:\s|$)|[^\s\"\x27=]*/[^\s\"\x27]*")
+def typed_marks(own_records, every_records):
+    """For each of every_records, whether it is a command the text itself holds (one of
+    own_records, each found once and in order) and no command of a script file."""
+    left, out = {}, []
+    for d, text, _, _, depth in own_records:
+        left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
+    for d, text, _, _, depth in every_records:
+        out.append(left.get((d, text, depth), 0) > 0)
+        if out[-1]:
+            left[(d, text, depth)] -= 1
+    return out
+
 try:
     own = every = []
     read_by_reader = []
+    first_pass, typed_here = 0, []
     if RUNS_A_FILE.search(cmd):
         cwd_abs = cwd if os.path.isabs(cwd) else ""
         own = _sw.every_command(cmd, cwd_abs)
         every = own
         if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
             every = _sw.every_command(cmd, cwd_abs, read_by_reader)
+        # The records of the reading that was always made, marked by themselves and counted. A
+        # reading added below is marked by itself too, so it cannot take a mark from a command of
+        # a script file read here, and only the records counted here say how many times the
+        # command runs a script file (own_scripts): one added below is the same run read from
+        # another folder, and counting it would take a second word out of the search for a
+        # payload path that follows.
+        first_pass, typed_here = len(every), typed_marks(own, every)
         if re.search(r"pushd|popd|chdir", cmd):
             # The same records again with pushd, popd and chdir followed, after the ones above
             # (claude-config#3872): a script file run after one of those words is also read from
@@ -2490,10 +2517,27 @@ try:
             finally:
                 _sw.follow_stack(False)
             if own_too != own:
-                own, every = own + own_too, every + every_too
-    left = {}
-    for d, text, _, _, depth in own:
-        left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
+                own, every, typed_here = own + own_too, every + every_too, typed_here + typed_marks(own_too, every_too)
+        # Both readings above take every cd they follow for made. A script file run after a move
+        # the shell may not make is run where the shell was, so each pipeline is read once more
+        # from every folder the reading of such moves places it in (claude-config#3872), after
+        # the records above and as commands of its own. Where that reading gave up, each command
+        # is read from every folder a cd in the command names, as its segments are.
+        if None in MAY_RUN:
+            more = [(ALL_BASES, text) for _, text, _, _, depth in list(own) if depth == 0]
+        else:
+            more = MAY_RUN
+        for dirs, text in more:
+            for d in dirs:
+                if d.startswith(UNKNOWN) or not os.path.isabs(d) or not RUNS_A_FILE.search(text):
+                    continue
+                own_more = _sw.every_command(text, d)
+                if all(r in own for r in own_more):
+                    continue
+                every_more = own_more
+                if any(w and _sw.script_file(why) for _, _, w, why, _ in own_more):
+                    every_more = _sw.every_command(text, d, read_by_reader)
+                own, every, typed_here = own + own_more, every + every_more, typed_here + typed_marks(own_more, every_more)
     files_read, unread, own_scripts = 0, [], []
     readings = set()
     # The shell named to run the script file whose commands stand one wrapper deeper, "" for any
@@ -2502,10 +2546,8 @@ try:
     runner = {}
     for at, (d, text, wrapper, why, depth) in enumerate(every):
         b = move(d, cwd) if d else cwd
-        is_own = left.get((d, text, depth), 0) > 0
-        if is_own:
-            left[(d, text, depth)] -= 1
-        else:
+        is_own = typed_here[at]
+        if not is_own:
             # A command of a script file: a link it makes, and what its output redirections write.
             shell_links(text, b)
             shell_redirections(text, b, runner.get(depth) in ("bash", "zsh"), depth, at)
@@ -2525,10 +2567,10 @@ try:
         elif _sw.compiled_program(path, d, wrapper):
             continue
         elif _sw.script_text(path, d, wrapper) is not None:
-            if is_own:
+            if is_own and at < first_pass:
                 own_scripts.append(path)
             continue
-        if is_own:
+        if is_own and at < first_pass:
             own_scripts.append(path)
         full, why_not = file_found(path, b)
         body = None
