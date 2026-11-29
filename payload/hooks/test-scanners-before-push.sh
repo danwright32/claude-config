@@ -563,6 +563,15 @@ clock_case 1 marked
 [ "$c3683" -eq 2 ] && [ -s "$TMPROOT/decoy-clock-reads" ] && grep -q 'psimarked' <<< "$o3683" \
   && check "#3683 control: under the test marker the gate reads the clock named, and a clock it cannot read refuses the push" ok \
   || check "#3683 control: under the test marker the gate reads the clock named, and a clock it cannot read refuses the push" "exit=$c3683 reads=$(grep -c . "$TMPROOT/decoy-clock-reads" 2>/dev/null) out=$o3683"
+# What the gate says of that lock's wait, in the refusal at its hard stop, is what the lock does: it
+# gives up on one holder that keeps it, and waits again each time the lock changes hands. The two
+# phases that take the lock say so, and no phase says a lock is waited for "up to" a time, which was
+# true only while the wait was timed from its first try.
+_ph3683="$(grep -c '^_sc_phase ".*lock.*each time .* changes hands"$' "$H")"
+_upto3683="$(grep -c '^ *_sc_phase ".* up to 5 seconds' "$H")"
+[ "$_ph3683" -eq 2 ] && [ "$_upto3683" -eq 0 ] \
+  && check "#3683 the two phases that take a lock say its wait gives up on one holder and starts again when the lock changes hands" ok \
+  || check "#3683 the two phases that take a lock say its wait gives up on one holder and starts again when the lock changes hands" "phases saying so: $_ph3683 of 2; phases still saying up to a time: $_upto3683"
 
 # --- a scanner that RAN but could not read what it judges measured nothing, which is a fault in
 #     this gate's run and not a finding about the push (claude-config#1146). On 2026-10-13 the

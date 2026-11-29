@@ -4732,9 +4732,11 @@ LOOP_INPUT
 }
 
 # The reservations lock: take_pid_lock, from payload/hooks/lib/pid-lock.sh, which says how it works
-# and why. The critical section reads a few files and writes one line, so ten seconds is a deadline,
-# not a wait anybody will see. SYNC_LESSON_LOCK_WAIT shortens it for the suite, which proves the
-# deadline fires without waiting ten seconds of real time for it (L524).
+# and why. The critical section reads a few files and writes one line, so no ask keeps the lock for
+# ten seconds unless something is wrong: that is how long ONE holder may keep it before this ask
+# gives up, and the wait starts again each time the lock changes hands, so asks queued behind each
+# other are waited for in turn, however long the queue takes. SYNC_LESSON_LOCK_WAIT shortens the
+# limit for the suite, which proves it fires without waiting ten seconds of real time for it (L524).
 take_reservations_lock(){
   local lock="$LESSON_RESERVATIONS_FILE.lock" max="${SYNC_LESSON_LOCK_WAIT:-10}" rc=0
   max="$(whole_above_zero "$max")" || max=10
