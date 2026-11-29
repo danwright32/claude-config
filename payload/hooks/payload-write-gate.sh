@@ -1183,6 +1183,23 @@ def plain_move(text):
         w[:1] in ("-", "+") or w.strip("\"\x27") != w.strip("\"\x27").strip() or re.search(r"[\x00-\x1f]", w)
         for w in given)
 
+def way_there(dest, base):
+    """Whether every folder a move to dest passes through is there, when dest holds a .. step. A
+    shell asks about the folder before each .. as it reads the path and refuses the move when one
+    is missing or is no folder; the words alone (move) take the step out first and come to a
+    folder the shell never reaches. Asked both ways a shell may read the path, by its words and
+    through any link on it, and in doubt the answer is no."""
+    raw = unfolded(dest, base)
+    if raw is None:
+        return True
+    parts = raw.split("/")
+    for i, part in enumerate(parts):
+        if part == "..":
+            before = "/".join(parts[:i]) or "/"
+            if not (os.path.isdir(before) and os.path.isdir(os.path.normpath(before))):
+                return False
+    return True
+
 def stepped(world, change):
     """One way the shell may be after a folder change: (the folder it is in, the folders pushd
     left, whether this shell keeps every cd on that list too)."""
@@ -1292,7 +1309,8 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
             # chdir, which only zsh runs, needs no rule of its own: the reading that follows cd
             # alone never follows it, so where the shell was is judged.
             sure = not conditional and plain_move(t) and all(
-                not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) and os.access(w[0], os.X_OK) for w in moved)
+                not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) and os.access(w[0], os.X_OK) for w in moved) and (
+                change[1] is None or all(way_there(change[1], w[0]) for w in worlds))
             f["ok"], f["fail"] = merged(moved, kept[0]), merged([] if sure else worlds, kept[1])
         if len(merged(f["ok"], f["fail"])) > WORLDS_MAX:
             raise ValueError(TOO_MANY_WAYS)
