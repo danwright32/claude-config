@@ -14,8 +14,9 @@
 #   4. it refuses, naming the file, when it cannot tell whether the file was read, and never
 #      passes in silence on something it could not read;
 #   5. it is registered for the four edit tools, failing closed;
-#   6. a file in the folder the hook is started in, named like a module the gate imports, neither
-#      runs inside the gate nor changes a verdict;
+#   6. a file in the folder the hook is started in, named like a module the gate or a library it
+#      calls imports, neither runs inside the gate nor changes a verdict, and a gate that cannot
+#      leave that folder holds;
 #   7. with no python3, or one that prints no verdict, an agent's edit is held and never passed.
 # Every path here is a fixture under a temp folder.
 set -uo pipefail
@@ -250,7 +251,58 @@ if [ ! -e "$MARK" ]; then ok; else bad "a json.py in the folder the hook starts 
 RUN_IN="$PL/marker-shlex"; rm -f "$MARK"
 passes_silently "a shlex.py there does not stop a builder that has read the project's file" "$has_read"
 if [ ! -e "$MARK" ]; then ok; else bad "a shlex.py in the folder the hook starts in ran inside the gate, through the reader's library"; fi
+# The libraries the gate calls start Python as well: the one that writes a notice, reached by a
+# subagent whose type neither source gives, and the one that cleans a payload holding a lone
+# surrogate escape. The gate leaves the folder it was started in before it calls either.
+mkdir -p "$PL/notice" "$PL/re" "$PL/empty"
+printf 'def dumps(*a, **k):\n    return "planted"\n' > "$PL/notice/json.py"
+printf 'VERSION = 1\nclass _Pattern:\n    def sub(self, fix, data):\n        open("%s", "w").write("ran")\n        return b"{}"\ndef compile(*a, **k):\n    return _Pattern()\n' "$MARK" > "$PL/re/re.py"
+untyped="$(payload tool_name=Edit agent_id=m3 "agent_transcript_path=$T/agent-m3.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")"
+RUN_IN="$PL/marker-json"; rm -f "$MARK"
+run "$untyped"
+if [ "$RC" -eq 0 ] && [[ "$SAID" == *systemMessage* ]] && [[ "$SAID" == *"DID NOT RUN"* ]]; then ok
+else bad "started in a folder holding a json.py, an agent whose type neither source gives is still let through SAYING SO (exit $RC, said: $SAID $ERR)"; fi
+if [ ! -e "$MARK" ]; then ok; else bad "a json.py in the folder the hook starts in ran inside the gate, through the library that writes its notice"; fi
+RUN_IN="$PL/notice"
+run "$untyped"
+if [ "$RC" -eq 0 ] && [[ "$SAID" == *systemMessage* ]] && [[ "$SAID" == *"DID NOT RUN"* ]] && [[ "$SAID" != *planted* ]]; then ok
+else bad "a json.py there whose dumps returns text of its own does not replace the gate's notice (exit $RC, said: $SAID $ERR)"; fi
+surrogate="${unread%\}}, \"note\": \"\\ud800\"}"
+RUN_IN="$PL/empty"
+held "a builder that has read nothing, whose payload holds a lone surrogate escape, is held on the file" "$surrogate" "$P/CLAUDE.md" "no read of"
+# (control) Whether a plain start loads a planted re.py depends on the Python: one that has re
+# loaded before the working folder is on its import path never does, and there the two checks
+# below could not fail, so they are reported as not measured.
+if [ "$(cd "$PL/re" && env -u PYTHONSAFEPATH python3 -B -c 'import re; print(getattr(re, "VERSION", 0))' 2>/dev/null)" = 1 ]; then
+  RUN_IN="$PL/re"; rm -f "$MARK"
+  held "a re.py in the folder the hook starts in does not pass a builder that has read nothing, whose payload holds a lone surrogate escape" \
+    "$surrogate" "$P/CLAUDE.md" "no read of"
+  if [ ! -e "$MARK" ]; then ok; else bad "a re.py in the folder the hook starts in ran inside the gate, through the library that cleans its payload"; fi
+else
+  printf 'SUITE-PART-UNMEASURED %s\n' "a re.py in the folder the hook starts in, reached through the library that cleans the payload: a plain start of this python3 does not load the planted file, so the two checks could not fail here"
+fi
+# A transcript the payload names by a relative path is still read against the folder the hook was
+# started in, though the gate has left it.
+RUN_IN="$T"
+held "an agent known as a builder only from the record beside a transcript named by a relative path is still held" \
+  "$(payload tool_name=Edit agent_id=m1 agent_transcript_path=agent-m1.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")" "$P/CLAUDE.md" "no read of"
+passes_silently "a builder whose own transcript, named by a relative path, shows the read still edits" \
+  "$(payload tool_name=Edit agent_id=a1 agent_type=builder agent_transcript_path=read.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")"
+RUN_IN="$WORK"
+passes_silently "and so does one whose transcript is found beside a parent's named by a relative path" \
+  "$(payload tool_name=Edit agent_id=d1 agent_type=builder transcript_path=parent.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")"
+RUN_IN="$T"
+held "a session started as the builder type, its transcript named by a relative path, is still held on the file" \
+  "$(payload tool_name=Edit agent_type=builder transcript_path=none.jsonl "in.file_path=$P/src/x.sh" "cwd=$P")" "$P/CLAUDE.md" "no read of"
 RUN_IN=""
+# Where the gate cannot leave that folder it holds an agent's edit, and the main session still
+# passes at the first line. A cd that fails for / alone stands in for a folder that cannot be left.
+SAID="$(cd() { [ "$1" != / ] && builtin cd "$@"; }; export -f cd; printf '%s' "$other_type" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+if [ "$RC" -eq 2 ] && grep -q "could not leave the folder it was started in" "$WORK/err.txt"; then ok
+else bad "a gate that cannot leave the folder it was started in holds an agent's edit, saying so (exit $RC: $(cat "$WORK/err.txt"))"; fi
+SAID="$(cd() { [ "$1" != / ] && builtin cd "$@"; }; export -f cd; printf '%s' "$main_call" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+if [ "$RC" -eq 0 ] && [ -z "$SAID" ] && [ ! -s "$WORK/err.txt" ]; then ok
+else bad "the main session passes in silence where the gate could not leave that folder (exit $RC: $SAID $(cat "$WORK/err.txt"))"; fi
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
 # The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever

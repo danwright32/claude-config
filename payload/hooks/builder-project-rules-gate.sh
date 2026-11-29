@@ -51,8 +51,9 @@
 # parse at all is refused too, when its text names an agent (agent_id or agent_type), and so is
 # every call naming an agent when python3 is missing or ends without a verdict: it cannot know
 # that no builder is calling, and the stricter answer needs no exemption from failing closed. So
-# those two cases hold an agent of any type. A payload naming no agent is the main session's and
-# passes at the first line, parsed or not. The one thing let through with a notice
+# those two cases hold an agent of any type, and so does a start in a folder this check cannot
+# leave (below). A payload naming no agent is the main session's and passes at the first line,
+# parsed or not. The one thing let through with a notice
 # (lib/hook-notice.sh) is a subagent whose payload parses and whose type neither source gives.
 #
 # COST. The main session never reaches python3: a payload naming neither agent_id nor agent_type
@@ -65,6 +66,13 @@ payload="$(cat 2>/dev/null || true)"
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
+# The libraries sourced below start Python plainly, and a plain start loads a file in the working
+# folder named like a module it imports (json.py, re.py) in place of the standard one. The folder
+# this hook is started in can be the project being edited, so it is left before either library is
+# called. A transcript the payload names by a relative path is read against that folder, so it is
+# kept for the reading below.
+STARTED_IN="$PWD"
+cd / || { echo "HELD (builder-project-rules-gate.sh): this check could not leave the folder it was started in, so it holds an edit it cannot check (claude-config#3389)." >&2; exit 2; }
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
   printf '%s\n' "$1" >&2
@@ -75,7 +83,7 @@ case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
 # there named like a module imported below (json.py, shlex.py, a folder named importlib) is loaded
 # in place of the standard one, inside this check. The reader is named by its full path, so it
 # needs nothing from the import path. -B: no bytecode is written for anything imported here.
-verdict="$(printf '%s' "$payload" | BUILDER_RULES_GATE_LIB="$HOOK_DIR/lib/agent-overrides.py" python3 -I -B -c '
+verdict="$(printf '%s' "$payload" | BUILDER_RULES_GATE_STARTED_IN="$STARTED_IN" BUILDER_RULES_GATE_LIB="$HOOK_DIR/lib/agent-overrides.py" python3 -I -B -c '
 import importlib.util, json, os, sys
 # Before the reader is loaded from lib/, so loading it leaves no bytecode cache there (#2600).
 sys.dont_write_bytecode = True
@@ -91,19 +99,23 @@ except Exception as e:
 if not isinstance(d, dict):
     out("unreadable", "the payload is not a JSON object")
 agent = d.get("agent_id") if isinstance(d.get("agent_id"), str) else ""
+# A transcript named by a relative path is read against the folder the hook was started in, which
+# is no longer the working folder. A full path is returned as it is.
+def placed(p):
+    return os.path.join(os.environ["BUILDER_RULES_GATE_STARTED_IN"], p)
 # The agent own transcript, never the parent one.
 own = ""
 if "agent_id" in d:
     t = d.get("agent_transcript_path")
-    if isinstance(t, str) and t and os.path.isfile(t):
-        own = t
+    if isinstance(t, str) and t and os.path.isfile(placed(t)):
+        own = placed(t)
     else:
         parent = d.get("transcript_path")
         if isinstance(parent, str) and parent.endswith(".jsonl") and agent:
-            own = os.path.join(parent[:-len(".jsonl")], "subagents", "agent-" + agent + ".jsonl")
+            own = os.path.join(placed(parent)[:-len(".jsonl")], "subagents", "agent-" + agent + ".jsonl")
 else:
     t = d.get("transcript_path")
-    own = t if isinstance(t, str) else ""
+    own = placed(t) if isinstance(t, str) and t else ""
 kind = d.get("agent_type")
 if not (isinstance(kind, str) and kind):
     if "agent_id" not in d:
