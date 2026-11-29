@@ -42,7 +42,9 @@ fi
 _tmp="${TMPDIR:-/tmp}"
 WORK="$(mktemp -d "${_tmp%/}/builder-rules-gate.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
-trap 'rm -rf "$WORK"' EXIT
+# One check below takes the search permission from a folder here; a run stopped in that moment
+# gives it back before the folder is removed.
+trap 'chmod 700 "$WORK/lock" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 # The projects. A .git folder marks a checkout and a .git file a worktree; the gate reads neither.
 P="$WORK/proj"; W="$WORK/proj/.claude/worktrees/wt"; A="$WORK/agentsmd"; BOTH="$WORK/both"; NONE="$WORK/neither"; OUT="$WORK/outside"
@@ -421,6 +423,27 @@ if [ "$(cd "$WORK/dot" && env PWD=. bash -c 'printf %s "${PWD-}"' 2>/dev/null)" 
   else bad "with PWD given as a dot, a builder whose own transcript shows no read was passed on the transcript beside the parent's (exit $RC: $(cat "$WORK/err.txt"))"; fi
 else
   printf 'SUITE-PART-UNMEASURED %s\n' "a PWD the environment gives as a dot: this bash does not keep one, so the check that the transcript beside the parent's is not read in its place could not fail here"
+fi
+# The same where the record beside the parent's transcript gives another type: the transcript the
+# payload names is the one whose record counts, so the caller is held, never passed on that record.
+mkdir -p "$WORK/gp/subagents"
+printf '{"agentType": "general-purpose"}\n' > "$WORK/gp/subagents/agent-a1.meta.json"
+run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/gp.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
+if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"relative path"* ]]; then ok
+else bad "started there, a subagent with no type whose transcript is named by a relative path was passed on the record beside the parent's (exit $RC: $SAID $ERR)"; fi
+# And where a parent of the started folder cannot be searched, so a full path in PWD cannot be
+# compared with it: the transcript there shows no read, and the one beside the parent's does. A
+# user who searches a folder whatever its mode cannot make that state, so it is asked first.
+mkdir -p "$WORK/lock/in/s/tp"
+transcript "$WORK/lock/in/s/tp/a.jsonl" "Read|$P/src/x.sh|ok"
+chmod 000 "$WORK/lock"; if [ -e "$WORK/lock/in/s" ]; then locked=0; else locked=1; fi; chmod 700 "$WORK/lock"
+if [ "$locked" -eq 1 ]; then
+  SAID="$(cd "$WORK/lock/in/s" && chmod 000 "$WORK/lock" && printf '%s' "$swapped" | env "PWD=$WORK/lock/in/s" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  chmod 700 "$WORK/lock"
+  if [ "$RC" -eq 2 ] && grep -q "relative path" "$WORK/err.txt"; then ok
+  else bad "started under a folder that cannot be searched, a builder whose own transcript shows no read was passed on the transcript beside the parent's (exit $RC: $(cat "$WORK/err.txt"))"; fi
+else
+  printf 'SUITE-PART-UNMEASURED %s\n' "a started folder under one that cannot be searched: this user searches a folder whatever its mode, so the check that a PWD naming it is not believed could not fail here"
 fi
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
