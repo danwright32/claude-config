@@ -1394,13 +1394,19 @@ reference on the line, and the file a link points at. A word anywhere else, a li
 included, is read as a status.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
-each, under the account `gh` is signed in as; never a line's text or a file name. GitHub is asked once per distinct reference, each call bounded by
-`MEMORY_STATUS_CALL_SECONDS` (15) and all of them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit
-code says what happened: 0 every named reference agrees (or no line pairs one with a status word,
-which it says), 1 at least one line was printed as a lead, 2 nothing could be read, 3 something
-could not be checked (gh missing, not signed in, no network, a repository this account cannot see,
-a rate limit, a timeout), 4 everything checked agrees but some lines were skipped. A reference that
-could not be checked is never counted as agreeing.
+each, under the account `gh` is signed in as; never a line's text or a file name. Each distinct
+reference is asked about once, each call bounded by `MEMORY_STATUS_CALL_SECONDS` (15) and all of
+them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit code says what happened: 0 every named
+reference agrees (or no line pairs one with a status word, which it says), 1 at least one line was
+printed as a lead, 2 nothing could be read (or a time limit is not a number above zero), 3
+something could not be checked (gh missing, not signed in, no network, a repository this account
+cannot see, an organisation requiring single sign on, a rate limit, a timeout), 4 everything
+checked agrees but some lines were skipped. A reference that could not be checked is never counted
+as agreeing.
+
+Its output names repositories and memory file names, which for a work memory folder are private.
+Never paste output from a work memory folder into this public repository, an issue or a pull
+request.
 
 Nothing runs it yet. Whether it belongs in the session start notice, in `claude-sync status` or in
 both is still open on #3552.

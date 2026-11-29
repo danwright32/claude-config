@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # Tests for check-memory-status.sh, which reads a memory folder for lines pairing a pull request or
 # issue with a status word, asks GitHub for the real state, and prints the lines that disagree
-# (claude-config#3552).
-#
-# Measured on 2026-11-24 on the work MacBook: one line of a memory index said a pull request was
-# open and waiting on someone, and GitHub had reported it merged for 11 weeks. Every session on
-# that Mac read the false status first thing.
+# (claude-config#3552). A memory line is believed by every session that loads it, so a copied
+# status that GitHub no longer reports is told to each of them until something compares the two.
 #
 # Four outcomes, and the point of the check is that they never read alike (L11, L98): a line that
 # AGREES prints nothing; one that DISAGREES is printed; one that COULD NOT BE CHECKED (gh missing,
@@ -216,6 +213,10 @@ d="$(mem url "- see https://github.com/fixture-org/delta/pull/21 still open")"
 run "$d" "repos/fixture-org/delta/issues/21|0|$MERGED_PR"
 check "a pull request link is read as its repository and number" "$(has "$OUT" "fixture-org/delta#21")"
 check "and a stale one is reported" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
+d="$(mem urlwww "- see https://www.github.com/fixture-org/delta/pull/23 still open")"
+run "$d" "repos/fixture-org/delta/issues/23|0|$MERGED_PR"
+check "a www.github.com link is read as its repository and number" "$(has "$OUT" "fixture-org/delta#23")"
+check "and a stale one is printed" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
 d="$(mem urlissue "- https://github.com/fixture-org/delta/issues/22 pending")"
 run "$d" "repos/fixture-org/delta/issues/22|0|$OPEN_ISSUE"
 check "an issue link that agrees is clean" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
@@ -236,7 +237,7 @@ check "and 'opened' or 'reopened' is not the word 'open'" "$(lacks "$OUT" "line 
 check "and the run says it found no pair rather than passing silently" "$(has "$OUT" "no line")"
 
 # A status word inside a reference's own name is not a status: an organisation or repository named
-# with "open" or "pending" in it says nothing about the pull request (the lessons review of d253aa3).
+# with "open" or "pending" in it says nothing about the pull request.
 d="$(mem inref "- https://github.com/open-fixture/pending-repo/pull/32 merged last week
 - open-fixture/awaiting-repo#33 merged")"
 run "$d" "repos/open-fixture/pending-repo/issues/32|0|$OPEN_PR
@@ -334,7 +335,13 @@ cannot_case "no network" 1 "error connecting to api.github.com" "could not reach
 cannot_case "a repository this account cannot see" 1 "gh: Not Found (HTTP 404)" "not visible to this account"
 cannot_case "a rate limit" 1 "gh: API rate limit exceeded for user ID 1. (HTTP 403)" "rate limit"
 cannot_case "an answer that is not a state" 0 "something else entirely" "not a state"
+cannot_case "a refused connection" 1 "Get \"https://api.github.com/\": dial tcp 127.0.0.1:9: connect: connection refused" "could not reach GitHub"
+cannot_case "a proxy that will not connect" 1 "proxyconnect tcp: dial tcp 127.0.0.1:9: connect: refused" "could not reach GitHub"
+cannot_case "a network timeout" 1 "read tcp 10.0.0.2:5000->140.82.112.6:443: i/o timeout" "could not reach GitHub"
+cannot_case "an organisation requiring single sign on" 1 "gh: Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization. (HTTP 403)" "single sign on"
+cannot_case "a failure with no message" 1 "" "gh exited 1 and printed nothing"
 cannot_case "any other failure" 7 "gh: something unforeseen" "gh exited 7"
+cannot_case "any other failure, named as unrecognised" 7 "gh: something unforeseen" "a message this check does not recognise"
 
 # gh not on the PATH at all. The PATH is built from links to only the tools the check needs, so the
 # real gh (in /usr/bin on a CI runner) cannot be found either.
@@ -363,7 +370,7 @@ check "and the references never asked are said to be unchecked for that reason" 
 check "and the run exits 3" "$([ "$RC" -eq 3 ] && echo ok || echo "rc $RC: $OUT")"
 
 # The limits are read as numbers above zero with leading zeros cut: 08 is eight seconds, not an
-# octal error that leaves the remaining time empty (the lessons review of 523d52e), and a value that
+# octal error that leaves the remaining time empty, and a value that
 # is not a number above zero is refused rather than run unbounded or not at all.
 run "$d" "repos/fixture-org/eta/issues/60|0|$OPEN_PR" MEMORY_STATUS_TOTAL_SECONDS=08 MEMORY_STATUS_CALL_SECONDS=09
 check "limits written with a leading zero are read as decimal" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"

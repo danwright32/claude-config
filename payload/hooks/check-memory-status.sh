@@ -8,11 +8,9 @@
 #
 # A memory folder (`~/.claude/projects/<project>/memory/`, its index MEMORY.md and the entry files
 # beside it) loads into every session in that project, and is believed without re-checking (L244).
-# Measured on 2026-11-24 on the work MacBook: one index line said a pull request was open and
-# waiting on someone, and GitHub had reported it merged since 2026-09-07, so every session on that
-# Mac was told for 11 weeks that a merged change was unmerged. Nothing compared memory with GitHub.
-# The rule is to keep a pointer rather than a copied status; this is the check that says when a
-# line still naming a status has gone stale.
+# A line that copied a status (a pull request still open) goes on telling every session that status
+# after GitHub's has changed, and nothing else compares the two. The rule is to keep a pointer
+# rather than a copied status; this check finds the lines still naming one that no longer fits.
 #
 # PRINT ONLY. It reads the folder and asks GitHub; it writes no file and changes no memory file.
 # What it sends GitHub is the owner, repository and number of each reference it finds, under the
@@ -26,14 +24,15 @@
 # bracket, quote or parenthesis), or a github.com pull or issues link. GitHub is
 # asked once per distinct reference, never once per line. A status word with no number, or a number
 # with no status word, is not a pair and is passed over. A status about anything else (a missing
-# file, a vendor's check) is not GitHub's to confirm and is out of scope (#3552 step 3).
+# file, a vendor's check) is not GitHub's to confirm, yet on a line that also names a reference it
+# is held against that reference, which is one reason a printed line is a lead and not a verdict.
 #
 # A NUMBER WITH NO REPOSITORY IS NEVER GUESSED. `#N`, `PR N`, `issue N`, or `repo#N` without its
 # owner, on a status line, is skipped and said to be, with the line numbers, so a stale line there
 # is not mistaken for a checked one.
 #
-# VOLUME. In the measured folder 3 index lines named a status at all, so a run is a handful of
-# calls. Each call is bounded by MEMORY_STATUS_CALL_SECONDS (default 15) and the run by
+# VOLUME. One call per distinct reference on a status line, so a folder that copies few statuses
+# costs few calls. Each call is bounded by MEMORY_STATUS_CALL_SECONDS (default 15) and the run by
 # MEMORY_STATUS_TOTAL_SECONDS (default 120): once the overall limit is spent nothing more is
 # asked, and every reference not asked is printed as could not check, with that reason.
 #
@@ -48,8 +47,8 @@
 #      such line, which it says)
 #   1  at least one line holds a status word that does not fit GitHub's state for a reference it
 #      names (printed as a lead, and anything below is still printed)
-#   2  nothing could be read: no folder named, not a folder, no memory file in it, or an argument
-#      it does not know
+#   2  nothing could be read: no folder named, not a folder, no memory file in it, an argument it
+#      does not know, or a time limit below that is not a number above zero
 #   3  no disagreement found, but at least one reference or file could not be checked
 #   4  everything checked agrees, but at least one status line named a number with no repository
 #
@@ -112,7 +111,7 @@ for f in "$FOLDER"/*.md; do
 done
 [ "${#FILES[@]}" -gt 0 ] || refuse "$FOLDER holds no MEMORY.md and no other .md file, so there was nothing to read."
 
-URL_RE='https?://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)'
+URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)'
 # A short reference starts the line or follows a character that cannot be part of a path, so the
 # tail of a longer path (payload/hooks/x#5) is never taken for owner/repo#N, printed, or sent.
 SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)'
@@ -141,7 +140,7 @@ for f in "${FILES[@]}"; do
     # points at. A word in a link's own words, such as a title, is still read.
     rest="$line"; refs=""
     while [[ "$rest" =~ $URL_RE ]]; do
-      refs="$refs ${BASH_REMATCH[1]}/${BASH_REMATCH[2]}#${BASH_REMATCH[4]}"
+      refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"
     done
     while [[ "$rest" =~ $OTHER_URL_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/ }"; done
@@ -204,8 +203,11 @@ why_not() { # <exit code> <what gh printed> <seconds>  -> the reason, in words
   elif [ "$rc" -eq 4 ] || [[ "$out" == *"gh auth login"* ]] || [[ "$out" == *"HTTP 401"* ]]; then printf 'gh is not signed in, or GitHub refused its token'
   elif [[ "$out" == *"rate limit"* ]] || [[ "$out" == *"HTTP 429"* ]]; then printf 'GitHub refused it with a rate limit'
   elif [[ "$out" == *"HTTP 404"* ]]; then printf 'GitHub answered not found: the repository is not visible to this account, or it has no such number'
-  elif [[ "$out" == *"error connecting"* ]] || [[ "$out" == *"no such host"* ]] || [[ "$out" == *"could not resolve"* ]] || [[ "$out" == *"network is unreachable"* ]]; then printf 'could not reach GitHub'
-  else printf 'gh exited %s' "$rc"
+  elif [[ "$out" == *"SAML"* ]]; then printf 'GitHub refused it: the organisation requires single sign on authorisation for this token'
+  elif [[ "$out" == *"error connecting"* ]] || [[ "$out" == *"no such host"* ]] || [[ "$out" == *"could not resolve"* ]] || [[ "$out" == *"network is unreachable"* ]] \
+    || [[ "$out" == *"connection refused"* ]] || [[ "$out" == *"dial tcp"* ]] || [[ "$out" == *"proxyconnect"* ]] || [[ "$out" == *"i/o timeout"* ]]; then printf 'could not reach GitHub'
+  elif [ -z "$out" ]; then printf 'gh exited %s and printed nothing' "$rc"
+  else printf 'gh exited %s with a message this check does not recognise' "$rc"
   fi
 }
 
