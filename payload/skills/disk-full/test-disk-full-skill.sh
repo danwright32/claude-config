@@ -250,9 +250,9 @@ check "and names no cause from one number" \
 WF="$TMP/writers.json"
 printf '%s\n' '{"seconds": 10.2, "free": [60000000000, 59100000000], "total": 900, "read": 3,' \
   ' "unread": {"root": 160, "other": 95, "gone": 7},' \
-  ' "rows": [{"pid": 41, "name": "Photo Editor", "start": 1764000000, "lifetime": 88000000000, "window": 880000000},' \
+  ' "rows": [{"pid": 41, "name": "Photo-Editor", "start": 1764000000, "lifetime": 88000000000, "window": 880000000},' \
   '          {"pid": 42, "name": "quiet", "start": 1764000000, "lifetime": 1000, "window": 0},' \
-  '          {"pid": 43, "name": "sync client", "start": 1763000000, "lifetime": 30000000000, "window": 5000000}]}' > "$WF"
+  '          {"pid": 43, "name": "sync-client", "start": 1763000000, "lifetime": 30000000000, "window": 5000000}]}' > "$WF"
 w_out="$(DISK_WRITERS_SAMPLES="$WF" bash -c "${writers_line//\~\/.claude\/hooks\//$HOOKS/}" 2>&1)"; w_rc=$?
 check "the writer reading, run as written, sets the window's writes against free space" \
   "$([ "$w_rc" -eq 0 ] && grep -qF 'fell 900 MB' <<< "$w_out" && grep -qF '885 MB in all' <<< "$w_out" && echo ok || echo "exit $w_rc, said: $w_out")"
@@ -263,7 +263,7 @@ check "and counts the programs it could not read by who runs them, as unknown" \
 w_first="$(grep -A1 'Written in those' <<< "$w_out")"
 w_life="$(grep -A2 'since each started' <<< "$w_out")"
 check "and names the writer in the window first, and the lifetime writers" \
-  "$(grep -qF 'Photo Editor' <<< "$w_first" && grep -qF 'sync client' <<< "$w_life" && echo ok || echo "said: $w_out")"
+  "$(grep -qF 'Photo-Editor' <<< "$w_first" && grep -qF 'sync-client' <<< "$w_life" && echo ok || echo "said: $w_out")"
 printf '%s\n' '{"seconds": 10, "free": [1, 1], "total": 900, "read": 0, "unread": {"root": 900, "other": 0, "gone": 0}, "rows": []}' > "$WF"
 w_out="$(DISK_WRITERS_SAMPLES="$WF" bash -c "${writers_line//\~\/.claude\/hooks\//$HOOKS/}" 2>&1)"; w_rc=$?
 check "and fails loudly, exit 2, when it could read no program at all, never reporting nothing as no writer" \

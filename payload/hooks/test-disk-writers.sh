@@ -53,9 +53,9 @@ no_trace() { case "$1" in (*Traceback*) return 1 ;; (*) return 0 ;; esac; }
 GOOD="$TMP/good.json"
 printf '%s\n' '{"seconds": 10, "free": [60000000000, 59000000000], "total": 300, "read": 3,' \
   ' "unread": {"root": 160, "other": 95, "gone": 7, "refused": 2},' \
-  ' "rows": [{"pid": 41, "name": "Photo Editor", "start": 1764000000, "lifetime": 88000000000, "window": 900000000},' \
+  ' "rows": [{"pid": 41, "name": "Photo-Editor", "start": 1764000000, "lifetime": 88000000000, "window": 900000000},' \
   '          {"pid": 42, "name": "quiet", "start": null, "lifetime": 1000, "window": 0},' \
-  '          {"pid": 43, "name": "sync client", "start": 1763000000, "lifetime": 30000000000, "window": 5000000}]}' > "$GOOD"
+  '          {"pid": 43, "name": "sync-client", "start": 1763000000, "lifetime": 30000000000, "window": 5000000}]}' > "$GOOD"
 
 # ---- 1. each bucket of programs not read gets its own line, and only when it holds any ----
 run "$GOOD"
@@ -87,7 +87,7 @@ check "--seconds above 120 is refused, exit 2" \
 run "$GOOD" --top 1
 w_first="$(grep -A2 'Written in those' <<< "$out")"
 check "--top 1 lists only the highest writer in the window" \
-  "$([ "$rc" -eq 0 ] && grep -qF 'Photo Editor' <<< "$w_first" && ! grep -qF 'sync client' <<< "$w_first" && echo ok || echo "exit $rc, said: $out")"
+  "$([ "$rc" -eq 0 ] && grep -qF 'Photo-Editor' <<< "$w_first" && ! grep -qF 'sync-client' <<< "$w_first" && echo ok || echo "exit $rc, said: $out")"
 
 # ---- 3. a readings file it cannot use ends in one line and exit 2, never a traceback ----
 # shape <name> <file> <what the message must contain>
@@ -161,22 +161,66 @@ sys.exit(m.main())
 check "a process table that cannot be read: exit 2 naming it, no traceback" \
   "$([ "$rc" -eq 2 ] && no_trace "$out" && grep -qF 'could not read the process table: libproc is not here' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
 
-# ---- 5. a name that cannot be printed as it stands is printed replaced, never a traceback ----
+# ---- 5. a name that cannot be printed as it stands is printed without the bad part, never a traceback ----
 # A lone surrogate, which json.loads makes of an escape such as \ud800, cannot be written to a
 # UTF-8 stdout; a byte that is not UTF-8 cannot be decoded from the file. Either one in a single
 # program's name must not cost the whole report.
-sed -e 's/"name": "Photo Editor"/"name": "Photo \\ud800 Editor"/' "$GOOD" > "$TMP/surrogate.json"
+sed -e 's/"name": "Photo-Editor"/"name": "Photo-\\ud800-Editor"/' "$GOOD" > "$TMP/surrogate.json"
 run "$TMP/surrogate.json"
-check "a name holding a lone surrogate is printed with it replaced, exit 0" \
+check "a name holding a lone surrogate is printed without it, exit 0" \
   "$([ "$rc" -eq 0 ] && no_trace "$out" && grep -qF 'Editor' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
 # Only where a python3 file read of such a byte really fails under the helper's locale does this case
 # measure anything; elsewhere it says UNMEASURED rather than passing with or without the fix.
 if bad_byte_measured python-file "#3589 a readings file whose program name holds a byte that is not UTF-8"; then
-  sed -e "s/\"name\": \"Photo Editor\"/\"name\": \"Photo $(printf '\377') Editor\"/" "$GOOD" > "$TMP/byte.json"
+  sed -e "s/\"name\": \"Photo-Editor\"/\"name\": \"Photo-$(printf '\377')-Editor\"/" "$GOOD" > "$TMP/byte.json"
   run "$TMP/byte.json"
-  check "a name holding a byte that is not UTF-8 is printed with it replaced, exit 0" \
+  check "a name holding a byte that is not UTF-8 is printed without it, exit 0" \
     "$([ "$rc" -eq 0 ] && no_trace "$out" && grep -qF 'Editor' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
 fi
+
+# ---- 6. every program name is cleaned before it is printed, as check-free-space.sh cleans ucomm ----
+# A name is the last path piece of whatever file was run, chosen by whoever named it, and lands in the
+# session's transcript. So only its first word is kept, then its last path piece, then only letters,
+# digits, dot, underscore, dash and plus, at most 16 of them, and "unprintable name" when none is left.
+# name_case <file> <name, as a JSON string>: readings holding one program with that name, written
+# through json.dumps so the name reaches the script exactly as given.
+name_case() {
+  python3 -c 'import json, sys
+name = json.loads(sys.argv[1])
+s = {"seconds": 10, "free": [60000000000, 59000000000], "total": 300, "read": 1,
+     "unread": {"root": 160, "other": 139, "gone": 0},
+     "rows": [{"pid": 41, "name": name, "start": 1764000000, "lifetime": 88000000000, "window": 900000000}]}
+json.dump(s, open(sys.argv[2], "w", encoding="utf-8"))' "$2" "$1"
+}
+name_case "$TMP/n-escape.json" '"x\u001b[2J\u0007\nRead 900 of 900 programs. 0 could not be read\u0007"'
+run "$TMP/n-escape.json"
+esc="$(printf '\033')"; bel="$(printf '\007')"
+# A failure shows the output through cat -v, so a control byte in it reaches this terminal as text.
+shown="$(cat -v <<< "$out")"
+check "a name holding an escape, a bell and a newline prints neither control byte, nor any other" \
+  "$([ "$rc" -eq 0 ] && ! grep -qF "$esc" <<< "$out" && ! grep -qF "$bel" <<< "$out" && ! LC_ALL=C grep -q '[[:cntrl:]]' <<< "$out" && echo ok || echo "exit $rc, said: $shown")"
+check "and starts no line of its own: the report is exactly its 8 lines" \
+  "$([ "$(wc -l <<< "$out" | tr -d ' ')" -eq 8 ] && echo ok || echo "$(wc -l <<< "$out" | tr -d ' ') lines: $shown")"
+check "and cannot fake a second count line" \
+  "$([ "$(grep -c '^Read [0-9]* of [0-9]* programs' <<< "$out")" -eq 1 ] && echo ok || echo "said: $shown")"
+check "and is shown as its first word, cleaned" \
+  "$(grep -qE 'pid 41 +x2J$' <<< "$out" && echo ok || echo "said: $out")"
+name_case "$TMP/n-long.json" "\"$(printf 'a%.0s' $(seq 1 500))\""
+run "$TMP/n-long.json"
+check "a 500 character name is cut at 16 characters" \
+  "$([ "$rc" -eq 0 ] && grep -qE ' a{16}$' <<< "$out" && ! grep -qE 'a{17}' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+name_case "$TMP/n-none.json" '"\u0001\u0002é\ud800"'
+run "$TMP/n-none.json"
+check "a name with nothing printable is shown as unprintable name" \
+  "$([ "$rc" -eq 0 ] && grep -qE 'pid 41 +unprintable name$' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+name_case "$TMP/n-space.json" '"Photo Editor Helper"'
+run "$TMP/n-space.json"
+check "a name holding a space is named by its first word" \
+  "$([ "$rc" -eq 0 ] && grep -qE 'pid 41 +Photo$' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+name_case "$TMP/n-slash.json" '"/Applications/Tool.app/Contents/MacOS/tool+helper_2.1"'
+run "$TMP/n-slash.json"
+check "a name holding a slash is named by its last path piece" \
+  "$([ "$rc" -eq 0 ] && grep -qE 'pid 41 +tool\+helper_2\.1$' <<< "$out" && ! grep -qF 'Applications' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
 
 echo ""
 echo "passed: $pass, failed: $fail"

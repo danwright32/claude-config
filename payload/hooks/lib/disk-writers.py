@@ -41,6 +41,7 @@ import ctypes
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -126,7 +127,7 @@ def sample_this_mac(seconds, path):
     rows = []
     for pid, (w1, _) in second.items():
         name, start = proc.info(pid)
-        rows.append({"pid": pid, "name": name or "(no name)", "start": start,
+        rows.append({"pid": pid, "name": name or "", "start": start,
                      "lifetime": w1, "window": w1 - first[pid][0]})
     # Every program not reported is counted under the reason it is missing, never dropped (L540).
     unread = {"root": 0, "other": 0, "gone": len(first) - len(second)}
@@ -211,6 +212,21 @@ def shape_fault(s):
     return None
 
 
+def clean_name(name):
+    """The name as it may be printed. A program's name is the last path piece of whatever file was
+    run, chosen by whoever named it, and can hold any byte but slash and NUL, so an escape sequence or
+    a newline in it would reach the terminal or start a line of its own. Cleaned as check-free-space.sh
+    cleans ucomm, so both name a program the same way: the first word (split as awk splits, on spaces,
+    tabs and newlines), its last path piece, only letters, digits, dot, underscore, dash and plus, at
+    most 16 of them, and "unprintable name" when none is left."""
+    if not name:
+        return "(no name)"
+    words = re.split(r"[ \t\n]+", name.strip(" \t\n"), maxsplit=1)
+    piece = words[0].rsplit("/", 1)[-1]
+    piece = re.sub(r"[^A-Za-z0-9._+-]", "", piece)[:16]
+    return piece or "unprintable name"
+
+
 def gb(n):
     return "%.1f GB" % (n / 1e9)
 
@@ -249,18 +265,19 @@ def report(s, top):
         out.append("  none of them wrote anything in the window")
     for r in writing:
         out.append("  %10.1f MB  %8.1f MB/s  pid %-6d %s"
-                   % (r["window"] / 1e6, r["window"] / 1e6 / max(s["seconds"], 0.001), r["pid"], r["name"]))
+                   % (r["window"] / 1e6, r["window"] / 1e6 / max(s["seconds"], 0.001), r["pid"], clean_name(r["name"])))
     out.append("")
     out.append("Written since each started, highest first:")
     for r in sorted(rows, key=lambda r: -r["lifetime"])[:top]:
         since = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["start"])) if r.get("start") else "start unknown"
-        out.append("  %10s  since %s  pid %-6d %s" % (gb(r["lifetime"]), since, r["pid"], r["name"]))
+        out.append("  %10s  since %s  pid %-6d %s" % (gb(r["lifetime"]), since, r["pid"], clean_name(r["name"])))
     return "\n".join(out)
 
 
 def main():
-    # A name holding a lone surrogate, which json.load makes of an escape such as \ud800 in the
-    # readings, cannot be written to a UTF-8 stdout; it is shown replaced instead of ending the report.
+    # Names are cleaned to ASCII before they are printed, but DISK_WRITERS_PATH is printed as given,
+    # and a byte in it that is not UTF-8 reaches Python as a lone surrogate, which a UTF-8 stdout
+    # cannot write; it is shown replaced instead of ending the report.
     sys.stdout.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="Which programs are writing to the disk.")
     ap.add_argument("--seconds", type=float, default=10.0)
@@ -275,8 +292,8 @@ def main():
     fixture = os.environ.get("DISK_WRITERS_SAMPLES")
     path = os.environ.get("DISK_WRITERS_PATH", "/System/Volumes/Data")
     if fixture:
-        # A byte that is not UTF-8, in a program's name, is shown replaced rather than costing the
-        # whole report.
+        # A byte that is not UTF-8, in a program's name, is decoded as a replacement character, which
+        # the name cleaning then drops, rather than costing the whole report.
         try:
             with open(fixture, encoding="utf-8", errors="replace") as f:
                 s = json.load(f)
