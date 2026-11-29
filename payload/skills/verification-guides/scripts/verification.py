@@ -33,7 +33,8 @@ CLI (every refusal prints `verification: <kind>: <message>` on stderr, one line 
   verification.py guide check <guide.md>                    a by hand or a model check guide (#3471)
   verification.py guide stale <areas.json> <area> [--repo <checkout>]
                                                             a model check guide's owned files changed
-                                                            since its Last checked commit: exit 9
+                                                            since its Last checked commit, committed
+                                                            or not: exit 9
   verification.py done-when                                 PR body on stdin
   verification.py record parse [--sha <40 hex>]             a comment body on stdin
   verification.py record render --pr-body <file>            a draft on stdin (see SKILL.md)
@@ -693,7 +694,8 @@ def load_guide(path):
 
 def guide_stale(areas_path, area_name, repo):
     """Whether a model check guide must be checked again (claude-config#3471): the files its area
-    owns that changed between the commit the guide was last checked against and HEAD of `repo`.
+    owns that differ between the commit the guide was last checked against and the working tree of
+    `repo`, whether committed since, changed and not committed, or new and not yet tracked.
     Returns {"area", "last_checked", "changed"}; raises guide-stale when anything changed or the
     guide was never checked, so a caller cannot read a stale guide as a current one."""
     doc = load_areas(areas_path)
@@ -713,15 +715,22 @@ def guide_stale(areas_path, area_name, repo):
         if known.returncode != 0:
             fail("commit-missing", "%s was last checked against %s, which this checkout does not hold: fetch it,"
                  " or run the model check again" % (area["guide"], commit))
-        # --no-renames: a file moved out of the area is listed by its old path, which the area owns.
-        diff = subprocess.run(["git", "-C", repo, "diff", "--no-renames", "--name-only", "-z", commit, "HEAD", "--"],
+        # Against the working tree, not HEAD: code on disk that differs from the checked commit is
+        # unchecked whether or not it is committed. --no-renames: a file moved out of the area is
+        # listed by its old path, which the area owns.
+        diff = subprocess.run(["git", "-C", repo, "diff", "--no-renames", "--name-only", "-z", commit, "--"],
                               capture_output=True, timeout=120)
+        # A file git does not track yet is in no diff. One git ignores is in no commit either, so no
+        # model was written from it, and it is left out.
+        new = subprocess.run(["git", "-C", repo, "ls-files", "--others", "--exclude-standard", "--full-name", "-z"],
+                             capture_output=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         fail("git-failed", "git could not be run in %s to compare against %s: %s" % (repo, commit[:7], e))
-    if diff.returncode != 0:
-        fail("git-failed", "git diff %s HEAD failed in %s: %s"
-             % (commit[:7], repo, first_line(diff.stderr.decode("utf-8", "replace"))))
-    paths = [x for x in diff.stdout.decode("utf-8", "strict").split("\0") if x]
+    for what, ran in (("diff %s" % commit[:7], diff), ("ls-files --others", new)):
+        if ran.returncode != 0:
+            fail("git-failed", "git %s failed in %s: %s"
+                 % (what, repo, first_line(ran.stderr.decode("utf-8", "replace"))))
+    paths = [x for x in (diff.stdout + new.stdout).decode("utf-8", "strict").split("\0") if x]
     changed = sorted(x for x in paths if any(glob_matches(g, x) for g in area["owns"]))
     out = {"area": area_name, "last_checked": commit, "changed": changed}
     if changed:

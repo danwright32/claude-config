@@ -83,7 +83,7 @@ class ModelToolsCheckTests(unittest.TestCase):
         self.put_jar()
         r, out = self.check()
         self.assert_cannot_run(r, out, "model-tools-broken", 4)
-        # What java said is quoted, so the person reading it learns why (seen as "True" on 2026-11-26).
+        # What java said is quoted, so the person reading it learns why it would not start.
         self.assertIn("Unable to locate a Java Runtime", r.stderr)
 
     def test_no_jar_is_could_not_run(self):

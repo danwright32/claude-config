@@ -553,9 +553,41 @@ class GuideStaleTests(unittest.TestCase):
         self.assertIn("src/sync/send.ts", r.stderr)
         self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/send.ts"])
 
+    def test_an_owned_file_changed_and_not_committed_makes_it_stale(self):
+        """The model was written from the commit; code on disk that differs from it is unchecked
+        whether or not anybody has committed it yet."""
+        self.write("src/sync/send.ts", "export const a = 2\n")
+        r = self.stale()
+        self.assertEqual(r.returncode, 9, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/send.ts"])
+        self.git("add", "src/sync/send.ts")
+        self.assertEqual(self.stale().returncode, 9)
+
+    def test_a_new_owned_file_git_does_not_track_yet_makes_it_stale(self):
+        self.write("src/sync/queue.ts", "export const b = 1\n")
+        r = self.stale()
+        self.assertEqual(r.returncode, 9, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/queue.ts"])
+        self.git("add", "src/sync/queue.ts")
+        r = self.stale()
+        self.assertEqual((r.returncode, json.loads(r.stdout)["changed"]), (9, ["src/sync/queue.ts"]))
+
+    def test_uncommitted_work_outside_the_area_leaves_it_up_to_date(self):
+        """A new file git ignores is in no commit, so no model was written from it: build output
+        under an owned folder must not make the guide stale for ever on one machine."""
+        self.write(".gitignore", "*.map\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "ignore build output")
+        self.write("src/sync/send.js.map", "{}\n")
+        self.write("README.md", "y\n")
+        self.write("docs/new.md", "z\n")
+        r = self.stale()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["changed"], [])
+
     def test_a_file_moved_out_of_the_area_makes_it_stale(self):
         """git reads a move as a rename by default and names only the new path, which the area does
-        not own; the old path, which it does, must still be listed (lessons review of 3806771)."""
+        not own; the old path, which it does, must still be listed."""
         os.makedirs(os.path.join(self.repo, "lib"), exist_ok=True)
         self.git("mv", "src/sync/send.ts", "lib/send.ts")
         self.git("commit", "-q", "-m", "moved out")

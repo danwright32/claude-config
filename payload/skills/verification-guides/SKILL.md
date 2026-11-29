@@ -348,10 +348,11 @@ The guide is the guide of an area like any other: areas.json lists it, the area'
 are the files the model was written from, and `bucket` finds it touched as it finds any area. Its
 `## Last checked` section records the commit it was last checked against and the result.
 `verification.py guide stale <areas.json> <area> [--repo <checkout>]` lists the owned files changed
-since that commit and exits 9 (`guide-stale`) when there are any or the guide says `never`, so a
-change to those files means running it again; 3 (`commit-missing`) when the checkout lacks the
-commit. A model check area is never served or driven: leave it out of the runner's `--areas`, and
-run it by the steps below instead.
+since that commit, committed or not (a new file git ignores is left out), and exits 9
+(`guide-stale`) when there are any or the guide says `never`, so a change to those files means
+running it again; 3 (`commit-missing`) when the checkout lacks the commit. A model check area is
+never served or driven: leave it out of the runner's `--areas`, and run it by the steps below
+instead.
 
 When a plan's `Must always be true` list ([../milestone/MUST-ALWAYS-BE-TRUE.md](../milestone/MUST-ALWAYS-BE-TRUE.md),
 claude-config#3457) holds a rule about order that nothing keeps true yet, the session offers a model
