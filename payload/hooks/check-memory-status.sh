@@ -122,6 +122,9 @@ URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+
 SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)([^[:alnum:]_-]|$)'
 OTHER_URL_RE='https?://[^[:space:]<>()]+'
 LINK_TARGET_RE='[]][(][^)]*[)]'
+# A reference definition, [label]: target "title", only where the line starts with the label: a list
+# item shaped like one is prose, and a footnote ([^1]: ...) is prose too.
+LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:([[:space:]]+[^[:space:]"\'(][^[:space:]]*)?([[:space:]]+("[^"]*"|\'[^\']*\'|[(][^)]*[)]))?'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 
@@ -142,9 +145,15 @@ for f in "${FILES[@]}"; do
     # Names come out of the line before status words are read, so a word inside one (an
     # organisation called open-something) is never read as a status: each reference, any other
     # link, the file a link points at, and a link's text that is the repo#N of a reference on the
-    # line. The file a link points at goes before short references are read, so a path or anchor
-    # there is never sent to GitHub. A word in a link's text is still read.
+    # line. What a link points at, with its title, goes before short references are read, so a path
+    # or anchor there is never sent to GitHub. A word in a link's text is still read.
+    # A definition is cut out before links are, since with its link already gone the word after it
+    # would be taken for its target and lost; a github.com link as its target is read from the cut.
     rest="$line"; refs=""
+    if [[ "$rest" =~ $LINK_DEF_RE ]]; then
+      def="${BASH_REMATCH[0]}"; rest="${rest/"$def"/ }"
+      [[ "$def" =~ $URL_RE ]] && refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
+    fi
     while [[ "$rest" =~ $URL_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"

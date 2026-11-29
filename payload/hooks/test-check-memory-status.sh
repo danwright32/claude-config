@@ -326,6 +326,12 @@ names_case "a link to a heading anchor in an entry file" \
 names_case "a link to a path in the shape owner/repo#N" \
   "- [the plan](fixture-org/notes#4) still pending" \
   "repos/fixture-org/notes/issues/4|0|$MERGED_PR"
+names_case "a link with a title to a path in the shape owner/repo#N" \
+  "- [the plan](fixture-org/notes#4 \"draft\") still pending" \
+  "repos/fixture-org/notes/issues/4|0|$MERGED_PR"
+names_case "an image whose file is a path in the shape owner/repo#N" \
+  "- ![diagram](fixture-org/img#5) pending" \
+  "repos/fixture-org/img/issues/5|0|$MERGED_PR"
 d="$(mem targetbeside "- fixture-org/anchor#64 open, see [plan](notes/plan.md#2-steps)")"
 run "$d" "repos/fixture-org/anchor/issues/64|0|$OPEN_PR"
 check "a link target beside a real reference costs no call of its own" "$([ "$CALLS" = "repos/fixture-org/anchor/issues/64" ] && echo ok || echo "calls: $CALLS")"
@@ -335,6 +341,33 @@ d="$(mem linktextref "- [fixture-org/anchor#9](plan.md) still open")"
 run "$d" "repos/fixture-org/anchor/issues/9|0|$MERGED_PR"
 check "a reference written as a link's text is looked up" "$([ "$(calls_to repos/fixture-org/anchor/issues/9)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 check "and printed when it does not fit" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/anchor#9 and holds "still open"; GitHub reports it merged.')"
+
+# A reference definition ([label]: target "title") is where a reference style link points, so its
+# target and its title are taken out like an inline link's, and a word after them is still read.
+names_case "a reference definition's target in the shape owner/repo#N" \
+  "[p]: fixture-org/notes#6 pending" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
+names_case "a status word in a reference definition's title" \
+  "- [the plan][p] is the doc
+[p]: fixture-org/notes#6 \"pending\"" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
+names_case "a status word in the title of a definition pointing at a pull request" \
+  "[pr]: https://github.com/fixture-org/defs/pull/8 \"still open\"" \
+  "repos/fixture-org/defs/issues/8|0|$MERGED_PR"
+# A github.com pull or issues link names its repository wherever it stands, a definition's target
+# included, so it is looked up as an inline link's is.
+d="$(mem defurl "[pr]: https://github.com/fixture-org/defs/pull/7 still open")"
+run "$d" "repos/fixture-org/defs/issues/7|0|$MERGED_PR"
+check "a definition pointing at a pull request is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/7" ] && echo ok || echo "calls: $CALLS")"
+check "and every status word after it is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#7 and holds "still open"; GitHub reports it merged.')"
+# Only a line that starts with the label is a definition: a list item or a footnote shaped like one
+# is prose, and a reference in it is read.
+d="$(mem deflike "- [the plan]: fixture-org/defs#21 still open
+[^1]: fixture-org/defs#22 still open")"
+run "$d" "repos/fixture-org/defs/issues/21|0|$MERGED_PR
+repos/fixture-org/defs/issues/22|0|$MERGED_PR"
+check "a list item shaped like a definition is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#21 and holds "still open"; GitHub reports it merged.')"
+check "and so is a footnote" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/defs#22 and holds "still open"; GitHub reports it merged.')"
 
 # ---------------------------------------------------------------------------
 # SKIPPED: a number with no repository is never guessed. Its lines are counted and named, gh is not
