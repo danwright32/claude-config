@@ -1336,8 +1336,9 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
             f["ok"] = f["fail"] = merged(worlds, moved, kept[0], kept[1])
         else:
             # Made for certain only where nothing makes it conditional, it is written in the form
-            # every shell makes (plain_move), and the folder it goes to is there to enter at this
-            # moment. In any doubt it is one that may not be made, and both folders are judged. A
+            # every shell makes (plain_move), the folder it goes to is there to enter at this
+            # moment, and every folder its path steps back out of with a .. is there too
+            # (way_there). In any doubt it is one that may not be made, and both folders are judged. A
             # chdir is never one of the plain forms (plain_move takes cd, pushd and popd alone):
             # bash has no such command and runs nothing for the word, so the folder the shell was
             # in is always kept beside the one the chdir names.
@@ -2786,7 +2787,14 @@ if XARGS_UNREAD:
 # them unasked and may have placed a command in a folder the shell never entered. Refused in its
 # own words, never by ending in an error: the refusal for a reading that failed asks only where
 # the session is, and lets a command through when that is a worktree of the session itself.
-if _sw.follow_stack(False):
+# With the reader missing or failing as it loaded there is no such setting to find, and asking
+# for it must not be what ends this in an error: the targets found above without the reader
+# are still to be judged.
+try:
+    left_following = _sw.follow_stack(False)
+except (NameError, AttributeError):
+    left_following = False
+if left_following:
     untold_everywhere("a command payload-write-gate.sh read with its reader left following pushd, popd and chdir",
                       "A reading that did not ask for them may have followed them, and placed a command in a folder "
                       "the shell never entered, so no answer about this command can be trusted. This is a fault in "

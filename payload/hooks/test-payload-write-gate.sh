@@ -730,6 +730,52 @@ EOF
 cp /tmp/x $FIX/dev/payload/LESSONS.md" "$FIX/dev"
 refused "#2080 with the command reading failing, a write after a heredoc is still refused"
 HOOK="$HOOK_SAVED"
+# With the shared reader missing, or failing as it loads, the gate still finishes on its own
+# readings, so a write into the config folder whose text names no payload/ path (a cd first, a bare
+# folder name, a file named from inside the folder) is refused as that write. Ending in an error
+# instead hands the call to the refusal for a reading that failed, which lets through every text
+# that does not hold payload/ (claude-config#3872).
+mkdir -p "$FIX/noreader" "$FIX/raisingreader"
+cp "$HOOK" "$FIX/noreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/noreader/lib"
+rm -f "$FIX/noreader/lib/shell-words.py"
+cp "$HOOK" "$FIX/raisingreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/raisingreader/lib"
+printf 'raise RuntimeError("broken for the test")\n' > "$FIX/raisingreader/lib/shell-words.py"
+[ ! -e "$FIX/noreader/lib/shell-words.py" ] && [ "$(grep -c . "$FIX/raisingreader/lib/shell-words.py")" = 1 ] \
+  && check "#3872 the two hooks with no working reader are in place" ok \
+  || check "#3872 the two hooks with no working reader are in place" "the reader is still there, or still whole"
+for _state in "noreader:the reader missing" "raisingreader:the reader failing as it loads"; do
+  HOOK="$FIX/${_state%%:*}/payload-write-gate.sh"; _w="#3872 with ${_state#*:},"
+  runbash "cd payload && echo x > hooks/x.sh" "$FIX/dev"
+  refused "$_w a write after a cd into the config folder is refused"
+  says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
+  runbash "cd payload; rm -r hooks" "$FIX/dev"
+  refused "$_w a delete after a cd into the config folder is refused"
+  runbash "rm LESSONS.md" "$FIX/dev/payload"
+  refused "$_w a delete typed inside the config folder is refused"
+  runbash "echo x > x.sh" "$FIX/dev/payload/hooks"
+  refused "$_w a write typed inside the config folder is refused"
+  runbash "cp tests/a.sh payload" "$FIX/dev"
+  refused "$_w a copy into the config folder named bare is refused"
+  runbash "mv tests/a.sh payload" "$FIX/dev"
+  refused "$_w a move into the config folder named bare is refused"
+  runbash "git checkout main -- payload" "$FIX/dev"
+  refused "$_w a git checkout of the config folder named bare is refused"
+  runbash "pushd payload; rm LESSONS.md" "$FIX/dev"
+  refused "$_w a delete after a pushd into the config folder is refused"
+  runbash "echo x > payload/hooks/x.sh" "$FIX/dev"
+  refused "$_w a write that names its payload/ path is refused"
+  runbash "git apply x.patch" "$FIX/dev"
+  refused "$_w a patch file the gate cannot read the commands around is refused"
+  runbash "git diff main -- tests | git apply -R" "$FIX/dev"
+  refused "$_w a piped patch is refused"
+  runbash "ls" "$FIX/dev"
+  allowed "$_w control: a command that writes nothing is allowed"
+  runbash "echo x > $FIX/elsewhere/f" "$FIX/elsewhere"
+  allowed "$_w control: a write outside every checkout is allowed"
+done
+HOOK="$HOOK_SAVED"
 # restore --staged rewrites only the index, never the file, and -s names a commit, not a path.
 runbash "git restore --staged LESSONS.md" "$FIX/dev/payload"
 allowed "a git restore --staged of a payload file writes no file, so it is allowed"
