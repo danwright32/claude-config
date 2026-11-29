@@ -42,7 +42,12 @@ not_run(){ # not_run <why>
 }
 [ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
 
-FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-forms.XXXXXXXX")" && pwd -P)"
+FIX="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-forms.XXXXXXXX")" || exit 1
+# A cd to an empty name stays where it is and ends well, so a mktemp that gave nothing would name
+# the folder this suite was started in as the one to fill and then remove.
+[ -n "$FIX" ] && [ -d "$FIX" ] || exit 1
+FIX="$(cd "$FIX" && pwd -P)" || exit 1
+case "${FIX%/}" in ''|/|"${HOME%/}"|"$(pwd -P)") echo "refusing to run: throwaway directory came back as '$FIX'" >&2; exit 2 ;; esac
 trap 'rm -rf "$FIX"; [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null; true' EXIT
 
 # Two clones, as in the sibling suites: the development checkout and the one the daemon runs from.
@@ -302,6 +307,38 @@ runbash "git apply --directory=tests <<EOF"$'\n'$'--- a/a.sh\n+++ b/a.sh\n@@ -1 
 allowed "F6 control: a folder that is not payload"
 runbash "git apply --directory=payloads-old <<EOF"$'\n'"$PH"$'\n'"EOF" "$FIX/dev"
 allowed "F6 control: a folder whose name only starts with the word"
+
+echo "The suite makes and removes nothing when no throwaway folder can be made"
+
+# The lines above that make the throwaway folder and set the trap that removes it, run on their
+# own in a folder that must outlive them, with a mktemp that gives nothing.
+mkdir -p "$FIX/nomk/fails" "$FIX/nomk/empty" "$FIX/nomk/start"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$FIX/nomk/fails/mktemp"
+printf '%s\n' '#!/bin/sh' 'exit 0' > "$FIX/nomk/empty/mktemp"
+chmod +x "$FIX/nomk/fails/mktemp" "$FIX/nomk/empty/mktemp"
+sed -n '/^FIX="\$(/,/^trap /p' "${BASH_SOURCE[0]}" > "$FIX/nomk/lines.sh"
+# Only those few lines are run: a cut that never met the trap line holds the rest of this suite,
+# these rows included, and running it would run them again without end.
+if grep -q 'mktemp' "$FIX/nomk/lines.sh" && [ "$(tail -n 1 "$FIX/nomk/lines.sh" | cut -c1-5)" = "trap " ] \
+  && [ "$(wc -l < "$FIX/nomk/lines.sh")" -le 12 ]; then
+  check "the lines that make the throwaway folder were found" ok
+else
+  check "the lines that make the throwaway folder were found" "no short run of lines from FIX= to trap"
+  printf '%s\n' 'exit 3' > "$FIX/nomk/lines.sh"
+fi
+for how in fails empty; do
+  said="fails"; [ "$how" = empty ] && said="ends well and prints nothing"
+  : > "$FIX/nomk/start/kept"
+  (cd "$FIX/nomk/start" && PATH="$FIX/nomk/$how:$PATH" bash "$FIX/nomk/lines.sh" >/dev/null 2>&1); NOMK_RC=$?
+  if [ "$NOMK_RC" -ne 0 ]; then check "with a mktemp that $said, the suite stops with an error" ok
+  else check "with a mktemp that $said, the suite stops with an error" "exit 0"; fi
+  if [ -f "$FIX/nomk/start/kept" ]; then check "with a mktemp that $said, the folder it was started in is still there" ok
+  else check "with a mktemp that $said, the folder it was started in is still there" "it was removed"; mkdir -p "$FIX/nomk/start"; fi
+done
+: > "$FIX/nomk/start/kept"
+(cd "$FIX/nomk/start" && bash "$FIX/nomk/lines.sh" >/dev/null 2>&1); NOMK_RC=$?
+if [ "$NOMK_RC" -eq 0 ] && [ -f "$FIX/nomk/start/kept" ]; then check "control: with a mktemp that works, those lines end well and leave that folder alone" ok
+else check "control: with a mktemp that works, those lines end well and leave that folder alone" "exit $NOMK_RC"; fi
 
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
