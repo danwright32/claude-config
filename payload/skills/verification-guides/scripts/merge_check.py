@@ -523,8 +523,11 @@ class _Verdict:
             else:
                 self.need["guides"].append({"area": name, "path": gpath})
             return None
+        # A verification.py without the reader of both kinds is an older one, held beside this file
+        # by the sync. Its by hand reader returns no kind, which record_can_verify refuses.
+        parse = getattr(v, "parse_guide_of_either_kind", v.parse_guide)
         try:
-            return v.parse_guide(text)
+            return parse(text)
         except v.VerificationError as e:
             self.add("base-guide-invalid", name, "its guide %s on %s is malformed: %s" % (
                 gpath, self.where, "; ".join(m for _, m in e.problems[:3])))
@@ -546,7 +549,8 @@ class _Verdict:
                      " the one that judges" % (gpath, self.where, self.where))
         else:
             self.add("base-guide-kind-unknown", name, "its guide %s on %s was read without a kind this check knows (%r),"
-                     " so whether a run record can verify it cannot be told" % (gpath, self.where, kind))
+                     " so whether a run record can verify it cannot be told. The verification.py beside this check is"
+                     " not the version it was written for: run the config sync and try again" % (gpath, self.where, kind))
         return False
 
     def judge_area(self, areas, name, guide, choice, pr_files, final):

@@ -416,11 +416,23 @@ class ModelCheckGuideTests(unittest.TestCase):
 
     def refused(self, text, kind):
         with self.assertRaises(v.VerificationError) as cm:
-            v.parse_guide(text)
+            v.parse_guide_of_either_kind(text)
         self.assertIn(kind, kinds_of(cm.exception), cm.exception.problems)
 
+    def test_the_older_name_reads_by_hand_guides_only(self):
+        """A caller written before model check guides existed asks `parse_guide` and judges what it
+        is handed as a by hand guide. The sync can hold one file back, so such a caller can sit
+        beside this file: it is refused a model check guide, as it always was, and told why."""
+        self.assertEqual(v.parse_guide(GUIDE)["kind"], "by-hand")
+        with self.assertRaises(v.VerificationError) as cm:
+            v.parse_guide(MODEL_GUIDE)
+        self.assertEqual(kinds_of(cm.exception), ["guide-kind-not-asked-for"])
+        self.assertIn("run the config sync", cm.exception.problems[0][1])
+        self.assertEqual(v.parse_guide_of_either_kind(MODEL_GUIDE)["kind"], "model-check")
+        self.assertEqual(v.parse_guide_of_either_kind(GUIDE)["kind"], "by-hand")
+
     def test_the_model_check_shape_parses(self):
-        g = v.parse_guide(MODEL_GUIDE)
+        g = v.parse_guide_of_either_kind(MODEL_GUIDE)
         self.assertEqual(g["kind"], "model-check")
         self.assertEqual([c["id"] for c in g["checks"]], ["C1", "C2", "C3"])
         self.assertEqual([r["id"] for r in g["rules"]], ["R1", "R2"])
@@ -489,7 +501,7 @@ class ModelCheckGuideTests(unittest.TestCase):
     def test_last_checked_needs_a_commit_or_never_and_a_result(self):
         self.refused(MODEL_GUIDE.replace("- Commit: " + SHA, "- Commit: abc123"), "guide-bad-last-checked")
         self.refused(MODEL_GUIDE.replace("- Result: both rules", "- Outcome: both rules"), "guide-bad-last-checked")
-        never = v.parse_guide(MODEL_GUIDE.replace("- Commit: " + SHA, "- Commit: never"))
+        never = v.parse_guide_of_either_kind(MODEL_GUIDE.replace("- Commit: " + SHA, "- Commit: never"))
         self.assertIsNone(never["last_checked"]["commit"])
 
 

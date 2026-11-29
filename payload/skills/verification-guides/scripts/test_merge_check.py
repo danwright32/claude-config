@@ -597,18 +597,37 @@ class ModelCheckArea(unittest.TestCase):
         self.assertEqual(v.tally_read(SLUG, home=self.f.home)[7]["kinds"], ["model-check-area"])
 
     def test_a_guide_whose_kind_cannot_be_told_is_refused_whatever_its_record_says(self):
-        parse = v.parse_guide
+        """A reader from before model check guides existed, held beside this file by the sync: it
+        has only the older name, and what that returns carries no kind."""
+        parse, either = v.parse_guide, v.parse_guide_of_either_kind
 
         def no_kind(text):
             g = parse(text)
             g.pop("kind")
             return g
         v.parse_guide = no_kind
+        del v.parse_guide_of_either_kind
         try:
             out = self.f.judge(final=True)
         finally:
-            v.parse_guide = parse
+            v.parse_guide, v.parse_guide_of_either_kind = parse, either
         self.assertEqual((kinds(out), out["decision"]), (["base-guide-kind-unknown"], "refuse"))
+        self.assertIn("run the config sync and try again", out["problems"][0]["message"])
+
+    def test_a_merge_check_from_before_model_check_guides_refuses_one_as_it_always_did(self):
+        """The other half of that pair: a merge check that asks by the older name and judges what
+        it is handed by a run record. Beside this reader it is still refused a model check guide,
+        whatever record the pull request carries."""
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.f.comments = [comment(record(checks=MODEL_CHECKS))]
+        either = v.parse_guide_of_either_kind
+        del v.parse_guide_of_either_kind
+        try:
+            out = self.f.judge(final=True)
+        finally:
+            v.parse_guide_of_either_kind = either
+        self.assertEqual((kinds(out), out["passed"], out["decision"]), (["base-guide-invalid"], False, "refuse"))
+        self.assertIn("run the config sync", out["problems"][0]["message"])
 
     def test_a_by_hand_area_still_passes_on_a_served_runs_record(self):
         self.served_run(GUIDE, CHECKS)

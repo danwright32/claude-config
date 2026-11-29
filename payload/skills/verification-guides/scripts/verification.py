@@ -644,9 +644,30 @@ def _parse_last_checked(p, lines):
 
 
 def parse_guide(text):
-    """A guide's kind and checks, in order. A by hand guide has the template's five sections; a
-    model check guide (claude-config#3471) has model-check-template.md's six, with its rules, each
-    approved by Dan, and the commit it was last checked against."""
+    """A by hand guide's title, kind and checks, and a refusal for a guide of any other kind.
+
+    This is the name a caller written before model check guides existed asks by, and such a caller
+    judges whatever it is handed as a by hand guide. The sync can hold one file of the skill back,
+    so that caller can sit beside this file: it must get a refusal for a model check guide, as it
+    always did, never a guide to pass on a run record. A caller that knows both kinds asks
+    parse_guide_of_either_kind."""
+    guide = _parse_guide(text)
+    if guide["kind"] != "by-hand":
+        fail("guide-kind-not-asked-for", "the guide is a model check guide, and what read it takes by hand guides only."
+             " When that is the merge check, the verification-guides skill's files on this Mac are not all one"
+             " version: run the config sync and try again")
+    return guide
+
+
+def parse_guide_of_either_kind(text):
+    """A guide's kind and checks, in order, for a caller that reads `kind` before it judges. A by
+    hand guide has the template's five sections; a model check guide (claude-config#3471) has
+    model-check-template.md's six, with its rules, each approved by Dan, and the commit it was last
+    checked against."""
+    return _parse_guide(text)
+
+
+def _parse_guide(text):
     p = []
     secs = _sections(text)
     kind = guide_kind(secs)
@@ -687,7 +708,7 @@ def parse_guide(text):
 def load_guide(path):
     try:
         with open(path, errors="strict") as f:
-            return parse_guide(f.read())
+            return parse_guide_of_either_kind(f.read())
     except FileNotFoundError:
         fail("guide-missing", "%s does not exist" % path)
 
