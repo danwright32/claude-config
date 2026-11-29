@@ -306,6 +306,12 @@ else bad "a gate that cannot leave the folder it was started in holds an agent's
 SAID="$(cd() { [ "$1" != / ] && builtin cd "$@"; }; export -f cd; printf '%s' "$main_call" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
 if [ "$RC" -eq 0 ] && [ -z "$SAID" ] && [ ! -s "$WORK/err.txt" ]; then ok
 else bad "the main session passes in silence where the gate could not leave that folder (exit $RC: $SAID $(cat "$WORK/err.txt"))"; fi
+# The gate's own start honours no PYTHON variable either: a folder PYTHONPATH names is as much on
+# a plain start's import path as the working folder is.
+rm -f "$MARK"
+SAID="$(printf '%s' "$other_type" | PYTHONPATH="$PL/marker-json" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+if [ "$RC" -eq 0 ] && [ ! -e "$MARK" ]; then ok
+else bad "a json.py in a folder PYTHONPATH names ran inside the gate, or held a general purpose agent (exit $RC: $(cat "$WORK/err.txt"))"; fi
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
 # The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever
