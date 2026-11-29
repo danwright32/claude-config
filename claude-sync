@@ -2135,8 +2135,9 @@ mirror_rsync_go(){   # $1 = destination root  $2.. = rsync flags -> runs the tre
     if ! mirror_rsync_alone "$d" "$src" "$dst"; then
       combined+=("$src")
       for e in ${anchored[@]+"${anchored[@]}"}; do ex+=(--exclude="/$d$e"); done
-      # A file this Mac writes for itself in this tree (WRITTEN_HERE), in every direction, since
-      # every send, apply and comparison of the trees comes through here.
+      # A file this Mac writes for itself in this tree (WRITTEN_HERE) is left out here, whichever
+      # direction the trees are being copied or compared in. Code that compares a tree without
+      # coming through this function has to leave that file out for itself.
       for e in $(written_here_excludes "$d"); do ex+=(--exclude="/$d${e#--exclude=}"); done
       j=0
       while [ "$j" -lt "${#MR_EX_VAL[@]}" ]; do
