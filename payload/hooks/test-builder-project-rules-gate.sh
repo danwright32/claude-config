@@ -338,6 +338,44 @@ relative="$(payload tool_name=Edit agent_id=a1 agent_type=builder agent_transcri
 SAID="$(cd "$PL/empty" && printf '%s' "$relative" | BUILDER_RULES_GATE_STARTED_IN="$T" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
 if [ "$RC" -eq 2 ] && grep -q "could not tell" "$WORK/err.txt"; then ok
 else bad "a folder named in the environment was used to find a builder's transcript, in place of the one the hook was started in (exit $RC: $(cat "$WORK/err.txt"))"; fi
+# Nor does PWD from the environment name that folder. bash keeps an inherited PWD that names the
+# folder the shell is in, however it is spelled, and in a folder that has been removed it cannot
+# tell, so it keeps whatever it was given, or nothing. A name that is not a full path to the folder
+# the hook is really in places a relative path nowhere: a transcript lying somewhere else is never
+# believed, and the gate still gives its verdict where there is no PWD at all.
+run_gone(){   # $1 = payload  $2.. = what starts the hook, in a folder removed before it starts
+  local p="$1"; shift
+  mkdir -p "$WORK/gone"
+  SAID="$(cd "$WORK/gone" && rmdir "$WORK/gone" && printf '%s' "$p" | "$@" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  ERR="$(cat "$WORK/err.txt")"
+}
+mkdir -p "$WORK/gone"
+if [ "$(cd "$WORK/gone" && rmdir "$WORK/gone" && env "PWD=$T" bash -c 'printf %s "${PWD-}"' 2>/dev/null)" != "$T" ]; then
+  printf 'SUITE-PART-UNMEASURED %s\n' "a PWD from the environment in a started folder that is gone: this bash does not keep it, so the check that a transcript under the folder it names is not believed could not fail here"
+fi
+run_gone "$relative" env "PWD=$T"
+if [ "$RC" -eq 2 ] && [[ "$ERR" == *"could not tell"* ]]; then ok
+else bad "started in a folder that is gone, a transcript was read out of the folder PWD names in the environment (exit $RC: $ERR)"; fi
+run_gone "$unread" env -u PWD
+if [ "$RC" -eq 2 ] && [[ "$ERR" == *"no read of"* ]]; then ok
+else bad "started in a folder that is gone with no PWD in the environment, a builder that has read nothing is held on the file and the gate does not fail (exit $RC: $ERR)"; fi
+run_gone "$other_type" env -u PWD
+if [ "$RC" -eq 0 ] && [ -z "$SAID" ] && [[ "$ERR" != *HELD* ]] && [[ "$ERR" != *unbound* ]]; then ok
+else bad "started there with no PWD, a general purpose agent still passes (exit $RC: $SAID $ERR)"; fi
+run_gone "$main_call" env -u PWD
+if [ "$RC" -eq 0 ] && [ -z "$SAID" ] && [[ "$ERR" != *HELD* ]] && [[ "$ERR" != *unbound* ]]; then ok
+else bad "started there with no PWD, the main session still passes (exit $RC: $SAID $ERR)"; fi
+# A PWD given as a relative path: from the folder the hook is started in it names that folder, and
+# from the folder the gate goes to it names the one holding a transcript that shows the read.
+ups="$(printf '%s' "${T#/}" | sed 's|[^/][^/]*|..|g')"; rel_pwd="$ups/${T#/}"
+mkdir -p "$WORK/deep$T"
+if [ "$(cd "$WORK/deep$T" && env "PWD=$rel_pwd" bash -c 'printf %s "${PWD-}"' 2>/dev/null)" = "$rel_pwd" ]; then
+  SAID="$(cd "$WORK/deep$T" && printf '%s' "$relative" | env "PWD=$rel_pwd" bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  if [ "$RC" -eq 2 ] && grep -q "could not tell" "$WORK/err.txt"; then ok
+  else bad "a PWD the environment gives as a relative path was used to find a builder's transcript, in a folder the hook was not started in (exit $RC: $(cat "$WORK/err.txt"))"; fi
+else
+  printf 'SUITE-PART-UNMEASURED %s\n' "a PWD the environment gives as a relative path: this bash does not keep one, so the check that a transcript is not read against it could not fail here"
+fi
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
 # The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever

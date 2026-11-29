@@ -70,8 +70,13 @@ case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
 # folder named like a module it imports (json.py, re.py) in place of the standard one. The folder
 # this hook is started in can be the project being edited, so it is left before either library is
 # called. A transcript the payload names by a relative path is read against that folder, so it is
-# kept for the reading below.
-STARTED_IN="$PWD"
+# kept for the reading below. PWD is believed only as a full path to the folder this hook is really
+# in: bash keeps one handed down in the environment when it names that folder by a relative path,
+# which names another folder once the hook has left, and keeps any at all, or none, when the folder
+# has been removed. Otherwise a relative path is read against a place that holds no file, and the
+# transcript is not found.
+STARTED_IN="${PWD-}"
+case "$STARTED_IN" in /*) [ "$STARTED_IN" -ef . ] || STARTED_IN=/dev/null ;; *) STARTED_IN=/dev/null ;; esac
 cd / || { echo "HELD (builder-project-rules-gate.sh): this check could not leave the folder it was started in, so it holds an edit it cannot check (claude-config#3389)." >&2; exit 2; }
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
@@ -100,7 +105,8 @@ if not isinstance(d, dict):
     out("unreadable", "the payload is not a JSON object")
 agent = d.get("agent_id") if isinstance(d.get("agent_id"), str) else ""
 # A transcript named by a relative path is read against the folder the hook was started in, which
-# is no longer the working folder. A full path is returned as it is.
+# is no longer the working folder, or against a place that holds no file where that folder could
+# not be told. A full path is returned as it is.
 def placed(p):
     return os.path.join(os.environ["BUILDER_RULES_GATE_STARTED_IN"], p)
 # The agent own transcript, never the parent one.
