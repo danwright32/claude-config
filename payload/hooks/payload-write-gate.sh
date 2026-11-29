@@ -1306,17 +1306,42 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
 
 # A PATCH TYPED INTO THE COMMAND (claude-config#3872). git apply and patch fed a heredoc, a here
 # string or the output of an echo or printf write the files the patch names, and no word of the
-# command is a destination. Only the names a patch gives after +++ and --- are read, never the
-# patch: one naming a payload path is judged as a write to that path, and as a write this gate
-# cannot place in the folder the patch is applied in; so is one applied inside a payload folder,
-# and one whose names cannot be read at all. A patch read from a file, or from the output of any
-# other command, is in no word of the command and is left to the check after the call.
-PATCH_NAMES = re.compile(r"(?:\+\+\+|---)[ \t]+(\S+)")
+# command is a destination. Only the names a patch gives are read, never the patch: one naming a
+# payload path is judged as a write to that path, and as a write this gate cannot place in the
+# folder the patch is applied in; so is one applied inside a payload folder, and one whose names
+# cannot be read at all. A patch read from a file, or from the output of any other command, is in
+# no word of the command and is left to the check after the call.
+#
+# The names. A patch writes a file it names after +++ or ---, and git writes one named only in a
+# header: a rename, a copy, a mode change, an empty file made or removed and a binary patch carry
+# no +++ or --- line, and patch reads a name after Index: or ***. Each is read wherever it stands
+# in a line, since echo and printf hold a whole patch in one. A name holding a value only the
+# shell knows, or an escape (git reads a quoted name with its escapes undone, printf writes them
+# out), is one this gate cannot read, and a patch holding one is refused.
+PATCH_NAME_AFTER = re.compile(r"(?:\+\+\+|---|\*\*\*|Index:)[ \t]+(\S+)")
+PATCH_NAMES_AFTER = re.compile(r"(?:diff --git|rename from|rename to|copy from|copy to|Binary files)[ \t]+([^\n]*)")
 PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
+PAYLOAD_NAME = re.compile(r"(?i)(?:^|/)payload/")
+# The options of git apply that take a value as a word of its own, which is then no patch file.
+APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor", "-p", "-C")
 
-def patch_folders(member):
-    """The folders a command that is git apply or patch names to apply in, in order, or None for
-    any other command."""
+def patch_names(text):
+    """Every file name a patch in text gives, as written but for the quotes around it."""
+    # printf and echo -e write \n and \t out, so a name ends there as it does at a line end.
+    text = re.sub(r"\\[nt]", "\n", text)
+    names = PATCH_NAME_AFTER.findall(text)
+    for rest in PATCH_NAMES_AFTER.findall(text):
+        for w in rest.split():
+            names.append(w)
+            if w[-1:] in ("\"", "\x27"):
+                # The quote that closes the word echo or printf is handed: the line ends here.
+                break
+    return [n.strip("\"\x27") for n in names]
+
+def patch_command(member):
+    """(the folders it names to apply in, in order; whether it names a file to read the patch
+    from) for a command that is git apply or patch, or None for any other command. In doubt it
+    names no file, so it reads what it is handed."""
     words = member.split()
     k = 0
     while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
@@ -1325,40 +1350,75 @@ def patch_folders(member):
         return None
     found = git_command(words[k:])
     if found:
-        front = found[1]
-        return [front[i + 1] for i in range(len(front) - 1) if front[i] == "-C"] if found[0] == "apply" else None
+        if found[0] != "apply":
+            return None
+        front, rest = found[1], list(found[2])
+        folders = [front[i + 1] for i in range(len(front) - 1) if front[i] == "-C"]
+        files, i = [], 0
+        while i < len(rest):
+            a = rest[i]
+            i += 1
+            if re.match(r"(?:\d*|&)[<>]", a):
+                # A redirect is no patch file, and neither is the word it names.
+                i += 1 if re.fullmatch(r"(?:\d*|&)[<>]+&?", a) else 0
+            elif a == "--directory" and i < len(rest):
+                folders.append(rest[i])
+                i += 1
+            elif a.startswith("--directory="):
+                folders.append(a.split("=", 1)[1])
+            elif a in APPLY_VALUED:
+                i += 1
+            elif not a.startswith("-"):
+                files.append(a)
+        return folders, bool(files)
     head, args = past_launchers(words[k:])
     if head != "patch":
         return None
-    out = []
+    folders, named = [], False
     for i, a in enumerate(args):
         if a in ("-d", "--directory") and i + 1 < len(args):
-            out.append(args[i + 1])
+            folders.append(args[i + 1])
         elif a.startswith("--directory=") or re.match(r"-d.", a):
-            out.append(a.split("=", 1)[1] if a.startswith("--") else a[2:])
-    return out
+            folders.append(a.split("=", 1)[1] if a.startswith("--") else a[2:])
+        elif a in ("-i", "--input") or a.startswith("--input=") or re.match(r"-i.", a):
+            named = True
+    return folders, named
 
 def typed_patch(dirs, members, bodies):
     for k, member in enumerate(members):
-        folders = patch_folders(member)
-        if folders is None:
+        read = patch_command(member)
+        if read is None:
             continue
-        if "<<" not in member and not any("<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
+        folders, from_file = read
+        if "<<" in member or any("<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
+            names = patch_names("\n".join(members[:k + 1] + bodies))
+        elif from_file:
             continue
-        names = PATCH_NAMES.findall("\n".join(members[:k + 1] + bodies))
+        else:
+            # It reads what it is handed, and no command of its own pipeline hands it a patch: it
+            # stands in a group, a subshell, an if or a string a shell runs, and takes what that
+            # is fed. Which heredoc or echo that is, is not followed: the names are looked for in
+            # the whole command, and with none, a heredoc or a piped echo anywhere in it is taken
+            # for the patch.
+            names = patch_names(cmd)
+            if not names and "<<" not in cmd and not re.search(r"(?:^|[\n;&|(])\s*(?:echo|printf)\b[^\n;&]*\|", cmd):
+                continue
+        folders = [f.strip("\"\x27") for f in folders]
+        unread = not names or any(re.search(r"[$`\\]", w) for w in names + folders)
         for d in dirs:
             for f in folders:
                 d = move(f, d)
-            named = [n for n in names if re.search(r"(?i)(?:^|/)payload/", n)]
+            named = [n for n in names if PAYLOAD_NAME.search(n)]
             for n in named:
-                add(n[re.search(r"(?i)(?:^|/)payload/", n).start():].lstrip("/").rstrip("\"\x27"), d)
+                add(n[PAYLOAD_NAME.search(n).start():].lstrip("/"), d)
             if named or re.search(NAMES_PAYLOAD, member):
-                why = "It names a payload/ path, after +++ or --- or in its own words, so applying it writes there."
+                why = "It names a payload/ path, in the patch or in its own words, so applying it writes there."
             elif re.search(IN_PAYLOAD, d.lstrip(UNKNOWN)):
                 why = "It is applied inside a payload folder."
-            elif not names or any(re.search(r"[$`]", n) for n in names):
-                why = ("payload-write-gate.sh could not read which files it changes: it gives no file name after "
-                       "+++ or ---, or gives one as a value only the shell knows.")
+            elif unread:
+                why = ("payload-write-gate.sh could not read which files it changes: it gives no file name, or "
+                       "gives one, or the folder it is applied in, as a value only the shell knows or with an "
+                       "escape in it.")
             else:
                 continue
             t = UNTOLD + PATCH_WHAT + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
@@ -1387,10 +1447,9 @@ def gave_up(text, start, alone, many):
     notes, what = [], MANY_WHAT if many else UNREAD_MOVES_WHAT
     if PATCH_WORD.search(text):
         for d in bases:
-            for n in PATCH_NAMES.findall(text):
-                at = re.search(r"(?i)(?:^|/)payload/", n)
-                if at:
-                    add(n[at.start():].lstrip("/").rstrip("\"\x27"), d)
+            for n in patch_names(text):
+                if PAYLOAD_NAME.search(n):
+                    add(n[PAYLOAD_NAME.search(n).start():].lstrip("/"), d)
             notes.append((PATCH_UNREAD_WHAT, PATCH_UNREAD_WHY, d))
     if alone:
         notes += [(what, MANY_WHY, d) for d in bases]
