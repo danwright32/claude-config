@@ -44,6 +44,10 @@ As a command:
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
+  ts_source.py uncounted-patterns <mod dir>
+      Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
+      file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
+      files under the rule. Exit 1 when a file cannot be read.
 """
 import os
 import re
@@ -988,7 +992,9 @@ def guard_catches(mod, kit_hold=None):
 # test or exec call must be made on counted(...), and every string method that takes a pattern must
 # be handed a string or counted(...). What it cannot see (L400): a pattern run through a method
 # taken off it first (X.test.bind(X), RegExp.prototype.test.call), or through String.prototype.match
-# handed a string, which builds a pattern of its own.
+# handed a string, which builds a pattern of its own. It cannot tell a string held in a name from a
+# pattern, so split or replace handed a name, or nothing, is named too: in such a file, write the
+# string where it is handed over.
 COUNTED_IMPORT = re.compile(r"""\bimport\s*\{[^}]*\bcounted\b[^}]*\}\s*from\s*['"][^'"]*\bcounted(?:\.ts)?['"]""")
 RUNS_ON_RECEIVER = re.compile(r"\.\s*(test|exec)\s*\(")
 TAKES_A_PATTERN = re.compile(r"\.\s*(match|matchAll|search|replace|replaceAll|split)\s*\(")
@@ -1091,5 +1097,5 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts]", file=sys.stderr)
+    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
     sys.exit(2)

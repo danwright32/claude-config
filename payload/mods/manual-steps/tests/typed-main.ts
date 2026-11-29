@@ -1,8 +1,10 @@
 // The typed command check as it was before #3865 (hooks/typed.ts at 2894f7b53), kept whole so the
 // tests can run it beside the check as it is: tests/typed.test.ts fails when this one holds a reply
-// that one passes. Nothing loads this file but the tests. It is never edited to follow hooks/typed.ts:
-// these six lines and the path of the waiting.ts import are all that differ from the file it was
-// copied from.
+// that one passes. Nothing loads this file but the tests. It is never edited to follow hooks/typed.ts.
+// It differs from the file it was copied from in this opening paragraph, the path of the waiting.ts
+// import, and the import of counted(), which every pattern is handed through where it runs so the
+// cost tests can count its steps (#3924). That changes no answer: tests/regex-work.test.ts runs every
+// reply of the three reviews through it counted and not, and finds the same answers.
 //
 // #3652: a slash command Dan has to type himself, handed over in a reply. On 2026-11-25 a session
 // told Dan his next move was to start `/plan-council`, with the brief in a code block near the end of
