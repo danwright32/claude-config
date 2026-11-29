@@ -1638,7 +1638,7 @@ held_push() {   # <kind> <log name> [setup run in the repo before the push]
 
 # The note is compared whole, with the heading of the list under it: its wording is the instruction,
 # so a row that matched pieces of it would pass with a sentence turned round.
-NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. When a heading below says it shows only the first part of its bytes, a listed path whose changes are not shown is still a change in this push. Judge it by its name and by the tests you are shown: when it is code a test should cover and no test shown is for it, count it as a change with no test seen. A path marked never shown is left out by rule and is not judged.
+NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. Not every listed path has its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in this push.
 PATHS THIS PUSH CHANGES (every one; a path this push removes is marked deleted):'
 under_subjects() {   # the first two lines under the last subject the judge was shown
   awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { next } on { print; n++; if (n == 2) exit }' "$JUDGE_LOG/call.1" 2>/dev/null
@@ -1906,6 +1906,52 @@ want_code 2 "#3901 beside a library with no note an untested change is still ref
 want_stderr "is older than the gate and holds no note" "#3901 the refusal says the library has no note"
 HOOK="$HOOK_NOW"
 
+# The list says what the WHOLE push does to each path, the command's own commit included. An earlier
+# commit of the push removes a file and the command adds a new file back at its path: the push ends
+# with the file there, so its line carries no deleted mark.
+mk_net_push() {   # $1 = repo  $2 = shell text run after a tested change and the removal are committed
+  (
+    cd "$1" || exit 1
+    mkdir -p lib tests
+    printf 'export const s = 1;\n' > lib/shared.js; git add lib/shared.js; git commit -qm "net base"; git push -q
+    printf 'export const o = 1;\n' > lib/own1.js; printf 'test("o", () => { expect(o).toBe(1); });\n' > tests/own1.test.js
+    git add lib/own1.js tests/own1.test.js; git rm -q lib/shared.js; git commit -qm "NET_REMOVE_SUBJECT remove shared"
+    eval "$2"
+  ) >/dev/null 2>&1
+}
+held_rules "NOTHING_MATCHES=none"
+JUDGE_LOG="$TMPROOT/judge-log-3901-back"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_net_push "$W" 'printf "export const back = 1;\n" > lib/shared.js'
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" \
+  run_hook "$W" "git add lib/shared.js && git commit -m readd && git push"
+shown "+export const back = 1;" "(control) the file the command adds back is in the code shown"
+if grep -qxF -- "${NOTE_3901%%$'\n'*}" "$JUDGE_LOG/call.1" 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 the note is not shown, whole, where the command adds back a file the push removed"; fi
+listed "lib/shared.js" "a file an earlier commit removed and the command adds back"
+unshown "lib/shared.js (deleted)" "a file the push ends with is not marked deleted"
+listed "lib/own1.js" "the other file of that push"
+# Where the code the gate reads and the tree the push delivers do not change the same paths, no list
+# can be true of both, so the judge gets no note and no list: what it reads is byte for byte what it
+# read before there was a note (the same gate beside a library with no note is handed the same
+# input). Here a commit adds a file and the command's commit removes it again.
+JUDGE_LOG="$TMPROOT/judge-log-3901-net"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_net_push "$W" 'printf "t\n" > lib/tmp.js; git add lib/tmp.js; git commit -qm "NET_ADD_SUBJECT add tmp"; git rm -q lib/tmp.js'
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git commit -m drop && git push"
+want_code 0 "#3901 a push whose net change cannot be listed is still judged, and passes"
+shown "NET_ADD_SUBJECT" "the subject is shown where the net change cannot be listed"
+note_absent "a file a commit adds and the command removes"
+if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass where the net change cannot be listed should say nothing, got [$OUT]"; fi
+case "$(ledger_last 14)" in
+  "no note on the commit subjects (the code this gate reads and the tree this push delivers do not change the same paths)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push whose net change cannot be listed should say so, got [$(ledger_last 14)]" ;;
+esac
+JUDGE_LOG_NET="$JUDGE_LOG"; JUDGE_LOG="$TMPROOT/judge-log-3901-net-oldlib"; mkdir -p "$JUDGE_LOG"
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git commit -m drop && git push"
+HOOK="$HOOK_NOW"
+if [ -s "$JUDGE_LOG/call.1" ] && cmp -s "$JUDGE_LOG/call.1" "$JUDGE_LOG_NET/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push whose net change cannot be listed should hand the judge the input it had before there was a note, byte for byte"; fi
+
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate
 # refused a new mod for them alone (a new guard, 2026-11-04, for hold.ts and skew.ts). A copy
@@ -2029,11 +2075,23 @@ W="$(mk_modkit_repo)"; put_copy "$W" hold.ts 'export const HOLD = 1\n'
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 0 "#2258 a mod with its own tested code and an identical copy passes"
 call_has "$JUDGE_LOG/call.1" "payload/mods/newmod/hooks/index.ts" "the mod's own code is judged"
-# The one line of the input that names the copy is its line in the list of every path the push
-# changes (#3901), marked as never shown: it is in no file list, no heading and no diff.
-copy_lines="$(P="$COPY/hold.ts" awk 'index($0, ENVIRON["P"]) { if ($0 == "  - " ENVIRON["P"] " (never shown: a copy counted as tested)") marked++; else other++ } END { print marked + 0, other + 0 }' "$JUDGE_LOG/call.1" 2>/dev/null)"
-if [ "$copy_lines" = "1 0" ]; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #2258 the counted copy is left out of what the judge reads: it should be named once, in the list of every path, marked never shown, and nowhere else, got [marked, elsewhere: $copy_lines]"; fi
+call_lacks "$JUDGE_LOG/call.1" "$COPY/hold.ts" "the counted copy is left out of what the judge reads"
+# claude-config#3901: a list of every path would name the copy, and a list without it would not be
+# every path. So this push gets no list and no note: the judge reads what it read before there was a
+# note, byte for byte (the same gate beside a library with no note is handed the same input), and
+# the record says why.
+note_absent "a push holding a copy counted as tested"
+case "$(ledger_last 14)" in
+  "no note on the commit subjects (this push holds a copy the gate counted as tested and does not show the judge)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push holding a counted copy should say why it had no note, got [$(ledger_last 14)]" ;;
+esac
+if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass with a counted copy in the push should say nothing, got [$OUT]"; fi
+JUDGE_LOG_COPY="$JUDGE_LOG"; JUDGE_LOG="$TMPROOT/judge-log-2258b-oldlib"; mkdir -p "$JUDGE_LOG"
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+HOOK="$HOOK_NOW"
+if [ -s "$JUDGE_LOG/call.1" ] && cmp -s "$JUDGE_LOG/call.1" "$JUDGE_LOG_COPY/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push holding a counted copy should hand the judge the input it had before there was a note, byte for byte"; fi
 
 # claude-config#2337: when the gate cannot read the tree or git fails part way, an otherwise
 # identical, tested copy counts as nothing and is judged as untested source (refused, as before

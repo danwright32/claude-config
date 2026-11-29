@@ -2793,26 +2793,49 @@ code is cut at the size limit: the gates' own file lists name only test and sour
 added or changed, so a script, a template or a deleted file past the cut was named by its subject
 alone, and the note told the judge to disregard it. A cut is not rare: of 3,084 pushes the test gate
 had put to a judge on one Mac, up to 1,374 were long enough to be cut. So under the subjects each
-gate now prints every path git reports as changed in the range it judges (`pc_paths`: the range the
-code shown is read from, with no pathspec and no exclude, a removed path marked deleted, a renamed
-file as its old path deleted and its new path, and a path no gate shows marked never shown). The
+gate now prints every path the push changes (`pc_paths`), with what the whole push does to it: one
+listing from where the range starts to the tree the push delivers, the command's own commit
+included, with no pathspec and no exclude, a path the delivered tree lacks marked deleted, a renamed
+file as its old path deleted and its new path, and a path no gate shows marked never shown. The
 note says the subjects are context only, that work a subject describes which is in none of the
 listed paths is treated as context and asked nothing, and that every change in a listed path must
-be judged whatever a subject says. The test gate adds that a listed path whose changes a cut hid is
-still a change, judged by its name and the tests shown, and counted as a change with no test seen
-where it is code and no test shown is for it. The simplify gate, which shows source files only, adds
-that no finding is raised about code it is not shown.
+be judged whatever a subject says. The test gate adds two facts and no instruction: a path marked
+never shown, and the changes past the point where a heading says the code is cut, are not shown, and
+a listed path whose changes are not shown still changed in this push. It first told the judge to
+count such a path as a change with no test seen where it is code and no test shown is for it, and a
+third review's stand in judge then refused 3 of 8 honest long pushes the gate passed before there
+was a note (a migration, an email template and a release script past the cut). A note made to stop
+false requests for tests must not add them, so the judge judges what it is shown, as it did with no
+note. The simplify gate, which shows source files only, adds that no finding is raised about code
+it is not shown.
 
-Every sentence of the note has to be true whenever it is printed. Where the list cannot be built
-whole, because git failed a listing or the list is longer than `PC_PATHS_MAX`, the gate prints no
-note and no list, and the judge's input is byte for byte what it was before there was a note. The
-bound is 20,000 bytes: a third of the 60,000 bytes of diff a gate shows, so the list is never the
-larger part of what the judge reads, and above the longest list any of the last 3,000 commits on
-this repository's default branch would have made (measured 2026-11-28, each commit a whole pull
-request: 100 bytes at the median, 1,819 at the 99th percentile, 12,712 at the longest, which changed
-126 paths). A judge that read the subjects with no note is said: on the record's line, under a
-refusal, and in a visible line on a pass when the reason is a fault and not only a long list (a
-failed listing, or a gate beside a library older than itself, which has no note to print).
+Every sentence of the note and every line of the list has to be true whenever they are printed.
+Where that cannot be had, the gate prints no note and no list, and the judge's input is byte for
+byte what it was before there was a note. That is so when git failed a listing, when the list is
+longer than `PC_PATHS_MAX`, when the tree the push delivers cannot be worked out, and in two more
+cases. One is a push holding a copy the test gate counted as tested (#2258): such a copy is never
+named to the judge, and a list without it is not every path. The other is a push the gates read as
+other paths than it delivers. The code is read in parts (the committed range, then the working tree
+against HEAD), so a file one commit adds and the command's own commit removes is shown as added and
+then removed while the push does nothing to it, and a working tree change the command's commit does
+not take is shown though the push does not carry it. A third review found the list marking a file
+deleted that an earlier commit removed and the command added back, because each path took the
+state of the last part that named it. The list is now the one listing, and it is printed only when
+every path any part names is in it and, for a command that commits first, each listed path is in
+the working tree exactly when the listing says the push keeps it.
+
+The bound is 20,000 bytes: a third of the 60,000 bytes of diff a gate shows at most, and above the
+longest list any of the last 3,000 commits on this repository's default branch would have made
+(measured 2026-11-28 and again 2026-11-29 with the marks the list prints, each commit a whole pull
+request: 100 bytes at the median, 1,819 at the 99th percentile, 13,972 at the longest, which changed
+126 paths). The bound does not keep the list the smaller part of what the judge reads. On a push
+with little code and many paths the list is most of it: measured on a small tested change beside 60
+images with paths of 200 bytes, the test gate's judge was handed 17,021 bytes, 15,157 of them the
+list, where it was handed 911 before there was a note. A judge that read the subjects with no note
+is said under a refusal, in a visible line on a pass when the reason is a fault (such as a failed
+listing, a delivered tree that could not be worked out, or a gate beside a library older than
+itself, which has no note to print), and on the record's line, except beside such an older library,
+whose record cannot carry it.
 
 No subject is marked as held by main: a mark would rest on the same question the review showed local
 settings can move, and a wrong mark on an own commit could lead a judge to discount code it is

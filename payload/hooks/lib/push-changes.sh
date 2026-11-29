@@ -332,10 +332,11 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # The note rests on a list, never on the code shown. The code is cut at a size limit, and the gates'
 # own file lists name only test and source files, so a script, a template or a deleted file past the
 # cut is named by its subject alone, and a note resting on the code shown would tell the judge to
-# disregard that change. So the judge is given every path of the range the code is read from
-# (pc_paths), and the note says a subject is context only where its work is in none of them. Each
-# sentence has to be true whenever the note is printed, so where that list cannot be built whole
-# the gate prints no note and no list, and the judge reads the subjects with no word about them.
+# disregard that change. So the judge is given every path the push changes (pc_paths), and the note
+# says a subject is context only where its work is in none of them. Each sentence has to be true
+# whenever the note is printed, so where that list cannot be built whole, or cannot be true of the
+# push and of the code read at once, the gate prints no note and no list, and the judge reads
+# exactly what it read before there was a note.
 # The list is as right as git's reading of the range: a local merge driver that keeps an edit out
 # of the code keeps its path out of the list too (claude-config#3908). The last sentence of
 # PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
@@ -344,48 +345,84 @@ PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The 
 # What each gate adds, since they show different parts of the push. The test gate shows the tests and
 # the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
 # The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
-# shows the judge that word.
-PC_NOTE_TESTS='When a heading below says it shows only the first part of its bytes, a listed path whose changes are not shown is still a change in this push. Judge it by its name and by the tests you are shown: when it is code a test should cover and no test shown is for it, count it as a change with no test seen. A path marked never shown is left out by rule and is not judged.'
+# shows the judge that word. Its sentences state facts only. They never say how to count a path
+# whose changes are not shown, as tested or as untested: told to count it as untested, a judge
+# refuses a long push for a migration or a template past the cut that it passed before there was a
+# note, so it judges what it is shown, as it did then.
+PC_NOTE_TESTS='Not every listed path has its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in this push.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
 PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.'
 
-# The longest list of paths a judge is handed, in bytes: a third of the diff a gate shows, so the
-# list is never the larger part of what the judge reads, and above the longest list a whole pull
-# request merged into this repository would have made (DESIGN.md has the measurement).
+# The longest list of paths a judge is handed, in bytes: a third of the most diff a gate shows, and
+# above the longest list a whole pull request merged into this repository would have made. It does
+# not keep the list the smaller part of what the judge reads: on a push of little code and many
+# paths the list is most of it (measured worst case, 15,157 of 17,021 bytes; DESIGN.md has both
+# measurements).
 PC_PATHS_MAX=20000
 
-# Every path the push changes, one "  - <path>" a line in byte order, from the same range pc_diff
-# reads: the committed range from PC_FROM and, when the command commits first, the index and the
-# working tree against HEAD, with every file of PC_FILES. No pathspec, no exclude and no rename
-# pairing, so a renamed file is its old path deleted and its new path. A path the push removes is
-# marked "(deleted)". A path no gate ever shows (PC_EXCLUDES) and a path the calling gate left out
-# as tested ($1, one a line) are marked "never shown", so the judge can tell them from a path the
-# size cut hid. Runs inside a command substitution, so the status is the only channel:
-#   3  git failed listing the committed range     7  the list is longer than PC_PATHS_MAX
-#   4  git failed listing the pending commit      8  the list came back empty
+# Every path the push changes, one "  - <path>" a line in byte order, with what the WHOLE push does
+# to it: one listing, from where the range starts (PC_FROM) to the tree the push delivers
+# (pc_push_tree), which for a command that commits first is the tree that commit will make. No
+# pathspec, no exclude and no rename pairing, so a renamed file is its old path deleted and its new
+# path. A path the delivered tree lacks is marked "(deleted)", and a path no gate ever shows
+# (PC_EXCLUDES) is marked "never shown".
+#
+# The list is given only where it is true of the code the gates read as well. That code is read in
+# parts (the committed range, then the working tree against HEAD, then each new file of PC_FILES),
+# so a path one part removes and another adds back is in it twice, and the working tree can hold a
+# change the command's commit does not take. So every path any of those parts names must be in the
+# one listing, and when the command commits first a listed path must be in the working tree exactly
+# when the listing says the push keeps it. Where they disagree no list is true of both, and there
+# is none. A path the calling gate counted as tested and does not show ($1, one a line) is never
+# named to the judge, and a list without it is not every path, so with any such path there is none.
+# Runs inside a command substitution, so the status is the only channel:
+#   3  git failed listing the committed range     10  the push holds a path the gate counted as tested
+#   4  git failed listing the pending commit      11  the code read and the delivered tree disagree
+#   7  the list is longer than PC_PATHS_MAX       12  the delivered tree could not be worked out
+#   8  the list came back empty
 # pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
 pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
-  local committed="" staged="" pending="" raw p s x pat mark out="" counted="${1:-}"
-  if [ -n "${PC_FROM:-}" ]; then
-    committed="$(git diff --name-status --no-renames "$PC_FROM" HEAD 2>/dev/null)" || return 3
+  local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark out=""
+  [ -z "${1:-}" ] || return 10
+  [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ] && chain=1
+  if [ "$chain" -eq 1 ]; then
+    tree="$(pc_push_tree)"
+    [ -n "$tree" ] || return 12
+    if [ -n "$from" ]; then
+      seen="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
+    else
+      from=HEAD
+    fi
+    net="$(git diff --name-status --no-renames "$from" "$tree" 2>/dev/null)" || return 4
+    part="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
+    seen="$seen"$'\n'"$part"
+    part="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
+    seen="$seen"$'\n'"$part"
+  else
+    [ -n "$from" ] || return 8
+    net="$(git diff --name-status --no-renames "$from" HEAD 2>/dev/null)" || return 3
   fi
-  if [ "${PC_COMMIT_IN_CHAIN:-0}" -eq 1 ]; then
-    staged="$(git diff --cached --name-status --no-renames 2>/dev/null)" || return 4
-    pending="$(git diff --name-status --no-renames HEAD 2>/dev/null)" || return 4
-  fi
-  # One status a path, the last listing that names it winning: PC_FILES first (present), then the
-  # committed range, the index and the working tree. The list goes in through the environment, as in
-  # pc_diff. A failed join leaves nothing, which is status 8 below.
+  # The one listing, then a line holding no tab, then what the code is read from. Every path of the
+  # second part, and of PC_FILES, must be in the first. PC_FILES goes in through the environment, as
+  # in pc_diff.
   raw="$(PC_WANT="${PC_FILES:-}" LC_ALL=C awk -F '\t' '
-    BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") st[a[i]] = "M" }
-    NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); st[p] = substr($1, 1, 1) }
-    END { for (p in st) print p "\t" st[p] }' <<< "$committed"$'\n'"$staged"$'\n'"$pending" | LC_ALL=C sort)" || true
+    BEGIN { n = split(ENVIRON["PC_WANT"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") need[a[i]] = 1 }
+    $0 == "//" { second = 1; next }
+    NF >= 2 { p = $0; sub(/^[^\t]*\t/, "", p); if (second) need[p] = 1; else st[p] = substr($1, 1, 1) }
+    END { for (p in need) if (!(p in st)) exit 1; for (p in st) print p "\t" st[p] }' <<< "$net"$'\n'"//"$'\n'"$seen")" || return 11
   [ -n "$raw" ] || return 8
   # Before the marks are worked out, so a push of many thousand paths costs one comparison.
   [ "${#raw}" -le "$PC_PATHS_MAX" ] || return 7
+  raw="$(LC_ALL=C sort <<< "$raw")"
   while IFS=$'\t' read -r p s; do
     [ -n "$p" ] || continue
     mark=""
+    if [ "$chain" -eq 1 ]; then
+      # A path git printed in quotes cannot be looked up as printed, so its state is not known.
+      case "$p" in '"'*) return 11 ;; esac
+      if [ -e "$p" ] || [ -L "$p" ]; then [ "$s" != D ] || return 11
+      else [ "$s" = D ] || return 11; fi
+    fi
     if [ "$s" = D ]; then
       mark=" (deleted)"
     else
@@ -394,9 +431,6 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
         # shellcheck disable=SC2254
         case "$p" in $pat) mark=" (never shown: a generated, lock or image file)"; break ;; esac
       done
-      if [ -z "$mark" ]; then
-        case $'\n'"$counted"$'\n' in *$'\n'"$p"$'\n'*) mark=" (never shown: a copy counted as tested)" ;; esac
-      fi
     fi
     out="$out  - $p$mark"$'\n'
   done <<< "$raw"
@@ -412,6 +446,9 @@ pc_paths_failure() {   # $1 = the status
     7) printf 'the list of every path this push changes is longer than %s bytes' "$PC_PATHS_MAX" ;;
     8) printf 'the list of every path this push changes came back empty' ;;
     9) printf 'the shared library holds no note for this gate' ;;
+    10) printf 'this push holds a copy the gate counted as tested and does not show the judge' ;;
+    11) printf 'the code this gate reads and the tree this push delivers do not change the same paths' ;;
+    12) printf 'the tree this push delivers could not be worked out' ;;
     *) printf 'the list of every path this push changes could not be built (status %s)' "$1" ;;
   esac
 }
@@ -439,7 +476,9 @@ pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show
 #   PC_NOTE_OFF    why there is no block, empty when there is one; pc_record puts it on every line
 #                  written after this, and a gate's refusal says it
 #   PC_NOTE_FAULT  1 when that reason is a fault a person should look into (git failed, nothing
-#                  listed, no wording) and 0 when it is only a list too long to show
+#                  listed, no wording, no delivered tree) and 0 when the push is only one no list
+#                  can be given for: too long, holding a counted copy, or read as other paths than
+#                  it delivers
 # A gate sets these three itself, with its own reason, when this function is not there to call: a
 # library older than the gate beside it.
 pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not show, one a line
@@ -452,7 +491,7 @@ pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not 
   fi
   [ "$rc" -ne 0 ] || rc=8
   PC_NOTE_BLOCK=""; PC_NOTE_OFF="$(pc_paths_failure "$rc")"
-  [ "$rc" -eq 7 ] || PC_NOTE_FAULT=1
+  case "$rc" in 7|10|11) ;; *) PC_NOTE_FAULT=1 ;; esac
   return 0
 }
 

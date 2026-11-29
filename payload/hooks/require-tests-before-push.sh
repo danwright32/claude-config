@@ -764,10 +764,11 @@ earlier_str=""
 [ -n "$earlier_list" ] && earlier_str="$(printf 'TEST FILES ALREADY ON THIS BRANCH, pushed earlier (they count as tests too):\n%s' "$earlier_list")"$'\n'
 # The note on how to read the subjects sits right under them, with the list of every path it rests
 # on (lib/push-changes.sh, #3901). Only this first reading names changes, so the further readings,
-# which judge its numbered list, do not carry it. Where the list could not be built whole, or the
-# library beside this gate is older than the gate and has no note, the judge is shown neither, and
-# PC_NOTE_OFF says why: every record and refusal after this carries it, and a pass says it too when
-# it is a fault and not only a long list (PC_NOTE_FAULT).
+# which judge its numbered list, do not carry it. Where the list could not be built whole and true
+# (pc_paths says when: among them a push holding a copy counted as tested, which is never named to
+# the judge), or the library beside this gate is older than the gate and has no note, the judge is
+# shown neither, and PC_NOTE_OFF says why: every record and refusal after this carries it, and a
+# pass says it too when it is a fault (PC_NOTE_FAULT).
 PC_NOTE_BLOCK=""; PC_NOTE_FAULT=1
 PC_NOTE_OFF="lib/push-changes.sh beside this gate is older than the gate and holds no note"
 if declare -F pc_subjects_note_set >/dev/null 2>&1; then

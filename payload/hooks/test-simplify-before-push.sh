@@ -290,6 +290,42 @@ want_code 2 "#3901 beside a library with no note a finding still blocks"
 want_stderr "is older than the gate and holds no note" "#3901 the block says the library has no note"
 HOOK="$HOOK_NOW"
 
+# The list says what the WHOLE push does to each path, the command's own commit included: a file an
+# earlier commit of the push removed and the command adds back is listed with no deleted mark.
+mk_net_push() {   # $1 = repo  $2 = shell text run after an own change and the removal are committed
+  ( cd "$1" && mkdir -p lib && printf 'def shared():\n    return 1\n' > lib/shared.py && git add lib/shared.py \
+      && git commit -qm "net base" && git push -q && printf 'def own():\n    return 1\n' > lib/own.py && git add lib/own.py \
+      && git rm -q lib/shared.py && git commit -qm "NET_REMOVE_SUBJECT remove shared" && eval "$2" ) >/dev/null 2>&1
+}
+W="$(mk_repo)"; mk_net_push "$W" 'printf "def back():\n    return 2\n" > lib/shared.py'
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git add lib/shared.py && git commit -m readd && git push"
+if grep -q '^+def back():' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 (control) the file the command adds back should be in the source diff"; fi
+note_shown "the note is shown where the command adds back a file the push removed"
+listed "lib/shared.py" "a file an earlier commit removed and the command adds back"
+if grep -qF 'lib/shared.py (deleted)' "$JUDGE_IN" 2>/dev/null; then fail=$((fail+1)); echo "FAIL: #3901 a file the push ends with is marked deleted"; else pass=$((pass+1)); fi
+# Where the code this gate reads and the tree the push delivers do not change the same paths (a
+# commit adds a file and the command's commit removes it), there is no note and no list, the judge
+# reads what it read before there was a note, byte for byte, and the record says why.
+W="$(mk_repo)"; mk_net_push "$W" 'printf "def tmp():\n    return 3\n" > lib/tmp.py; git add lib/tmp.py; git commit -qm "NET_ADD_SUBJECT add tmp"; git rm -q lib/tmp.py'
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git commit -m drop && git push"
+want_code 0 "#3901 a push whose net change cannot be listed is still judged"
+want_silent "#3901 a pass where the net change cannot be listed"
+note_absent "a file a commit adds and the command removes"
+case "$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)" in
+  "no note on the commit subjects (the code this gate reads and the tree this push delivers do not change the same paths)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push whose net change cannot be listed should say so, got [$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)]" ;;
+esac
+cp "$JUDGE_IN" "$TMPROOT/judge-in-net" 2>/dev/null
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git commit -m drop && git push"
+HOOK="$HOOK_NOW"
+if [ -s "$JUDGE_IN" ] && cmp -s "$JUDGE_IN" "$TMPROOT/judge-in-net"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push whose net change cannot be listed should hand the simplify judge the input it had before there was a note, byte for byte"; fi
+
 # --- the judge runs isolated: --setting-sources local keeps the global config out -----------------
 W="$(mk_repo)"; seed_source "$W"
 rm -f "$ARGS_FILE"

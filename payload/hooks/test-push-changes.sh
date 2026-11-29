@@ -258,7 +258,7 @@ else ok; fi
 # The note the gates print under the subjects, compared whole, so a sentence turned round is seen:
 # the wording is the instruction, and a row matching pieces of it passes with its meaning reversed.
 NOTE_WANT='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
-NOTE_TESTS_WANT='When a heading below says it shows only the first part of its bytes, a listed path whose changes are not shown is still a change in this push. Judge it by its name and by the tests you are shown: when it is code a test should cover and no test shown is for it, count it as a change with no test seen. A path marked never shown is left out by rule and is not judged.'
+NOTE_TESTS_WANT='Not every listed path has its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in this push.'
 NOTE_SIMPLIFY_WANT='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.'
 if [ "${PC_MESSAGES_NOTE:-}" = "$NOTE_WANT" ]; then ok
 else no "#3901 the note on the commit subjects is not the wording agreed, got [${PC_MESSAGES_NOTE:-}]"; fi
@@ -267,6 +267,12 @@ else no "#3901 a gate's own sentences of the note are not the wording agreed, go
 # The note rests on the list, never on the code shown, which is cut at a size limit.
 case "${PC_MESSAGES_NOTE:-} ${PC_NOTE_TESTS:-} ${PC_NOTE_SIMPLIFY:-}" in
   *"and nothing else"*|*"the code shown below, and"*|*"is not a change in this push: do not"*) no "#3901 the note should claim nothing about the push that rests on the code shown" ;;
+  *) ok ;;
+esac
+# A path whose changes the judge is not shown is stated as a fact. The note never tells the judge
+# how to count it, as tested or as untested: it judges what it is shown, as it did with no note.
+case "${PC_NOTE_TESTS:-}" in
+  *"count it"*|*"no test seen"*|*"is not judged"*|*"Judge it by"*) no "#3901 the test gate's sentences should not say how to count a path whose changes are not shown, got [${PC_NOTE_TESTS:-}]" ;;
   *) ok ;;
 esac
 
@@ -280,14 +286,23 @@ L="$(mk_repo)"
 LIST_WANT='  - README.md (deleted)
   - a dir/b c.md
   - lib/a.js
-  - lib/kit.ts (never shown: a copy counted as tested)
+  - lib/kit.ts
   - yarn.lock (never shown: a generated, lock or image file)
   - zz/tool.sh'
 ( cd "$L" && pc_resolve "git push" >/dev/null 2>&1
-  pc_paths "lib/kit.ts"; echo "rc=$?" ) > "$TMPROOT/paths-out" 2>/dev/null
+  pc_paths; echo "rc=$?" ) > "$TMPROOT/paths-out" 2>/dev/null
 if [ "$(cat "$TMPROOT/paths-out")" = "$LIST_WANT
 rc=0" ]; then ok
 else no "#3901 pc_paths should list every path the push changes with its mark, got [$(cat "$TMPROOT/paths-out")]"; fi
+# A path the gate counted as tested and does not show the judge is never named to it. A list that
+# left it out would not be every path, so there is no list at all, and so no note: status 10, nothing
+# printed, and a reason that is no fault.
+( cd "$L" && pc_resolve "git push" >/dev/null 2>&1; PC_GATE=tests
+  pc_paths "lib/kit.ts" > "$TMPROOT/paths-counted"; echo "$?" > "$TMPROOT/paths-counted-rc"
+  pc_subjects_note_set "lib/kit.ts"; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-counted-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/paths-counted-rc")" = 10 ] && [ ! -s "$TMPROOT/paths-counted" ] \
+   && [ "$(cat "$TMPROOT/note-counted-set")" = "|this push holds a copy the gate counted as tested and does not show the judge|0" ]; then ok
+else no "#3901 a push holding a copy counted as tested should get no list and no note, got rc [$(cat "$TMPROOT/paths-counted-rc")] list [$(cat "$TMPROOT/paths-counted")] set [$(cat "$TMPROOT/note-counted-set")]"; fi
 # A renamed file is its old path deleted and its new path, so neither name is lost.
 ( cd "$L" && git push -q origin HEAD && git mv zz/tool.sh zz/moved.sh && git commit -qm "RENAME_SUBJECT" ) >/dev/null 2>&1
 ( cd "$L" && pc_resolve "git push" >/dev/null 2>&1; pc_paths ) > "$TMPROOT/paths-rename" 2>/dev/null
@@ -302,11 +317,16 @@ if grep -qx '  - lib/new.js' "$TMPROOT/paths-pending" && grep -qx '  - lib/a.js 
    && grep -qx '  - zz/moved.sh' "$TMPROOT/paths-pending"; then ok
 else no "#3901 a command that commits first should list what the commit takes beside the committed range, got [$(cat "$TMPROOT/paths-pending")]"; fi
 # The bound is on the list as printed, to the byte: a list of exactly PC_PATHS_MAX bytes is given,
-# one byte more is status 7 with nothing printed. PC_FILES alone is the list here, so its size is set.
+# one byte more is status 7 with nothing printed. Two files of 15 bytes are a list of 40, and the
+# second renamed to 16 bytes makes it 41.
 if [ "${PC_PATHS_MAX:-}" = 20000 ]; then ok; else no "#3901 the longest list a judge is handed should be 20000 bytes, got [${PC_PATHS_MAX:-}]"; fi
-( PC_FROM=""; PC_COMMIT_IN_CHAIN=0; PC_PATHS_MAX=40
-  PC_FILES="$(printf 'aaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbb')"; pc_paths > "$TMPROOT/bound-at"; echo "$?" > "$TMPROOT/bound-at-rc"
-  PC_FILES="$(printf 'aaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbb')"; pc_paths > "$TMPROOT/bound-over"; echo "$?" > "$TMPROOT/bound-over-rc" ) 2>/dev/null
+B="$(mk_repo)"
+( cd "$B" && printf 'a\n' > aaaaaaaaaaaaaaa && printf 'b\n' > bbbbbbbbbbbbbbb && git add -A && git commit -qm "two" ) >/dev/null 2>&1
+( cd "$B" && pc_resolve "git push" >/dev/null 2>&1; PC_PATHS_MAX=40
+  pc_paths > "$TMPROOT/bound-at"; echo "$?" > "$TMPROOT/bound-at-rc" ) 2>/dev/null
+( cd "$B" && git mv bbbbbbbbbbbbbbb bbbbbbbbbbbbbbbb && git commit -qm "longer" ) >/dev/null 2>&1
+( cd "$B" && pc_resolve "git push" >/dev/null 2>&1; PC_PATHS_MAX=40
+  pc_paths > "$TMPROOT/bound-over"; echo "$?" > "$TMPROOT/bound-over-rc" ) 2>/dev/null
 if [ "$(cat "$TMPROOT/bound-at-rc")" = 0 ] && [ "$(wc -c < "$TMPROOT/bound-at" | tr -d ' ')" = 40 ] \
    && [ "$(cat "$TMPROOT/bound-over-rc")" = 7 ] && [ ! -s "$TMPROOT/bound-over" ]; then ok
 else no "#3901 a list of exactly the bound should be given and one byte more refused with nothing printed, got rc [$(cat "$TMPROOT/bound-at-rc") $(cat "$TMPROOT/bound-over-rc")] sizes [$(wc -c < "$TMPROOT/bound-at") $(wc -c < "$TMPROOT/bound-over")]"; fi
@@ -340,6 +360,80 @@ else no "#3901 a gate the note has no wording for should get no note, got rc [$(
 # A list over the bound is no block, with a reason that is not a fault.
 if [ "$(cat "$TMPROOT/note-long-set")" = "|the list of every path this push changes is longer than 10 bytes|0" ]; then ok
 else no "#3901 a list over the bound should leave no block and a reason that is no fault, got [$(cat "$TMPROOT/note-long-set")]"; fi
+
+# ---- the list says the NET state of each path, over the whole push (claude-config#3901) -----------
+# The list is read from where the range starts to the tree the push delivers, the command's own
+# commit included, so a path's line is what the whole push does to it and never what one part did.
+# mk_net: a repo whose remote holds lib/shared.js, then $1 run in it.
+mk_net() {   # $1 = shell text run in the repo after the base is pushed
+  local w; w="$(mk_repo)"
+  ( cd "$w" && mkdir -p lib && printf 'export const s = 1;\n' > lib/shared.js && git add lib/shared.js \
+      && git commit -qm "net base" && git push -q origin HEAD && eval "$1" ) >/dev/null 2>&1
+  printf '%s' "$w"
+}
+net_paths() {   # $1 = repo  $2 = command  ->  the list, then rc=<status>
+  ( cd "$1" && pc_resolve "$2" >/dev/null 2>&1; pc_paths; echo "rc=$?" ) 2>/dev/null
+}
+net_is() {   # $1 = what net_paths gave  $2 = what it should give  $3 = label
+  if [ "$1" = "$2" ]; then ok; else no "#3901 $3, got [$1]"; fi
+}
+OWN_ONLY='  - lib/own.js
+rc=0'
+# An earlier commit of the push removes a file and the command adds a new file back at its path:
+# the push ends with the file there, so it is not marked deleted.
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git rm -q lib/shared.js && git commit -qm "remove shared" && printf "export const back = 1;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/shared.js && git commit -m readd && git push")" '  - lib/own.js
+  - lib/shared.js
+rc=0' "a file an earlier commit removed and the command adds back should be listed and not marked deleted"
+# Added back with the bytes the base has: the push does not change the path, yet the code is read
+# as a removal and a new file. The two do not agree, so there is no list (status 11).
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git rm -q lib/shared.js && git commit -qm "remove shared" && printf "export const s = 1;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/shared.js && git commit -m readd && git push")" 'rc=11' \
+  "a file removed and added back unchanged should give no list, since the code read shows a change the push does not make"
+# Added by one commit and removed by a later one: the push does nothing to the path and the code
+# read shows nothing of it, so it is not listed.
+N="$(mk_net 'printf "t\n" > lib/tmp.js && printf "x\n" > lib/own.js && git add lib && git commit -qm "add tmp" && git rm -q lib/tmp.js && git commit -qm "drop tmp"')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" "a file one commit adds and a later commit removes should not be listed"
+# Added by a commit and removed by the command's own commit: the code read shows it added and then
+# removed while the push does nothing to it, so there is no list.
+N="$(mk_net 'printf "t\n" > lib/tmp.js && printf "x\n" > lib/own.js && git add lib && git commit -qm "add tmp" && git rm -q lib/tmp.js')"
+net_is "$(net_paths "$N" "git commit -m drop && git push")" 'rc=11' "a file a commit adds and the command removes should give no list"
+# Renamed and renamed back, by two commits: neither path is listed. By a commit and the command: no list.
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git mv lib/shared.js lib/moved.js && git commit -qm "move" && git mv lib/moved.js lib/shared.js && git commit -qm "move back"')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" "a file renamed and renamed back by two commits should not be listed under either name"
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git mv lib/shared.js lib/moved.js && git commit -qm "move" && git mv lib/moved.js lib/shared.js')"
+net_is "$(net_paths "$N" "git commit -m back && git push")" 'rc=11' "a file a commit renames and the command renames back should give no list"
+# Changed and changed back to the base's bytes, by two commits: not listed. By a commit and the command: no list.
+N="$(mk_net 'printf "x\n" > lib/own.js && printf "export const s = 2;\n" > lib/shared.js && git add lib && git commit -qm "change" && printf "export const s = 1;\n" > lib/shared.js && git commit -qam "change back"')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" "a file changed and changed back by two commits should not be listed"
+N="$(mk_net 'printf "x\n" > lib/own.js && printf "export const s = 2;\n" > lib/shared.js && git add lib && git commit -qm "change" && printf "export const s = 1;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/shared.js && git commit -m back && git push")" 'rc=11' "a file a commit changes and the command changes back should give no list"
+# The command's commit leaves out a tracked file the working tree changed: the code is read from the
+# whole working tree, so it shows a change the push does not carry, and there is no list.
+N="$(mk_net 'printf "p\n" > lib/pend.js && printf "export const s = 3;\n" > lib/shared.js')"
+net_is "$(net_paths "$N" "git add lib/pend.js && git commit -m pend && git push")" 'rc=11' \
+  "a working tree change the command's commit does not take should give no list"
+# A file the range changed is gone from the working tree, and the commit does not take its removal:
+# the push still delivers the file while the code read shows it removed, so there is no list.
+N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "change" && rm lib/shared.js && printf "p\n" > lib/pend.js')"
+net_is "$(net_paths "$N" "git add lib/pend.js && git commit -m pend && git push")" 'rc=11' \
+  "a file the push delivers but the working tree lacks should give no list"
+# The control for the three above: a command whose commit takes everything the working tree changed
+# is listed, each path once, with what the whole push does to it.
+N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "change" && rm lib/shared.js && printf "p\n" > lib/pend.js')"
+net_is "$(net_paths "$N" "git add -A && git commit -m all && git push")" '  - lib/pend.js
+  - lib/shared.js (deleted)
+rc=0' "(control) a command that commits the whole working tree should be listed"
+# The tree the push delivers cannot be worked out (no folder for the copy of the index): status 12.
+net_is "$( cd "$N" && pc_resolve "git add -A && git commit -m all && git push" >/dev/null 2>&1; TMPDIR="$TMPROOT/no-such-folder" pc_paths 2>/dev/null; echo "rc=$?" )" 'rc=12' \
+  "a push whose tree cannot be worked out should give no list"
+# Each reason is worded, and only a fault is marked as one.
+( cd "$N" && pc_resolve "git add lib/pend.js && git commit -m pend && git push" >/dev/null 2>&1; PC_GATE=tests
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-net-set"
+  TMPDIR="$TMPROOT/no-such-folder" pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-tree-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/note-net-set")" = "|the code this gate reads and the tree this push delivers do not change the same paths|0" ] \
+   && [ "$(cat "$TMPROOT/note-tree-set")" = "|the tree this push delivers could not be worked out|1" ]; then ok
+else no "#3901 a net state that cannot be worked out should leave no block and say why, got [$(cat "$TMPROOT/note-net-set")] and [$(cat "$TMPROOT/note-tree-set")]"; fi
 
 # An ordinary branch lists its subject as before.
 P="$(mk_repo)"
