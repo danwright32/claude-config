@@ -9753,8 +9753,9 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   `tools` key. For the requests after one with none, no tool list is counted, and
   SNAPSHOT gives their number as `requests_without_tool_list` beside the system prompt and tool
   list tokens. Whether those requests were sent tools is not known, so for them the figure is a
-  lower bound. That differs from the issue's wording, which left the snapshot out;
-  leaving it out took the interactive estimate on PostRoll from 0.93 to 0.68. Thinking that a
+  lower bound. That differs from the issue's wording, which left the snapshot out; leaving it out
+  puts the interactive estimate on PostRoll at 0.68, against 0.84 with it (personal MacBook,
+  2026-11-25, window 25 October to 25 November 2026). Thinking that a
   transcript stores empty (a signature only) is inferred from the reply's `output_tokens` less
   what it shows, and reported on its own INFERRED line with the ratio it would give, never inside
   the KIND line's estimate. HOOK lines list the hooks carried most; one Claude Code recorded only
