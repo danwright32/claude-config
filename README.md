@@ -12993,6 +12993,12 @@ A refused or failed mod's line carries three verdict lines at most, so the engin
 kept too, one file per failure in `~/.cache/claude-config/mod-test-failures` (outside the config, which
 syncs), and the line ends `whole output kept in <file>`, so a failure seen once can still be read
 afterwards (#1788, L297). A copy stays 30 days, or while it is one of the newest 3 of its own mod and check, under 20 MB in all (#2959); a passing run writes nothing.
+For a failed `claude plugin test` those verdict lines are the test runner's `(fail)` rows and its
+count of failures, never a passing row whatever its test is named, and under the line come what each
+failing test printed, the file it is in and the totals, at most 20 lines, each set after
+`check-mods:   ` (#3924). That reaches the run's own output, the job log on GitHub's runner, where
+the kept file goes with the runner: before it, the manual steps mod's passing tests named "refused"
+filled the three lines, and five failures in a day never said which test failed.
 `CHECK_MODS_FAILURE_OUTPUT` moves the folder, or set empty keeps nothing and the line says so.
 `tests/mods-harness.sh` points it at its own throwaway folder for every fixture of the mods suites,
 and leaves only the real tree parts' runs over the real `payload/mods` writing to the real one.

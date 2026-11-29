@@ -191,6 +191,93 @@ printf '%s\n' "$out" | grep 'redtest-prune' | grep -q 'whole output not kept: CH
   && check "#1788 set empty, nothing is kept and the line says so" ok \
   || check "#1788 set empty, nothing is kept and the line says so" "out=$out"
 
+# 3d. A failed mod test's line names the tests that failed, and what each printed reaches the run's
+#     own output, never only a file on the machine that ran it (#3924). The stub prints the engine's
+#     own format, read from a failing copy of the manual steps mod on Claude Code 2.1.332: a (fail)
+#     row with its message indented under it, passing rows around it, and the totals last. The
+#     passing rows come first and their names say "refused", as the manual steps mod's do: the
+#     runner's line printed three of them, and which test failed was never known.
+FAKE3D="$TMPROOT/claude-3d"
+cat > "$FAKE3D" <<'STUB'
+#!/bin/bash
+[ "$1" = --version ] && { echo "2.1.291 (Claude Code)"; exit 0; }
+pass_rows(){ for i in $(seq 1 "$1"); do printf '(pass) %s > row %s is refused when it should be [0.%sms]\n' "$2" "$i" "$i"; done; }
+case "$1 $2" in
+  "plugin validate") echo 'Validation passed' ;;
+  "plugin test") case "$3" in
+      *redtest-named*)
+        printf '\ntests/card.test.ts:\n'; pass_rows 3 card
+        printf '\ntests/typed.test.ts:\n'; pass_rows 40 typed
+        printf '(fail) typedCommands, the cost of a long reply > a run of spaces costs what it cost before [52.10ms]\n'
+        printf '  AssertionError: expect(received).toBeLessThan()\n  \n  Expected: < 1.25\n  Received: 1.37\n'
+        pass_rows 200 more
+        printf '\ntests/waiting.test.ts:\n'; pass_rows 30 waiting
+        printf '\n 272 pass\n 1 fail\nRan 273 tests across 3 files. [12.63s]\n'; exit 1 ;;
+      *redtest-flood*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 5 a
+        printf '(fail) a > the first failing test [1.00ms]\n  AssertionError: the first message\n'
+        for i in $(seq 1 2000); do printf '  flood line %s of the first failure\n' "$i"; done
+        pass_rows 5 b
+        printf '(fail) a > the second failing test [2.00ms]\n  AssertionError: the second message\n'
+        for i in $(seq 1 2000); do printf '  flood line %s of the second failure\n' "$i"; done
+        printf '\n 10 pass\n 2 fail\nRan 12 tests across 1 file. [1.00s]\n'; exit 1 ;;
+    esac; printf ' 1 pass\n 0 fail\n' ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$FAKE3D"
+M3D="$TMPROOT/m3d"; mkmod "$M3D" redtest-named; printf 'x\n' > "$M3D/redtest-named/hooks/a.test.ts"
+mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts"; mkmod "$M3D" zz-fine
+K3D="$TMPROOT/kept-3d"
+out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-named failed claude plugin test')"
+case "$line" in
+  *"(fail) typedCommands, the cost of a long reply > a run of spaces costs what it cost before"*) check "#3924 the failure line names the test that failed" ok ;;
+  *) check "#3924 the failure line names the test that failed" "line=$line" ;;
+esac
+case "$line" in
+  *"(pass)"*) check "#3924 and names no test that passed" "line=$line" ;;
+  *) check "#3924 and names no test that passed" ok ;;
+esac
+# Every line check-mods prints about the mod after its failure line, up to the next mod's.
+detail_of(){   # $1 = mod name -> the lines printed under its failure line
+  printf '%s\n' "$out" | awk -v m="check-mods: $1 failed claude plugin test" '
+    index($0, m) == 1 && !done { on = 1; next }
+    on && /^check-mods: [^ ]/ { on = 0; done = 1 }
+    on { print }'
+}
+d="$(detail_of redtest-named)"
+for want in 'tests/typed.test.ts:' 'AssertionError: expect(received).toBeLessThan()' 'Expected: < 1.25' 'Received: 1.37' ' 1 fail'; do
+  printf '%s\n' "$d" | grep -qF -- "$want" \
+    && check "#3924 what the failed test printed reaches the run's output: $want" ok \
+    || check "#3924 what the failed test printed reaches the run's output: $want" "detail=$d; out=$out"
+done
+printf '%s\n' "$d" | grep -q '(pass)\|tests/card.test.ts:\|tests/waiting.test.ts:' \
+  && check "#3924 while no passing row, and no file with nothing failing in it, is printed" "detail=$d" \
+  || check "#3924 while no passing row, and no file with nothing failing in it, is printed" ok
+# A failure printing thousands of lines is cut to a size the runner's own report can carry
+# (HOOK_TESTS_FAIL_DETAIL_MAX lines for a whole failing suite, run-all-tests.sh), keeping each
+# failing test's row and the start of its message, and saying where the rest is.
+d="$(detail_of redtest-flood)"
+n3d="$(printf '%s\n' "$d" | grep -c .)"
+runner_max="$(sed -n 's/^FAIL_DETAIL_MAX="\${HOOK_TESTS_FAIL_DETAIL_MAX:-\([0-9]*\)}"$/\1/p' "$ROOT/payload/hooks/run-all-tests.sh")"
+[ -n "$runner_max" ] && [ "$n3d" -le $((runner_max / 2)) ] \
+  && check "#3924 a flood of output is cut to half the runner's report at most ($n3d lines of $runner_max)" ok \
+  || check "#3924 a flood of output is cut to half the runner's report at most ($n3d lines of ${runner_max:-an unread number})" "detail=$(printf '%s\n' "$d" | head -n 60)"
+for want in '(fail) a > the first failing test' 'AssertionError: the first message' '(fail) a > the second failing test' 'AssertionError: the second message' ' 2 fail'; do
+  printf '%s\n' "$d" | grep -qF -- "$want" \
+    && check "#3924 and the cut keeps: $want" ok \
+    || check "#3924 and the cut keeps: $want" "detail=$(printf '%s\n' "$d" | head -n 60)"
+done
+p="$(kept_path redtest-flood)"
+printf '%s\n' "$d" | grep -q "not shown here; the whole output is kept in the file its line names" && [ -n "$p" ] && grep -q 'flood line 2000 of the second failure' "$p" \
+  && check "#3924 and says the rest is in the kept file, which holds all of it" ok \
+  || check "#3924 and says the rest is in the kept file, which holds all of it" "kept=$p; detail=$(printf '%s\n' "$d" | tail -n 5)"
+printf '%s\n' "$out" | grep -q '^check-mods: zz-fine ok' \
+  && check "#3924 and the mod that passed is still said after them" ok \
+  || check "#3924 and the mod that passed is still said after them" "out=$(printf '%s\n' "$out" | tail -n 8)"
+
 # 3b. Every mod ships its own tsconfig.json (Dan, 2026-10-04, after #638): one without it gets the
 #     copy Claude Code generates, which the sync then sends up as a local edit.
 M3B="$TMPROOT/m3b"; mkmod "$M3B" bare-mod; rm "$M3B/bare-mod/tsconfig.json"; mkmod "$M3B" dressed
