@@ -257,7 +257,7 @@ if declare -F pc__held_commits >/dev/null || [ -n "${PC_HELD_MAX:-}" ]; then
 else ok; fi
 # The note the gates print under the subjects, compared whole, so a sentence turned round is seen:
 # the wording is the instruction, and a row matching pieces of it passes with its meaning reversed.
-NOTE_WANT='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
+NOTE_WANT='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
 NOTE_TESTS_WANT='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
 NOTE_SIMPLIFY_WANT='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
 if [ "${PC_MESSAGES_NOTE:-}" = "$NOTE_WANT" ]; then ok
@@ -348,7 +348,7 @@ else no "#3901 a listing git failed should give no list, no note and a reason th
   PC_GATE=simplify; pc_subjects_note > "$TMPROOT/note-simplify"
   PC_GATE=other; pc_subjects_note > "$TMPROOT/note-other"; echo "$?" > "$TMPROOT/note-other-rc"
   PC_GATE=tests; PC_PATHS_MAX=10; pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-long-set" ) 2>/dev/null
-BLOCK_TAIL='PATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):
+BLOCK_TAIL='PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):
   - zz/moved.sh
   - zz/tool.sh (deleted)'
 if [ "$(cat "$TMPROOT/note-tests")" = "$NOTE_WANT $NOTE_TESTS_WANT
@@ -464,7 +464,7 @@ rc=0' "(control) the same push with a git add the gates can read should be liste
 # the gates do not try to tell those commands apart. So the heading and every sentence of the note
 # must hold there too: none says of a listed path that this push changes it, removes it or carries
 # it, only that git reports it as changed in the range the gate judges. Two such commands:
-HEADING_WANT='PATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):'
+HEADING_WANT='PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):'
 block_is() {   # $1 = repo  $2 = command  $3 = the list wanted  $4 = label
   local got gate sentences
   for gate in tests simplify; do
@@ -477,8 +477,19 @@ $3" ]; then ok; else no "#3901 $4 ($gate gate), got [$got]"; fi
       *"(every one"*|*"this push removes"*|*"changed in this push"*|*"part of this push"*) no "#3901 $4 ($gate gate): the block says of a listed path what holds only when the gates read the command rightly" ;;
       *) ok ;;
     esac
+    # Nor is the list named for the push, in its heading or where the note names it.
+    case "$got" in
+      *"THIS PUSH CHANGES"*) no "#3901 $4 ($gate gate): the block names the list as what this push changes, which is untrue wherever the push changes none of the listed paths" ;;
+      *) ok ;;
+    esac
   done
 }
+# A push that deletes another branch, and a push of another branch only, while the checked out
+# branch holds a commit not pushed: the gates judge the checked out branch's range, and the push
+# changes none of the paths in it. The list's name has to hold there, so it names the range.
+N01="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && git branch other HEAD~1 && git push -q origin other')"
+block_is "$N01" "git push origin --delete other" '  - lib/own.js' "a push that deletes another branch should name the list for the range the gate judges"
+block_is "$N01" "git push origin other" '  - lib/own.js' "a push of another branch only should name the list for the range the gate judges"
 # git commit <path> with two other files staged: the gates read that commit as taking the index
 # too, so both staged files are listed and shown, and the push delivers neither.
 N39="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && printf "y\n" > lib/two.js && printf "t\n" > lib/two.test.js && git add lib/two.js lib/two.test.js && printf "later\n" >> lib/own.js')"

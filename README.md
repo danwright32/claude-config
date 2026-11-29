@@ -5042,8 +5042,10 @@ path git reports as changed in the range the gate judges, from where the range s
 the gate works out the push will deliver, a path that tree lacks marked deleted (`pc_paths`). The
 list is of what the gate read of the command before it ran, as the code shown is: a file the
 command writes and then adds is in neither, and `git commit <path>` or a `git revert` in the
-command is read as it was before there was a note, so the heading says "in the range this gate
-judges" and never that the push changes each path. The note tells the judge how to read the
+command is read as it was before there was a note. The range is the checked out branch's whatever
+the command pushes, so a push that deletes another branch changes none of the listed paths. So the
+list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and neither its name nor its heading
+says that the push changes each path. The note tells the judge how to read the
 subjects: they are context only, work a subject describes that is in none of the listed paths is
 treated as context and asked nothing, and every change in a listed path must be judged whatever a
 subject says. The note rests on that list and not on the code shown, because the code is cut at a

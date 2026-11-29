@@ -192,8 +192,8 @@ if grep -qi 'duplicat' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fai
 # The judge is shown the commit subjects and, right under them, the note on how to read them with the
 # list of every path the note rests on (claude-config#3901). The note is compared whole: its wording
 # is the instruction, so a row matching pieces of it would pass with a sentence turned round.
-NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.
-PATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):'
+NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.
+PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):'
 under_subjects() {   # "<how many subjects>" and the first two lines under the last one
   awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { n++; next } on { if (!m) print n + 0; print; m++; if (m == 2) exit }' "$JUDGE_IN" 2>/dev/null
 }
@@ -205,12 +205,12 @@ note_shown() {   # <label>
 # The judge was called and shown neither: under the subjects is the empty line that stood there before.
 note_absent() {   # <label>
   local after; after="$(under_subjects)"
-  if [ -f "$JUDGE_IN" ] && ! grep -q 'NOTE ON THE COMMIT MESSAGES\|PATHS THIS PUSH CHANGES' "$JUDGE_IN" \
+  if [ -f "$JUDGE_IN" ] && ! grep -q 'NOTE ON THE COMMIT MESSAGES\|PATHS CHANGED IN THE RANGE THIS GATE JUDGES' "$JUDGE_IN" \
      && [ "${after%%$'\n'*}" -ge 1 ] 2>/dev/null && [ "$(sed -n 2p <<< "$after")" = "" ]; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3901 $1: the simplify judge should be shown no note and no list, got [${after:0:300}]"; fi
 }
 listed() {   # <a line of the list, without its dash> <label>
-  if LINE="  - $1" awk '/^PATHS THIS PUSH CHANGES/ { on = 1; next } on && /^$/ { exit } on && $0 == ENVIRON["LINE"] { found = 1 } END { exit !found }' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
+  if LINE="  - $1" awk '/^PATHS CHANGED IN THE RANGE THIS GATE JUDGES/ { on = 1; next } on && /^$/ { exit } on && $0 == ENVIRON["LINE"] { found = 1 } END { exit !found }' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3901 $2: the list of every path does not hold [$1]"; fi
 }
 note_shown "the note sits right under the subjects"
@@ -367,6 +367,17 @@ rm -f "$JUDGE_IN"
 STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git revert --no-edit HEAD && git push"
 note_shown "the note and the heading where the command reverts a commit before it pushes"
 listed "lib/exp.py" "(control) the file of the commit the command reverts is in what the gate read"
+# Third, a push that deletes another branch while the checked out branch holds a commit not pushed:
+# the gate judges the checked out branch's range and the push changes none of the paths in it. So
+# the list is named for that range, and no line the judge is handed names it for the push.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && git push -q origin "HEAD~1:refs/heads/other" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push origin --delete other"
+note_shown "the note and the heading where the push deletes another branch"
+listed "lib/calc.py" "(control) the checked out branch's file is in what the gate read of a push that deletes another branch"
+if [ "$(grep -c 'THIS PUSH CHANGES' "$JUDGE_IN" 2>/dev/null)" = 0 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push that deletes another branch: the simplify judge is handed a line that names the list as what this push changes"; fi
 # awk failing where the list is checked against the code read is a fault, not a push no list fits:
 # no note, the judge reads what it read before there was a note, and a pass says so.
 FAKE_AWK_3901="$TMPROOT/fake-awk-3901"; mkdir -p "$FAKE_AWK_3901"

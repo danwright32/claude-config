@@ -341,7 +341,7 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # of the code keeps its path out of the list too (claude-config#3908). The last sentence of
 # PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
 # judge ask for, and never what the judge reads in the paths.
-PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
+PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
 # What each gate adds, since they show different parts of the push. The test gate shows the tests and
 # the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
 # The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
@@ -359,7 +359,7 @@ PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only,
 # The longest list of paths a judge is handed, in bytes: a third of the most diff a gate shows, and
 # above the longest list a whole pull request merged into this repository would have made. It does
 # not keep the list the smaller part of what the judge reads: on a push of little code and many
-# paths the list is most of it (measured worst case, 15,157 of 17,103 bytes; DESIGN.md has both
+# paths the list is most of it (measured worst case, 15,157 of 17,097 bytes; DESIGN.md has both
 # measurements).
 PC_PATHS_MAX=20000
 
@@ -468,10 +468,12 @@ pc_paths_failure() {   # $1 = the status
 
 # The note and the list it rests on, as the block a gate prints right under the subjects: the note
 # with the calling gate's own sentences (PC_GATE) on one line, a heading, then pc_paths' list.
-# The heading and the note speak of the range the gate judges and never say of a listed path that
-# the push changes, removes or carries it: the gates read the command before it runs, and a command
-# that writes a file it then adds, commits one named path, or reverts a commit is read as other
-# paths than it pushes, with nothing here able to tell.
+# The list's name, its heading and the note speak of the range the gate judges and never say of a
+# listed path that the push changes, removes or carries it. The gates read the command before it
+# runs, and a command that writes a file it then adds, commits one named path, or reverts a commit
+# is read as other paths than it pushes, with nothing here able to tell. And the range is the
+# checked out branch's whatever the command pushes: a push that deletes another branch, or pushes
+# another branch only, changes none of the listed paths.
 # Prints nothing and returns pc_paths' status when the list could not be built whole, and 9 when
 # there is no wording for the gate: the gate then shows the judge no note at all.
 pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show, one a line
@@ -483,7 +485,7 @@ pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show
   [ -n "${PC_MESSAGES_NOTE:-}" ] && [ -n "$more" ] || return 9
   list="$(pc_paths "${1:-}")" || return $?
   [ -n "$list" ] || return 8
-  printf '%s %s\nPATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):\n%s' \
+  printf '%s %s\nPATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):\n%s' \
     "$PC_MESSAGES_NOTE" "$more" "$list"
 }
 

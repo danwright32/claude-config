@@ -1638,8 +1638,8 @@ held_push() {   # <kind> <log name> [setup run in the repo before the push]
 
 # The note is compared whole, with the heading of the list under it: its wording is the instruction,
 # so a row that matched pieces of it would pass with a sentence turned round.
-NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.
-PATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):'
+NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS CHANGED IN THE RANGE THIS GATE JUDGES below names every path git reports as changed in that range, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.
+PATHS CHANGED IN THE RANGE THIS GATE JUDGES (as git reports them; a path that range removes is marked deleted):'
 under_subjects() {   # the first two lines under the last subject the judge was shown
   awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { next } on { print; n++; if (n == 2) exit }' "$JUDGE_LOG/call.1" 2>/dev/null
 }
@@ -1653,12 +1653,12 @@ note_shown() {   # <label>: right under the last subject is the note, whole, the
 note_absent() {   # <label>
   local after as_before=0; after="$(under_subjects)"
   case "$after" in $'\n'"TEST FILES CHANGED IN THIS PUSH"*) as_before=1 ;; esac
-  if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q 'NOTE ON THE COMMIT MESSAGES\|PATHS THIS PUSH CHANGES' "$JUDGE_LOG/call.1" \
+  if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q 'NOTE ON THE COMMIT MESSAGES\|PATHS CHANGED IN THE RANGE THIS GATE JUDGES' "$JUDGE_LOG/call.1" \
      && [ "$as_before" -eq 1 ]; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3901 $1: the judge should be shown no note and no list, with the subjects as before, got [${after:0:300}]"; fi
 }
 listed() {   # <a line of the list, without its dash> <label>
-  if LINE="  - $1" awk '/^PATHS THIS PUSH CHANGES/ { on = 1; next } on && /^$/ { exit } on && $0 == ENVIRON["LINE"] { found = 1 } END { exit !found }' "$JUDGE_LOG/call.1" 2>/dev/null; then pass=$((pass+1))
+  if LINE="  - $1" awk '/^PATHS CHANGED IN THE RANGE THIS GATE JUDGES/ { on = 1; next } on && /^$/ { exit } on && $0 == ENVIRON["LINE"] { found = 1 } END { exit !found }' "$JUDGE_LOG/call.1" 2>/dev/null; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3901 $2: the list of every path does not hold [$1]"; fi
 }
 
@@ -1987,6 +1987,16 @@ W="$(mk_repo)"; mk_net_push "$W" 'printf "echo x\n" > exp.sh; git add exp.sh; gi
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git revert --no-edit HEAD && git push"
 note_shown "the note and the heading where the command reverts a commit before it pushes"
 listed "exp.sh" "(control) the file of the commit the command reverts is in what the gate read"
+# Third, a push that deletes another branch while the checked out branch holds a commit not pushed:
+# the gate judges the checked out branch's range and the push changes none of the paths in it. So
+# the list is named for that range, and no line the judge is handed names it for the push.
+JUDGE_LOG="$TMPROOT/judge-log-3901-delete"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_net_push "$W" 'git push -q origin "HEAD~1:refs/heads/other"'
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push origin --delete other"
+note_shown "the note and the heading where the push deletes another branch"
+listed "lib/own1.js" "(control) the checked out branch's file is in what the gate read of a push that deletes another branch"
+if [ "$(grep -c 'THIS PUSH CHANGES' "$JUDGE_LOG/call.1" 2>/dev/null)" = 0 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push that deletes another branch: the judge is handed a line that names the list as what this push changes"; fi
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate

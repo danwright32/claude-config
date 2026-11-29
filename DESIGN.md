@@ -2822,10 +2822,15 @@ The list is of what the gate read, which is not always what the command then doe
 the command before it runs. A file the command itself writes and then adds is in neither the list
 nor the code shown, `git commit <path>` is read as taking the index too, and a `git revert` in the
 command is not read at all. In each the code shown to the judge is wrong the same way with no note,
-and the list names the same paths as that code. So neither the list's heading nor any sentence of
-the note says of a listed path that this push changes it: they say git reports it as changed in the
-range the gate judges, which holds in all three. Telling those command shapes apart was not built,
-because each earlier reading of more of the command opened a new way to be wrong.
+and the list names the same paths as that code. The range is also the checked out branch's whatever
+the command pushes: a push that deletes another branch, or pushes another branch only, changes none
+of the listed paths, and the gate with no note judges the same range there. So neither the list's
+name, nor its heading, nor any sentence of the note says of a listed path that this push changes
+it. The list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and the rest say git reports
+the path as changed in that range, which holds in all of these. The list was first named for the
+push, and a fifth review showed that name untrue on a push that deletes another branch. Telling
+those command shapes apart was not built, because each earlier reading of more of the command
+opened a new way to be wrong.
 
 Every sentence of the note and every line of the list has to be true whenever they are printed.
 Where that cannot be had, the gate prints no note and no list, and the judge's input is byte for
@@ -2853,7 +2858,7 @@ request: 100 bytes at the median, 1,819 at the 99th percentile, 13,972 at the lo
 126 paths). The bound does not keep the list the smaller part of what the judge reads. On a push
 with little code and many paths the list is most of it: measured on a small tested change beside 60
 lock files with paths of 200 bytes, with the note as it is worded now, the test gate's judge was
-handed 17,103 bytes, 15,157 of them the list, where it was handed 915 before there was a note. A
+handed 17,097 bytes, 15,157 of them the list, where it was handed 915 before there was a note. A
 judge that read the subjects with no note
 is said under a refusal, in a visible line on a pass when the reason is a fault (such as a failed
 listing, a delivered tree that could not be worked out, or a gate beside a library older than
