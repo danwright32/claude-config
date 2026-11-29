@@ -1535,9 +1535,12 @@ def typed_patch(dirs, members, bodies):
                 # another command and type no patch at all, so the refusal says what was seen.
                 if "<<" in cmd:
                     beside = BESIDE_HEREDOC
-                # A || is no pipe. Where no single bar follows the first echo or printf written
-                # in the command and no process substitution stands in it, nothing carries what
-                # one of them writes to the patch command.
+                # A || is no pipe. Where no single bar is written after the place the letters echo
+                # or printf first stand in the command, and none of <( >( =( stands anywhere in
+                # it, no bar written after an echo or printf and no process substitution carries
+                # what one writes to the patch command. A file, a named pipe, a descriptor or a
+                # string for eval still can, as with no || at all. The three openings are looked
+                # for as characters, so an array or one of them in quotes keeps the refusal too.
                 elif re.search(r"(?:^|[\n;&|(])\s*" + ECHO_WORD + r"[^\n;&]*\|", cmd) and (
                         re.search(r"(?<!\|)\|(?!\|)", cmd[re.search(r"echo|printf", cmd).start():])
                         or re.search(r"[<>=]\(", cmd)):

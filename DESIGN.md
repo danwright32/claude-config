@@ -2715,9 +2715,11 @@ names after `+++` and `---`, and those in the headers git writes a file from wit
 (`diff --git`, `rename from`, `rename to`, `copy from`, `copy to`, a binary patch). A word after
 `Index:` or `***`, where `patch` also takes a name, counts only when it is a payload path: those
 two stand in ordinary text far more often than in a patch. An `echo` or `printf` counts when it
-is named by a path or written after `command` or `builtin`, in a pipe and where it opens a
-process substitution (`<(`, and `=(` as zsh writes it). A patch file named as the command's own
-input (`-`, `/dev/stdin`, a descriptor by its number, with any number of slashes) is no file.
+is named by a path or written after the bare word `command` or `builtin` (not after `command -p`
+or `command --`), in a pipe and where it opens a process substitution (`<(`, and `=(` as zsh
+writes it). Only the whole word counts: `echo-server` and `./printf-patch.sh` are other commands,
+and their output is no typed patch. A patch file named as the command's own input (`-`,
+`/dev/stdin`, a descriptor by its number, with any number of slashes) is no file.
 A name that is a payload path is judged as a write to it, and the patch as a write the gate
 cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
 through in a builder's own worktree. A patch applied inside a payload folder (the folder `git
@@ -2727,12 +2729,21 @@ escape, or no name at all), are refused the same way. A `git apply` or `patch` t
 patch file and is fed by no heredoc, `echo` or `printf` of its own pipeline may stand in a group,
 a subshell, an `if` or a string a shell runs and take what that is fed; which heredoc or echo
 that is, is not followed, so the names are looked for in the whole command, and with none found
-the characters `<<` anywhere in the command, or an `echo` or `printf` with a bar after it, are
-taken for the patch. The `<<` is taken wherever it stands, in quotes and in arithmetic too, and
-so is a bar inside quotes. A `||` is not a bar: where no single bar follows the first `echo` or
-`printf` of the command and no process substitution stands in it, nothing carries what they
-write to the patch command, so `git diff main -- tests | git apply -R && echo ok || echo failed`
-is let through. The refusal also meets a command no patch is typed into: `git diff main -- tests
+the characters `<<` anywhere in the command, or a bare `echo` or `printf` with a bar after it,
+are taken for the patch. That `echo` or `printf` is one written first in the command or on a
+line, or straight after `;`, `&`, `|` or `(`, and its bar, which may be one of the two of a
+`||`, stands before the next `;`, `&` or line end. The `<<` is taken wherever it stands, in
+quotes and in arithmetic too, and so is a bar inside quotes. A `||` is no pipe, though, so one
+more test is made: the refusal stays only where a single bar is written somewhere after the
+place the letters `echo` or `printf` first stand in the command, or where the command holds
+`<(`, `>(` or `=(` anywhere. Those three are looked for as characters, so an array (`files=(a
+b)`) and the same characters inside quotes keep the refusal as a process substitution does. So
+`git diff main -- tests | git apply -R && echo ok || echo failed` is let through. So is a typed
+patch that reaches the patch command by a route those two tests do not look for, a file, a named
+pipe, a descriptor, a coprocess or a string for `eval` (`printf ... > f || exit 1; git apply <
+f`), exactly as with no `||` in the command: a patch written to a file and applied by the same
+command is left to the check after the call. The refusal also meets a command no patch is typed
+into: `git diff main -- tests
 | git apply -R && git commit -m "$(cat <<'EOF' ...)"` is refused in a checkout at risk, since
 the gate cannot tell the commit message from a patch. Its refusal claims only what was seen
 (`git apply or patch beside << in one command`, or `beside an echo or printf with a | after

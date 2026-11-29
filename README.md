@@ -983,13 +983,21 @@ for the name.
 
 Four of the shapes named above are refused since #3872: a `cd` the shell may never make, `chdir`,
 `find` with `-delete` or `-exec`, and a patch typed into the command. One of those refusals also
-meets a command no patch is typed into. `git apply` or `patch` that names no patch file, with
-`<<` anywhere in the same command (a commit message in a here document after `&&`, say, or `<<`
-inside quotes), is refused in a checkout at risk even when the patch is the output of another
-command, because the gate cannot tell that from a patch typed in. So is one with an `echo` or
-`printf` that a single bar follows; an `echo` before `||` is not one. The refusal names what it
-saw, `git apply or patch beside << in one command`, and says what passes: apply the patch from
-a file, or leave the part that holds `<<` out of that command.
+meets a command no patch is typed into. `git apply` or `patch` that names no patch file, in a
+command where the gate reads no file name of a patch, with `<<` anywhere in the same command (a
+commit message in a here document after `&&`, say, or `<<` inside quotes), is refused in a
+checkout at risk even when the patch is the output of another command, because the gate cannot
+tell that from a patch typed in. So is one beside a bare `echo` or `printf` with a bar after it
+(`echo done | tee log`), where that word stands first on a line or straight after `;`, `&`, `|`
+or `(` and the bar comes before the next `;`, `&` or line end. When that bar is one of a `||`,
+as in `git diff main -- tests | git apply -R && echo ok || echo failed`, the command is let
+through, unless a single bar is written somewhere after the place the letters `echo` or `printf`
+first stand in the command, or the command holds `<(`, `>(` or `=(` anywhere, which a process
+substitution, an array (`files=(a b)`) and those characters inside quotes all do. A command
+whose name only starts with `echo` or `printf` (`echo-server`, `./printf-patch.sh`) is no `echo`
+and no `printf`. The refusal names what it
+saw, `git apply or patch beside << in one command` or `beside an echo or printf with a | after
+it`, and says what passes: apply the patch from a file, or leave that part out of that command.
 
 What counts toward the limit of 8 script files is a file the gate goes on to open, once for each
 directory it is run in (#3775). The gate opens a python, perl, ruby, node, php, deno or bun script,
