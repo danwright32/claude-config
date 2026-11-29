@@ -179,7 +179,8 @@ Set verdict to "block" only if findings is non-empty. Keep summaries short and s
 EOF
 )"
 
-judge_input="$(printf 'COMMIT MESSAGES:\n%s\n\n%s\nSOURCE DIFF:\n%s\n' "$msgs" "$trunc_note" "$diff")"
+# The note on how to read the subjects sits right under them (lib/push-changes.sh, #3901).
+judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n\n%s\nSOURCE DIFF:\n%s\n' "$msgs" "$PC_MESSAGES_NOTE" "$trunc_note" "$diff")"
 
 # One isolated model call, shared with the test gate (lib/push-changes.sh). It names a judge that was
 # missing, timed out, returned nothing, an error envelope or no JSON object, and this gate fails open

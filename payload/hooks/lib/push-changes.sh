@@ -316,106 +316,25 @@ pc_diff_failure() {   # $1 = pc_diff's status
   esac
 }
 
-# ---- commits the default branch already holds under another id (claude-config#3901) ----
-# A commit can reach the default branch under another id: a branch taken there as one squash commit,
-# or one commit copied across. Its change is then in no diff the judge is shown, because the diff is
-# read against the default branch commit the push stands on, but the commit is still in the range,
-# and a judge handed its subject names a change the push does not make. So its subject is left out
-# when that default branch commit already holds it, by content, never by id, subject or ref name:
-#   a whole history  merging the commit into it gives its own tree back, cleanly: the commit and
-#                    every commit under it in the range add nothing (a branch taken as one squash,
-#                    whose early commits conflict when asked alone)
-#   one commit       replaying the commit alone onto it gives its own tree back (a copy)
-# Only subjects are left out: pc_diff is not touched, so no line of code leaves what is judged. A
-# commit that changes no path keeps its subject: it has no change for the default branch to hold.
+# ---- how a judge is told to read the commit subjects (claude-config#3901) ----
+# A commit can be in the pushed range while its change is in no diff: the default branch took its
+# branch as one squash commit, or holds a copy of it. A judge handed that subject named a change the
+# push does not make. No subject is left out for it, because whether the default branch holds a
+# commit can only be asked of the pusher's own repository, whose settings and history can answer
+# for git, and a subject left out wrongly is an own change the judge reads with no word about it.
+# Every subject is listed and the judge is told what a subject is. Each gate prints this one line
+# right under the subjects it shows, so the wording has one home.
 #
-# A commit that descends from that default branch commit was made on top of it and is never asked
-# about, so a branch that brought in nothing made without it costs no merge. Every doubt keeps every
-# subject: no default branch known, a merge of it that could not be set apart, a default branch
-# commit not known to be out of the diff, git failing (the second question needs git 2.40), or more
-# commits to ask about than PC_HELD_MAX. That cap is the only bound on the cost, at up to two git
-# calls a commit: nothing here reads a gate's clock, so it is a setting kept small enough that the
-# calls fit well inside a gate's time limit. PUSH_HELD_MAX_COMMITS can only lower it.
-#
-# Prints the commits whose subjects are left out, one per line.
-PC_HELD_MAX=60
-pc__held_commits() {
-  local def m mt all under todo changed log held="" c out rc max n loop_input
-  [ -n "${PC_MB:-}" ] || return 0
-  m="${PC_MERGED:-}"
-  if [ -z "$m" ]; then
-    def="$(ps__default_ref)" || return 0
-    [ -n "$def" ] || return 0
-    # By its full name, so a local branch with the same short name is never what is read.
-    m="$(git merge-base "refs/remotes/$def" HEAD 2>/dev/null)" || return 0
-    [ -n "$m" ] || return 0
-    # Out of the diff only when the range starts at or past it. A merge of the default branch that
-    # could not be set apart stops here too: its commit is in the range, not under the start.
-    git merge-base --is-ancestor "$m" "$PC_MB" 2>/dev/null || return 0
-  fi
-  mt="$(git rev-parse --verify --quiet "$m^{tree}" 2>/dev/null)" || return 0
-  [ -n "$mt" ] || return 0
-  all="$(git rev-list "$PC_MB..HEAD" "^$m" 2>/dev/null)" || return 0
-  under="$(git rev-list --ancestry-path "$m..HEAD" 2>/dev/null)" || return 0
-  todo="$(pc__pick_lines drop "$under" "$all")" || return 0
-  [ -n "$todo" ] || return 0
-  max=$PC_HELD_MAX
-  case "${PUSH_HELD_MAX_COMMITS:-}" in
-    ''|*[!0-9]*) ;;
-    *) [ "$PUSH_HELD_MAX_COMMITS" -lt "$max" ] && max=$PUSH_HELD_MAX_COMMITS ;;
-  esac
-  n="$(awk 'END { print NR }' <<< "$todo")"
-  [ "$n" -le "$max" ] || return 0
-  loop_input="$todo"
-  while IFS= read -r c; do
-    [ -n "$c" ] || continue
-    case $'\n'"$held"$'\n' in *$'\n'"$c"$'\n'*) continue ;; esac
-    out="$(git merge-tree --write-tree --no-messages "$m" "$c" 2>/dev/null)"; rc=$?
-    if [ "$rc" -eq 0 ] && [ "${out%%$'\n'*}" = "$mt" ]; then
-      out="$(git rev-list "$c" "^$m" "^$PC_MB" 2>/dev/null)" || continue
-      held="$held"$'\n'"$out"
-      continue
-    fi
-    out="$(git merge-tree --write-tree --no-messages --merge-base="$c^" "$m" "$c" 2>/dev/null)"; rc=$?
-    if [ "$rc" -eq 0 ] && [ "${out%%$'\n'*}" = "$mt" ]; then held="$held"$'\n'"$c"; fi
-  done <<LOOP_INPUT
-$loop_input
-LOOP_INPUT
-  [ -n "$held" ] || return 0
-  # Of those, only a commit that changes at least one path, merges left out, loses its subject.
-  log="$(git log --no-merges --format='%x01%H' --name-only "$PC_MB..HEAD" "^$m" 2>/dev/null)" || return 0
-  changed="$(awk 'BEGIN { mark = sprintf("%c", 1) } substr($0, 1, 1) == mark { c = substr($0, 2); next } $0 != "" && c != "" { print c; c = "" }' <<< "$log")"
-  pc__pick_lines keep "$changed" "$held"
-  return 0
-}
-
-# The lines of $3 whose first word is (keep) or is not (drop) a line of $2, each once, in order.
-# Both lists reach awk on its input, $2 first and then a line holding one control character, never
-# in the environment: neither list has a size limit, and a long one there stops awk starting. Fails
-# when awk does, so a caller can tell no line from no answer.
-pc__pick_lines() {   # $1 = keep | drop  $2 = the lines to match against  $3 = the lines to pick from
-  awk -v want="$1" 'BEGIN { mark = sprintf("%c", 1) }
-    !picking && $0 == mark { picking = 1; next }
-    !picking { if ($0 != "") listed[$0] = 1; next }
-    $0 != "" && !seen[$0]++ && (($1 in listed) ? want == "keep" : want == "drop")' <<< "$2"$'\n\001\n'"$3"
-}
+# The last sentence is the one that must never be lost: the note narrows what a subject can make
+# the judge ask for, and never what the judge reads in the files and the code.
+PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. What this push changes is the files and the code shown below, and nothing else. A commit message can describe work that is in none of them, for example a commit the default branch already holds under another id. Such work is not a change in this push: do not list it, ask no test for it and raise no finding about it. Every change that is in the files or the code shown below must be judged, whatever any commit message says or does not say about it.'
 
 # The subjects of the commits the push carries, bounded, less those a merge of the default branch
-# brought in (pc__set_apart_merged) and those the default branch holds under another id
-# (pc__held_commits), which describe changes the diff does not show.
+# brought in (pc__set_apart_merged), which describe changes the diff no longer shows.
 pc_messages() {
-  local m held kept
+  local m
   local -a not=()
   [ -n "${PC_MERGED:-}" ] && not=("^$PC_MERGED")
-  held="$(pc__held_commits)"
-  if [ -n "$held" ]; then
-    # A filter that fails lists every subject, below, never none.
-    m="$(git log --no-merges --format='%H - %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
-    if kept="$(pc__pick_lines drop "$held" "$m")" && kept="$(sed 's/^[^ ]* //' <<< "$kept")"; then
-      printf '%s' "${kept:0:4000}"
-      return 0
-    fi
-  fi
   m="$(git log --no-merges --format='- %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
   printf '%s' "${m:0:4000}"
 }

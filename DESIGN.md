@@ -2767,18 +2767,30 @@ base's commits. Every doubt falls to the default branch, the range both gates re
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
 
-Since claude-config#3901 the two judge gates also leave out the subject of a commit the default
-branch already holds under another id. The decision was what may say a commit is main's. A commit
-id cannot: this repository squash merges, so a base branch's commits are never on main by id. A
-subject cannot, and neither can a local ref, because the pusher writes both. GitHub's record of the
-pull request was not needed. What is used is content against the remote's default branch as last
-fetched, the ref `ps_merged_apart` already rests on: `git merge-tree` of the commit into the main
-commit the push stands on gives main's own tree back. That question has two forms because a squash
-makes one commit of many, and the early commits of a squashed branch conflict with main when taken
-alone (measured on the push refused: of its 30 commits only the base's last gave main's tree back,
-and the eight under it conflicted), so a whole history is asked first and one commit second. The
-gate reads less only in the list of subjects, which the pusher words anyway, and never in the diff,
-so an own change cannot leave what is judged by this route. Every doubt keeps the subject.
+Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
+read them, and still list every subject. The fault was a judge naming a change from the subject of
+a commit the default branch already held under another id (a base branch main had squash merged),
+which is in no diff. Two designs were weighed and the first was built, reviewed and taken out.
+
+Leaving such subjects out needs something to say a commit is main's. A commit id cannot, because
+this repository squash merges. Content can, by asking `git merge-tree` whether merging the commit
+into main gives main's own tree back, and that was built. An independent review then showed the
+answer is the pusher's to move: a merge driver in local settings made git answer that main held an
+own, untested commit; an own commit added and then removed again adds nothing to main either; and a
+copy of main's commit lost its subject while the diff showed its file. The one rule that is certain
+(leave a subject out only when no file its commit touched is in the diff) left the push that was
+refused exactly as it was, since all nine stray commits touch files the branch's own work is in,
+which is what a branch stacked on another normally does.
+
+So nothing is left out, and nothing a pusher controls can remove anything from what the judge is
+shown. The note (`PC_MESSAGES_NOTE` in `lib/push-changes.sh`, one wording for both gates) says the
+subjects are context only, that work a subject describes which is in none of the files and code
+shown is not a change in this push, and that every change that is in them is judged in full
+whatever a subject says. It names the file lists as well as the code so that a change whose code
+falls past the diff's size cut is still a change. No subject is marked as held by main: a mark would
+rest on the same question the review showed local settings can move, and a wrong mark on an own
+commit could lead a judge to discount code it is shown. What this rests on is the judge following
+the note, which is a rule in a prompt and not a check in code.
 
 ### What the thresholds measured
 

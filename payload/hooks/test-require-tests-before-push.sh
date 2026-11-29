@@ -1455,18 +1455,32 @@ want_code 2 "#2028 when the merge cannot be worked out, the whole push is judged
 in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "when the merge cannot be worked out, main's change is judged too"
 want_stderr "could not set apart" "#2028 the refusal says why main's changes were judged"
 
-# --- claude-config#3901: the judge is not handed the subject of a commit main already holds --------
+# --- claude-config#3901: the judge is told how to read a subject, and is still shown every one ----
 # The rows above (#2028) are the controls for a plain merge of main: its changes leave the DIFF. A
-# commit that reached main under ANOTHER id is in no diff either, but its subject was still listed,
-# and the judge named a change from the subject alone. The shapes, each on branch feature:
+# commit that reached main under ANOTHER id is in no diff either, but its subject is still listed,
+# and the judge named a change from the subject alone. No subject is left out for that: a rule that
+# leaves one out is decided from the pusher's repository, and lost the subject of an own commit in
+# every shape from "undone" down. The judge is shown a note under the subjects instead, and these
+# rows hold that every subject and the note reach it. The shapes, each on branch feature:
 #   squash      cut from branch base, which main then took as ONE squash commit; base moved on
 #               (merged main), so the upstream is no ancestor and the range starts on main
 #   untested    the same, and the branch's last change has no test
 #   borrowed    the same, and that last commit copies the subject of main's squash commit
 #   empty       the same, with a commit that changes nothing between the base and the own work
+#   shared      the same, and an own commit changes the file the base changed, as in the push refused
 #   squashpart  first push, no upstream: main took the base at its first commit only
 #   pick        a copy of one commit main has, made between two own commits, then main merged
 #   partly      a commit of which main has only one of the two files
+#   undone       an own untested file added, then removed, then a tested change; main merged
+#   undonelast   the tested change first, then the file added and removed
+#   undoneback   undone, and the merge commit of main puts the untested file back
+#   undoneagain  undone, and a later own commit puts it back
+#   redo         the pushed part removed a file main has; a side commit copying main's commit brings
+#                it back
+#   redoapart    the same with a newer main merged in the same push
+#   driver       an own untested edit to a file main also edited, with a local merge driver named in
+#                .git/info/attributes that hands git's merge main's side
+#   driverdefault  the same driver set as merge.default
 # Dates are pinned because git names the newer of two merge bases, and the squash shape rests on
 # main's commit being that one; the control after the first case fails if it is not.
 mk_held_by_main() {   # $1 = repo  $2 = kind
@@ -1487,7 +1501,7 @@ mk_held_by_main() {   # $1 = repo  $2 = kind
       [ "$3" = - ] || git commit -qm "$3"
     }
     case "$kind" in
-      squash|untested|borrowed|empty)
+      squash|untested|borrowed|empty|shared)
         at 1; git checkout -qb base
         put base 1 "BASE_ONE_SUBJECT the base, first cut"
         at 2; put base 2 "BASE_TWO_SUBJECT the base, rewritten"
@@ -1495,6 +1509,12 @@ mk_held_by_main() {   # $1 = repo  $2 = kind
         at 3; git checkout -qb feature --track origin/base
         [ "$kind" = empty ] && git commit -q --allow-empty -m "EMPTY_SUBJECT a commit that changes nothing"
         put own 5 "OWN_ONE_SUBJECT own change made before the merge"
+        if [ "$kind" = shared ]; then
+          printf 'export function more() { return 5; }\n' >> lib/base.js
+          printf 'test("more", () => { expect(more()).toBe(5); });\n' >> tests/base.test.js
+          git add lib/base.js tests/base.test.js
+          git commit -qm "OWN_SHARED_SUBJECT own change in the file the base changed"
+        fi
         at 4; git checkout -q "$main"
         put other 7 "MAIN_OTHER_SUBJECT another change on main"
         git push -q origin "$main"
@@ -1504,7 +1524,10 @@ mk_held_by_main() {   # $1 = repo  $2 = kind
         git merge -q --squash base && git commit -qm "MAIN_SQUASH_SUBJECT the base as one commit"
         git push -q origin "$main"
         at 7; git checkout -q feature
-        git merge -q --no-edit "origin/$main"
+        # shared: both sides added the base's files, so the merge stops and the branch's side is kept
+        git merge -q --no-edit "origin/$main" || {
+          git checkout -q --ours lib/base.js tests/base.test.js
+          git add lib/base.js tests/base.test.js; git commit -q --no-edit; }
         at 8
         case "$kind" in
           untested) put owntwo 6 "OWN_TWO_SUBJECT own change made after the merge" notest ;;
@@ -1539,11 +1562,59 @@ mk_held_by_main() {   # $1 = repo  $2 = kind
         at 4; put owntwo 6 "OWN_TWO_SUBJECT own change made before the merge"
         at 5; git merge -q --no-edit "origin/$main"
         at 6; put ownthree 8 "OWN_THREE_SUBJECT own change made after the merge" ;;
+      undone|undonelast|undoneback|undoneagain)
+        at 1; git checkout -qb feature
+        [ "$kind" = undonelast ] && put own 5 "OWN_ONE_SUBJECT own change, tested"
+        put x 3 "UNDONE_ADD_SUBJECT add x, untested" notest
+        at 2; git rm -q lib/x.js; git commit -qm "UNDONE_REMOVE_SUBJECT remove x"
+        [ "$kind" = undonelast ] || put own 5 "OWN_ONE_SUBJECT own change, tested"
+        at 3; git checkout -q "$main"
+        put other 7 "MAIN_OTHER_SUBJECT another change on main"
+        git push -q origin "$main"
+        at 4; git checkout -q feature
+        if [ "$kind" = undoneback ]; then
+          git merge -q --no-commit --no-ff "origin/$main"; put x 3 - notest; git commit -q --no-edit
+        else
+          git merge -q --no-edit "origin/$main"
+        fi
+        at 5; [ "$kind" != undoneagain ] || put x 3 "OWN_TWO_SUBJECT put x back, untested" notest ;;
+      redo|redoapart)
+        at 1; git checkout -qb feature
+        git checkout -q "$main"; put y 1 "MAIN_Y_SUBJECT y on main"; git push -q origin "$main"
+        at 2; git checkout -q feature; put own 5 "OWN_ONE_SUBJECT own change, tested"
+        git merge -q --no-edit "origin/$main"
+        at 3; git rm -q lib/y.js tests/y.test.js; git commit -qm "OWN_DROP_SUBJECT drop y"
+        git push -qu origin feature
+        at 4
+        if [ "$kind" = redoapart ]; then
+          git checkout -q "$main"; put other 7 "MAIN_OTHER_SUBJECT another change on main"; git push -q origin "$main"
+          git checkout -qb side "$main~2"; git cherry-pick "$main~1"
+        else
+          git checkout -qb side "$main~1"; git cherry-pick "$main"
+        fi
+        git commit -q --amend -m "REDO_SUBJECT bring y back"
+        at 5; git checkout -q feature; git merge -q --no-edit side
+        [ "$kind" != redoapart ] || git merge -q --no-edit "origin/$main" ;;
+      driver|driverdefault)
+        at 1; mkdir -p lib
+        printf 'export const s1 = 1;\nexport const s2 = 2;\nexport const s3 = 3;\nexport const s4 = 4;\nexport const s5 = 5;\nexport const s6 = 6;\nexport const s7 = 7;\nexport const s8 = 8;\n' > lib/shared.js
+        git add lib/shared.js; git commit -qm "MAIN_SHARED_SUBJECT the shared file"; git push -q origin "$main"
+        at 2; git checkout -qb feature
+        printf 'export const s1 = 1;\nexport const s2 = 22;\nexport const s3 = 3;\nexport const s4 = 4;\nexport const s5 = 5;\nexport const s6 = 6;\nexport const s7 = 7;\nexport const s8 = 8;\n' > lib/shared.js
+        git add lib/shared.js; git commit -qm "OWN_EDIT_SUBJECT edit the second line, untested"
+        put own 5 "OWN_ONE_SUBJECT own change, tested"
+        at 3; git checkout -q "$main"
+        printf 'export const s1 = 1;\nexport const s2 = 2;\nexport const s3 = 3;\nexport const s4 = 4;\nexport const s5 = 5;\nexport const s6 = 6;\nexport const s7 = 7;\nexport const s8 = 80;\n' > lib/shared.js
+        git add lib/shared.js; git commit -qm "MAIN_EDIT_SUBJECT edit the last line"; git push -q origin "$main"
+        at 4; git checkout -q feature; git merge -q --no-edit "origin/$main"
+        git config merge.keepours.driver true
+        if [ "$kind" = driver ]; then printf 'lib/shared.js merge=keepours\n' > .git/info/attributes
+        else git config merge.default keepours; fi ;;
     esac
   ) >/dev/null 2>&1
 }
-# The stub judge refuses when it is shown the subject named, as the judge of 2026-11-27 did, and
-# when it is shown a source file named after it, as a judge finding that file untested would.
+# The stub judge refuses when it is shown the text named: a source file named after it, as a judge
+# finding that file untested would. It cannot follow the note, so no rule here names a subject.
 HELD_RULES="$TMPROOT/judge-rules-3901"
 held_rules() {   # $1.. = "<text>=<what the refusal names>"
   local r; : > "$HELD_RULES"
@@ -1564,8 +1635,17 @@ held_push() {   # <kind> <log name> [setup run in the repo before the push]
   STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push ${PUSH_ARGS:-}"
 }
 
+note_shown() {   # <label>: the line right under the last subject is the note, saying each thing it must
+  local after
+  after="$(awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { next } on { print; exit }' "$JUDGE_LOG/call.1" 2>/dev/null)"
+  case "$after" in
+    "NOTE ON THE COMMIT MESSAGES ABOVE: they are context only."*"is not a change in this push"*"must be judged, whatever any commit message says"*) pass=$((pass+1)) ;;
+    *) fail=$((fail+1)); echo "FAIL: #3901 $1: the line under the subjects is not the note, got [${after:0:160}]" ;;
+  esac
+}
+
 # The refused push: the base's two commits are under the branch, main holds them as one squash.
-held_rules "BASE_ONE_SUBJECT=the base change" "BASE_TWO_SUBJECT=the base change"
+held_rules "NOTHING_MATCHES=none"
 held_push squash a
 # The control: the range starts on main, so the base's commits are in it, as in the push refused.
 held_subjects="$(git -C "$W" log --no-merges --format=%s refs/remotes/origin/HEAD..HEAD)"
@@ -1573,43 +1653,54 @@ if [ "$(git -C "$W" merge-base '@{u}' HEAD)" = "$(git -C "$W" rev-parse 'refs/re
    && [ "$(grep -c 'BASE_.*_SUBJECT' <<< "$held_subjects")" = 2 ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3901 the squash fixture is not the shape refused: the base's commits are not in a range starting on main"; fi
 want_code 0 "#3901 a branch whose base main took as one squash commit passes on its own tested changes"
-unshown "BASE_ONE_SUBJECT" "the subject of a base commit main holds is left out"
-unshown "BASE_TWO_SUBJECT" "the subject of the base's last commit is left out"
+shown "BASE_ONE_SUBJECT" "the subject of a base commit main holds is still shown"
+shown "BASE_TWO_SUBJECT" "the subject of the base's last commit is still shown"
 shown "OWN_ONE_SUBJECT" "an own commit made before the merge keeps its subject"
 shown "OWN_TWO_SUBJECT" "an own commit made after the merge keeps its subject"
+note_shown "the judge is told how to read the subjects"
 shown "lib/own.js" "the branch's own change is in the diff"
 unshown "lib/base.js" "the base's change, which main holds, is in no diff"
 
-# With an untested change of its own it is still refused, naming that change and not the base's.
-held_rules "BASE_ONE_SUBJECT=the base change" "BASE_TWO_SUBJECT=the base change" "lib/owntwo.js=lib/owntwo.js has no test"
+# With an untested change of its own it is refused, naming that change.
+held_rules "lib/owntwo.js=lib/owntwo.js has no test"
 held_push untested b
 want_code 2 "#3901 the same branch with an untested change of its own is refused"
 want_stderr "lib/owntwo\.js has no test" "#3901 the refusal names the branch's own change"
-if grep -q "the base change" <<< "$ERR"; then fail=$((fail+1)); echo "FAIL: #3901 the refusal names the base's change: [$ERR]"; else pass=$((pass+1)); fi
 shown "OWN_TWO_SUBJECT" "the untested own change keeps its subject"
+shown "BASE_ONE_SUBJECT" "the base's subject is still shown beside an untested own change"
+note_shown "the note is shown on a push that is refused"
 
-# A base main took only in part: the commit main holds is left out, the one it lacks is not.
-held_rules "BASE_ONE_SUBJECT=the base change"
+# The push refused on 2026-11-27 had its own work in the files the base changed, so those files are
+# in the diff while the base's change to them is not.
+held_rules "NOTHING_MATCHES=none"
+held_push shared s
+want_code 0 "#3901 own tested work in the file the base changed passes"
+shown "BASE_ONE_SUBJECT" "the base's subject is shown when its file is in the diff"
+shown "BASE_TWO_SUBJECT" "the base's last subject is shown when its file is in the diff"
+shown "OWN_SHARED_SUBJECT" "the own commit in the shared file keeps its subject"
+shown "export function more" "the own change in the shared file is judged"
+unshown "^+export function base" "the base's change in the shared file is no added line"
+note_shown "the note is shown where the base and the own work share a file"
+
+# A base main took only in part, on a first push.
 PUSH_ARGS="-u origin feature" held_push squashpart c
 want_code 0 "#3901 a first push over a base main took in part passes on what main lacks"
-unshown "BASE_ONE_SUBJECT" "the base commit main holds is left out on a first push"
+shown "BASE_ONE_SUBJECT" "the base commit main holds is still shown on a first push"
 shown "BASE_TWO_SUBJECT" "the base commit main lacks keeps its subject"
 shown "lib/basetwo.js" "the base change main lacks is judged"
 
 # One commit main has, copied under another id between two own commits.
-held_rules "PICKED_COPY_SUBJECT=the copied change"
 held_push pick d
-want_code 0 "#3901 a copy of a commit main has is not asked about once main is merged"
-unshown "PICKED_COPY_SUBJECT" "the subject of the copy is left out"
+want_code 0 "#3901 a copy of a commit main has passes beside tested own commits"
+shown "PICKED_COPY_SUBJECT" "the subject of the copy is still shown"
 shown "OWN_TWO_SUBJECT" "the own commit beside the copy keeps its subject"
 shown "OWN_THREE_SUBJECT" "the own commit after the merge keeps its subject"
 
-# A commit of which main has only a part keeps its subject, and so does everything in doubt.
-held_rules "NOTHING_MATCHES=none"
+# A commit of which main has only a part keeps its subject.
 held_push partly e
 shown "PARTLY_SUBJECT" "a commit main holds only in part keeps its subject"
 shown "lib/halfb.js" "the part main lacks is judged"
-# Nothing the pusher writes or moves drops an own subject: main's subject copied onto an own commit,
+# Nothing the pusher writes or moves drops a subject: main's subject copied onto an own commit,
 held_push borrowed f
 shown "MAIN_SQUASH_SUBJECT" "an own commit under main's subject keeps it"
 shown "lib/owntwo.js" "and its change is judged"
@@ -1621,22 +1712,56 @@ shown "OWN_TWO_SUBJECT" "a local main moved onto the push drops no later own sub
 held_push empty h
 shown "EMPTY_SUBJECT" "a commit that changes nothing keeps its subject"
 shown "OWN_ONE_SUBJECT" "the own commit over it keeps its subject"
-unshown "BASE_ONE_SUBJECT" "the base under it is still left out"
+shown "BASE_ONE_SUBJECT" "the base under it is still shown"
 
-# Where main cannot be read, or the range is too long to check, every subject stays, as before.
-held_rules "BASE_ONE_SUBJECT=the base change"
+# Where main cannot be read the note is still shown, under every subject.
 held_push squash i 'git remote set-head origin -d; git update-ref -d refs/remotes/origin/main; git update-ref -d refs/remotes/origin/master'
 shown "BASE_ONE_SUBJECT" "with no default branch known the base's subject stays"
-want_code 2 "#3901 with no default branch known the push is judged on every subject"
+note_shown "the note is shown with no default branch known"
 held_push squash j 'git update-ref "$(git symbolic-ref refs/remotes/origin/HEAD)" refs/remotes/origin/HEAD~1'
 shown "BASE_ONE_SUBJECT" "with a default branch ref behind the squash the base's subject stays"
 shown "BASE_TWO_SUBJECT" "with a default branch ref behind the squash every base subject stays"
 shown "lib/base.js" "and the base's change is judged as the branch's"
-JUDGE_LOG="$TMPROOT/judge-log-3901-k"; mkdir -p "$JUDGE_LOG"
-W="$(mk_repo)"; mk_held_by_main "$W" squash
-PUSH_HELD_MAX_COMMITS=2 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
-shown "BASE_ONE_SUBJECT" "past the most commits checked, every subject stays"
-want_code 2 "#3901 past the most commits checked the push is judged on every subject"
+
+# The shapes an independent review built, each of which lost a subject while subjects were left out
+# for commits main held. An own commit undone inside the push:
+PUSH_ARGS="-u origin feature" held_push undone l
+want_code 0 "#3901 an own file added and removed again passes beside a tested change"
+shown "UNDONE_ADD_SUBJECT" "an own commit undone inside the push keeps its subject"
+shown "UNDONE_REMOVE_SUBJECT" "the own commit that undoes it keeps its subject"
+shown "OWN_ONE_SUBJECT" "the tested own commit beside them keeps its subject"
+unshown "lib/x.js" "the file added and removed is in no diff"
+PUSH_ARGS="-u origin feature" held_push undonelast m
+shown "UNDONE_ADD_SUBJECT" "an own commit undone last in the push keeps its subject"
+shown "UNDONE_REMOVE_SUBJECT" "the removal of a file main never had keeps its subject"
+# undone, and then put back by the merge commit or by a later commit, where the file is judged:
+held_rules "lib/x.js=lib/x.js has no test"
+PUSH_ARGS="-u origin feature" held_push undoneback n
+want_code 2 "#3901 an untested file a merge commit puts back is refused"
+shown "UNDONE_ADD_SUBJECT" "the commit that first added a file a merge puts back keeps its subject"
+shown "UNDONE_REMOVE_SUBJECT" "the commit that removed it keeps its subject"
+shown "lib/x.js" "the file the merge commit puts back is judged"
+PUSH_ARGS="-u origin feature" held_push undoneagain o
+want_code 2 "#3901 an untested file a later commit puts back is refused"
+shown "UNDONE_ADD_SUBJECT" "the commit that first added a file put back later keeps its subject"
+shown "OWN_TWO_SUBJECT" "the commit that puts it back keeps its subject"
+# A copy of a commit main has, where the pushed part of the branch had removed that commit's file:
+held_rules "NOTHING_MATCHES=none"
+held_push redo p
+shown "REDO_SUBJECT" "a copy of main's commit whose file the diff shows keeps its subject"
+shown "lib/y.js" "the file it brings back is in the diff"
+held_push redoapart q
+shown "REDO_SUBJECT" "the same copy keeps its subject when a newer main is merged too"
+shown "lib/y.js" "the file it brings back is in the diff beside a merge of main"
+# A merge driver in the pusher's own settings, which answered git's merge with main's side:
+held_rules "lib/shared.js=lib/shared.js has no test"
+PUSH_ARGS="-u origin feature" held_push driver r
+want_code 2 "#3901 an untested own edit is refused with a local merge driver named for its file"
+shown "OWN_EDIT_SUBJECT" "a local merge driver in the attributes drops no own subject"
+PUSH_ARGS="-u origin feature" held_push driverdefault t
+want_code 2 "#3901 an untested own edit is refused with a local default merge driver"
+shown "OWN_EDIT_SUBJECT" "a local default merge driver drops no own subject"
+note_shown "the note is shown whatever the local merge settings"
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate

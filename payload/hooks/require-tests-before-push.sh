@@ -750,8 +750,10 @@ source_list_str="$source_list"; [ -n "$source_list_str" ] || source_list_str="  
 # can tell which changes it is judging (only the push's) from which tests it may count (both).
 earlier_str=""
 [ -n "$earlier_list" ] && earlier_str="$(printf 'TEST FILES ALREADY ON THIS BRANCH, pushed earlier (they count as tests too):\n%s' "$earlier_list")"$'\n'
-judge_input="$(printf 'COMMIT MESSAGES:\n%s\n\nTEST FILES CHANGED IN THIS PUSH, new OR modified existing -- all count as tests:\n%s\n%sSOURCE FILES CHANGED IN THIS PUSH:\n%s\nFAILURE HANDLING FILES (their added code catches, raises, branches on an error or status, or retries):\n%s\nDIFF:\n%s\n' \
-  "$msgs" "$test_list_str" "$earlier_str" "$source_list_str" "$failure_files" "$diff")"
+# The note on how to read the subjects sits right under them (lib/push-changes.sh, #3901). Only this
+# first reading names changes, so the further readings, which judge its numbered list, do not carry it.
+judge_input="$(printf 'COMMIT MESSAGES:\n%s\n%s\n\nTEST FILES CHANGED IN THIS PUSH, new OR modified existing -- all count as tests:\n%s\n%sSOURCE FILES CHANGED IN THIS PUSH:\n%s\nFAILURE HANDLING FILES (their added code catches, raises, branches on an error or status, or retries):\n%s\nDIFF:\n%s\n' \
+  "$msgs" "$PC_MESSAGES_NOTE" "$test_list_str" "$earlier_str" "$source_list_str" "$failure_files" "$diff")"
 
 # ---------------------------------------------------------------------------
 # 6. The rest of the tests, when the first call was cut short of them (claude-config#1998).

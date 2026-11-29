@@ -5036,15 +5036,16 @@ does a branch that copied one of main's commits (#3901). The diff was already ri
 read against the main commit the push stands on, which holds those changes. The list of commit
 subjects was not: on 2026-11-27 a push was refused for a change named only by the nine subjects of
 a base branch main had squash merged that evening, after the same push had passed three minutes
-earlier. So both gates leave a commit's subject out of what the judge reads when that main commit
-already holds the commit, by content: merging the commit into it gives main's own tree back (the
-commit and everything under it, a branch main took whole), or replaying the commit alone onto it
-does (a copy of one commit). Only subjects are left out, and the diff the judge is shown does not
-change. An own commit keeps its subject, as does one main holds only in part and one that changes
-nothing. Every subject stays, as before, when no default branch is known, when a merge of main
-could not be set apart, or when more than 60 commits would have to be checked
-(`PUSH_HELD_MAX_COMMITS` can only lower that). The rule reads the remote's default branch as last
-fetched, by its full ref name, so a local branch, a commit id or a subject decides nothing.
+earlier. Every subject is still listed. Right under the list both gates now print one note, kept in
+`lib/push-changes.sh` (`PC_MESSAGES_NOTE`), telling the judge how to read it: the subjects are
+context only, what the push changes is the files and the code shown, work a subject describes that
+is in none of them is not a change in this push and is asked nothing, and every change that is in
+them is judged in full whatever a subject says. Nothing is left out of what the judge is shown, so
+nothing in the pusher's repository can remove a subject or a line of code from it. Leaving such
+subjects out was built first and taken out: whether main holds a commit can only be asked of the
+pusher's own repository, where a merge driver or a history built by hand answered for git and an
+own commit lost its subject. The note rests on the judge following it, which no test here can
+show, since the judge in the suites is a stand in.
 
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
