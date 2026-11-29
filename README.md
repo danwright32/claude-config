@@ -9661,7 +9661,10 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   gate cannot read the call at all and so cannot know that no builder is calling: a payload it
   cannot parse whose text names an agent, and a Mac where `python3` is missing or gives no
   verdict. Those two hold an agent of any type. A subagent whose type neither source gives is
-  let through with a notice. It does not see a file written by a shell command. Its own Python
+  let through with a notice. Where the payload names a transcript by a relative path and the
+  gate cannot tell the folder the hook was started in, that transcript is not found and no other
+  is read in its place: a builder is held, and so is a subagent whose payload gives no type.
+  The gate does not see a file written by a shell command. Its own Python
   starts isolated (`python3 -I`), and it leaves the folder the hook is started in, which can be
   the project being edited, before it calls a library, because the two it calls start Python
   plainly. So a file in that folder is not loaded in place of a standard module, by the gate or
