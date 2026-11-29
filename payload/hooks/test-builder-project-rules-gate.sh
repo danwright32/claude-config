@@ -4,15 +4,19 @@
 # The builder agent type does not load the project's own CLAUDE.md, and Dan chose on 2026-11-25
 # ("3.36.1 Add a guard (Recommended)") that a check holds a builder's first edit until it has read
 # that file. What this holds the gate to:
-#   1. only the builder type is held: the main session and every other agent type pass in silence;
+#   1. the builder type is held: the main session passes in silence, and so does every other agent
+#      type whose call the gate can read;
 #   2. a builder is held until its OWN transcript shows a read of the project's file that returned,
-#      and the refusal names that file and the Read tool;
+#      and the refusal names that file and the Read tool, for each of the four edit tools;
 #   3. which file: CLAUDE.md at the root of the edited file's checkout, AGENTS.md where there is no
 #      CLAUDE.md, the worktree's own copy in a worktree, nothing where the project has neither or
 #      the edit is outside any repository;
 #   4. it refuses, naming the file, when it cannot tell whether the file was read, and never
 #      passes in silence on something it could not read;
-#   5. it is registered for the four edit tools, failing closed.
+#   5. it is registered for the four edit tools, failing closed;
+#   6. a file in the folder the hook is started in, named like a module the gate imports, neither
+#      runs inside the gate nor changes a verdict;
+#   7. with no python3, or one that prints no verdict, an agent's edit is held and never passed.
 # Every path here is a fixture under a temp folder.
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -153,6 +157,14 @@ held "a new file in a new folder is held like any other edit" \
   "$(payload tool_name=Write agent_id=a1 agent_type=builder "agent_transcript_path=$T/none.jsonl" "in.file_path=$P/new/deeper/x.sh" "cwd=$P")" "$P/CLAUDE.md"
 held "a notebook edit is held" \
   "$(payload tool_name=NotebookEdit agent_id=a1 agent_type=builder "agent_transcript_path=$T/none.jsonl" "in.notebook_path=$P/src/n.ipynb" "cwd=$P")" "$P/CLAUDE.md"
+# A row for each tool the gate is registered for: held before the read, through after it.
+for tool in Edit Write MultiEdit NotebookEdit; do
+  key=in.file_path; [ "$tool" = NotebookEdit ] && key=in.notebook_path
+  held "a builder's $tool is held before it has read the project's file, and the refusal names that tool" \
+    "$(payload "tool_name=$tool" agent_id=a1 agent_type=builder "agent_transcript_path=$T/none.jsonl" "$key=$P/src/x.sh" "cwd=$P")" "$P/CLAUDE.md" "this $tool call"
+  passes_silently "a builder's $tool goes through once it has read the file" \
+    "$(payload "tool_name=$tool" agent_id=a1 agent_type=builder "agent_transcript_path=$T/read.jsonl" "$key=$P/src/x.sh" "cwd=$P")"
+done
 held "a file named by a relative path is read against the payload's folder" \
   "$(builder "$T/none.jsonl" "in.file_path=src/x.sh")" "$P/CLAUDE.md"
 # The transcript derived from the parent's, where the payload names none.
@@ -239,6 +251,27 @@ RUN_IN="$PL/marker-shlex"; rm -f "$MARK"
 passes_silently "a shlex.py there does not stop a builder that has read the project's file" "$has_read"
 if [ ! -e "$MARK" ]; then ok; else bad "a shlex.py in the folder the hook starts in ran inside the gate, through the reader's library"; fi
 RUN_IN=""
+
+# ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
+# The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever
+# agent is calling, the edit is held, never passed. A PATH holding the tools the gate needs and
+# no python3 (lib/no-python-path.sh), then the same PATH with a python3 that prints nothing and
+# exits 0, which is the failure that looks most like a pass.
+NOPY="$WORK/no-python-bin"; QUIET="$WORK/quiet-python-bin"
+if . "$DIR/lib/no-python-path.sh" 2>/dev/null && npp_build_bin "$NOPY" && npp_build_bin "$QUIET" \
+   && printf '#!/bin/sh\nexit 0\n' > "$QUIET/python3" && chmod +x "$QUIET/python3" \
+   && ! npp_reaches_python3 "$NOPY" && [ -z "$(PATH="$QUIET" "$QUIET/bash" -c 'python3 -c "print(1)"' 2>&1)" ]; then ok
+else bad "(premise) a PATH with no python3, and one whose python3 prints nothing, could not be built, so the cases below measure nothing"; fi
+RUN_PATH="$NOPY"
+held "with no python3 a builder that has read nothing is held, and told python3 may be missing" "$unread" "python3 is missing" "Stop editing"
+held "with no python3 a builder that has read the file is held too, since nothing could be checked" "$has_read" "python3 is missing"
+held "with no python3 an agent of another type is held: its type could not be read" "$other_type" "python3 is missing"
+passes_silently "with no python3 the main session still passes, at the first line" "$main_call"
+RUN_PATH="$QUIET"
+held "a python3 that prints no verdict and exits 0 does not pass a builder that has read nothing" "$unread" "check failed before"
+held "nor an agent of another type" "$other_type" "check failed before"
+passes_silently "and the main session still passes" "$main_call"
+RUN_PATH=""
 
 # ---------------------------------------------------------------- 5. registered, failing closed
 # The hooks block is settings.hooks.json in the repository and settings.json once installed, and the

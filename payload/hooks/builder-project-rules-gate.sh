@@ -20,7 +20,9 @@
 # agentType): measured on the personal MacBook on 2026-11-26, all 502 subagent runs of one session
 # had that record with the field. So the guard does not go quiet if the payload field is absent
 # (L506). A subagent whose type neither source gives is let through, SAYING SO, since it cannot be
-# held as a builder on no evidence. The main session and every other agent type pass in silence.
+# held as a builder on no evidence. The main session always passes in silence. Every other agent
+# type passes in silence too, except where this check cannot read the call at all (below): then it
+# cannot know the caller is not a builder, and it holds whatever agent is calling.
 #
 # WHICH FILE: the edit's own project. The folder holding the file being edited is walked upward to
 # the first one holding .git (a folder in a checkout, a file in a worktree), and that root's
@@ -43,12 +45,15 @@
 # has no agent_id, and its own transcript is transcript_path.
 #
 # IT REFUSES WHEN IT CANNOT TELL, for a builder: no transcript it can read, no file path on the
-# call, a reader that fails. Never a silent pass (L98). The refusal names the file to read. A
-# payload it cannot parse at all is refused too, when its text names an agent (agent_id or
-# agent_type): it cannot know that no builder is calling, and the stricter answer needs no
-# exemption from failing closed. A payload naming no agent is the main session's and passes at
-# the first line, parsed or not. The one thing let through with a notice (lib/hook-notice.sh) is
-# a subagent whose payload parses and whose type neither source gives.
+# call, a reader that fails. Never a silent pass (L98). The refusal names the file to read where
+# the project could be told; with no file path, or a relative one and no folder to read it against,
+# it says to read the CLAUDE.md at the root of the repository being edited. A payload it cannot
+# parse at all is refused too, when its text names an agent (agent_id or agent_type), and so is
+# every call naming an agent when python3 is missing or ends without a verdict: it cannot know
+# that no builder is calling, and the stricter answer needs no exemption from failing closed. So
+# those two cases hold an agent of any type. A payload naming no agent is the main session's and
+# passes at the first line, parsed or not. The one thing let through with a notice
+# (lib/hook-notice.sh) is a subagent whose payload parses and whose type neither source gives.
 #
 # COST. The main session never reaches python3: a payload naming neither agent_id nor agent_type
 # leaves at the first line. Another agent type costs one parse. Only a builder's edit reads a
