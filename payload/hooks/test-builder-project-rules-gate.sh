@@ -320,6 +320,12 @@ held "a file named by a relative path with no folder on the payload is not read 
 RUN_IN="$OUT"
 held "nor where that folder is outside any repository" \
   "$(payload tool_name=Edit agent_id=a1 agent_type=builder "agent_transcript_path=$T/none.jsonl" in.file_path=notes/x.md)" "could not tell which project"
+# Nor is a read the transcript names by a relative path: it is no read of the project's file,
+# though the hook was started in the folder that holds it.
+transcript "$T/relative-read.jsonl" "Read|CLAUDE.md|ok"
+RUN_IN="$P"
+held "a read named by a relative path is not read against the folder the hook was started in" \
+  "$(builder "$T/relative-read.jsonl" "in.file_path=$P/src/x.sh")" "$P/CLAUDE.md" "no read of"
 RUN_IN=""
 # Where the gate cannot leave that folder it holds an agent's edit, and the main session still
 # passes at the first line. A cd that fails for / alone stands in for a folder that cannot be left.
