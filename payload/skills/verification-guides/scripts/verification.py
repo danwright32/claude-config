@@ -726,10 +726,12 @@ def guide_stale(areas_path, area_name, repo):
                              capture_output=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         fail("git-failed", "git could not be run in %s to compare against %s: %s" % (repo, commit[:7], e))
-    for what, ran in (("diff %s" % commit[:7], diff), ("ls-files --others", new)):
-        if ran.returncode != 0:
-            fail("git-failed", "git %s failed in %s: %s"
-                 % (what, repo, first_line(ran.stderr.decode("utf-8", "replace"))))
+    if diff.returncode != 0:
+        fail("git-failed", "git diff %s failed in %s: %s"
+             % (commit[:7], repo, first_line(diff.stderr.decode("utf-8", "replace"))))
+    if new.returncode != 0:
+        fail("git-failed", "git ls-files --others failed in %s: %s"
+             % (repo, first_line(new.stderr.decode("utf-8", "replace"))))
     paths = [x for x in (diff.stdout + new.stdout).decode("utf-8", "strict").split("\0") if x]
     changed = sorted(x for x in paths if any(glob_matches(g, x) for g in area["owns"]))
     out = {"area": area_name, "last_checked": commit, "changed": changed}
