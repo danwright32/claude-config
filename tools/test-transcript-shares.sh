@@ -370,8 +370,53 @@ out="$(python3 "$TOOL" --root "$N" --since 2026-03-02 --until 2026-03-09 --tz Am
 check "the newest snapshot is carried once per request, replaced by a later one, never added up" \
   $'KIND\tinteractive\tfiles=1\trequests=3\ttokens=6000\tshare_of_all=100.0%\testimated_over_measured=0.67' "$out"
 check "and stated on its own line as the one exception, with why" \
-  $'SNAPSHOT\tinteractive\tsnapshots=2\tcarried_tokens=4000\tshare_of_measured=66.7%\tnote=' "$out"
+  $'SNAPSHOT\tinteractive\tsnapshots=2\tcarried_tokens=4000\tshare_of_measured=66.7%\tsystem_prompt_tokens=3998\ttools_tokens=2\trequests_without_tool_list=0\tnote=' "$out"
 absent "a snapshot is not listed as never sent" "prompt_snapshot" "$out"
+
+# A snapshot can hold no tools key at all, only its system prompt. Every number is set here.
+# Interactive notools (-fx-notools): snapshot A (system prompt 2,780 JSON characters, 1,000 tokens,
+# no tools key), q1; snapshot B (the same system prompt plus a tool list of 2,780 characters), q2;
+# snapshot C (system prompt only, like A), q3. Each request 2,000 tokens: 6,000 measured.
+#   As built, a snapshot with no tools key counts no tool list and replaces the one before it:
+#   q1 1,000, q2 2,000, q3 1,000 = 4,000 tokens (0.67), system prompt 3,000, tools 1,000, and two
+#   requests carried with no tool list. Inheriting B's tool list for q3 would give tools 2,000,
+#   one request without, and 0.83.
+T="$WORK/projects-notools"
+mkdir -p "$T/-fx-notools"
+python3 - "$T" <<'PY'
+import json, os, sys
+T = sys.argv[1]
+
+
+def asst(mid, at, tokens):
+    return json.dumps({"type": "assistant", "entrypoint": "cli", "timestamp": at,
+                       "message": {"id": mid, "model": "m", "content": [],
+                                   "usage": {"input_tokens": tokens, "cache_read_input_tokens": 0,
+                                             "cache_creation_input_tokens": 0, "output_tokens": 0}}})
+
+
+def snap(at, with_tools):
+    a = {"type": "prompt_snapshot", "systemPrompt": "p" * 2778}
+    if with_tools:
+        a["tools"] = ["t" * 2776]
+        assert len(json.dumps(a["tools"])) == 2780
+    assert len(json.dumps(a["systemPrompt"])) == 2780
+    return json.dumps({"type": "attachment", "timestamp": at, "attachment": a})
+
+
+lines = [snap("2026-03-03T10:00:00Z", False), asst("q1", "2026-03-03T10:00:01Z", 2000),
+         snap("2026-03-03T10:00:02Z", True), asst("q2", "2026-03-03T10:00:03Z", 2000),
+         snap("2026-03-03T10:00:04Z", False), asst("q3", "2026-03-03T10:00:05Z", 2000)]
+with open(os.path.join(T, "-fx-notools", "notools.jsonl"), "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+PY
+out="$(python3 "$TOOL" --root "$T" --since 2026-03-02 --until 2026-03-09 --tz America/New_York --settings "$WORK/settings.json" 2>&1)"
+check "a snapshot with no tools key carries its system prompt only, and replaces the one before it" \
+  $'KIND\tinteractive\tfiles=1\trequests=3\ttokens=6000\tshare_of_all=100.0%\testimated_over_measured=0.67' "$out"
+check "the snapshot line splits the system prompt from the tool list and counts the requests carried with no tool list" \
+  $'SNAPSHOT\tinteractive\tsnapshots=3\tcarried_tokens=4000\tshare_of_measured=66.7%\tsystem_prompt_tokens=3000\ttools_tokens=1000\trequests_without_tool_list=2\tnote=' "$out"
+check "and says the tool list is not counted for those requests, so the figure is a lower bound for them" \
+  "no tool list is counted for the requests_without_tool_list" "$out"
 
 # ---- Faults inside a file and inside the folder tree, in a root of their own so the counts above
 # stay as worked out. Every number here is set by this fixture, not measured.

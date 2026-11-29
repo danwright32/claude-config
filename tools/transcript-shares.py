@@ -29,10 +29,12 @@ November 2026) both used, so figures from this tool are comparable with them:
 - An attachment is sized by its `rendered` text, what the model was sent. One with no `rendered`
   (a deferred tools record, most hook successes) is never sent and is not counted; NOT_SENT counts
   them by type (claude-config#3646).
-- The one exception is the prompt snapshot. It has no `rendered` text but records the system prompt
-  and tool list every request is sent, so each request carries the newest snapshot's size once (a
-  later snapshot replaces it, never adds to it), reported on SNAPSHOT. The issue's wording left it
-  out; that took the interactive estimate on PostRoll from 0.93 to 0.68 (#3646).
+- The one exception is the prompt snapshot. It has no `rendered` text, yet what it records is sent
+  with every request, so each request carries the newest snapshot's size once (a later snapshot
+  replaces it, never adds to it), reported on SNAPSHOT. A snapshot always holds the system prompt,
+  and holds the tool list only when it has a `tools` key. One with none counts no tool list for the
+  requests after it, which SNAPSHOT counts as `requests_without_tool_list`; whether those requests
+  were sent tools is not known, so for them the figure is a lower bound.
 - Thinking a transcript stores empty (a signature only) is inferred from that reply's
   `output_tokens` less the characters it shows, and reported on its own INFERRED line, never inside
   the KIND line's estimate, because nothing in the transcript measured it (L11).
@@ -141,20 +143,27 @@ def notice_words(s, rk):
 def new_agg():
     return {"measured": 0, "requests": 0, "carried": collections.Counter(), "first": [],
             "code_reads": [], "reports_bg": [], "reports_fg": [], "reports_am": [],
-            "inferred_replies": 0, "not_sent": collections.Counter(), "not_sent_chars": 0, "snapshots": 0}
+            "inferred_replies": 0, "not_sent": collections.Counter(), "not_sent_chars": 0, "snapshots": 0,
+            "requests_without_tool_list": 0}
 
 
-# The one attachment with no `rendered` text that is counted: a prompt snapshot records the system
-# prompt and tool list every request is sent, so each request carries the NEWEST snapshot's size
-# once (a later snapshot replaces it; they are never added up). The issue's wording left it out;
-# measured on #3646, snapshot plus the items before a first request came to 1.03 of its size.
-SNAPSHOT_KEY = "system_prompt_and_tools"
-SNAPSHOT_NOTE = ("the one attachment with no rendered text that is counted: it records the system prompt and "
-                 "tool list every request carries, so the newest one's size is carried once per request")
+# The one attachment with no `rendered` text that is counted: what a prompt snapshot records is sent
+# with every request, so each request carries the NEWEST snapshot once. A later snapshot replaces it
+# rather than adding to it, because each one records the whole prompt again. A snapshot with no
+# `tools` key replaces the tool list too: nothing in the transcript says the earlier list was sent.
+SNAPSHOT_PROMPT_KEY = "snapshot_system_prompt"
+SNAPSHOT_TOOLS_KEY = "snapshot_tools"
+SNAPSHOT_NOTE = ("the one attachment with no rendered text that is counted: the newest snapshot is carried once "
+                 "per request, and a later one replaces it; it holds the system prompt, and the tool list only "
+                 "when it has a tools key, so no tool list is counted for the requests_without_tool_list and for "
+                 "them this figure is a lower bound")
 
 
-def snapshot_size(a):
-    return sum(len(json.dumps(a[k])) for k in ("systemPrompt", "tools") if a.get(k) is not None)
+def snapshot_parts(a):
+    """(system prompt characters, tool list characters or None when the snapshot holds no tool list)."""
+    sp = a.get("systemPrompt")
+    tl = a.get("tools")
+    return (len(json.dumps(sp)) if sp is not None else 0), (len(json.dumps(tl)) if tl is not None else None)
 
 
 # Carried keys that are estimates of something the transcript does not hold, kept out of the
@@ -279,7 +288,9 @@ def read_transcript(job, out):
     # The newest reply, for thinking stored empty: [message id, output_tokens (the largest any of its
     # lines gives), visible characters, a thinking block stored empty, inside the window].
     reply = None
-    snapshot = 0   # characters of the newest prompt snapshot; a compaction does not clear it
+    # (system prompt characters, tool list characters or None) of the newest prompt snapshot, or None
+    # before the first one; a compaction does not clear it.
+    snapshot = None
 
     def get_agg():
         nonlocal agg
@@ -352,7 +363,12 @@ def read_transcript(job, out):
                         a["measured"] += tok
                         a["requests"] += 1
                         a["carried"].update(ctx)
-                        a["carried"][SNAPSHOT_KEY] += snapshot
+                        if snapshot is not None:
+                            a["carried"][SNAPSHOT_PROMPT_KEY] += snapshot[0]
+                            if snapshot[1] is None:
+                                a["requests_without_tool_list"] += 1
+                            else:
+                                a["carried"][SNAPSHOT_TOOLS_KEY] += snapshot[1]
                         first_ts = first_ts or d
                         last_ts = d
                     if not first_done:
@@ -432,7 +448,7 @@ def read_transcript(job, out):
                 a = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
                 at = a.get("type") if isinstance(a.get("type"), str) else "?"
                 if at == "prompt_snapshot":
-                    snapshot = snapshot_size(a)
+                    snapshot = snapshot_parts(a)
                     if inw:
                         get_agg()["snapshots"] += 1
                     continue
@@ -629,10 +645,14 @@ def main(argv):
                    "\tshare_of_measured=%s\testimated_over_measured_with_it=%s"
                    % (kind, s["inferred_replies"], round(inferred), pct(inferred, m),
                       "%.2f" % ((est + inferred) / m) if m else "n/a"))
-        if s["snapshots"] or c.get(SNAPSHOT_KEY):
-            sp = c.get(SNAPSHOT_KEY, 0) / CPT
-            out.append("SNAPSHOT\t%s\tsnapshots=%d\tcarried_tokens=%d\tshare_of_measured=%s\tnote=%s"
-                       % (kind, s["snapshots"], round(sp), pct(sp, m), SNAPSHOT_NOTE))
+        sp_prompt = c.get(SNAPSHOT_PROMPT_KEY, 0) / CPT
+        sp_tools = c.get(SNAPSHOT_TOOLS_KEY, 0) / CPT
+        if s["snapshots"] or sp_prompt or sp_tools or s["requests_without_tool_list"]:
+            sp = sp_prompt + sp_tools
+            out.append("SNAPSHOT\t%s\tsnapshots=%d\tcarried_tokens=%d\tshare_of_measured=%s\tsystem_prompt_tokens=%d"
+                       "\ttools_tokens=%d\trequests_without_tool_list=%d\tnote=%s"
+                       % (kind, s["snapshots"], round(sp), pct(sp, m), round(sp_prompt), round(sp_tools),
+                          s["requests_without_tool_list"], SNAPSHOT_NOTE))
         ns = s["not_sent"]
         if ns:
             out.append("NOT_SENT\t%s\tattachments=%d\tjson_chars=%d\ttypes=%s"

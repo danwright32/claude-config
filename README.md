@@ -9747,9 +9747,13 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   What it counts follows what is sent (claude-config#3646). An attachment is sized by its
   `rendered` text; one with none (a deferred tools record, most hook successes) is never sent, is
   left out, and is counted by type on NOT_SENT. The one exception is the prompt snapshot: it has
-  no `rendered` text but records the system prompt and tool list every request is sent, so each
-  request carries the newest snapshot's size once (a later one replaces it, never adds to it), on
-  its own SNAPSHOT line. That differs from the issue's wording, which left the snapshot out;
+  no `rendered` text, yet what it records is sent with every request, so each request carries the
+  newest snapshot's size once (a later one replaces it, never adds to it), on its own SNAPSHOT
+  line. A snapshot always holds the system prompt, and holds the tool list only when it has a
+  `tools` key. For the requests after one with none, no tool list is counted, and
+  SNAPSHOT gives their number as `requests_without_tool_list` beside the system prompt and tool
+  list tokens. Whether those requests were sent tools is not known, so for them the figure is a
+  lower bound. That differs from the issue's wording, which left the snapshot out;
   leaving it out took the interactive estimate on PostRoll from 0.93 to 0.68. Thinking that a
   transcript stores empty (a signature only) is inferred from the reply's `output_tokens` less
   what it shows, and reported on its own INFERRED line with the ratio it would give, never inside
