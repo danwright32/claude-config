@@ -318,6 +318,8 @@ RUN_PATH="$NOPY"
 held "with no python3 a builder that has read nothing is held, and told python3 may be missing" "$unread" "python3 is missing" "Stop editing"
 held "with no python3 a builder that has read the file is held too, since nothing could be checked" "$has_read" "python3 is missing"
 held "with no python3 an agent of another type is held: its type could not be read" "$other_type" "python3 is missing"
+held "with no python3 a subagent whose payload names no type is held too" \
+  "$(payload tool_name=Edit agent_id=m1 "agent_transcript_path=$T/agent-m1.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" "python3 is missing"
 passes_silently "with no python3 the main session still passes, at the first line" "$main_call"
 RUN_PATH="$QUIET"
 held "a python3 that prints no verdict and exits 0 does not pass a builder that has read nothing" "$unread" "check failed before"
