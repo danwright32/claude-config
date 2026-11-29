@@ -427,6 +427,25 @@ rc=0' "(control) a command that commits the whole working tree should be listed"
 # The tree the push delivers cannot be worked out (no folder for the copy of the index): status 12.
 net_is "$( cd "$N" && pc_resolve "git add -A && git commit -m all && git push" >/dev/null 2>&1; TMPDIR="$TMPROOT/no-such-folder" pc_paths 2>/dev/null; echo "rc=$?" )" 'rc=12' \
   "a push whose tree cannot be worked out should give no list"
+# A command whose git add the gates could not read (PC_WIDENED): the whole working tree was counted
+# in its place, so the list would name a new file the commit does not take. The gate cannot tell
+# which files those are, so there is no list and no note (status 13), and the reason is no fault.
+NW="$(mk_net 'printf "x\n" > lib/own.js && printf "t\n" > lib/own.test.js && printf "echo stray\n" > stray.sh')"
+WIDE_CMD='git add $(echo lib/own.js lib/own.test.js) && git commit -m w && git push'
+( cd "$NW" && pc_resolve "$WIDE_CMD" >/dev/null 2>&1; PC_GATE=tests
+  printf '%s\n' "$PC_WIDENED" > "$TMPROOT/wide-flag"
+  pc_paths > "$TMPROOT/paths-wide"; echo "$?" > "$TMPROOT/paths-wide-rc"
+  pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-wide-set" ) 2>/dev/null
+if [ "$(cat "$TMPROOT/wide-flag")" = 1 ]; then ok
+else no "#3901 (control) the command's git add should be one the gates cannot read, got flag [$(cat "$TMPROOT/wide-flag")]"; fi
+if [ "$(cat "$TMPROOT/paths-wide-rc")" = 13 ] && [ ! -s "$TMPROOT/paths-wide" ] \
+   && [ "$(cat "$TMPROOT/note-wide-set")" = "|the git add in this command could not be read, so the paths its commit takes are not known|0" ]; then ok
+else no "#3901 a command whose git add could not be read should get no list and no note, got rc [$(cat "$TMPROOT/paths-wide-rc")] list [$(cat "$TMPROOT/paths-wide")] set [$(cat "$TMPROOT/note-wide-set")]"; fi
+# The control: the same working tree with an add the gates can read is listed, without the new file
+# the commit does not take.
+net_is "$(net_paths "$NW" "git add lib/own.js lib/own.test.js && git commit -m w && git push")" '  - lib/own.js
+  - lib/own.test.js
+rc=0' "(control) the same push with a git add the gates can read should be listed"
 # Each reason is worded, and only a fault is marked as one.
 ( cd "$N" && pc_resolve "git add lib/pend.js && git commit -m pend && git push" >/dev/null 2>&1; PC_GATE=tests
   pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-net-set"

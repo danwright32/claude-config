@@ -325,6 +325,31 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git com
 HOOK="$HOOK_NOW"
 if [ -s "$JUDGE_IN" ] && cmp -s "$JUDGE_IN" "$TMPROOT/judge-in-net"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3901 a push whose net change cannot be listed should hand the simplify judge the input it had before there was a note, byte for byte"; fi
+# A command whose git add the gates cannot read: the whole working tree is counted in its place, so
+# a list would name a new file the commit does not take. There is no note and no list, a pass says
+# nothing, the record says why, and the judge reads what it read before there was a note.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && printf 'def own2():\n    return 2\n' > lib/own2.py && printf 'echo stray\n' > stray.sh ) >/dev/null 2>&1
+WIDE_CMD='git add $(echo lib/own2.py) && git commit -m w && git push'
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "$WIDE_CMD"
+want_code 0 "#3901 a push whose git add cannot be read is still judged"
+want_silent "#3901 a pass where the git add cannot be read"
+if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass where the git add cannot be read should carry no notice, got [$OUT]"; fi
+if grep -q '^+def own2():' "$JUDGE_IN" 2>/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 (control) the file the unread git add names should be in the source diff"; fi
+note_absent "a git add the gate cannot read"
+case "$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)" in
+  "no note on the commit subjects (the git add in this command could not be read, so the paths its commit takes are not known)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push whose git add cannot be read should say so, got [$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)]" ;;
+esac
+cp "$JUDGE_IN" "$TMPROOT/judge-in-wide" 2>/dev/null
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "$WIDE_CMD"
+HOOK="$HOOK_NOW"
+if [ -s "$JUDGE_IN" ] && cmp -s "$JUDGE_IN" "$TMPROOT/judge-in-wide"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push whose git add cannot be read should hand the simplify judge the input it had before there was a note, byte for byte"; fi
 
 # --- the judge runs isolated: --setting-sources local keeps the global config out -----------------
 W="$(mk_repo)"; seed_source "$W"

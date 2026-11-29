@@ -1951,6 +1951,27 @@ STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$P
 HOOK="$HOOK_NOW"
 if [ -s "$JUDGE_LOG/call.1" ] && cmp -s "$JUDGE_LOG/call.1" "$JUDGE_LOG_NET/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3901 a push whose net change cannot be listed should hand the judge the input it had before there was a note, byte for byte"; fi
+# A command whose git add the gate cannot read: the whole working tree is counted in its place, so a
+# list would name a new file the commit does not take. The judge gets no note and no list, a pass
+# says nothing, the record says why, and what the judge reads is what it read before there was a note.
+JUDGE_LOG="$TMPROOT/judge-log-3901-wide"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_net_push "$W" 'printf "export const w = 2;\n" > lib/own2.js; printf "test(\"w\", () => { expect(w).toBe(2); });\n" > tests/own2.test.js; printf "echo stray\n" > stray.sh'
+WIDE_CMD='git add $(echo lib/own2.js tests/own2.test.js) && git commit -m w && git push'
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "$WIDE_CMD"
+want_code 0 "#3901 a push whose git add cannot be read is still judged, and passes"
+shown "+export const w = 2;" "(control) the file the unread git add names is in the code shown"
+note_absent "a git add the gate cannot read"
+if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass where the git add cannot be read should say nothing, got [$OUT]"; fi
+case "$(ledger_last 14)" in
+  "no note on the commit subjects (the git add in this command could not be read, so the paths its commit takes are not known)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push whose git add cannot be read should say so, got [$(ledger_last 14)]" ;;
+esac
+JUDGE_LOG_WIDE="$JUDGE_LOG"; JUDGE_LOG="$TMPROOT/judge-log-3901-wide-oldlib"; mkdir -p "$JUDGE_LOG"
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "$WIDE_CMD"
+HOOK="$HOOK_NOW"
+if [ -s "$JUDGE_LOG/call.1" ] && cmp -s "$JUDGE_LOG/call.1" "$JUDGE_LOG_WIDE/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push whose git add cannot be read should hand the judge the input it had before there was a note, byte for byte"; fi
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate
