@@ -473,6 +473,36 @@ describe('typedCommands, the cost of a long reply', () => {
     expect(typedCommands(said)).toEqual(['/reload-plugins'])
     expect(against(said)).toBeLessThan(3) // 1.030; 8.187
   })
+
+  // A count sees only the steps the patterns take, and the hook is stopped about six seconds in
+  // whatever the time went on, so the whole check is also timed: a loop or a scan in its own code is
+  // in no count. Timed against the check as it was on the same replies, turn about in the same run,
+  // so the Mac's load falls on both alike: fifty replies at a time, the least of five runs of each
+  // kept for every fifty, so a burst of load lands on a few milliseconds of one side, not on all of
+  // it. The limit is wide so that a busy Mac never reaches it and only a gross slowdown does.
+  const SLOWER_THAN_BEFORE = 25
+  test('every reply of the three reviews takes the whole check under twenty-five times what the check as it was took', () => {
+    const texts = [...REPLIES.map(r => r[4]), ...REPLIES_2.map(r => r[3]), ...REPLIES_3.map(r => r[3])]
+    const timed = (check: { typedCommands: (text: string) => string[]; apartFromTyped: (text: string, commands: readonly string[]) => string }, part: readonly string[]): number => {
+      const t0 = performance.now()
+      for (const text of part) check.apartFromTyped(text, check.typedCommands(text))
+      return performance.now() - t0
+    }
+    let was = 0
+    let now = 0
+    for (let at = 0; at < texts.length; at += 50) {
+      const part = texts.slice(at, at + 50)
+      let partWas = Number.POSITIVE_INFINITY
+      let partNow = Number.POSITIVE_INFINITY
+      for (let i = 0; i < 5; i++) {
+        partWas = Math.min(partWas, timed(before, part))
+        partNow = Math.min(partNow, timed({ typedCommands, apartFromTyped }, part))
+      }
+      was += partWas
+      now += partNow
+    }
+    expect(now / was).toBeLessThan(SLOWER_THAN_BEFORE)
+  })
 })
 
 // The three reviews of pull request 3889. A miss (a command to type now left in prose) is the fault the
