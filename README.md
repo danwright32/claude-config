@@ -8930,7 +8930,7 @@ left) stops after `FREE_SPACE_DERIVED_DATA_SECONDS` (default 6), the process gro
 runs out killed, and then the notice says it did not finish. Both keep the prompt hook inside its 10 second timeout (all three are settings,
 not measurements), so the free space warning itself always arrives. A bound of 0 turns that step
 off (no sizing, or no Xcode step at all) rather than leaving it unbounded. The disk-full skill's
-step 7 runs the listing and `--last`.
+step 8 runs the listing and `--last`.
 
 `derived-data-sweep.sh --remove-one <folder>` removes one named folder for `disk-remove.sh` below.
 It takes the automatic sweep's own lock first (exit 75 and nothing touched while a sweep holds it),
@@ -9207,6 +9207,40 @@ bare repository it merely finds at a folder.
 builds a repository whose own settings name a marker program, sees the marker run with the call as
 the scripts used to write it, and sees nothing run through `dc_git`. `test-disk-remove.sh` and
 `test-disk-clean-categories.sh` then run the remover and two judges on such a repository.
+
+## Naming the writer: disk-writers.py
+
+`hooks/lib/disk-writers.py` is the disk-full skill's step 4 (claude-config#3589). A folder ranking
+cannot say which program is filling the disk, and on 2026-11-24 and 25 the writers sat where no
+`du` of the home folder reaches. macOS keeps a count of the bytes each running program has written
+since it started (`proc_pid_rusage`, `ri_diskio_byteswritten`); this reads it twice, 10 seconds
+apart (`--seconds`, at most 120), and prints free space at both readings, what each program wrote in
+between, and what each has written since it started. The programs are listed again at the second
+reading, so one that started in between is listed with its whole count, and the total counts the
+programs seen at either reading. One case is missed: a program started in between on a pid already
+listed at the first reading, when either it or the program that had the pid could not be read,
+since nothing it can read shows the pid changed hands. Who an unread program runs as is read at the
+first reading. It reads only programs running as the user, and counts the rest by
+who they run as (root, other system users, started in between), as unknown, never as zero, and says
+so in a line of its own when free space fell by much more than the programs it read wrote. Every
+program name it prints is cleaned as `check-free-space.sh` cleans one: first word, last path piece,
+letters, digits and `._+-` only, at most 16 characters. It exits 2 when it could read no program at
+all, when it could not read free space or the process table, and for a `--seconds` or `--top` it
+refuses. It is read only. `DISK_WRITERS_SAMPLES` hands it a JSON file of readings in place of this
+Mac's, which is how `skills/disk-full/test-disk-full-skill.sh` runs it on any machine. Readings it
+cannot use end in one line naming what is wrong and exit 2, never a traceback: not there, not JSON,
+nested deeper than the parser's stack, missing or mistyping a field, a number too large for a
+float, a byte figure past an exabyte, or a pid or count of programs past what a `pid_t` holds.
+`hooks/test-disk-writers.sh` runs those paths, the options it refuses, and the reading itself on a
+made up process table. The disk-full suite checks the libproc field on its own process, writing 8
+MiB as one 64 KiB buffer 128 times, so a reader pointed at a memory field reads too little, and runs
+the reading once on the Mac's real process table, printing counts only (no name, pid or path) and
+checking only that it ran and its buckets add up. The same step totals the space held by
+files deleted while still open, which only `lsof` sees, totals one program's open files by folder
+without printing a file name or the login name (a folder named as the login, on any disk, shows as
+`<login>`; a listing by file name is Dan's own read in a Terminal window of his, never one a
+session runs into its transcript), and reads the file event
+log's entry count from its folder's size.
 
 ## Removing anything: disk-remove.sh
 
