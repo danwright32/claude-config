@@ -1147,11 +1147,14 @@ class _Verdict:
         except ValueError as e:
             q.say("GitHub's compare of %s with the head was not JSON: %s. %s" % (sha[:7], e, q.retry))
             return None
-        files = cmp.get("files") if isinstance(cmp, dict) and isinstance(cmp.get("files"), list) else []
-        if not isinstance(cmp, dict) or cmp.get("status") not in ("ahead", "identical") or len(files) >= COMPARE_FILES_CAP:
+        if not isinstance(cmp, dict) or cmp.get("status") not in ("ahead", "identical") or _cut(cmp):
             # Rebased past the pictures, or too many files to tell: every file counts as changed.
             return sorted(pr_files)
-        changed = _paths(files)
+        changed = _listed(cmp)
+        if changed is None:
+            q.say("GitHub's compare of %s with the head gave no list of files that can be read, so whether a pictured"
+                  " area changed since the pictures cannot be told. %s" % (sha[:7], q.retry))
+            return None
         since = [p for p in changed if p in pr_files]
         pictured = ["area:" + a["name"] for a in shots.ui_areas(areas, touched)]
         shown, gone = ([f["path"] for f in v.bucket(areas, paths)["files"] if f["bucket"] in pictured]

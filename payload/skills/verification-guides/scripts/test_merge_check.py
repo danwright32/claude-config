@@ -1241,9 +1241,11 @@ class Dropped(OlderRecord, unittest.TestCase):
 
 
 # What a list of files that cannot be read looks like, by name: no list at all, an empty value in its
-# place, names where entries belong, and one entry among good ones that names no file.
+# place, something that is not a list, names where entries belong, and one entry among good ones
+# that names no file.
 NO_LIST = (("no files field", lambda cmp: cmp.pop("files")),
            ("files null", lambda cmp: cmp.update(files=None)),
+           ("files not a list", lambda cmp: cmp.update(files={"filename": cmp["files"][0]["filename"]})),
            ("bare names", lambda cmp: cmp.update(files=[e["filename"] for e in cmp["files"]])),
            ("an entry naming no file", lambda cmp: cmp["files"].append({"status": "modified"})))
 
@@ -1852,6 +1854,22 @@ class PicturesAfterMerge(unittest.TestCase):
                 self.kept([MAINS_ALONE])
                 self.f.diffs[(BASE, SHOT)]["status"] = status
                 self.stale(self.f.judge(final=True), path=TOTAL)
+
+    def test_a_list_of_the_changes_since_the_pictures_that_cannot_be_read_is_unreadable_never_nothing_changed(self):
+        # The first read the pictures start from, the changes between their commit and the head. In
+        # each shape the pull request changed a pictured file after the pictures.
+        own_now = ((20, 1, ["const row20 = 2001;"]), OWN[1])
+        for shape, change in NO_LIST:
+            with self.subTest(shape=shape):
+                self.merged(rows(), edit(rows(), *OWN), rows(), edit(rows(), *own_now))
+                own_commits_only(self.f, since=SHOT, head=NOW)
+                self.assertEqual(self.f.compares[SHOT]["status"], "ahead")
+                self.assertEqual([e["filename"] for e in self.f.compares[SHOT]["files"]], [PATH])
+                change(self.f.compares[SHOT])
+                out = self.f.judge()   # not final: a verdict here means nothing more was asked of GitHub
+                self.unreadable(out, "GitHub's compare of %s with the head gave no list of files that can be read,"
+                                " so whether a pictured area changed since the pictures cannot be told" % SHOT[:7])
+                self.assertEqual(len(shot_kinds(out)), 1)
 
     def test_no_answer_about_a_file_taken_back_is_never_pictures_that_still_stand(self):
         self.kept([MAINS_ALONE])
