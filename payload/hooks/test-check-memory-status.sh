@@ -244,6 +244,48 @@ repos/open-fixture/awaiting-repo/issues/33|0|$OPEN_PR"
 check "a status word inside a reference's name is not read as a status" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
 check "and costs no call" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
 
+# Nor is one in a link: a link's text naming the repository it points at, a link to a repository
+# rather than a pull request, or the file a link points at.
+names_case() { # names_case <what> <MEMORY.md line> <table line>
+  d="$(mem "names$n" "$2")"
+  run "$d" "$3"
+  check "$1: is not read as a status" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
+  check "$1: costs no call" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+  check "$1: and the line is neither a status line nor a skipped one" "$(has "$OUT" "nothing to check")"
+}
+names_case "a link whose text is repo#N holding open" \
+  "- [open-fixture#5](https://github.com/fixture-org/open-fixture/pull/5) merged" \
+  "repos/fixture-org/open-fixture/issues/5|0|$MERGED_PR"
+names_case "a link to a repository whose name holds pending" \
+  "- fixture-org/ref#6 merged, see https://github.com/fixture-org/pending-tracker" \
+  "repos/fixture-org/ref/issues/6|0|$MERGED_PR"
+names_case "a link to an entry file whose name holds pending" \
+  "- [Notes on fixture-org/ref#9](pending-notes.md) merged" \
+  "repos/fixture-org/ref/issues/9|0|$MERGED_PR"
+
+# A reference starts the line or follows a space, bracket, quote or parenthesis. The tail of a
+# longer path shaped like owner/repo#N is not one: it is never sent to GitHub and never printed.
+d="$(mem edgeless "- payload/hooks/x#5 still pending")"
+run "$d" "repos/hooks/x/issues/5|0|$MERGED_PR"
+check "the tail of a longer path is not taken for a reference" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and is not printed" "$(lacks "$OUT" "x#5")"
+d="$(mem edges "fixture-org/edge#1 open
+- (fixture-org/edge#2) open
+- [fixture-org/edge#3] open
+- \"fixture-org/edge#4\" open
+- 'fixture-org/edge#5' open
+- see fixture-org/edge#6 open")"
+run "$d" "repos/fixture-org/edge/issues/1|0|$OPEN_PR
+repos/fixture-org/edge/issues/2|0|$OPEN_PR
+repos/fixture-org/edge/issues/3|0|$OPEN_PR
+repos/fixture-org/edge/issues/4|0|$OPEN_PR
+repos/fixture-org/edge/issues/5|0|$OPEN_PR
+repos/fixture-org/edge/issues/6|0|$OPEN_PR"
+for k in 1 2 3 4 5 6; do
+  check "a reference at the start of a line or after a space, bracket, quote or parenthesis is looked up ($k)" "$([ "$(calls_to "repos/fixture-org/edge/issues/$k")" -eq 1 ] && echo ok || echo "calls: $CALLS")"
+done
+check "and all six agree" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
+
 # ---------------------------------------------------------------------------
 # SKIPPED: a number with no repository is never guessed. Its lines are counted and named, gh is not
 # asked, and the run does not exit clean.

@@ -15,12 +15,15 @@
 # line still naming a status has gone stale.
 #
 # PRINT ONLY. It reads the folder and asks GitHub; it writes no file and changes no memory file.
+# What it sends GitHub is the owner, repository and number of each reference it finds, under the
+# account gh is signed in as, and nothing else from the folder.
 # Its output goes to the terminal that ran it and nowhere else, because a memory folder holds
 # private notes and on the work MacBook names work repositories.
 #
 # WHAT IT READS. Every line of MEMORY.md and of each other *.md file directly in the folder that
 # holds BOTH a status word from STATUS_WORDS (matched as a whole word, any case) AND a pull request
-# or issue that names its repository: `owner/repo#N`, or a github.com pull or issues link. GitHub is
+# or issue that names its repository: `owner/repo#N` (at the start of the line or after a space,
+# bracket, quote or parenthesis), or a github.com pull or issues link. GitHub is
 # asked once per distinct reference, never once per line. A status word with no number, or a number
 # with no status word, is not a pair and is passed over. A status about anything else (a missing
 # file, a vendor's check) is not GitHub's to confirm and is out of scope (#3552 step 3).
@@ -110,7 +113,11 @@ done
 [ "${#FILES[@]}" -gt 0 ] || refuse "$FOLDER holds no MEMORY.md and no other .md file, so there was nothing to read."
 
 URL_RE='https?://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)/(pull|issues)/([0-9]+)'
-SHORT_RE='([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)'
+# A short reference starts the line or follows a character that cannot be part of a path, so the
+# tail of a longer path (payload/hooks/x#5) is never taken for owner/repo#N, printed, or sent.
+SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)'
+OTHER_URL_RE='https?://[^[:space:]<>()]+'
+LINK_TARGET_RE='[]][(][^)]*[)]'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 
@@ -128,17 +135,25 @@ for f in "${FILES[@]}"; do
   ln=0; file_skips=""
   while IFS= read -r line || [ -n "$line" ]; do
     ln=$((ln + 1))
-    # The references come out of the line first, so a status word inside one's own name (an
-    # organisation called open-something) is never read as a status of it.
+    # Names come out of the line before status words are read, so a word inside one (an
+    # organisation called open-something) is never read as a status: each reference, any other
+    # link, a link's text that is the repo#N of a reference on the line, and the file a link
+    # points at. A word in a link's own words, such as a title, is still read.
     rest="$line"; refs=""
     while [[ "$rest" =~ $URL_RE ]]; do
       refs="$refs ${BASH_REMATCH[1]}/${BASH_REMATCH[2]}#${BASH_REMATCH[4]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"
     done
+    while [[ "$rest" =~ $OTHER_URL_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/ }"; done
     while [[ "$rest" =~ $SHORT_RE ]]; do
-      refs="$refs ${BASH_REMATCH[1]}/${BASH_REMATCH[2]}#${BASH_REMATCH[3]}"
+      refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[4]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"
     done
+    for r in $refs; do
+      link_text="[${r#*/}]("
+      rest="${rest//"$link_text"/[](}"
+    done
+    while [[ "$rest" =~ $LINK_TARGET_RE ]]; do rest="${rest/"${BASH_REMATCH[0]}"/] }"; done
     words=""
     for w in "${STATUS_WORDS[@]}"; do
       [ "$w" = open ] && [[ "$words" == *"still open"* ]] && continue

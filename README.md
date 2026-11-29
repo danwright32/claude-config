@@ -1385,8 +1385,16 @@ longer open"), puts it in the past ("was open"), quotes it, uses "open" as a ver
 "open-source", or means something else on the line (a vendor's check still pending).
 
 A line counts only when it names its repository (`owner/repo#N`, or a github.com pull or issues
-link). A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository: those lines are
-skipped and listed by number. GitHub is asked once per distinct reference, each call bounded by
+link). A short reference starts the line or follows a space, bracket, quote or parenthesis, so the
+tail of a longer path (`payload/hooks/x#5`) is not one; anything else shaped like `owner/repo#N` is
+taken for a reference, printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in
+a guessed repository: those lines are skipped and listed by number. Status words are read with names
+taken out of the line: each reference, any other link, a link's text that is the `repo#N` of a
+reference on the line, and the file a link points at. A word anywhere else, a link's title
+included, is read as a status.
+
+What it sends to GitHub is the owner, repository and number of each reference it finds, one call
+each, under the account `gh` is signed in as; never a line's text or a file name. GitHub is asked once per distinct reference, each call bounded by
 `MEMORY_STATUS_CALL_SECONDS` (15) and all of them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit
 code says what happened: 0 every named reference agrees (or no line pairs one with a status word,
 which it says), 1 at least one line was printed as a lead, 2 nothing could be read, 3 something
