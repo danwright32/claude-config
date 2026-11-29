@@ -20460,6 +20460,7 @@ DL_WITNESS_LEFT=0
 # its answers has been seen to be given (L1). Every sleep here is one that ran out, 40 seconds long,
 # its two files set to those times; the first starts a million seconds into the clock's count, and a
 # witness line is a time in milliseconds. Nothing here holds a process id, so dl_reap passes it over.
+# Every time and gap in these made up runs is a number this fixture sets, not measured.
 dl_fake_sleep(){   # $1 = label  $2 = grandchild:gc-ended or trapchild:tc-ended  $3 = its start, seconds
   echo made-up > "$DLP/$1.${2%%:*}"; echo 0 > "$DLP/$1.${2##*:}"
   perl -e 'utime($ARGV[0], $ARGV[0], $ARGV[2]) or exit 1; utime($ARGV[1], $ARGV[1], $ARGV[3]) or exit 1' \
@@ -20469,10 +20470,12 @@ dl_fake_lines(){   # $1 = label  $2 = first, ms  $3 = last, ms: a witness line e
   awk -v a="$2" -v b="$3" 'BEGIN { for (t = a; t <= b; t += 100) printf "%.0f\n", t }' >> "$DLP/$1.witness"
 }
 # A witness that kept writing: a line every 100ms from a second before the sleep to a second after.
+# The fixture sets that pace; it is not measured.
 dl_fake_sleep fake-steady grandchild:gc-ended 1000000
 dl_fake_lines fake-steady 999999000 1000041000
 dl_v_steady="$(dl_late_verdict fake-steady)"
-# A witness that was starved: nothing from 300ms before the sleep until 500ms after it.
+# A witness that was starved: nothing from 300ms before the sleep until 500ms after it. Both are
+# numbers the fixture sets, not measured.
 dl_fake_sleep fake-starved grandchild:gc-ended 1000000
 dl_fake_lines fake-starved 999999000 999999700; dl_fake_lines fake-starved 1000040500 1000041000
 dl_v_starved="$(dl_late_verdict fake-starved)"
