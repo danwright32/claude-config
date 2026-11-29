@@ -347,8 +347,9 @@ out="$(HOME="$FXHOME" srun --settings "${FXHOME}2/settings.json")"
 check "a folder whose name only starts like the home folder's is printed in full" \
   $'HOOKNUMBERS\tsettings='"${FXHOME}2/settings.json"$'\tread=no' "$out"
 
-# ---- The prompt snapshot, the one attachment with no `rendered` that is counted: it records the
-# system prompt and tool list every request is sent (claude-config#3646). Every number is set here.
+# ---- The prompt snapshot, the one attachment with no `rendered` that is counted: it records what
+# every request is sent, the system prompt, and the tool list when it holds one (claude-config#3646).
+# Every number is set here.
 # Interactive snap (-fx-snap): snapshot A (systemPrompt and tools 2,780 JSON characters, 1,000
 # tokens), requests q1 1,000 and q2 2,000 tokens, snapshot B (5,560 characters, 2,000 tokens), then
 # q3 3,000 tokens: 6,000 measured. The only other line is a deferred tools record, never sent, so
