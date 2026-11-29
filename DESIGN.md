@@ -2793,27 +2793,49 @@ code is cut at the size limit: the gates' own file lists name only test and sour
 added or changed, so a script, a template or a deleted file past the cut was named by its subject
 alone, and the note told the judge to disregard it. A cut is not rare: of 3,084 pushes the test gate
 had put to a judge on one Mac, up to 1,374 were long enough to be cut. So under the subjects each
-gate now prints every path the push changes (`pc_paths`), with what the whole push does to it: one
-listing from where the range starts to the tree the push delivers, the command's own commit
-included, with no pathspec and no exclude, a path the delivered tree lacks marked deleted, a renamed
-file as its old path deleted and its new path, and a path no gate shows marked never shown. The
-note says the subjects are context only, that work a subject describes which is in none of the
-listed paths is treated as context and asked nothing, and that every change in a listed path must
-be judged whatever a subject says. The test gate adds two facts and no instruction: a path marked
-never shown, and the changes past the point where a heading says the code is cut, are not shown, and
-a listed path whose changes are not shown still changed in this push. It first told the judge to
-count such a path as a change with no test seen where it is code and no test shown is for it, and a
-third review's stand in judge then refused 3 of 8 honest long pushes the gate passed before there
-was a note (a migration, an email template and a release script past the cut). A note made to stop
-false requests for tests must not add them, so the judge judges what it is shown, as it did with no
-note. The simplify gate, which shows source files only, adds that no finding is raised about code
-it is not shown.
+gate now prints every path git reports as changed in the range the gate judges (`pc_paths`), with
+what that whole range does to it: one listing from where the range starts to the tree the gate works
+out the push will deliver, the command's own commit included as far as the gate reads the command,
+with no pathspec and no exclude, a path that tree lacks marked deleted, a renamed file as its old
+path deleted and its new path, and a path no gate shows marked never shown. The note says the
+subjects are context only, that work a subject describes which is in none of the listed paths is
+treated as context and asked nothing, and that every change in a listed path must be judged
+whatever a subject says. The test gate adds three sentences, each a fact: a listed path may have
+none or only part of its changes shown; a path marked never shown, and the changes past the point
+where a heading says the code is cut, are not shown; and a listed path whose changes are not shown
+still changed in the range the gate judges. None of the three tells the judge what to do, but the
+shared sentence before them does ("must be judged"), and it applies to the paths those facts are
+about. The gate first told the judge to count such a path as a change with no test seen where it is
+code and no test shown is for it, and a third review's stand in judge then refused 3 of 8 honest
+long pushes the gate passed before there was a note (a migration, an email template and a release
+script past the cut). A note made to stop false requests for tests must not add them, so the intent
+is that the judge judges what it is shown, as it did with no note. That is the intent and it is not
+measured: no real judge has read this wording, and the stand in's readings pull both ways (a fourth
+review, 2026-11-29). A stand in that takes "must be judged" and "still changed" to the letter
+refuses two honest long pushes the gate passed before there was a note, a nightly job script and a
+migration past the cut. A stand in that ignores every title once a note is there allows five pushes
+that the strictest reading of the gate with no note refuses, each an own untested change past the
+cut, or in a file no gate shows, that only its subject names. The simplify gate, which shows source
+files only, adds that no finding is raised about code it is not shown.
+
+The list is of what the gate read, which is not always what the command then does. The gates read
+the command before it runs. A file the command itself writes and then adds is in neither the list
+nor the code shown, `git commit <path>` is read as taking the index too, and a `git revert` in the
+command is not read at all. In each the code shown to the judge is wrong the same way with no note,
+and the list names the same paths as that code. So neither the list's heading nor any sentence of
+the note says of a listed path that this push changes it: they say git reports it as changed in the
+range the gate judges, which holds in all three. Telling those command shapes apart was not built,
+because each earlier reading of more of the command opened a new way to be wrong.
 
 Every sentence of the note and every line of the list has to be true whenever they are printed.
 Where that cannot be had, the gate prints no note and no list, and the judge's input is byte for
 byte what it was before there was a note. That is so when git failed a listing, when the list is
-longer than `PC_PATHS_MAX`, when the tree the push delivers cannot be worked out, and in two more
-cases. One is a push holding a copy the test gate counted as tested (#2258): such a copy is never
+longer than `PC_PATHS_MAX`, when the tree the push delivers cannot be worked out, when the
+command's `git add` could not be read (the gates then count the whole working tree in its place, so
+a listed path could be a new file the commit does not take), when the check of the list against the
+code read could not run (awk failing to start is a fault and is said as one, never recorded as the
+paths disagreeing), and in two more cases. One is a push holding a copy the test gate counted as
+tested (#2258): such a copy is never
 named to the judge, and a list without it is not every path. The other is a push the gates read as
 other paths than it delivers. The code is read in parts (the committed range, then the working tree
 against HEAD), so a file one commit adds and the command's own commit removes is shown as added and

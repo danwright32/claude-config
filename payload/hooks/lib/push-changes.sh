@@ -332,7 +332,7 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # The note rests on a list, never on the code shown. The code is cut at a size limit, and the gates'
 # own file lists name only test and source files, so a script, a template or a deleted file past the
 # cut is named by its subject alone, and a note resting on the code shown would tell the judge to
-# disregard that change. So the judge is given every path the push changes (pc_paths), and the note
+# disregard that change. So the judge is given every path of the range judged (pc_paths), and the note
 # says a subject is context only where its work is in none of them. Each sentence has to be true
 # whenever the note is printed, so where that list cannot be built whole, or cannot be true of the
 # push and of the code read at once, the gate prints no note and no list, and the judge reads
@@ -348,8 +348,10 @@ PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The 
 # shows the judge that word. Its sentences state facts only. They never say how to count a path
 # whose changes are not shown, as tested or as untested: told to count it as untested, a judge
 # refuses a long push for a migration or a template past the cut that it passed before there was a
-# note, so it judges what it is shown, as it did then. The first sentence says what may be so and
-# never that something is missing: on a push that fits, every listed path is shown whole.
+# note. The intent is that it judges what it is shown, as it did then; whether a judge reads these
+# sentences that way is not something a suite with a stand in can show. The first sentence says
+# what may be so and never that something is missing: on a push that fits, every listed path is
+# shown whole.
 PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
 PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
@@ -382,7 +384,7 @@ PC_PATHS_MAX=20000
 #   4  git failed listing the pending commit      11  the code read and the delivered tree disagree
 #   7  the list is longer than PC_PATHS_MAX       12  the delivered tree could not be worked out
 #   8  the list came back empty                    13  the command's git add could not be read
-#                                                  14  the check of the list against the code failed
+#                                                  14  awk failed where the list is held to the code
 # pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
 pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
   local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark out="" rc=0

@@ -5038,19 +5038,29 @@ subjects was not: on 2026-11-27 a push was refused for a change named only by th
 a base branch main had squash merged that evening, after the same push had passed three minutes
 earlier. Every subject the gates listed before is still listed. Right under the list both gates now
 print a note, kept in `lib/push-changes.sh` (`PC_MESSAGES_NOTE`), and under the note a list of every
-path the push changes, from where the range starts to the tree the push delivers, a path that tree
-lacks marked deleted (`pc_paths`). The note tells the judge how to read the subjects: they are
-context only, work a subject describes that is in none of the listed paths is treated as context
-and asked nothing, and every change in a listed path must be judged whatever a subject says. The
-note rests on that list and not on the code shown, because the code is cut at a size limit and the
-gates' other lists name only test and source files: a script or a deleted file past the cut is in
-the list of every path. The test gate's judge is told that such a path changed and that its changes
-are not shown, and nothing about how to count it: it judges what it is shown, as it did before
-there was a note. No note and no list are printed where the list cannot be built whole and true:
-git failed a listing, the list is over 20,000 bytes (`PC_PATHS_MAX`), the tree the push delivers
-could not be worked out, the push holds a copy the test gate counted as tested (#2258, never named
-to the judge), or the gates read the push as other paths than it delivers (a file a commit adds and
-the command's own commit removes again, or a working tree change that commit does not take). The
+path git reports as changed in the range the gate judges, from where the range starts to the tree
+the gate works out the push will deliver, a path that tree lacks marked deleted (`pc_paths`). The
+list is of what the gate read of the command before it ran, as the code shown is: a file the
+command writes and then adds is in neither, and `git commit <path>` or a `git revert` in the
+command is read as it was before there was a note, so the heading says "in the range this gate
+judges" and never that the push changes each path. The note tells the judge how to read the
+subjects: they are context only, work a subject describes that is in none of the listed paths is
+treated as context and asked nothing, and every change in a listed path must be judged whatever a
+subject says. The note rests on that list and not on the code shown, because the code is cut at a
+size limit and the gates' other lists name only test and source files: a script or a deleted file
+past the cut is in the list of paths. The test gate's judge is told that such a path changed in
+the range and that its changes are not shown, and nothing about how to count it. The intent is
+that it judges what it is shown, as it did before there was a note. That is not measured: no real
+judge has read the wording, a stand in that reads it to the letter refuses two honest long pushes
+that pass with no note, and one that ignores every title allows five that the strictest reading
+with no note refuses (a fourth review, 2026-11-29; DESIGN.md has both). No note and no list are
+printed where the list cannot be built whole and true: git failed a listing, the list is over
+20,000 bytes (`PC_PATHS_MAX`), the tree the push delivers could not be worked out, the check of
+the list against the code read could not run, the command's `git add` could not be read (the
+whole working tree is then counted, so a listed path could be one the commit does not take), the
+push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
+read the push as other paths than it delivers (a file a commit adds and the command's own commit
+removes again, or a working tree change that commit does not take). The
 judge then reads exactly what it read before there was a note, and the gate says so under a
 refusal, on its record's line, and in a visible line on a pass when the cause is a fault. A gate
 beside a library older than itself is such a fault too, though its record cannot say so. This
