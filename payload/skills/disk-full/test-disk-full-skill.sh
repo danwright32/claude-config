@@ -225,12 +225,38 @@ n_blocks="$(grep -c '^```' <<< "$writer_section")"
 check "and every fenced command in it is one line" \
   "$([ "${n_blocks:-0}" -ge 10 ] && [ "${long_blocks:-1}" -eq 0 ] && echo ok || echo "$((n_blocks / 2)) block(s), $long_blocks of them not exactly one line")"
 writers_line="$(grep -m 1 -xF 'python3 ~/.claude/hooks/lib/disk-writers.py' <<< "$writer_code")"
-held_line="$(grep -m 1 -F 'lsof +c 0 -n -P +L1' <<< "$writer_code")"
-for want in 'python3 ~/.claude/hooks/lib/disk-writers.py' 'lsof +c 0 -n -P +L1' 'lsof -a -n -P -p <pid> +L1' \
-    'memory_pressure | tail -1'; do
+for want in 'python3 ~/.claude/hooks/lib/disk-writers.py' 'memory_pressure | tail -1'; do
   check "the writer step runs: $want" \
     "$(grep -qF -- "$want" <<< "$writer_code" && echo ok || echo "not in a block of the writer step")"
 done
+# The lsof commands, each exactly as the step shows it. What a session runs lands in its transcript,
+# so the two it runs print no file name and no login name: one totals deleted files held open per
+# program, the other totals one program's open files per folder, a home folder shown as ~. A listing
+# by file name is Dan's to type with the ! prefix. Every one carries -b, so a network volume that has
+# stopped answering cannot stall it, and -w, so no warning naming a mount point is printed.
+IFS= read -r HELD_CMD <<'CMD'
+lsof -b -w +c 0 -n -P +L1 | awk 'NR > 1 && $5 == "REG" { s[$1 " pid " $2] += $7; n[$1 " pid " $2]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, n[k], k }' | sort -rn | head -10
+CMD
+IFS= read -r FOLDER_CMD <<'CMD'
+lsof -b -w -a -n -P -p <pid> | awk 'NR > 1 && $5 == "REG" { i = index($0, " /"); n = (i > 0) ? split(substr($0, i + 1), p, "/") : 0; if (n > 4 && p[2] == "Users") { k = "~"; for (j = 4; j < n && j < 6; j++) k = k "/" p[j] } else k = (n > 4) ? "/" p[2] "/" p[3] "/" p[4] : "(other)"; s[k] += $7; c[k]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, c[k], k }' | sort -rn | head -10
+CMD
+IFS= read -r DAN_CMD <<'CMD'
+! lsof -b -w -a -n -P -p <pid> | awk '$5 == "REG"' | sort -k7 -rn | head -20
+CMD
+held_line="$(grep -m 1 -xF -- "$HELD_CMD" <<< "$writer_code")"
+folder_line="$(grep -m 1 -xF -- "$FOLDER_CMD" <<< "$writer_code")"
+check "the writer step runs the held files total exactly as this suite runs it" \
+  "$([ -n "$held_line" ] && echo ok || echo "no block line of the writer step is exactly: $HELD_CMD")"
+check "the writer step runs the one program folder total exactly as this suite runs it" \
+  "$([ -n "$folder_line" ] && echo ok || echo "no block line of the writer step is exactly: $FOLDER_CMD")"
+check "the writer step hands Dan the listing by file name, with the ! prefix" \
+  "$(grep -qxF -- "$DAN_CMD" <<< "$writer_code" && echo ok || echo "no block line of the writer step is exactly: $DAN_CMD")"
+check "and runs no other lsof: the three above are every lsof in its blocks" \
+  "$([ "$(grep -c 'lsof' <<< "$writer_code")" -eq 3 ] && echo ok || echo "lsof lines: $(grep 'lsof' <<< "$writer_code")")"
+check "and says in a sentence that a listing by file name is Dan's to type with the ! prefix" \
+  "$(tr '\n' ' ' <<< "$writer_section" | grep -qiE 'listing by file name is a read Dan types himself with the `!` prefix' && echo ok || echo "the step does not say so")"
+check "and says stopping a writer is Dan's decision, and that nothing in the step stops anything" \
+  "$(tr '\n' ' ' <<< "$writer_section" | grep -qF "is Dan's decision, and nothing in this step stops anything" && echo ok || echo "the step does not say so")"
 # The file event log's entry count, read from its folder's size and link count (the folder itself
 # cannot be listed without a password).
 fsevents_line="$(grep -m 1 -F '/System/Volumes/Data/.fseventsd' <<< "$writer_code")"
@@ -269,31 +295,81 @@ w_out="$(DISK_WRITERS_SAMPLES="$WF" bash -c "${writers_line//\~\/.claude\/hooks\
 check "and fails loudly, exit 2, when it could read no program at all, never reporting nothing as no writer" \
   "$([ "$w_rc" -eq 2 ] && grep -qF 'no program could be read' <<< "$w_out" && echo ok || echo "exit $w_rc, said: $w_out")"
 
-# On a Mac, the reading of this Mac's own process table is run too (read only), as the positive
-# control that the libproc fields are where the script reads them. Elsewhere it cannot be measured,
-# and says so rather than passing (L411).
+# The positive control that the script reads the right libproc field: a process of this suite's own
+# writes and flushes 8 MiB to a file in the suite's folder and reads its own count, through the
+# script's own reader, before and after. It reads no other program. Elsewhere than macOS, or where its
+# own process refuses the read, it cannot be measured and says so rather than passing (L411).
 if [ "$(uname -s)" = Darwin ]; then
-  w_out="$(bash -c "${writers_line//\~\/.claude\/hooks\//$HOOKS/} --seconds 1 --top 3" 2>&1)"; w_rc=$?
-  read_n="$(sed -n 's/^Read \([0-9][0-9]*\) of \([0-9][0-9]*\) programs.*/\1/p' <<< "$w_out")"
-  check "on this Mac the writer reading reads its own process table and states the unread count" \
-    "$([ "$w_rc" -eq 0 ] && [ "${read_n:-0}" -gt 0 ] && grep -qF 'could not be read without a password' <<< "$w_out" && echo ok || echo "exit $w_rc, said: $w_out")"
+  self_out="$(python3 -B -c '
+import importlib.util, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("disk_writers", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+proc = m.Proc()
+me = os.getpid()
+before = proc.written(me)
+if before is None:
+    print("its own process refused the read")
+    sys.exit(3)
+size = 8 * 1024 * 1024
+with open(sys.argv[2], "wb") as f:
+    f.write(os.urandom(size))
+    f.flush()
+    os.fsync(f.fileno())
+after = proc.written(me)
+if after is None:
+    print("its own process refused the second read")
+    sys.exit(3)
+print("wrote %d bytes, start %s then %s" % (after[0] - before[0], before[1], after[1]))
+sys.exit(0 if after[1] == before[1] and after[0] - before[0] >= size else 1)
+' "$HOOKS/lib/disk-writers.py" "$TMP/self-write.bin" 2>&1)"; self_rc=$?
+  if [ "$self_rc" -eq 3 ]; then
+    echo "SUITE-PART-UNMEASURED the writer reading of this suite's own bytes written, because ${self_out}"
+  else
+    check "the writer reading's own reader counts at least the 8 MiB this suite's process wrote and flushed" \
+      "$([ "$self_rc" -eq 0 ] && echo ok || echo "exit $self_rc, said: $self_out")"
+  fi
 else
-  echo "SUITE-PART-UNMEASURED the writer reading of a live process table, which needs macOS's libproc and so was not run on $(uname -s)"
+  echo "SUITE-PART-UNMEASURED the writer reading of this suite's own bytes written, which needs macOS's libproc and so was not run on $(uname -s)"
 fi
 
-# The held open files command, run as written: this shell opens a file, deletes it and keeps it
-# open, which is the 2026-11-25 shape, and the command must charge its size to this shell.
-if command -v lsof >/dev/null 2>&1 && [ -n "$held_line" ]; then
-  exec 7>"$TMP/held.tmp"; head -c 4000000 /dev/zero >&7; rm -f "$TMP/held.tmp"
-  # Without its last `| head`, since this Mac's own programs may hold more than these 4 MB.
-  h_out="$(bash -c "${held_line% | head *}" 2>&1)"
-  exec 7>&-
-  h_mine="$(grep -E "pid $$\$" <<< "$h_out")"
-  check "the held files command, run as written, charges a deleted file held open to the program holding it" \
-    "$(grep -qE '^ +4 MB in 1 files' <<< "$h_mine" && echo ok || echo "said: $h_out")"
-else
-  echo "SUITE-PART-UNMEASURED the held files command, because lsof is not installed here or the step has no such command"
-fi
+# The two lsof commands a session runs, run as written on made up lsof output: an lsof of the
+# suite's own on PATH prints it, so no real lsof runs and no real program is read. The output must
+# hold sizes, counts, program names and folders only, never a file name or the login name.
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\ntouch "$LSOF_STUB_RAN"\ncat "$LSOF_STUB_OUT"\n' > "$TMP/bin/lsof"; chmod +x "$TMP/bin/lsof"
+printf '%s\n' 'COMMAND     PID    USER   FD   TYPE DEVICE  SIZE/OFF NLINK    NODE NAME' \
+  'bash       4242 someone   7w   REG   1,15   4000000     0 1234567 /private/var/folders/ab/cdefgh/T/held.tmp' \
+  'Photo\x20Editor 4343 someone 12u REG 1,15 600000000 0 5679 /private/var/folders/ab/cdefgh/T/export two.tmp' \
+  'Photo\x20Editor 4343 someone 13u REG 1,15 400000000 0 5680 /private/var/folders/ab/cdefgh/T/export one.tmp' > "$TMP/lsof-held.txt"
+rm -f "$TMP/lsof-ran"
+h_out="$(PATH="$TMP/bin:$PATH" LSOF_STUB_RAN="$TMP/lsof-ran" LSOF_STUB_OUT="$TMP/lsof-held.txt" bash -c "$held_line" 2>&1)"
+h_want="$(printf '%s\n' '    1000 MB in 2 files  Photo\x20Editor pid 4343' '       4 MB in 1 files  bash pid 4242')"
+check "the held files command, run as written on made up lsof output, charges each deleted file held open to its program" \
+  "$([ -f "$TMP/lsof-ran" ] && [ "$h_out" = "$h_want" ] && echo ok || echo "stub ran: $([ -f "$TMP/lsof-ran" ] && echo yes || echo no), said: $h_out")"
+# A temp folder, an app, a home folder at three depths, a path with spaces, a line with no path,
+# a short path and a folder that is not a regular file.
+printf '%s\n' 'COMMAND    PID    USER   FD   TYPE DEVICE  SIZE/OFF    NODE NAME' \
+  'Photo\x20E 4242 someone  txt   REG   1,15   3000000    1234 /Applications/Photo Editor.app/Contents/MacOS/Photo Editor' \
+  'Photo\x20E 4242 someone  12u   REG   1,15 400000000    5678 /private/var/folders/ab/cdefgh/T/export one.tmp' \
+  'Photo\x20E 4242 someone  13u   REG   1,15 600000000    5679 /private/var/folders/ab/cdefgh/T/export two.tmp' \
+  'Photo\x20E 4242 someone  14u   REG   1,15  50000000    9999 /Users/someone/Pictures/Catalog Folder/catalog.lrcat' \
+  'Photo\x20E 4242 someone  15u   REG   1,15  20000000    9998 /Users/someone/Pictures/x.jpg' \
+  'Photo\x20E 4242 someone  16u   REG   1,15  10000000    9997 /Users/someone/a/b/c/d/deep.bin' \
+  'Photo\x20E 4242 someone  17u   REG   1,15   7000000    9996 /Users/someone/top-level-file.bin' \
+  'Photo\x20E 4242 someone  cwd   DIR   1,15       640       2 /' \
+  'Photo\x20E 4242 someone  18u   REG   1,15   1000000    1111 (revoked)' \
+  'Photo\x20E 4242 someone  19u   REG   1,15   2000000    1112 /tmp/x' > "$TMP/lsof-open.txt"
+rm -f "$TMP/lsof-ran"
+f_out="$(PATH="$TMP/bin:$PATH" LSOF_STUB_RAN="$TMP/lsof-ran" LSOF_STUB_OUT="$TMP/lsof-open.txt" bash -c "${folder_line//<pid>/4242}" 2>&1)"
+f_want="$(printf '%s\n' '    1000 MB in 2 files  /private/var/folders' '      50 MB in 1 files  ~/Pictures/Catalog Folder' \
+  '      20 MB in 1 files  ~/Pictures' '      10 MB in 3 files  (other)' '      10 MB in 1 files  ~/a/b' \
+  '       3 MB in 1 files  /Applications/Photo Editor.app/Contents')"
+check "the folder total, run as written on made up lsof output, totals by folder at most three levels deep, a home folder as ~" \
+  "$([ -f "$TMP/lsof-ran" ] && [ "$f_out" = "$f_want" ] && echo ok || echo "stub ran: $([ -f "$TMP/lsof-ran" ] && echo yes || echo no), said: $f_out")"
+check "and prints no file name and no login name" \
+  "$(! grep -qE 'someone|\.tmp|\.lrcat|\.jpg|\.bin|/tmp/x|revoked' <<< "$f_out$h_out" && echo ok || echo "said: $f_out $h_out")"
 
 echo ""
 echo "passed: $pass, failed: $fail"

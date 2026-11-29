@@ -2,16 +2,19 @@
 # Tests for lib/disk-writers.py, the reading of which programs are writing to the disk (claude-config#3589).
 #
 # The disk-full skill's own suite runs the reading as the skill writes it, on one good set of
-# readings and on a Mac's live process table. This suite runs every other path the script has: the
-# options it refuses, each bucket of programs it could not read and the line that says so, and a
-# readings file it cannot use, which must end in one line saying what is wrong and exit 2, never a
-# traceback and never a report built from half of it. It lives beside the script so the hooks'
-# coverage check, which reads only the test-*.sh installed beside the hooks, sees it named.
+# readings, and reads its own process's count of bytes written as the check on the libproc field.
+# This suite runs every other path the script has: the options it refuses, each bucket of programs
+# it could not read and the line that says so, a readings file it cannot use, which must end in one
+# line saying what is wrong and exit 2, never a traceback and never a report built from half of it,
+# the cleaning of every name it prints, and the reading itself on a made up process table. It lives
+# beside the script so the hooks' coverage check, which reads only the test-*.sh installed beside
+# the hooks, sees it named.
 #
 # Nothing here depends on this Mac's process table or disk, so it answers the same on any machine.
-# Every run but two is handed its readings through DISK_WRITERS_SAMPLES. Those two, in section 4,
-# are live readings made to fail: one names a volume that is not there, whose free space is read
-# before any process is, and one replaces the process reader with one that fails.
+# Every run is handed its readings through DISK_WRITERS_SAMPLES, or in section 7 a process table of
+# its own, except two in section 4, which are live readings made to fail: one names a volume that is
+# not there, whose free space is read before any process is, and one replaces the process reader
+# with one that fails.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
