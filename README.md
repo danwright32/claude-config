@@ -5089,16 +5089,18 @@ commits.
 Where git cannot be asked alone (no throwaway folder, git failing when asked there, or a commit
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
 range is not the strict side by itself: a line the branch puts back that main took out is in no
-diff from the pushed commit, which already held it, and only the merge shows it. So the checkout is
-asked, and its merge is used only to judge more. The gates are handed a tree that holds, file by
-file, the pushed commit's file where HEAD holds what the checkout's merge gave (main's lines there
-are still judged as the branch's, so a merge the checkout shaped is not taken on trust), the
-checkout merge's file where HEAD holds the pushed commit's (what the branch put back), and no file
-where all three differ. A diff from that tree holds every line either diff would add. The reason
-is printed on standard error, ahead of a refusing gate's own words, because the answer that names
-a tree carries none. Where the checkout cannot work out the merge either, or knows no default
-branch, the whole range is judged and the refusal says why; with no default branch known a line
-put back is still not seen, on main's hooks as here.
+diff from the pushed commit, which already held it, and it shows only against what main holds. So
+no merge is asked for there at all. The checkout is asked only which commit of main was merged and
+which commit both sides come from, and the gates are handed a tree that judges more than the whole
+range: the pushed commit's tree, except in each file main changed. There it keeps the pushed
+commit's file where HEAD holds main's (main's lines are judged as the branch's, as in a range
+judged whole), takes main's file where HEAD holds the pushed commit's (so what HEAD holds that
+main does not is judged, which is where a line put back shows), and holds no file where HEAD's is
+neither (every line of it is judged). The reason is printed on standard error, ahead of a refusing
+gate's own words, because the answer that names a tree carries none. Where the checkout cannot say
+which commit of main was merged, or knows no default branch, the whole range is judged and the
+refusal says why; with no default branch known a line put back is still not seen, on main's hooks
+as here.
 
 No attribute is read for that merge, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way

@@ -2120,7 +2120,7 @@ ps_pushed_base() {
 # objects do not hold, as in a shallow clone cut above it, whose shallow file is one more local
 # file not read), the range is never set apart on an answer the checkout could have shaped. It is
 # judged from a tree that shows more than the pushed commit does (ps__merged_unsure, below), or
-# whole where the checkout cannot work out the merge either.
+# whole where the checkout cannot say which commit of main was merged.
 #
 # Prints one line, and nothing when there is nothing to set apart:
 #   apart <tree> <commit>   diff the range from <tree>; <commit> is the default branch commit merged
@@ -2179,23 +2179,23 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
 # ---- where git cannot be asked alone (claude-config#3908) ----
 # Judging the range whole is not the strict side by itself. A change of the branch's own that puts
 # back what main took out is in no diff from the pushed commit, which already held it; it is seen
-# only from the merge. So where git cannot be asked alone the checkout is asked, as the gates asked
-# it before, and its answer is believed only where it judges MORE. The tree printed is, file by
-# file:
-#   the pushed commit's file, where HEAD holds the file the checkout's merge gave: main's lines
-#     there are judged as the branch's, exactly as in a range judged whole, because a merge the
-#     checkout could have shaped is not taken on trust;
-#   the checkout merge's file, where HEAD holds the pushed commit's file: what the branch put back;
-#   no file at all, where all three differ: every line HEAD's file holds is judged.
-# So a diff from that tree adds every line a diff from the pushed commit adds and every line a
-# diff from the checkout's merge adds. `apart` carries no reason, so the reason goes to standard
+# only against what main holds. So where git cannot be asked alone, no merge is asked for at all:
+# the checkout is asked only which commit of main was merged and which commit both sides come
+# from, and the gates are handed a tree that judges MORE than a range judged whole. It is the
+# pushed commit's tree, except in each file main changed:
+#   where HEAD holds main's file, the pushed commit's file stays: main's lines there are judged as
+#     the branch's, exactly as in a range judged whole;
+#   where HEAD holds the pushed commit's file, main's file stands in: what HEAD holds that main
+#     does not is judged, which is where a line put back shows;
+#   where HEAD's file is neither, there is no file: every line HEAD's file holds is judged.
+# So a diff from that tree adds every line the range adds, and every line HEAD holds that main's
+# commit lacks in a file main changed. `apart` carries no reason, so the reason goes to standard
 # error, where a refusing gate's own words follow it; nothing else in this file writes there.
 #
-# Where the checkout cannot work out the merge either, there is no second diff to add and the
-# range is judged whole with the reason. Where it sees no merge to set apart it prints nothing,
-# as ps_merged_apart does.
+# Where the checkout cannot say which commit of main was merged, the range is judged whole with
+# the reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.
 ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, or empty  $4 = why git could not be asked alone
-  local start="$1" head="$2" alone="$3" why="$4" def defc m out rc tree strict
+  local start="$1" head="$2" alone="$3" why="$4" def defc m out rc base strict
   out="$(git rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'whole %s\n' "$why; asked in the checkout, git could not list them either (exit $rc)"
@@ -2215,20 +2215,19 @@ ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, 
   git merge-base --is-ancestor "$m" "$start" 2>/dev/null; rc=$?
   if [ "$rc" -eq 0 ]; then return 0; fi
   if [ "$rc" -ne 1 ]; then printf 'whole %s\n' "$why"; return 0; fi
-  out="$(git merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
-  tree="${out%%$'\n'*}"
-  if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ -n "$tree" ] \
-     && git rev-parse --verify --quiet "$tree^{tree}" >/dev/null 2>&1; then
-    # With no tree to judge more from, every file HEAD holds is judged, from the empty tree, which
-    # git knows without it being written. Never whole here: the checkout's merge shows a diff that
-    # a range judged whole would leave out.
-    strict="$(ps__stricter_tree "$start" "$tree" "$head" "$alone")" \
-      || strict="$(git hash-object -t tree /dev/null 2>/dev/null)"
-    if [ -n "$strict" ]; then
-      printf 'apart %s %s\n' "$strict" "$m"
-      printf '%s\n' "The push gates could not set main's changes apart: $why. So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, and so is anything the branch put back that main took out." >&2
-      return 0
-    fi
+  # The commit both sides come from says which files main changed. With none, or more than one,
+  # every file that differs between the pushed commit and main's counts as changed by main.
+  base="$(git merge-base --all "$start" "$m" 2>/dev/null)" || base=""
+  case "$base" in *$'\n'*) base="" ;; esac
+  # With no tree to judge more from, every file HEAD holds is judged, from the empty tree, which
+  # git knows without it being written. Never whole here: main's commit shows a diff that a range
+  # judged whole would leave out.
+  strict="$(ps__stricter_tree "$start" "$m" "$head" "$base" "$alone")" \
+    || strict="$(git hash-object -t tree /dev/null 2>/dev/null)"
+  if [ -n "$strict" ]; then
+    printf 'apart %s %s\n' "$strict" "$m"
+    printf '%s\n' "The push gates could not set main's changes apart: $why. So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, and so is anything the branch put back that main took out." >&2
+    return 0
   fi
   printf 'whole %s\n' "$why"
 }
@@ -2236,30 +2235,35 @@ ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, 
 # The tree ps__merged_unsure prints, built in an index of its own that is removed afterwards: in
 # the throwaway folder when there is one, else beside the repository's own index. Nonzero, and
 # nothing printed, when it could not be built.
-ps__stricter_tree() {   # $1 = the start  $2 = the checkout's merged tree  $3 = HEAD  $4 = the throwaway folder, or empty
-  local start="$1" merged="$2" head="$3" dir="$4" idx d1 d2 d3 t rc
+ps__stricter_tree() {   # $1 = the start  $2 = main's commit  $3 = HEAD  $4 = the commit both come from, or empty  $5 = the throwaway folder, or empty
+  local start="$1" mains="$2" head="$3" base="$4" dir="$5" idx d0="" d1 d2 d3 t rc
   if [ -n "$dir" ]; then
     idx="$dir/index"
   else
     idx="$(git rev-parse --path-format=absolute --git-path "ps-merge-index.$$" 2>/dev/null)" || return 1
     [ -n "$idx" ] || return 1
   fi
-  d1="$(git diff-tree -r --no-renames --raw --no-abbrev "$start" "$merged" 2>/dev/null)" || return 1
-  d2="$(git diff-tree -r --no-renames --name-only "$merged" "$head" 2>/dev/null)" || return 1
+  if [ -n "$base" ]; then
+    d0="$(git diff-tree -r --no-renames --name-only "$base" "$mains" 2>/dev/null)" || return 1
+  fi
+  d1="$(git diff-tree -r --no-renames --raw --no-abbrev "$start" "$mains" 2>/dev/null)" || return 1
+  d2="$(git diff-tree -r --no-renames --name-only "$mains" "$head" 2>/dev/null)" || return 1
   d3="$(git diff-tree -r --no-renames --name-only "$start" "$head" 2>/dev/null)" || return 1
   # A path holding a tab is printed quoted, so a line that is one tab is no path, and it parts the
-  # three lists. Each path goes to update-index as git printed it, quoting and all.
+  # four lists. Each path goes to update-index as git printed it, quoting and all.
   t="$(
     export GIT_INDEX_FILE="$idx"
     git -c core.splitIndex=false read-tree "$start" 2>/dev/null || exit 1
-    printf '%s\n\t\n%s\n\t\n%s\n' "$d2" "$d3" "$d1" | awk -F'\t' '
+    printf '%s\n\t\n%s\n\t\n%s\n\t\n%s\n' "$d0" "$d2" "$d3" "$d1" | awk -F'\t' -v based="${base:+1}" '
       $0 == "\t" { part++; next }
       $0 == "" { next }
-      part == 0 { not_merged[$0] = 1; next }
-      part == 1 { not_start[$0] = 1; next }
+      part == 0 { main_changed[$0] = 1; next }
+      part == 1 { not_mains[$0] = 1; next }
+      part == 2 { not_start[$0] = 1; next }
       {
         split($1, f, " "); path = $2
-        if (!(path in not_merged)) next
+        if (based && !(path in main_changed)) next
+        if (!(path in not_mains)) next
         zero = f[4]; gsub(/./, "0", zero)
         if (!(path in not_start) && f[2] != "000000") printf "%s %s\t%s\n", f[2], f[4], path
         else printf "0 %s\t%s\n", zero, path

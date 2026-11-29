@@ -86,6 +86,8 @@ mkdir -p "$T"
   lines "ren one" "ren one line 1, feat" "" > lib/ren1.js
   lines "ren two" "ren two line 1, feat" "" > lib/ren2.js
   printf 'new\n' > d/new.js
+  # A file only the branch has, already pushed: main never changed it, so it is not judged again.
+  printf 'PUSHED_ONLY\n' > lib/pushed.js
   g add lib d && g commit -qm "feat edits, pushed" && g push -qu origin feat
   g checkout -q main
   # One commit of main's before the one that is merged, so a clone four commits deep ends exactly
@@ -326,7 +328,7 @@ else no "#3908 the throwaway folder is removed once the merge is answered (${rec
 # ---- where the merge cannot be asked alone: judged from a stricter tree, or whole ---------------------
 whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables for the gate's process
   local what="$1" words="$2" w="$TMPROOT/whole.$RANDOM$RANDOM" ans; shift 2
-  cp -R "${WC_SRC:-$T/work}" "$w"
+  cp -R "$T/work" "$w"
   ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
   case "$ans" in
     "whole "*"$words"*) ok ;;
@@ -350,8 +352,17 @@ strict_case() {   # $1 = what  $2 = words the reason must hold  $3 = the reposit
   add="$(added "$w" "$t" HEAD)"
   case "$add" in *"+UNDO_LINE"*) ok ;; *) no "#3939 $what: the line the branch put back, which main took out, is judged (the answer: ${ans:-nothing})" ;; esac
   case "$add" in *"OWN_EDIT"*"OWN_RES"*|*"OWN_RES"*"OWN_EDIT"*) ok ;; *) no "#3939 $what: the branch's own edit and its resolution are judged (the answer: ${ans:-nothing})" ;; esac
-  case "$add" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 $what: a line the checkout's merge holds is not taken on trust, it is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+  case "$add" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 $what: a line the merge of main brought in is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
   case "$add" in *"+notes"*) ok ;; *) no "#3939 $what: a file only main added is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+  # What the branch pushed before, in a file main never changed, is not judged a second time. Not
+  # asked where the checkout knows no commit both sides come from (SC_NO_BASE): there it is.
+  if [ -z "${SC_NO_BASE:-}" ]; then
+    case "$add" in
+      *"+PUSHED_ONLY"*) no "#3939 $what: a file the branch already pushed, which main never changed, is not judged again" ;;
+      *) if [ "$(git -C "$w" show "${SC_START:-$START}:lib/pushed.js" 2>/dev/null)" = PUSHED_ONLY ] && [ -n "$add" ]; then ok
+         else no "#3939 $what fixture: the pushed commit was meant to hold lib/pushed.js, and the answer to name a tree"; fi ;;
+    esac
+  fi
   case "$err" in *"$words"*) ok ;; *) no "#3939 $what: the reason is given on standard error with \"$words\" (got: ${err:-nothing})" ;; esac
 }
 NOMK="$TMPROOT/nomk"; mkdir -p "$NOMK"
@@ -390,7 +401,17 @@ FAKE
 chmod +x "$NOMT/git"
 # Exit 1 is what merge-tree gives for a conflicted merge too, so a git with no merge-tree at all is
 # told apart by the tree it did not print.
-whole_case "a git with no merge-tree" "git merge-tree could not work out the merge" "PATH=$NOMT:$PATH_BASE"
+strict_case "a git with no merge-tree" "git merge-tree could not work out the merge" "$T/work" "PATH=$NOMT:$PATH_BASE"
+# Only where the checkout cannot say which commit of main was merged is the range judged whole:
+# here git finds no merge base, asked alone or in the checkout.
+NOMB="$TMPROOT/nomb"; mkdir -p "$NOMB"
+cat > "$NOMB/git" <<FAKE
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = merge-base ] && exit 128; done
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$NOMB/git"
+whole_case "a git that cannot find a merge base" "could not be read from this repository's objects alone" "PATH=$NOMB:$PATH_BASE"
 # A shallow clone cut just below the commit the branch forks from. Git asked plainly reads the
 # clone's shallow file and stops at the cut. The merge asked alone reads no shallow file, a local
 # file that says where history ends, so it looks for the commit below the cut, does not find it,
@@ -466,8 +487,8 @@ FAKE
 chmod +x "$LONERL/git"
 strict_case "git asked alone fails to list the range, and answers everything else" "git could not list the commits being pushed" "$T/work" "PATH=$LONERL:$PATH_BASE"
 # A shallow clone cut at the pushed commit itself: its parent is not there. Asked alone git cannot
-# list the range, and asked in the checkout it finds no common history to merge on, so there is no
-# second diff and the range is judged whole, with the reason.
+# list the range, and asked in the checkout it finds no commit both sides come from, so every file
+# that differs between the pushed commit and main's counts as changed by main.
 SH3="$TMPROOT/shallow3"
 if git clone -q --depth 3 --branch feat "file://$T/work" "$SH3/work" >/dev/null 2>&1 \
    && git -C "$SH3/work" update-ref refs/remotes/origin/main "$M" \
@@ -475,7 +496,7 @@ if git clone -q --depth 3 --branch feat "file://$T/work" "$SH3/work" >/dev/null 
    && git -C "$SH3/work" cat-file -e "$START" 2>/dev/null \
    && ! git -C "$SH3/work" cat-file -e "$(git -C "$T/work" rev-parse "$START^")" 2>/dev/null; then
   ok
-  WC_SRC="$SH3/work" whole_case "a shallow clone cut at the pushed commit" "git could not list the commits being pushed"
+  SC_NO_BASE=1 strict_case "a shallow clone cut at the pushed commit" "git could not list the commits being pushed" "$SH3/work"
 else
   no "#3939 fixture: the clone three commits deep was meant to hold the pushed commit and lack its parent"
 fi
