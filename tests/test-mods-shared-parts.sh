@@ -303,6 +303,46 @@ rm -f "$M9RT/mod-kit/tests/kit.test.ts" "$M9RT/waits/tests/register.test.ts" "$M
 out="$(bash "$SHARED" "$M9RT" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "#1789: with no real wait in any mod test, the run passes" ok \
   || check "#1789: with no real wait in any mod test, the run passes" "exit=$code out=$out"
+
+# #3924: a file that imports counted() hands every pattern it runs through it, so a test can count the
+# steps each one takes. A pattern run without it is work no count sees, so it fails, by file and line.
+M9CP="$TMPROOT/m9cp"
+mkmodsrc "$M9CP" counts "export const register = () => {}"
+printf "export const counting: { mark: ((rx: RegExp) => void) | null } = { mark: null }\nexport const counted = <R extends RegExp>(rx: R): R => rx\n" > "$M9CP/counts/hooks/counted.ts"
+cat > "$M9CP/counts/hooks/judge.ts" <<'TS'
+import { counted } from './counted.ts'
+const NAME = /\bname\b/i
+export const a = (s: string) => counted(NAME).test(s)
+export const b = (s: string) => NAME.test(s)
+export const c = (s: string) => /x/.exec(s)
+export const d = (s: string) => s.replace(counted(/’/g), "'")
+export const e = (s: string) => s.replace(/’/g, "'")
+export const f = (s: string) => [...s.matchAll(new RegExp('a', 'g'))]
+export const g = (s: string) => s.split('\n').map(l => l.split(counted(/\s+/)))
+export const h = (s: string, rx: RegExp) => s.search(rx)
+// NAME.test(s) and s.search(rx) in a comment run nothing
+export const i = (s: string) => `${s.match(/y/g)}`
+export const j = (s: string) => [NAME].some(rx => counted(rx).test(s))
+export const k = (s: string) => (s ? NAME : NAME).test(s)
+export const l = (s: string) => counted(NAME).test(s) && 'NAME.test(s)'.length > 0 && s.replace(`a`, 'b') !== ''
+TS
+printf "export const p = (s: string) => /x/.test(s)\n" > "$M9CP/counts/hooks/plain.ts"
+mkdir -p "$M9CP/counts/tests"
+printf "import { counted } from '../hooks/counted.ts'\nconst T = /t/\nexport const ok = (s: string) => counted(T).test(s)\nexport const bad = (s: string) => s.search(T)\n" > "$M9CP/counts/tests/frozen.ts"
+out="$(bash "$SHARED" "$M9CP" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3924: a pattern run without counted() in a file that imports it fails the run" ok \
+  || check "#3924: a pattern run without counted() in a file that imports it fails the run" "exit=$code out=$out"
+for at in "hooks/judge.ts:4" "hooks/judge.ts:5" "hooks/judge.ts:7" "hooks/judge.ts:8" "hooks/judge.ts:10" "hooks/judge.ts:12" "hooks/judge.ts:14" "tests/frozen.ts:4"; do
+  printf '%s\n' "$out" | grep -F "counts's $at " | grep -qF 'counted(' \
+    && check "#3924: $at is named, pointing at counted()" ok \
+    || check "#3924: $at is named, pointing at counted()" "$out"
+done
+n="$(printf '%s\n' "$out" | grep -c "counts's .* counted(")"
+[ "$n" -eq 8 ] && check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" ok \
+  || check "#3924: a pattern handed through counted(), a string, a comment and a file without the import pass" "named $n, not 8: $out"
+listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" uncounted-patterns "$M9CP/counts" | tail -n 1)"
+[ "$listed" = "$(printf 'counted\thooks/judge.ts tests/frozen.ts')" ] && check "#3924: the files under the rule are listed, so a file that drops the import is seen" ok \
+  || check "#3924: the files under the rule are listed, so a file that drops the import is seen" "$listed"
 # #698: the band and result row were caught in one literal form on one line; a probe of 11 hand
 # rolled forms caught 3. The engine takes an unfiltered ui.render hook that tests e.component, and a
 # filter however it is spelled, so each form a mod could write is caught, with the remedy for it.

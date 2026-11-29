@@ -983,7 +983,88 @@ def guard_catches(mod, kit_hold=None):
     return found, read
 
 
+# A file that imports counted() hands every pattern it runs through it, where it runs it, so a test
+# can count the steps each one takes (#3924). Read by use, not by spelling of the pattern: every
+# test or exec call must be made on counted(...), and every string method that takes a pattern must
+# be handed a string or counted(...). What it cannot see (L400): a pattern run through a method
+# taken off it first (X.test.bind(X), RegExp.prototype.test.call), or through String.prototype.match
+# handed a string, which builds a pattern of its own.
+COUNTED_IMPORT = re.compile(r"""\bimport\s*\{[^}]*\bcounted\b[^}]*\}\s*from\s*['"][^'"]*\bcounted(?:\.ts)?['"]""")
+RUNS_ON_RECEIVER = re.compile(r"\.\s*(test|exec)\s*\(")
+TAKES_A_PATTERN = re.compile(r"\.\s*(match|matchAll|search|replace|replaceAll|split)\s*\(")
+
+
+def _counted_call(view, a, b):
+    """Whether view[a:b], stripped, is one whole counted(...) call."""
+    text = view[a:b]
+    lead = len(text) - len(text.lstrip())
+    a, b = a + lead, a + len(text.rstrip())
+    m = re.compile(r"counted\s*\(").match(view, a)
+    return bool(m) and (a == 0 or not re.match(r"[\w$.]", view[a - 1])) and closing(view, m.end() - 1) == b
+
+
+def uncounted_patterns(mod):
+    """Each pattern run without counted() in a file of the mod that imports it, as <file>:<line><TAB>
+    <what>, the files under the rule, and 1 when a file could not be read, else 0."""
+    found, under, bad = [], [], 0
+    for path in _sources(mod):
+        rel = os.path.relpath(path, mod)
+        if path.endswith(".d.ts") or "node_modules" in rel.split(os.sep):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            found.append(f"{rel}:1\tcannot be read: {e}")
+            bad = 1
+            continue
+        jsx = is_jsx(path)
+        if not COUNTED_IMPORT.search(strip_comments(text, jsx)):
+            continue
+        under.append(rel)
+        k = kinds(text, jsx)
+        # Strings and patterns stand as a name, comments as blanks, so brackets and receivers still read.
+        view = "".join(c if k[i] == CODE or c == "\n" else (" " if k[i] == COMMENT else "_") for i, c in enumerate(text))
+        line = lambda i: text.count("\n", 0, i) + 1
+        for m in RUNS_ON_RECEIVER.finditer(view):
+            end = m.start()
+            while end > 0 and view[end - 1].isspace():
+                end -= 1
+            opened = None
+            if end > 0 and view[end - 1] == ")":
+                depth = 0
+                for j in range(end - 1, -1, -1):
+                    depth += view[j] == ")"
+                    depth -= view[j] == "("
+                    if depth == 0:
+                        opened = j
+                        break
+            start = opened
+            if start is not None:
+                while start > 0 and re.match(r"[\w$]", view[start - 1]):
+                    start -= 1
+            if start is None or not _counted_call(view, start, end):
+                found.append(f"{rel}:{line(m.start())}\t{m.group(1)} runs a pattern not made on counted(...)")
+        for m in TAKES_A_PATTERN.finditer(view):
+            span = _first_argument(view, m.end() - 1)
+            if span is None:
+                found.append(f"{rel}:{line(m.start())}\t{m.group(1)} cannot be read to its end")
+                continue
+            a, b = span
+            if all(k[i] == STRING or text[i].isspace() for i in range(a, b)) and text[a:b].strip():
+                continue
+            if not _counted_call(view, a, b):
+                found.append(f"{rel}:{line(m.start())}\t{m.group(1)} is handed a pattern not passed through counted(...)")
+    found.sort(key=lambda s: (s.split(":")[0], int(s.split(":")[1].split("\t")[0])))
+    return found, under, bad
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "uncounted-patterns":
+        lines, under, bad = uncounted_patterns(sys.argv[2])
+        # The last line always lists the files under the rule, so one that drops the import is seen.
+        print("\n".join(lines + ["counted\t" + " ".join(under)]))
+        sys.exit(bad)
     if len(sys.argv) in (3, 4) and sys.argv[1] == "guard-catches":
         lines, read = guard_catches(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
         # The last line is always the count of tool hooks read, so a caller can tell a mod with none
