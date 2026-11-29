@@ -5070,8 +5070,26 @@ apart the same way (#3015), through the one answer every gate reads, `ps_merged_
 for two lines a guide on main holds byte for byte, which each branch only brought in by merging
 main. A line the branch writes, a conflict resolution's included, is still judged; a line already
 on main is not this push's, and is not reported anywhere else either. The duplication and public
-assets gates still read the whole range from the upstream. Each suite builds its case with
-`lib/merged-main-fixture.sh`.
+assets gates (`check-duplication.sh`, `check-public-assets.sh`) read the same answer (#3054). Each
+suite builds its case with `lib/merged-main-fixture.sh`.
+
+Git is asked for that merge alone (#3908). Asked in the checkout, as it was, git lets what is set
+there answer for it. A merge driver is a program named in git's settings, and one that writes the
+pushed file puts the branch's own change into the merged tree, so the change is in no diff a gate
+reads: on 2026-11-28 the review of pull request 3907 made up such a push and the test gate let it
+through, where the same push without the driver was refused. So `ps_merged_apart` asks git inside
+a throwaway git folder that holds no settings, attributes, refs, grafts or shallow file, hands it
+none of the caller's variables, and has it read and write the repository's own objects; the
+history questions around the merge go the same way. What still decides the answer from outside is
+the objects, the two names read in the checkout (HEAD and the default branch's remote tracking
+ref), and which git PATH finds. Where git cannot be asked alone (no throwaway folder, or a commit
+the merge needs that the objects lack, as in a shallow clone cut just below it) the whole range is
+judged and the refusal says why. No attribute is read for that merge, a committed `.gitattributes`
+included, so a file a repository merges with git's own union driver is merged the ordinary way
+there, and a conflict in it is judged. In this repository the sync tool's own `merge=ours` rule for
+the lesson index files no longer reaches the gates' merge. Only the merge is asked alone: each
+gate's own `git diff` from that tree still runs in the checkout (#3925). `test-merged-apart.sh`
+holds one case per local thing, and each gate's suite holds the driver case.
 
 A merge of main can only be set apart once it is committed. In `git commit --no-edit && git push`
 with the merge still in progress, the merge commit does not exist when the gates run, so each of
