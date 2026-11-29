@@ -36,7 +36,7 @@
 #     Returns 0 once held, 1 at the deadline, and 2 when the pid file it links from cannot be
 #     written at all, so each caller gives its refusal in its own words. Released by removing the
 #     lock file. A test clock that cannot be read (below) also returns 1, after a line of its own
-#     on stderr naming the clock, which only a test ever sees.
+#     on stderr naming the clock, which only a run under the test marker ever sees.
 take_pid_lock(){   # $1 = lock file  $2 = seconds one holder may keep it before this gives up
   local lock="$1" max="$2" t0 now holder seen="" mine="$1.$$"
   { printf '%s\n' "$$" > "$mine"; } 2>/dev/null || { rm -f "$mine" 2>/dev/null || true; return 2; }
@@ -60,13 +60,16 @@ take_pid_lock(){   # $1 = lock file  $2 = seconds one holder may keep it before 
 }
 
 # The clock the deadline is judged by: the real one in whole seconds, unless PID_LOCK_TEST_CLOCK
-# names a command that prints the time instead, which only a test sets (L524), so a check of the
-# deadline turns on what the wait did rather than on how fast the Mac ran it. A test clock printing
-# anything but a whole number is never taken as zero, which would make the deadline fire at once or
-# never (L50): it fails, saying what it printed, and the wait gives up.
+# names a command that prints the time instead (L524), so a check of the deadline turns on what the
+# wait did rather than on how fast the Mac ran it. That names a command this lock runs, inside every
+# caller, the push scanners gate among them, so it is honoured only under the hooks' test marker,
+# HOOK_TESTS_RUNNING=1, which run-all-tests.sh exports to every suite and no real run carries
+# (claude-config#2399). Anywhere else the variable is ignored, silently, and the real clock is read.
+# A test clock printing anything but a whole number is never taken as zero, which would make the
+# deadline fire at once or never (L50): it fails, saying what it printed, and the wait gives up.
 pid_lock_now(){
   local t
-  if [ -n "${PID_LOCK_TEST_CLOCK:-}" ]; then
+  if [ "${HOOK_TESTS_RUNNING:-}" = 1 ] && [ -n "${PID_LOCK_TEST_CLOCK:-}" ]; then
     t="$("$PID_LOCK_TEST_CLOCK" 2>/dev/null)"
     case "$t" in
       ''|*[!0-9]*) echo "pid-lock: PID_LOCK_TEST_CLOCK ($PID_LOCK_TEST_CLOCK) printed '$t', not a whole number of seconds, so this wait for a lock gave up rather than judge its deadline by a clock it cannot read." >&2

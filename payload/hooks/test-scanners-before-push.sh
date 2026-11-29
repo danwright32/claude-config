@@ -536,6 +536,34 @@ sleep_case 1 marked
   && check "#2399 control: under the test marker the sleep named in SCANNERS_SLEEP is the one run" ok \
   || check "#2399 control: under the test marker the sleep named in SCANNERS_SLEEP is the one run" "exit=$c2399 decoy=$(cat "$TMPROOT/decoy-sleeps" 2>/dev/null) path=$(cat "$TMPROOT/path-sleeps" 2>/dev/null) out=$o2399"
 
+# The lock this gate takes for each scanner has a test clock of its own (lib/pid-lock.sh,
+# PID_LOCK_TEST_CLOCK), which names a command too, so the same rule holds for it (claude-config#3683):
+# outside a test run the clock it names is never run and the push is scanned as usual. The decoy
+# writes down that it was run and prints no number, which under the marker gives up every take of the
+# lock, so the scanner is never started and the push is refused: the control, which shows the gate
+# does reach that clock.
+printf '#!/usr/bin/env bash\necho read >> "%s"\necho soon\n' "$TMPROOT/decoy-clock-reads" > "$TMPROOT/decoy-clock"
+chmod +x "$TMPROOT/decoy-clock"
+clock_case(){   # $1 = the marker  $2 = its label
+  rm -f "$TMPROOT/decoy-clock-reads"
+  local r; r="$(mkrepo "lockclock$2")"; add_scanner "$r" "psi$2" 0; commit_all "$r"
+  o3683="$(HOOK_TESTS_RUNNING="$1" SCANNERS_STATE_DIR="$TMPROOT/lockclock-state$2" \
+           PID_LOCK_TEST_CLOCK="$TMPROOT/decoy-clock" fire "$r" "git push")"; c3683=$?
+}
+for m in unset 0; do
+  [ "$m" = unset ] && clock_case "" "$m" || clock_case "$m" "$m"
+  [ "$c3683" -eq 0 ] \
+    && check "#3683 outside a test run (marker $m) a push is scanned and goes, whatever PID_LOCK_TEST_CLOCK names" ok \
+    || check "#3683 outside a test run (marker $m) a push is scanned and goes, whatever PID_LOCK_TEST_CLOCK names" "exit=$c3683 out=$o3683"
+  [ ! -s "$TMPROOT/decoy-clock-reads" ] \
+    && check "#3683 outside a test run (marker $m) the clock named in PID_LOCK_TEST_CLOCK is never run" ok \
+    || check "#3683 outside a test run (marker $m) the clock named in PID_LOCK_TEST_CLOCK is never run" "it was run $(grep -c . "$TMPROOT/decoy-clock-reads") time(s)"
+done
+clock_case 1 marked
+[ "$c3683" -eq 2 ] && [ -s "$TMPROOT/decoy-clock-reads" ] && grep -q 'psimarked' <<< "$o3683" \
+  && check "#3683 control: under the test marker the gate reads the clock named, and a clock it cannot read refuses the push" ok \
+  || check "#3683 control: under the test marker the gate reads the clock named, and a clock it cannot read refuses the push" "exit=$c3683 reads=$(grep -c . "$TMPROOT/decoy-clock-reads" 2>/dev/null) out=$o3683"
+
 # --- a scanner that RAN but could not read what it judges measured nothing, which is a fault in
 #     this gate's run and not a finding about the push (claude-config#1146). On 2026-10-13 the
 #     secret scan, run here, could not copy the tree it scans (a file listed and gone before tar
