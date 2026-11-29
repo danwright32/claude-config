@@ -58,15 +58,19 @@ shared() {   # $1 $2 $3 = lines 1, 2 and 8, or empty for the first version's
   done
 }
 
-T="$TMPROOT/template"
+build_template() {   # $1 = the folder to build in  $2 = the object format: sha1 or sha256
+local T="$1" fmt="$2"
 mkdir -p "$T"
 (
-  g init -q --bare -b main "$T/origin.git"
-  g init -q -b main "$T/work"
+  g init -q --bare -b main --object-format="$fmt" "$T/origin.git"
+  g init -q -b main --object-format="$fmt" "$T/work"
   cd "$T/work" || exit 1
   mkdir -p lib d
   shared "" "" "" > lib/shared.js
   printf 'shared line\n' > lib/conf.js
+  # A line main takes out and the branch's merge commit puts back: the pushed commit holds it and
+  # so does HEAD, so it is in no diff between those two and only the merge shows it.
+  printf 'kept\nUNDO_LINE\n' > lib/undo.js
   lines "ren one" "" "" > lib/ren1.js
   lines "ren two" "" "" > lib/ren2.js
   printf 'keep\n' > d/keep.js
@@ -90,6 +94,7 @@ mkdir -p "$T"
   g add notes.txt && g commit -qm "main, one step"
   shared "" "" "export const s8 = 80;" > lib/shared.js
   printf 'shared line, as main has it\n' > lib/conf.js
+  printf 'kept\n' > lib/undo.js
   mkdir -p lib/moved && g mv lib/ren1.js lib/moved/ren1.js && g mv lib/ren2.js lib/moved/ren2.js
   lines "ren one" "" "ren one line 20, main" > lib/moved/ren1.js
   lines "ren two" "" "ren two line 20, main" > lib/moved/ren2.js
@@ -100,8 +105,12 @@ mkdir -p "$T"
   g add lib && g commit -qm "feat own edit, not pushed"
   g merge -q --no-edit origin/main
   printf 'shared line, as the branch has it\nOWN_RES\n' > lib/conf.js
+  printf 'kept\nUNDO_LINE\n' > lib/undo.js
   g add -A && g commit -q --no-edit
 ) >"$T/build.log" 2>&1
+}
+T="$TMPROOT/template"
+build_template "$T" sha1
 START="$(git -C "$T/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
 M="$(git -C "$T/work" merge-base origin/main HEAD 2>/dev/null)"
 HEADC="$(git -C "$T/work" rev-parse --verify --quiet HEAD 2>/dev/null)"
@@ -117,6 +126,10 @@ else no "the fixture did not build (see $T/build.log): a pushed commit, main mer
 if [ "$(blob "$T/work" "$PLAIN" lib/shared.js)" != "$(blob "$T/work" "$HEADC" lib/shared.js)" ] \
    && [ "$(blob "$T/work" "$PLAIN" lib/conf.js)" != "$(blob "$T/work" "$HEADC" lib/conf.js)" ]; then ok
 else no "the fixture's plain merge already holds the branch's own edit or its resolution, so no case below could show one hidden"; fi
+# And the line the branch put back is seen from the plain merge alone.
+if [ "$(blob "$T/work" "$START" lib/undo.js)" = "$(blob "$T/work" "$HEADC" lib/undo.js)" ] \
+   && [ "$(blob "$T/work" "$PLAIN" lib/undo.js)" != "$(blob "$T/work" "$HEADC" lib/undo.js)" ]; then ok
+else no "the fixture's put back line was meant to be in the pushed commit and in HEAD and not in the plain merge"; fi
 
 # ---- one case per local thing ----------------------------------------------------------------------
 # case_of <id> <what it is> <how git's plain answer changes: hides | differs | fails> <setup>
@@ -310,7 +323,7 @@ else no "#3908 the merge is asked for by commit id, with no other option (got: $
 if [ -n "$rec_dir" ] && [ ! -e "${rec_dir%/git}" ]; then ok
 else no "#3908 the throwaway folder is removed once the merge is answered (${rec_dir%/git} is still there)"; fi
 
-# ---- where the merge cannot be asked alone, the range is judged whole --------------------------------
+# ---- where the merge cannot be asked alone: judged from a stricter tree, or whole ---------------------
 whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables for the gate's process
   local what="$1" words="$2" w="$TMPROOT/whole.$RANDOM$RANDOM" ans; shift 2
   cp -R "$T/work" "$w"
@@ -320,9 +333,54 @@ whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables
     *) no "#3908 $what: the range is judged whole, and the reason says so with \"$words\" (got: ${ans:-nothing})" ;;
   esac
 }
+# Where the checkout can still work out the merge, the range is judged from a tree that shows more
+# than either diff alone (pull request 3939, first review): what a range judged whole shows, and
+# what the branch put back that main took out, which is in no diff from the pushed commit.
+added() { git -C "$1" --no-replace-objects diff --no-ext-diff --no-textconv --no-renames "$2" "$3" 2>/dev/null | grep '^+[^+]'; }
+strict_case() {   # $1 = what  $2 = words the reason must hold  $3 = the repository to copy  $4... = variables for the gate's process
+  local what="$1" words="$2" src="$3" w="$TMPROOT/strict.$RANDOM$RANDOM" ans err t add; shift 3
+  cp -R "$src" "$w"
+  ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "${SC_START:-$START}" 2>"$w.err")"
+  err="$(cat "$w.err" 2>/dev/null)"
+  t="${ans#apart }"; t="${t%% *}"
+  case "$ans" in
+    "apart "*" ${SC_M:-$M}") ok ;;
+    *) no "#3939 $what: the answer names a tree to judge from and main's commit (got: ${ans:-nothing})" ;;
+  esac
+  add="$(added "$w" "$t" HEAD)"
+  case "$add" in *"+UNDO_LINE"*) ok ;; *) no "#3939 $what: the line the branch put back, which main took out, is judged (the answer: ${ans:-nothing})" ;; esac
+  case "$add" in *"OWN_EDIT"*"OWN_RES"*|*"OWN_RES"*"OWN_EDIT"*) ok ;; *) no "#3939 $what: the branch's own edit and its resolution are judged (the answer: ${ans:-nothing})" ;; esac
+  case "$add" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 $what: a line the checkout's merge holds is not taken on trust, it is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+  case "$add" in *"+notes"*) ok ;; *) no "#3939 $what: a file only main added is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+  case "$err" in *"$words"*) ok ;; *) no "#3939 $what: the reason is given on standard error with \"$words\" (got: ${err:-nothing})" ;; esac
+}
 NOMK="$TMPROOT/nomk"; mkdir -p "$NOMK"
 printf '#!/bin/sh\nexit 1\n' > "$NOMK/mktemp"; chmod +x "$NOMK/mktemp"
-whole_case "no throwaway folder can be made" "a folder to ask git in could not be made" "PATH=$NOMK:$PATH_BASE"
+strict_case "no throwaway folder can be made" "a folder to ask git in could not be made" "$T/work" "PATH=$NOMK:$PATH_BASE"
+strict_case "TMPDIR names no folder" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
+# The same with a merge driver set that writes the pushed file into the checkout's merge: the
+# checkout's merge then holds the branch's own edit, and the edit is judged all the same.
+DRV="$TMPROOT/driver.work"; cp -R "$T/work" "$DRV"
+git -C "$DRV" config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > "$DRV/.git/info/attributes"
+DRV_OUT="$(cd "$DRV" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"
+if [ "$(blob "$DRV" "${DRV_OUT%%$'\n'*}" lib/shared.js)" = "$(blob "$DRV" "$HEADC" lib/shared.js)" ]; then ok
+else no "#3939 fixture: the merge driver was meant to make the checkout's merge hold the branch's own edit"; fi
+strict_case "no throwaway folder, and a merge driver hiding the own edit" "a folder to ask git in could not be made" "$DRV" "PATH=$NOMK:$PATH_BASE"
+# The merge asked alone fails and the checkout's does not.
+LONEMT="$TMPROOT/lonemt"; mkdir -p "$LONEMT"
+cat > "$LONEMT/git" <<FAKE
+#!/bin/bash
+case "\${GIT_DIR:-}" in */ps-merge.*) for a in "\$@"; do [ "\$a" = merge-tree ] && exit 128; done ;; esac
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$LONEMT/git"
+strict_case "the merge asked alone fails" "git merge-tree could not work out the merge" "$T/work" "PATH=$LONEMT:$PATH_BASE"
+# No folder, and no place for an index either: every file HEAD holds is judged.
+NOIDX="$TMPROOT/noindex.work"; cp -R "$T/work" "$NOIDX"; chmod a-w "$NOIDX/.git"
+ans="$(cd "$NOIDX" && env "HOME=$HOME" "PATH=$NOMK:$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+chmod u+w "$NOIDX/.git"
+if [ "$ans" = "apart $(git hash-object -t tree /dev/null) $M" ]; then ok
+else no "#3939 no throwaway folder and no place for an index: the range is judged from the empty tree, every file HEAD holds (got: ${ans:-nothing})"; fi
 NOMT="$TMPROOT/nomt"; mkdir -p "$NOMT"
 cat > "$NOMT/git" <<FAKE
 #!/bin/bash
@@ -336,7 +394,7 @@ whole_case "a git with no merge-tree" "git merge-tree could not work out the mer
 # A shallow clone cut just below the commit the branch forks from. Git asked plainly reads the
 # clone's shallow file and stops at the cut. The merge asked alone reads no shallow file, a local
 # file that says where history ends, so it looks for the commit below the cut, does not find it,
-# and the range is judged whole.
+# and the checkout's merge is used only to judge more.
 SH="$TMPROOT/shallow"
 if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2>&1 \
    && git -C "$SH/work" update-ref refs/remotes/origin/main "$M" \
@@ -344,17 +402,10 @@ if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2
    && [ -s "$SH/work/.git/shallow" ] && ! git -C "$SH/work" cat-file -e "$(git -C "$T/work" rev-list --max-parents=0 HEAD)" 2>/dev/null \
    && { SH_OUT="$(cd "$SH/work" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"; [ "${SH_OUT%%$'\n'*}" = "$PLAIN" ]; }; then
   ok
-  ans="$(cd "$SH/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
-  case "$ans" in
-    "whole "*"git merge-tree could not work out the merge"*) ok ;;
-    *) no "#3908 a shallow clone cut at the merge base: the merge asked alone cannot read past the cut, so the range is judged whole (got: ${ans:-nothing})" ;;
-  esac
-  # The reason is the one for history that could not be read, given before any merge is tried: a
-  # merge attempted on history git could not walk would answer from whatever it did reach.
-  case "$ans" in
-    *"could not be read from this repository's objects alone"*) ok ;;
-    *) no "#3908 a shallow clone cut at the merge base: the reason says the history could not be read from the repository's objects alone, and no merge is tried (got: ${ans:-nothing})" ;;
-  esac
+  # The reason is the one for history that could not be read, given before any merge is tried
+  # alone: a merge attempted on history git could not walk would answer from whatever it did reach.
+  strict_case "a shallow clone cut at the merge base" "git merge-tree could not work out the merge" "$SH/work"
+  strict_case "a shallow clone cut at the merge base, the reason" "could not be read from this repository's objects alone" "$SH/work"
 else
   no "#3908 fixture: the shallow clone was meant to hold the pushed commit and main's, lack the first commit, and still give the plain merge when git is asked plainly"
 fi

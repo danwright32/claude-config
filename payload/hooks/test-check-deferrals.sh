@@ -335,11 +335,11 @@ mk_repo() {  # mk_repo <name> -> prints the work tree; main pushed to a bare ori
 commit_file() {  # commit_file <work tree> <path> <content>
   ( cd "$1" && mkdir -p "$(dirname "$2")" && printf '%s' "$3" > "$2" && "${G[@]}" add "$2" && "${G[@]}" commit -qm "add $2" ) >/dev/null 2>&1
 }
-run_push() {  # run_push <cwd> <command> -> RC, MSG
-  local p
-  p="$(HK_CMD="$2" HK_CWD="$1" python3 -c 'import json,os,sys
+run_push() {  # run_push <cwd> <command> [<NAME=value>...] -> RC, MSG; the rest are variables for the gate's process
+  local p cwd="$1" cmd="$2"; shift 2
+  p="$(HK_CMD="$cmd" HK_CWD="$cwd" python3 -c 'import json,os,sys
 sys.stdout.write(json.dumps({"tool_name":"Bash","tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"]}))')"
-  MSG="$(printf '%s' "$p" | bash "$PUSH_HOOK" 2>&1 >"$WORK/push-stdout")"; RC=$?
+  MSG="$(printf '%s' "$p" | env "$@" bash "$PUSH_HOOK" 2>&1 >"$WORK/push-stdout")"; RC=$?
   OUT="$(cat "$WORK/push-stdout")"
 }
 # want_notice <ERE> <desc>: an allowed push's notice is the systemMessage on stdout, the one place
@@ -741,6 +741,62 @@ run_push "$W" "git push"
 want_rc 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 want_says "src/shared.ts:3: for now:" "#3908 and the refusal still names the branch's own line"
 case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
+
+# Where git cannot be asked alone for that merge, judging the range whole is not enough (pull request
+# 3939, first review). Main takes a deferral out of old/keep.ts and the branch's merge commit puts
+# it back: the pushed commit held the line and so does HEAD, so no diff between those two has it,
+# and only the merge shows it. Every commit carries one time, so in the shallow clone the walk
+# asked alone always runs into the cut.
+mk_put_back() {  # mk_put_back <name> -> the work tree
+  local root="$WORK/$1" w="$WORK/$1/work" i
+  mkdir -p "$root"
+  (
+    export GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z'
+    "${G[@]}" init -q --bare "$root/origin.git" && "${G[@]}" init -q -b main "$w" && cd "$w" || exit 1
+    mkdir -p old notes
+    echo baseline > README.md
+    printf 'export const k = 1;\n// good enough for now, the legacy lock\n' > old/keep.ts
+    "${G[@]}" add README.md old && "${G[@]}" commit -qm first
+    for i in 2 3 4 5; do echo "$i" > n.txt; "${G[@]}" add n.txt; "${G[@]}" commit -qm "main $i"; done
+    "${G[@]}" remote add origin "$root/origin.git" && "${G[@]}" push -qu origin main
+    "${G[@]}" checkout -qb feat
+    echo 'Feature notes.' > notes/feat.txt; "${G[@]}" add notes && "${G[@]}" commit -qm feat && "${G[@]}" push -qu origin feat
+    echo 'export const o = 1;' > notes/own.ts; "${G[@]}" add notes && "${G[@]}" commit -qm "own, not pushed"
+    "${G[@]}" checkout -q main
+    echo other > other.txt; "${G[@]}" add other.txt && "${G[@]}" commit -qm "main moves"
+    printf 'export const k = 1;\n' > old/keep.ts; "${G[@]}" add old && "${G[@]}" commit -qm "main takes the line out" && "${G[@]}" push -q origin main
+    "${G[@]}" checkout -q feat
+    "${G[@]}" merge -q --no-commit origin/main
+    "${G[@]}" checkout -q origin/feat -- old/keep.ts
+    "${G[@]}" commit -q --no-edit
+  ) >/dev/null 2>&1
+  printf '%s' "$w"
+}
+W="$(mk_put_back pb)"
+if [ "$(git -C "$W" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] \
+   && [ -z "$(git -C "$W" diff '@{u}' HEAD -- old/keep.ts 2>/dev/null)" ] \
+   && ! git -C "$W" show origin/main:old/keep.ts 2>/dev/null | grep -q "for now"; then check "#3939 put back fixture builds" ok
+else check "#3939 put back fixture builds" "the branch's merge of main must put back, unchanged from the pushed commit, a line main took out"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 control: a deferral main took out and the branch's merge put back is refused"
+want_says "old/keep.ts:2: for now:" "#3939 control: the refusal names the line put back"
+run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
+want_rc 2 "#3939 the same push is refused when TMPDIR names no folder to ask git in"
+want_says "old/keep.ts:2: for now:" "#3939 with no folder the refusal names the line put back"
+want_says "could not set main's changes apart: a folder to ask git in could not be made" "#3939 with no folder the refusal says why the push is judged more strictly"
+SHW="$WORK/pb/shallow"
+if git clone -q --depth 4 --branch feat "file://$W" "$SHW" >/dev/null 2>&1 \
+   && git -C "$SHW" remote set-url origin "$WORK/pb/origin.git" \
+   && git -C "$SHW" update-ref refs/remotes/origin/feat "$(git -C "$W" rev-parse origin/feat)" \
+   && git -C "$SHW" update-ref refs/remotes/origin/main "$(git -C "$W" rev-parse origin/main)" \
+   && rm -rf "$SHW/.git/logs/refs/remotes" \
+   && git -C "$SHW" branch -q --set-upstream-to=origin/feat feat >/dev/null 2>&1 \
+   && [ -s "$SHW/.git/shallow" ]; then check "#3939 shallow put back fixture builds" ok
+else check "#3939 shallow put back fixture builds" "a clone four commits deep that tracks origin/feat and knows origin/main"; fi
+run_push "$SHW" "git push"
+want_rc 2 "#3939 the same push is refused in a shallow clone cut just below the fork"
+want_says "old/keep.ts:2: for now:" "#3939 in the shallow clone the refusal names the line put back"
+want_says "could not set main's changes apart: git merge-tree could not work out the merge" "#3939 in the shallow clone the refusal says why the push is judged more strictly"
 
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
