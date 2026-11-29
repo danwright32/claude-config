@@ -222,6 +222,108 @@ run "$TMP/n-slash.json"
 check "a name holding a slash is named by its last path piece" \
   "$([ "$rc" -eq 0 ] && grep -qE 'pid 41 +tool\+helper_2\.1$' <<< "$out" && ! grep -qF 'Applications' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
 
+# ---- 7. the reading itself, sample_this_mac, run on a made up process table ----
+# Every section above hands the script finished readings, so the part that computes the window, the
+# buckets and the rows is run here: the script is loaded with its process reader, free space and
+# sleep replaced by a table this suite writes, and its own sample_this_mac and report are run.
+# Nothing here reads a real process. A table names, for each of the two readings, every pid then
+# running: who it runs as ("me" for this user), when it started, and its count of bytes written,
+# null where the read is refused. A pid missing from the second reading has ended.
+cat > "$TMP/drive.py" <<'PY'
+import importlib.util, json, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("disk_writers", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+table = json.load(open(sys.argv[2], encoding="utf-8"))
+ME = os.getuid()
+phase = {"n": 0}
+
+
+def uid(v):
+    return ME if v == "me" else v
+
+
+class FakeProc:
+    def _row(self, pid):
+        return table["readings"][phase["n"]].get(str(pid))
+
+    def pids(self):
+        return sorted(int(p) for p in table["readings"][phase["n"]])
+
+    def written(self, pid):
+        r = self._row(pid)
+        if r is None or uid(r["uid"]) != ME or r.get("w") is None:
+            return None
+        return r["w"], r["start"]
+
+    def owner(self, pid):
+        r = self._row(pid)
+        return None if r is None else uid(r["uid"])
+
+    def info(self, pid):
+        r = self._row(pid)
+        return ("prog%d" % pid, 1764000000) if r else (None, None)
+
+
+m.Proc = FakeProc
+m.volume_free = lambda path: table["free"][phase["n"]]
+slept = []
+
+
+def fake_sleep(s):
+    slept.append(s)
+    phase["n"] = 1
+
+
+m.time.sleep = fake_sleep
+s = m.sample_this_mac(10, "/fixture")
+u = s["unread"]
+print("total=%d read=%d root=%d other=%d gone=%d refused=%d new=%d slept=%s"
+      % (s["total"], s["read"], u["root"], u["other"], u["gone"], u.get("refused", 0), u.get("new", 0), slept))
+print("free=%d,%d" % tuple(s["free"]))
+for r in sorted(s["rows"], key=lambda r: r["pid"]):
+    print("row pid=%d window=%d lifetime=%d%s" % (r["pid"], r["window"], r["lifetime"], " new" if r.get("new") else ""))
+print("----")
+print(m.report(s, 10))
+PY
+# drive <table file>: sets out and rc.
+drive() {
+  out="$(DISK_WRITERS_PATH=/fixture python3 -B "$TMP/drive.py" "$SCRIPT" "$1" 2>&1)"; rc=$?
+}
+# sums <out>: whether the first line's buckets add up to its total.
+sums() {
+  awk -F'[ =]' 'NR == 1 { exit !($2 == $4 + $6 + $8 + $10 + $12 + $14) }' <<< "$1"
+}
+
+# A program that starts during the window and writes 5 GB in it, as a burst writer's fresh worker
+# does, beside one this user cannot read that also starts then.
+TABLE="$TMP/table-new.json"
+printf '%s\n' '{"free": [60000000000, 54000000000], "readings": [' \
+  ' {"10": {"uid": "me", "start": 500, "w": 100000000}, "11": {"uid": 0, "start": 400, "w": null}},' \
+  ' {"10": {"uid": "me", "start": 500, "w": 600000000}, "11": {"uid": 0, "start": 400, "w": null},' \
+  '  "20": {"uid": "me", "start": 900, "w": 5000000000}, "21": {"uid": 0, "start": 950, "w": null}}]}' > "$TABLE"
+drive "$TABLE"
+check "a program started during the window is listed with its whole count as written in the window" \
+  "$([ "$rc" -eq 0 ] && grep -qx 'row pid=20 window=5000000000 lifetime=5000000000 new' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+check "and leads the window list, marked as started during the window" \
+  "$(grep -A1 'Written in those' <<< "$out" | grep -qE 'pid 20 +prog20 \(started during the window\)$' && echo ok || echo "said: $out")"
+check "one started during the window that this user cannot read is counted on its own line, never dropped" \
+  "$(grep -qE '^total=4 read=2 root=1 other=0 gone=0 refused=0 new=1 ' <<< "$out" && grep -qxF '1 started during the window, could not be read: their writes are unknown, not zero.' <<< "$out" && echo ok || echo "said: $out")"
+check "and the total accounts for every program seen at either reading" \
+  "$(sums "$out" && grep -qF 'Read 2 of 4 programs.' <<< "$out" && grep -qF '5500 MB in all' <<< "$out" && echo ok || echo "said: $out")"
+check "and with the new program read, what was read accounts for the fall, so no line says otherwise" \
+  "$(! grep -qF 'the fall is larger than what could be read' <<< "$out" && echo ok || echo "said: $out")"
+
+# ---- 8. a fall much larger than what the programs read wrote is said so, with both figures ----
+sed -e 's/"free": \[60000000000, 59000000000\]/"free": [60000000000, 54000000000]/' "$GOOD" > "$TMP/big-fall.json"
+run "$TMP/big-fall.json"
+check "a fall of 6000 MB against 905 MB written by the programs read says the writer may be unread" \
+  "$([ "$rc" -eq 0 ] && grep -qxF 'Free space fell 6000 MB, and the programs read wrote 905 MB: the fall is larger than what could be read, and the writer may be one this user cannot read.' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+run "$GOOD"
+check "and a fall of 1000 MB against 905 MB written says nothing of the kind" \
+  "$([ "$rc" -eq 0 ] && ! grep -qF 'the fall is larger' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+
 echo ""
 echo "passed: $pass, failed: $fail"
 echo "SUITE-RESULT passed=$pass failed=$fail"

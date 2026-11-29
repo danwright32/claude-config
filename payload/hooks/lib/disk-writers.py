@@ -14,10 +14,15 @@ macOS keeps, for every running program, a count of the bytes it has written to d
 (10 by default), and prints:
   - free space on the data volume at both readings, so the window's writes can be set against what
     the disk actually lost;
-  - how many programs it read, and how many it could NOT read, by who they run as. The count is
-    readable only for programs running as the same user, so system services (root) and other system
-    users are never read without a password. Those are reported as unread, never as zero (L90);
-  - the programs that wrote the most in the window, which answers while something is writing;
+  - how many programs it read, of every program running at either reading, and how many it could
+    NOT read, by who they run as. The count is readable only for programs running as the same user,
+    so system services (root) and other system users are never read without a password. Those are
+    reported as unread, never as zero (L90);
+  - the programs that wrote the most in the window, which answers while something is writing. A
+    program that started during the window is listed with its whole count, all of it written in the
+    window, or counted on its own line when it cannot be read;
+  - one line more when free space fell by much more than the programs read wrote, since the writer
+    may then be one it cannot read;
   - the programs that have written the most since they started, with when they started, which still
     answers when the window lands in a flat stretch between bursts.
 
@@ -118,10 +123,27 @@ def sample_this_mac(seconds, path):
             first[pid] = w
     time.sleep(seconds)
     second = {}
+    # A program that started during the window: everything it has written since it started falls in
+    # the window, so its whole count is its window figure.
+    new = {}
     for pid in first:
         w = proc.written(pid)
-        if w is not None and w[1] == first[pid][1]:  # the same program, not a reused pid
+        if w is None:
+            continue
+        if w[1] != first[pid][1]:  # the pid now names another program, started since the first read
+            new[pid] = w
+        elif w[0] >= first[pid][0]:  # a count that went backwards is not a reading of one program
             second[pid] = w
+    seen = set(pids)
+    new_unread = 0
+    for pid in proc.pids():
+        if pid in seen:
+            continue
+        w = proc.written(pid)
+        if w is None:
+            new_unread += 1
+        else:
+            new[pid] = w
     elapsed = time.monotonic() - t0
     free1 = volume_free(path)
     rows = []
@@ -129,8 +151,14 @@ def sample_this_mac(seconds, path):
         name, start = proc.info(pid)
         rows.append({"pid": pid, "name": name or "", "start": start,
                      "lifetime": w1, "window": w1 - first[pid][0]})
-    # Every program not reported is counted under the reason it is missing, never dropped (L540).
-    unread = {"root": 0, "other": 0, "gone": len(first) - len(second)}
+    for pid, (w1, _) in new.items():
+        name, start = proc.info(pid)
+        rows.append({"pid": pid, "name": name or "", "start": start,
+                     "lifetime": w1, "window": w1, "new": True})
+    # Every program seen at either reading and not reported is counted under the reason it is
+    # missing, never dropped (L540). A pid read at the first reading and not as the same program at
+    # the second is in "gone", and any new program it now names is a row of its own.
+    unread = {"root": 0, "other": 0, "gone": len(first) - len(second), "new": new_unread}
     for pid in pids:
         if pid in first:
             continue
@@ -143,7 +171,7 @@ def sample_this_mac(seconds, path):
             unread["other"] += 1
         else:
             unread["refused"] = unread.get("refused", 0) + 1
-    return {"seconds": elapsed, "free": [free0, free1], "total": len(pids),
+    return {"seconds": elapsed, "free": [free0, free1], "total": len(pids) + len(new) + new_unread,
             "read": len(rows), "unread": unread, "rows": rows}
 
 
@@ -189,7 +217,7 @@ def shape_fault(s):
     for key in ("root", "other", "gone"):
         if key not in u:
             return 'no "%s" in "unread"' % key
-    for key in ("root", "other", "gone", "refused"):
+    for key in ("root", "other", "gone", "refused", "new"):
         if key in u and not _count(u[key]):
             return '"%s" in "unread" is not a count' % key
     if not isinstance(s["rows"], list):
@@ -209,6 +237,8 @@ def shape_fault(s):
                 return '"%s" in row %d is not a number of bytes' % (key, i + 1)
         if r.get("start") is not None and not (_number(r["start"]) and 0 <= r["start"] <= LAST_DATE):
             return '"start" in row %d is not a time' % (i + 1)
+        if not isinstance(r.get("new", False), bool):
+            return '"new" in row %d is not true or false' % (i + 1)
     return None
 
 
@@ -254,8 +284,10 @@ def report(s, top):
         out.append("%d running as this user refused the read too: their writes are unknown, not zero." % u["refused"])
     if u["gone"]:
         # Not only programs that ended: also one refused at the second reading, one whose pid now
-        # names another program, and one whose owner could not be read.
+        # names another program, one whose count went backwards, and one whose owner could not be read.
         out.append("%d ended or could not be read again, and are left out: their writes are unknown, not zero." % u["gone"])
+    if u.get("new"):
+        out.append("%d started during the window, could not be read: their writes are unknown, not zero." % u["new"])
     rows = s["rows"]
     in_window = sum(r["window"] for r in rows)
     out.append("")
@@ -264,8 +296,15 @@ def report(s, top):
     if not writing:
         out.append("  none of them wrote anything in the window")
     for r in writing:
-        out.append("  %10.1f MB  %8.1f MB/s  pid %-6d %s"
-                   % (r["window"] / 1e6, r["window"] / 1e6 / max(s["seconds"], 0.001), r["pid"], clean_name(r["name"])))
+        out.append("  %10.1f MB  %8.1f MB/s  pid %-6d %s%s"
+                   % (r["window"] / 1e6, r["window"] / 1e6 / max(s["seconds"], 0.001), r["pid"], clean_name(r["name"]),
+                      " (started during the window)" if r.get("new") else ""))
+    # Much larger means at least 500 MB more than was read and more than twice it. Free space also
+    # moves for reasons no program's count shows (swap, a snapshot, a delete), so a small gap is left
+    # unsaid rather than read as an unread writer.
+    if fell - in_window >= 5e8 and in_window * 2 < fell:
+        out.append("Free space fell %s, and the programs read wrote %s: the fall is larger than what could be read, and the writer may be one this user cannot read."
+                   % (mb(fell), mb(in_window)))
     out.append("")
     out.append("Written since each started, highest first:")
     for r in sorted(rows, key=lambda r: -r["lifetime"])[:top]:
