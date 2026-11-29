@@ -2852,8 +2852,9 @@ longest list any of the last 3,000 commits on this repository's default branch w
 request: 100 bytes at the median, 1,819 at the 99th percentile, 13,972 at the longest, which changed
 126 paths). The bound does not keep the list the smaller part of what the judge reads. On a push
 with little code and many paths the list is most of it: measured on a small tested change beside 60
-images with paths of 200 bytes, the test gate's judge was handed 17,021 bytes, 15,157 of them the
-list, where it was handed 911 before there was a note. A judge that read the subjects with no note
+lock files with paths of 200 bytes, with the note as it is worded now, the test gate's judge was
+handed 17,103 bytes, 15,157 of them the list, where it was handed 915 before there was a note. A
+judge that read the subjects with no note
 is said under a refusal, in a visible line on a pass when the reason is a fault (such as a failed
 listing, a delivered tree that could not be worked out, or a gate beside a library older than
 itself, which has no note to print), and on the record's line, except beside such an older library,

@@ -359,7 +359,7 @@ PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only,
 # The longest list of paths a judge is handed, in bytes: a third of the most diff a gate shows, and
 # above the longest list a whole pull request merged into this repository would have made. It does
 # not keep the list the smaller part of what the judge reads: on a push of little code and many
-# paths the list is most of it (measured worst case, 15,157 of 17,021 bytes; DESIGN.md has both
+# paths the list is most of it (measured worst case, 15,157 of 17,103 bytes; DESIGN.md has both
 # measurements).
 PC_PATHS_MAX=20000
 
