@@ -193,19 +193,143 @@ const leadIn = (plain: string, at: number): { said: string; from: number } => {
 const LOWER = new RegExp(`^${NAME}$`)
 
 // A command handed over: where it is named, and the words that hand it over (its sentence, or its
-// code block with the line that introduces it).
-type Handed = { at: number; from: number; to: number; command: string }
+// code block with the line that introduces it), and whether the check as it was before #3865 hands
+// it over or only a rule added since does.
+type Handed = { at: number; from: number; to: number; command: string; before: boolean }
+
+// #3865: the rules added since the check above was measured. Each one only ever ADDS a hold. The
+// check above stays as it was, a match it holds is held whatever these say, and no rule here is asked
+// whether a reply may pass: a wrong hold costs one exchange, and a wrong pass is the fault this check
+// exists to stop. tests/typed-main.ts keeps the check as it was, and tests/typed.test.ts runs both
+// over invented replies and fails when that one holds a reply this one passes.
+//
+// Three more wordings that hand a command over. A clause after a comma led by "then" ("Close the
+// other tab, then type ..."), and "go ahead and" before the imperative. The words that may lead are
+// counted, so a long run of them is read once and not again from every comma. Both start at a word,
+// and that is asked first, before either looks behind: the white space behind, read from every
+// space of a run, costs the square of the run, which the patterns above already pay (#3891).
+const MORE_LEADING = String.raw`(?:(?:please|so|and|now|next|then|first|finally|also|just|go ahead and|when convenient|${WHEN_YOU}|${AFTER_THOSE}),?\s+){0,12}`
+const THEN_OR_GO_AHEAD = new RegExp(String.raw`(?=[\w'])(?:(?<=[,;][ \t]+)(?=(?:then|and then)\s)|${START}(?=(?:[\w']+,?\s+){0,12}?go ahead and\s))${MORE_LEADING}${VERBS}${OBJECT}`, 'gim')
+// "You'll have to run", "you will have to type".
+const WILL_HAVE_TO = new RegExp(String.raw`\byou(?:'ll| will) have to\s+(?:(?:now|next|then|still|just|first|also)\s+)?${VERBS}${OBJECT}`, 'gi')
+// "Your next step is to use `/plan-council`": "use" said of the next step, where leading a sentence
+// it names a skill or a folder. A folder at the root of a disk is never a command, whatever is said
+// of it ("Your next step is to use `/tmp`"): a closed set, unlike the names of a project's folders.
+const NEXT_MOVE_USE = new RegExp(String.raw`\byour (?:next|only|last) (?:move|step|thing to do)\b[^.!?\n]{0,40}?(?:\bis|:(?:\*\*)?)\s+to\s+use\s+(?:the\s+)?(?:command\s+)?${MARK}(${NAME})${ENDS}`, 'gi')
+const SYSTEM_FOLDER = /\/(?:tmp|etc|usr|var|bin|sbin|opt|private|proc|mnt|srv)$/
+// Each of the three is judged from the start of its sentence, so a sentence holding hundreds of them
+// costs the square of its length. They are read only where the sentence starts and ends within this
+// many characters of the wording: a longer one is no sentence anybody writes to hand a command over.
+const SENTENCE_REACH = 1000
+const inASentence = (isDans: (plain: string, at: number, said: string) => boolean) => (plain: string, at: number, said: string): boolean => {
+  const end = at + said.length
+  const starts = at <= SENTENCE_REACH || /[.!?]\s|\n/.test(plain.slice(at - SENTENCE_REACH, at))
+  const ends = end + SENTENCE_REACH >= plain.length || /[.!?]\s|\n/.test(plain.slice(end, end + SENTENCE_REACH))
+  return starts && ends && isDans(plain, at, said)
+}
+const ALSO_SAID_TO_DAN: typeof SAID_TO_DAN = [
+  [THEN_OR_GO_AHEAD, inASentence(imperativeIsDans)],
+  [WILL_HAVE_TO, inASentence(yoursIsDans)],
+  [NEXT_MOVE_USE, inASentence((plain, at, said) => dansNow(plain, at) && !SYSTEM_FOLDER.test(said))],
+]
+
+// Four signs a reply can carry that the check above reads as a reason to pass, and that are none.
+// "Anything else" is no standing rule ("before anything else" says first, now).
+const ANYTHING_ELSE = /\banything\s+else\b/i
+const STANDING_BUT = /\b(?:anything(?!\s+else\b)|always|every time|each time|any time|anytime|(?:after|before) (?:each|every))\b/i
+// A web word that names something built for web addresses says nothing of the command ("the new
+// URL guard").
+const WEB_WORD = String.raw`\b(?:endpoints?|routes?|urls?|redirects?|domains?|localhost|https?)\b`
+const BUILT_FOR_IT = String.raw`\s+(?:guards?|checks?|checkers?|tests?|rules?|hooks?|gates?|scanners?|parsers?|fix(?:es)?|bugs?|handlers?|matchers?|filters?)\b`
+const WEB_GUARD = new RegExp(WEB_WORD + BUILT_FOR_IT, 'i')
+const WEB_BUT = new RegExp(String.raw`${WEB_WORD}(?!${BUILT_FOR_IT})`, 'i')
+// A line saying what the session needs or asks heads Dan's list, though it speaks of the session ("I
+// need two things:", "I ask two things:").
+const NEEDS = /\b(?:I|we)(?:'ll| will)?\s+(?:still\s+)?(?:need|ask)\b/i
+// A fence never closed hides nothing: the words after it may be the reply going on. Where such a
+// fence opens, given the blocks `fences` found, or -1 when every fence closes.
+const neverClosed = (plain: string, blocks: readonly [number, number][]): number => {
+  const fenceLines = plain.split('\n').filter(line => /^[ \t]*(?:```|~~~)/.test(line)).length
+  return fenceLines % 2 ? (blocks.at(-1)?.[0] ?? -1) : -1
+}
+// Where the paragraph holding `at` ends: the next blank line, or the end.
+const paragraphEnd = (plain: string, at: number): number => {
+  const gap = plain.slice(at).search(/\n[ \t]*\n/)
+  return gap < 0 ? plain.length : at + gap
+}
+
+// Two readings of handedOver that cost the square of a run, written to give the same answer and read
+// the run once, so the second judge adds little to what the first cost (#3891). An open bracket with
+// no closing one on its line is passed over with the rest of its line, where handedOver looks for
+// the closing one again from every bracket after it. And "then" is looked for from the character
+// before white space starts, where handedOver looks from every space of it. It is written with no
+// look behind: an expression that holds one is read much more slowly over a long sentence.
+const ASIDE_OR_OPEN = /\([^)\n]*(?:\)|(\n|$))/g
+const withoutAsides = (words: string): string => words.replace(ASIDE_OR_OPEN, (all: string, open?: string) => (open === undefined ? ' ' : all))
+const GOES_ON_ONCE = /;|,\s+(?:and\s+)?then\b|(^|[^\s,])\s+(?:and\s+)?then\b/
+const goesOnAt = (words: string): number => {
+  const found = GOES_ON_ONCE.exec(words)
+  return found ? found.index + (found[1]?.length ?? 0) : -1
+}
+
+// handedOver with the four signs read as they are meant. It is asked only of a reply that carries
+// one of them, and only about words handedOver has let pass, so all it can do is add a hold.
+const alsoHandedOver = (plain: string, at: number, end: number, closed: readonly [number, number][]): boolean => {
+  if (closed.some(([from, to]) => at >= from && at < to)) return false
+  if (/^[ \t]*>/.test(plain.slice(plain.lastIndexOf('\n', at - 1) + 1, at))) return false
+  if (A_SKILL.test(plain.slice(end))) return false
+  const intro = introOf(plain, at)
+  if (intro && !ADDRESSED.test(intro) && ((NOT_DANS.test(intro) && !NEEDS.test(intro)) || PLAN_LABEL.test(intro) || EXAMPLE.test(intro))) return false
+  const [from, to] = sentenceSpan(plain, at, end)
+  const sentence = plain.slice(from, to)
+  if (/\?\s*$/.test(sentence)) return false
+  const aside = /^[ \t]*\(([^)\n]*)\)/.exec(plain.slice(to))?.[1] ?? ''
+  if (EXAMPLE.test(sentence) || EXAMPLE.test(aside)) return false
+  const after = withoutAsides(plain.slice(end, to))
+  const goesOn = goesOnAt(after)
+  const clause = plain.slice(from, end) + (goesOn < 0 ? after : after.slice(0, goesOn))
+  return !OFFER.test(clause) && !STANDING_BUT.test(clause) && !WEB_BUT.test(clause)
+}
+
+// A code block is introduced by the last sentence of the line above it. The check above judges the
+// whole line, so a sentence before that one, speaking of something else, lets the block pass ("You
+// ran the first half. Paste the second:"). Asked only where the line holds such a sentence, or a
+// web word naming something built for web addresses.
+const alsoIntroduced = (line: string): boolean => {
+  const sentence = line.slice(sentenceStart(line))
+  if (sentence === line && !WEB_GUARD.test(line)) return false
+  return dansNow(line, line.length) && !/^>/.test(line) && !/\?\s*$/.test(line) && ![OFFER, PAST, WEB_BUT, EXAMPLE].some(rx => rx.test(sentence))
+}
 
 const handed = (plain: string): Handed[] => {
   const blocks = fences(plain)
+  const unclosed = neverClosed(plain, blocks)
+  const closed = unclosed < 0 ? blocks : blocks.slice(0, -1)
+  const signed = unclosed >= 0 || ANYTHING_ELSE.test(plain) || WEB_GUARD.test(plain) || NEEDS.test(plain)
   const found: Handed[] = []
-  for (const [rx, isDans] of SAID_TO_DAN) {
+  // Where the last wording found for each command ends, and where its span does.
+  const last = new Map<string, { end: number; to: number }>()
+  for (const [i, [rx, isDans]] of [...SAID_TO_DAN, ...ALSO_SAID_TO_DAN].entries()) {
+    const own = i < SAID_TO_DAN.length
     for (const m of plain.matchAll(rx)) {
       const at = m.index ?? 0
       const end = at + m[0].length
-      if (!isDans(plain, at, m[0]) || !handedOver(plain, at, end, blocks)) continue
+      const command = m[1] as string
+      if (!isDans(plain, at, m[0])) continue
+      // Held when the check as it was holds it, or when a rule added since does: never the reverse.
+      const before = own && handedOver(plain, at, end, blocks)
+      if (!before) {
+        // A later wording of a command inside the span already found for it names nothing new and
+        // takes out no more words, so it is not judged: judged each time, a sentence that hands one
+        // command over many times costs its square.
+        const held = last.get(command)
+        if (held && held.end <= at && end < held.to) continue
+        const added = (!own && handedOver(plain, at, end, blocks)) || (signed && alsoHandedOver(plain, at, end, closed))
+        if (!added) continue
+      }
       const [from, to] = sentenceSpan(plain, at, end)
-      found.push({ at, from, to, command: m[1] as string })
+      found.push({ at, from, to, command, before })
+      last.set(command, { end, to })
     }
   }
   for (const m of plain.matchAll(FENCED)) {
@@ -217,8 +341,10 @@ const handed = (plain: string): Handed[] => {
     // typed, a web address or an example is not handed over.
     const { said, from } = leadIn(plain, at)
     const line = said.trim()
-    if (line && (!dansNow(line, line.length) || /^>/.test(line) || /\?\s*$/.test(line) || [OFFER, PAST, WEB, EXAMPLE].some(rx => rx.test(line)))) continue
-    found.push({ at, from, to: block[1], command: m[1] as string })
+    const passes = line && (!dansNow(line, line.length) || /^>/.test(line) || /\?\s*$/.test(line) || [OFFER, PAST, WEB, EXAMPLE].some(rx => rx.test(line)))
+    if (passes && !alsoIntroduced(line)) continue
+    // A block never closed is taken to end with its paragraph, so the words after it stay to be read.
+    found.push({ at, from, to: at === unclosed ? paragraphEnd(plain, at) : block[1], command: m[1] as string, before: !passes })
   }
   return found.filter(f => LOWER.test(f.command)).sort((a, b) => a.at - b.at)
 }
@@ -245,8 +371,13 @@ export const apartFromTyped = (text: string, commands: readonly string[]): strin
   const plain = straight(text)
   let left = ''
   let kept = 0
+  const asked = handed(plain).filter(f => commands.includes(f.command))
+  // #3865: a wording added since takes its words out only for a command the check as it was names
+  // nowhere in the reply. For a command it does name, the words taken out are the ones it took out,
+  // so another step in an added wording's sentence keeps the ask it had.
+  const named = new Set(asked.filter(f => f.before).map(f => f.command))
   // In order, each span taken once: a sentence and the code block it introduces overlap.
-  for (const f of handed(plain).filter(f => commands.includes(f.command)).sort((a, b) => a.from - b.from)) {
+  for (const f of asked.filter(f => f.before || !named.has(f.command)).sort((a, b) => a.from - b.from)) {
     if (f.from > kept) left += plain.slice(kept, f.from)
     kept = Math.max(kept, f.to + (REPORTS_BACK.exec(plain.slice(f.to))?.[0].length ?? 0))
   }
