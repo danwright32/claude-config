@@ -332,6 +332,8 @@ RUN_IN=""
 SAID="$(cd() { [ "$1" != / ] && builtin cd "$@"; }; export -f cd; printf '%s' "$other_type" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
 if [ "$RC" -eq 2 ] && grep -q "could not leave the folder it was started in" "$WORK/err.txt"; then ok
 else bad "a gate that cannot leave the folder it was started in holds an agent's edit, saying so (exit $RC: $(cat "$WORK/err.txt"))"; fi
+if grep -q "Stop editing and say so in your hand back" "$WORK/err.txt"; then ok
+else bad "that refusal says what to do next ($(cat "$WORK/err.txt"))"; fi
 SAID="$(cd() { [ "$1" != / ] && builtin cd "$@"; }; export -f cd; printf '%s' "$main_call" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
 if [ "$RC" -eq 0 ] && [ -z "$SAID" ] && [ ! -s "$WORK/err.txt" ]; then ok
 else bad "the main session passes in silence where the gate could not leave that folder (exit $RC: $SAID $(cat "$WORK/err.txt"))"; fi

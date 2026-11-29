@@ -77,7 +77,7 @@ case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
 # transcript is not found.
 STARTED_IN="${PWD-}"
 case "$STARTED_IN" in /*) [ "$STARTED_IN" -ef . ] || STARTED_IN=/dev/null ;; *) STARTED_IN=/dev/null ;; esac
-cd / || { echo "HELD (builder-project-rules-gate.sh): this check could not leave the folder it was started in, so it holds an edit it cannot check (claude-config#3389)." >&2; exit 2; }
+cd / || { echo "HELD (builder-project-rules-gate.sh): this check could not leave the folder it was started in, so it holds an edit it cannot check. Stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2; exit 2; }
 # shellcheck source=lib/hook-notice.sh
 . "$HOOK_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {  # the library is missing
   printf '%s\n' "$1" >&2
