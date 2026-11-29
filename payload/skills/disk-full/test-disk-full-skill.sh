@@ -229,34 +229,31 @@ for want in 'python3 ~/.claude/hooks/lib/disk-writers.py' 'memory_pressure | tai
   check "the writer step runs: $want" \
     "$(grep -qF -- "$want" <<< "$writer_code" && echo ok || echo "not in a block of the writer step")"
 done
-# The lsof commands, each exactly as the step shows it. What a session runs lands in its transcript,
-# so the two it runs print no file name and no login name: one totals deleted files held open per
-# program, the other totals one program's open files per folder, a home folder shown as ~. A listing
-# by file name is Dan's to type with the ! prefix. Every one carries -b, so a network volume that has
-# stopped answering cannot stall it, and -w, so no warning naming a mount point is printed.
-IFS= read -r HELD_CMD <<'CMD'
-lsof -b -w +c 0 -n -P +L1 | awk 'NR > 1 && $5 == "REG" { s[$1 " pid " $2] += $7; n[$1 " pid " $2]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, n[k], k }' | sort -rn | head -10
-CMD
-IFS= read -r FOLDER_CMD <<'CMD'
-lsof -b -w -a -n -P -p <pid> | awk 'NR > 1 && $5 == "REG" { i = index($0, " /"); n = (i > 0) ? split(substr($0, i + 1), p, "/") : 0; if (n > 4 && p[2] == "Users") { k = "~"; for (j = 4; j < n && j < 6; j++) k = k "/" p[j] } else k = (n > 4) ? "/" p[2] "/" p[3] "/" p[4] : "(other)"; s[k] += $7; c[k]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, c[k], k }' | sort -rn | head -10
-CMD
-IFS= read -r DAN_CMD <<'CMD'
-! lsof -b -w -a -n -P -p <pid> | awk '$5 == "REG"' | sort -k7 -rn | head -20
-CMD
-held_line="$(grep -m 1 -xF -- "$HELD_CMD" <<< "$writer_code")"
-folder_line="$(grep -m 1 -xF -- "$FOLDER_CMD" <<< "$writer_code")"
-check "the writer step runs the held files total exactly as this suite runs it" \
-  "$([ -n "$held_line" ] && echo ok || echo "no block line of the writer step is exactly: $HELD_CMD")"
-check "the writer step runs the one program folder total exactly as this suite runs it" \
-  "$([ -n "$folder_line" ] && echo ok || echo "no block line of the writer step is exactly: $FOLDER_CMD")"
-check "the writer step hands Dan the listing by file name, with the ! prefix" \
-  "$(grep -qxF -- "$DAN_CMD" <<< "$writer_code" && echo ok || echo "no block line of the writer step is exactly: $DAN_CMD")"
-check "and runs no other lsof: the three above are every lsof in its blocks" \
+# The lsof commands. What a session runs lands in its transcript, so the two it runs print no file
+# name and no login name: one totals deleted files held open per program, the other totals one
+# program's open files per folder, a home folder shown as ~. A listing by file name is Dan's to type
+# with the ! prefix. Every one carries -b, so a network volume that has stopped answering cannot
+# stall it, and -w, so no warning naming a mount point is printed. Each is found by how it starts,
+# run as written further down where it can be, and pinned to the exact text step 4 shows by its
+# checksum: any change to a command changes its checksum, so the figures below change with it. The text is
+# not copied here because a copy holds pipes into head, which the pipefail scan counts as pipelines.
+held_line="$(grep -m 1 -E '^lsof -b -w \+c 0 -n -P \+L1 ' <<< "$writer_code")"
+folder_line="$(grep -m 1 -E '^lsof -b -w -a -n -P -p <pid> ' <<< "$writer_code")"
+dan_line="$(grep -m 1 -E '^! lsof -b -w -a -n -P -p <pid> ' <<< "$writer_code")"
+check "the writer step runs the held files total, exactly the command this suite checks" \
+  "$([ "$(cksum <<< "$held_line")" = '1837232333 203' ] && echo ok || echo "the line is: $held_line")"
+check "the writer step runs the one program folder total, exactly the command this suite checks" \
+  "$([ "$(cksum <<< "$folder_line")" = '2752324355 405' ] && echo ok || echo "the line is: $folder_line")"
+check "the writer step hands Dan the listing by file name, with the ! prefix, exactly the command this suite checks" \
+  "$([ "$(cksum <<< "$dan_line")" = '1226215137 77' ] && grep -qF "awk '\$5 == \"REG\"'" <<< "$dan_line" && echo ok || echo "the line is: $dan_line")"
+check "and runs no other lsof: those three are every lsof in its blocks" \
   "$([ "$(grep -c 'lsof' <<< "$writer_code")" -eq 3 ] && echo ok || echo "lsof lines: $(grep 'lsof' <<< "$writer_code")")"
+# The prose read as one line, since a sentence wraps across lines of the file.
+writer_prose="$(tr '\n' ' ' <<< "$writer_section")"
 check "and says in a sentence that a listing by file name is Dan's to type with the ! prefix" \
-  "$(tr '\n' ' ' <<< "$writer_section" | grep -qiE 'listing by file name is a read Dan types himself with the `!` prefix' && echo ok || echo "the step does not say so")"
+  "$(grep -qiE 'listing by file name is a read Dan types himself with the `!` prefix' <<< "$writer_prose" && echo ok || echo "the step does not say so")"
 check "and says stopping a writer is Dan's decision, and that nothing in the step stops anything" \
-  "$(tr '\n' ' ' <<< "$writer_section" | grep -qF "is Dan's decision, and nothing in this step stops anything" && echo ok || echo "the step does not say so")"
+  "$(grep -qF "is Dan's decision, and nothing in this step stops anything" <<< "$writer_prose" && echo ok || echo "the step does not say so")"
 # The file event log's entry count, read from its folder's size and link count (the folder itself
 # cannot be listed without a password).
 fsevents_line="$(grep -m 1 -F '/System/Volumes/Data/.fseventsd' <<< "$writer_code")"

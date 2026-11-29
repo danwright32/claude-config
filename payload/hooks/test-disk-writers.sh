@@ -314,8 +314,9 @@ printf '%s\n' '{"free": [60000000000, 54000000000], "readings": [' \
 drive "$TABLE"
 check "a program started during the window is listed with its whole count as written in the window" \
   "$([ "$rc" -eq 0 ] && grep -qx 'row pid=20 window=5000000000 lifetime=5000000000 new' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+w_lead="$(grep -A1 'Written in those' <<< "$out")"
 check "and leads the window list, marked as started during the window" \
-  "$(grep -A1 'Written in those' <<< "$out" | grep -qE 'pid 20 +prog20 \(started during the window\)$' && echo ok || echo "said: $out")"
+  "$(grep -qE 'pid 20 +prog20 \(started during the window\)$' <<< "$w_lead" && echo ok || echo "said: $out")"
 check "one started during the window that this user cannot read is counted on its own line, never dropped" \
   "$(grep -qE '^total=4 read=2 root=1 other=0 gone=0 refused=0 new=1 ' <<< "$out" && grep -qxF '1 started during the window, could not be read: their writes are unknown, not zero.' <<< "$out" && echo ok || echo "said: $out")"
 check "and the total accounts for every program seen at either reading" \
