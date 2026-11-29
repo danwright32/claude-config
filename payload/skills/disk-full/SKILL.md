@@ -57,8 +57,12 @@ until zero, or why it states no rate yet (the first reading, readings too close 
 that has not yet lasted 30 minutes, free space having gone back up, or not falling at all). It
 projects only space that has stayed gone for 30 minutes, because a build or pre push check takes a
 few GB and gives it back within minutes (#1754), and after free space goes back up it measures from
-the level the rise held for 30 minutes, so a short spike up is never read as a fall (#3153). Judge
-it by the exit code, not the wording:
+the level the rise held for 30 minutes, so a short spike up is never read as a fall (#3153). A rise
+is not counted as going back up at all when free space falls to the level it rose from, or lower,
+within 30 minutes, so a fall broken by small give backs is still projected across them (#3636). A fast
+fall stands down once the last 30 minutes on their own would not reach zero within six hours, and
+says when it stopped and how much went, so a drop that happened once and stopped is not projected
+for the rest of the six hours (#3608). Judge it by the exit code, not the wording:
 0 means there is room and no fall reaching zero within six hours was measured (with no rate stated, nothing about the trend was measured yet), 3 under the floor (FREE_SPACE_FLOOR_GB, 20 GiB, which the warning writes in decimal units as 21.5 GB), 4 falling fast
 enough to reach zero within six hours, 5 that the disk has room but swap is nearly full of its own
 total (memory being held, which step 3 below covers, #2559), and 2 that it could not measure, which
@@ -107,6 +111,24 @@ given back only when the memory is, and nothing deleted elsewhere on the disk to
 space warning names these holders itself when swap is more than 2% of the disk and the warning is
 already firing, and, with the disk to spare, when swap is also more than 90% of its own total (exit
 5, #2559).
+
+A process left running with no parent can be the cause too, and no folder size shows it either. On
+2026-11-24 19 shells a builder agent's commands had started ran on for about 90 minutes after the
+agent ended, churning temporary files: free space fell 42 GB, through the file event log and swap,
+while nothing under the home folder grew. A low or falling warning names any process with parent 1
+whose process group leader is gone, that has run at least 10 minutes and has used at least 0.1% of
+one processor over its life (#3561). It names each by the program's short name (ps's `ucomm`, at
+most 16 characters, never its arguments, which can hold a secret) and process id, and hands over
+`ps -o pid,ppid,etime,time,ucomm -p` with the ids it found, which only reads and, for the same
+reason, prints no arguments either. Seeing what a process was started with is Dan's own read
+(`ps -o command -p <id>`), never one a session runs into its transcript. To list the
+candidates yourself (launchd's own jobs lead their group, so they are left out):
+
+```bash
+ps -axS -o pid,ppid,pgid,etime,time,ucomm | awk 'NR == 1 || ($2 == 1 && $1 != $3)'
+```
+
+Whether to stop one is Dan's decision, never a session's: the warning names, and nothing stops it.
 
 ### 4. Where the weight is
 
