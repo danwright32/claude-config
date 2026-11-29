@@ -378,7 +378,7 @@ d="$(detail_of redtest-byte)"
 # and says UNMEASURED where paste does not stop at the byte.
 BB_LOC="$(bad_byte_locale)"
 case "$(printf 'a\377b\nc\n' | env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" paste -sd';' -)" in
-  *';c') echo "SUITE-PART-UNMEASURED #3924 a failing test named with a byte that is not UTF-8: paste under $BB_LOC here reads such a byte without stopping, so this case passes with or without its fix" ;;
+  *';c') echo "SUITE-PART-UNMEASURED #3924 a failing test named with a byte that is not UTF-8: paste under $BB_LOC did not stop at such a byte on this machine, so this case could not show the fault" ;;
 esac
 M3V="$TMPROOT/m3v"; mkmod "$M3V" redtest-rowbyte; printf 'x\n' > "$M3V/redtest-rowbyte/hooks/a.test.ts"
 out="$(env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3V" 2>&1)"; code=$?

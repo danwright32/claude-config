@@ -932,8 +932,8 @@ reason(){   # $1 = output  $2 = exit code
 # GitHub's runner is gone with it. At most FAIL_PART_MAX lines, half what run-all-tests.sh prints of
 # a failing suite (HOOK_TESTS_FAIL_DETAIL_MAX), so one failing mod leaves room for the rest of its
 # part. Past it, the (fail) rows, file names and totals come first, in order, up to one line short
-# of it, so later rows and the totals are what that cuts; what is left is shared equally among the
-# failures' first message lines, then the other output, and a last line counts what was not shown.
+# of it, cutting later rows and totals. Message lines share the rest a level at a time (all first
+# lines before any second) so every failure shown says why; other output and a count come last.
 FAIL_PART_MAX=20
 failing_part(){   # $1 = output -> the lines
   printf '%s\n' "$1" | LC_ALL=C awk -v max="$FAIL_PART_MAX" '
