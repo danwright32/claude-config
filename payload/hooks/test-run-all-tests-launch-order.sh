@@ -54,11 +54,18 @@ order_of() { printf '%s\n' "$1" | sed -n 's/^run-all-tests: launch order: //p' |
 # seeded at 0 seconds and finish at once, so each reads 0 or 1 as the clock's second happens to
 # fall, and a reading of 1 against 0 is inside the clock's own resolution: the runner then launches
 # them in either order. That costs nothing, since both take a one slot lane and finish at once. What
-# #3388 promises is that the suites with real recorded cost launch in the same places, so each near
-# zero suite is written as one placeholder: the place every suite launched in is kept, and only the
-# near zero ones may trade places with each other. A lead and runner up that swap, or a near zero
-# suite launched ahead of either, still reads as a different order.
+# #3388 promises is that the suites with real recorded cost launch in the same places, so two runs
+# may differ in one way only: which of `q1` and `q2` launched in each place the pair held. `promised`
+# writes both as one placeholder, which keeps the place every suite launched in, and `same_order`
+# also requires the two runs to name the same suites, each as often, because the placeholder alone
+# reads one near zero suite launched twice with the other missing as unchanged. A lead and runner up
+# that swap, or a near zero suite launched ahead of either, still reads as a different order.
 promised() { printf '%s\n' "$1" | sed 's/test-q[12]\.sh/<near-zero>/g'; }
+suites_of() { printf '%s\n' "$1" | tr ' ' '\n' | sort; }
+same_order() { # same_order <order> <order>
+  [ -n "$1" ] && [ "$(promised "$2")" = "$(promised "$1")" ] \
+    && [ "$(suites_of "$2")" = "$(suites_of "$1")" ]
+}
 # Four suites against four lanes at a budget of 8, so lane 1 is granted 4 slots and the others 2, 1
 # and 1. Every run keeps out of the real cache, the flaky output store and this Mac's full suite slot.
 run_fixture() { # run_fixture <root> <store> [budget] [jobs]
@@ -100,7 +107,7 @@ case "$order_b" in
 esac
 out_c="$(run_fixture "$FX" "$ST")"
 order_c="$(order_of "$out_c")"
-[ -n "$order_b" ] && [ "$(promised "$order_c")" = "$(promised "$order_b")" ] \
+same_order "$order_b" "$order_c" \
   && check "#3388 and two runs back to back of an unchanged tree launch every suite with real cost in the same place" ok \
   || check "#3388 and two runs back to back of an unchanged tree launch every suite with real cost in the same place" "'$order_b' then '$order_c'"
 
@@ -150,9 +157,21 @@ order_p2="$(order_of "$(run_fixture "$FX5" "$ST5")")"
   && [ "$order_p2" = "test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh" ] \
   && check "#3674 the control: records one second apart swap the two near zero suites" ok \
   || check "#3674 the control: records one second apart swap the two near zero suites" "'$order_p1' then '$order_p2'"
-[ -n "$order_p1" ] && [ "$(promised "$order_p2")" = "$(promised "$order_p1")" ] \
+same_order "$order_p1" "$order_p2" \
   && check "#3674 two near zero suites trading places leaves the order #3388 promises unchanged" ok \
   || check "#3674 two near zero suites trading places leaves the order #3388 promises unchanged" "'$order_p1' then '$order_p2'"
+# The placeholder must not hide a substitution. Order lines written here, not runs: one near zero
+# suite launched twice with the other missing is a different order, while the two trading places is
+# not, so this cannot pass on a comparison that calls everything different.
+ZB="test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh"
+if ! same_order "$ZB" "test-lead.sh test-runnerup.sh test-q2.sh test-q1.sh"; then
+  check "#3674 one near zero suite launched twice with the other missing reads as a different order" "the two trading places compared as different"
+elif same_order "$ZB" "test-lead.sh test-runnerup.sh test-q1.sh test-q1.sh" \
+  || same_order "$ZB" "test-lead.sh test-runnerup.sh test-q2.sh test-q2.sh"; then
+  check "#3674 one near zero suite launched twice with the other missing reads as a different order" "'$ZB' and the same with one near zero suite twice compared as the same"
+else
+  check "#3674 one near zero suite launched twice with the other missing reads as a different order" ok
+fi
 # And the comparison still sees a real change: runner up recorded slower than the lead launches
 # first, and that must read as a different order, or the placeholder has hidden what #3388 is about.
 printf '9 1 1\n' > "$ST5/$(key runnerup)"
