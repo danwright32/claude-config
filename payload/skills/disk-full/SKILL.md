@@ -117,12 +117,13 @@ A process left running with no parent can be the cause too, and no folder size s
 agent ended, churning temporary files: free space fell 42 GB, through the file event log and swap,
 while nothing under the home folder grew. A low or falling warning names any process with parent 1
 whose process group leader is gone, that has run at least 10 minutes and has used at least 0.1% of
-one processor over its life (#3561), and hands over `ps -o pid,ppid,etime,time,command -p` with the
-ids it found, which only reads. To list the candidates yourself (launchd's own jobs lead their
-group, so they are left out):
+one processor over its life (#3561). It names each by the program's short name (ps's `ucomm`, at
+most 16 characters, never its arguments, which can hold a secret) and process id, and hands over
+`ps -o pid,ppid,etime,time,command -p` with the ids it found, which only reads. To list the
+candidates yourself (launchd's own jobs lead their group, so they are left out):
 
 ```bash
-ps -axS -o pid,ppid,pgid,etime,time,comm | awk 'NR == 1 || ($2 == 1 && $1 != $3)'
+ps -axS -o pid,ppid,pgid,etime,time,ucomm | awk 'NR == 1 || ($2 == 1 && $1 != $3)'
 ```
 
 Whether to stop one is Dan's decision, never a session's: the warning names, and nothing stops it.

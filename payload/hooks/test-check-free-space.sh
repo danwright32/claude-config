@@ -1591,11 +1591,13 @@ check "under a GB the free space is worded in MB by the same rule, never as 0 GB
 #     crashpad handler at 0 seconds of processor time after about 30 hours;
 #   - the daemon from launchd's jobs, which lead their own group (fseventsd at 35%);
 #   - the service from Backblaze's bztransmit, parent 1 but its group's leader bzserv alive (38%).
-# The columns are the ones the check asks ps for: pid, ppid, pgid, etime, time, comm (L48).
+# The columns are the ones the check asks ps for: pid, ppid, pgid, etime, time, ucomm (L48). The
+# names are what ps -o ucomm= printed for those programs on this Mac on 2026-11-29 (chrome_crashpad_
+# is the crashpad handler's name cut at 16 characters).
 ps_table(){   # ps_table <name> <rows...> -> prints the path of an executable printing those rows
   local f="$TMPROOT/ps-table-$1" exe="$TMPROOT/ps-cmd-$1"
   shift
-  printf '%s\n' "    1     0     1 1-05:48:00   625:26.22 /sbin/launchd" "$@" > "$f"
+  printf '%s\n' "    1     0     1 1-05:48:00   625:26.22 launchd" "$@" > "$f"
   printf '#!/bin/sh\n: >> "%s.called"\ncat "%s"\n' "$exe" "$f" > "$exe"; chmod +x "$exe"
   printf '%s' "$exe"
 }
@@ -1607,15 +1609,15 @@ ps_probe(){   # ps_probe <ps command> <free bytes> [VAR=value...] -> sets PROBE_
   PROBE_RC=$?
   PROBE_MSG="$(cat "$out" 2>/dev/null || true)"
 }
-ROW_RUNNER=" 7001     1  6990    01:30:00    25:12.00 /bin/bash"
-ROW_RUNNER_CHILDREN=" 7002     1  6990    01:30:00     0:23.22 /bin/zsh"
-ROW_IDLE=" 5001     1  4990 1-05:47:55     0:00.00 /Applications/Google Chrome.app/Contents/Frameworks/Helpers/chrome_crashpad_handler"
-ROW_DAEMON="  401     1   401 1-05:48:45   625:30.11 /System/Library/Frameworks/CoreServices.framework/Versions/A/Support/fseventsd"
-ROW_SERVICE_LEAD=" 3001     1  3001    01:05:00    10:00.00 /Library/Backblaze.bzpkg/bzserv"
-ROW_SERVICE=" 3002     1  3001    01:04:46    24:40.00 /Library/Backblaze.bzpkg/bztransmit"
-ROW_PARENT=" 8000     1  8000    02:00:00     0:01.00 /bin/zsh"
-ROW_PARENTED=" 8001  8000  8000    01:30:00    25:12.00 /bin/bash"
-ROW_YOUNG=" 9001     1  8990       05:00     1:30.00 /bin/bash"
+ROW_RUNNER=" 7001     1  6990    01:30:00    25:12.00 bash"
+ROW_RUNNER_CHILDREN=" 7002     1  6990    01:30:00     0:23.22 zsh"
+ROW_IDLE=" 5001     1  4990 1-05:47:55     0:00.00 chrome_crashpad_"
+ROW_DAEMON="  401     1   401 1-05:48:45   625:30.11 fseventsd"
+ROW_SERVICE_LEAD=" 3001     1  3001    01:05:00    10:00.00 bzserv"
+ROW_SERVICE=" 3002     1  3001    01:04:46    24:40.00 bztransmit"
+ROW_PARENT=" 8000     1  8000    02:00:00     0:01.00 zsh"
+ROW_PARENTED=" 8001  8000  8000    01:30:00    25:12.00 bash"
+ROW_YOUNG=" 9001     1  8990       05:00     1:30.00 bash"
 ORPHAN_HEAD='no parent'
 
 PS_RUNNER="$(ps_table runner "$ROW_RUNNER")"
@@ -1646,7 +1648,7 @@ check "a long runner whose parent is alive is not named (control)" \
 # The case the parent term alone decides: a busy child of the parentless runner is in the same gone
 # group, but its parent is alive (the runner), so only the runner is named. A rule without the
 # parent term passed every other case here and failed only this one (seen on 2026-11-26).
-ROW_ORPHAN_CHILD=" 7003  7001  6990    01:30:00    25:12.00 /usr/bin/python3"
+ROW_ORPHAN_CHILD=" 7003  7001  6990    01:30:00    25:12.00 python3"
 PS_ORPHAN_CHILD="$(ps_table orphan-child "$ROW_RUNNER" "$ROW_ORPHAN_CHILD")"
 ps_probe "$PS_ORPHAN_CHILD" "$((1 * GB))"
 check "a long runner whose parent is alive is not named even when its group's leader is gone (control)" \
@@ -1666,11 +1668,55 @@ PS_MIXED="$(ps_table mixed "$ROW_DAEMON" "$ROW_SERVICE_LEAD" "$ROW_SERVICE" "$RO
 ps_probe "$PS_MIXED" "$((1 * GB))"; mixed_msg="$PROBE_MSG"
 check "in a whole table only the two parentless long runners are named, the slow one at its own share" \
   "$([ "$(grep -cE '^  [^ ].* \(pid [0-9]+\): ' <<< "$mixed_msg")" -eq 2 ] && grep -qxF '  zsh (pid 7002): running 1h 30m, 0.4% of one processor on average' <<< "$mixed_msg" && echo ok || echo "said: $mixed_msg")"
-# A runner whose program path holds a space, so the name is read from the whole path, not a field.
-PS_SPACED="$(ps_table spaced " 7004     1  6990    01:30:00    25:12.00 /opt/My Tools/churn")"
+# The printed name is the only text of a process the warning shows, and the warning goes into the
+# session's transcript, so no argument may ever reach it. ps's comm on macOS is argv[0] as the
+# process left it, and a process that sets its own title (node under npm exec, so an MCP server a
+# dead session left behind) has its whole command line there. These name fields are made up; the
+# secrets in them are plain made up text.
+name_of(){   # name_of <message> <pid> -> the name printed before "(pid <pid>)"
+  local line
+  line="$(grep -F "(pid $2)" <<< "$1")"
+  line="${line%%$'\n'*}"; line="${line#  }"
+  printf '%s' "${line% (pid $2)*}"
+}
+ESC="$(printf '\033')"; BEL="$(printf '\007')"
+ROW_TITLE=" 7005     1  6990    01:30:00    25:12.00 npm exec made-up-server --api-key=MADEUPSECRET123"
+ROW_TITLE_PATH=" 7006     1  6990    01:30:00    25:12.00 /usr/local/bin/node /opt/made-up/server.js --token=MADEUP/SECRET456"
+ROW_ESCAPES=" 7007     1  6990    01:30:00    25:12.00 ba${ESC}[31msh${BEL}"
+ROW_LONG=" 7008     1  6990    01:30:00    25:12.00 made-up-program-name-that-runs-on"
+ROW_UNPRINTABLE=" 7009     1  6990    01:30:00    25:12.00 ${ESC}${BEL}"
+PS_TITLES="$(ps_table titles "$ROW_TITLE" "$ROW_TITLE_PATH" "$ROW_ESCAPES" "$ROW_LONG" "$ROW_UNPRINTABLE")"
+ps_probe "$PS_TITLES" "$((1 * GB))"; titles_msg="$PROBE_MSG"
+check "a process whose name field holds its command line is named by its program alone, never an argument" \
+  "$([ "$PROBE_RC" -eq 3 ] && [ "$(name_of "$titles_msg" 7005)" = npm ] && ! grep -qF 'MADEUPSECRET123' <<< "$titles_msg" && ! grep -qF 'made-up-server' <<< "$titles_msg" && echo ok || echo "exit $PROBE_RC, said: $titles_msg")"
+check "and a command line whose argument holds a slash is named by its program, never the piece after that slash" \
+  "$([ "$(name_of "$titles_msg" 7006)" = node ] && ! grep -qF 'SECRET456' <<< "$titles_msg" && ! grep -qF 'server.js' <<< "$titles_msg" && echo ok || echo "said: $titles_msg")"
+check "and a name holding an escape sequence or a control character is printed without them" \
+  "$([ "$(name_of "$titles_msg" 7007)" = ba31msh ] && ! grep -qF "$ESC" <<< "$titles_msg" && ! grep -qF "$BEL" <<< "$titles_msg" && echo ok || echo "said: $titles_msg")"
+check "and a name longer than ps's own 16 characters is cut at 16" \
+  "$([ "$(name_of "$titles_msg" 7008)" = made-up-program- ] && echo ok || echo "said: $titles_msg")"
+check "and a name with nothing printable in it is said as unprintable, never left blank" \
+  "$([ "$(name_of "$titles_msg" 7009)" = 'unprintable name' ] && echo ok || echo "said: $titles_msg")"
+# ps's ucomm can hold a space (it printed "Slack Helper (Re" here on 2026-11-29), and a space is
+# where an argument would start, so only the first word is printed.
+PS_SPACED="$(ps_table spaced " 7004     1  6990    01:30:00    25:12.00 Slack Helper (Re")"
 ps_probe "$PS_SPACED" "$((1 * GB))"
-check "a parentless runner whose program path holds a space is named by its program, not a piece of the path" \
-  "$(grep -qF '  churn (pid 7004): running 1h 30m' <<< "$PROBE_MSG" && ! grep -qF 'Tools' <<< "$PROBE_MSG" && echo ok || echo "said: $PROBE_MSG")"
+check "a parentless runner whose program name holds a space is named by its first word, never what follows" \
+  "$(grep -qF '  Slack (pid 7004): running 1h 30m' <<< "$PROBE_MSG" && ! grep -qF 'Helper' <<< "$PROBE_MSG" && echo ok || echo "said: $PROBE_MSG")"
+
+# The 11-24 night had 19 shells, so the cap is the path it would take: 10 named, the rest counted,
+# every one of them in the command that reads them.
+cap_rows=(); cap_pids=""
+for cap_i in $(seq 7101 7119); do
+  cap_rows+=(" $cap_i     1  6990    01:30:00    25:12.00 bash")
+  cap_pids="${cap_pids:+$cap_pids,}$cap_i"
+done
+PS_CAP="$(ps_table cap "${cap_rows[@]}")"
+ps_probe "$PS_CAP" "$((1 * GB))"; cap_msg="$PROBE_MSG"
+check "19 parentless runners name the first 10 and say how many more there are" \
+  "$([ "$PROBE_RC" -eq 3 ] && [ "$(grep -cE '^  [^ ].* \(pid [0-9]+\): ' <<< "$cap_msg")" -eq 10 ] && grep -qF '  bash (pid 7110): ' <<< "$cap_msg" && ! grep -qF '(pid 7111)' <<< "$cap_msg" && grep -qxF '  and 9 more, listed by the command below.' <<< "$cap_msg" && echo ok || echo "exit $PROBE_RC, said: $cap_msg")"
+check "and the command that reads them names all 19" \
+  "$(grep -qxF "ps -o pid,ppid,etime,time,command -p $cap_pids" <<< "$cap_msg" && echo ok || echo "said: $cap_msg")"
 
 # A falling verdict names it too: that is the warning the 11-24 disk would have raised first.
 S_PS_FALL="$TMPROOT/state-ps-fall"; mkdir -p "$S_PS_FALL"

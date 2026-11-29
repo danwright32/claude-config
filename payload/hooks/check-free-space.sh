@@ -963,7 +963,7 @@ symbol_cache_note(){
 #     of the cost is in the children). 1 in 1,000 sits between them, and it is a setting chosen from
 #     those, not a measurement of a boundary (L172). Of the 881 parent 1 processes 10 minutes old,
 #     the 90th percentile was 0.08%, so the group rule, not this one, is what keeps daemons out.
-#   Tonight's hit count for the whole rule was 0 (the crashpad handlers fail the processor term).
+#   The processor term is also what keeps out crashpad handlers, which match the group rule.
 #
 # NOT SEEN: a process that left its shell's group (setsid, a time limit runner that makes a group of
 # its own) leads its group and looks like a launchd job, the limit agent-leftovers.py records too;
@@ -975,7 +975,7 @@ symbol_cache_note(){
 # 10 second timeout beside top's 2 and the Xcode step's 6.
 #
 # Environment (seams, so the suite never reads this machine's table, L2):
-#   FREE_SPACE_PS_CMD      an executable printing `ps -axS -o pid=,ppid=,pgid=,etime=,time=,comm=`
+#   FREE_SPACE_PS_CMD      an executable printing `ps -axS -o pid=,ppid=,pgid=,etime=,time=,ucomm=`
 #   FREE_SPACE_PS_SECONDS  the bound on it (default 1; 0 turns the reading off)
 # The ages are read by lib/suite-pile.sh's etime_secs and said by its etime_units, the one copy of
 # ps's time formats (claude-config#3033); the bound is lib/bounded-run.sh's.
@@ -998,7 +998,7 @@ orphan_note(){
     if [ -n "${FREE_SPACE_PS_CMD:-}" ]; then
       bounded_run "$seconds" "$FREE_SPACE_PS_CMD"
     else
-      bounded_run "$seconds" env LC_ALL=C ps -axS -o pid=,ppid=,pgid=,etime=,time=,comm=
+      bounded_run "$seconds" env LC_ALL=C ps -axS -o pid=,ppid=,pgid=,etime=,time=,ucomm=
     fi
     case "$BOUNDED_RC" in
       0) ;;
@@ -1008,14 +1008,20 @@ orphan_note(){
     esac
   fi
   if [ -z "$why" ]; then
-    # pid ppid pgid etime time comm, the program's path last because it can hold spaces. ps writes
-    # processor time as minutes:seconds.hundredths, so the hundredths go before etime_secs reads it.
-    found="$(awk -v minage=$((MIN_SPAN_MIN * 60)) -v permille="$ORPHAN_SHARE_PERMILLE" "$SUITE_PILE_AWK_ETIME"'
+    # pid ppid pgid etime time ucomm. ps writes processor time as minutes:seconds.hundredths, so the
+    # hundredths go before etime_secs reads it.
+    # The name is printed into the session, so no argument may reach it. ucomm is the kernel's short
+    # name (at most 16 characters, never arguments); comm would be argv[0], which a process that sets
+    # its own title (node under npm exec) fills with its whole command line. In case a ps answers
+    # with more than ucomm, only the first word is kept (an argument starts after a space), then its
+    # last path piece, only the characters a program name needs, and at most 16 of them.
+    found="$(LC_ALL=C awk -v minage=$((MIN_SPAN_MIN * 60)) -v permille="$ORPHAN_SHARE_PERMILLE" "$SUITE_PILE_AWK_ETIME"'
       NF >= 6 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
         n++; alive[$1] = 1; pid[n] = $1; ppid[n] = $2; pgid[n] = $3; et[n] = $4
         t = $5; sub(/\.[0-9]+$/, "", t); cpu[n] = etime_secs(t)
-        cmd = $6; for (i = 7; i <= NF; i++) cmd = cmd " " $i
-        k = split(cmd, part, "/"); name[n] = part[k]
+        k = split($6, part, "/"); nm = part[k]
+        gsub(/[^A-Za-z0-9._+-]/, "", nm); nm = substr(nm, 1, 16)
+        name[n] = (nm == "" ? "unprintable name" : nm)
       }
       END {
         if (!n) { print "NOROWS"; exit }

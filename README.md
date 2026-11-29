@@ -8837,7 +8837,8 @@ Last, a process left running with no parent (claude-config#3561). On 2026-11-24 
 agent's commands had started ran on for about 90 minutes after the agent ended and took 42 GB,
 through the file event log and swap, while no folder grew. The warning reads the process table once
 (`ps -axS`, bounded by `FREE_SPACE_PS_SECONDS`, 1, through `hooks/lib/bounded-run.sh`; 0 turns it
-off) and names, by program name and process id, each process whose parent is 1 and whose process
+off) and names, by the program's short name (`ucomm`, at most 16 characters, never an argument,
+since the warning goes into the session) and process id, each process whose parent is 1 and whose process
 group's leader is gone, that has run at least `FREE_SPACE_MIN_SPAN_MIN` (10) minutes, and that has
 used at least 1 in 1,000 of the time it has been alive on the processor. Parent 1 alone would name
 every app and daemon (905 of 967 processes on 2026-11-26); a launchd job leads its own group, and a
