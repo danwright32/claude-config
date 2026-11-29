@@ -1955,11 +1955,11 @@ LOOP_INPUT
 # base ref comes back as HEAD itself. One helper with one fallback served the first and was wrong
 # for the other two, so each has its own entry point, and a caller picks the one for its situation:
 #
-#   ps_merge_base   A PLAIN push, read before it runs (PreToolUse). A merge base at HEAD means the
-#                   base fell through to a local branch that IS the current one (no upstream), so
-#                   the most recent change is read instead of an empty range. What it gets wrong:
-#                   on a branch whose real upstream is already HEAD, a push that carries nothing
-#                   re-reads the last commit, which is already on the remote.
+#   ps_merge_base   A PLAIN push, read before it runs (PreToolUse). A merge base at HEAD is never
+#                   read as an empty range: the most recent change is read instead. What it gets
+#                   wrong: on a branch whose real upstream is already HEAD, a push that carries
+#                   nothing re-reads the last commit, which is already on the remote. A base that is
+#                   not placed on the remote is not believed at all (ps__unplaced_start, below).
 #   ps_pending_base A command that COMMITS before it pushes, read before it runs. The pending commit
 #                   is not in history yet and is the change, so when the base is a REMOTE ref and
 #                   the merge base is HEAD, the range starts at HEAD and the caller adds the pending
@@ -1981,6 +1981,12 @@ LOOP_INPUT
 # Each prints a commit and returns 0, or prints nothing and returns 1 when there is no range at all
 # (no commits, or nothing earlier than HEAD to start from). A caller getting nothing decides for
 # itself what that means, and must say so rather than read it as a clean result (L98).
+#
+# A base that cannot be placed on the remote (none at all, a local branch, or one sharing no history
+# with HEAD) gives the widest start instead, from ps__unplaced_start: the commit everything no remote
+# tracking reference holds was built on, or the id of the EMPTY TREE when there is no such commit.
+# So an answer is a commit or a tree: a caller diffs from it, and asks git for commits only after
+# checking it names one.
 
 # The merge base of the base ref with HEAD, corrected for a REWRITTEN branch (claude-config#456).
 # After a rebase onto a newer main, the upstream still names the pre rebase tip, which is no longer
@@ -2063,29 +2069,66 @@ ps_on_default_branch() {   # $1 = a directory inside the repository
 }
 
 ps_merge_base() {   # $1 = the base ref, usually from ps_base_ref
-  local base="${1:-}" mb=""
+  local base="${1:-}" mb="" head start
+  head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
   mb="$(ps__base_merge_base "$base")"
-  if [ -z "$mb" ] || [ "$mb" = "$(git rev-parse HEAD 2>/dev/null)" ]; then
-    mb="$(git rev-parse --verify --quiet HEAD~1 2>/dev/null)"
+  start="$mb"
+  if [ -z "$start" ] || [ "$start" = "$head" ]; then
+    start="$(git rev-parse --verify --quiet HEAD~1 2>/dev/null)"
   fi
-  [ -n "$mb" ] || return 1
-  printf '%s' "$mb"
+  # Only a base placed on the remote, and sharing history with HEAD, says where the push starts.
+  if [ -n "$head" ] && { [ -z "$mb" ] || ! ps__placed "$base"; }; then
+    start="$(ps__unplaced_start "$start")"
+  fi
+  [ -n "$start" ] || return 1
+  printf '%s' "$start"
 }
 
 ps_pending_base() {   # $1 = the base ref, usually from ps_base_ref
-  local base="${1:-}" head mb full
+  local base="${1:-}" head mb
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
   [ -n "$head" ] || return 1
-  if [ -n "$base" ] && git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
+  if ps__placed "$base"; then
     mb="$(ps__base_merge_base "$base")"
-    full="$base"
-    case "$base" in refs/?*) ;; *) full="$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)" ;; esac
-    case "$full" in
-      refs/remotes/*)
-        if [ "$mb" = "$head" ]; then printf '%s' "$head"; return 0; fi ;;
-    esac
+    if [ "$mb" = "$head" ]; then printf '%s' "$head"; return 0; fi
   fi
   ps_merge_base "$base"
+}
+
+# Is the base $1 placed on the remote: a remote tracking reference that names a commit? A local
+# branch says nothing about what the remote holds, whether it is the last fallback of ps_base_ref
+# or an upstream set to a local branch, and neither does a base that is missing.
+ps__placed() {   # $1 = a base ref
+  local full="${1:-}"
+  [ -n "$full" ] || return 1
+  case "$full" in refs/?*) ;; *) full="$(git rev-parse --symbolic-full-name "$full" 2>/dev/null)" ;; esac
+  case "$full" in refs/remotes/?*) ps__names_commit "$full" ;; *) return 1 ;; esac
+}
+
+# Where a push starts when its base cannot be placed (claude-config#3906): the most it could hold.
+# That is every commit of HEAD no remote tracking reference holds, so the start is the commit they
+# were built on, and the empty tree when no remote tracking reference shares any history with HEAD
+# (every file is then the push's). $1 is the start the base alone gave, which may be empty; the
+# answer is never later than it, so a push is never read as holding less than it was before. With
+# HEAD already on a remote there is nothing more to hold, and $1 stands.
+ps__unplaced_start() {   # $1 = the start the base gave
+  local given="${1:-}" empty out line wide=""
+  local -a bounds=()
+  empty="$(git hash-object -t tree /dev/null 2>/dev/null)"
+  if [ -z "$(git for-each-ref --count=1 --format='%(refname)' refs/remotes 2>/dev/null)" ]; then
+    printf '%s' "$empty"; return 0
+  fi
+  out="$(git rev-list --boundary HEAD --not --remotes 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
+  [ -n "$out" ] || { printf '%s' "$given"; return 0; }
+  while IFS= read -r line; do
+    case "$line" in -?*) bounds+=("${line#-}") ;; esac
+  done <<PS_BOUNDS
+$out
+PS_BOUNDS
+  if [ "${#bounds[@]}" -gt 0 ]; then
+    wide="$(git merge-base --octopus "${bounds[@]}" ${given:+"$given"} 2>/dev/null)"
+  fi
+  printf '%s' "${wide:-$empty}"
 }
 
 ps_pushed_base() {

@@ -5108,14 +5108,36 @@ checked to name a commit, never the short `origin/<branch>`. git resolves a shor
 that name first, then a local branch, and only then the remote tracking reference, so one local
 `git branch origin/main HEAD` (or a tag of that name) made the short name mean the commit being
 pushed. The merge of main a gate sets apart was then the push itself, and the gate read nothing: the
-deferral, style, duplication, grep quiet invert, simplify, scanners and test gates each let through a
-push they refuse without that branch, and the lessons advisory said nothing about it. An
+deferral, style, duplication, grep quiet invert, simplify, scanners, test, public assets and doc
+issue reference gates each let through a push they refuse without that branch, the Linux sections
+gate handed its audit the pushed commit as the base, and the lessons advisory said nothing. An
 `origin/HEAD` that names no commit, or that was pointed at a local branch, is passed over for
 `refs/remotes/origin/main` and then `refs/remotes/origin/master`. A message still shows the name as a
 person writes it, through `ps_ref_label`. Each suite proves it with the same five shapes, made by
 `lib/shadowed-base-fixture.sh`. What this does not cover: a remote tracking reference is itself a
 file in the checkout, so `git update-ref refs/remotes/origin/main HEAD` still moves it, and the
 lessons review engine (`lib/pr-review.sh`) still takes its base as a short name from its callers.
+
+A push whose base cannot be placed on the remote is read as the most it could hold (#3906). The
+base is placed when it is a remote tracking reference that names a commit and shares history with
+the checked out commit. It is not placed when there is none at all, when it is the local `main` or
+`master` that `ps_base_ref` falls back to last, when the upstream was set to a local branch, or when
+it shares no history with what is being pushed. Before, each of those was read as the newest commit
+alone, and the test and simplify gates let a push with no upstream and a local base on the pushed
+commit through with a notice that they were blind (#736). Three local commands reached that state
+from any branch: unset the upstream, delete the remote tracking references, move the local `main`
+onto the commit. Now `ps_merge_base` hands back the widest start (`ps__unplaced_start`): the commit
+that everything no remote tracking reference holds was built on, and the id of the empty tree when
+no remote tracking reference shares history with the commit, so every file is the push's. The
+answer is never later than the one the base alone gave. What that changes for an ordinary
+repository: its very first push, before anything has been fetched or pushed, is judged over its
+whole history rather than its newest commit. A caller that needs commits from the start
+(`pc_messages`, the stacked base lookup) checks that it names one first. The commit message check
+in `lib/work-names-messages.sh` no longer sets apart the commits on an upstream that is a local
+branch, and `linux-sections-before-push.sh` hands the audit that widest start in place of a local
+base. The same fixture makes three such shapes for every gate's suite: no remote tracking reference
+with the local `main` on the pushed commit, the same with no local `main` or `master`, and an
+upstream that is a local branch.
 
 A commit written inside brackets is read like any other (#3091): `(git commit -m x) && git push`
 and `x=$(git merge --continue) && git push` were read as no commit, because the pattern that finds

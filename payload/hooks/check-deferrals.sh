@@ -171,7 +171,7 @@ EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.png' ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.gif'
   ':(exclude)*.pdf' ':(exclude)*.woff' ':(exclude)*.woff2')
 
-# No merge base (one commit, nothing upstream) means no COMMITTED range to read; the pending
+# No start (no commit yet, or one commit already on the remote) means no COMMITTED range to read; the pending
 # reading below still runs, because a first commit made by the same command is exactly what
 # such a repository pushes. The skip for having read nothing at all is decided after both.
 #
@@ -237,7 +237,7 @@ fi
 if [ -z "$committed_diff$pending_diff" ]; then
   # Nothing added is an ordinary allowed push. Having had NOTHING to read is a skip, and is said.
   if [ -z "$mb" ] && [ "$commit_in_chain" -eq 0 ]; then
-    skip "no commit to compare this push against (a repository with one commit and no upstream), so nothing was judged."
+    skip "no commit to compare this push against (no commits yet, or one commit that is already on the remote), so nothing was judged."
   fi
   exit 0
 fi

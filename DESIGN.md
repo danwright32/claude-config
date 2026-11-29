@@ -2957,9 +2957,27 @@ Three ways out were weighed.
 
 What naming in full cannot do: a remote tracking reference is a file in the checkout too, and
 `git update-ref refs/remotes/origin/main HEAD` moves it. Only the remote can say what it holds, and
-asking it is a network call in every push gate. That, and judging a push whose base cannot be placed
-at all as everything no remote tracking reference holds, are left as decisions on the issue. The
+asking it is a network call in every push gate. That is left as a decision on the issue. The
 lessons review engine still takes its base as a short name from its four callers.
+
+A base that cannot be placed on the remote was the same hole one step further on: with no upstream
+and no remote tracking reference, the base fell back to the local `main`, which any local command
+can move onto the pushed commit, and the gates then read the newest commit alone (the test and
+simplify gates passed with a notice, #736). The issue asks that such a push be judged as holding
+everything it could. Two readings of "everything" were weighed.
+
+- Every commit not on the base the library found. Rejected: the base is the thing that cannot be
+  trusted here, so the range would still be whatever a local branch says it is.
+- Every commit no remote tracking reference holds. Taken. `ps__unplaced_start` takes the commits
+  `git rev-list HEAD --not --remotes` lists and starts the range at the commit they were built on
+  (the common ancestor of their boundary, where there is more than one), or at the empty tree when
+  no remote tracking reference shares any history with the checked out commit. It also takes the
+  start the base alone gave and never answers later than it, so no push is read as holding less
+  than it was before the change.
+
+What it costs: the first push of a repository nothing has been fetched into is judged over its
+whole history, and a wider range is a net difference, so a line added and removed again inside it
+does not show. What it still trusts: the remote tracking references themselves, as above.
 
 ## What native path scoped rules do at user level
 

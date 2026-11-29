@@ -53,8 +53,9 @@ wnm_push_messages() {   # $1 = the push command
   fi
   git rev-parse --verify --quiet HEAD >/dev/null 2>&1 || return 0
   # Both named in full, so a local branch or tag called origin/<branch> cannot answer for either.
+  # An upstream that is a local branch holds nothing the remote has, so its commits stay judged.
   up="$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
-  case "$up" in refs/?*) git rev-parse --verify --quiet "$up^{commit}" >/dev/null 2>&1 || up="" ;; *) up="" ;; esac
+  case "$up" in refs/remotes/?*) git rev-parse --verify --quiet "$up^{commit}" >/dev/null 2>&1 || up="" ;; *) up="" ;; esac
   def="$(ps__default_ref 2>/dev/null)"
   [ -n "$up" ] && not+=("^$up")
   [ -n "$def" ] && [ "$def" != "$up" ] && not+=("^$def")

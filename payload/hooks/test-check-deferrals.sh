@@ -499,12 +499,19 @@ commit_file "$W" payload/hooks/lib/deferral-phrases.txt $'TODO # the marker\n'
 run_push "$W" "git push"
 want_rc 0 "push hook: the phrase list and a suite under payload/hooks are exempt"
 
-# A repository with nothing to compare against skips OUT LOUD (L98).
-mkdir -p "$WORK/lonely" && ( cd "$WORK/lonely" && "${G[@]}" init -q -b main . && printf '%s' $'// TODO\n' > a.ts && "${G[@]}" add a.ts && "${G[@]}" commit -qm one ) >/dev/null 2>&1
+# A repository with nothing to compare against skips OUT LOUD (L98): its one commit is already on
+# the remote, so there is no earlier commit and nothing more the push could hold.
+mkdir -p "$WORK/lonely" && ( cd "$WORK/lonely" && "${G[@]}" init -q -b main . && printf '%s' $'// TODO\n' > a.ts && "${G[@]}" add a.ts && "${G[@]}" commit -qm one \
+  && "${G[@]}" init -q --bare "$WORK/lonely.git" && "${G[@]}" remote add origin "$WORK/lonely.git" && "${G[@]}" push -q -u origin main ) >/dev/null 2>&1
 run_push "$WORK/lonely" "git push"
-want_rc 0 "push hook: a repo with one commit and no upstream is allowed"
+want_rc 0 "push hook: a repo whose one commit is already on the remote is allowed"
 want_says "check-deferrals: skipped" "push hook: and it says it skipped rather than passing silently"
 want_notice "check-deferrals: skipped" "#1906 push hook: and says it where the person sees it"
+# The same one commit with nothing on a remote is the whole push, and is judged (claude-config#3906).
+mkdir -p "$WORK/lonely2" && ( cd "$WORK/lonely2" && "${G[@]}" init -q -b main . && printf '%s' $'// TODO\n' > a.ts && "${G[@]}" add a.ts && "${G[@]}" commit -qm one ) >/dev/null 2>&1
+run_push "$WORK/lonely2" "git push"
+want_rc 2 "#3906 push hook: a repo with one commit and nothing on a remote is judged, and its deferral refused"
+want_says "a.ts" "#3906 push hook: and the refusal names the file"
 
 # Not a push: nothing to judge, nothing said.
 W="$(mk_repo p11)"

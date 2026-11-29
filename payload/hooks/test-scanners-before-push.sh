@@ -312,8 +312,23 @@ if _wn_got="$(whole_above_zero "$FIRE_DEADLINE")"; then FIRE_DEADLINE="$_wn_got"
   exit 2
 fi
 FIRE_DEADLINE_LOG="$TMPROOT/fire-deadlines"
+# A fixture with no remote of its own stands for a checkout whose commits are all on its remote
+# already, so the push it fires carries nothing new. The gate reads a repository holding no remote
+# tracking reference as one that has pushed nothing, and judges its whole history
+# (claude-config#3906), so the fixture is given the reference a fetch would have left: the current
+# branch's, at HEAD. A fixture that has a remote keeps exactly what it pushed and fetched. A case
+# about a repository that has never pushed sets FIRE_NEVER_PUSHED=1 on its call.
+pushed_already(){    # $1 = repo
+  local b
+  [ -z "${FIRE_NEVER_PUSHED:-}" ] || return 0
+  case "$1" in "$TMPROOT"/*) ;; *) return 0 ;; esac
+  [ -z "$(git -C "$1" remote 2>/dev/null)" ] || return 0
+  b="$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 0
+  git -C "$1" update-ref "refs/remotes/origin/$b" HEAD >/dev/null 2>&1 || true
+}
 fire(){              # $1 = repo  $2 = the command  -> prints the hook's output, exits with its code
   local payload
+  pushed_already "$1"
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
   bounded_run "$FIRE_DEADLINE" bash "$H" <<< "$payload"
   printf '%s' "$BOUNDED_OUT"
@@ -396,6 +411,7 @@ grep -qiE 'no scanner|found none|nothing to scan' <<< "$o3" \
 . "$DIR/lib/hook-notice.sh"
 fire_stdout(){       # $1 = repo  $2 = the command  [$3 = env assignment]  -> sets FS_OUT and FS_RC
   local payload
+  pushed_already "$1"
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
   bounded_run "$FIRE_DEADLINE" env ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
   FS_OUT="$BOUNDED_OUT"; FS_RC="$BOUNDED_RC"
@@ -837,7 +853,7 @@ printf '#!/usr/bin/env bash\nonly="${SECTION_%s:-}"\nsection "talks about a scan
 # that variable was taken for one that runs by section, and with no section making a globbed
 # listing it was neither listed nor run, while the floor went on counting it as selected.
 printf '#!/usr/bin/env bash\n# not run by section: SECTION_%s is only named here\ngit ls-files >/dev/null\nexit 0\n' ONLY > "$RMC/payload/hooks/test-secnote.sh"
-commit_all "$RMC"
+commit_all "$RMC"; pushed_already "$RMC"
 _ml="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RMC" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 grep -q 'test-quoted[.]sh' <<< "$_ml" \
   && check "#3409 and the listing does not name it, as a scanner or as anything else" "got=$_ml" \
@@ -878,7 +894,7 @@ osn="$(fire "$RSN" "git push")"; csn=$?
 #     run, so asking what the gate covers cost exactly what the gate costs (L102).
 R10="$(mkrepo listonly)"
 printf '#!/usr/bin/env bash\ngit ls-files >/dev/null\n: > "%s/ran"\nexit 0\n' "$R10" > "$R10/payload/hooks/test-eta.sh"
-commit_all "$R10"
+commit_all "$R10"; pushed_already "$R10"
 _l="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R10" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 [ ! -e "$R10/ran" ] && grep -q '^SUITE payload/hooks/test-eta.sh$' <<< "$_l" \
   && check "listing the selection names it without running it" ok \
@@ -2163,6 +2179,8 @@ counted(){ grep -c . "$1" 2>/dev/null || true; }
 R1910="$(mkrepo pertree)"; RAN1910="$TMPROOT/pertree-ran"
 add_counting_scanner "$R1910" lambda "$RAN1910"; commit_all "$R1910"
 git -C "$R1910" remote add origin "$(cd "$R1910" && pwd -P)"
+# Fetched, as a checkout with a remote has been, so the commit above reads as one the remote holds.
+git -C "$R1910" fetch -q origin >/dev/null 2>&1
 W1910="$TMPROOT/pertree-wt"
 git -C "$R1910" worktree add -q -b other "$W1910" >/dev/null 2>&1
 echo "other" > "$W1910/other.txt"; commit_all "$W1910"
@@ -2179,6 +2197,7 @@ o1910w="$(treefire "$W1910" "git push")"; c1910w=$?
 R1910m="$(mkrepo pertreemerge)"; RAN1910m="$TMPROOT/pertreemerge-ran"
 add_counting_scanner "$R1910m" mu "$RAN1910m"; commit_all "$R1910m"
 git -C "$R1910m" remote add origin "$(cd "$R1910m" && pwd -P)"
+git -C "$R1910m" fetch -q origin >/dev/null 2>&1
 W1910m="$TMPROOT/pertreemerge-wt"
 git -C "$R1910m" worktree add -q --detach "$W1910m" HEAD >/dev/null 2>&1
 echo "a" > "$R1910m/draft-a.txt"; echo "b" > "$W1910m/draft-b.txt"
@@ -2528,20 +2547,22 @@ RN="$(mkrepo wnames-noremote)"; add_scanner "$RN" alpha 0; commit_all "$RN"
 wn_commit "$RN" "First
 
 from ACME-HQ/widget#6"
-out="$(wn_fire "$RN" "git push")"; rc=$?
-[ "$rc" -eq 2 ] && grep -q -F "commit $(git -C "$RN" rev-parse --short HEAD):3:" <<< "$out" \
+out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RN" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && [ -z "$(git -C "$RN" for-each-ref refs/remotes)" ] \
+  && grep -q -F "commit $(git -C "$RN" rev-parse --short HEAD):3:" <<< "$out" \
   && check "#1995 with no remote to compare against, every commit is judged, never none" ok \
   || check "#1995 with no remote to compare against, every commit is judged, never none" "exit=$rc out=$out"
 # A command that commits before it pushes: the message it is about to write is not in git yet, so it
 # cannot be read, and that is said, never passed.
 RC2="$(mkrepo wnames-chain)"; add_scanner "$RC2" alpha 0; commit_all "$RC2"
-out="$(wn_fire "$RC2" "git commit -q --allow-empty -m next && git push")"; rc=$?
+out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RC2" "git commit -q --allow-empty -m next && git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "not written yet" <<< "$out" \
   && check "#1995 a push chained after its commit is refused, saying the message could not be read yet" ok \
   || check "#1995 a push chained after its commit is refused, saying the message could not be read yet" "exit=$rc out=$out"
-# A scanner that cannot judge (here, a registry it cannot read) is no clean push.
-out="$(wn_fire "$RC2" "git push" "$WN_BROKEN")"; rc=$?
-[ "$rc" -eq 2 ] && grep -q -F "could not judge" <<< "$out" \
+# A scanner that cannot judge (here, a registry it cannot read) is no clean push. The repository has
+# never pushed, so the push carries a commit whose message there is to judge.
+out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RC2" "git push" "$WN_BROKEN")"; rc=$?
+[ "$rc" -eq 2 ] && [ -z "$(git -C "$RC2" for-each-ref refs/remotes)" ] && grep -q -F "could not judge" <<< "$out" \
   && check "#1995 messages the scanner could not judge stop the push, saying so" ok \
   || check "#1995 messages the scanner could not judge stop the push, saying so" "exit=$rc out=$out"
 # A copy of the gate without the library that reads the messages is no push with clean messages.
@@ -2549,7 +2570,7 @@ WN_NOLIB="$TMPROOT/wn-nolib-hooks"; mkdir -p "$WN_NOLIB/lib"
 cp "$H" "$WN_NOLIB/scanners-before-push.sh"
 python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WN_NOLIB/lib" push-scope.sh whole-number.sh >/dev/null \
   || check "#2204 push-scope.sh and whole-number.sh could be installed with what they source" "the install refused"
-out="$(H="$WN_NOLIB/scanners-before-push.sh" wn_fire "$RC2" "git push")"; rc=$?
+out="$(FIRE_NEVER_PUSHED=1 H="$WN_NOLIB/scanners-before-push.sh" wn_fire "$RC2" "git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "wn-nolib-hooks/lib/work-names-messages.sh, which reads the messages" <<< "$out" \
   && check "#1995 a gate that cannot load the message reader refuses the push, naming the file" ok \
   || check "#1995 a gate that cannot load the message reader refuses the push, naming the file" "exit=$rc out=$out"
@@ -2899,7 +2920,7 @@ kind nametext \
   'check_eq "each suite asks lib/checkout-root.sh" \' \
   '  "yes" "$uses"' \
   'python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$T/lib"'
-commit_all "$RK"
+commit_all "$RK"; pushed_already "$RK"
 _kl="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RK" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 for _k in oswalk rglob find beside inlib; do
   grep -q -x "WHEN-A-SUITE-CHANGES payload/hooks/test-k-$_k.sh" <<< "$_kl" \

@@ -166,7 +166,7 @@ if [ "$from_worktree" -eq 1 ]; then
 else
   mb="$(ps_merge_base "$base")"
 fi
-[ -n "$mb" ] || skip "no base commit could be worked out for this push (no upstream, no origin/main, no previous commit), so nothing was compared."
+[ -n "$mb" ] || skip "no base commit could be worked out for this push (no commits yet, or one commit that is already on the remote), so nothing was compared."
 
 # A copy is this push's only when the branch itself adds it (claude-config#3054). After a branch
 # pushed once merges main in, the tree at its upstream lacks everything main gained since, so this

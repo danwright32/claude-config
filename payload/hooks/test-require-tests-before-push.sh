@@ -1145,10 +1145,13 @@ mk_repo_no_upstream() {
   printf '%s' "$root/work"
 }
 
+# Such a push is now read as the most it could hold (claude-config#3906): with no remote tracking
+# reference at all that is every commit, so the untested source is judged and refused, where the
+# gate once let it through with a notice that it was blind.
 W="$(mk_repo_no_upstream)"; seed_source_only "$W"
 run_hook "$W" "git push"
-want_allowed_notice "no upstream: gate is blind and must say so"
-want_stderr "upstream" "no upstream: gate is blind and must say so"
+want_code 2 "no upstream and nothing on a remote: every commit is the push's, and untested source is refused"
+want_stderr "lib/calc\.js" "no upstream and nothing on a remote: the refusal names the source no test covers"
 
 # Nothing new to push, WITH an upstream, is a legitimate empty diff. The gate
 # saw everything and there was nothing to gate, so it must stay silent.
@@ -1423,7 +1426,12 @@ for shape in $SBF_SHAPES; do
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
   STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
   want_code 2 "#3906 $shape: the branch's own untested change is still refused"
-  want_stderr "lib/own\.js" "#3906 $shape: the refusal names the branch's change"
+  # With no remote tracking reference main's change cannot be set apart, so the judge is shown it
+  # too and the stand in names that one; the refusal then says both were judged.
+  case "$shape" in
+    no-remote-names|no-base) want_stderr "so it judged both" "#3906 $shape: the refusal says main's change was judged with the branch's" ;;
+    *) want_stderr "lib/own\.js" "#3906 $shape: the refusal names the branch's change" ;;
+  esac
   in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 $shape: the judge is asked about the branch's change"
   if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: the gate's record holds [$(ledger_last 4)], not a refusal"; fi

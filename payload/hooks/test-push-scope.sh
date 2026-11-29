@@ -386,7 +386,7 @@ got2="$( cd "$BR/r" && ps_base_ref || true )"
 #     of its own in a merge of origin/main, then one later commit (lib/shadowed-base-fixture.sh).
 . "$DIR/lib/merged-main-fixture.sh"
 . "$DIR/lib/shadowed-base-fixture.sh"
-for shape in $SBF_SHAPES; do
+for shape in $SBF_NAMED; do
   S6="$(mmf_repo "$BR/s-$shape" conflict src/main_side.ts $'export const m = 1;\n' src/shared.ts $'// the branch own line\n')"
   if mmf_built "$S6" src/main_side.ts && sbf_apply "$S6" "$shape"; then check "#3906 $shape: fixture holds" ok
   else check "#3906 $shape: fixture holds" "one merge of main, and the short name resolving to HEAD apart from the reference in full"; fi
@@ -430,6 +430,36 @@ for shape in $SBF_SHAPES; do
     && check "#3906 $shape: after a first push, what it added starts where the branch leaves the remote's default branch" ok \
     || check "#3906 $shape: after a first push, what it added starts where the branch leaves the remote's default branch" "got=$got main=$s6_main head=$s6_head"
 done
+# A base that cannot be placed on the remote is read as the most the push could hold, never as
+# the newest commit alone: from the commit everything no remote tracking reference holds was built
+# on, and from the empty tree when there is no remote tracking reference at all. The branch's own
+# line sits under one later commit, so a start at the newest commit alone does not show it.
+s7_empty="$(git hash-object -t tree /dev/null)"
+for shape in no-remote-names no-base local-upstream; do
+  S7="$(mmf_repo "$BR/u-$shape" conflict src/main_side.ts $'export const m = 1;\n' src/shared.ts $'// the branch own line\n')"
+  s7_fork="$(git -C "$S7" merge-base refs/remotes/origin/feat refs/remotes/origin/main)"
+  if mmf_built "$S7" src/main_side.ts && sbf_apply "$S7" "$shape"; then check "#3906 $shape: fixture holds" ok
+  else check "#3906 $shape: fixture holds" "the base of the push can still be placed"; fi
+  case "$shape" in local-upstream) s7_want="$s7_fork" ;; *) s7_want="$s7_empty" ;; esac
+  for s7_fn in ps_merge_base ps_pending_base; do
+    got="$( cd "$S7" && "$s7_fn" "$(ps_base_ref)" )"
+    [ "$got" = "$s7_want" ] \
+      && check "#3906 $shape: $s7_fn starts at the most the push could hold" ok \
+      || check "#3906 $shape: $s7_fn starts at the most the push could hold" "got=$got want=$s7_want head=$(git -C "$S7" rev-parse HEAD)"
+    git -C "$S7" diff "$got" HEAD -- src/shared.ts 2>/dev/null | grep -q 'the branch own line' \
+      && check "#3906 $shape: and the range from $s7_fn shows the branch's own line" ok \
+      || check "#3906 $shape: and the range from $s7_fn shows the branch's own line" "got=$got"
+  done
+done
+# The widest start is never later than the one the base gave: with HEAD already on a remote there is
+# nothing more the push could hold, so a local base keeps its own answer.
+S7="$(mmf_repo "$BR/u-pushed" clean src/main_side.ts $'export const m = 1;\n')"
+( cd "$S7" && git branch -q --unset-upstream && git update-ref refs/remotes/origin/elsewhere HEAD && git update-ref -d refs/remotes/origin/main \
+    && git update-ref -d refs/remotes/origin/HEAD ) >/dev/null 2>&1
+got="$( cd "$S7" && ps_merge_base "$(ps_base_ref)" )"
+[ "$got" = "$(git -C "$S7" merge-base refs/heads/main HEAD)" ] && [ "$( cd "$S7" && ps_base_ref )" = refs/heads/main ] \
+  && check "#3906 a local base whose push is already on a remote keeps the start it gave" ok \
+  || check "#3906 a local base whose push is already on a remote keeps the start it gave" "got=$got base=$( cd "$S7" && ps_base_ref )"
 # A default branch reference that names nothing is not an answer: the usual names are tried.
 ( cd "$BR/r" && git update-ref refs/remotes/origin/main HEAD && git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone ) >/dev/null 2>&1
 got="$( cd "$BR/r" && ps__default_ref || true )"
@@ -1110,14 +1140,17 @@ mb_commit() { # mb_commit <repo> <message>
 }
 sha_of() { git -C "$1" rev-parse --verify --quiet "$2" 2>/dev/null; }
 
-# 1. A PLAIN push with no upstream: the base falls to the local branch, which IS HEAD, so the
-#    committed range is the most recent change (the case the HEAD~1 fallback was written for).
+# 1. A PLAIN push with no upstream: the base falls to the local branch, which IS HEAD. A local
+#    branch cannot place the push, and this repository has no remote tracking reference, so the
+#    range is everything, from the empty tree, where it was once the most recent change alone
+#    (claude-config#3906).
 git init -q -b main "$MB/plain" 2>/dev/null
 mb_commit "$MB/plain" one; mb_commit "$MB/plain" two
+mb_empty_tree="$(git hash-object -t tree /dev/null)"
 got="$( cd "$MB/plain" && ps_merge_base "$(ps_base_ref)" )"
-[ "$got" = "$(sha_of "$MB/plain" HEAD~1)" ] \
-  && check "#441 a plain push with no upstream is measured from HEAD~1" ok \
-  || check "#441 a plain push with no upstream is measured from HEAD~1" "got=$got"
+[ "$got" = "$mb_empty_tree" ] \
+  && check "#441 a plain push with no upstream and nothing on a remote is measured from the empty tree" ok \
+  || check "#441 a plain push with no upstream and nothing on a remote is measured from the empty tree" "got=$got"
 
 # 2. A command that COMMITS before it pushes, on a branch whose upstream is already HEAD. The
 #    pending commit is the change, so the base is HEAD; HEAD~1 would blame this push for the last
@@ -1149,10 +1182,10 @@ got="$( cd "$MB/one" && ps_pending_base "$(ps_base_ref)" )"
   || check "#441 a commit then push in a one commit repo is measured from HEAD" "got=[$got]"
 
 # But when the base is only a LOCAL branch name, a merge base at HEAD says nothing about what the
-# remote holds, so the pending helper keeps the plain push answer and reads the last commit too.
-# Reading one commit more is the safe side for a gate; reading one fewer ships it unjudged (L93).
+# remote holds, so the pending helper keeps the plain push answer, which reads everything here.
+# Reading more is the safe side for a gate; reading less ships it unjudged (L93).
 got="$( cd "$MB/plain" && ps_pending_base "$(ps_base_ref)" )"
-[ "$got" = "$(sha_of "$MB/plain" HEAD~1)" ] \
+[ "$got" = "$mb_empty_tree" ] \
   && check "#441 a commit then push against a local base keeps the plain push answer" ok \
   || check "#441 a commit then push against a local base keeps the plain push answer" "got=$got"
 

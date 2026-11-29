@@ -148,12 +148,14 @@ W="$(mk_repo)"
 ( cd "$W" && pc_resolve "git push"; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 1 ]; then ok; else no "a push carrying nothing with an upstream should return 1, got $(tail -1 "$TMPROOT/rc")"; fi
 
-# No upstream and a local base that is the current commit: blind, 2 (#736).
+# No upstream and a local base that is the current commit: the base cannot be placed, so the push is
+# read as the most it could hold, here every file, where it once read as nothing (#736, #3906).
 B="$(mktemp -d "$TMPROOT/noup.XXXXXX")"
 ( cd "$B" && git init -q -b main && git config user.email t@e && git config user.name t \
     && git config commit.gpgsign false && echo x > a.txt && git add a.txt && git commit -qm x ) >/dev/null 2>&1
-( cd "$B" && pc_resolve "git push"; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
-if [ "$(tail -1 "$TMPROOT/rc")" = 2 ]; then ok; else no "a push with no upstream and the base at HEAD should return 2 (blind), got $(tail -1 "$TMPROOT/rc")"; fi
+( cd "$B" && pc_resolve "git push"; rc=$?; echo "files=$(printf '%s' "$PC_FILES" | tr '\n' ' ')"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=a.txt" "$TMPROOT/rc"; then ok
+else no "a push with no upstream and the base at HEAD should carry every file (0, a.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 
 # A listing git FAILED is not a push carrying nothing (claude-config#2349): it returned 1 or 2 like
 # one, and the suite deadline check in scanners-before-push.sh judged nothing and let an unarmed
@@ -184,10 +186,11 @@ NU="$(mktemp -d "$TMPROOT/noup-fail.XXXXXX")"
 ( cd "$NU" && PATH="$GF_COMMITTED:$PATH" pc_resolve "git push" >/dev/null 2>&1; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 3 ]; then ok
 else no "a failed committed listing with no upstream should return 3, not the blind 2, got $(tail -1 "$TMPROOT/rc")"; fi
-# The control: the same repository with the real git still reads the committed file.
-( cd "$NU" && pc_resolve "git push" >/dev/null 2>&1; echo "$? [$PC_FILES]" ) > "$TMPROOT/rc" 2>/dev/null
-if [ "$(tail -1 "$TMPROOT/rc")" = "0 [b.txt]" ]; then ok
-else no "(control) the same push read with the real git should carry b.txt, got [$(tail -1 "$TMPROOT/rc")]"; fi
+# The control: the same repository with the real git still reads the committed file, and with it
+# the file under the local main, which no remote tracking reference holds (claude-config#3906).
+( cd "$NU" && pc_resolve "git push" >/dev/null 2>&1; echo "$? [$(printf '%s' "$PC_FILES" | tr '\n' ' ')]" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = "0 [a.txt b.txt]" ]; then ok
+else no "(control) the same push read with the real git should carry a.txt and b.txt, got [$(tail -1 "$TMPROOT/rc")]"; fi
 
 # A DIFF git failed is not an empty diff either (#2349 review): pc_diff hid git's error and returned
 # 0, so the simplify gate allowed the push as "empty" and the test gate judged a diff with parts

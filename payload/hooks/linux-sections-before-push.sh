@@ -308,7 +308,10 @@ fi
 
 ps_has_override "$cmd" SKIP_LINUX_CHECK && exit 0
 
-base="$(ps_base_ref)" || exit 0
+base="$(ps_base_ref)" || base=""
+# A base that is not a remote tracking reference says nothing about what the remote holds, so the
+# audit is handed the widest start the library gives instead: a commit, or the empty tree.
+case "$base" in refs/remotes/?*) ;; *) base="$(ps_merge_base "$base")" || exit 0 ;; esac
 git rev-parse --verify --quiet "$base" >/dev/null 2>&1 || exit 0
 
 # 0 is a pass or an honest nothing-to-do, and 2 is the audit refusing to answer, which is its own
