@@ -349,6 +349,12 @@ if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2
     "whole "*"git merge-tree could not work out the merge"*) ok ;;
     *) no "#3908 a shallow clone cut at the merge base: the merge asked alone cannot read past the cut, so the range is judged whole (got: ${ans:-nothing})" ;;
   esac
+  # The reason is the one for history that could not be read, given before any merge is tried: a
+  # merge attempted on history git could not walk would answer from whatever it did reach.
+  case "$ans" in
+    *"could not be read from this repository's objects alone"*) ok ;;
+    *) no "#3908 a shallow clone cut at the merge base: the reason says the history could not be read from the repository's objects alone, and no merge is tried (got: ${ans:-nothing})" ;;
+  esac
 else
   no "#3908 fixture: the shallow clone was meant to hold the pushed commit and main's, lack the first commit, and still give the plain merge when git is asked plainly"
 fi
