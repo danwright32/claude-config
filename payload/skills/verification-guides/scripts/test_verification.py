@@ -1148,6 +1148,13 @@ class SkillDocTests(unittest.TestCase):
                        "MIT licence"):
             self.assertIn(phrase, sec)
 
+    def test_the_skill_says_how_the_merge_check_judges_a_model_check_area(self):
+        text = " ".join(self.text.split())
+        for phrase in ("refuses the area as `model-check-area`",
+                       "whatever record the pull request carries",
+                       "the guide on the base branch decides the kind"):
+            self.assertIn(phrase, text)
+
     def test_the_model_check_section_does_not_spell_the_plan_list(self):
         self.assertNotIn("Still possible:", self.text)
         self.assertNotIn("Kept true by:", self.text)

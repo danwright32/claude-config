@@ -478,6 +478,155 @@ class Judging(unittest.TestCase):
         self.assertEqual(kinds(out), ["github-unreadable"])
 
 
+MODEL_GUIDE = """# Sync retries model check guide
+
+## Rules
+- [R1] An update sent to the billing system is applied there once, however slow its reply.
+  - Good outcome: An update sent to the billing system is applied there.
+  - Approved by Dan: 2026-11-22
+
+## Not covered
+Two people editing one record at once.
+
+## Model
+models/SyncRetry.tla, written from src/sync/send.ts.
+
+## Last checked
+- Commit: never
+- Result: not run yet.
+
+## Checks
+- [C1] Each rule holds in the model of the code at this commit.
+- [C2] Each rule's good outcome can happen in the model.
+- [C3] Every step of the model names the code it was written from.
+
+## Known traps
+None yet.
+"""
+MODEL_CHECKS = [("C1", "Each rule holds in the model of the code at this commit."),
+                ("C2", "Each rule's good outcome can happen in the model."),
+                ("C3", "Every step of the model names the code it was written from.")]
+# The model check guide's three checks under a by hand guide's sections: the guide as a pull
+# request leaves it when it rewrites its kind.
+REWRITTEN = """# Sync retries verification guide
+
+## Roles
+Nobody.
+
+## Reach
+Nothing to open.
+
+## State setup
+None.
+
+## Checks
+- [C1] Each rule holds in the model of the code at this commit.
+- [C2] Each rule's good outcome can happen in the model.
+- [C3] Every step of the model names the code it was written from.
+
+## Known traps
+None yet.
+"""
+
+
+class ModelCheckArea(unittest.TestCase):
+    """An area whose guide on the base branch is a model check guide (#3471) is verified by no run
+    record: a served run checks no model. The base branch's guide decides the kind, so a pull
+    request that rewrites the guide cannot choose how its own area is judged."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = Fixture(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def served_run(self, receipt_guide, checks):
+        """Post the comment the real record render writes for a served run whose receipt holds
+        `receipt_guide`, the pull request head's copy of the guide."""
+        self.f.render_all = False
+        write(os.path.join(self.f.home, "receipts", RID, "guides", "invoices.md"), receipt_guide)
+        transcripts = os.path.join(self.tmp.name, "projects")
+        nonce = v.new_nonce()
+        write(os.path.join(transcripts, "p/s/subagents/agent-a9f9.jsonl"),
+              json.dumps({"parentUuid": None, "agentId": "a9f9", "type": "user",
+                          "message": {"role": "user", "content": "brief " + nonce}}) + "\n")
+        draft = {"receipt_id": RID, "nonce": nonce, "areas": [{
+            "area": "invoices", "checks": [{"id": c, "result": "pass", "note": "seen"} for c, _ in checks],
+            "done_when": [{"id": "D1", "result": "pass", "note": "seen"}], "screenshots": [], "guide_edits": []}]}
+        self.f.comments = [v.render_comment(draft, home=self.f.home, transcripts=transcripts, pr_body=BODY)]
+
+    def test_a_served_run_of_the_guide_rewritten_as_by_hand_does_not_pass_it(self):
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.served_run(REWRITTEN, MODEL_CHECKS)
+        out = self.f.judge(final=True)
+        self.assertEqual((kinds(out), out["passed"], out["decision"], out["mode"]),
+                         (["model-check-area"], False, "refuse", "block"))
+
+    def test_any_record_carrying_its_three_checks_is_refused_the_same(self):
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.f.comments = [comment(record(checks=MODEL_CHECKS))]
+        out = self.f.judge(final=True)
+        self.assertEqual((kinds(out), out["decision"]), (["model-check-area"], "refuse"))
+
+    def test_with_no_record_it_is_not_told_to_do_a_served_run(self):
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.f.comments = []
+        out = self.f.judge(final=True)
+        self.assertEqual((kinds(out), out["decision"]), (["model-check-area"], "refuse"))
+        said = out["problems"][0]["message"]
+        self.assertNotIn("RUN procedure", said)
+        for phrase in ("is a model check guide", "A served run checks no model", "Last checked",
+                       "Model check guides", "the guide on main at 3333333 is the one that judges"):
+            self.assertIn(phrase, said)
+
+    def test_an_older_record_for_it_asks_github_for_nothing(self):
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.f.comments = [comment(record(sha=OLD, rid=RID_OLD, checks=MODEL_CHECKS))]
+        out = self.f.judge()
+        self.assertNotIn("need", out)
+        self.assertEqual(kinds(out), ["model-check-area"])
+
+    def test_warn_mode_allows_it_and_lists_it_as_unverified(self):
+        self.f.areas = areas_doc(mode="warn")
+        self.f.guides["invoices"] = MODEL_GUIDE
+        self.served_run(REWRITTEN, MODEL_CHECKS)
+        out = self.f.judge(final=True)
+        self.assertEqual((kinds(out), out["passed"], out["decision"]), (["model-check-area"], False, "allow"))
+        self.assertIn("would be refused in block mode", out["text"])
+        self.assertEqual(v.tally_read(SLUG, home=self.f.home)[7]["kinds"], ["model-check-area"])
+
+    def test_a_guide_whose_kind_cannot_be_told_is_refused_whatever_its_record_says(self):
+        parse = v.parse_guide
+
+        def no_kind(text):
+            g = parse(text)
+            g.pop("kind")
+            return g
+        v.parse_guide = no_kind
+        try:
+            out = self.f.judge(final=True)
+        finally:
+            v.parse_guide = parse
+        self.assertEqual((kinds(out), out["decision"]), (["base-guide-kind-unknown"], "refuse"))
+
+    def test_a_by_hand_area_still_passes_on_a_served_runs_record(self):
+        self.served_run(GUIDE, CHECKS)
+        out = self.f.judge(final=True)
+        self.assertEqual((out["problems"], out["passed"], out["decision"], out["mode"]), ([], True, "allow", "block"))
+
+    def test_a_by_hand_guide_on_the_base_is_still_judged_by_its_record(self):
+        self.f.comments = []
+        self.assertEqual(kinds(self.f.judge(final=True)), ["no-record"])
+
+    def test_a_model_check_area_does_not_hide_a_by_hand_area_beside_it(self):
+        self.f.files.append({"filename": "src/clients/list.ts", "status": "modified"})
+        self.f.view["changedFiles"] = 2
+        self.f.guides["clients"] = MODEL_GUIDE
+        out = self.f.judge(final=True)
+        self.assertEqual([(p["kind"], p["area"]) for p in out["problems"]], [("model-check-area", "clients")])
+
+
 PATH = "src/invoices/list.ts"
 MB_THEN = "4444444444444444444444444444444444444444"   # where the branch left main, as of the record
 MB_NOW = "5555555555555555555555555555555555555555"    # the commit of main the branch merged since

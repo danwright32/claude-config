@@ -452,6 +452,10 @@ These are what the merge check expects that nothing here can supply yet, said ra
   (shoot_web.mjs for a route, shoot_native.py for a native screen).
 - **The native app's frame list.** The camera ships here (native/VerificationShot.swift); each
   native app's test supplies its frames.
-- **A model check's record.** The merge check reads no model check guide's `## Last checked`, and a
-  model check area has no run record, so a pull request touching one is reported as unverified in
-  `warn` and cannot merge in `block` (#3471).
+- **A model check's record.** The merge check reads no model check guide's `## Last checked`, and
+  no run record verifies a model check area, because a served run checks no model. So the merge
+  check refuses the area as `model-check-area` whatever record the pull request carries: the guide
+  on the base branch decides the kind, and a pull request that rewrites that guide as a by hand
+  guide is judged by the guide it found, not the one it wrote. A pull request touching one is
+  reported as unverified in `warn`, and in `block` it merges only on the deliberate override
+  (#3471).
