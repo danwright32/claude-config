@@ -147,6 +147,7 @@ printf -- '---\nname: unsent-agent\ndescription: an agent not sent yet\n---\nbod
 out="$(syncA status)"
 check "(control) status lists an agent waiting to be sent, as agents: <change> <file>: $out" status_lists "$out" unsent-agent.md
 check "status on the sending Mac does not list the written type as an edit to send" status_omits "$out" builder.md
+check "nor name it by its path anywhere in what it says" lacks "$out" "agents/builder.md"
 rm -f "$CA/agents/unsent-agent.md"
 # A Mac with no renderer installed is left alone, without a word: there is nothing to write from.
 check "with no renderer installed, the send and the pull said nothing about writing the type" lacks "$said_early" "agents/builder.md"
@@ -200,6 +201,7 @@ printf -- '---\nname: unsent-agent\ndescription: an agent not sent yet\n---\nbod
 out="$(syncA status)"
 check "(control) status lists an agent waiting to be sent: $out" status_lists "$out" unsent-agent.md
 check "status does not list the type the write step wrote as an edit to send" status_omits "$out" builder.md
+check "nor name it by its path anywhere in what it says" lacks "$out" "agents/builder.md"
 rm -f "$CA/agents/unsent-agent.md"
 # A render that fails: said, nothing else fails, and the earlier copy stays whole.
 cp "$CB/agents/builder.md" "$WORK/b-whole"
