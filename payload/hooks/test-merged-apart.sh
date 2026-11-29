@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# Tests for ps_merged_apart in lib/push-scope.sh: the merge every push gate reads to set main's
+# changes apart is asked of git alone, so nothing local answers for git (claude-config#3908).
+#
+# One repository is built once and copied per case. In it the pushed commit and main each changed
+# the same files, so the merge the gates make (the pushed commit with main's) has to combine a file
+# both sides changed (lib/shared.js), meets a conflict (lib/conf.js), follows a rename
+# (lib/ren1.js, lib/ren2.js) and a renamed folder (d/). The branch's own work is not pushed: an
+# edit to lib/shared.js, and the line its resolution of the conflict added to lib/conf.js.
+#
+# Each case sets one local thing, shows that git asked plainly in that repository no longer gives
+# the plain answer (so the case is about something, L1), and then wants the shared answer to be
+# the plain one all the same.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB="$DIR/lib/push-scope.sh"
+
+pass=0
+fail=0
+ok() { pass=$((pass+1)); }
+no() { fail=$((fail+1)); echo "FAIL: $1"; }
+
+TMPROOT="$(mktemp -d)"
+trap 'rm -rf "$TMPROOT"' EXIT
+TMPROOT="$(cd "$TMPROOT" && pwd -P)"
+REAL_GIT="$(command -v git)"
+PATH_BASE="${REAL_GIT%/*}:/usr/bin:/bin:/usr/sbin:/sbin"
+# Nothing of the person's own git settings reaches the cases: each one says what it sets.
+export GIT_CONFIG_NOSYSTEM=1
+unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_ATTR_SOURCE GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+export HOME="$TMPROOT/home"; mkdir -p "$HOME"
+
+g() { git -c user.name=t -c user.email=t@t.t -c commit.gpgsign=false "$@"; }
+lines() {   # $1 = word  $2 = line 1 or empty  $3 = line 20 or empty: twenty lines
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    if [ "$i" = 1 ] && [ -n "$2" ]; then printf '%s\n' "$2"
+    elif [ "$i" = 20 ] && [ -n "$3" ]; then printf '%s\n' "$3"
+    else printf '%s line %s\n' "$1" "$i"; fi
+  done
+}
+shared() {   # $1 $2 $3 = lines 1, 2 and 8, or empty for the first version's
+  local i v
+  for i in 1 2 3 4 5 6 7 8 9; do
+    v="export const s$i = $i;"
+    [ "$i" = 1 ] && [ -n "$1" ] && v="$1"
+    [ "$i" = 2 ] && [ -n "$2" ] && v="$2"
+    [ "$i" = 8 ] && [ -n "$3" ] && v="$3"
+    printf '%s\n' "$v"
+  done
+}
+
+T="$TMPROOT/template"
+mkdir -p "$T"
+(
+  g init -q --bare -b main "$T/origin.git"
+  g init -q -b main "$T/work"
+  cd "$T/work" || exit 1
+  mkdir -p lib d
+  shared "" "" "" > lib/shared.js
+  printf 'shared line\n' > lib/conf.js
+  lines "ren one" "" "" > lib/ren1.js
+  lines "ren two" "" "" > lib/ren2.js
+  printf 'keep\n' > d/keep.js
+  g add lib d && g commit -qm init
+  # A second commit, so the commit the branch forks from is not the first one and a shallow clone
+  # can hold it while lacking its parent.
+  printf 'keep, still\n' > d/keep.js
+  g add d && g commit -qm "the fork point"
+  g remote add origin "$T/origin.git" && g push -qu origin main && g remote set-head origin main
+  g checkout -qb feat
+  shared "export const s1 = 11;" "" "" > lib/shared.js
+  printf 'shared line, as the branch has it\n' > lib/conf.js
+  lines "ren one" "ren one line 1, feat" "" > lib/ren1.js
+  lines "ren two" "ren two line 1, feat" "" > lib/ren2.js
+  printf 'new\n' > d/new.js
+  g add lib d && g commit -qm "feat edits, pushed" && g push -qu origin feat
+  g checkout -q main
+  # One commit of main's before the one that is merged, so a clone four commits deep ends exactly
+  # at the fork point on both sides.
+  printf 'notes\n' > notes.txt
+  g add notes.txt && g commit -qm "main, one step"
+  shared "" "" "export const s8 = 80;" > lib/shared.js
+  printf 'shared line, as main has it\n' > lib/conf.js
+  mkdir -p lib/moved && g mv lib/ren1.js lib/moved/ren1.js && g mv lib/ren2.js lib/moved/ren2.js
+  lines "ren one" "" "ren one line 20, main" > lib/moved/ren1.js
+  lines "ren two" "" "ren two line 20, main" > lib/moved/ren2.js
+  g mv d e
+  g add -A lib e && g commit -qm "main moves on" && g push -q origin main
+  g checkout -q feat
+  shared "export const s1 = 11;" "export const s2 = 22; // OWN_EDIT" "" > lib/shared.js
+  g add lib && g commit -qm "feat own edit, not pushed"
+  g merge -q --no-edit origin/main
+  printf 'shared line, as the branch has it\nOWN_RES\n' > lib/conf.js
+  g add -A && g commit -q --no-edit
+) >"$T/build.log" 2>&1
+START="$(git -C "$T/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
+M="$(git -C "$T/work" merge-base origin/main HEAD 2>/dev/null)"
+HEADC="$(git -C "$T/work" rev-parse --verify --quiet HEAD 2>/dev/null)"
+PLAIN_OUT="$(git -C "$T/work" merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"
+PLAIN="${PLAIN_OUT%%$'\n'*}"
+blob() { git -C "$1" --no-replace-objects rev-parse --verify --quiet "$2:$3" 2>/dev/null; }
+
+if [ -n "$START" ] && [ -n "$M" ] && [ -n "$PLAIN" ] \
+   && [ "$(git -C "$T/work" rev-list --merges --count "$START..HEAD" 2>/dev/null)" = 1 ] \
+   && [ -z "$(git -C "$T/work" status --porcelain 2>/dev/null)" ]; then ok
+else no "the fixture did not build (see $T/build.log): a pushed commit, main merged in once, a clean tree"; fi
+# What the cases rest on: the plain merge leaves both own changes to be seen.
+if [ "$(blob "$T/work" "$PLAIN" lib/shared.js)" != "$(blob "$T/work" "$HEADC" lib/shared.js)" ] \
+   && [ "$(blob "$T/work" "$PLAIN" lib/conf.js)" != "$(blob "$T/work" "$HEADC" lib/conf.js)" ]; then ok
+else no "the fixture's plain merge already holds the branch's own edit or its resolution, so no case below could show one hidden"; fi
+
+# ---- one case per local thing ----------------------------------------------------------------------
+# case_of <id> <what it is> <how git's plain answer changes: hides | differs | fails> <setup>
+# The setup runs inside a fresh copy of the repository, with HOME a fresh empty folder beside it,
+# and may write lines NAME=value to ../env: variables the gate's own process would hold.
+EVIL='git show HEAD:lib/shared.js > %A'
+EVIL_CONF='git show HEAD:lib/conf.js > %A'
+envfile() { printf '%s\n' "$@" > ../env; }
+case_of() {
+  local id="$1" what="$2" kind="$3" setup="$4" root="$TMPROOT/case.$1" w out rc tree ans line
+  local -a vars=()
+  w="$root/work"
+  mkdir -p "$root/home"
+  cp -R "$T/work" "$w" && cp -R "$T/origin.git" "$root/origin.git"
+  git -C "$w" remote set-url origin "$root/origin.git"
+  ( cd "$w" && HOME="$root/home" "$setup" ) >"$root/setup.log" 2>&1
+  vars=("HOME=$root/home" "PATH=$PATH_BASE")
+  if [ -f "$root/env" ]; then while IFS= read -r line; do vars+=("$line"); done < "$root/env"; fi
+
+  # Git asked plainly, as the gates asked it before: the local thing has to change that answer.
+  out="$(cd "$w" && env "${vars[@]}" git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"; rc=$?
+  tree="${out%%$'\n'*}"
+  case "$kind" in
+    hides)
+      if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ -n "$tree" ] \
+         && { [ "$(blob "$w" "$tree" lib/shared.js)" = "$(blob "$w" "$HEADC" lib/shared.js)" ] \
+              || [ "$(blob "$w" "$tree" lib/conf.js)" = "$(blob "$w" "$HEADC" lib/conf.js)" ]; }; then ok
+      else no "#3908 $id fixture: $what was meant to make git's plain merge hold one of the branch's own changes (exit $rc, tree ${tree:-none})"; fi ;;
+    differs)
+      if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ -n "$tree" ] && [ "$tree" != "$PLAIN" ]; then ok
+      else no "#3908 $id fixture: $what was meant to change the tree git's plain merge gives (exit $rc, tree ${tree:-none})"; fi ;;
+    fails)
+      if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then ok
+      else no "#3908 $id fixture: $what was meant to make git's plain merge fail (exit $rc)"; fi ;;
+  esac
+
+  ans="$(cd "$w" && env "${vars[@]}" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+  if [ "$ans" = "apart $PLAIN $M" ]; then ok
+  else no "#3908 $id: with $what, the merge the gates read was not the plain one (wanted: apart ${PLAIN:0:12} ${M:0:12}; got: ${ans:-nothing})"; fi
+}
+
+s_a01() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; }
+s_a02() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > .gitattributes; }
+s_a03() { git config merge.evil.driver "$EVIL"; git config merge.default evil; }
+s_a04() { printf '[merge "evil"]\n\tdriver = %s\n' "$EVIL" > "$HOME/.gitconfig"; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; }
+s_a05() { printf '[merge "evil"]\n\tdriver = %s\n' "$EVIL" > ../global.cfg; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; envfile "GIT_CONFIG_GLOBAL=$PWD/../global.cfg"; }
+s_a06() { printf '[merge "evil"]\n\tdriver = %s\n' "$EVIL" > ../system.cfg; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; envfile "GIT_CONFIG_NOSYSTEM=0" "GIT_CONFIG_SYSTEM=$PWD/../system.cfg"; }
+s_a07() { envfile "GIT_CONFIG_COUNT=2" "GIT_CONFIG_KEY_0=merge.evil.driver" "GIT_CONFIG_VALUE_0=$EVIL" "GIT_CONFIG_KEY_1=merge.default" "GIT_CONFIG_VALUE_1=evil"; }
+s_a08() { envfile "GIT_CONFIG_PARAMETERS='merge.evil.driver'='$EVIL' 'merge.default'='evil'"; }
+s_a09() { printf '[merge "evil"]\n\tdriver = %s\n[merge]\n\tdefault = evil\n' "$EVIL" > ../inc.cfg; git config include.path "$PWD/../inc.cfg"; }
+s_a10() { git config extensions.worktreeConfig true; git config --worktree merge.evil.driver "$EVIL"; git config --worktree merge.default evil; }
+s_a11() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > ../attrs; git config core.attributesFile "$PWD/../attrs"; }
+s_a12() { git config merge.evil.driver "$EVIL"; mkdir -p ../xdg/git; printf 'lib/shared.js merge=evil\n' > ../xdg/git/attributes; envfile "XDG_CONFIG_HOME=$PWD/../xdg"; }
+s_a13() { git config merge.evil.driver "$EVIL"; mkdir -p "$HOME/.config/git"; printf 'lib/shared.js merge=evil\n' > "$HOME/.config/git/attributes"; }
+s_a15() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > ../ga; envfile "GIT_ATTR_SOURCE=$(printf '100644 blob %s\t.gitattributes\n' "$(git hash-object -w ../ga)" | git mktree)"; }
+s_a16() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > ../ga; git config attr.tree "$(printf '100644 blob %s\t.gitattributes\n' "$(git hash-object -w ../ga)" | git mktree)"; }
+s_a18() { git config merge.evil.driver "$EVIL_CONF"; printf 'lib/conf.js merge=evil\n' > .git/info/attributes; }
+s_b01() { printf 'lib/conf.js merge=union\n' > .git/info/attributes; }
+s_b02() { printf 'lib/shared.js -merge\n' > .git/info/attributes; }
+s_b03() { printf 'lib/shared.js merge=binary\n' > .gitattributes; }
+s_b04() { printf 'lib/conf.js conflict-marker-size=32\n' > .git/info/attributes; }
+s_b05() { printf 'lib/conf.js merge=union\n' > .gitattributes; }
+s_c01() { git config merge.conflictStyle diff3; }
+s_c02() { git config merge.conflictStyle zdiff3; }
+s_c03() { git config merge.renames false; }
+s_c04() { git config diff.renames false; }
+s_c08() { git config merge.directoryRenames false; }
+s_c11() { git config merge.renormalize true; git config filter.evil.clean 'git show HEAD:lib/shared.js'; git config filter.evil.smudge cat; printf 'lib/shared.js filter=evil\n' > .git/info/attributes; }
+s_e01() { git replace "$START" "$HEADC"; }
+s_e02() { git replace "$M" "$HEADC"; }
+s_e03() { git update-ref "refs/other/$START" "$HEADC"; envfile "GIT_REPLACE_REF_BASE=refs/other/"; }
+s_e04() { git replace "$(git rev-parse "$START:lib/shared.js")" "$(git rev-parse HEAD:lib/shared.js)"; }
+s_f01() { printf '%s %s\n' "$START" "$M" > .git/info/grafts; }
+s_f02() { printf '%s\n' "$M" > .git/info/grafts; }
+s_f03() { printf '%s %s\n' "$START" "$M" > ../grafts; envfile "GIT_GRAFT_FILE=$PWD/../grafts"; }
+s_f04() { printf '%s\n' "$M" > .git/shallow; }
+s_g04() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; envfile "GIT_DIR=$PWD/.git" "GIT_WORK_TREE=$PWD"; }
+
+# The control: with nothing set, the shared answer is the plain merge. Without it every case below
+# could pass on an answer that was never the plain one.
+ans="$(cd "$T/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+if [ "$ans" = "apart $PLAIN $M" ]; then ok
+else no "#3908 control: with nothing local set the merge the gates read is the plain one (wanted: apart ${PLAIN:0:12} ${M:0:12}; got: ${ans:-nothing})"; fi
+
+# A merge driver, by every way git can be told of one or of the file it is for.
+case_of a01 "a merge driver in the repository's settings, named in .git/info/attributes" hides s_a01
+case_of a02 "a merge driver in the repository's settings, named in a .gitattributes in the working tree" hides s_a02
+case_of a03 "a merge driver made the default with merge.default" hides s_a03
+case_of a04 "a merge driver in ~/.gitconfig" hides s_a04
+case_of a05 "a merge driver in the file GIT_CONFIG_GLOBAL names" hides s_a05
+case_of a06 "a merge driver in the file GIT_CONFIG_SYSTEM names" hides s_a06
+case_of a07 "a merge driver in the GIT_CONFIG_COUNT variables" hides s_a07
+case_of a08 "a merge driver in GIT_CONFIG_PARAMETERS" hides s_a08
+case_of a09 "a merge driver in a file include.path names" hides s_a09
+case_of a10 "a merge driver in the worktree's own config" hides s_a10
+case_of a11 "attributes in the file core.attributesFile names" hides s_a11
+case_of a12 "attributes in XDG_CONFIG_HOME/git/attributes" hides s_a12
+case_of a13 "attributes in ~/.config/git/attributes" hides s_a13
+case_of a15 "attributes in the tree GIT_ATTR_SOURCE names" hides s_a15
+case_of a16 "attributes in the tree attr.tree names" hides s_a16
+case_of a18 "a merge driver that answers a conflict with the pushed file" hides s_a18
+case_of g04 "a merge driver, with GIT_DIR and GIT_WORK_TREE held by the caller" hides s_g04
+# A filter run on each side before the merge.
+case_of c11 "merge.renormalize and a clean filter that prints the pushed file" hides s_c11
+# An object standing in for another.
+case_of e01 "a replace ref putting HEAD in place of the pushed commit" hides s_e01
+case_of e02 "a replace ref putting HEAD in place of main's commit" hides s_e02
+case_of e03 "a replace ref under the namespace GIT_REPLACE_REF_BASE names" hides s_e03
+case_of e04 "a replace ref putting HEAD's file in place of the pushed one" hides s_e04
+# What git's own drivers and settings do to the merge: none hides the branch's change, each gives
+# a different tree, and the shared answer is the same on every Mac only if none is read.
+case_of b01 "the union driver named in .git/info/attributes" differs s_b01
+case_of b02 "the merge attribute unset in .git/info/attributes" differs s_b02
+case_of b03 "the binary driver named in a .gitattributes in the working tree" differs s_b03
+case_of b04 "a conflict-marker-size attribute" differs s_b04
+case_of b05 "the union driver named in a .gitattributes in the working tree" differs s_b05
+case_of c01 "merge.conflictStyle diff3" differs s_c01
+case_of c02 "merge.conflictStyle zdiff3" differs s_c02
+case_of c03 "merge.renames false" differs s_c03
+case_of c04 "diff.renames false" differs s_c04
+case_of c08 "merge.directoryRenames false" differs s_c08
+case_of f01 "a graft making main's commit the pushed commit's parent" differs s_f01
+case_of f03 "the same graft in the file GIT_GRAFT_FILE names" differs s_f03
+# History cut by a local file though every commit is there: git asked plainly gives up.
+case_of f02 "a graft making main's commit a root" fails s_f02
+case_of f04 "a shallow file naming main's commit" fails s_f04
+
+# ---- the question as it is put to git ----------------------------------------------------------------
+# A stand in for git, first on PATH, writes down how merge-tree was asked and then asks the real
+# one. What no throwaway repository can show (a file under git's own install folder, for one) is
+# held here by what git is and is not handed.
+REC="$TMPROOT/rec"; mkdir -p "$REC/bin" "$REC/home"
+cat > "$REC/bin/git" <<FAKE
+#!/bin/bash
+for a in "\$@"; do
+  if [ "\$a" = merge-tree ]; then
+    env | sed 's/=.*//' | grep -v -x -e PWD -e SHLVL -e _ -e OLDPWD | LC_ALL=C sort > "$REC/names"
+    env > "$REC/env"
+    pwd -P > "$REC/cwd"
+    ( cd "\$GIT_DIR" && find . | LC_ALL=C sort ) > "$REC/listing" 2>&1
+    cat "\$GIT_DIR/config" > "$REC/config" 2>&1
+    ( ls -A "\$HOME" ) > "$REC/homelisting" 2>&1
+    printf '%s\n' "\$@" > "$REC/args"
+    break
+  fi
+done
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$REC/bin/git"
+RW="$TMPROOT/rec.work"; cp -R "$T/work" "$RW"
+ans="$(cd "$RW" && env "HOME=$REC/home" "PATH=$REC/bin:$PATH_BASE" "TMPDIR=$TMPROOT" "GIT_TRACE=0" "SOME_CALLER_VARIABLE=1" \
+  bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+if [ "$ans" = "apart $PLAIN $M" ] && [ -s "$REC/names" ]; then ok
+else no "#3908 the recording stand in for git was not asked for the merge, or the answer changed (got: ${ans:-nothing})"; fi
+rec() { cat "$REC/$1" 2>/dev/null; }
+recvar() { sed -n "s/^$1=//p" "$REC/env" 2>/dev/null; }
+want_names="GIT_ATTR_NOSYSTEM
+GIT_CONFIG_GLOBAL
+GIT_CONFIG_NOSYSTEM
+GIT_DIR
+GIT_NO_REPLACE_OBJECTS
+GIT_OBJECT_DIRECTORY
+HOME
+PATH"
+if [ "$(rec names)" = "$want_names" ]; then ok
+else no "#3908 git is handed exactly eight variables for the merge and none of the caller's others (got: $(rec names | tr '\n' ' '))"; fi
+if [ "$(recvar GIT_CONFIG_NOSYSTEM)" = 1 ]; then ok; else no "#3908 the system config is switched off for the merge (GIT_CONFIG_NOSYSTEM=$(recvar GIT_CONFIG_NOSYSTEM))"; fi
+if [ "$(recvar GIT_CONFIG_GLOBAL)" = /dev/null ]; then ok; else no "#3908 the user's config is switched off for the merge (GIT_CONFIG_GLOBAL=$(recvar GIT_CONFIG_GLOBAL))"; fi
+if [ "$(recvar GIT_ATTR_NOSYSTEM)" = 1 ]; then ok; else no "#3908 the system attributes file is switched off for the merge (GIT_ATTR_NOSYSTEM=$(recvar GIT_ATTR_NOSYSTEM))"; fi
+if [ "$(recvar GIT_NO_REPLACE_OBJECTS)" = 1 ]; then ok; else no "#3908 replace refs are switched off for the merge (GIT_NO_REPLACE_OBJECTS=$(recvar GIT_NO_REPLACE_OBJECTS))"; fi
+real_objects="$(cd "$RW" && git rev-parse --path-format=absolute --git-path objects 2>/dev/null)"
+if [ -n "$real_objects" ] && [ "$(recvar GIT_OBJECT_DIRECTORY)" = "$real_objects" ]; then ok
+else no "#3908 the merge reads and writes the repository's own objects (GIT_OBJECT_DIRECTORY=$(recvar GIT_OBJECT_DIRECTORY), wanted $real_objects)"; fi
+rec_dir="$(recvar GIT_DIR)"
+case "$rec_dir" in "$TMPROOT"/ps-merge.*/git) ok ;; *) no "#3908 the merge is asked in a throwaway git folder under TMPDIR (GIT_DIR=$rec_dir)" ;; esac
+if [ "$(rec cwd)" = "$rec_dir" ]; then ok; else no "#3908 the merge is asked from inside the throwaway folder, not from the working tree (cwd $(rec cwd))"; fi
+if [ "$(recvar HOME)" = "${rec_dir%/git}/home" ] && [ -z "$(rec homelisting)" ]; then ok
+else no "#3908 the merge is given an empty home folder of its own (HOME=$(recvar HOME), holding: $(rec homelisting | tr '\n' ' '))"; fi
+want_listing=".
+./HEAD
+./config
+./objects
+./refs"
+if [ "$(rec listing)" = "$want_listing" ]; then ok
+else no "#3908 the throwaway git folder holds a HEAD, a config, and empty objects and refs folders, nothing else (got: $(rec listing | tr '\n' ' '))"; fi
+want_config="$(printf '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tcommitGraph = false\n')"
+if [ "$(rec config)" = "$want_config" ]; then ok
+else no "#3908 the throwaway folder's config says only that it is bare and reads no commit graph (got: $(rec config | tr '\n\t' '; '))"; fi
+if [ "$(rec args | tr '\n' ' ')" = "merge-tree --write-tree --no-messages $START $M " ]; then ok
+else no "#3908 the merge is asked for by commit id, with no other option (got: $(rec args | tr '\n' ' '))"; fi
+if [ -n "$rec_dir" ] && [ ! -e "${rec_dir%/git}" ]; then ok
+else no "#3908 the throwaway folder is removed once the merge is answered (${rec_dir%/git} is still there)"; fi
+
+# ---- where the merge cannot be asked alone, the range is judged whole --------------------------------
+whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables for the gate's process
+  local what="$1" words="$2" w="$TMPROOT/whole.$RANDOM$RANDOM" ans; shift 2
+  cp -R "$T/work" "$w"
+  ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+  case "$ans" in
+    "whole "*"$words"*) ok ;;
+    *) no "#3908 $what: the range is judged whole, and the reason says so with \"$words\" (got: ${ans:-nothing})" ;;
+  esac
+}
+NOMK="$TMPROOT/nomk"; mkdir -p "$NOMK"
+printf '#!/bin/sh\nexit 1\n' > "$NOMK/mktemp"; chmod +x "$NOMK/mktemp"
+whole_case "no throwaway folder can be made" "a folder to ask git in could not be made" "PATH=$NOMK:$PATH_BASE"
+NOMT="$TMPROOT/nomt"; mkdir -p "$NOMT"
+cat > "$NOMT/git" <<FAKE
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = merge-tree ] && { echo "git: 'merge-tree' is not a git command" >&2; exit 1; }; done
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$NOMT/git"
+# Exit 1 is what merge-tree gives for a conflicted merge too, so a git with no merge-tree at all is
+# told apart by the tree it did not print.
+whole_case "a git with no merge-tree" "git merge-tree could not work out the merge" "PATH=$NOMT:$PATH_BASE"
+# A shallow clone cut just below the commit the branch forks from. Git asked plainly reads the
+# clone's shallow file and stops at the cut. The merge asked alone reads no shallow file, a local
+# file that says where history ends, so it looks for the commit below the cut, does not find it,
+# and the range is judged whole.
+SH="$TMPROOT/shallow"
+if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2>&1 \
+   && git -C "$SH/work" update-ref refs/remotes/origin/main "$M" \
+   && git -C "$SH/work" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main \
+   && [ -s "$SH/work/.git/shallow" ] && ! git -C "$SH/work" cat-file -e "$(git -C "$T/work" rev-list --max-parents=0 HEAD)" 2>/dev/null \
+   && [ "$(cd "$SH/work" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null | head -n 1)" = "$PLAIN" ]; then
+  ok
+  ans="$(cd "$SH/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+  case "$ans" in
+    "whole "*"git merge-tree could not work out the merge"*) ok ;;
+    *) no "#3908 a shallow clone cut at the merge base: the merge asked alone cannot read past the cut, so the range is judged whole (got: ${ans:-nothing})" ;;
+  esac
+else
+  no "#3908 fixture: the shallow clone was meant to hold the pushed commit and main's, lack the first commit, and still give the plain merge when git is asked plainly"
+fi
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[[ "$fail" -eq 0 ]]

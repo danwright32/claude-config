@@ -318,6 +318,52 @@ OLD="$TMPROOT/old-gate.sh"
 printf '%s\n' 'EXCLUDES=(":(exclude)*.lock")' '  claude -p --model "$JUDGE_MODEL"' > "$OLD"
 if [ -n "$(copies "$OLD")" ]; then ok; else no "the copy scan does not fire on a gate holding its own exclude list and launch"; fi
 
+# ---- one place asks git for a merge (claude-config#3908) ------------------------------------------
+# The merge that sets main's changes apart is asked alone, through ps__alone in lib/push-scope.sh.
+# A second call written anywhere a hook can reach would be asked in the checkout, where a merge
+# driver answers for git. Every hook and every library a hook names is read; a library only test
+# suites name is not a hook's, and is left out by that measure rather than by a list.
+merge_calls() {   # $1 = a hooks folder: its lines that run merge-tree with an option, comments left out
+  local f u lib users hits
+  for f in "$1"/*.sh "$1"/*.py "$1"/lib/*.sh "$1"/lib/*.py; do
+    [ -f "$f" ] || continue
+    case "${f##*/}" in test-*|test_*) continue ;; esac
+    hits="$(awk -v f="${f#"$1"/}" '/merge-tree[[:space:]]+-/ && $0 !~ /^[[:space:]]*#/ { print f ": " $0 }' "$f")"
+    [ -n "$hits" ] || continue
+    # Only a library holding a call is looked up among the hooks, so the scan is one pass per file.
+    case "$f" in
+      "$1"/lib/*)
+        lib="${f##*/}"; users=""
+        for u in "$1"/*.sh "$1"/*.py "$1"/lib/*.sh "$1"/lib/*.py; do
+          [ -f "$u" ] && [ "$u" != "$f" ] || continue
+          case "${u##*/}" in test-*|test_*) continue ;; esac
+          if grep -qF -- "$lib" "$u"; then users=1; break; fi
+        done
+        [ -n "$users" ] || continue ;;
+    esac
+    printf '%s\n' "$hits"
+  done
+}
+found="$(merge_calls "$DIR")"
+case "$found" in
+  "lib/push-scope.sh: "*'ps__alone "$alone" "$objs" merge-tree --write-tree'*) ok ;;
+  *) no "#3908 the one merge the hooks ask of git is ps__alone's, in lib/push-scope.sh: $found" ;;
+esac
+if [ "$(awk 'END { print NR }' <<< "$found")" = 1 ]; then ok; else no "#3908 a second place in the hooks runs git merge-tree: $found"; fi
+# The scan is seen to fire: a gate asking git for the merge in the checkout, and a library a hook
+# names doing the same, are each found; the same library named by no hook is not.
+SCAN="$TMPROOT/merge-scan"; mkdir -p "$SCAN/lib"
+printf '%s\n' '# git merge-tree --write-tree in a comment is not a call' 'out="$(git merge-tree --write-tree --no-messages "$a" "$b")"' > "$SCAN/some-gate.sh"
+printf '%s\n' 'tree="$(git merge-tree --write-tree "$a" "$b")"' > "$SCAN/lib/helper.sh"
+printf '%s\n' 'tree="$(git merge-tree --write-tree "$a" "$b")"' > "$SCAN/test-some-gate.sh"
+if [ "$(merge_calls "$SCAN")" = 'some-gate.sh: out="$(git merge-tree --write-tree --no-messages "$a" "$b")"' ]; then ok
+else no "#3908 the merge scan reads a gate's call, and neither its comment, a test suite, nor a library no hook names: $(merge_calls "$SCAN")"; fi
+printf '%s\n' '. "$HOOK_DIR/lib/helper.sh"' >> "$SCAN/some-gate.sh"
+case "$(merge_calls "$SCAN")" in
+  *'lib/helper.sh: tree="$(git merge-tree --write-tree "$a" "$b")"'*) ok ;;
+  *) no "#3908 the merge scan does not read a library once a hook names it: $(merge_calls "$SCAN")" ;;
+esac
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

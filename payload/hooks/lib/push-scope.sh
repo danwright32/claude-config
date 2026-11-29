@@ -2102,31 +2102,110 @@ ps_pushed_base() {
 # Only the default branch is set apart: a merge of any other branch brings commits the gates never
 # judged on main, and they stay in.
 #
+#
+# Git is asked for that merge, and for the history around it, ALONE (claude-config#3908). Asked in
+# the checkout, git lets what is set there answer for it: a merge driver or a clean filter is a
+# program, and one that writes the pushed file puts the branch's own change into the tree, so the
+# change is in no diff a gate reads; a replace ref or a graft does the same by standing one object
+# or one parent in for another. So every question below that reads history or merges goes to
+# ps__alone, which asks git inside a throwaway git folder that holds no settings, attributes, refs,
+# grafts or shallow file, is handed none of the caller's variables, and reads and writes the
+# repository's own objects. Only what names a commit is read in the checkout: HEAD, and the remote
+# tracking ref of the default branch. What still decides the answer from outside is therefore the
+# objects, those two names, and which git PATH finds.
+#
+# Where git cannot be asked alone the range is judged whole, never set apart on an answer the
+# checkout could have shaped: no throwaway folder, or a commit the merge needs that the objects do
+# not hold (a shallow clone cut above it, whose shallow file is one more local file not read).
+#
 # Prints one line, and nothing when there is nothing to set apart:
 #   apart <tree> <commit>   diff the range from <tree>; <commit> is the default branch commit merged
 #   whole <reason>          the range merges main but is judged whole, for <reason>
 ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
-  local start="${1:-}" head def m out rc tree
+  local start="${1:-}" head def defc m out rc tree objs alone
   [ -n "$start" ] || return 0
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 0
-  [ -n "$head" ] && [ "$start" != "$head" ] || return 0
-  [ -n "$(git rev-list --merges -n 1 "$start..HEAD" 2>/dev/null)" ] || return 0
+  start="$(git rev-parse --verify --quiet "$start^{commit}" 2>/dev/null)" || return 0
+  [ -n "$head" ] && [ -n "$start" ] && [ "$start" != "$head" ] || return 0
+  objs="$(git rev-parse --path-format=absolute --git-path objects 2>/dev/null)" || objs=""
+  alone="$(ps__alone_open)" || alone=""
+  if [ -z "$alone" ] || [ -z "$objs" ]; then
+    [ -n "$alone" ] && ps__alone_close "$alone"
+    # Without the folder nothing can say whether the range merges main at all, so this is said
+    # only where git, asked in the checkout, sees a merge in the range.
+    [ -n "$(git rev-list --merges -n 1 "$start..$head" 2>/dev/null)" ] || return 0
+    printf 'whole %s\n' "a folder to ask git in could not be made (mktemp, or the repository's objects folder), so main's changes could not be told from the branch's"
+    return 0
+  fi
+  if [ -z "$(ps__alone "$alone" "$objs" rev-list --merges -n 1 "$start..$head" 2>/dev/null)" ]; then
+    ps__alone_close "$alone"; return 0
+  fi
   def="$(ps__default_ref)" || def=""
-  if [ -z "$def" ]; then
+  defc=""
+  [ -n "$def" ] && defc="$(git rev-parse --verify --quiet "$def^{commit}" 2>/dev/null)"
+  if [ -z "$defc" ]; then
+    ps__alone_close "$alone"
     printf 'whole %s\n' "this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master), so main's commits could not be told from the branch's; git fetch origin, then git remote set-head origin --auto, gives it one"
     return 0
   fi
-  m="$(git merge-base "$def" HEAD 2>/dev/null)"
-  [ -n "$m" ] || return 0
-  git merge-base --is-ancestor "$m" "$start" 2>/dev/null && return 0
-  out="$(git merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
+  m="$(ps__alone "$alone" "$objs" merge-base "$defc" "$head" 2>/dev/null)"; rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$m" ]; then
+    ps__alone "$alone" "$objs" merge-base --is-ancestor "$m" "$start" 2>/dev/null; rc=$?
+    if [ "$rc" -eq 0 ]; then ps__alone_close "$alone"; return 0; fi
+  elif [ "$rc" -eq 1 ]; then
+    ps__alone_close "$alone"; return 0
+  fi
+  if [ "$rc" -ne 1 ]; then
+    ps__alone_close "$alone"
+    printf 'whole %s\n' "git merge-tree could not work out the merge of $def into the last pushed commit: the history between them could not be read from this repository's objects alone (exit $rc), as in a shallow clone"
+    return 0
+  fi
+  out="$(ps__alone "$alone" "$objs" merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
+  ps__alone_close "$alone"
   tree="${out%%$'\n'*}"
   if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ -n "$tree" ] \
      && git rev-parse --verify --quiet "$tree^{tree}" >/dev/null 2>&1; then
     printf 'apart %s %s\n' "$tree" "$m"
     return 0
   fi
-  printf 'whole %s\n' "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later)"
+  printf 'whole %s\n' "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later, and every commit and file the merge reads in this repository's objects)"
+}
+
+# The throwaway git folder ps__alone asks in: a HEAD naming no commit, a config saying only that
+# the folder is bare and that no commit graph is read, empty objects and refs folders, and an
+# empty home folder beside it. Bare, so git reads no .gitattributes from a working tree. No commit
+# graph, because that file is a local record of who each commit's parents are, kept beside the
+# objects. Prints the folder's path; nonzero when it could not be made.
+ps__alone_open() {
+  local dir
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/ps-merge.XXXXXX" 2>/dev/null)" && [ -d "$dir" ] || return 1
+  dir="$(cd "$dir" 2>/dev/null && pwd -P)" || return 1
+  if mkdir "$dir/git" "$dir/git/objects" "$dir/git/refs" "$dir/home" 2>/dev/null \
+     && printf 'ref: refs/heads/none\n' > "$dir/git/HEAD" \
+     && printf '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tcommitGraph = false\n' > "$dir/git/config"; then
+    printf '%s' "$dir"
+    return 0
+  fi
+  rm -rf "$dir"
+  return 1
+}
+
+ps__alone_close() {   # $1 = the folder ps__alone_open made
+  case "$1" in */ps-merge.*) rm -rf "$1" ;; esac
+}
+
+# One git command asked alone. The variables are the whole of what git is handed: PATH to find
+# git, the throwaway folder as its repository and its home, the repository's objects, and four
+# that switch off what git would still read from outside a repository (the system config, the
+# user's config, the system attributes file, replace refs).
+ps__alone() {   # $1 = the folder ps__alone_open made  $2 = the repository's objects folder  $3... = git's arguments
+  local dir="$1" objs="$2"; shift 2
+  (
+    cd "$dir/git" 2>/dev/null || exit 125
+    exec env -i PATH="$PATH" HOME="$dir/home" GIT_DIR="$dir/git" GIT_OBJECT_DIRECTORY="$objs" \
+      GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \
+      git "$@"
+  )
 }
 
 # ---- a merge of the default branch still in progress, concluded by the pushing command (claude-config#3062) ----
