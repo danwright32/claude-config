@@ -98,12 +98,33 @@ class ModelToolsCheckTests(unittest.TestCase):
         r, out = self.check()
         self.assert_cannot_run(r, out, "model-tools-missing", 3)
         self.assertIn("checksum", r.stderr)
+        self.assertNotIn("published", r.stderr)
 
     def test_a_malformed_checksum_record_is_could_not_run(self):
         self.java()
         self.put_jar(recorded="not a checksum")
         r, out = self.check()
         self.assert_cannot_run(r, out, "model-tools-unverified", 4)
+
+    def test_a_sha1_in_the_record_is_could_not_run(self):
+        # The form the TLA+ project's release notes give: 40 hex characters, never compared here.
+        self.java()
+        self.put_jar(recorded=hashlib.sha1(JAR_BYTES).hexdigest())
+        r, out = self.check()
+        self.assert_cannot_run(r, out, "model-tools-unverified", 4)
+        self.assertIn("SHA-256 (64 hex characters)", r.stderr)
+
+    def test_the_helper_claims_only_that_the_jar_matches_its_record(self):
+        """It compares the jar with a file beside it and cannot tell where that file came from, so
+        neither its messages nor its own description may call the record published."""
+        self.java()
+        self.put_jar(recorded="0" * 64)
+        r, out = self.check()
+        self.assertIn("not the recorded", r.stderr)
+        with open(os.path.join(HERE, "model_tools.py")) as f:
+            source = f.read()
+        self.assertNotIn("publish", source)
+        self.assertIn("matches whatever the jar holds", " ".join(source.split()))
 
     def test_an_unreadable_checksum_record_is_could_not_run_not_a_crash(self):
         self.java()

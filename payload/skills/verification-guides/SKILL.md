@@ -365,14 +365,23 @@ A model check needs a Java runtime and the TLA+ tools jar (`tla2tools.jar`). Bef
 
     python3 ~/.claude/skills/verification-guides/scripts/model_tools.py check
 
-Exit 0 with `"ready": true` means java starts and the jar's SHA-256 equals the published checksum
-recorded beside it (`<jar>.sha256`). Any other exit means the model check could not run, with one
-`verification: model-tools-<kind>:` line per reason: never report that as a pass, and never fall
-back to reasoning about orders by hand and calling it checked. On first use the tools are absent.
-Installing them downloads and installs software on Dan's Mac, so ask him by AskUserQuestion picker
-first, naming what goes where: a Java runtime, and the jar from the TLA+ project's own release page
-into `~/.claude-verification/tools/` (outside `~/.claude`, so the sync never carries it), with the
-checksum published beside that release copied into `tla2tools.jar.sha256`. Then run the check again.
+Exit 0 with `"ready": true` means java starts and the jar's SHA-256 equals the 64 hex characters
+recorded beside it (`<jar>.sha256`), and nothing more: the script compares the jar with that file
+and cannot tell where either came from. Any other exit means the model check could not run, with
+one `verification: model-tools-<kind>:` line per reason: never report that as a pass, and never
+fall back to reasoning about orders by hand and calling it checked.
+
+On first use the tools are absent. Installing them is an asked step, for two reasons: it downloads
+and installs software on Dan's Mac, and it decides what the jar is trusted against. Ask him by
+AskUserQuestion picker first, naming what goes where (a Java runtime, and the jar from the TLA+
+project's own release page into `~/.claude-verification/tools/`, outside `~/.claude`, so the sync
+never carries it) and what would be written into `tla2tools.jar.sha256`. The TLA+ project
+publishes a SHA-1 for each release file, in the Checksums table of the release's notes, and no
+SHA-256 (read from its releases on GitHub on 2026-11-29), so there is no published value to copy
+into that record as it is, and a SHA-1 in it is refused as `model-tools-unverified`. A SHA-256 the
+session computes from the file it has just downloaded proves nothing, because it matches whatever
+arrived: never write that into the record and call the jar verified. Dan decides what to trust
+(#3471); until he has, the record stays unwritten and the model check could not run.
 
 ### The steps, in order
 

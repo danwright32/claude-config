@@ -1170,6 +1170,16 @@ class SkillDocTests(unittest.TestCase):
                        "MIT licence"):
             self.assertIn(phrase, sec)
 
+    def test_the_tools_text_says_what_the_recorded_checksum_proves(self):
+        """The TLA+ project publishes no SHA-256, so no sentence may tell a session to copy one, and
+        one a session computes from its own download must never read as a verified jar."""
+        sec = self.model_section()
+        for phrase in ("publishes a SHA-1", "and no SHA-256", "proves nothing", "an asked step",
+                       "Dan decides what to trust", "never write that into the record"):
+            self.assertIn(phrase, sec)
+        for gone in ("equals the published checksum", "checksum published beside that release"):
+            self.assertNotIn(gone, sec)
+
     def test_the_skill_says_how_the_merge_check_judges_a_model_check_area(self):
         text = " ".join(self.text.split())
         for phrase in ("refuses the area as `model-check-area`",

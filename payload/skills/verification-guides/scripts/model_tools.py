@@ -3,9 +3,9 @@
 
     model_tools.py check
 
-A model check needs two things: a Java runtime that starts, and the TLA+ tools jar, whose bytes
-match the checksum its publisher gave. This reads both and installs nothing: installing is a step
-the skill asks Dan for first (SKILL.md, "Model check guides").
+A model check needs two things: a Java runtime that starts, and the TLA+ tools jar, whose SHA-256
+equals the one recorded beside it. This reads both and installs nothing: installing is a step the
+skill asks Dan for first (SKILL.md, "Model check guides").
 
   java    VERIFICATION_JAVA, else the `java` found on PATH. It must run `java -version` and exit 0;
           macOS ships a `java` that only says no runtime is installed, and that is reported as
@@ -13,8 +13,10 @@ the skill asks Dan for first (SKILL.md, "Model check guides").
   jar     VERIFICATION_TLA_JAR, else <VERIFICATION_HOME>/tools/tla2tools.jar (default
           ~/.claude-verification, outside ~/.claude so the sync never carries a jar to the public
           repository).
-  sha256  <jar>.sha256 beside the jar: the checksum the install step copied from the place the jar
-          was published, as 64 hex characters. The jar's own SHA-256 must equal it.
+  sha256  <jar>.sha256 beside the jar: 64 hex characters, written in the install step. The jar's own
+          SHA-256 must equal it. That file is the whole of the trust: this script cannot tell where
+          it came from, and a value computed from the jar itself matches whatever the jar holds, so
+          what goes in it is Dan's decision in that step.
 
 Prints {"ready": true, "java", "jar", "sha256"} and exits 0 only when all three hold. Otherwise
 prints {"ready": false, "problems": [...]} and one `verification: <kind>: the model check could not
@@ -83,7 +85,7 @@ def check_tools():
             with open(record, encoding="ascii", errors="strict") as f:
                 expected = f.read().strip().lower()
         except FileNotFoundError:
-            problems.append(_problem("model-tools-missing", "no published checksum is recorded at %s, so the jar"
+            problems.append(_problem("model-tools-missing", "no checksum is recorded at %s, so the jar"
                                      " cannot be trusted" % record))
         except (OSError, UnicodeDecodeError) as e:
             problems.append(_problem("model-tools-unverified", "%s could not be read as a checksum: %s" % (record, e)))
@@ -100,7 +102,7 @@ def check_tools():
                 except OSError as e:
                     problems.append(_problem("model-tools-broken", "%s could not be read: %s" % (jar, e)))
                 if "sha256" in out and out["sha256"] != expected:
-                    problems.append(_problem("model-tools-mismatch", "%s has SHA-256 %s, not the published %s"
+                    problems.append(_problem("model-tools-mismatch", "%s has SHA-256 %s, not the recorded %s"
                                              % (jar, out["sha256"], expected)))
     return out, problems
 
