@@ -595,6 +595,16 @@ class GuideStaleTests(unittest.TestCase):
         self.assertEqual(r.returncode, 9, r.stderr)
         self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/send.ts"])
 
+    def test_a_committed_change_is_stale_though_git_checkout_put_the_file_back(self):
+        """`git checkout <commit> -- <path>` sets the file back on disk and in the index at once,
+        so only the compare with HEAD still sees the commit that changed it."""
+        self.write("src/sync/send.ts", "export const a = 2\n")
+        self.git("commit", "-q", "-a", "-m", "owned")
+        self.git("checkout", self.checked, "--", "src/sync/send.ts")
+        r = self.stale()
+        self.assertEqual(r.returncode, 9, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["changed"], ["src/sync/send.ts"])
+
     def test_a_staged_change_is_stale_though_the_working_tree_copy_was_put_back(self):
         """The next commit holds what is staged, whatever the file on disk says."""
         self.write("src/sync/send.ts", "export const a = 2\n")
