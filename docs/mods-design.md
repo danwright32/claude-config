@@ -6487,6 +6487,16 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   for what can be read stay as they are. The words are one constant (`NOT_HELD` in `hooks/box.ts`).
   The SESSION REFLECTION's last line names the same three things in Dan's voice, without the
   setting; the rule for a step on the steps card is in the description alone.
+- **Parked work is still the session's** (#3864, its second review). Since no code tells whose a
+  step is, a session could pin a step for something it could do itself, or put it on the To Do
+  list with `/check-later`, and then call the tool with only "Dan's" steps and "scheduled" checks
+  left. So the description and the reflection's last line both end the list with one sentence:
+  work the session could do itself now is still its own, and holds the box, when it has pinned it
+  as a step or put it on the To Do list. It is a rule in a prompt, like the list it closes: the
+  tool reads neither whose a step is nor what a To Do row is for, and no test can show how a
+  session reads the words. The issue review's last step carries neither the list nor this
+  sentence, since its file is at its size limit; the reflection is handed over in every turn the
+  issue review is.
 - **A box held back is said** (#3864). A session that holds the box for work of its own says in one
   line what the box waits on, on the turn it first holds it and again only when that changes. With
   silence, a box held on purpose and a box forgotten look the same to Dan; said every turn, the

@@ -4853,6 +4853,15 @@ test("the description says what does not hold the box: a step that is Dan's alon
   expect(said).toMatch(/It refuses while anything is still in flight \(an agent still running, a merge or deploy not confirmed, a pull request this session touched still open\)/)
 })
 
+// Whose a step is, and whether a To Do row is a check that has to wait, is the session's reading
+// alone, so the description closes the way round it: parking its own work does not finish it.
+test('the description says work the session could do itself still holds the box when it is pinned as a step or put on the To Do list (#3864)', withKit, async ($, on) => {
+  const { tools } = world(on)
+  await start($)
+  const said = tools[0]?.description ?? ''
+  expect(said).toMatch(/holds the box only while work of your own waits behind it\. Work you could do yourself now is still yours, and holds the box, when you have pinned it as a step or put it on the To Do list\. If you hold the box back/)
+})
+
 test('the description says a box held back is said in one line, once, and never asks for silence (#3864)', withKit, async ($, on) => {
   const { tools } = world(on)
   await start($)
@@ -5051,6 +5060,17 @@ test("an unanswered review at the turn's end stops the prompt about the card, fo
   await turnStarts($, 't2')
   await turnEnds($)
   expect(cardAsks(submitted)).toEqual([])
+  // Spent at the first turn end: a record still waiting is weighed against the review again at
+  // this one, held again and said again, and one passed over later for another reason says that.
+  const notAsked = () => logs.filter(l => /so the session is not asked about the Goal accomplished box/.test(l))
+  expect(notAsked()).toHaveLength(1)
+  // For good: his next message and the turn ends after it find nothing left of the record to weigh.
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(cardAsks(submitted)).toEqual([])
+  expect(notAsked()).toHaveLength(1)
 })
 
 test("the review's record cannot be read at the turn's end: the prompt about the card is still sent, and Dan is told it was sent without knowing (#3864, #3843)", withAll, async ($, on) => {
@@ -5397,6 +5417,39 @@ test("a review left unanswered in an earlier turn holds the card's prompt until 
   await turnEnds($)
   expect(fromMod(submitted)).toEqual([])
   expect(seen).toEqual([WAITING_LINE])
+  await says($, 'thanks')
+  await turnEnds($)
+  await turnStarts($, 't4')
+  await turnEnds($)
+  expect(sentKinds(submitted)).toEqual(['OWED'])
+  expect(cardAsks(submitted)).toEqual([])
+  expect((await box($, ASKED, 'asked')).deny).toBeUndefined()
+})
+
+// The same with no call for the box made while the prompt is held. A refused call leaves the box
+// owed by itself, so in the test above the ask after his message follows from the call; here
+// only the card's held prompt can have left it owed.
+test("a review left unanswered in an earlier turn holds the card's prompt, with no call made while it is held: Dan is told in the one line, and the box is asked for once after his next message, owed by the held prompt alone (#3864, #3843)", withAll, async ($, on) => {
+  const { w, submitted, seen, cards } = world(on)
+  await start($)
+  await says($, 'Run the one off test and tell the team')
+  await edits(w, $)
+  w.review = reviewSays('handed')
+  await turnEnds($)
+  expect(seen).toEqual([])
+  w.review = reviewSays('none')
+  await says($, 'A notice', NOTICE)
+  await turnStarts($, 't2')
+  w.stepsEmptied = EMPTIED
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  // Another turn he did not start, and no call in it: nothing more is sent or said.
+  await turnStarts($, 't3')
+  await turnEnds($)
+  expect(fromMod(submitted)).toEqual([])
+  expect(seen).toEqual([WAITING_LINE])
+  expect(await cards()).toEqual([])
   await says($, 'thanks')
   await turnEnds($)
   await turnStarts($, 't4')

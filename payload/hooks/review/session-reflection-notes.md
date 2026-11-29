@@ -54,6 +54,11 @@ as its own unfinished work. The line now names them as not holding the box, and 
 description says the same with the rule for a step on the steps card: a step that is Dan's alone
 holds nothing, and one with the session's own work waiting behind it does.
 
+Nothing but the session's own reading tells whose a step is, or whether a To Do row is a check
+that has to wait. So the line, and the description with it, also say that work the session could
+do itself now is still its own, and holds the box, when it has pinned it as a step or put it on the
+To Do list: parking work is not finishing it.
+
 The line also ended "Not finished: say nothing of it", which hid the decision: a box held back on
 purpose and a box forgotten looked the same to Dan. A session that holds the box now says in one
 line what it waits on, on the turn it first holds it and again only when that changes, so the line

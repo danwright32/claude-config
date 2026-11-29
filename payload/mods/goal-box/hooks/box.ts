@@ -22,13 +22,15 @@ export const SHIPPED_MAX = 12
 
 /**
  * What does not hold the box (#3864): none of it is work the session still has to do, so a session
- * that counts it as unfinished never shows the box. The last sentence is the rule for a step of
+ * that counts it as unfinished never shows the box. The second sentence is the rule for a step of
  * Dan's on the steps card. The tool refuses for none of this: only the session can tell whose a
- * step is. The end of turn review instructions say the same in Dan's voice, and
+ * step is. So the last sentence says the other side: a session can pin a step, or put a row on the
+ * To Do list, for work it could do itself, and nothing here could tell that from Dan's step or a
+ * check that has to wait. The end of turn review instructions say the same in Dan's voice, and
  * tests/test-goal-box-wording.sh holds them to these words.
  */
 export const NOT_HELD =
-  'These do not hold the box, since none is work of yours: a step only Dan can take (a draft he sends, a command he types, a setting he changes), a check /check-later has put on the To Do list, and work he declined in a picker. A step of his on the steps card holds the box only while work of your own waits behind it.'
+  'These do not hold the box, since none is work of yours: a step only Dan can take (a draft he sends, a command he types, a setting he changes), a check /check-later has put on the To Do list, and work he declined in a picker. A step of his on the steps card holds the box only while work of your own waits behind it. Work you could do yourself now is still yours, and holds the box, when you have pinned it as a step or put it on the To Do list.'
 
 /**
  * What a session does when it holds the box back for work of its own (#3864): one line, on the turn

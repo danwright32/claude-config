@@ -12,6 +12,11 @@
 #
 #   box.ts stops naming one of the three things, or its description stops carrying either constant;
 #   the reflection's last line stops naming one of the three, or stops asking for the one line;
+#   box.ts, the reflection's last line, README.md or docs/mods-design.md stops saying that work the
+#     session could do itself still holds the box when the session has pinned it as a step or put it
+#     on the To Do list (the issue review's last step names neither that nor the three: its file is
+#     held to a size limit by payload/hooks/test-review-instructions.sh, and the reflection is
+#     handed over in every turn the issue review is);
 #   the issue review's last step stops asking for the one line, once and again on a change, or
 #     stops saying whose request the session's part is a part of;
 #   any of them asks a session to say nothing of a box it holds back, which is the fault this fixes:
@@ -87,9 +92,19 @@ THREE = (
     ('a check /check-later has scheduled', '/check-later', '/check-later'),
     ('work Dan declined in a picker', 'declined in a picker', 'declined in a picker'),
 )
+# The other side of the three. Whose a step is, and whether a To Do row is a check that has to wait,
+# is the session's own reading: no code can tell. So the words also say that work the session could
+# do itself is not made Dan's, or made scheduled, by where the session has put it. The description
+# and the reflection address the session, so both carry the one sentence; the README and the design
+# record say it of the session.
+OWN = 'Work you could do yourself now is still yours, and holds the box, when you have pinned it as a step or put it on the To Do list.'
+OWN_OF_IT = 'work the session could do itself now is still its own, and holds the box, when it has pinned it as a step or put it on the To Do list'
+README = 'README.md'
+DESIGN = 'docs/mods-design.md'
 for what, in_code, _ in THREE:
     check('box.ts says %s does not hold the box' % what, None if in_code in not_held else 'NOT_HELD does not hold the words %r' % in_code)
 check("box.ts says a step of Dan's holds the box only with the session's own work behind it", None if 'only while work of your own waits behind it' in not_held else 'NOT_HELD does not say when a step of his does hold it')
+check('box.ts says work the session could do itself holds the box though it is pinned as a step or on the To Do list', None if OWN in not_held else 'NOT_HELD does not hold the sentence %r' % OWN)
 check('box.ts asks for one line', None if 'one line' in held_say and 'waiting on' in held_say else 'HELD_SAY is %r' % held_say)
 check('and only again when what it waits on changes', None if 'unless you have said so already and it has not changed' in held_say else 'HELD_SAY is %r' % held_say)
 
@@ -108,7 +123,14 @@ after_call = last.split('goal_accomplished', 1)[1] if 'goal_accomplished' in las
 check('the reflection still asks for the box, and still says an early call is refused', None if 'its own checks refuse an early call' in after_call else 'the EITHER WAY line does not say so after naming goal_accomplished')
 for what, _, in_words in THREE:
     check('the reflection says %s does not hold the box' % what, None if in_words in after_call else 'the EITHER WAY line does not hold the words %r after naming goal_accomplished' % in_words)
-check('the reflection asks for one line when the box is held, once', None if 'say in one line what it waits on, once, and again only when that changes' in after_call else 'the EITHER WAY line does not ask for it')
+check('the reflection says work the session could do itself holds the box though it is pinned as a step or on the To Do list', None if OWN in after_call else 'the EITHER WAY line does not hold the sentence %r after naming goal_accomplished' % OWN)
+# Where a reader of the repository learns the rule. Each wraps its lines, so the words are looked
+# for with every run of white space read as one space.
+for rel in (README, DESIGN):
+    body = text_of(rel)
+    said = OWN_OF_IT in ' '.join((body or '').split())
+    check('%s says work the session could do itself holds the box though it is pinned as a step or on the To Do list' % rel, None if said else ('it could not be opened' if body is None else 'it does not hold the words %r' % OWN_OF_IT))
+check('the reflection asks for one line when the box is held, once',None if 'say in one line what it waits on, once, and again only when that changes' in after_call else 'the EITHER WAY line does not ask for it')
 
 # The issue review's own last step, kept because a folded reflection's line was once dropped.
 issues = text_of(ISSUES) or ''

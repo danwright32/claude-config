@@ -12666,7 +12666,10 @@ draft he sends, a command he types, and in the description a setting he changes)
 `/check-later` has put on the To Do list, and work he declined in a picker. The description alone
 adds that a step of his on the steps card holds the box only
 while the session has work of its own waiting behind it. The tool refuses for none of these,
-since only the session can tell whose a step is. A session that holds the box back for work of
+since only the session can tell whose a step is. So both also say the other side, in one
+sentence: work the session could do itself now is still its own, and holds the box, when it has
+pinned it as a step or put it on the To Do list. That is a rule in words alone: nothing reads
+whether a session kept to it. A session that holds the box back for work of
 its own says in one line what the box waits on, on the turn it first holds it and again only when
 that changes, so Dan can tell a box held on purpose from one forgotten (`NOT_HELD` and `HELD_SAY`
 in `hooks/box.ts`, which the tool's description is built from;
