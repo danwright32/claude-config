@@ -753,6 +753,17 @@ check_eq "#3312 and the suite the change touches run here" "1" "$(count runner-c
 # own: until 2026-11-26 it said only that the reused run's list was used, and named none of it.
 check "#3312 the merge log names what the reused run did not test" "Check suite of workflow run 800, which the checks at ${UT_HEAD:0:7} reused, Not tested by the checks: 3 parts in 3 suites were not tested on the runner" "$out"
 check "#3312 each part of it, the ones not run here too" "    test-a.sh: no Chrome" "$out"
+# A reused run's notice belongs to the head whose checks reused it. Here the head moves, once the
+# suites have run, to one whose checks carry a notice of their own. Each sleep takes one line of
+# on-sleep, so the move is written for several and made once, after the suites.
+UT_MOVED=4444444444444444444444444444444444444444
+ut_reused "$UT_TREE"
+ut_move="[ -s \"\$ST/runner-calls\" ] && [ ! -e \"\$ST/moved\" ] && { : > \"\$ST/moved\"; printf '%s' $UT_MOVED > \"\$ST/head\"; jq -nc '[{path:\".github\",annotation_level:\"notice\",title:\"Not tested by the checks\",message:\"Every suite measured every part on the runner.\"}]' > \"\$ST/annotations-501\"; }"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '%s\n' "$ut_move" >> "$ST/on-sleep"; done
+out="$(ut_run 7 --squash)"; rc=$?
+check_eq "#3312 a head that moves after a reused run was followed merges" "0" "$rc"
+check "#3312 at the new head" "Merged #7 in acme/widget at ${UT_MOVED:0:7}" "$out"
+check_not "#3312 the reused run's notice is not printed for the new head" "which the checks at ${UT_MOVED:0:7} reused" "$out"
 ut_reused "$UT_TREE"; rm -rf "$ST/artifacts-800"
 out="$(ut_run 7 --squash)"; rc=$?
 check_eq "#3312 a reused run whose records are gone refuses the merge" "1" "$rc"
