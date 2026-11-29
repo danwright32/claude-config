@@ -193,7 +193,14 @@ if [ ! -e "$DIR/lib/__pycache__/agent-overrides.cpython-$(python3 -c 'import sys
 else bad "the gate left a bytecode cache of its transcript reader in lib/"; fi
 
 # ---------------------------------------------------------------- 5. registered, failing closed
-reg="$(python3 -I - "$DIR/../settings.hooks.json" <<'PY'
+# The hooks block is settings.hooks.json in the repository and settings.json once installed, and the
+# sync runs this suite from the installed copy, so the one lookup names the file.
+SETTINGS=""
+. "$DIR/lib/settings-file.sh" 2>/dev/null && SETTINGS="$(hook_settings_file "$DIR/..")"
+if [ -z "$SETTINGS" ]; then
+  reg="no settings.hooks.json or settings.json beside $DIR/.., or lib/settings-file.sh did not load"
+else
+reg="$(python3 -I - "$SETTINGS" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 groups = [g for g in d.get("hooks", {}).get("PreToolUse", [])
@@ -210,6 +217,7 @@ if h.get("onFailure") != "block":
 print("ok")
 PY
 )"
+fi
 if [ "$reg" = ok ]; then ok; else bad "the gate is registered for the four edit tools, failing closed ($reg)"; fi
 
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
