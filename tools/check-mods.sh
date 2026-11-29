@@ -916,7 +916,7 @@ reason(){   # $1 = output  $2 = exit code
   r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
   if [ -n "$r" ]; then
     n="$(printf '%s\n' "$1" | grep -cE '^\(fail\) ')"
-    [ "$n" -le 3 ] || r="$r; and $((n - 3)) more failing tests"
+    [ "$n" -le 3 ] || r="$r; and $((n - 3)) more failing test$([ "$n" -eq 4 ] || printf s)"
     r="$r$(printf '%s\n' "$1" | grep -E '^ *[0-9]+ fail$' | sed -n '1p' | sed 's/^ */; /')"
   fi
   [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) ' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"

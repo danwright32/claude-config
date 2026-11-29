@@ -225,6 +225,9 @@ case "$1 $2" in
       *redtest-four*)
         printf '\ntests/four.test.ts:\n'; pass_rows 2 four; fail_rows 4 four
         printf '\n 2 pass\n 4 fail\nRan 6 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-five*)
+        printf '\ntests/five.test.ts:\n'; fail_rows 5 five
+        printf '\n 0 pass\n 5 fail\nRan 5 tests across 1 file. [1.00s]\n'; exit 1 ;;
       *redtest-between*)
         printf '\ntests/a.test.ts:\n'; pass_rows 3 between
         printf '\ntests/b.test.ts:\nerror: Cannot find module "./gone" from "tests/b.test.ts"\n'; exit 1 ;;
@@ -237,6 +240,7 @@ M3D="$TMPROOT/m3d"; mkmod "$M3D" redtest-named; printf 'x\n' > "$M3D/redtest-nam
 mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts"; mkmod "$M3D" zz-fine
 mkmod "$M3D" redtest-four; printf 'x\n' > "$M3D/redtest-four/hooks/a.test.ts"
 mkmod "$M3D" redtest-between; printf 'x\n' > "$M3D/redtest-between/hooks/a.test.ts"
+mkmod "$M3D" redtest-five; printf 'x\n' > "$M3D/redtest-five/hooks/a.test.ts"
 K3D="$TMPROOT/kept-3d"
 out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
@@ -262,6 +266,14 @@ done
 case "$line" in
   *"failing test 4"*|*AssertionError*) check "#3924 and holds neither the fourth row nor any message" "line=$line" ;;
   *) check "#3924 and holds neither the fourth row nor any message" ok ;;
+esac
+case "$line" in
+  *"; and 1 more failing test; 4 fail"*) check "#3924 one test left over is said in the singular" ok ;;
+  *) check "#3924 one test left over is said in the singular" "line=$line" ;;
+esac
+case "$(printf '%s\n' "$out" | grep 'check-mods: redtest-five failed claude plugin test')" in
+  *"; and 2 more failing tests; 5 fail"*) check "#3924 and two in the plural" ok ;;
+  *) check "#3924 and two in the plural" "out=$out" ;;
 esac
 # An error between tests prints no (fail) row, so the line falls back to the lines naming a failure,
 # and a passing row named "refused" is still never one of them.
