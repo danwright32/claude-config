@@ -234,8 +234,8 @@ done
 # program's open files per folder, a home folder shown as ~ and any path piece equal to lsof's USER
 # column, on any disk, as <login>. A listing by file name prints both, so it is Dan's own read in a
 # Terminal window of his, named in the prose and in no block, never one a session runs into its
-# transcript. Every one carries -b, so a network volume that has stopped answering cannot
-# stall it, and -w, so no warning naming a mount point is printed. Each is found by how it starts,
+# transcript. Every one carries -b, so a network volume that has stopped answering is far
+# less likely to stall it, and -w, so no warning naming a mount point is printed. Each is found by how it starts,
 # run as written further down where it can be, and pinned to the exact text step 4 shows by its
 # checksum: any change to a command changes its checksum, so the figures below change with it. The text is
 # not copied here because a copy holds pipes into head, which the pipefail scan counts as pipelines.

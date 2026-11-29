@@ -155,10 +155,10 @@ its second line says how many it could not (on 2026-11-25, 259 of 901: 164 runni
 as other system users). Their writes are unknown, never zero. A program that started during the
 window is listed with all it has written, or counted on its own line when it cannot be read; one
 that took over the pid of a program listed at the first reading can be missed when either of the
-two could not be read. When
-free space fell by much more than the programs it read wrote, it says so in a line of its own, with
-both figures: the rest is in those it could not read, and the sync and backup clients of step 6 are
-the first to suspect, since some of them run as root. It exits 2 when it could not read at all,
+two could not be read. When free space fell by much more than the programs it read wrote, it says
+so in a line of its own, with both figures: the rest may be in those it could not read, or not a
+program's write at all (swap, a snapshot), and the sync and backup clients of step 6 are the first
+to suspect, since some of them run as root. It exits 2 when it could not read at all,
 which never means that nothing is writing.
 
 Bytes written is not space held: a program that writes temp files and deletes them, or rewrites
@@ -186,10 +186,10 @@ session runs lands in its transcript:
 lsof -b -w -a -n -P -p <pid> | awk 'NR > 1 && $5 == "REG" { i = index($0, " /"); n = (i > 0) ? split(substr($0, i + 1), p, "/") : 0; if (n > 4 && p[2] == "Users") { k = "~"; for (j = 4; j < n && j < 6; j++) k = k "/" (p[j] == $3 ? "<login>" : p[j]) } else if (n > 4) { k = ""; for (j = 2; j <= 4; j++) k = k "/" (p[j] == $3 ? "<login>" : p[j]) } else k = "(other)"; s[k] += $7; c[k]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, c[k], k }' | sort -rn | head -10
 ```
 
-Every `lsof` here carries `-b`, so a network volume that has stopped answering cannot stall it, and
-`-w`, so no warning naming a mount point is printed. A listing by file name is Dan's own read in
-a Terminal window of his, never one a session runs into its transcript, since it prints every path
-and the login name:
+Every `lsof` here carries `-b`, so a network volume that has stopped answering is far less likely
+to stall it, and `-w`, so no warning naming a mount point is printed. A listing by file name is
+Dan's own read in a Terminal window of his, never one a session runs into its transcript, since it
+prints every path and the login name:
 `lsof -b -w -a -n -P -p <pid> | awk '$5 == "REG"' | sort -k7 -rn | head -20`.
 
 The remedy for a writer is stopping it, by letting the job finish or quitting the program; deleting

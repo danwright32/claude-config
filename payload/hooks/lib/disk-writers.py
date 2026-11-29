@@ -303,8 +303,9 @@ def report(s, top):
     if u.get("refused"):
         out.append("%d running as this user refused the read too: their writes are unknown, not zero." % u["refused"])
     if u["gone"]:
-        # Not only programs that ended: also one refused at the second reading, one whose pid now
-        # names another program, one whose count went backwards, and one whose owner could not be read.
+        # The bucket holds every program read at the first reading and not as the same program at
+        # the second, beside those that ended before they could be read, so the line may not say
+        # they all ended.
         out.append("%d ended or could not be read again, and are left out: their writes are unknown, not zero." % u["gone"])
     if u.get("new"):
         out.append("%d started during the window, could not be read: their writes are unknown, not zero." % u["new"])
