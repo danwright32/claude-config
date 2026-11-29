@@ -293,7 +293,7 @@ case "$verdict" in
       if [ -n "${PC_NOTE_OFF:-}" ]; then
         echo ""
         echo "Note: the judge was shown this push's commit subjects with no note on how to read them"
-        echo "and no list of every path the push changes, because $PC_NOTE_OFF."
+        echo "and no list of the paths changed in the range this gate judges, because $PC_NOTE_OFF."
       fi
       pc_record block "$(printf '%s\n' "$verdict" | sed -n 's/^  - //p' | paste -sd '|' -)${withdrawn:+ | withdrawn: $(printf '%s\n' "$withdrawn" | paste -sd '|' -)}" judged \
         || echo "(This block could not be written to the gate's record, $(pc_ledger_path).)"

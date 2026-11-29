@@ -276,7 +276,7 @@ case "${PC_NOTE_TESTS:-}" in
   *) ok ;;
 esac
 
-# ---- pc_paths: every path the push changes, which the note rests on (claude-config#3901) ----------
+# ---- pc_paths: every path changed in the range the gate judges, which the note rests on (claude-config#3901) ----
 # A push that changes a source file, a script no file list names, a lock file and a path with a
 # space, and removes a file. The list holds each, in byte order, marked as it must be.
 L="$(mk_repo)"
@@ -358,8 +358,22 @@ else no "#3901 the block should be the note with the gate's own sentences, the h
 if [ "$(cat "$TMPROOT/note-other-rc")" = 9 ] && [ ! -s "$TMPROOT/note-other" ]; then ok
 else no "#3901 a gate the note has no wording for should get no note, got rc [$(cat "$TMPROOT/note-other-rc")]"; fi
 # A list over the bound is no block, with a reason that is not a fault.
-if [ "$(cat "$TMPROOT/note-long-set")" = "|the list of every path this push changes is longer than 10 bytes|0" ]; then ok
+if [ "$(cat "$TMPROOT/note-long-set")" = "|the list of the paths changed in the range this gate judges is longer than 10 bytes|0" ]; then ok
 else no "#3901 a list over the bound should leave no block and a reason that is no fault, got [$(cat "$TMPROOT/note-long-set")]"; fi
+# The reasons a person reads name the list for the range the gate judges, as its heading does: a
+# push that deletes another branch changes none of the listed paths, so a reason naming the list
+# for the push would be untrue there.
+if [ "$(pc_paths_failure 8)" = "the list of the paths changed in the range this gate judges came back empty" ] \
+   && [ "$(pc_paths_failure 99)" = "the list of the paths changed in the range this gate judges could not be built (status 99)" ]; then ok
+else no "#3901 the reasons for an empty list and for a status with no wording should name the list for the range, got [$(pc_paths_failure 8)] and [$(pc_paths_failure 99)]"; fi
+named_for_push=""
+for st in 3 4 7 8 9 10 11 12 13 14 15 99; do
+  case "$(pc_paths_failure "$st")" in
+    *"path this push changes"*|*"path the push changes"*|*"paths this push changes"*|*"paths the push changes"*) named_for_push="$named_for_push $st" ;;
+  esac
+done
+if [ -z "$named_for_push" ]; then ok
+else no "#3901 no reason should name the list as what the push changes, got that for status:$named_for_push"; fi
 
 # ---- the list says the NET state of each path, over the whole push (claude-config#3901) -----------
 # The list is read from where the range starts to the tree the push delivers, the command's own

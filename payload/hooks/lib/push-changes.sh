@@ -23,8 +23,9 @@
 #                         by pc_diff_failure, when git failed reading it
 #   pc_messages           the subjects of the commits it carries
 #   pc_subjects_note      the note on how a judge reads those subjects, with the list of every path
-#                         the push changes (pc_paths) that the note rests on; nonzero, worded by
-#                         pc_paths_failure, when that list could not be built whole
+#                         changed in the range the gate judges (pc_paths) that the note rests on;
+#                         nonzero, worded by pc_paths_failure, when that list could not be built
+#                         whole
 #   pc_judge ...          one isolated model call, its envelope read, its failures named
 #   pc_record ...         one line in the ledger of what the gate did
 #
@@ -444,6 +445,9 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
     if [ "$s" = D ]; then
       mark="$gone"
     else
+      # The patterns are matched against the name as git printed it. A name printed in quotes ends
+      # in the closing quote and matches none of them, so it is listed with no never shown mark
+      # though no gate shows its changes.
       for x in "${PC_EXCLUDES[@]}"; do
         pat="${x#:(exclude)}"
         # shellcheck disable=SC2254
@@ -456,13 +460,15 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
   printf '%s' "$out"
 }
 
-# What pc_paths' or pc_subjects_note's status $1 says, for a gate that then prints no note.
+# What pc_paths' or pc_subjects_note's status $1 says, for a gate that then prints no note. The
+# list is named for the range the gate judges here too, never for the push: a person reads these
+# on a push that changes none of the listed paths.
 pc_paths_failure() {   # $1 = the status
   case "$1" in
     3) printf 'git failed listing the paths the commits since %s change' "${PC_FROM:-the base}" ;;
     4) printf 'git failed listing the paths the commit in this command changes' ;;
-    7) printf 'the list of every path this push changes is longer than %s bytes' "$PC_PATHS_MAX" ;;
-    8) printf 'the list of every path this push changes came back empty' ;;
+    7) printf 'the list of the paths changed in the range this gate judges is longer than %s bytes' "$PC_PATHS_MAX" ;;
+    8) printf 'the list of the paths changed in the range this gate judges came back empty' ;;
     9) printf 'the shared library holds no note for this gate' ;;
     10) printf 'this push holds a copy the gate counted as tested and does not show the judge' ;;
     11) printf 'the code this gate reads and the tree this push delivers do not change the same paths' ;;
@@ -470,7 +476,7 @@ pc_paths_failure() {   # $1 = the status
     13) printf 'the git add in this command could not be read, so the paths its commit takes are not known' ;;
     14) printf 'the list of paths could not be checked against the code this gate reads' ;;
     15) printf 'a path in this range is named like one of the marks of the list' ;;
-    *) printf 'the list of every path this push changes could not be built (status %s)' "$1" ;;
+    *) printf 'the list of the paths changed in the range this gate judges could not be built (status %s)' "$1" ;;
   esac
 }
 
@@ -698,14 +704,17 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
   repo="$(git rev-parse --show-toplevel 2>/dev/null)"
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
   now="$(date +%s)"
-  # A range that started at a stacked branch's base says so on its line (claude-config#3444), first,
-  # so the cut below never drops it: the record of a gate that read less must say what it read. It
-  # says where the range STARTED, never that it was judged, since an override, a fail open or an
-  # empty push records the same prefix and judged nothing. pc_base_judged reads the outcome and the
-  # tree columns, never this text.
+  # A range that started at a stacked branch's base says so on its line (claude-config#3444), ahead
+  # of the gate's own detail, so the cut below takes from that detail first: the record of a gate
+  # that read less must say what it read. It says where the range STARTED, never that it was
+  # judged, since an override, a fail open or an empty push records the same prefix and judged
+  # nothing. pc_base_judged reads the outcome and the tree columns, never this text.
   [ -n "${PC_STACKED:-}" ] && detail="range started at the head of $PC_STACKED${detail:+; $detail}"
   # A judge that read the commit subjects with no note is said the same way, and for the same
-  # reason: the record of a gate that showed the judge less must say so (claude-config#3901).
+  # reason: the record of a gate that showed the judge less must say so (claude-config#3901). It
+  # goes in front of the stacked start, so of the two it is the one the cut never reaches: behind
+  # it a stacked start with a very long branch name loses its end, and the gate's own detail
+  # loses as many characters more.
   [ -n "${PC_NOTE_OFF:-}" ] && detail="no note on the commit subjects ($PC_NOTE_OFF)${detail:+; $detail}"
   detail="$(printf '%s' "$detail" | tr '\t\n\r' '   ' | cut -c 1-400)"
   local model="" wall="" ms="" cost="" bytes="" start="$now"

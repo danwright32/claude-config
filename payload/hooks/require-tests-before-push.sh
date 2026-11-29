@@ -131,7 +131,7 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
   cat >&2
   if [ -n "${PC_NOTE_OFF:-}" ]; then
     echo "Note: the judge was shown this push's commit subjects with no note on how to read them" >&2
-    echo "and no list of every path the push changes, because $PC_NOTE_OFF." >&2
+    echo "and no list of the paths changed in the range this gate judges, because $PC_NOTE_OFF." >&2
   fi
   pc_record "$1" "${2:-}" "${3:-}" || echo "(This refusal could not be written to the gate's record, $(pc_ledger_path).)" >&2
   exit 2

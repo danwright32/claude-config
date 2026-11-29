@@ -257,12 +257,16 @@ want_code 0 "#3901 a push whose list of paths is over the bound is still judged"
 want_silent "#3901 a pass with the list over the bound"
 note_absent "a list over the bound"
 case "$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)" in
-  "no note on the commit subjects (the list of every path this push changes is longer than 20000 bytes)"*) pass=$((pass+1)) ;;
+  "no note on the commit subjects (the list of the paths changed in the range this gate judges is longer than 20000 bytes)"*) pass=$((pass+1)) ;;
   *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push judged with no note should say so, got [$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)]" ;;
 esac
 STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
 want_code 2 "#3901 a push judged with no note is blocked on the judge's findings as before"
 want_stderr "with no note on how to read them" "#3901 the block says the judge had no note"
+# The block names the list for the range the gate judges, as its heading would: a push that deletes
+# another branch changes none of the listed paths.
+want_stderr "and no list of the paths changed in the range this gate judges, because the list of the paths changed in the range this gate judges is longer than 20000 bytes\." "#3901 the block names the missing list for the range the gate judges"
+if grep -Eiq "paths? (this|the) push changes" <<< "$ERR"; then fail=$((fail+1)); echo "FAIL: #3901 the block names the list as what the push changes. Got: [$ERR]"; else pass=$((pass+1)); fi
 
 # A list git failed to give is no list: no note, the push judged as before, and a pass says so.
 FAKE_GIT_3901="$TMPROOT/fake-git-3901"; mkdir -p "$FAKE_GIT_3901"
