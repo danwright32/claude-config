@@ -284,6 +284,21 @@ if [ "$(cd "$PL/re" && env -u PYTHONSAFEPATH python3 -B -c 'import re; print(get
 else
   printf 'SUITE-PART-UNMEASURED %s\n' "a re.py in the folder the hook starts in, reached through the library that cleans the payload: a plain start of this python3 does not load the planted file, so the two checks could not fail here"
 fi
+# Where each Python the gate starts is started, which every Python can measure: a python3 first on
+# PATH writes down its working folder and then runs the real one. A lone surrogate escape reaches
+# the library that cleans the payload and a type neither source gives reaches the one that writes
+# the notice, so this one call makes all three starts.
+REAL_PY="$(command -v python3)"; WHERE="$WORK/where-python-bin"; STARTS="$WORK/python-started-in.txt"
+both="${untyped%\}}, \"note\": \"\\ud800\"}"
+if . "$DIR/lib/no-python-path.sh" 2>/dev/null && npp_build_bin "$WHERE" \
+   && printf '#!/bin/sh\npwd >> "%s"\nexec "%s" "$@"\n' "$STARTS" "$REAL_PY" > "$WHERE/python3" && chmod +x "$WHERE/python3"; then
+  rm -f "$STARTS"
+  SAID="$(cd "$PL/empty" && printf '%s' "$both" | PATH="$WHERE" "$WHERE/bash" "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  if [ "$RC" -eq 0 ] && [[ "$SAID" == *"DID NOT RUN"* ]] && [ "$(grep -c . "$STARTS" 2>/dev/null)" = 3 ]; then ok
+  else bad "(control) one call reaching both libraries starts Python three times and is let through SAYING SO (exit $RC, starts: $(cat "$STARTS" 2>/dev/null | tr '\n' ' '), said: $SAID)"; fi
+  if [ -s "$STARTS" ] && ! grep -qvx / "$STARTS"; then ok
+  else bad "the gate started a Python in the folder the hook was started in, where a file named like a module would be loaded (starts: $(cat "$STARTS" 2>/dev/null | tr '\n' ' '))"; fi
+else bad "(premise) a PATH whose python3 writes down where it is started could not be built, so where the gate starts Python is not measured"; fi
 # A transcript the payload names by a relative path is still read against the folder the hook was
 # started in, though the gate has left it.
 RUN_IN="$T"
