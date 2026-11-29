@@ -11280,13 +11280,11 @@ HOOK_RERUN_CLAIM="$SYNC_REPO/.hook-tests-rerun"
 
 # WHAT A PROCESS IS, WITH THREE ANSWERS, NEVER TWO (claude-config#3584, L10). Two guards here ask
 # what the process a pid file names IS: the rerun's claim just below, and the one watcher rule
-# (watch_already_running). Each read it with `ps -o command=`, the failure discarded, so a ps that
-# could not run gave the same empty answer as a process that is something else: the claim was taken
-# from a run that still held it, and a second watch daemon started beside a live one. Reproduced on
-# 2026-11-24 with a stand in ps that exits 1 and with none on PATH; ps fails for real under the no
-# network wrapper (#3482) and in any sandbox that refuses setuid programs. It is the fault #3547
-# found in lib/sync-clone.sh, and this follows the shape and words of that fix so the two read
-# alike. The reading is kept as a STATE the caller has to branch on, with no printed answer for an
+# (watch_already_running). A ps that cannot run prints nothing, as it does for a process that is
+# something else, so a reading that discarded its failure would take the claim from a run that
+# still holds it and start a second watch daemon beside a live one. ps cannot answer where it cannot
+# start: on a PATH that does not reach it, or inside a sandbox whose profile does not let /bin/ps
+# run. The reading is kept as a STATE the caller has to branch on, with no printed answer for an
 # error to hide behind:
 #
 #   PROC_STATE  named   the process is running, and PROC_CMD is its command line
@@ -16947,10 +16945,10 @@ PL
 # make the live daemon refuse to start, or step down for a watcher that is about to exit.
 SYNC_WATCH_PID_FILE="$(store_for_this_home "${SYNC_WATCH_PID_FILE:-}" "$HOME/.claude-sync-watch.pid")"
 #
-# THREE answers, never two (claude-config#3584, L10). This printed the live watcher's pid or
-# nothing and read the command line with ps, the failure discarded: a ps that could not run gave an
-# empty answer and no error, every caller read that as no watcher, and a second one started beside
-# a live one. So the reading is kept as a STATE the caller has to branch on (process_read, above):
+# THREE answers, never two (claude-config#3584, L10). A ps that cannot run prints nothing, as it
+# does for a process that is something else, and a caller reading that as no watcher would start a
+# second one beside a live one. So the reading is kept as a STATE the caller has to branch on
+# (process_read, above):
 #
 #   WATCH_OTHER_STATE  live    another watcher is running, and WATCH_OTHER_PID is its pid
 #                      none    it is settled that none is: no pid file, no pid in it, this

@@ -1494,11 +1494,13 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   gone, or is now some other program after a restart, is taken over. Who holds it has three
   answers, held, none, or could not be read (#3584): what the process is comes from `ps`, and a
   `ps` that fails, is missing or says nothing about a running process used to read as nobody
-  holding it, so the claim was taken from a run that still held it. Now the claim is left alone,
-  the suite is not run, and the closing line says that it could not be read, naming the `ps`
-  command that failed and how it ended, that this is not the same as no run holding it, and what
-  settles it: that command run where `ps` answers, and `claude-sync recheck` if the process is
-  something else. `claude-sync status` says the same on its hook suite line.
+  holding it, so the claim was taken from a run that still held it. Now a claim held by a process
+  the shell can signal is left alone, the suite is not run, and the closing line says that it could
+  not be read, naming the `ps` command that failed and how it ended, that this is not the same as
+  no run holding it, and what settles it: that command run where `ps` answers, and
+  `claude-sync recheck` if the process is something else. `claude-sync status` says the same on its
+  hook suite line. A claim held by a process the shell may not signal is still taken over, because
+  `hooks/lib/pid-lock.sh` reads that process as gone before `ps` is asked.
 - **Who is told.** Nobody, for the first stopped run: a rerun usually clears it. A rerun that
   passes replaces the record with the pass; one that FAILS is notified like any failed run. A
   second run stopped at the deadline, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP`
@@ -14012,7 +14014,8 @@ the file names a running process and `ps` fails, is missing or says nothing abou
 is there and cannot be read, a starting watcher refuses rather than start beside what may be a live
 one, naming the `ps` command that failed and what to remove once that process is seen to be
 something else; a running watcher's loop sends nothing on that wake, says so, and looks again at
-the next one without stepping down. A process the shell may not signal counts as running for this.
+the next one without stepping down. A process the shell may not signal is not read as gone: `ps`
+is asked what it is, and when `ps` cannot say, the message says the shell could not test it either.
 It is removed on the way out, and only by the watcher whose own pid it holds, so one watcher
 exiting cannot clear another's record
 

@@ -2,22 +2,27 @@
 # A ps that cannot run is not read as no watcher running (claude-config#3584).
 #
 # claude-sync confirms what the process named in the watcher's pid file IS before it refuses a
-# second watcher, and read that with `ps -o command=`, the failure discarded. A ps that could not
-# run gave the same empty answer as a process that is something else, so a second watch daemon
-# started beside a live one. ps fails for real under the no network wrapper (#3482) and in any
-# sandbox that refuses setuid programs. Read in the code on 2026-11-24 and reproduced by this suite
-# before the fix.
+# second watcher, with `ps -o command=`. A ps that cannot run prints nothing, as it does for a
+# process that is something else, so a reading that discarded its failure would start a second
+# watch daemon beside a live one. ps cannot answer where it cannot start: on a PATH that does not
+# reach it, or inside a sandbox whose profile does not let /bin/ps run. The stand ins here are the
+# three ways it has not answered: it exits non zero, it is not on PATH, or it exits 0 and prints
+# nothing.
 #
 # This suite holds:
-#   1. A second watcher does not start beside a process it could not read, with a ps that exits
-#      non zero and with none on PATH, and says which command failed, that this is not the same as
-#      none running, and what to remove once that process is seen to be something else.
+#   1. A second watcher does not start beside a process it could not read, with each of those three,
+#      and says which command failed, that this is not the same as none running, and what to remove
+#      once that process is seen to be something else.
 #   2. What is settled stays settled: a live watcher is still refused as one, and a record naming
 #      a process that has gone, zero, or a running process ps says is something else refuses nothing.
+#      A record read again by the claim, because the file was there by then, is judged on that
+#      second reading: a live watcher there claimed first, and one that cannot be read is never
+#      replaced.
 #   3. A process the shell may not signal is asked of ps, and is unread, never absent, when ps
 #      cannot say what it is. So is a record that is there and cannot be read.
 #   4. A running watcher whose record names a process it cannot read sends nothing, says so, does
-#      not step down, and sends again once its own record is back.
+#      not step down, and sends again once its own record is back; on a timer wake it does not ask
+#      the shared repo first.
 #   5. status names "could not be read" as the likely cause of mods lagging, never "installed but
 #      not running", which nothing measured.
 #
@@ -89,6 +94,33 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER
 mkdir -p "$WORK/badps"
 printf '#!/bin/sh\necho "ps: operation not permitted" >&2\nexit 1\n' > "$WORK/badps/ps"; chmod +x "$WORK/badps/ps"
 BADPS="$WORK/badps:$PATH"
+# One that exits 0 and prints nothing, which has not answered either.
+mkdir -p "$WORK/silentps"
+printf '#!/bin/sh\nexit 0\n' > "$WORK/silentps/ps"; chmod +x "$WORK/silentps/ps"
+SILENTPS="$WORK/silentps:$PATH"
+# One for a running watcher's loop, whose PATH is fixed at its start: it fails as the first does
+# until the flag file is there, and from then on exits 0 and prints nothing.
+LOOP_SILENT="$WORK/loop-ps-silent"
+mkdir -p "$WORK/loopps"
+printf '#!/bin/sh\n[ -e "%s" ] && exit 0\necho "ps: operation not permitted" >&2\nexit 1\n' "$LOOP_SILENT" > "$WORK/loopps/ps"
+chmod +x "$WORK/loopps/ps"
+LOOPPS="$WORK/loopps:$PATH"
+# One whose answer about what a process is changes after its first: the first reading says what
+# turn-first holds, and every later one what turn-later holds, or fails when that says fail. Any
+# other question goes to the real ps. So two readings of one record can differ, which is the only
+# way to see a guard that a second reading also covers.
+mkdir -p "$WORK/turnps"
+cat > "$WORK/turnps/ps" <<PSEOF
+#!/bin/sh
+case "\$*" in *command=*) ;; *) exec /bin/ps "\$@" ;; esac
+n=\$(cat "$WORK/turn-count" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$WORK/turn-count"
+if [ "\$n" -eq 1 ]; then say=\$(cat "$WORK/turn-first"); else say=\$(cat "$WORK/turn-later"); fi
+if [ "\$say" = fail ]; then echo "ps: operation not permitted" >&2; exit 1; fi
+printf '%s\n' "\$say"
+PSEOF
+chmod +x "$WORK/turnps/ps"
+TURNPS="$WORK/turnps:$PATH"
+turn_ps(){ printf '%s\n' "$1" > "$WORK/turn-first"; printf '%s\n' "$2" > "$WORK/turn-later"; rm -f "$WORK/turn-count"; }
 # And a PATH that reaches everything this one does except ps: each folder holding a ps is stood in
 # for by a folder of links to everything else in it.
 no_ps_path(){ # no_ps_path <where to build it> -> the PATH
@@ -157,6 +189,12 @@ check "with no ps on PATH at all it does not start either, and says that is why"
   "[ ! -s '$HITS' ] && line_has \"\$out_b\" 'could not be read' 'Nothing was started' 'no ps is on'" "$out_b"
 check "and a missing ps is told from one that failed" "! line_has \"\$out_b\" 'could not be read' 'without saying what it is'" "$out_b"
 check "and that start left the record alone too" "[ \"\$(head -1 '$WPID' 2>/dev/null)\" = '$W_PID' ]" "$(cat "$WPID" 2>&1)"
+check "(fixture) the silent stand in ps exits 0 and prints nothing about a process that is running" \
+  "PATH=\"\$SILENTPS\" ps -o command= -p $W_PID >/dev/null 2>&1 && [ -z \"\$(PATH=\"\$SILENTPS\" ps -o command= -p $W_PID 2>&1)\" ]"
+out_q="$(start_under "$SILENTPS" "$W_PID")"
+check "a second watcher whose ps exits 0 and prints nothing does not start beside that process either" \
+  "[ ! -s '$HITS' ] && line_has \"\$out_q\" 'could not be read' 'Nothing was started' \"ps -o command= -p $W_PID printed nothing about it\"" "$out_q"
+check "and that start left the record naming it alone" "[ \"\$(head -1 '$WPID' 2>/dev/null)\" = '$W_PID' ]" "$(cat "$WPID" 2>&1)"
 
 # ---- 2. what is settled stays settled, with ps or without it (L248) ----
 out_c="$(start_under "$PATH" "$W_PID")"
@@ -178,6 +216,24 @@ out_f="$(start_under "$BADPS" "$O_PID")"
 check "and that same process is not started beside when ps cannot say what it is" \
   "[ ! -s '$HITS' ] && line_has \"\$out_f\" 'could not be read' 'Nothing was started' \"ps -o command= -p $O_PID\"" "$out_f"
 end_process "$O_PID"
+
+# The record is read again when the claim finds the file already there, which is what a second
+# starter writing it in between looks like. The first reading here settles that the record names
+# something else, so the start goes on to claim; what the second reading finds then decides.
+start_something_else; R_PID="$LAST_PID"
+turn_ps "sleep 120" "claude-sync watch"
+out_r="$(start_under "$TURNPS" "$R_PID")"
+check "a claim that finds the file already there reads the record a second time" \
+  "[ \"\$(cat '$WORK/turn-count' 2>/dev/null)\" = 2 ]" "$out_r"
+check "a starter whose claim finds a live watcher recorded since its first look does not start, and says that one claimed first" \
+  "[ ! -s '$HITS' ] && line_has \"\$out_r\" \"process $R_PID\" \"claimed $WPID first\" 'Nothing was started'" "$out_r"
+check "and leaves that watcher's record alone" "[ \"\$(head -1 '$WPID' 2>/dev/null)\" = '$R_PID' ]" "$(cat "$WPID" 2>&1)"
+turn_ps "sleep 120" fail
+out_u="$(start_under "$TURNPS" "$R_PID")"
+check "a starter whose claim finds a record it can no longer read does not start beside it" \
+  "[ ! -s '$HITS' ] && line_has \"\$out_u\" 'could not be read' 'Nothing was started' \"ps -o command= -p $R_PID\"" "$out_u"
+check "and never replaces that record, which may be a live watcher's" "[ \"\$(head -1 '$WPID' 2>/dev/null)\" = '$R_PID' ]" "$(cat "$WPID" 2>&1)"
+end_process "$R_PID"
 
 # ---- 3. a process the shell may not signal ----
 # kill -0 exits 1 for a process it may not signal exactly as for one that has gone, and only its
@@ -215,7 +271,7 @@ end_process "$S_PID"
 # ---- 4. a running watcher whose record names a process it cannot read ----
 # The loop asks before every send whether another watcher has replaced it. A stand in fswatch
 # writes an event each time the test lets it, so each answer is read from one event.
-LGO2="$WORK/loop-go2"; LGO3="$WORK/loop-go3"; LEND="$WORK/loop-end"; LOUT="$WORK/loop.out"
+LGO2="$WORK/loop-go2"; LGO3="$WORK/loop-go3"; LGO4="$WORK/loop-go4"; LEND="$WORK/loop-end"; LOUT="$WORK/loop.out"
 cat > "$WORK/fswatch-steps" <<FSEOF
 #!/usr/bin/env bash
 trap '' PIPE
@@ -223,11 +279,14 @@ until_file(){ t0=\$SECONDS; while [ ! -e "\$1" ] && [ \$((SECONDS - t0)) -lt ${H
 echo one
 until_file "$LGO2"; echo two
 until_file "$LGO3"; echo three
+until_file "$LGO4"; echo four
 until_file "$LEND"
 FSEOF
 chmod +x "$WORK/fswatch-steps"
-rm -f "$WPID"; : > "$HITS"
-PATH="$BADPS" CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_FSWATCH="$WORK/fswatch-steps" SYNC_WATCH_PID_FILE="$WPID" \
+rm -f "$WPID" "$LOOP_SILENT"; : > "$HITS"
+check "(fixture) the loop's stand in ps fails until its flag file is there" \
+  "! PATH=\"\$LOOPPS\" ps -o command= -p 1 >/dev/null 2>&1"
+PATH="$LOOPPS" CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_FSWATCH="$WORK/fswatch-steps" SYNC_WATCH_PID_FILE="$WPID" \
   SYNC_WATCH_SEND="printf 'x\n' >> '$HITS'" bash "$SCRIPT" watch > "$LOUT" 2>&1 &
 L_ROOT=$!; LIVE_PIDS="$LIVE_PIDS $L_ROOT"
 # Nothing is printed between this watcher's start and the wait that reaps it but check's own lines,
@@ -249,9 +308,47 @@ printf '%s\n' "$L_ROOT" > "$WPID"
 touch "$LGO3"
 hang_wait '[ "$(grep -c . "$HITS" 2>/dev/null)" -ge 2 ] 2>/dev/null'
 check "and sends again once its own record is back" "[ \"\$(grep -c . '$HITS')\" = 2 ]" "$(cat "$LOUT" 2>&1)"
+# The third kind of ps that has not answered: it exits 0 and prints nothing. The wait ends on the
+# line or on a send, so a loop that read silence as an answer fails here at once.
+touch "$LOOP_SILENT"
+printf '%s\n' "$L_OTHER" > "$WPID"
+touch "$LGO4"
+hang_wait 'grep -qF "printed nothing about it" "$LOUT" 2>/dev/null || [ "$(grep -c . "$HITS" 2>/dev/null)" -ge 3 ] 2>/dev/null'
+check "a watcher whose ps exits 0 and prints nothing about the process its record names sends nothing for that change" \
+  "[ \"\$(grep -c . '$HITS')\" = 2 ]" "$(cat "$LOUT" 2>&1)"
+check "and says so, with the command that printed nothing" \
+  "line_has \"\$(cat '$LOUT')\" 'NOT sent' 'could not be read' \"ps -o command= -p $L_OTHER printed nothing about it\"" "$(cat "$LOUT" 2>&1)"
 touch "$LEND"
 wait "$L_ROOT" 2>/dev/null
 end_process "$L_OTHER"
+
+# ---- 4b. a timer wake whose record names a process it cannot read ----
+# A wake with nothing changed here first asks the shared repo whether main has moved. With the
+# record unread it must not get that far: nothing is sent or received on such a wake, and the
+# answer would be acted on. The stand in fswatch writes nothing, so every wake is a timer wake, and
+# it points the record at another process as soon as it starts, before the first wake can come.
+start_something_else; T_OTHER="$LAST_PID"
+TEND="$WORK/timer-end"; TOUT="$WORK/timer.out"
+cat > "$WORK/fswatch-quiet" <<FSEOF
+#!/usr/bin/env bash
+printf '%s\n' "$T_OTHER" > "$WPID"
+t0=\$SECONDS; while [ ! -e "$TEND" ] && [ \$((SECONDS - t0)) -lt ${HANG_S:-300} ]; do sleep 0.1; done
+FSEOF
+chmod +x "$WORK/fswatch-quiet"
+rm -f "$WPID" "$WR/.watch-idle"; : > "$HITS"
+PATH="$BADPS" CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_FSWATCH="$WORK/fswatch-quiet" SYNC_WATCH_PID_FILE="$WPID" \
+  SYNC_WATCH_POLL=2 SYNC_WATCH_SEND="printf 'x\n' >> '$HITS'" bash "$SCRIPT" watch > "$TOUT" 2>&1 &
+T_ROOT=$!; LIVE_PIDS="$LIVE_PIDS $T_ROOT"
+# Ends on the line or on the record the shared repo's answer leaves, so either way it ends at once.
+hang_wait 'grep -qF "NOT sent" "$TOUT" 2>/dev/null || [ -e "$WR/.watch-idle" ]'
+check "(fixture) the quiet stand in fswatch pointed the record at another process" \
+  "[ \"\$(head -1 '$WPID' 2>/dev/null)\" = '$T_OTHER' ]" "$(cat "$TOUT" 2>&1)"
+check "a timer wake whose record names a process it cannot read sends nothing and says so" \
+  "[ ! -s '$HITS' ] && line_has \"\$(cat '$TOUT')\" 'NOT sent' 'could not be read' \"ps -o command= -p $T_OTHER\"" "$(cat "$TOUT" 2>&1)"
+check "and does not first ask the shared repo whether main has moved" "[ ! -e '$WR/.watch-idle' ]" "$(cat "$WR/.watch-idle" 2>&1)"
+touch "$TEND"
+wait "$T_ROOT" 2>/dev/null
+end_process "$T_OTHER"
 
 # ---- 5. status: the likely cause of mods lagging is what was measured ----
 # status names an installed watcher that is not running as a likely cause of this Mac's mods lagging
@@ -294,6 +391,9 @@ check "with ps failing, status says whether the watcher is running could not be 
   "line_has \"\$st_bad\" 'likely cause' 'could not be read' \"ps -o command= -p $M_PID\" 'exited 1'" "$st_bad"
 check "and does not say it is not running, which nothing measured" \
   "! line_has \"\$st_bad\" 'likely cause' 'installed but not running'" "$st_bad"
+st_silent="$(lag_run status PATH="$SILENTPS")"
+check "with a ps that exits 0 and prints nothing, status says the same, naming the command that printed nothing" \
+  "line_has \"\$st_silent\" 'likely cause' 'could not be read' \"ps -o command= -p $M_PID printed nothing about it\" && ! line_has \"\$st_silent\" 'likely cause' 'installed but not running'" "$st_silent"
 end_process "$M_PID"
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
