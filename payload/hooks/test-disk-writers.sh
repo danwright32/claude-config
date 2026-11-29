@@ -62,15 +62,17 @@ run "$GOOD"
 check "a full set of readings is reported, exit 0" "$([ "$rc" -eq 0 ] && no_trace "$out" && echo ok || echo "exit $rc, said: $out")"
 check "programs running as this user that refused the read are counted as unknown, not zero" \
   "$(grep -qxF '2 running as this user refused the read too: their writes are unknown, not zero.' <<< "$out" && echo ok || echo "said: $out")"
-check "programs that ended while being read are counted and said to be left out" \
-  "$(grep -qxF '7 ended while being read and are left out.' <<< "$out" && echo ok || echo "said: $out")"
+# The bucket also holds a program whose second read was refused or whose owner could not be read, so
+# the line may not claim they all ended.
+check "programs that ended or could not be read again are counted as unknown and said to be left out" \
+  "$(grep -qxF '7 ended or could not be read again, and are left out: their writes are unknown, not zero.' <<< "$out" && echo ok || echo "said: $out")"
 check "a program whose start is not known says so rather than a date" \
   "$(grep -qF 'since start unknown' <<< "$out" && echo ok || echo "said: $out")"
 QUIET="$TMP/quiet.json"
 sed -e 's/"gone": 7, "refused": 2/"gone": 0/' "$GOOD" > "$QUIET"
 run "$QUIET"
 check "and neither line is printed when nothing refused and nothing ended" \
-  "$([ "$rc" -eq 0 ] && ! grep -qE 'refused the read|ended while being read' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+  "$([ "$rc" -eq 0 ] && ! grep -qE 'refused the read|could not be read again' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
 
 # ---- 2. the options it refuses ----
 run "$GOOD" --top 0
@@ -126,6 +128,16 @@ sed -e 's/"lifetime": 88000000000/"lifetime": -Infinity/' "$GOOD" > "$TMP/inf-li
 shape "readings with a lifetime of minus Infinity" "$TMP/inf-lifetime.json" '"lifetime"'
 sed -e 's/"start": 1764000000, "lifetime": 88000000000/"start": 1e20, "lifetime": 88000000000/' "$GOOD" > "$TMP/far-start.json"
 shape "readings with a start far past any date" "$TMP/far-start.json" '"start"'
+# A whole number too large for a float is still a number to json.load, and math.isfinite raises on it.
+for field in seconds free lifetime window start; do
+  python3 -c 'import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8")); big = 10 ** 400; f = sys.argv[2]
+if f in ("seconds",): s[f] = big
+elif f == "free": s["free"][0] = big
+else: s["rows"][0][f] = big
+json.dump(s, open(sys.argv[3], "w", encoding="utf-8"))' "$GOOD" "$field" "$TMP/huge-$field.json"
+  shape "readings with a 401 digit $field" "$TMP/huge-$field.json" "\"$field\""
+done
 
 # ---- 4. a live reading it cannot make ends in one line and exit 2, never a report of nothing ----
 # Free space is read before the process table, so a volume that is not there fails on any machine.

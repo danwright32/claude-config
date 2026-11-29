@@ -151,8 +151,15 @@ LAST_DATE = 253402300799
 
 
 def _number(v):
-    """A finite number: json.load reads NaN and Infinity as floats, which no figure here can be."""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    """A finite number: json.load reads NaN and Infinity as floats, which no figure here can be, and
+    reads a whole number of any length as an int, which math.isfinite cannot convert past about 309
+    digits; such an int is not a number here either, so it is refused like NaN."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return False
+    try:
+        return math.isfinite(v)
+    except OverflowError:
+        return False
 
 
 def _count(v):
@@ -230,7 +237,9 @@ def report(s, top):
     if u.get("refused"):
         out.append("%d running as this user refused the read too: their writes are unknown, not zero." % u["refused"])
     if u["gone"]:
-        out.append("%d ended while being read and are left out." % u["gone"])
+        # Not only programs that ended: also one refused at the second reading, one whose pid now
+        # names another program, and one whose owner could not be read.
+        out.append("%d ended or could not be read again, and are left out: their writes are unknown, not zero." % u["gone"])
     rows = s["rows"]
     in_window = sum(r["window"] for r in rows)
     out.append("")
