@@ -773,9 +773,10 @@ mk_put_back() {  # mk_put_back <name> -> the work tree
   printf '%s' "$w"
 }
 W="$(mk_put_back pb)"
+PB_MAINS="$(git -C "$W" show origin/main:old/keep.ts 2>/dev/null)"
 if [ "$(git -C "$W" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] \
    && [ -z "$(git -C "$W" diff '@{u}' HEAD -- old/keep.ts 2>/dev/null)" ] \
-   && ! git -C "$W" show origin/main:old/keep.ts 2>/dev/null | grep -q "for now"; then check "#3939 put back fixture builds" ok
+   && [ "$PB_MAINS" = "export const k = 1;" ]; then check "#3939 put back fixture builds" ok
 else check "#3939 put back fixture builds" "the branch's merge of main must put back, unchanged from the pushed commit, a line main took out"; fi
 run_push "$W" "git push"
 want_rc 2 "#3939 control: a deferral main took out and the branch's merge put back is refused"

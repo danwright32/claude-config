@@ -5098,7 +5098,9 @@ where all three differ. A diff from that tree holds every line either diff would
 is printed on standard error, ahead of a refusing gate's own words, because the answer that names
 a tree carries none. Where the checkout cannot work out the merge either, or knows no default
 branch, the whole range is judged and the refusal says why; with no default branch known a line
-put back is still not seen, on main's hooks as here. No attribute is read for that merge, a committed `.gitattributes`
+put back is still not seen, on main's hooks as here.
+
+No attribute is read for that merge, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way
 there, and a conflict in it is judged. In this repository the sync tool's own `merge=ours` rule for
 the lesson index files no longer reaches the gates' merge. Only the merge is asked alone: each
