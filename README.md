@@ -9623,14 +9623,18 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   installed is left alone. A render that fails is said on stderr and in the sync log, fails
   nothing else, and leaves the earlier copy as it was.
 - **That one file is kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
-  both directions, so without an exclusion a send would publish one Mac's copy (which holds
-  whatever that Mac's rules import, a list of its own projects included) and an apply would
-  delete the copy from a Mac because the payload does not hold it. `WRITTEN_HERE` in `claude-sync`
+  both directions, so without an exclusion a send would publish one Mac's copy and an apply would
+  delete the copy from a Mac because the payload does not hold it. That copy carries every file
+  the Mac's rules import as a top line of their own and every section the table below does not
+  name, so it can hold text only that Mac has. `WRITTEN_HERE` in `claude-sync`
   holds the one path, `agents/builder.md`, and every reading of the mirrored trees leaves it out:
   the send, the apply, the comparisons either makes first, `status`, and the test for whether a
   tree holds anything to carry, so an agents folder holding only this file still reads as a fresh
-  Mac's empty one. The entry names its tree, so it reaches no other file. A session lists agent
-  types when it starts, so a newly written type is used from the next session on.
+  Mac's empty one. The entry names its tree, so it reaches no other file. It protects the copy in
+  a Mac's config folder. A copy already lying at `payload/agents/builder.md` in a clone is not
+  covered: a send stages the whole payload, so that copy would be published, and
+  `tests/test-builder-type-install.sh` fails while the checkout it runs in holds one. A session
+  lists agent types when it starts, so a newly written type is used from the next session on.
 - **What a builder carries is one table.** `builder-type-rules.tsv` has a row for every section of
   `CLAUDE.md`: `carry`, `leave`, and `drop` or `keep` for one item named by its opening words. A
   section with no row is carried, a `drop` row that matches nothing drops nothing, and a `keep`
@@ -9643,17 +9647,23 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   tells the session to name any memory file in the brief. Nothing enforces the memory half.
 - **A builder's edit is held until it has read the project's file.** Dan chose this on 2026-11-25
   ("Add a guard (Recommended)"). `hooks/builder-project-rules-gate.sh` (PreToolUse, Edit, Write,
-  MultiEdit and NotebookEdit) holds only an agent of the builder type, read from the hook
+  MultiEdit and NotebookEdit) holds an agent of the builder type, read from the hook
   payload's `agent_type` or, where a subagent's payload has none, from the record Claude Code
   writes beside the agent's transcript. The file is the `CLAUDE.md` at the root of the checkout
   the edited file is in (the worktree's own copy in a worktree), or its `AGENTS.md` where it has
   no `CLAUDE.md`; an edit in a project with neither, or outside any repository, passes. It counts
   as read once the agent's own transcript holds a Read tool call on that file whose result came
   back without an error, a read of part of it included. A read through the shell does not count.
-  The refusal names the file. Where the gate cannot tell (no transcript, no file path on the
-  call, a reader that fails) it refuses, naming the file, and it refuses a payload it cannot
-  parse whose text names an agent. A subagent whose type neither source gives is let through
-  with a notice. It does not see a file written by a shell command.
+  The refusal names the file. Where the gate cannot tell whether a builder read it (no
+  transcript, a reader that fails) it refuses, naming the file; where the call gives no file
+  path it refuses and says to read the `CLAUDE.md` at the root of the repository being edited.
+  It never holds the main session. An agent of another type passes in silence, except where the
+  gate cannot read the call at all and so cannot know that no builder is calling: a payload it
+  cannot parse whose text names an agent, and a Mac where `python3` is missing or gives no
+  verdict. Those two hold an agent of any type. A subagent whose type neither source gives is
+  let through with a notice. It does not see a file written by a shell command. Its Python
+  starts isolated (`python3 -I`), so a file in the folder the hook is started in, which can be
+  the project being edited, is never loaded in place of a standard module.
 - **The two UI sections are left out and named instead.** "Progress & Feedback (UI)" and "Building
   UI" are rules only screen work needs, about 5,900 characters every builder read again on each
   request (Dan, 2026-11-25: "Cut the UI sections first"). The head tells a builder whose item

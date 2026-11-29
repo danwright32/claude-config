@@ -1488,7 +1488,11 @@ its text names an agent, because it cannot know that no builder is calling and t
 answer needs no exemption from failing closed; a payload naming no agent is the main session's
 and passes at the first line. The one case let through with a notice is a subagent whose payload
 parses and whose type neither the payload nor the record beside its transcript gives, because
-holding every such agent on no evidence would stop the session's other work.
+holding every such agent on no evidence would stop the session's other work. Its Python starts
+isolated (`python3 -I`), because the folder a hook is started in can be the project being edited,
+and a file there named like a module the check imports (`json.py`, `shlex.py`, a folder named
+`importlib`) would otherwise be loaded in place of the standard one: it would run inside the check
+and could pass a builder that had read nothing, or hold every subagent. The suite plants each.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.

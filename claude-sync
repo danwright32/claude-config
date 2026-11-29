@@ -449,8 +449,11 @@ unset _mv
 # (Recommended)"), and Claude Code reads agent types only from the agents folder, which is mirrored
 # with --delete in both directions. So the one written file is left out of every reading of that
 # tree, on BOTH sides (L390, L625):
-#   a send never stages it, so one Mac's copy is never published. It holds whatever that Mac's
-#   rules import, a list of that Mac's own projects included, and the repository is public;
+#   a send never copies it into the payload, so the copy in a Mac's config folder is never
+#   published. The render carries every file that Mac's rules import as a top line of their own
+#   and every section the renderer's table does not name, so it can hold text only that Mac has,
+#   and the repository is public. This list does nothing for a copy already lying at
+#   payload/agents/builder.md in a clone: a send stages the whole payload, that copy included;
 #   an apply never deletes it, though the payload does not hold it. The protection is this list,
 #   read on the receiving Mac, never something derived from what the payload carries;
 #   and it is not content a tree holds (tree_holds_files), so an agents folder holding only this
@@ -7713,7 +7716,7 @@ write_builder_type(){
     rm -f "$tmp" 2>/dev/null || true
   fi
   echo "claude-sync: the builder agent type at $CLAUDE_HOME/agents/builder.md was NOT written from this Mac's rules, because $why. $(if [ -f "$target" ]; then printf 'The copy already there was left exactly as it was, so builders of that type run on the rules as they stood when it was last written.'; else printf 'There is no copy on this Mac, so sessions here dispatch builders as general purpose agents, as before.'; fi) Nothing else was affected, and the next pull or send tries again. To see why by hand: python3 -I $dir/render-builder-type.py --rules $CLAUDE_HOME --check $target" >&2
-  sync_log_line "the builder agent type was NOT written, because $why"
+  sync_log_line "the builder agent type at $target was NOT written, because $why"
   return 0
 }
 
