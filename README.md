@@ -706,6 +706,10 @@ exits 2. `claude-sync retire --yes` is the inverse of `install-autosync`:
    `install-autosync` replaces, through the same helper `install-autosync` uses for those.
 3. It reads `launchctl list` back and says whether any of them is still loaded, exiting 1 if one is
    or if launchd cannot be read, rather than trusting the unload's exit code.
+4. It names a watcher launchd did not start that is still running, with the command that ends it.
+   When what the process in the watcher's pid file is could not be read, it says `NOT confirmed`
+   and names the command that failed, where it used to say nothing (#3584). Neither changes the
+   exit code, since such a watcher's next send refuses.
 
 It deletes nothing in `~/.claude` or the shared repo, and leaves this Mac's lesson number band and
 lesson counts in the repo for history. Running it again is safe: the first record is kept and it
@@ -1487,7 +1491,16 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
 - **Never twice at once.** The rerun runs with the sync lock released, like every verdict, so it
   takes its own claim, `.hook-tests-rerun` (the lock in `hooks/lib/pid-lock.sh`). A receive that
   finds it held by a live claude-sync names that run's pid and runs nothing. A claim whose pid has
-  gone, or is now some other program after a restart, is taken over.
+  gone, or is now some other program after a restart, is taken over. Who holds it has three
+  answers, held, none, or could not be read (#3584): what the process is comes from `ps`, and a
+  `ps` that fails, is missing or says nothing about a running process used to read as nobody
+  holding it, so the claim was taken from a run that still held it. Now a claim held by a process
+  the shell can signal is left alone, the suite is not run, and the closing line says that it could
+  not be read, naming the `ps` command that failed and how it ended, that this is not the same as
+  no run holding it, and what settles it: that command run where `ps` answers, and
+  `claude-sync recheck` if the process is something else. `claude-sync status` says the same on its
+  hook suite line. A claim held by a process the shell may not signal is still taken over, because
+  `hooks/lib/pid-lock.sh` reads that process as gone before `ps` is asked.
 - **Who is told.** Nobody, for the first stopped run: a rerun usually clears it. A rerun that
   passes replaces the record with the pass; one that FAILS is notified like any failed run. A
   second run stopped at the deadline, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP`
@@ -7588,7 +7601,9 @@ untested says so on the summary's first line and in a second notice,
 such a run is neither compared nor kept as main's baseline. None of it can turn a run red: the tool
 exits 0 and every step it adds continues on an error. `merge-when-ready.sh` reads those notices back
 from each check's annotations before it merges and prints them, so a merge's log says what its green
-did not cover.
+did not cover. Checks that reused an earlier green run of the same tree carry no notice of their own;
+the helper follows them to that run's notice and prints it too, naming the run. With
+`MWR_UNTESTED_SKIP` set it does not follow them, so that run's notice is neither read nor printed.
 
 It also runs, on the merging Mac, what the checks did not test where the pull request touches it
 (Dan's decision of 2026-11-20, "Only suites the change touches"). Once every gate allows the merge,
@@ -9777,6 +9792,26 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   A line that is not JSON, is nested too deep to parse, or carries an id that is not a string is
   counted on its file's MALFORMED line, and the rest of that file is read. Any of these puts
   `complete=no` on END.
+
+  What it counts follows what is sent (claude-config#3646). An attachment is sized by its
+  `rendered` text; one with none (a deferred tools record, most hook successes) is never sent, is
+  left out, and is counted by type on NOT_SENT. The one exception is the prompt snapshot: it has
+  no `rendered` text, yet what it records is sent with every request, so each request carries the
+  newest snapshot's size once (a later one replaces it, never adds to it), on its own SNAPSHOT
+  line. A snapshot holds the system prompt, and holds a tool list only when its `tools` key is
+  there and not null. For the requests after one holding none, no tool list is counted, and
+  SNAPSHOT gives their number as `requests_without_tool_list` beside the system prompt and tool
+  list tokens. Whether those requests were sent tools is not known, so for them the figure is a
+  lower bound. That differs from the issue's wording, which left the snapshot out; leaving it out
+  puts the interactive estimate on PostRoll at 0.68, against 0.84 with it (personal MacBook,
+  2026-11-25, window 25 October to 25 November 2026). Thinking that a
+  transcript stores empty (a signature only) is inferred from the reply's `output_tokens` less
+  what it shows, and reported on its own INFERRED line with the ratio it would give, never inside
+  the KIND line's estimate. HOOK lines list the hooks carried most; one Claude Code recorded only
+  as "command hook N" is named from `--settings` (default `~/.claude/settings.json`) as the Nth
+  command hook of its event across every matcher, a repeated command counted once, and labelled
+  as inferred from today's settings, because adding a hook renumbers those after it. The rule was
+  fitted to refusals, not read from Claude Code, and a project's own hooks may shift it.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`.
 
@@ -9862,7 +9897,8 @@ work, which the drift report already lists. Past the window below, status prints
 which mods are behind and when the oldest change this Mac lacks landed, then the likely causes it
 can read, each only when it is true now: the clone stopped mid rebase, the CI gate holding receives
 (a red or unreadable verdict), a watcher hold, a launch agent not installed, the watcher installed
-but not running, and the clone itself being behind (with when it last received) or level with the
+but not running, or, when whether it is running could not be read, that and the command that
+failed (#3584), and the clone itself being behind (with when it last received) or level with the
 repo but not applied here (what a pull that stops before its apply leaves). The causes are read from
 the clone status runs in, which it names, so run it from the scheduled clone for that clone's
 records.
@@ -10303,6 +10339,21 @@ event without the keys Claude Code carries beside them (`tool`, `tool_use_id`, `
 `hooks/mod-kit/toolargs.ts` (#3190: eight mods took the keys off by hand in twelve places, so a key
 the engine added had to be learned by every copy); a site wanting `tool_use_id` or `agentId` reads
 that one key from the event, and the scan fails a mod line naming both `agentId` and `consent`.
+A read of another mod's noun that Claude Code cut off unanswered at its 10 seconds (measured
+2026-10-05, docs/mods-design.md standing rule 4) is asked once more only through `askedTwice` in
+`hooks/reask.ts`, kept by each guard that asks at `hooks/mod-kit/reask.ts` (#3673: the collision
+guard kept the only copy, and the design round guard, whose reads of mod-kit were cut the same way,
+needed the same). One call a guard judges has one second ask in all: the guard makes it with
+`secondAsk()` where it starts on the call and hands it to every read, the first read left
+unanswered takes it, and a later one fails at once, its words ending "and not asked again, since an
+earlier read in this call had already been asked twice". A second silence fails in the same words
+with "and again when asked a second time" added, and a failure in any other words is not asked
+again. The scan fails a mod that picks that sentence out itself, told by trying and not by a
+spelling: each pattern written in place, and each text handed to `RegExp` or a string search
+(written in place, joined by `+`, or held by a const of the same file), is tried against Claude
+Code's sentence and against others that share its words, and one that finds the first and none of
+the others fails. A mod that only says the words, or reads another service's, passes; text built
+at run time is not followed.
 Text Dan approves in a picker is judged by one check, `askFault` in `hooks/shown.ts`, kept by each
 mod that reads a picker's answer at `hooks/mod-kit/shown.ts` (#3321, built for the lesson picker in
 #3295 and moved here unchanged). Claude Code's dialog cuts a question at 2,000 characters and draws
@@ -10375,7 +10426,8 @@ the engine's, or refuses, which the collision guard turns into a refusal of the 
 list Claude Code itself cuts off, at the limit it gives any call to another mod (10 seconds,
 measured 2026-10-05, docs/mods-design.md standing rule 4), the collision guard asks once more, and
 judges the call on the second answer as it would have on the first; a second silence refuses the
-call, saying the list was asked twice (#3673). After
+call, saying the list was asked twice (#3673). One call has one second ask in all, so a later read
+of the same call left unanswered refuses it at once, saying an earlier read was asked twice. After
 a /clear or a resume, which go on under a new session id with no session start, the new
 conversation's record is made once the /clear's (or the /resume's) own command has run, or at the
 first write or read of the list, never left to the next beat (#735). Never from the classic
@@ -14045,8 +14097,15 @@ the loop has gone
 absent means no watcher has started here since this was added, and the next one starts normally. The
 pid in it is confirmed against what that process actually IS before it is believed, because a stale
 pid is reused by the system constantly and a guard that trusts the number refuses to start over
-something unrelated. It is removed on the way out, and only by the watcher whose own pid it holds,
-so one watcher exiting cannot clear another's record
+something unrelated. That reading has three answers, live, none, or could not be read (#3584): when
+the file names a running process and `ps` fails, is missing or says nothing about it, or the file
+is there and cannot be read, a starting watcher refuses rather than start beside what may be a live
+one, naming the `ps` command that failed and what to remove once that process is seen to be
+something else; a running watcher's loop sends nothing on that wake, says so, and looks again at
+the next one without stepping down. A process the shell may not signal is not read as gone: `ps`
+is asked what it is, and when `ps` cannot say, the message says the shell could not test it either.
+It is removed on the way out, and only by the watcher whose own pid it holds, so one watcher
+exiting cannot clear another's record
 
 </td></tr>
 <tr><td>
