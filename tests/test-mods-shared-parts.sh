@@ -1132,6 +1132,13 @@ if [ -d "$ROOT/payload/mods" ]; then
   out="$(bash "$SHARED" "$ROOT/payload/mods" 2>&1)"; code=$?
   [ "$code" -eq 0 ] && check "no mod in payload/mods keeps its own copy of a shared part" ok \
     || check "no mod in payload/mods keeps its own copy of a shared part" "exit=$code out=$out"
+  # #3924: the manual steps check's cost tests count the steps of the patterns handed through
+  # counted(), so a file of the check that dropped the import would leave its patterns uncounted.
+  listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" uncounted-patterns "$ROOT/payload/mods/manual-steps" | tail -n 1)"
+  for f in hooks/typed.ts hooks/waiting.ts tests/typed-main.ts; do
+    case " ${listed#counted$'\t'} " in *" $f "*) check "#3924: manual-steps' $f hands its patterns through counted()" ok ;;
+      *) check "#3924: manual-steps' $f hands its patterns through counted()" "$listed" ;; esac
+  done
 fi
 
 mods_harness_result

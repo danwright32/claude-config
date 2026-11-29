@@ -1,0 +1,58 @@
+// The counter the cost tests in typed.test.ts count with (tests/regex-work.ts), and the patterns of
+// the check handed through counted() where they run. A count must be of the check as it runs: handed
+// through counted(), every pattern answers as it did without it, and the counter throws on any match
+// the engine would not make.
+import { describe, expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { counted } from '../hooks/counted.ts'
+import { apartFromTyped, typedCommands } from '../hooks/typed.ts'
+import { waitingPhrase } from '../hooks/waiting.ts'
+import { workOf } from './regex-work.ts'
+import * as before from './typed-main.ts'
+import { REPLIES } from './typed-replies.ts'
+import { REPLIES_2 } from './typed-replies-2.ts'
+import { REPLIES_3 } from './typed-replies-3.ts'
+
+type Check = { typedCommands: (text: string) => string[]; apartFromTyped: (text: string, commands: readonly string[]) => string }
+
+describe('workOf', () => {
+  const runs: [string, (s: string) => unknown][] = [
+    ['test', s => counted(/a/).test(s)],
+    ['exec', s => counted(/a/).exec(s)],
+    ['replace', s => s.replace(counted(/a/g), 'b')],
+    ['matchAll', s => [...s.matchAll(counted(/a/g))]],
+    ['split', s => s.split(counted(/a/))],
+    ['search', s => s.search(counted(/a/))],
+    ['match', s => s.match(counted(/a/g))],
+  ]
+  for (const [name, run] of runs) {
+    test(`a pattern run by ${name} is counted, and left as it was once the count ends`, () => {
+      const rx = /a/g
+      const seen: RegExp[] = []
+      expect(workOf(() => run('xaxa'))).toBeGreaterThan(0)
+      expect(workOf(() => seen.push(counted(rx)))).toBe(0)
+      expect([Object.hasOwn(rx, 'exec'), Object.hasOwn(rx, 'constructor'), run('xaxa')]).toEqual([false, false, run('xaxa')])
+    })
+  }
+
+  test('every reply of the three reviews gets the same answers counted as not, from the check as it is and as it was', () => {
+    const texts = [...REPLIES.map(r => r[4]), ...REPLIES_2.map(r => r[3]), ...REPLIES_3.map(r => r[3])]
+    const answers = (check: Check, text: string) => {
+      const commands = check.typedCommands(text)
+      const left = check.apartFromTyped(text, commands)
+      return [commands, left, waitingPhrase(text), waitingPhrase(left)]
+    }
+    let differ = 0
+    for (const text of texts) {
+      for (const check of [{ typedCommands, apartFromTyped }, before]) {
+        const plain = answers(check, text)
+        let got: unknown = null
+        const work = workOf(() => {
+          got = answers(check, text)
+        })
+        if (work <= 0 || JSON.stringify(got) !== JSON.stringify(plain)) differ++
+      }
+    }
+    expect([texts.length, differ]).toEqual([796, 0])
+  })
+})

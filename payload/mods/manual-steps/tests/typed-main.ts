@@ -19,6 +19,7 @@
 
 import type { StepsCard } from '../types/index.d.ts'
 import { dansNow, LATER, LEAD, NOT_DANS, quotedOnLine, sentenceStart } from '../hooks/waiting.ts'
+import { counted } from '../hooks/counted.ts'
 
 // A slash command's name: lower case letters, digits, hyphens and underscores (a connector's command,
 // "/mcp__github__review"), with a plugin's prefix allowed ("/superpowers:brainstorming"). It ends at
@@ -97,7 +98,7 @@ const fences = (plain: string): [number, number][] => {
   let open = -1
   let at = 0
   for (const line of plain.split('\n')) {
-    if (/^[ \t]*(?:```|~~~)/.test(line)) {
+    if (counted(/^[ \t]*(?:```|~~~)/).test(line)) {
       if (open < 0) open = at
       else {
         found.push([open, at + line.length])
@@ -113,7 +114,7 @@ const fences = (plain: string): [number, number][] => {
 // Where the sentence holding the words from `at` to `end` starts and ends.
 const sentenceSpan = (plain: string, at: number, end: number): [number, number] => {
   const rest = plain.slice(end)
-  const stop = rest.search(/[.!?](?=\s|$)|\n/)
+  const stop = rest.search(counted(/[.!?](?=\s|$)|\n/))
   return [sentenceStart(plain.slice(0, at)), stop < 0 ? plain.length : end + stop + 1]
 }
 
@@ -121,11 +122,11 @@ const sentenceSpan = (plain: string, at: number, end: number): [number, number] 
 // of them, when it ends in a colon. Empty when `at` is not in a list, or nothing introduces it.
 const introOf = (plain: string, at: number): string => {
   const lines = plain.slice(0, at).split('\n')
-  if (!ITEM.test(lines.pop() ?? '')) return ''
+  if (!counted(ITEM).test(lines.pop() ?? '')) return ''
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i] as string
-    if (ITEM.test(line) || !line.trim() || /^[ \t]+\S/.test(line)) continue
-    return /:\s*(?:\*\*)?\s*$/.test(line) ? line : ''
+    if (counted(ITEM).test(line) || !line.trim() || counted(/^[ \t]+\S/).test(line)) continue
+    return counted(/:\s*(?:\*\*)?\s*$/).test(line) ? line : ''
   }
   return ''
 }
@@ -134,22 +135,22 @@ const introOf = (plain: string, at: number): string => {
 const handedOver = (plain: string, at: number, end: number, blocks: readonly [number, number][]): boolean => {
   // File text shown in a code block, and a block quote, are shown to Dan, not said to him.
   if (blocks.some(([from, to]) => at >= from && at < to)) return false
-  if (/^[ \t]*>/.test(plain.slice(plain.lastIndexOf('\n', at - 1) + 1, at))) return false
-  if (A_SKILL.test(plain.slice(end))) return false
+  if (counted(/^[ \t]*>/).test(plain.slice(plain.lastIndexOf('\n', at - 1) + 1, at))) return false
+  if (counted(A_SKILL).test(plain.slice(end))) return false
   // A list the line above it says is the session's own, or examples: "Plan:", "What I will do next:".
   const intro = introOf(plain, at)
-  if (intro && !ADDRESSED.test(intro) && (NOT_DANS.test(intro) || PLAN_LABEL.test(intro) || EXAMPLE.test(intro))) return false
+  if (intro && !counted(ADDRESSED).test(intro) && (counted(NOT_DANS).test(intro) || counted(PLAN_LABEL).test(intro) || counted(EXAMPLE).test(intro))) return false
   const [from, to] = sentenceSpan(plain, at, end)
   const sentence = plain.slice(from, to)
-  if (/\?\s*$/.test(sentence)) return false
+  if (counted(/\?\s*$/).test(sentence)) return false
   // Called an example in its own sentence, or in the aside in brackets right after it on its line.
-  const aside = /^[ \t]*\(([^)\n]*)\)/.exec(plain.slice(to))?.[1] ?? ''
-  if (EXAMPLE.test(sentence) || EXAMPLE.test(aside)) return false
+  const aside = counted(/^[ \t]*\(([^)\n]*)\)/).exec(plain.slice(to))?.[1] ?? ''
+  if (counted(EXAMPLE).test(sentence) || counted(EXAMPLE).test(aside)) return false
   // Judged on the command's own clause: an aside in brackets and what follows "then" are other things.
-  const after = plain.slice(end, to).replace(/\([^)\n]*\)/g, ' ')
-  const goesOn = after.search(GOES_ON)
+  const after = plain.slice(end, to).replace(counted(/\([^)\n]*\)/g), ' ')
+  const goesOn = after.search(counted(GOES_ON))
   const clause = plain.slice(from, end) + (goesOn < 0 ? after : after.slice(0, goesOn))
-  return !OFFER.test(clause) && !STANDING.test(clause) && !WEB.test(clause)
+  return !counted(OFFER).test(clause) && !counted(STANDING).test(clause) && !counted(WEB).test(clause)
 }
 
 // What comes before `at` in its sentence: a label, or the clause before "so".
@@ -164,8 +165,8 @@ const ledBy = (plain: string, at: number): string => {
 const imperativeIsDans = (plain: string, at: number, said: string): boolean => {
   if (quotedOnLine(plain.slice(0, at))) return false
   const led = ledBy(plain, at)
-  if (/^so\s/i.test(said) || ADDRESSED.test(led)) return true
-  return !NOT_DANS.test(led) && !LATER.test(led)
+  if (counted(/^so\s/i).test(said) || counted(ADDRESSED).test(led)) return true
+  return !counted(NOT_DANS).test(led) && !counted(LATER).test(led)
 }
 // "You" names Dan, so what the sentence said before it does not make the command Claude's ("The old
 // copy will stay loaded until you run ..."); "remember to" names nobody, so there it still can. A
@@ -173,7 +174,7 @@ const imperativeIsDans = (plain: string, at: number, said: string): boolean => {
 const yoursIsDans = (plain: string, at: number, said: string): boolean => {
   if (quotedOnLine(plain.slice(0, at))) return false
   const led = ledBy(plain, at)
-  return !LATER.test(led) && !(/^remember/i.test(said) && NOT_DANS.test(led))
+  return !counted(LATER).test(led) && !(counted(/^remember/i).test(said) && counted(NOT_DANS).test(led))
 }
 
 // Each pattern with what makes its match one said to Dan.
@@ -189,7 +190,7 @@ const SAID_TO_DAN: readonly [RegExp, (plain: string, at: number, said: string) =
 // The line before a fenced block, blank lines passed over, that introduces it ("with this brief:"),
 // and where that line starts.
 const leadIn = (plain: string, at: number): { said: string; from: number } => {
-  const before = plain.slice(0, at).replace(/\s+$/, '')
+  const before = plain.slice(0, at).replace(counted(/\s+$/), '')
   const from = before.lastIndexOf('\n') + 1
   return { said: before.slice(from), from }
 }
@@ -206,7 +207,7 @@ const handed = (plain: string): Handed[] => {
   const blocks = fences(plain)
   const found: Handed[] = []
   for (const [rx, isDans] of SAID_TO_DAN) {
-    for (const m of plain.matchAll(rx)) {
+    for (const m of plain.matchAll(counted(rx))) {
       const at = m.index ?? 0
       const end = at + m[0].length
       if (!isDans(plain, at, m[0]) || !handedOver(plain, at, end, blocks)) continue
@@ -214,7 +215,7 @@ const handed = (plain: string): Handed[] => {
       found.push({ at, from, to, command: m[1] as string })
     }
   }
-  for (const m of plain.matchAll(FENCED)) {
+  for (const m of plain.matchAll(counted(FENCED))) {
     const at = m.index ?? 0
     // Only a block's opening fence: a closing one followed by a line that starts with a command is not one.
     const block = blocks.find(([from]) => from === at)
@@ -223,14 +224,14 @@ const handed = (plain: string): Handed[] => {
     // typed, a web address or an example is not handed over.
     const { said, from } = leadIn(plain, at)
     const line = said.trim()
-    if (line && (!dansNow(line, line.length) || /^>/.test(line) || /\?\s*$/.test(line) || [OFFER, PAST, WEB, EXAMPLE].some(rx => rx.test(line)))) continue
+    if (line && (!dansNow(line, line.length) || counted(/^>/).test(line) || counted(/\?\s*$/).test(line) || [OFFER, PAST, WEB, EXAMPLE].some(rx => counted(rx).test(line)))) continue
     found.push({ at, from, to: block[1], command: m[1] as string })
   }
-  return found.filter(f => LOWER.test(f.command)).sort((a, b) => a.at - b.at)
+  return found.filter(f => counted(LOWER).test(f.command)).sort((a, b) => a.at - b.at)
 }
 
 // A curly apostrophe is one character, as the straight one is, so positions stay the same.
-const straight = (text: string): string => text.replace(/’/g, "'")
+const straight = (text: string): string => text.replace(counted(/’/g), "'")
 
 /** The slash commands `text` hands Dan to type, each once, in the order first handed over. */
 export const typedCommands = (text: string): string[] => [...new Set(handed(straight(text)).map(f => f.command))]
@@ -254,12 +255,12 @@ export const apartFromTyped = (text: string, commands: readonly string[]): strin
   // In order, each span taken once: a sentence and the code block it introduces overlap.
   for (const f of handed(plain).filter(f => commands.includes(f.command)).sort((a, b) => a.from - b.from)) {
     if (f.from > kept) left += plain.slice(kept, f.from)
-    kept = Math.max(kept, f.to + (REPORTS_BACK.exec(plain.slice(f.to))?.[0].length ?? 0))
+    kept = Math.max(kept, f.to + (counted(REPORTS_BACK).exec(plain.slice(f.to))?.[0].length ?? 0))
   }
   return left + plain.slice(kept)
 }
 
-const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escaped = (s: string) => s.replace(counted(/[.*+?^${}()|[\]\\]/g), '\\$&')
 
 /** Whether an unfinished step of `card` names `command`, in its title, value, actions or location. */
 export const onCard = (card: StepsCard | null, command: string): boolean => {
@@ -268,6 +269,6 @@ export const onCard = (card: StepsCard | null, command: string): boolean => {
   return card.steps.some(s => {
     if (s.finished) return false
     const clicks = Array.isArray(s.clicks) ? s.clicks : s.clicks ? [s.clicks] : []
-    return [s.title, s.value ?? '', s.location ?? '', ...clicks].some(t => rx.test(t))
+    return [s.title, s.value ?? '', s.location ?? '', ...clicks].some(t => counted(rx).test(t))
   })
 }
