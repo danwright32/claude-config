@@ -2136,9 +2136,13 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
     ps__merged_unsure "$start" "$head" "" "a folder to ask git in could not be made (mktemp, or the repository's objects folder), so main's changes could not be told from the branch's"
     return 0
   fi
-  if [ -z "$(ps__alone "$alone" "$objs" rev-list --merges -n 1 "$start..$head" 2>/dev/null)" ]; then
+  # A git that could not answer has not said the range merges nothing, so its exit status is read.
+  out="$(ps__alone "$alone" "$objs" rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    ps__merged_unsure "$start" "$head" "$alone" "git could not list the commits being pushed from this repository's objects alone (exit $rc), as in a shallow clone cut at the last pushed commit, or a repository whose objects are not SHA-1"
     ps__alone_close "$alone"; return 0
   fi
+  if [ -z "$out" ]; then ps__alone_close "$alone"; return 0; fi
   def="$(ps__default_ref)" || def=""
   defc=""
   [ -n "$def" ] && defc="$(git rev-parse --verify --quiet "$def^{commit}" 2>/dev/null)"

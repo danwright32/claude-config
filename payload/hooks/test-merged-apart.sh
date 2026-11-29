@@ -326,7 +326,7 @@ else no "#3908 the throwaway folder is removed once the merge is answered (${rec
 # ---- where the merge cannot be asked alone: judged from a stricter tree, or whole ---------------------
 whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables for the gate's process
   local what="$1" words="$2" w="$TMPROOT/whole.$RANDOM$RANDOM" ans; shift 2
-  cp -R "$T/work" "$w"
+  cp -R "${WC_SRC:-$T/work}" "$w"
   ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
   case "$ans" in
     "whole "*"$words"*) ok ;;
@@ -408,6 +408,49 @@ if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2
   strict_case "a shallow clone cut at the merge base, the reason" "could not be read from this repository's objects alone" "$SH/work"
 else
   no "#3908 fixture: the shallow clone was meant to hold the pushed commit and main's, lack the first commit, and still give the plain merge when git is asked plainly"
+fi
+
+# ---- a git that could not answer has not said the range merges nothing (pull request 3939) -----------
+# The first question asked alone is whether the range holds a merge. A git that fails there used to
+# read as "no merge": the range was judged whole and no reason was given.
+LONEALL="$TMPROOT/loneall"; mkdir -p "$LONEALL"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$LONEALL/git"; chmod +x "$LONEALL/git"
+strict_case "git asked alone fails at every call" "git could not list the commits being pushed" "$T/work" "PATH=$LONEALL:$PATH_BASE"
+LONERL="$TMPROOT/lonerl"; mkdir -p "$LONERL"
+cat > "$LONERL/git" <<FAKE
+#!/bin/bash
+case "\${GIT_DIR:-}" in */ps-merge.*) for a in "\$@"; do [ "\$a" = rev-list ] && exit 128; done ;; esac
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$LONERL/git"
+strict_case "git asked alone fails to list the range, and answers everything else" "git could not list the commits being pushed" "$T/work" "PATH=$LONERL:$PATH_BASE"
+# A shallow clone cut at the pushed commit itself: its parent is not there. Asked alone git cannot
+# list the range, and asked in the checkout it finds no common history to merge on, so there is no
+# second diff and the range is judged whole, with the reason.
+SH3="$TMPROOT/shallow3"
+if git clone -q --depth 3 --branch feat "file://$T/work" "$SH3/work" >/dev/null 2>&1 \
+   && git -C "$SH3/work" update-ref refs/remotes/origin/main "$M" \
+   && git -C "$SH3/work" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main \
+   && git -C "$SH3/work" cat-file -e "$START" 2>/dev/null \
+   && ! git -C "$SH3/work" cat-file -e "$(git -C "$T/work" rev-parse "$START^")" 2>/dev/null; then
+  ok
+  WC_SRC="$SH3/work" whole_case "a shallow clone cut at the pushed commit" "git could not list the commits being pushed"
+else
+  no "#3939 fixture: the clone three commits deep was meant to hold the pushed commit and lack its parent"
+fi
+# A repository whose objects are SHA-256. The throwaway folder says nothing of the object format, so
+# git asked alone reads no object there. Main's hooks set main apart in such a repository; this
+# records the stricter answer given today, main's lines judged as the branch's, with the reason.
+T256="$TMPROOT/template256"
+build_template "$T256" sha256
+START256="$(git -C "$T256/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
+M256="$(git -C "$T256/work" merge-base origin/main HEAD 2>/dev/null)"
+if [ "${#START256}" = 64 ] && [ -n "$M256" ] \
+   && [ "$(git -C "$T256/work" rev-list --merges --count "$START256..HEAD" 2>/dev/null)" = 1 ]; then
+  ok
+  SC_START="$START256" SC_M="$M256" strict_case "a SHA-256 repository" "git could not list the commits being pushed" "$T256/work"
+else
+  no "#3939 fixture: the SHA-256 repository did not build (see $T256/build.log)"
 fi
 
 echo

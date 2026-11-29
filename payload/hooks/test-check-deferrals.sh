@@ -784,6 +784,13 @@ run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
 want_rc 2 "#3939 the same push is refused when TMPDIR names no folder to ask git in"
 want_says "old/keep.ts:2: for now:" "#3939 with no folder the refusal names the line put back"
 want_says "could not set main's changes apart: a folder to ask git in could not be made" "#3939 with no folder the refusal says why the push is judged more strictly"
+# A git that fails when asked alone has not said the range merges nothing.
+mkdir -p "$WORK/lone-fails"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/lone-fails/git"; chmod +x "$WORK/lone-fails/git"
+run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
+want_rc 2 "#3939 the same push is refused when git asked alone fails at every call"
+want_says "old/keep.ts:2: for now:" "#3939 with git failing alone the refusal names the line put back"
+want_says "could not set main's changes apart: git could not list the commits being pushed" "#3939 with git failing alone the refusal says why the push is judged more strictly"
 SHW="$WORK/pb/shallow"
 if git clone -q --depth 4 --branch feat "file://$W" "$SHW" >/dev/null 2>&1 \
    && git -C "$SHW" remote set-url origin "$WORK/pb/origin.git" \
