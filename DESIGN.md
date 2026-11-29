@@ -1499,14 +1499,16 @@ it calls either, and holds an agent's edit where it cannot leave. A transcript t
 by a relative path is still read against that folder, which the check takes from where the hook
 really is: a `PWD` handed down in the environment is believed only as a full path to that folder.
 Where it is not one (bash keeps whatever it was given in a folder that has been removed, and a
-relative spelling in one that exists), such a transcript is not found and a builder's edit is held.
-The same holds where a full path cannot be compared with that folder, because a parent of it
-cannot be searched. No other transcript is read in place of the one not found, since the one
-beside the parent's can be a different file, and a subagent whose payload gives no type is held
-there too: the record that would give its type lies beside that transcript, so the type is not
-known to be missing. A relative path that cannot be placed is read under `/dev/null`, and the
-check asks only whether the path it reads starts there, so a payload that gives a full path under
-`/dev/null` itself is held the same way; each refusal is worded to be true of both.
+relative spelling in one that exists), such a transcript is not found and a builder's edit in a
+project that has the file is held. The same holds where a full path cannot be compared with that
+folder, because a parent of it cannot be searched. No other transcript is read in place of the
+one not found, since the one beside the parent's can be a different file, and a subagent whose
+payload gives no type is held there too, whatever it edits: the record that would give its type
+lies beside that transcript, so the type is not known to be missing. A relative path that cannot
+be placed is read under `/dev/null`, and the check asks only whether the path it reads starts
+with `/dev/null/`, so a payload that gives a full path that starts so is held the same way; each
+refusal is worded to be true of both. A full path that names a place under `/dev/null` by any
+other spelling does not start so, and is read as any other full path is.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.

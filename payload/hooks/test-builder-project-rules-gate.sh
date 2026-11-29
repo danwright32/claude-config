@@ -449,6 +449,11 @@ printf '{"agentType": "builder"}\n' > "$WORK/rb/subagents/agent-a1.meta.json"
 run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/rb.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
 if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"could not tell which agent type"* ]]; then ok
 else bad "started there, a subagent with no type whose transcript is named by a relative path was passed on a builder record and a read beside the parent's (exit $RC: $SAID $ERR)"; fi
+# And whatever it edits: a file outside any repository, which a builder may edit unread, earns a
+# caller whose type could not be told no pass.
+run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/nothing-here.jsonl" "in.file_path=$OUT/notes/pr-body.md" "cwd=$OUT")" env -u PWD
+if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"could not tell which agent type"* ]]; then ok
+else bad "started there, a subagent with no type whose transcript is named by a relative path was let through on an edit outside any repository (exit $RC: $SAID $ERR)"; fi
 # And where a parent of the started folder cannot be searched, so a full path in PWD cannot be
 # compared with it: the transcript there shows no read, and the one beside the parent's does. A
 # user who searches a folder whatever its mode cannot make that state, so it is asked first.
@@ -464,8 +469,8 @@ else
   printf 'SUITE-PART-UNMEASURED %s\n' "a started folder under one that cannot be searched: this user searches a folder whatever its mode, so the check that a PWD naming it is not believed could not fail here"
 fi
 # What those refusals say. The path is shown where it landed, with what lands there, so the words
-# are as true of a payload that gives a full path under /dev/null itself. That one is held the same
-# way, in a folder that can be told, and is never told that its path is a relative one.
+# are as true of a payload that itself gives a full path that starts with /dev/null/. That one is
+# held the same way, in a folder that can be told, and is never told that its path is a relative one.
 run_gone "$swapped" env -u PWD
 if [ "$RC" -eq 2 ] && [[ "$ERR" == *"could not be found at /dev/null/tp/a.jsonl, where a relative path lands when the folder this hook was started in could not be told"* ]]; then ok
 else bad "a builder whose relative transcript path could not be placed is told where the transcript was looked for and what lands there (exit $RC: $ERR)"; fi

@@ -22,8 +22,9 @@
 # (L506). A subagent whose type neither source gives is let through, SAYING SO, since it cannot be
 # held as a builder on no evidence. One whose record could not be looked for is held instead: its
 # transcript is named by a relative path and the folder to read that against could not be told
-# (below), or by a path under /dev/null, where such a relative path lands, so its type is not
-# known to be missing. The main session always passes in silence.
+# (below), or by a path that starts with /dev/null/, where such a relative path lands, so its type
+# is not known to be missing. It is held whatever it edits. The main session always passes in
+# silence.
 # Every other agent type passes in silence too, except where this check cannot read the call at
 # all (below): then it cannot know the caller is not a builder, and it holds whatever agent is
 # calling.
@@ -79,7 +80,8 @@ case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
 # in: bash keeps one handed down in the environment when it names that folder by a relative path,
 # which names another folder once the hook has left, and keeps any at all, or none, when the folder
 # has been removed. Otherwise a relative path is read against a place that holds no file, and the
-# transcript is not found. No other transcript is read in its place, so the edit is held.
+# transcript is not found. No other transcript is read in its place, so a builder is held on an
+# edit in a project that has the file.
 STARTED_IN="${PWD-}"
 case "$STARTED_IN" in /*) [ "$STARTED_IN" -ef . ] || STARTED_IN=/dev/null ;; *) STARTED_IN=/dev/null ;; esac
 cd / || { echo "HELD (builder-project-rules-gate.sh): this check could not leave the folder it was started in, so it holds an edit it cannot check. Stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2; exit 2; }
@@ -117,8 +119,8 @@ def placed(p):
 # The agent own transcript, never the parent one. A relative path that could not be placed lands
 # under /dev/null and stays the answer: the transcript beside the parent one is another file, and
 # read in its place it could pass a builder on a transcript the payload did not name. Only the
-# start of the path is asked, so a full path the payload gives under /dev/null is held the same
-# way, and each refusal is worded to be true of both.
+# start of the path is asked, so a full path the payload gives that starts with /dev/null/ is held
+# the same way, and each refusal is worded to be true of both.
 UNPLACED = "/dev/null/"
 own = ""
 if "agent_id" in d:
