@@ -380,6 +380,15 @@ runbash "cd /n1-3872 && bash rel.sh" "$FIX/dev"
 allowed "F8 control: a script file behind && after a cd that fails never runs"
 runbash "cd /n1-3872; bash list.sh" "$FIX/dev"
 allowed "F8 control: after a cd that fails, a file that is in neither folder is left to the check after the call"
+# A redirect split over two lines is a text the reader will not vouch for, so neither reading of
+# the folder changes is made: the script file is then read from every folder a cd names.
+runbash "cd $ELSE; echo x >\\
+> $ELSE/log.txt; bash rel.sh" "$FIX/dev"
+refused "F8 a script file run after a cd, in a command whose folder changes could not be read, is read where the session is too"
+says "F8 and that refusal names the file the script writes" "$FIX/dev/payload/hooks/x.sh"
+runbash "cd $ELSE; echo x >\\
+> $ELSE/log.txt; bash list.sh" "$FIX/dev"
+allowed "F8 control: in such a command, a file that is only in the folder the cd names is left to the check after the call"
 
 echo "F9: a find that xargs runs, fed by a here string or a process substitution"
 
