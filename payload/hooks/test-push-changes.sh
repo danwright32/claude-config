@@ -555,6 +555,13 @@ NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "$(printf "lib/z\303\2
 mark_name_case "$NM" "git push" "a new file whose name is the deleted mark and a space, which git prints in quotes"
 NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted) "')"
 mark_name_case "$NM" "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
+# A path the range REMOVES whose own name ends in a mark: its line would carry the mark twice and
+# read as another path removed. No list and no note there either, on a plain push and where the
+# command's own commit removes it.
+NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted)" && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the odd name"')"
+mark_name_case "$NM" "git push" "a removed path whose name ends in the deleted mark"
+NM="$(mk_net 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && printf "x\n" > lib/own.js && git add lib && git commit -qm "own" && git rm -q "zz/old.sh (deleted)"')"
+mark_name_case "$NM" "git commit -m rm && git push" "a path named like the deleted mark that the command's commit removes"
 # The control for the quotes: a path git prints in quotes that the range removes carries its mark
 # after the closing quote, and is listed.
 NM="$(mk_net 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh")" && git add zz && git commit -qm "a script" && git push -q origin HEAD && git rm -q "$(printf "zz/caf\303\251.sh")" && printf "x\n" > lib/own.js && git add lib && git commit -qm "remove the script"')"

@@ -441,6 +441,9 @@ mark_more_case 'printf "z = 1\n" > "$(printf "lib/z\303\251d.py (deleted)")" && 
   "git push" "a new file named like the deleted mark that git prints in quotes"
 mark_more_case 'printf "z = 1\n" > "lib/zed.py (deleted) "' \
   "git add -A && git commit -m odd && git push" "a file whose name is the deleted mark and a space that the command's commit takes"
+# A path the range REMOVES whose own name ends in a mark: its line would carry the mark twice.
+mark_more_case 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted)" && printf "y = 2\n" > lib/more.py && git add lib && git commit -qm "remove the odd name"' \
+  "git push" "a removed path whose name ends in the deleted mark"
 # awk failing where the list is checked against the code read is a fault, not a push no list fits:
 # no note, the judge reads what it read before there was a note, and a pass says so.
 FAKE_AWK_3901="$TMPROOT/fake-awk-3901"; mkdir -p "$FAKE_AWK_3901"
