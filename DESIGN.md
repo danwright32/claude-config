@@ -2715,7 +2715,8 @@ two stand in ordinary text far more often than in a patch.
 A name that is a payload path is judged as a write to it, and the patch as a write the gate
 cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
 through in a builder's own worktree. A patch applied inside a payload folder (the folder `git
-apply --directory` names is read as that folder), and one whose names cannot be read (a value, an
+apply --directory` names is read as that folder, with the option spelled in full or cut short the
+way git and `patch` take it, `--dir=payload`), and one whose names cannot be read (a value, an
 escape, or no name at all), are refused the same way. A `git apply` or `patch` that names no
 patch file and is fed by no command of its own pipeline stands in a group, a subshell, an `if` or
 a string a shell runs and takes what that is fed; which heredoc or echo that is, is not followed,

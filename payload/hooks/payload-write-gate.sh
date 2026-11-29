@@ -1372,6 +1372,19 @@ PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
 PAYLOAD_NAME = re.compile(r"(?i)(?:^|/)payload/")
 # The options of git apply that take a value as a word of its own, which is then no patch file.
 APPLY_VALUED = ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor", "-p", "-C")
+APPLY_LONG = tuple(o for o in APPLY_VALUED if o.startswith("--"))
+LONG_START = re.compile(r"--[A-Za-z][A-Za-z-]*\Z")
+
+def long_option(word, names):
+    """The first of names that word spells, in full or cut short, with or without =value, or
+    None. git and patch take a long option cut short at any letter, and refuse a spelling that
+    more than one option starts with: such a spelling is read here as the one in names."""
+    opt = word.split("=", 1)[0]
+    if LONG_START.match(opt):
+        for name in names:
+            if name.startswith(opt):
+                return name
+    return None
 
 def patch_names(text):
     """Every file name a patch in text gives, as written but for the quotes around it."""
@@ -1427,6 +1440,16 @@ def patch_command(member):
                 before.append(a.split("=", 1)[1])
             elif a in APPLY_VALUED:
                 i += 1
+            elif long_option(a, APPLY_LONG):
+                # Cut short. With no = its value is the next word, which is then no patch file;
+                # a next word that opens on a dash is still read as an option as well, so a
+                # folder option written there is never lost.
+                folder = long_option(a, APPLY_LONG) == "--directory"
+                if "=" in a:
+                    before += [a.split("=", 1)[1]] if folder else []
+                elif i < len(rest):
+                    before += [rest[i]] if folder else []
+                    i += 0 if rest[i].startswith("-") else 1
             elif not a.startswith("-") and not own_input(a):
                 files.append(a)
         return folders, before, bool(files)
@@ -1443,6 +1466,13 @@ def patch_command(member):
             named = named or (i + 1 < len(args) and not own_input(args[i + 1]))
         elif a.startswith("--input=") or re.match(r"-i.", a):
             named = named or not own_input(a.split("=", 1)[1] if a.startswith("--") else a[2:])
+        elif long_option(a, ("--directory",)):
+            # Cut short. The option that names the patch file is not read cut short: in doubt
+            # the command names no file.
+            if "=" in a:
+                folders.append(a.split("=", 1)[1])
+            elif i + 1 < len(args):
+                folders.append(args[i + 1])
     return folders, [], named
 
 def typed_patch(dirs, members, bodies):
