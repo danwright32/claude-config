@@ -1050,9 +1050,11 @@ orphan_note(){
     [ "$shown" -le 10 ] && echo "  $_name (pid $_pid): running $_age, $_share% of one processor on average"
   done <<< "$found"
   [ "$shown" -gt 10 ] && echo "  and $((shown - 10)) more, listed by the command below."
-  echo "Whether to stop any of them is Dan's decision, and nothing here stops anything. To see what each one is (this only reads):"
+  echo "Whether to stop any of them is Dan's decision, and nothing here stops anything. To list them again (this only reads):"
+  # By short name, never the command line: what a session runs here lands in its transcript, and an
+  # argument can hold a secret.
   echo '```'
-  echo "ps -o pid,ppid,etime,time,command -p $pids"
+  echo "ps -o pid,ppid,etime,time,ucomm -p $pids"
   echo '```'
 }
 

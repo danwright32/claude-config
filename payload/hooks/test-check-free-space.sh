@@ -1628,7 +1628,13 @@ check "and the warning names it, by program and process id" \
 check "and says how long it has run, with its units, and its share of one processor" \
   "$(grep -qxF '  bash (pid 7001): running 1h 30m, 28.0% of one processor on average' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
 check "and hands over a command that only reads, naming the process ids it found" \
-  "$(grep -qxF 'ps -o pid,ppid,etime,time,command -p 7001' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+  "$(grep -qxF 'ps -o pid,ppid,etime,time,ucomm -p 7001' <<< "$runner_msg" && echo ok || echo "said: $runner_msg")"
+# A session that runs the handed command copies what it prints into its transcript, so it asks for
+# the short name, never the command line whose arguments can hold a secret.
+handed_ps="$(grep -E '^ps -o ' <<< "$runner_msg")"
+handed_fields="${handed_ps#ps -o }"; handed_fields="${handed_fields%% *}"
+check "and the handed command asks ps for the short name, never the command line with its arguments" \
+  "$([ "$handed_ps" = 'ps -o pid,ppid,etime,time,ucomm -p 7001' ] && [ "$handed_fields" = pid,ppid,etime,time,ucomm ] && echo ok || echo "handed: '$handed_ps', fields: '$handed_fields'")"
 # The warning names; whether to stop a process is Dan's decision, so no stopping command is handed
 # over and no sentence tells anybody to stop one (#3561's second open question).
 check "and hands over no command that stops or signals a process" \
@@ -1717,7 +1723,7 @@ cap_named="$(grep -E '^  [^ ].* \(pid [0-9]+\): ' <<< "$cap_msg" | sed -E 's/.*\
 check "19 parentless runners name the first 10 and say how many more there are" \
   "$([ "$PROBE_RC" -eq 3 ] && [ "$cap_named" = "$(seq 7101 7110 | paste -sd, -)" ] && grep -qxF '  and 9 more, listed by the command below.' <<< "$cap_msg" && echo ok || echo "exit $PROBE_RC, named: $cap_named, said: $cap_msg")"
 check "and the command that reads them names all 19" \
-  "$(grep -qxF "ps -o pid,ppid,etime,time,command -p $cap_pids" <<< "$cap_msg" && echo ok || echo "said: $cap_msg")"
+  "$(grep -qxF "ps -o pid,ppid,etime,time,ucomm -p $cap_pids" <<< "$cap_msg" && echo ok || echo "said: $cap_msg")"
 
 # A falling verdict names it too: that is the warning the 11-24 disk would have raised first.
 S_PS_FALL="$TMPROOT/state-ps-fall"; mkdir -p "$S_PS_FALL"
@@ -2112,7 +2118,7 @@ check "and the skill's swap step runs the very top command the warning prints" \
 
 # And the skill names a process left running with no parent, with the same read only ps the warning
 # hands over, read from the warning's own output with its process ids taken off (claude-config#3561).
-orphan_ps="$(grep -F 'ps -o pid,ppid,etime,time,command -p ' <<< "$runner_msg" | sed 's/ -p .*/ -p/')"
+orphan_ps="$(grep -F 'ps -o pid,ppid,etime,time,ucomm -p ' <<< "$runner_msg" | sed 's/ -p .*/ -p/')"
 check "and the skill's step for a process with no parent reads it with the very ps the warning prints" \
   "$([ -n "$orphan_ps" ] && grep -qF "$orphan_ps" "$SKILL" 2>/dev/null && echo ok || echo "warning prints '$orphan_ps', not found in $SKILL")"
 
