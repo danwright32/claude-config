@@ -431,6 +431,14 @@ printf '{"agentType": "general-purpose"}\n' > "$WORK/gp/subagents/agent-a1.meta.
 run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/gp.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
 if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"relative path"* ]]; then ok
 else bad "started there, a subagent with no type whose transcript is named by a relative path was passed on the record beside the parent's (exit $RC: $SAID $ERR)"; fi
+# Nor on a record beside the parent's that says builder, with a transcript there that shows the
+# read: that one is another file, and the caller is held as before.
+mkdir -p "$WORK/rb/subagents"
+transcript "$WORK/rb/subagents/agent-a1.jsonl" "Read|$P/CLAUDE.md|ok"
+printf '{"agentType": "builder"}\n' > "$WORK/rb/subagents/agent-a1.meta.json"
+run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/rb.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
+if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"could not tell which agent type"* ]]; then ok
+else bad "started there, a subagent with no type whose transcript is named by a relative path was passed on a builder record and a read beside the parent's (exit $RC: $SAID $ERR)"; fi
 # And where a parent of the started folder cannot be searched, so a full path in PWD cannot be
 # compared with it: the transcript there shows no read, and the one beside the parent's does. A
 # user who searches a folder whatever its mode cannot make that state, so it is asked first.
