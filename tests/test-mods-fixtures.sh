@@ -228,6 +228,8 @@ case "$1 $2" in
       *redtest-five*)
         printf '\ntests/five.test.ts:\n'; fail_rows 5 five
         printf '\n 0 pass\n 5 fail\nRan 5 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-zero*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 2 zero; printf '\n 2 pass\n 0 fail\n'; exit 1 ;;
       *redtest-between*)
         printf '\ntests/a.test.ts:\n'; pass_rows 3 between
         printf '\ntests/b.test.ts:\nerror: Cannot find module "./gone" from "tests/b.test.ts"\n'; exit 1 ;;
@@ -241,6 +243,7 @@ mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts";
 mkmod "$M3D" redtest-four; printf 'x\n' > "$M3D/redtest-four/hooks/a.test.ts"
 mkmod "$M3D" redtest-between; printf 'x\n' > "$M3D/redtest-between/hooks/a.test.ts"
 mkmod "$M3D" redtest-five; printf 'x\n' > "$M3D/redtest-five/hooks/a.test.ts"
+mkmod "$M3D" redtest-zero; printf 'x\n' > "$M3D/redtest-zero/hooks/a.test.ts"
 K3D="$TMPROOT/kept-3d"
 out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
@@ -285,6 +288,14 @@ esac
 case "$line" in
   *"(pass)"*) check "#3924 and names no test that passed though their names say refused" "line=$line" ;;
   *) check "#3924 and names no test that passed though their names say refused" ok ;;
+esac
+# A run that exits 1 while its count says 0 fail: the count is no reason, so the line gives the exit
+# code rather than reading as nothing failed.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-zero failed claude plugin test')"
+case "$line" in
+  *"plugin test: 0 fail"*) check "#3924 a count of 0 fail is never the reason, the exit code is" "line=$line" ;;
+  *"exit 1"*) check "#3924 a count of 0 fail is never the reason, the exit code is" ok ;;
+  *) check "#3924 a count of 0 fail is never the reason, the exit code is" "line=$line" ;;
 esac
 # Every line check-mods prints about the mod after its failure line, up to the next mod's.
 detail_of(){   # $1 = mod name -> the lines printed under its failure line

@@ -908,9 +908,9 @@ fi
 
 # The engine's verdict lines: the test runner's (fail) rows and its count of failures first, else
 # the lines naming a failure, a few at most. A passing row is never a verdict, since a test's name
-# can hold any of those words and passing rows print before a later file's failure (#3924). When
-# there is no such line, the exit code and the last lines of output instead, never an empty reason
-# (#740).
+# can hold any of those words and passing rows print before a later file's failure (#3924), and nor
+# is a count of none, which would read as nothing failed. When there is no such line, the exit code
+# and the last lines of output instead, never an empty reason (#740).
 reason(){   # $1 = output  $2 = exit code
   local r n
   r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
@@ -919,7 +919,7 @@ reason(){   # $1 = output  $2 = exit code
     [ "$n" -le 3 ] || r="$r; and $((n - 3)) more failing test$([ "$n" -eq 4 ] || printf s)"
     r="$r$(printf '%s\n' "$1" | grep -E '^ *[0-9]+ fail$' | sed -n '1p' | sed 's/^ */; /')"
   fi
-  [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) ' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
+  [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) |^ *0 (fail|errors?)$' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
   [ -n "$r" ] || r="no verdict line; exit $2, last output: $(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
   printf '%s' "$r"
 }
