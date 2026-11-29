@@ -88,6 +88,11 @@ run "$GOOD" --top 1
 w_first="$(grep -A2 'Written in those' <<< "$out")"
 check "--top 1 lists only the highest writer in the window" \
   "$([ "$rc" -eq 0 ] && grep -qF 'Photo-Editor' <<< "$w_first" && ! grep -qF 'sync-client' <<< "$w_first" && echo ok || echo "exit $rc, said: $out")"
+# The readings list the programs in neither order, so an unsorted list fails this as a reversed one does.
+run "$GOOD"
+life_order="$(awk '/since each started/ { on = 1; next } on { print $NF }' <<< "$out" | tr '\n' ' ')"
+check "the lifetime list runs from the highest writer to the lowest" \
+  "$([ "$rc" -eq 0 ] && [ "$life_order" = "Photo-Editor sync-client quiet " ] && echo ok || echo "exit $rc, order: $life_order")"
 
 # ---- 3. a readings file it cannot use ends in one line and exit 2, never a traceback ----
 # shape <name> <file> <what the message must contain>
@@ -314,6 +319,39 @@ check "and the total accounts for every program seen at either reading" \
   "$(sums "$out" && grep -qF 'Read 2 of 4 programs.' <<< "$out" && grep -qF '5500 MB in all' <<< "$out" && echo ok || echo "said: $out")"
 check "and with the new program read, what was read accounts for the fall, so no line says otherwise" \
   "$(! grep -qF 'the fall is larger than what could be read' <<< "$out" && echo ok || echo "said: $out")"
+
+# Every bucket at once: pid 10 writes 500 MB in the window; 11 runs as root and 14 as another system
+# user; 12 ends during the window; 13 ends and its pid is taken by a program started since; 15 wrote
+# much once and nothing now; 16 runs as this user and refuses the read; 17's count goes backwards.
+TABLE="$TMP/table-all.json"
+printf '%s\n' '{"free": [60000000000, 59000000000], "readings": [' \
+  ' {"10": {"uid": "me", "start": 500, "w": 100000000}, "11": {"uid": 0, "start": 400, "w": null},' \
+  '  "12": {"uid": "me", "start": 450, "w": 50000000}, "13": {"uid": "me", "start": 300, "w": 9000000000},' \
+  '  "14": {"uid": 205, "start": 300, "w": null}, "15": {"uid": "me", "start": 200, "w": 7000000000},' \
+  '  "16": {"uid": "me", "start": 250, "w": null}, "17": {"uid": "me", "start": 100, "w": 2000000000}},' \
+  ' {"10": {"uid": "me", "start": 500, "w": 600000000}, "11": {"uid": 0, "start": 400, "w": null},' \
+  '  "13": {"uid": "me", "start": 999, "w": 10000},' \
+  '  "14": {"uid": 205, "start": 300, "w": null}, "15": {"uid": "me", "start": 200, "w": 7000000000},' \
+  '  "16": {"uid": "me", "start": 250, "w": null}, "17": {"uid": "me", "start": 100, "w": 1000000000}}]}' > "$TABLE"
+drive "$TABLE"
+check "the reading sleeps the seconds asked for, between free space read before and after" \
+  "$([ "$rc" -eq 0 ] && grep -qE ' slept=\[10\]$' <<< "$out" && grep -qx 'free=60000000000,59000000000' <<< "$out" && echo ok || echo "exit $rc, said: $out")"
+check "a program's window is its count at the second reading less its count at the first" \
+  "$(grep -qx 'row pid=10 window=500000000 lifetime=600000000' <<< "$out" && echo ok || echo "said: $out")"
+check "a program that wrote nothing in the window is still read, with a window of 0" \
+  "$(grep -qx 'row pid=15 window=0 lifetime=7000000000' <<< "$out" && echo ok || echo "said: $out")"
+check "root's, another system user's and a refusing program of this user's each go to their own bucket" \
+  "$(grep -qE '^total=9 read=3 root=1 other=1 gone=3 refused=1 new=0 ' <<< "$out" && echo ok || echo "said: $out")"
+check "and none of them is a row, so none is counted as zero writes" \
+  "$(! grep -qE '^row pid=(11|14|16) ' <<< "$out" && echo ok || echo "said: $out")"
+check "a reused pid is a new program with its whole count, never a negative or a huge figure" \
+  "$(grep -qx 'row pid=13 window=10000 lifetime=10000 new' <<< "$out" && ! grep -qE '^row .*window=-' <<< "$out" && echo ok || echo "said: $out")"
+check "a count that goes backwards is left out, never a negative window in the total" \
+  "$(! grep -qE '^row pid=17 ' <<< "$out" && grep -qF '500 MB in all' <<< "$out" && echo ok || echo "said: $out")"
+check "the buckets add up to every program seen at either reading, and the report says each" \
+  "$(sums "$out" && grep -qF 'Read 3 of 9 programs. 2 could not be read without a password (1 run as root, 1 as other system users)' <<< "$out" \
+    && grep -qxF '1 running as this user refused the read too: their writes are unknown, not zero.' <<< "$out" \
+    && grep -qxF '3 ended or could not be read again, and are left out: their writes are unknown, not zero.' <<< "$out" && echo ok || echo "said: $out")"
 
 # ---- 8. a fall much larger than what the programs read wrote is said so, with both figures ----
 sed -e 's/"free": \[60000000000, 59000000000\]/"free": [60000000000, 54000000000]/' "$GOOD" > "$TMP/big-fall.json"
