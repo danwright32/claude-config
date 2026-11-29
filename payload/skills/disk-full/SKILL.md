@@ -177,12 +177,13 @@ lsof -b -w +c 0 -n -P +L1 | awk 'NR > 1 && $5 == "REG" { s[$1 " pid " $2] += $7;
 
 It too reads only Dan's programs, and says nothing about root's, with no error to show it left
 them out. For one program, by the pid either command printed, this totals what it holds open by
-folder, at most three levels deep and a home folder shown as `~`, which is where a temp folder full
+folder, at most three levels deep, a home folder shown as `~` and any folder named as the login
+shown as `<login>`, on any disk, which is where a temp folder full
 of files that still have their names shows. It prints no file name and no login name, since what a
 session runs lands in its transcript:
 
 ```bash
-lsof -b -w -a -n -P -p <pid> | awk 'NR > 1 && $5 == "REG" { i = index($0, " /"); n = (i > 0) ? split(substr($0, i + 1), p, "/") : 0; if (n > 4 && p[2] == "Users") { k = "~"; for (j = 4; j < n && j < 6; j++) k = k "/" p[j] } else k = (n > 4) ? "/" p[2] "/" p[3] "/" p[4] : "(other)"; s[k] += $7; c[k]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, c[k], k }' | sort -rn | head -10
+lsof -b -w -a -n -P -p <pid> | awk 'NR > 1 && $5 == "REG" { i = index($0, " /"); n = (i > 0) ? split(substr($0, i + 1), p, "/") : 0; if (n > 4 && p[2] == "Users") { k = "~"; for (j = 4; j < n && j < 6; j++) k = k "/" (p[j] == $3 ? "<login>" : p[j]) } else if (n > 4) { k = ""; for (j = 2; j <= 4; j++) k = k "/" (p[j] == $3 ? "<login>" : p[j]) } else k = "(other)"; s[k] += $7; c[k]++ } END { for (k in s) printf "%8.0f MB in %d files  %s\n", s[k] / 1e6, c[k], k }' | sort -rn | head -10
 ```
 
 Every `lsof` here carries `-b`, so a network volume that has stopped answering cannot stall it, and

@@ -231,7 +231,8 @@ for want in 'python3 ~/.claude/hooks/lib/disk-writers.py' 'memory_pressure | tai
 done
 # The lsof commands. What a session runs lands in its transcript, so the two it runs print no file
 # name and no login name: one totals deleted files held open per program, the other totals one
-# program's open files per folder, a home folder shown as ~. A listing by file name is Dan's to type
+# program's open files per folder, a home folder shown as ~ and any path piece equal to lsof's USER
+# column, on any disk, as <login>. A listing by file name is Dan's to type
 # with the ! prefix. Every one carries -b, so a network volume that has stopped answering cannot
 # stall it, and -w, so no warning naming a mount point is printed. Each is found by how it starts,
 # run as written further down where it can be, and pinned to the exact text step 4 shows by its
@@ -243,7 +244,7 @@ dan_line="$(grep -m 1 -E '^! lsof -b -w -a -n -P -p <pid> ' <<< "$writer_code")"
 check "the writer step runs the held files total, exactly the command this suite checks" \
   "$([ "$(cksum <<< "$held_line")" = '1837232333 203' ] && echo ok || echo "the line is: $held_line")"
 check "the writer step runs the one program folder total, exactly the command this suite checks" \
-  "$([ "$(cksum <<< "$folder_line")" = '2752324355 405' ] && echo ok || echo "the line is: $folder_line")"
+  "$([ "$(cksum <<< "$folder_line")" = '26833054 488' ] && echo ok || echo "the line is: $folder_line")"
 check "the writer step hands Dan the listing by file name, with the ! prefix, exactly the command this suite checks" \
   "$([ "$(cksum <<< "$dan_line")" = '1226215137 77' ] && grep -qF "awk '\$5 == \"REG\"'" <<< "$dan_line" && echo ok || echo "the line is: $dan_line")"
 check "and runs no other lsof: those three are every lsof in its blocks" \
@@ -361,16 +362,22 @@ printf '%s\n' 'COMMAND    PID    USER   FD   TYPE DEVICE  SIZE/OFF    NODE NAME'
   'Photo\x20E 4242 someone  17u   REG   1,15   7000000    9996 /Users/<login>/top-level-file.bin' \
   'Photo\x20E 4242 someone  cwd   DIR   1,15       640       2 /' \
   'Photo\x20E 4242 someone  18u   REG   1,15   1000000    1111 (revoked)' \
-  'Photo\x20E 4242 someone  19u   REG   1,15   2000000    1112 /tmp/x' > "$TMP/lsof-open.txt"
+  'Photo\x20E 4242 someone  19u   REG   1,15   2000000    1112 /tmp/x' \
+  'Photo\x20E 4242 someone  20u   REG   1,15   6000000    2001 /Volumes/Backup Disk/someone/x/y.bin' \
+  'Photo\x20E 4242 someone  21u   REG   1,15   5000000    2002 /opt/someone/x/y.bin' \
+  'Photo\x20E 4242 someone  22u   REG   1,15   4000000    2003 /Users/<login>/someone/z/w.bin' > "$TMP/lsof-open.txt"
 rm -f "$TMP/lsof-ran"
 f_out="$(PATH="$TMP/bin:$PATH" LSOF_STUB_RAN="$TMP/lsof-ran" LSOF_STUB_OUT="$TMP/lsof-open.txt" bash -c "${folder_line//<pid>/4242}" 2>&1)"
 f_want="$(printf '%s\n' '    1000 MB in 2 files  /private/var/folders' '      50 MB in 1 files  ~/Pictures/Catalog Folder' \
   '      20 MB in 1 files  ~/Pictures' '      10 MB in 3 files  (other)' '      10 MB in 1 files  ~/a/b' \
-  '       3 MB in 1 files  /Applications/Photo Editor.app/Contents')"
+  '       6 MB in 1 files  /Volumes/Backup Disk/<login>' '       5 MB in 1 files  /opt/<login>/x' \
+  '       4 MB in 1 files  ~/<login>/z' '       3 MB in 1 files  /Applications/Photo Editor.app/Contents')"
 check "the folder total, run as written on made up lsof output, totals by folder at most three levels deep, a home folder as ~" \
   "$([ -f "$TMP/lsof-ran" ] && [ "$f_out" = "$f_want" ] && echo ok || echo "stub ran: $([ -f "$TMP/lsof-ran" ] && echo yes || echo no), said: $f_out")"
+# The login is lsof's USER column, someone here. A path piece equal to it, under /Users or anywhere
+# else, is printed as <login>, so <login> shows on exactly the three lines holding such a piece.
 check "and prints no file name and no login name" \
-  "$(! grep -qE 'someone|<login>|\.tmp|\.lrcat|\.jpg|\.bin|/tmp/x|revoked' <<< "$f_out$h_out" && echo ok || echo "said: $f_out $h_out")"
+  "$(! grep -qE 'someone|\.tmp|\.lrcat|\.jpg|\.bin|/tmp/x|revoked' <<< "$f_out$h_out" && [ "$(grep -c '<login>' <<< "$f_out$h_out")" -eq 3 ] && echo ok || echo "said: $f_out $h_out")"
 
 echo ""
 echo "passed: $pass, failed: $fail"
