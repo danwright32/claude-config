@@ -1206,8 +1206,9 @@ h_pair "a script of any name sourced with a dot after --" ". -- sends3600.sh" ".
 h_pair "a shell script that runs the file it is handed, handed one named with a dash" "bash runs3600.sh -sends3600.sh" "bash runs3600.sh -calm3600.sh"
 h_pair "the same script run by its path" "./runs3600.sh -sends3600.sh" "./runs3600.sh -calm3600.sh"
 h_pair "a Python script that runs the file it is handed, handed one named with a dash" "python3 handed.py -post.py" "python3 handed.py -quiet.py"
-# The shapes six #3539 twins showed while a posting file named -m stood beside them: the word after
-# the script is a file the script is handed wherever the gate cannot tell what the script does with it.
+# A word after the script that starts with a dash belongs to the script, not to the interpreter, so
+# it names a file the script is handed, read as one wherever the gate cannot tell what the script
+# does with it.
 h_pair "a Python script named through a variable, handed one named with a dash" "S=quiet.py; python3 \"\$S\" -post.py" "S=quiet.py; python3 \"\$S\" -quiet.py"
 h_pair "code in a heredoc that hands a shell its file, handed one named with a dash" "python3 - calm3600.sh -sends3600.sh <<'EOF'
 import subprocess, sys
