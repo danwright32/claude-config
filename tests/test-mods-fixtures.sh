@@ -202,6 +202,7 @@ cat > "$FAKE3D" <<'STUB'
 #!/bin/bash
 [ "$1" = --version ] && { echo "2.1.291 (Claude Code)"; exit 0; }
 pass_rows(){ for i in $(seq 1 "$1"); do printf '(pass) %s > row %s is refused when it should be [0.%sms]\n' "$2" "$i" "$i"; done; }
+fail_rows(){ for i in $(seq 1 "$1"); do printf '(fail) %s > failing test %s [1.00ms]\n  AssertionError: the message of failing test %s\n' "$2" "$i" "$i"; done; }
 case "$1 $2" in
   "plugin validate") echo 'Validation passed' ;;
   "plugin test") case "$3" in
@@ -221,6 +222,9 @@ case "$1 $2" in
         printf '(fail) a > the second failing test [2.00ms]\n  AssertionError: the second message\n'
         for i in $(seq 1 2000); do printf '  flood line %s of the second failure\n' "$i"; done
         printf '\n 10 pass\n 2 fail\nRan 12 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-four*)
+        printf '\ntests/four.test.ts:\n'; pass_rows 2 four; fail_rows 4 four
+        printf '\n 2 pass\n 4 fail\nRan 6 tests across 1 file. [1.00s]\n'; exit 1 ;;
     esac; printf ' 1 pass\n 0 fail\n' ;;
   *) exit 2 ;;
 esac
@@ -228,6 +232,7 @@ STUB
 chmod +x "$FAKE3D"
 M3D="$TMPROOT/m3d"; mkmod "$M3D" redtest-named; printf 'x\n' > "$M3D/redtest-named/hooks/a.test.ts"
 mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts"; mkmod "$M3D" zz-fine
+mkmod "$M3D" redtest-four; printf 'x\n' > "$M3D/redtest-four/hooks/a.test.ts"
 K3D="$TMPROOT/kept-3d"
 out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
 [ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
@@ -239,6 +244,20 @@ esac
 case "$line" in
   *"(pass)"*) check "#3924 and names no test that passed" "line=$line" ;;
   *) check "#3924 and names no test that passed" ok ;;
+esac
+# Four failing tests: the line names the first three, counts the one left over, and ends with the
+# runner's count of failures; their messages are for the lines under it.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-four failed claude plugin test')"
+for want in '(fail) four > failing test 1 [1.00ms];(fail) four > failing test 2 [1.00ms];(fail) four > failing test 3 [1.00ms]' \
+  '; and 1 more failing test' '; 4 fail'; do
+  case "$line" in
+    *"$want"*) check "#3924 four failing tests: the failure line holds: $want" ok ;;
+    *) check "#3924 four failing tests: the failure line holds: $want" "line=$line" ;;
+  esac
+done
+case "$line" in
+  *"failing test 4"*|*AssertionError*) check "#3924 and holds neither the fourth row nor any message" "line=$line" ;;
+  *) check "#3924 and holds neither the fourth row nor any message" ok ;;
 esac
 # Every line check-mods prints about the mod after its failure line, up to the next mod's.
 detail_of(){   # $1 = mod name -> the lines printed under its failure line
