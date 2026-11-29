@@ -20444,14 +20444,17 @@ dl_reap(){   # the fixture's own leftovers, whatever the checks said, so a red r
     case "$p" in ''|*[!0-9]*) continue ;; esac
     case "$(ps -o command= -p "$p" 2>/dev/null)" in *'sleep 40'*|*'bash -c'*) kill -9 "$p" 2>/dev/null ;; esac
   done
-  # A witness still running here was not stopped by its own run. It is this shell's child, so it is
-  # waited for at once, before anything is printed (L1035).
+  # A witness still running here was not stopped when its run returned, which is counted before it
+  # is cleared, for the check at the end of this section. It is this shell's child, so it is waited
+  # for at once, before anything is printed (L1035).
   for f in "$DLP"/*.witness-pid; do
     dl_running "$f" "${f%-pid}" || continue
+    DL_WITNESS_LEFT=$(( DL_WITNESS_LEFT + 1 ))
     p="$(cat "$f")"; kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null
   done
   return 0
 }
+DL_WITNESS_LEFT=0
 
 # The verdict on a run that reached its stage late, driven on witnesses written by hand, so each of
 # its answers has been seen to be given (L1). Every sleep here is one that ran out, 40 seconds long,
@@ -20676,15 +20679,15 @@ check "#2778 and nothing the runner started is left running" \
   "[ '$dl_child_up' -eq 0 ] && [ '$dl_gc_up' -eq 0 ]"
 dl_stop_check "#2778 and what it was blocked on was stopped, not waited out (${dl_held}ms)" pullclk 1
 # The witnesses themselves: each of the five runs above had one that wrote, or a late run would have
-# had nothing to be judged by, and none is left running, which is recorded before dl_reap clears any.
-dl_wit_wrote=0; dl_wit_left=0
+# had nothing to be judged by, and none was left running when its run returned. dl_reap, which runs
+# after every one of those runs, counts each witness it finds still going before it clears it.
+dl_wit_wrote=0
 for dl_wit in send trap slow pull pullclk; do
   [ -s "$DLP/$dl_wit.witness" ] && [ -s "$DLP/$dl_wit.witness-pid" ] && dl_wit_wrote=$(( dl_wit_wrote + 1 ))
-  dl_running "$DLP/$dl_wit.witness-pid" "$DLP/$dl_wit.witness" && dl_wit_left=$(( dl_wit_left + 1 ))
 done
 dl_reap
 check "#3683 each of the five runs judged above had a witness beside it that wrote" "[ '$dl_wit_wrote' -eq 5 ]"
-check "#3683 and nothing is left running: every witness was stopped when its run returned" "[ '$dl_wit_left' -eq 0 ]"
+check "#3683 and nothing is left running: every witness was stopped when its run returned" "[ '$DL_WITNESS_LEFT' -eq 0 ]"
 SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 
