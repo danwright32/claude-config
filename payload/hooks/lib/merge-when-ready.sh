@@ -813,9 +813,9 @@ rerun_failed_start(){
 # failed read is just said here and the merge goes on. A head whose checks reused an earlier green
 # run of the same tree carries no notice; untested_step follows it to that run's, which is printed
 # too, naming the run. When MWR_UNTESTED_SKIP skips that step, the reused run is not followed and
-# its notice is neither read nor printed. A head whose checks carry no such notice and reused none (another
-# repository's, or a check that is not an Actions job) prints nothing. Once per head; each read is
-# asked again as every other read here is (with_retries).
+# its notice is neither read nor printed. A head whose checks carry no such notice and reused none
+# (another repository's, or a check that is not an Actions job) prints nothing. Once per head; each
+# read is asked again as every other read here is (with_retries).
 UNTESTED_TITLE_PREFIX="Not tested by the checks"
 # Read once per head, for this report and for untested_step below, which acts on it: ut_found holds
 # each notice as {name, run, t, m} (the check's name, its workflow run, the title and the message),
