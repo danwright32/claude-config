@@ -378,6 +378,37 @@ note_shown "the note and the heading where the push deletes another branch"
 listed "lib/calc.py" "(control) the checked out branch's file is in what the gate read of a push that deletes another branch"
 if [ "$(grep -c 'THIS PUSH CHANGES' "$JUDGE_IN" 2>/dev/null)" = 0 ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3901 a push that deletes another branch: the simplify judge is handed a line that names the list as what this push changes"; fi
+# A new file whose own name ends in the words of one of the list's marks: its line would read as
+# another path, removed or never shown. There is no note and no list, a pass says nothing, the
+# record says why, and the judge reads what it read before there was a note.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && printf 'z = 1\n' > "lib/zed.py (deleted)" && git add lib && git commit -qm "MARK_NAME_SUBJECT an odd name" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+want_code 0 "#3901 a push with a file named like the deleted mark is still judged"
+want_silent "#3901 a pass with a file named like the deleted mark"
+if [ -z "$OUT" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3901 a pass with a file named like the deleted mark should carry no notice, got [$OUT]"; fi
+note_absent "a new file named like the deleted mark"
+case "$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)" in
+  "no note on the commit subjects (a path in this range is named like one of the marks of the list)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push with a file named like the deleted mark should say so, got [$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)]" ;;
+esac
+cp "$JUDGE_IN" "$TMPROOT/judge-in-mark" 2>/dev/null
+HOOK_NOW="$HOOK"; HOOK="$OLD_LIB_HOOKS/${HOOK##*/}"
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+HOOK="$HOOK_NOW"
+if [ -s "$JUDGE_IN" ] && cmp -s "$JUDGE_IN" "$TMPROOT/judge-in-mark"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3901 a push with a file named like the deleted mark should hand the simplify judge the input it had before there was a note, byte for byte"; fi
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && mkdir -p zz && printf 'echo run\n' > "zz/run.sh (never shown: a generated, lock or image file)" && git add zz && git commit -qm "MARK_NAME_SUBJECT an odd script name" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+note_absent "a new file named like the never shown mark"
+case "$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)" in
+  "no note on the commit subjects (a path in this range is named like one of the marks of the list)"*) pass=$((pass+1)) ;;
+  *) fail=$((fail+1)); echo "FAIL: #3901 the record of a push with a file named like the never shown mark should say so, got [$(tail -n 1 "$LEDGER" 2>/dev/null | cut -f 14)]" ;;
+esac
 # awk failing where the list is checked against the code read is a fault, not a push no list fits:
 # no note, the judge reads what it read before there was a note, and a pass says so.
 FAKE_AWK_3901="$TMPROOT/fake-awk-3901"; mkdir -p "$FAKE_AWK_3901"

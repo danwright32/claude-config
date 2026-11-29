@@ -5059,7 +5059,9 @@ with no note refuses (a fourth review, 2026-11-29; DESIGN.md has both). No note 
 printed where the list cannot be built whole and true: git failed a listing, the list is over
 20,000 bytes (`PC_PATHS_MAX`), the tree the push delivers could not be worked out, the check of
 the list against the code read could not run, the command's `git add` could not be read (the
-whole working tree is then counted, so a listed path could be one the commit does not take), the
+whole working tree is then counted, so a listed path could be one the commit does not take), a
+path's own name ends in the words of one of the list's marks (its line would read as another path
+carrying that mark), the
 push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
 read the push as other paths than it delivers (a file a commit adds and the command's own commit
 removes again, or a working tree change that commit does not take). The

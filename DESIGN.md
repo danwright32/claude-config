@@ -2839,7 +2839,9 @@ longer than `PC_PATHS_MAX`, when the tree the push delivers cannot be worked out
 command's `git add` could not be read (the gates then count the whole working tree in its place, so
 a listed path could be a new file the commit does not take), when the check of the list against the
 code read could not run (awk failing to start is a fault and is said as one, never recorded as the
-paths disagreeing), and in two more cases. One is a push holding a copy the test gate counted as
+paths disagreeing), when a path's own name ends in the words of one of the list's marks (a mark
+follows its path with nothing between them, so a new file named `lib/zed.js (deleted)` would read
+as `lib/zed.js` removed; a fifth review made that line), and in two more cases. One is a push holding a copy the test gate counted as
 tested (#2258): such a copy is never
 named to the judge, and a list without it is not every path. The other is a push the gates read as
 other paths than it delivers. The code is read in parts (the committed range, then the working tree

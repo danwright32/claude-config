@@ -384,10 +384,11 @@ PC_PATHS_MAX=20000
 #   4  git failed listing the pending commit      11  the code read and the delivered tree disagree
 #   7  the list is longer than PC_PATHS_MAX       12  the delivered tree could not be worked out
 #   8  the list came back empty                    13  the command's git add could not be read
-#                                                  14  awk failed where the list is held to the code
+#  15  a path is named like one of the marks      14  awk failed where the list is held to the code
 # pc_paths_failure words each. On any of them nothing is printed: part of a list is not the list.
 pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a line
   local from="${PC_FROM:-}" chain=0 tree net seen="" part raw p s x pat mark out="" rc=0
+  local gone=" (deleted)" never=" (never shown: a generated, lock or image file)"
   # The whole working tree was counted in place of a git add that could not be read, so a path
   # listed from it can be a file the commit does not take, and nothing here can tell which.
   [ "${PC_WIDENED:-0}" -ne 1 ] || return 13
@@ -428,6 +429,9 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
   while IFS=$'\t' read -r p s; do
     [ -n "$p" ] || continue
     mark=""
+    # A mark is put after the path with nothing between them, so the line of a path whose own name
+    # ends in a mark's words would read as another path carrying that mark.
+    case "$p" in *"$gone"|*"$never") return 15 ;; esac
     if [ "$chain" -eq 1 ]; then
       # A path git printed in quotes cannot be looked up as printed, so its state is not known.
       case "$p" in '"'*) return 11 ;; esac
@@ -435,12 +439,12 @@ pc_paths() {   # $1 = paths the gate counted as tested and does not show, one a 
       else [ "$s" = D ] || return 11; fi
     fi
     if [ "$s" = D ]; then
-      mark=" (deleted)"
+      mark="$gone"
     else
       for x in "${PC_EXCLUDES[@]}"; do
         pat="${x#:(exclude)}"
         # shellcheck disable=SC2254
-        case "$p" in $pat) mark=" (never shown: a generated, lock or image file)"; break ;; esac
+        case "$p" in $pat) mark="$never"; break ;; esac
       done
     fi
     out="$out  - $p$mark"$'\n'
@@ -462,6 +466,7 @@ pc_paths_failure() {   # $1 = the status
     12) printf 'the tree this push delivers could not be worked out' ;;
     13) printf 'the git add in this command could not be read, so the paths its commit takes are not known' ;;
     14) printf 'the list of paths could not be checked against the code this gate reads' ;;
+    15) printf 'a path in this range is named like one of the marks of the list' ;;
     *) printf 'the list of every path this push changes could not be built (status %s)' "$1" ;;
   esac
 }
@@ -497,7 +502,8 @@ pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show
 #   PC_NOTE_FAULT  1 when that reason is a fault a person should look into (git failed, nothing
 #                  listed, no wording, no delivered tree, the list not checked) and 0 when the push is only one no list
 #                  can be given for: too long, holding a counted copy, read as other paths than it
-#                  delivers, or made by a command whose git add could not be read
+#                  delivers, made by a command whose git add could not be read, or holding a path
+#                  named like one of the list's marks
 # A gate sets these three itself, with its own reason, when this function is not there to call: a
 # library older than the gate beside it.
 pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not show, one a line
@@ -510,7 +516,7 @@ pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not 
   fi
   [ "$rc" -ne 0 ] || rc=8
   PC_NOTE_BLOCK=""; PC_NOTE_OFF="$(pc_paths_failure "$rc")"
-  case "$rc" in 7|10|11|13) ;; *) PC_NOTE_FAULT=1 ;; esac
+  case "$rc" in 7|10|11|13|15) ;; *) PC_NOTE_FAULT=1 ;; esac
   return 0
 }
 

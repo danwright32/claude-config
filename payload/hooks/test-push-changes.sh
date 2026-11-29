@@ -524,6 +524,30 @@ printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *"need[p] = 1"*) exi
   pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-awk2-set" ) 2>/dev/null
 if [ "$(cat "$TMPROOT/note-awk2-set")" = "|the list of paths could not be checked against the code this gate reads|1" ]; then ok
 else no "#3901 awk failing with a status that is not 1 should leave no block and a reason that is a fault, got [$(cat "$TMPROOT/note-awk2-set")]"; fi
+# A path whose own name ends in the words of one of the list's marks: its line could not be told
+# from a marked path, so a new file named "lib/zed.js (deleted)" would read as lib/zed.js removed.
+# There is no list and no note (status 15), and the reason is no fault.
+mark_name_case() {   # $1 = repo  $2 = command  $3 = label
+  ( cd "$1" && pc_resolve "$2" >/dev/null 2>&1; PC_GATE=tests
+    pc_paths > "$TMPROOT/paths-mark"; echo "$?" > "$TMPROOT/paths-mark-rc"
+    pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-mark-set" ) 2>/dev/null
+  if [ "$(cat "$TMPROOT/paths-mark-rc")" = 15 ] && [ ! -s "$TMPROOT/paths-mark" ] \
+     && [ "$(cat "$TMPROOT/note-mark-set")" = "|a path in this range is named like one of the marks of the list|0" ]; then ok
+  else no "#3901 $3 should get no list and no note, got rc [$(cat "$TMPROOT/paths-mark-rc")] list [$(cat "$TMPROOT/paths-mark")] set [$(cat "$TMPROOT/note-mark-set")]"; fi
+}
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted)" && git add lib && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name ends in the deleted mark"
+NM="$(mk_net 'printf "x\n" > lib/own.js && mkdir -p zz && printf "echo run\n" > "zz/run.sh (never shown: a generated, lock or image file)" && git add lib zz && git commit -qm "an odd name"')"
+mark_name_case "$NM" "git push" "a new file whose name ends in the never shown mark"
+# The same where the command's own commit takes the file.
+NM="$(mk_net 'printf "x\n" > lib/own.js && printf "z\n" > "lib/zed.js (deleted)"')"
+mark_name_case "$NM" "git add -A && git commit -m odd && git push" "a file named like the deleted mark that the command's commit takes"
+# The control: a name that holds a mark's words anywhere but at its end is listed as git reports
+# it, and a file removed for real beside it still carries the mark.
+NM="$(mk_net 'printf "z\n" > "lib/zed (deleted).js" && git rm -q lib/shared.js && git add lib && git commit -qm "a name with brackets"')"
+net_is "$(net_paths "$NM" "git push")" '  - lib/shared.js (deleted)
+  - lib/zed (deleted).js
+rc=0' "(control) a name holding a mark's words that does not end in them should be listed, beside a path removed for real"
 # Each reason is worded, and only a fault is marked as one.
 ( cd "$N" && pc_resolve "git add lib/pend.js && git commit -m pend && git push" >/dev/null 2>&1; PC_GATE=tests
   pc_subjects_note_set; printf '%s|%s|%s\n' "$PC_NOTE_BLOCK" "$PC_NOTE_OFF" "$PC_NOTE_FAULT" > "$TMPROOT/note-net-set"
