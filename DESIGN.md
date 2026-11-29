@@ -1454,8 +1454,61 @@ rendered file lives:
   the renderer, the head and the table, and each Mac's copy is a function of its own installed
   rules. It needs one thing from the sync, the file named in the mirror's exclusions so a send does
   not publish it and an apply does not delete it. Dan chose this shape on 2026-11-25 ("Each Mac
-  writes its own (Recommended)"). The sync step is not in this change and comes to him before it
-  merges, so today the type is rendered by hand where it is wanted and nothing installs it.
+  writes its own (Recommended)").
+
+The sync step writes the type at every apply and every send, rather than as an install somebody
+runs, because an installed copy goes on being believed after its source has moved (L423): the
+watcher sends on each change to a rule file, so the type follows the rules within one send. It
+reads the renderer and the rules installed on that Mac, never the payload's, so two Macs whose
+rules differ hold types that differ. It writes only when the result differs and through a
+temporary file outside the mirrored trees, since the watcher sends on any change under `agents/`
+and a rewrite on every send would never settle.
+
+The exclusion is one path in `WRITTEN_HERE`, and three things about it were chosen. It holds on
+the receiving side: the mirror deletes on a Mac whatever the payload lacks, so the protection is
+the list read where the apply runs, never something derived from what the payload carries (the
+suite pulls twice, because the second pull is the one that exposes a protection derived that way).
+It names its tree, where an anchored entry of `COMMON_EXCLUDES` is written once for every mirrored
+tree and would also leave out a file of the same name in `hooks/` or `commands/`. And the file is
+not content in the test for whether a tree holds anything (`tree_holds_files`): otherwise a fresh
+Mac whose agents folder held only the written type would read as holding agents, and its send
+would mirror that folder over the shared one and clear every agent there (#627). The sync's own
+`.gitignore`, the second line the other per Mac files have, does not name the file; that is left
+to Dan.
+
+The guard (`hooks/builder-project-rules-gate.sh`) ships in the same change, so the type never
+runs without it. It holds on the edit tools, where the decision said "first edit", and judges
+each edit by the checkout that edit lands in, so a builder that read the main checkout's file and
+then edits in a worktree is sent to the worktree's own copy: the main checkout can be far behind
+the branch the worktree was cut from. What counts as a read is the agent's own transcript holding
+a Read tool call on that file with a result that is not an error, through the one reader of an
+agent's calls (`lib/agent-overrides.py`), which the hand back check also asks. Where it cannot
+tell whether a builder read the file it refuses. A payload it cannot parse is refused too when
+its text names an agent, because it cannot know that no builder is calling and the stricter
+answer needs no exemption from failing closed; a payload naming no agent is the main session's
+and passes at the first line. The one case let through with a notice is a subagent whose payload
+parses and whose type neither the payload nor the record beside its transcript gives, because
+holding every such agent on no evidence would stop the session's other work. Its Python starts
+isolated (`python3 -I`), because the folder a hook is started in can be the project being edited,
+and a file there named like a module the check imports (`json.py`, `shlex.py`, a folder named
+`importlib`) would otherwise be loaded in place of the standard one: it would run inside the check
+and could pass a builder that had read nothing, or hold every subagent. The suite plants each.
+The two libraries the check calls start Python plainly (one cleans a payload holding a lone
+surrogate escape, one writes the notice), so the check leaves the folder it was started in before
+it calls either, and holds an agent's edit where it cannot leave. A transcript the payload names
+by a relative path is still read against that folder, which the check takes from where the hook
+really is: a `PWD` handed down in the environment is believed only as a full path to that folder.
+Where it is not one (bash keeps whatever it was given in a folder that has been removed, and a
+relative spelling in one that exists), such a transcript is not found and a builder's edit in a
+project that has the file is held. The same holds where a full path cannot be compared with that
+folder, because a parent of it cannot be searched. No other transcript is read in place of the
+one not found, since the one beside the parent's can be a different file, and a subagent whose
+payload gives no type is held there too, whatever it edits: the record that would give its type
+lies beside that transcript, so the type is not known to be missing. A relative path that cannot
+be placed is read under `/dev/null`, and the check asks only whether the path it reads starts
+with `/dev/null/`, so a payload that gives a full path that starts so is held the same way; each
+refusal is worded to be true of both. A full path that names a place under `/dev/null` by any
+other spelling does not start so, and is read as any other full path is.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.
@@ -2124,6 +2177,28 @@ it, and stops with a logged line when either answer is no. The pid file is claim
 so two watchers starting together cannot both run. Status judges watchers by roots only: every send
 is several nested command substitutions carrying the watcher's own command line, so one healthy
 watcher mid send reads three or four deep, which was the "nested up to 4 deep" of that report.
+
+**A process that cannot be read is not one that is absent (#3584).** The one watcher rule and the
+hook suite rerun's claim both ask what the process a pid file names IS, with `ps -o command=`. A
+`ps` that cannot run prints nothing, as it does for a process that is something else, so a reading
+that discarded its failure would start a second watcher beside a live one and take the claim from a
+run that still holds it. `ps` cannot answer where it cannot start: on a PATH that does not reach it,
+or inside a macOS sandbox whose profile does not let `/bin/ps` run, as a plain `sandbox-exec`
+profile does not (measured 2026-11-29). It has not answered either when it exits 0 and prints
+nothing about a process that is running. One reader, `process_read`, gives three answers kept as a state the caller has to
+branch on, never a printed answer an error can hide behind: the command line, gone, or unread with
+what failed and the command that shows it. A `ps` that fails is followed by a second test of the
+pid, since `ps` exits non zero both when it cannot run and when the process ended a moment after it
+was seen, and whether the pid is running has three answers too (`pid_running`), because `kill -0`
+exits 1 for a process the shell may not signal exactly as for one that has gone. Each caller then
+acts only on a settled answer. A starting watcher refuses beside a watcher it could not read and
+never replaces that record. A claim held by a process the shell can signal is left alone and the
+suite is not run; one held by a process the shell may not signal is taken over before it is read
+at all, by `lib/pid-lock.sh`'s own `kill -0`, which reads that process as gone. A running watcher's
+loop sends nothing on that wake and looks again at the next, rather than stepping down: a watcher
+that stepped down on a failed read would be started again by launchd and refused at its start,
+every ten seconds. Status and retire say that it could not be read rather than "not running" or
+nothing.
 
 ## A watcher older than the claude-sync on disk restarts itself (#420, #1569)
 
@@ -3410,7 +3485,13 @@ again once the Mac was quiet. The choices:
   is released. `.hook-tests-rerun` is `lib/pid-lock.sh`'s lock, taken with no wait, holding the pid
   of the claude-sync that took it; a second receive names that pid and runs nothing. A claim whose
   pid is gone, or alive but no longer a claude-sync (reused after a restart), is taken over through
-  the lib's break lock. Every write to the record during a rerun is made under the claim, and an
+  the lib's break lock. A claim whose holder the shell can signal but could not read (`ps` failed,
+  is missing or said nothing about a running process) is neither: it is left alone and the receive
+  runs nothing and says so, since taking it would run a second suite beside the first. It is taken
+  over only when the reading before the takeover and the one under the break lock both settle that
+  no claude-sync holds it. A holder the shell may not signal is read as gone by the lib's own
+  `kill -0` and taken over before it is read at all (#3584, in "One watcher, and a leftover loop
+  stops itself"). Every write to the record during a rerun is made under the claim, and an
   amendment (a deferral, a give up) is made only while the record's `at` is still the one read.
 - **It ends in one notification.** Nothing is notified for the first stopped run. A second stopped
   run, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP` (two days, a product choice, so the

@@ -2025,6 +2025,27 @@ test("mod-kit's command reader left unanswered twice refuses the command, and is
   expect(w.asks).toEqual(['commands', 'commands'])
 })
 
+// One call has one second ask in all (#3673): the first of its reads left unanswered takes it, and a
+// later read left unanswered refuses the call at once, so the second asks cost a call one wait and
+// never one for each read.
+test('two reads each left unanswered once in one command: the first is asked once more, and the second refuses the command at once, saying an earlier read had been asked twice (#3673)', withDeps, async ($, on) => {
+  const w = world($, on, { unanswered: { commands: 1, writes: 1 } })
+  const r = await $.tool.call(bash('echo done >> notes.txt', 'u14'))
+  expect(refusal(r)).toBe(
+    'Blocked: the collision guard could not check this call against the other sessions ($.modkit.writes: mod-kit did not answer within 10000ms, and not asked again, since an earlier read in this call had already been asked twice), so it did not run. Try it again; if it fails the same way, tell Dan.',
+  )
+  expect(w.reached).toEqual([])
+  expect(w.edits).toEqual([])
+  expect([w.asks.filter(a => a === 'commands').length, w.asks.filter(a => a === 'writes').length]).toEqual([2, 1])
+})
+
+test('each call has a second ask of its own: a read left unanswered in the next call is asked once more (#3673)', withDeps, async ($, on) => {
+  const w = world($, on, { unanswered: { list: 1, commands: 1 } })
+  expect(refusal(await $.tool.call(edit('/repo/src/a.ts', 'u15')))).toBe('ran')
+  expect(refusal(await $.tool.call(bash('ls src', 'u16')))).toBe('ran')
+  expect(w.asks.filter(a => a === 'commands').length).toBe(2)
+})
+
 // #1299: a call to the session registry's noun that fails for a member an older loaded copy lacks is
 // said as the two mods out of step, in the refusal and in the note, never as the raw TypeError.
 test('a session registry older than the collision guard is said as out of step, never as a TypeError (#1299)', withOldList, async ($, on) => {

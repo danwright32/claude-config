@@ -286,7 +286,11 @@ is judged on the second answer by the same rules. Nothing is let through on a fa
 again when asked a second time", which a later count can tell from a refusal after one ask, and a
 read failing in any other words refuses at once, as does the registry's own refusal inside its 8
 seconds, seen 0 times in those records. Not known: how often the second ask answers, which leaves
-no trace in a session record.
+no trace in a session record. Since 2026-11-28 one call has one second ask in all, whichever of
+those reads takes it: a later read of the same call left unanswered refuses the call at once,
+saying an earlier read had already been asked twice, so a call's reads cannot each wait again
+(the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
+why). Every case this guard's tests held before that day gives the same answer after it.
 
 A session silent for five minutes counts as closed; its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
@@ -5827,6 +5831,61 @@ whose commands after the restore provably run once it has finished.
   a file, then that file searched for `"(fail)"` and cut. None is newly held. The count is an
   upper bound, since it cannot ask git what a past checkout held.
 
+### A read of mod-kit left unanswered is asked once more (#3673, built 2026-11-28)
+
+Claude Code cuts a call to another mod's noun off at 10 seconds (standing rule 4), in the words
+"did not answer within 10000ms". The guard asks mod-kit six reads while it judges a call: the walk
+for the checkout a file is in, the command reader, the write reader, the git reader, the branch
+reader and the repository's name.
+
+- **The count.** In the personal MacBook's session records of the 31 days to 2026-11-28 the guard
+  held 29 calls because it could not check them. 22 were Claude Code stopping the hooks worker at
+  a missed heartbeat, the last on 2026-11-25. 6 were one of those reads left unanswered: 4 the
+  walk, 1 the command reader, 1 the write reader, every one from a subagent. 1 was a walk failing
+  in other words. Of the 6, 4 were sent again unchanged and all 4 went through.
+- **What an unanswered walk looked like.** The guard held it as a look changing file whose issue
+  or branch it could not tell, told Claude to check out the issue's branch, and drew Dan a card.
+  None of that was true of a file the walk would have found in no checkout, such as one in the
+  session's scratchpad. That wording has no "could not check this call" in it, so the counts on
+  this issue before 2026-11-28 could not see those 5 calls.
+- **The change.** A read is asked a second time when its first ask got no answer, through
+  mod-kit's one copy (`hooks/reask.ts`, which the collision guard now asks through too), and the
+  call is judged on the second answer by the same rules.
+- **One call, one second ask.** A call asks several of the six reads, and each second ask can wait
+  as long as the first. So a call has one second ask in all (`secondAsk`, made where a hook starts
+  on the call and handed to every read of it; the collision guard's calls have the same). The
+  first read of a call left unanswered takes it. A later read of that call left unanswered is not
+  asked again and fails at once, as it does with no second ask at all, its words ending "and not
+  asked again, since an earlier read in this call had already been asked twice". With a second ask
+  for each read, the independent review of this change (2026-11-28) drove one call through 13
+  silences on a stand in for mod-kit where the code before the change held at the first.
+- **Nothing is let through on a failure.** A second silence holds the call as before, with "and
+  again when asked a second time" in its words, which a later count can tell from a hold after one
+  ask and from the hold of a later read. A read failing in any other words holds the call at once
+  and is not asked again.
+- **The cost.** A second ask that also goes unanswered adds about 10 seconds before the same hold,
+  once in a call. A second ask that answers lets the guard go on to its other reads, each of which
+  can go unanswered once before the call is held, as on the code before the change. On the
+  reviewer's 400 stand in cases (2026-11-28) no call met more than one silence more than the same
+  call did before the change (326 the same number, 74 one more), and the most in one call was 3,
+  where the code before the change met 2.
+- **Not verified: that the wait does not spend the hook's own 10 seconds.** Standing rule 4's probe
+  measured a child process, which does not count against a hook, and `$.clock.sleep`, which does,
+  and nothing for a wait on another mod's noun. The only basis is 5 session records: the
+  collision guard, which already asks twice, refused 5 calls after a second silence, about 20
+  seconds of waiting, each in its own words and none in the words of a hook cut for time. If the
+  wait does count, the hook is cut and its catch holds the call, which is still a hold.
+- **Not built: letting a scratchpad or notes folder file through before the walk.** A write into
+  a copy there is judged as any write is, since a copy can be a checkout that is pushed (#2792).
+  Skipping the walk for such a path would change what the guard decides.
+- **Not built: the missed heartbeat.** The worker is Claude Code's, and a catch that judged the
+  call again could outlast its 1,000 ms and let the call run (`hold.ts`).
+- **Not verified: where a stopped worker shows since 2026-11-25.** No refusal for a stopped worker
+  carries this guard's name after that day, and from 2026-11-26 the area check has 11 refusals
+  that say only that it ran out of time, every one from a subagent. The worker is shared by every
+  mod, so these may be the same event under another guard's name. Nothing measured connects them.
+- **Not known.** How often the second ask answers, which leaves no trace in a session record.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on
@@ -6477,6 +6536,73 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
+- **What does not hold the box** (#3864). The finish is the session's judgement, and a session
+  that counts what it cannot do as its own unfinished work never shows the box. So the tool's
+  description names what does not hold it: a step only Dan can take (a draft he sends, a command he
+  types, a setting he changes), a check `/check-later` has put on the To Do list, and work he
+  declined in a picker. An open step on the steps card holds the box only while the session has
+  work of its own waiting behind that step; a step that is Dan's alone holds nothing. The tool
+  refuses for none of this, because only the session can tell whose a step is, and its refusals
+  for what can be read stay as they are. The words are one constant (`NOT_HELD` in `hooks/box.ts`).
+  The SESSION REFLECTION's last line names the same three things in Dan's voice, without the
+  setting; the rule for a step on the steps card is in the description alone.
+- **Parked work is still the session's** (#3864, its second review). Since no code tells whose a
+  step is, a session could pin a step for something it could do itself, or put it on the To Do
+  list with `/check-later`, and then call the tool with only "Dan's" steps and "scheduled" checks
+  left. So the description and the reflection's last line both end the list with one sentence:
+  work the session could do itself now is still its own, and holds the box, when it has pinned it
+  as a step or put it on the To Do list. It is a rule in a prompt, like the list it closes: the
+  tool reads neither whose a step is nor what a To Do row is for, and no test can show how a
+  session reads the words. The issue review's last step carries neither the list nor this
+  sentence, since its file is at its size limit; the reflection is handed over in every turn the
+  issue review is.
+- **A box held back is said** (#3864). A session that holds the box for work of its own says in one
+  line what the box waits on, on the turn it first holds it and again only when that changes. With
+  silence, a box held on purpose and a box forgotten look the same to Dan; said every turn, the
+  line would be noise. The words are one constant (`HELD_SAY` in `hooks/box.ts`) that the tool's
+  description is built from, and both end of turn review instructions ask for the line too, once
+  and again on a change. It is a rule in a prompt: nothing reads whether the line was written, and
+  a session that has been compacted may say it once more.
+- **A steps card worked through** (#3864). The end of turn review asks for the box while a card's
+  steps are still open, so the turn the last step is recorded on is often the one the work
+  finishes on, after that review has run. Manual steps keeps a record in its state (`emptied`)
+  when the session's `steps_done` verdict finishes the last open step of a card: when, and how
+  many of the card's steps were done in this session and were the session's own. At the main
+  conversation's turn end, with no `/goal` set and no met goal's box still to be shown, the goal
+  box asks the session once for each such record whether the work is finished. The prompt is the
+  goal box's, and it leaves through the one function every prompt for the box leaves through
+  (`leave`, #3843), so the end of turn review is weighed for it as for the rest. It is the turn
+  end's one prompt: where the later ask, the message after a refused call or the question about
+  shipped work is sent, the record is spent with it, and where one of them was tried and did not
+  enter, the record waits for the turn end that sends it. Nothing is sent, and the record is
+  spent, when no step was done in this session (a card whose steps were all taken off undone
+  finished nothing), when the card emptied before Dan asked the session for anything, when a box
+  was already shown for the request, when the card emptied before his latest message or before
+  the newest box shown (a record that waited is asked about only under the request it emptied
+  under), when a `/goal` is still set (its own check asks), while a review found unanswered is
+  kept, or after a review of that turn that was handed over once the card had emptied: that
+  review asked for the box with the card gone, and a second ask at the same turn's end gets the
+  one line said twice. A record spent over an unanswered review leaves the request's box owed,
+  as the question about shipped work does: Dan is told in the one line, which says the box is
+  asked for after his next message, and the later ask keeps that promise. The record waits for a
+  later turn end while a met `/goal`'s box is still to be shown, because the call the prompt
+  asks for would show that goal's box in the request's place, and while an agent, a merge, a
+  deploy or an open pull request holds the box, so the prompt is not sent while the tool is
+  known to refuse; the holds are read at the turn's end and the call comes a turn later, so one
+  that appears in between still refuses it. It waits too while a step is open on the steps card,
+  or the card cannot be read: the prompt says every step on the card has been recorded, so manual
+  steps' card is read when it is sent, and a card pinned after the record keeps it back. A
+  record that waits on any of these is weighed against the review only once it clears, so an
+  unanswered review spends nothing and says nothing for it meanwhile, and Dan's next typed
+  message passes it over. That is the side that shows the box less: weighed the other way round,
+  the same record would be spent and its box asked for after his next message. What the prompt
+  reads of manual steps and of the review's record is held
+  to the code that writes it by `tests/test-goal-box-card-prompt-records.sh`. Only a verdict
+  through `steps_done`
+  writes the record. A step another mod finishes or takes off through the noun writes none, which
+  keeps the close this session card, taken off at every turn start, from asking. What this
+  leaves: a card that still holds another mod's step when the session records its own last step
+  does not empty then, and asks nothing when that mod later takes its step off.
 
 ## Not design decisions
 
