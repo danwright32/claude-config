@@ -351,10 +351,10 @@ printf '%s\n' 'COMMAND    PID    USER   FD   TYPE DEVICE  SIZE/OFF    NODE NAME'
   'Photo\x20E 4242 someone  txt   REG   1,15   3000000    1234 /Applications/Photo Editor.app/Contents/MacOS/Photo Editor' \
   'Photo\x20E 4242 someone  12u   REG   1,15 400000000    5678 /private/var/folders/ab/cdefgh/T/export one.tmp' \
   'Photo\x20E 4242 someone  13u   REG   1,15 600000000    5679 /private/var/folders/ab/cdefgh/T/export two.tmp' \
-  'Photo\x20E 4242 someone  14u   REG   1,15  50000000    9999 /Users/someone/Pictures/Catalog Folder/catalog.lrcat' \
-  'Photo\x20E 4242 someone  15u   REG   1,15  20000000    9998 /Users/someone/Pictures/x.jpg' \
-  'Photo\x20E 4242 someone  16u   REG   1,15  10000000    9997 /Users/someone/a/b/c/d/deep.bin' \
-  'Photo\x20E 4242 someone  17u   REG   1,15   7000000    9996 /Users/someone/top-level-file.bin' \
+  'Photo\x20E 4242 someone  14u   REG   1,15  50000000    9999 /Users/<login>/Pictures/Catalog Folder/catalog.lrcat' \
+  'Photo\x20E 4242 someone  15u   REG   1,15  20000000    9998 /Users/<login>/Pictures/x.jpg' \
+  'Photo\x20E 4242 someone  16u   REG   1,15  10000000    9997 /Users/<login>/a/b/c/d/deep.bin' \
+  'Photo\x20E 4242 someone  17u   REG   1,15   7000000    9996 /Users/<login>/top-level-file.bin' \
   'Photo\x20E 4242 someone  cwd   DIR   1,15       640       2 /' \
   'Photo\x20E 4242 someone  18u   REG   1,15   1000000    1111 (revoked)' \
   'Photo\x20E 4242 someone  19u   REG   1,15   2000000    1112 /tmp/x' > "$TMP/lsof-open.txt"
@@ -366,7 +366,7 @@ f_want="$(printf '%s\n' '    1000 MB in 2 files  /private/var/folders' '      50
 check "the folder total, run as written on made up lsof output, totals by folder at most three levels deep, a home folder as ~" \
   "$([ -f "$TMP/lsof-ran" ] && [ "$f_out" = "$f_want" ] && echo ok || echo "stub ran: $([ -f "$TMP/lsof-ran" ] && echo yes || echo no), said: $f_out")"
 check "and prints no file name and no login name" \
-  "$(! grep -qE 'someone|\.tmp|\.lrcat|\.jpg|\.bin|/tmp/x|revoked' <<< "$f_out$h_out" && echo ok || echo "said: $f_out $h_out")"
+  "$(! grep -qE 'someone|<login>|\.tmp|\.lrcat|\.jpg|\.bin|/tmp/x|revoked' <<< "$f_out$h_out" && echo ok || echo "said: $f_out $h_out")"
 
 echo ""
 echo "passed: $pass, failed: $fail"

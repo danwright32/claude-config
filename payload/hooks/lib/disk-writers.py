@@ -191,6 +191,15 @@ def _number(v):
         return False
 
 
+# No disk holds an exabyte. Each byte figure is held under it, so the sums and differences the report
+# takes of them stay finite, where two figures that each fit a float could add up to infinity.
+MAX_BYTES = 10 ** 18
+
+
+def _bytes(v):
+    return _number(v) and abs(v) <= MAX_BYTES
+
+
 def _count(v):
     return isinstance(v, int) and not isinstance(v, bool) and v >= 0
 
@@ -206,7 +215,7 @@ def shape_fault(s):
             return 'no "%s"' % key
     if not _number(s["seconds"]) or s["seconds"] < 0:
         return '"seconds" is not a number of seconds'
-    if not (isinstance(s["free"], list) and len(s["free"]) == 2 and all(_number(v) for v in s["free"])):
+    if not (isinstance(s["free"], list) and len(s["free"]) == 2 and all(_bytes(v) for v in s["free"])):
         return '"free" is not two numbers of bytes'
     for key in ("total", "read"):
         if not _count(s[key]):
@@ -233,7 +242,7 @@ def shape_fault(s):
         if not isinstance(r["name"], str):
             return '"name" in row %d is not text' % (i + 1)
         for key in ("lifetime", "window"):
-            if not _number(r[key]):
+            if not _bytes(r[key]):
                 return '"%s" in row %d is not a number of bytes' % (key, i + 1)
         if r.get("start") is not None and not (_number(r["start"]) and 0 <= r["start"] <= LAST_DATE):
             return '"start" in row %d is not a time' % (i + 1)

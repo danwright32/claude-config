@@ -146,6 +146,12 @@ else: s["rows"][0][f] = big
 json.dump(s, open(sys.argv[3], "w", encoding="utf-8"))' "$GOOD" "$field" "$TMP/huge-$field.json"
   shape "readings with a 401 digit $field" "$TMP/huge-$field.json" "\"$field\""
 done
+# Figures that each fit a float can still overflow once the report adds or subtracts them, and print
+# "inf MB"; no disk holds an exabyte, so a byte figure past one is refused.
+sed -e 's/"window": 900000000/"window": 1e308/' -e 's/"window": 5000000}/"window": 1e308}/' "$GOOD" > "$TMP/sum-window.json"
+shape "readings whose windows add up past what a float holds" "$TMP/sum-window.json" '"window"'
+sed -e 's/"free": \[60000000000, 59000000000\]/"free": [1e308, -1e308]/' "$GOOD" > "$TMP/sum-free.json"
+shape "readings whose free space readings differ by more than a float holds" "$TMP/sum-free.json" '"free"'
 
 # ---- 4. a live reading it cannot make ends in one line and exit 2, never a report of nothing ----
 # Free space is read before the process table, so a volume that is not there fails on any machine.
@@ -349,9 +355,11 @@ check "root's, another system user's and a refusing program of this user's each 
 check "and none of them is a row, so none is counted as zero writes" \
   "$(! grep -qE '^row pid=(11|14|16) ' <<< "$out" && echo ok || echo "said: $out")"
 check "a reused pid is a new program with its whole count, never a negative or a huge figure" \
-  "$(grep -qx 'row pid=13 window=10000 lifetime=10000 new' <<< "$out" && ! grep -qE '^row .*window=-' <<< "$out" && echo ok || echo "said: $out")"
-check "a count that goes backwards is left out, never a negative window in the total" \
-  "$(! grep -qE '^row pid=17 ' <<< "$out" && grep -qF '500 MB in all' <<< "$out" && echo ok || echo "said: $out")"
+  "$(grep -qx 'row pid=13 window=10000 lifetime=10000 new' <<< "$out" && echo ok || echo "said: $out")"
+# Rows 10, 13 and 15 are each pinned exactly above, so three rows in all means no other row: none for
+# the count that went backwards, and none with a negative window.
+check "a count that goes backwards is left out: the rows are exactly those three, and the total is theirs" \
+  "$([ "$(grep -c '^row ' <<< "$out")" -eq 3 ] && grep -qF '500 MB in all' <<< "$out" && echo ok || echo "said: $out")"
 check "the buckets add up to every program seen at either reading, and the report says each" \
   "$(sums "$out" && grep -qF 'Read 3 of 9 programs. 2 could not be read without a password (1 run as root, 1 as other system users)' <<< "$out" \
     && grep -qxF '1 running as this user refused the read too: their writes are unknown, not zero.' <<< "$out" \
