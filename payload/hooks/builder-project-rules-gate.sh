@@ -22,7 +22,8 @@
 # (L506). A subagent whose type neither source gives is let through, SAYING SO, since it cannot be
 # held as a builder on no evidence. One whose record could not be looked for is held instead: its
 # transcript is named by a relative path and the folder to read that against could not be told
-# (below), so its type is not known to be missing. The main session always passes in silence.
+# (below), or by a path under /dev/null, where such a relative path lands, so its type is not
+# known to be missing. The main session always passes in silence.
 # Every other agent type passes in silence too, except where this check cannot read the call at
 # all (below): then it cannot know the caller is not a builder, and it holds whatever agent is
 # calling.
@@ -115,7 +116,9 @@ def placed(p):
     return os.path.join(os.environ["BUILDER_RULES_GATE_STARTED_IN"], p)
 # The agent own transcript, never the parent one. A relative path that could not be placed lands
 # under /dev/null and stays the answer: the transcript beside the parent one is another file, and
-# read in its place it could pass a builder on a transcript the payload did not name.
+# read in its place it could pass a builder on a transcript the payload did not name. Only the
+# start of the path is asked, so a full path the payload gives under /dev/null is held the same
+# way, and each refusal is worded to be true of both.
 UNPLACED = "/dev/null/"
 own = ""
 if "agent_id" in d:
@@ -190,7 +193,7 @@ if need is None:
     out("allow")
 if not own or not os.path.isfile(own):
     if own.startswith(UNPLACED):
-        out("unsure", tool, need, "this agent own transcript is at a relative path (%s) and the folder this hook was started in could not be told, so it could not be found" % own[len(UNPLACED):])
+        out("unsure", tool, need, "this agent own transcript could not be found at %s, where a relative path lands when the folder this hook was started in could not be told" % own)
     out("unsure", tool, need, "this agent own transcript could not be found (%s)" % (own or "the hook payload names none"))
 try:
     spec = importlib.util.spec_from_file_location("agent_overrides", os.environ["BUILDER_RULES_GATE_LIB"])
@@ -229,7 +232,7 @@ case "$what" in
     hook_allow_notice "BUILDER PROJECT RULES CHECK DID NOT RUN: builder-project-rules-gate.sh could not tell which agent type agent $a is (the hook payload carries no agent_type, and the record beside its transcript gave none), so this edit was let through without checking that a builder had read the project's CLAUDE.md."
     ;;
   unplaced)
-    echo "HELD (builder-project-rules-gate.sh): this check could not tell which agent type agent $a is: the hook payload carries no agent_type, and the transcript whose record would give it is at a relative path, which names no file this check can find, because the folder this hook was started in could not be told. So whether a builder is editing before reading the project's own CLAUDE.md could not be told. It holds an edit it cannot check. Stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2
+    echo "HELD (builder-project-rules-gate.sh): this check could not tell which agent type agent $a is: the hook payload carries no agent_type, and the transcript whose record would give it names no file this check can find: it lies under /dev/null, where a relative path lands when the folder this hook was started in could not be told. So whether a builder is editing before reading the project's own CLAUDE.md could not be told. It holds an edit it cannot check. Stop editing and say so in your hand back, quoting this message (claude-config#3389)." >&2
     exit 2
     ;;
   unreadable)

@@ -1504,7 +1504,9 @@ The same holds where a full path cannot be compared with that folder, because a 
 cannot be searched. No other transcript is read in place of the one not found, since the one
 beside the parent's can be a different file, and a subagent whose payload gives no type is held
 there too: the record that would give its type lies beside that transcript, so the type is not
-known to be missing.
+known to be missing. A relative path that cannot be placed is read under `/dev/null`, and the
+check asks only whether the path it reads starts there, so a payload that gives a full path under
+`/dev/null` itself is held the same way; each refusal is worded to be true of both.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.

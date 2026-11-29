@@ -445,6 +445,23 @@ if [ "$locked" -eq 1 ]; then
 else
   printf 'SUITE-PART-UNMEASURED %s\n' "a started folder under one that cannot be searched: this user searches a folder whatever its mode, so the check that a PWD naming it is not believed could not fail here"
 fi
+# What those refusals say. The path is shown where it landed, with what lands there, so the words
+# are as true of a payload that gives a full path under /dev/null itself. That one is held the same
+# way, in a folder that can be told, and is never told that its path is a relative one.
+run_gone "$swapped" env -u PWD
+if [ "$RC" -eq 2 ] && [[ "$ERR" == *"could not be found at /dev/null/tp/a.jsonl, where a relative path lands when the folder this hook was started in could not be told"* ]]; then ok
+else bad "a builder whose relative transcript path could not be placed is told where the transcript was looked for and what lands there (exit $RC: $ERR)"; fi
+run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/nothing-here.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
+if [ "$RC" -eq 2 ] && [[ "$ERR" == *"names no file this check can find: it lies under /dev/null, where a relative path lands when the folder this hook was started in could not be told"* ]]; then ok
+else bad "a subagent with no type whose relative transcript path could not be placed is told where its record was looked for and what lands there (exit $RC: $ERR)"; fi
+RUN_IN="$T"
+run "$(payload tool_name=Edit agent_id=a1 agent_type=builder agent_transcript_path=/dev/null/tp/a.jsonl "transcript_path=$WORK/swap.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")"
+if [ "$RC" -eq 2 ] && [[ "$ERR" == *"could not be found at /dev/null/tp/a.jsonl"* ]] && [[ "$ERR" != *"is at a relative path"* ]]; then ok
+else bad "a builder whose payload gives a full transcript path under /dev/null is held, and told where the transcript was looked for, never that the path is relative (exit $RC: $ERR)"; fi
+run "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=/dev/null/tp/a.jsonl "transcript_path=$WORK/nothing-here.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")"
+if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"it lies under /dev/null"* ]] && [[ "$ERR" != *"is at a relative path"* ]] && [[ "$ERR" == *"Stop editing and say so in your hand back"* ]]; then ok
+else bad "a subagent with no type whose payload gives a full transcript path under /dev/null is held, told where its record was looked for and what to do, never that the path is relative (exit $RC: $SAID $ERR)"; fi
+RUN_IN=""
 
 # ---------------------------------------------------------------- 7. no python3, or one that gives no verdict
 # The gate's last branch: its Python did not start, or ended without printing a verdict. Whatever
