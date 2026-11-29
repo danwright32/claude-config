@@ -348,9 +348,12 @@ printf '%s\n' "$out" | grep -q '^check-mods: zz-fine ok' \
   && check "#3924 and the mod that passed is still said after them" ok \
   || check "#3924 and the mod that passed is still said after them" "out=$(printf '%s\n' "$out" | tail -n 8)"
 # A test printing a byte that is not valid UTF-8, run on its own and in a UTF-8 locale, as on a Mac,
-# where the system awk stops at such a byte.
+# where the system awk stops at such a byte. Where awk does not stop at it, the case passes with or
+# without its fix, and the helper's measure of awk prints UNMEASURED.
+. "$ROOT/payload/hooks/lib/test_bad_byte_locale.sh" || check "#3924 lib/test_bad_byte_locale.sh loads" "it is missing"
 M3U="$TMPROOT/m3u"; mkmod "$M3U" redtest-byte; printf 'x\n' > "$M3U/redtest-byte/hooks/a.test.ts"
-out="$(LC_ALL=en_US.UTF-8 CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3U" 2>&1)"; code=$?
+bad_byte_measured awk "#3924 a failed mod test printing a byte that is not UTF-8" || true
+out="$(LC_ALL="$(bad_byte_locale)" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3U" 2>&1)"; code=$?
 d="$(detail_of redtest-byte)"
 [ "$code" -eq 1 ] && printf '%s\n' "$d" | grep -qF '(fail) byte > a test printing a byte that is not UTF-8' && printf '%s\n' "$d" | grep -qF ' 1 fail' \
   && check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" ok \
