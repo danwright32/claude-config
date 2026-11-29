@@ -1428,7 +1428,9 @@ def patch_names(text):
 
 OWN_INPUT = re.compile(r"(?:/dev/(?:stdin|fd/\d+)|/proc/(?:self|\d+)/fd/\d+|-)\Z")
 # echo or printf as the word a command opens on: bare, by a path, or after command or builtin.
-ECHO_HEAD = r"\s*(?:(?:command|builtin)\s+)*(?:[^\s()]*/)?(?:echo|printf)\b"
+# ECHO_WORD ends the word where PRINTF_WORD does: echo-server and printf.sh are other commands.
+ECHO_WORD = r"(?:echo|printf)(?![\w.-])"
+ECHO_HEAD = r"\s*(?:(?:command|builtin)\s+)*(?:[^\s()]*/)?" + ECHO_WORD
 
 def own_input(word):
     """Whether a word written where a patch file is named is the input the command is handed
@@ -1536,7 +1538,7 @@ def typed_patch(dirs, members, bodies):
                 # A || is no pipe. Where no single bar follows the first echo or printf written
                 # in the command and no process substitution stands in it, nothing carries what
                 # one of them writes to the patch command.
-                elif re.search(r"(?:^|[\n;&|(])\s*(?:echo|printf)\b[^\n;&]*\|", cmd) and (
+                elif re.search(r"(?:^|[\n;&|(])\s*" + ECHO_WORD + r"[^\n;&]*\|", cmd) and (
                         re.search(r"(?<!\|)\|(?!\|)", cmd[re.search(r"echo|printf", cmd).start():])
                         or re.search(r"[<>=]\(", cmd)):
                     beside = BESIDE_ECHO

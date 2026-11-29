@@ -757,6 +757,33 @@ allowed "F18 control: an echo named by its path that feeds another command, besi
 runbash "git apply <(/usr/bin/printf $WORDS_X)" "$FIX/elsewhere"
 allowed "F18 control: the first command outside any checkout"
 
+echo "F19: a command whose name only starts with echo or printf is no echo and no printf"
+
+runbash "./printf-patch.sh tests | git apply" "$FIX/dev"
+allowed "F19 a patch piped from a script named by its path, whose name starts with printf and a dash"
+runbash "git apply <(./echo-patch.sh tests)" "$FIX/dev"
+allowed "F19 a patch handed over by a process substitution on a script whose name starts with echo"
+runbash "echo-server --dump | git apply" "$FIX/dev"
+allowed "F19 a patch piped from a command whose name starts with echo and a dash"
+runbash "./echo.sh tests | git apply" "$FIX/dev"
+allowed "F19 a patch piped from a script whose name is echo, a dot and more"
+runbash "$TAKE_BACK; echo-server --port 1 | cat" "$FIX/dev"
+allowed "F19 a patch piped from another command, beside a command whose name starts with echo that is piped on"
+runbash "$TAKE_BACK; printf-report.sh | cat" "$FIX/dev"
+allowed "F19 the same beside a script whose name starts with printf"
+runbash "$TAKE_BACK; echo.sh | cat" "$FIX/dev"
+allowed "F19 the same beside a script whose name is echo, a dot and more"
+runbash "printf>&1 '%s\\n' \"\$PATCH\" | git apply" "$FIX/dev"
+refused "F19 control: a printf with a redirect written straight after the word is still a printf"
+says "F19 control: and it is called a patch typed into the command" "REFUSED a patch typed into the command"
+runbash "echo \"\$PATCH\"|git apply" "$FIX/dev"
+refused "F19 control: an echo piped on with no blank before the bar is still an echo"
+runbash "echo-server --port 1 | cat; echo \"\$PATCH\" | git apply" "$FIX/dev"
+refused "F19 control: a real echo piped to the patch command, after a command whose name starts with echo"
+runbash "$TAKE_BACK; echo -n a.b-c | cat" "$FIX/dev"
+refused "F19 control: an echo whose words hold a dot and a dash, piped on beside a piped patch"
+says "F19 control: and the refusal names the echo" "git apply or patch beside an echo or printf with a | after it, in one command"
+
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 
 # The lines above that make the throwaway folder and set the trap that removes it, run on their
