@@ -35,7 +35,10 @@ describe('workOf', () => {
     })
   }
 
-  test('every reply of the three reviews gets the same answers counted as not, from the check as it is and as it was', () => {
+  // A pattern that runs on through a whole reply costs many times what the check as it was counts on
+  // the reply it is worst on, while what the check holds since #3865 adds only a part to any reply.
+  const MORE_THAN_BEFORE = 4
+  test('every reply of the three reviews gets the same answers counted as not, from the check as it is and as it was, and counts under four times on the check as it is what it counts on the check as it was', () => {
     const texts = [...REPLIES.map(r => r[4]), ...REPLIES_2.map(r => r[3]), ...REPLIES_3.map(r => r[3])]
     const answers = (check: Check, text: string) => {
       const commands = check.typedCommands(text)
@@ -43,7 +46,9 @@ describe('workOf', () => {
       return [commands, left, waitingPhrase(text), waitingPhrase(left)]
     }
     let differ = 0
-    for (const text of texts) {
+    const over: number[] = []
+    texts.forEach((text, at) => {
+      const counts: number[] = []
       for (const check of [{ typedCommands, apartFromTyped }, before]) {
         const plain = answers(check, text)
         let got: unknown = null
@@ -51,8 +56,11 @@ describe('workOf', () => {
           got = answers(check, text)
         })
         if (work <= 0 || JSON.stringify(got) !== JSON.stringify(plain)) differ++
+        counts.push(work)
       }
-    }
-    expect([texts.length, differ]).toEqual([796, 0])
+      const [now = 0, was = 0] = counts
+      if (!(now / was < MORE_THAN_BEFORE)) over.push(at)
+    })
+    expect([texts.length, differ, over]).toEqual([796, 0, []])
   })
 })
