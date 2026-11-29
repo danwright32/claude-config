@@ -348,8 +348,9 @@ PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The 
 # shows the judge that word. Its sentences state facts only. They never say how to count a path
 # whose changes are not shown, as tested or as untested: told to count it as untested, a judge
 # refuses a long push for a migration or a template past the cut that it passed before there was a
-# note, so it judges what it is shown, as it did then.
-PC_NOTE_TESTS='Not every listed path has its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in this push.'
+# note, so it judges what it is shown, as it did then. The first sentence says what may be so and
+# never that something is missing: on a push that fits, every listed path is shown whole.
+PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in this push.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
 PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.'
 
