@@ -909,7 +909,27 @@ in its own words, which say to run the command directly: a command string whose 
 (`os.system(cmd)`), a command string that goes on past what the gate reads, and
 a script file it could not read, each only when the call names a `payload/` path besides or runs
 inside a payload folder, and a pattern with more than 512 files or a `**` in a checkout at risk.
-From a script file only a link is read, and only one whose path can be placed. Each loop is held to
+From a script file a link is read, where its path can be placed, and the file an output
+redirection of a command of a shell script names, where its words say it. Four forms of such a
+redirection are not placed: a target that holds a value (`out.$$`, `"$PWD/out.txt"`), `>|`, one
+of a line that opens with a `[[ ]]` test or an arithmetic, and a relative one after a move the
+gate follows and the shell does not make (a `cd` that fails). Every other write a script file
+makes is named after the call. A redirection of a link command is taken out before its words are
+read, so `2>/dev/null` is no file it writes. A link command given one name makes its link in the
+folder it runs in and is judged there, except in three forms, which are let through: in a string,
+a second command written against the redirection (`2>/dev/null;true b`), a value beside the name
+(`ln $FLAGS a`), and a name that starts with a dash after `--`. A string a script cuts into words
+itself (`.split()`) is run with no shell, so each of its words is judged as written (#3775). The
+text a symbolic link of a script file holds (the `A` of `ln -s A B`, the first path of
+`os.symlink`) is judged by where it is, so a link into a payload folder is still refused, and
+never under the rule for a file with more than one name: making the link writes only the link.
+A link counts as symbolic only where that is plain: the program is `ln`, never `link`, and `-s`
+or `--symbolic` stands among its options before its first name (in a list of words, as the plain
+quoted word after `"ln"`). A `-s` in a comment, in a quoted name, after the names or picked by a
+condition leaves the link judged as a hard link. The link's own name, a hard link (in a quoted
+string too, whatever the string is handed to), and the same command typed directly are judged as
+before. A script line whose redirections cannot be read is refused in its own words only when
+the call names a `payload/` path or runs inside a payload folder. Each loop is held to
 a count, a limit set in the gate and not a measurement (256 command strings, 4,000 characters of
 one string, 512 files of a pattern, 8 script files, 256 quoted paths of one script file that makes
 a link).
