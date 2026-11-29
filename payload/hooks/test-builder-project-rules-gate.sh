@@ -409,6 +409,16 @@ swapped="$(payload tool_name=Edit agent_id=a1 agent_type=builder agent_transcrip
 run_gone "$swapped" env -u PWD
 if [ "$RC" -eq 2 ] && [[ "$ERR" == *"could not tell"* ]] && [[ "$ERR" == *"relative path"* ]]; then ok
 else bad "started in a folder that is gone, a builder whose transcript is named by a relative path was passed on the transcript beside the parent's (exit $RC: $ERR)"; fi
+# The same where PWD still names the folder that is gone: a path that names nothing is not
+# believed. A bash that does not keep such a PWD cannot make that state, so it is asked first.
+mkdir -p "$WORK/gone"
+if [ "$(cd "$WORK/gone" && rmdir "$WORK/gone" && env "PWD=$WORK/gone" bash -c 'printf %s "${PWD-}"' 2>/dev/null)" = "$WORK/gone" ]; then
+  run_gone "$swapped" env "PWD=$WORK/gone"
+  if [ "$RC" -eq 2 ] && [[ "$ERR" == *"relative path"* ]]; then ok
+  else bad "started in a folder that is gone, with PWD still naming it, a builder whose transcript is named by a relative path was passed on the transcript beside the parent's (exit $RC: $ERR)"; fi
+else
+  printf 'SUITE-PART-UNMEASURED %s\n' "a PWD that still names a started folder that is gone: this bash does not keep it, so the check that it is not believed could not fail here"
+fi
 run_gone "$(payload tool_name=Edit agent_id=a1 agent_transcript_path=tp/u.jsonl "transcript_path=$WORK/nothing-here.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")" env -u PWD
 if [ "$RC" -eq 2 ] && [ -z "$SAID" ] && [[ "$ERR" == *"relative path"* ]] && [[ "$ERR" == *"Stop editing and say so in your hand back"* ]]; then ok
 else bad "started there, a subagent with no type whose transcript is named by a relative path was let through, or held without saying why and what to do (exit $RC: $SAID $ERR)"; fi
