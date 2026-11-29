@@ -224,6 +224,26 @@ W="$(mk_style_repo "$BAD")"
 run_style_hook "$E2E" "cd $W && echo \"bash -c 'git push'\""
 want_style_code 0 "#1478 control: a push only echoed is no push"
 
+# A push written across a line a backslash joins to the next is checked as the bare push is
+# (claude-config#3470). The shell removes the backslash and its line break before it reads words;
+# the segmented form wrote the line break as a separator the backslash then escaped, so each of
+# these exited 0 on a commit holding the character, with nothing said. PAIR is that pair, a
+# backslash and then a line break.
+PAIR=$'\\\n'
+W="$(mk_style_repo "$BAD")"
+shape=0
+for c in "cd $W && ${PAIR}git push" "cd $W && git ${PAIR}push" "cd $W && git pu${PAIR}sh" \
+         "cd $W && echo a${PAIR}#b && git push" "cd $W && x=\$(git ${PAIR}push)" "cd $W && bash -c \"git ${PAIR}push\""; do
+  shape=$((shape + 1))
+  run_style_hook "$E2E" "$c"
+  want_style_code 2 "#3470 a forbidden character blocks a push written across a joined line (shape $shape of 6: after && and the pair; git, the pair, push; push across the pair; after a hash in a joined word; in a substitution; in a wrapper's double quoted string)"
+done
+run_style_hook "$E2E" "cd $W && echo a ${PAIR}#b && git push"
+want_style_code 0 "#3470 control: a push inside a real comment after the pair is no push, as in the shell"
+W="$(mk_style_repo 'const label = "Loading, please wait";')"
+run_style_hook "$E2E" "cd $W && ${PAIR}git push"
+want_style_code 0 "#3470 control: clean copy pushed after && and the pair is allowed"
+
 # --- what the push would actually CARRY, not what happens to be lying about ----
 #
 # This gate is PreToolUse, so on a chained commit and push it runs BEFORE the commit
@@ -339,6 +359,52 @@ want_style_code 2 "an add beside commit -a still judges the untracked file it na
 W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
 run_style_hook "$E2E" "cd $W && git add app/copy.ts && git commit -qam copy && git push"
 want_style_code 0 "an add beside commit -a does not take an untracked file nobody named"
+
+# 5c. An add naming a NEW file AND another add with -u take both (claude-config#3879): the
+#     tracked changes -u takes, and the named file, which is untracked and so is in no reading of
+#     the tracked changes.
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+run_style_hook "$E2E" "cd $W && git add app/copy.ts && git add -u && git commit -qm copy && git push"
+want_style_code 2 "#3879 a new file added by name beside an add -u is judged"
+want_says "app/copy.ts" "#3879 and the refusal names the new file"
+want_says "about to make" "#3879 as content the pending commit takes"
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+run_style_hook "$E2E" "cd $W && git add -u && git add app/copy.ts && git commit -qm copy && git push"
+want_style_code 2 "#3879 the same with the add -u first"
+#     The tracked change the add -u takes is still read, and the stranger nobody named stays out.
+W="$(mk_pending_repo "$CLEAN" "$CLEAN" "$BAD")"
+run_style_hook "$E2E" "cd $W && git add app/copy.ts && git add -u && git commit -qm copy && git push"
+want_style_code 2 "#3879 an add beside an add -u still judges the tracked change -u takes"
+W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
+run_style_hook "$E2E" "cd $W && git add app/copy.ts && git add -u && git commit -qm copy && git push"
+want_style_code 0 "#3879 an add beside an add -u does not take an untracked file nobody named"
+#     The pretend add: an add -u written only inside a commit message, in a command the reader
+#     gives up on (a quote left open on a later line), where the words inside quotes are listed too.
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+run_style_hook "$E2E" "cd $W && git add app/copy.ts && git commit -qm 'a \$(git add -u) b' && git push"$'\n''echo "never closed'
+want_style_code 2 "#3879 a new file added by name is judged when a message only names an add -u, in a command nobody can read"
+want_says "app/copy.ts" "#3879 and that refusal names the new file"
+run_style_hook "$E2E" "cd $W && git add app/copy.ts && git commit -qm 'a b' && git push"$'\n''echo "never closed'
+want_style_code 2 "#3879 control: the same command nobody can read, its message naming no add, judges the new file"
+#     An add whose -u is taken back by --no-update stages the new file it names, so it is judged.
+W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
+run_style_hook "$E2E" "cd $W && git add -u --no-update app/copy.ts && git commit -qm copy && git push"
+want_style_code 2 "#3879 a new file named by an add whose -u is taken back by --no-update is judged"
+want_says "app/copy.ts" "#3879 and that refusal names the new file too"
+W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
+run_style_hook "$E2E" "cd $W && git add -u --no-update app/copy.ts && git commit -qm copy && git push"
+want_style_code 0 "#3879 control: the same add does not take an untracked file nobody named"
+#     A named path that is not there, beside an add -u or a commit -a, pinned as it answers: the
+#     tracked changes are read and the stranger nobody named is not. Reading the whole working
+#     tree here would also count a stranger's untracked test as this push's test at the test gate.
+W="$(mk_pending_repo "$CLEAN" "$BAD" baseline)"
+run_style_hook "$E2E" "cd $W && git add does-not-exist.txt && git add -u && git commit -qm copy && git push"
+want_style_code 0 "#3879 pinned: an unresolvable path beside an add -u does not take an untracked file nobody named"
+run_style_hook "$E2E" "cd $W && git add does-not-exist.txt && git commit -qam copy && git push"
+want_style_code 0 "#3879 pinned: an unresolvable path beside commit -a does not take an untracked file nobody named"
+W="$(mk_pending_repo "$CLEAN" "$CLEAN" "$BAD")"
+run_style_hook "$E2E" "cd $W && git add does-not-exist.txt && git add -u && git commit -qm copy && git push"
+want_style_code 2 "#3879 an unresolvable path beside an add -u still judges the tracked change -u takes"
 
 # 6. Content already in the INDEX is carried by a bare commit with no add at all.
 W="$(mk_pending_repo "$BAD" "$CLEAN" baseline)"
