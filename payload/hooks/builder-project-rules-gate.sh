@@ -66,7 +66,11 @@ case "$payload" in *'"agent_id"'*|*'"agent_type"'*) ;; *) exit 0 ;; esac
   printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && payload="$(ps_clean_payload "$payload")"
 
-verdict="$(printf '%s' "$payload" | BUILDER_RULES_GATE_LIB="$HOOK_DIR/lib/agent-overrides.py" python3 -c '
+# -I: the folder this hook is started in can be the project being edited, and without it a file
+# there named like a module imported below (json.py, shlex.py, a folder named importlib) is loaded
+# in place of the standard one, inside this check. The reader is named by its full path, so it
+# needs nothing from the import path. -B: no bytecode is written for anything imported here.
+verdict="$(printf '%s' "$payload" | BUILDER_RULES_GATE_LIB="$HOOK_DIR/lib/agent-overrides.py" python3 -I -B -c '
 import importlib.util, json, os, sys
 # Before the reader is loaded from lib/, so loading it leaves no bytecode cache there (#2600).
 sys.dont_write_bytecode = True

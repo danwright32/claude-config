@@ -78,8 +78,18 @@ for pair in sys.argv[1:]:
 print(json.dumps(d))
 PY
 }
+# RUN_IN names a folder to start the hook in, and RUN_PATH a folder that is the hook's whole PATH.
+RUN_IN=""; RUN_PATH=""
 run(){   # $1 = payload -> sets RC, ERR (stderr), SAID (stdout)
-  SAID="$(printf '%s' "$1" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  if [ -n "$RUN_PATH" ]; then
+    SAID="$(printf '%s' "$1" | PATH="$RUN_PATH" "$RUN_PATH/bash" "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  elif [ -n "$RUN_IN" ]; then
+    # PYTHONSAFEPATH would keep that folder off the import path whatever the hook does, so it is
+    # taken out: the hook is measured as it runs where nothing has set it.
+    SAID="$(cd "$RUN_IN" && printf '%s' "$1" | env -u PYTHONSAFEPATH bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  else
+    SAID="$(printf '%s' "$1" | bash "$HOOK" 2> "$WORK/err.txt")"; RC=$?
+  fi
   ERR="$(cat "$WORK/err.txt")"
 }
 passes_silently(){   # $1 = name  $2 = payload
@@ -189,8 +199,46 @@ main_call="$(payload tool_name=Edit "in.file_path=$P/src/x.sh" "transcript_path=
 passes_silently "a payload cut short that names no agent passes, as the main session's does" "${main_call%?}"
 passes_silently "an empty payload passes" ""
 # The gate leaves no bytecode cache beside the reader it loads.
-if [ ! -e "$DIR/lib/__pycache__/agent-overrides.cpython-$(python3 -c 'import sys; print("%d%d" % sys.version_info[:2])').pyc" ]; then ok
+if [ ! -e "$DIR/lib/__pycache__/agent-overrides.cpython-$(python3 -I -c 'import sys; print("%d%d" % sys.version_info[:2])').pyc" ]; then ok
 else bad "the gate left a bytecode cache of its transcript reader in lib/"; fi
+
+# ---------------------------------------------------------------- 6. nothing in the folder it starts in is loaded
+# Claude Code starts a hook in a folder of its choosing, which can be the project being edited. A
+# file there named like a module the gate, its reader or the reader's library imports must not be
+# loaded in place of the standard one: it would run inside the gate, and could pass a builder that
+# has read nothing or hold every subagent. Each planted file sits in this suite's temp folder and
+# does nothing but change a verdict or write a marker there.
+PL="$WORK/planted"; MARK="$WORK/planted-code-ran"
+mkdir -p "$PL/verdict" "$PL/ordinary" "$PL/package/importlib" "$PL/marker-json" "$PL/marker-shlex"
+printf 'def loads(*a, **k):\n    return {}\n' > "$PL/verdict/json.py"
+printf 'VERSION = 1\n' > "$PL/ordinary/json.py"
+printf 'VERSION = 1\n' > "$PL/package/importlib/__init__.py"
+printf 'open("%s", "w").write("ran")\nraise ImportError("planted")\n' "$MARK" > "$PL/marker-json/json.py"
+printf 'open("%s", "w").write("ran")\n' "$MARK" > "$PL/marker-shlex/shlex.py"
+# (control) Started plainly in such a folder, this python3 does load the planted file, so the checks
+# below can fail here. Plain on purpose: it is the start the gate must not use.
+if [ "$(cd "$PL/ordinary" && env -u PYTHONSAFEPATH python3 -B -c 'import json; print(getattr(json, "VERSION", 0))' 2>/dev/null)" = 1 ]; then ok
+else bad "(control) a plain python3 -c started in a folder holding json.py did not load it, so the planted file checks measure nothing on this Mac"; fi
+unread="$(builder "$T/none.jsonl" "in.file_path=$P/src/x.sh")"
+has_read="$(builder "$T/read.jsonl" "in.file_path=$P/src/x.sh")"
+other_type="$(payload tool_name=Edit agent_id=a1 agent_type=general-purpose "agent_transcript_path=$T/none.jsonl" "in.file_path=$P/src/x.sh" "cwd=$P")"
+RUN_IN="$PL/verdict"
+held "a json.py in the folder the hook starts in, whose loads returns an empty payload, does not pass a builder that has read nothing" \
+  "$unread" "$P/CLAUDE.md" "Read tool"
+RUN_IN="$PL/ordinary"
+passes_silently "an ordinary json.py there does not hold a general purpose agent" "$other_type"
+passes_silently "nor a builder that has read the project's file" "$has_read"
+held "and a builder that has read nothing is still held on the file, not on a failed check" "$unread" "$P/CLAUDE.md" "no read of"
+RUN_IN="$PL/package"
+passes_silently "a folder named importlib there does not hold a general purpose agent" "$other_type"
+passes_silently "nor a builder that has read the project's file" "$has_read"
+RUN_IN="$PL/marker-json"; rm -f "$MARK"
+passes_silently "a json.py there that fails on import does not hold a general purpose agent" "$other_type"
+if [ ! -e "$MARK" ]; then ok; else bad "a json.py in the folder the hook starts in ran inside the gate"; fi
+RUN_IN="$PL/marker-shlex"; rm -f "$MARK"
+passes_silently "a shlex.py there does not stop a builder that has read the project's file" "$has_read"
+if [ ! -e "$MARK" ]; then ok; else bad "a shlex.py in the folder the hook starts in ran inside the gate, through the reader's library"; fi
+RUN_IN=""
 
 # ---------------------------------------------------------------- 5. registered, failing closed
 # The hooks block is settings.hooks.json in the repository and settings.json once installed, and the
