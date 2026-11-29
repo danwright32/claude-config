@@ -446,8 +446,27 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git pu
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was not shown the branch's own line (or never asked)"; fi
-if [ -f "$JUDGE_IN" ] && ! grep -q "as main has it" "$JUDGE_IN"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set main's line is still set apart from what the judge is shown"; fi
+# Main's line is read from the repository the gate reads, so the absence below and the control
+# after it search for one text, and a fixture reworded later moves both.
+MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
+PUSHED_NINE="$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null)"
+if [ -n "$MAIN_LINE" ] && [ -n "$PUSHED_NINE" ] && [ "$MAIN_LINE" != "$(sed -n 9p <<< "$PUSHED_NINE")" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be a line the merge of main brought, which the pushed commit does not hold"; fi
+if [ -f "$JUDGE_IN" ] && ! grep -qF "$MAIN_LINE" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was shown main's line, which should be set apart (or the judge was never asked)"; fi
+# The control for that absence: the same history with no default branch known, where main's
+# changes cannot be set apart, so the judge is shown main's line and the same search finds it.
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control fixture: the history with no default branch must be built as the cases above build it"; fi
+( cd "$W" && git remote set-head origin -d; git update-ref -d refs/remotes/origin/main; git update-ref -d refs/remotes/origin/master ) >/dev/null 2>&1
+if git -C "$W" rev-parse --verify --quiet '@{u}' >/dev/null && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/HEAD >/dev/null && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/master >/dev/null && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control fixture: the no default branch case lost its upstream or kept a default branch"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3908 control: with no default branch known the push is still judged"
+if [ -f "$JUDGE_IN" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
 
 echo
 echo "passed: $pass, failed: $fail"

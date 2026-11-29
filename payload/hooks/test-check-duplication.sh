@@ -492,7 +492,7 @@ want_eq "a copy inside a test file is not judged" 0 "$HOOK_RC"
 #     file (the design round guard held a .tsx one, #3057).
 . "$DIR/lib/merged-main-fixture.sh"
 DUP_LINE='message = "a long line copied into two places on main, long enough to clear the single line floor of the detector"'
-mk_merged(){  # mk_merged <name> <clean|conflict> [line the resolution adds]
+mk_merged(){  # mk_merged <name> <clean|conflict|both> [line the resolution adds]
   mmf_repo "$WORKDIR/merged-$1" "$2" src/dupe.py "$DUP_LINE
 $DUP_LINE
 " src/shared.py "${3:-}${3:+

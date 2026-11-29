@@ -1160,7 +1160,7 @@ assert_contains "and still raises the destructive operation lesson" 'L5' "$out"
 # reads (ps_merged_apart, #3015); a line the conflict resolution adds is still the branch's.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/merged-main-fixture.sh"
 DESTROY_LINE='rm -rf /var/data/customers'
-mk_merged() {  # mk_merged <name> <clean|conflict> [line the resolution adds]
+mk_merged() {  # mk_merged <name> <clean|conflict|both> [line the resolution adds]
   mmf_repo "$WORK/merged-$1" "$2" scripts/clean.sh "$DESTROY_LINE
 " scripts/shared.sh "${3:-}${3:+
 }"

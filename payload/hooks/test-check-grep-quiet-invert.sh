@@ -226,7 +226,7 @@ hook_not_says() {  # hook_not_says <needle> <description>
   case "$HOOK_MSG" in *"$1"*) fail=$((fail+1)); echo "FAIL: $2: wrongly said [$1]" ;; *) pass=$((pass+1)) ;; esac
 }
 QV_LINE="some_cmd | grep $QV 'pat'"
-mk_merged() {  # mk_merged <name> <clean|conflict> [line the resolution adds]
+mk_merged() {  # mk_merged <name> <clean|conflict|both> [line the resolution adds]
   mmf_repo "$WORKDIR/$1" "$2" scripts/old.sh "$QV_LINE
 " scripts/shared.sh "${3:-}${3:+
 }"

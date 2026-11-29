@@ -1482,8 +1482,31 @@ want_code 2 "#3908 the same push is refused with a merge driver set that writes 
 want_stderr "lib/nine\.js line 3 has no test" "#3908 and the refusal still names the branch's change"
 if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was not shown the branch's own line (or never called)"; fi
-if [ -f "$JUDGE_LOG/call.1" ] && ! grep -q "as main has it" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set main's line is still set apart from what the judge is shown"; fi
+# Main's line is read from the repository the gate reads, so the absence below and the control
+# after it search for one text, and a fixture reworded later moves both.
+MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
+PUSHED_NINE="$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null)"
+if [ -n "$MAIN_LINE" ] && [ -n "$PUSHED_NINE" ] && [ "$MAIN_LINE" != "$(sed -n 9p <<< "$PUSHED_NINE")" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be a line the merge of main brought, which the pushed commit does not hold"; fi
+if [ -f "$JUDGE_LOG/call.1" ] && ! grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was shown main's line, which should be set apart (or the judge was never called)"; fi
+# The control for that absence: the same history with no default branch known, where main's
+# changes cannot be set apart, so the judge is shown main's line and the same search finds it.
+JUDGE_LOG="$TMPROOT/judge-log-3908c"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control fixture: the history with no default branch must be built as the cases above build it"; fi
+# With no default branch known the tests this branch pushed earlier are not counted, and a push
+# holding no test is refused before the judge is asked. A test in an unpushed commit gets it asked.
+( cd "$W" && printf 'test("own", () => { expect(2).toBe(2); });\n' > tests/own.test.js && git add tests/own.test.js && git commit -qm "a test of the branch's own" ) >/dev/null 2>&1
+( cd "$W" && git remote set-head origin -d; git update-ref -d refs/remotes/origin/main; git update-ref -d refs/remotes/origin/master ) >/dev/null 2>&1
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3908 control: with no default branch known the push is still refused for the branch's change"
+want_stderr "could not set apart" "#3908 control: with no default branch known, main's changes are not set apart"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: with no default branch known the judge was not shown the branch's own line (or never called): [$ERR]"; fi
+if [ -f "$JUDGE_LOG/call.1" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate
