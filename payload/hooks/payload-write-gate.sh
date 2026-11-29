@@ -1087,6 +1087,7 @@ def segments_of(text):
 # after anything else in both. A cd leaves the folder it left among the second unless the folder
 # it names is there now and nothing makes the cd conditional. This reading too is only added.
 WORLDS_MAX = 16
+TOO_MANY_WAYS = "more ways than are followed"
 CONDITIONAL_OPENERS = ("if", "while", "until", "{")
 CONDITIONAL_HEADS = ("for", "case", "select", "function")
 CONDITIONAL_CLOSERS = ("fi", "done", "esac", "}")
@@ -1112,6 +1113,37 @@ def merged(*lists):
             if w not in out:
                 out.append(w)
     return out
+
+def plain_move(text):
+    """Whether a cd, pushd or popd is written in the one form a shell is sure to make when the
+    folder is there: the word, at most one folder after it for cd and pushd, and nothing more but
+    redirects. zsh refuses a second word, an option it does not know and a folder name that
+    begins or ends in a blank, and stays where it was; pushd -n moves nothing in any shell. Which
+    options a shell takes differs between shells, so a move given any is not one of these."""
+    try:
+        words = _sw.shell_split(_sw.spaced(_sw.join_continuations(text)))
+    except ValueError:
+        return False
+    i = 0
+    while i < len(words) and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+        i += 1
+    if i >= len(words) or words[i] not in ("cd", "pushd", "popd"):
+        return False
+    what, given = words[i], []
+    i += 1
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if re.match(r"(?:\d*|&)[<>]", w):
+            # A redirect is no word of the move, and neither is the word it sends its output to.
+            i += 1 if re.fullmatch(r"(?:\d*|&)[<>]+&?", w) else 0
+            continue
+        given.append(w)
+    if what == "popd":
+        return not given
+    return len(given) < 2 and not any(
+        w[:1] in ("-", "+") or w.strip("\"\x27") != w.strip("\"\x27").strip() or re.search(r"[\x00-\x1f]", w)
+        for w in given)
 
 def stepped(world, change):
     """One way the shell may be after a folder change: (the folder it is in, the folders pushd
@@ -1216,14 +1248,16 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
         elif piped or "!" in lead:
             f["ok"] = f["fail"] = merged(worlds, moved, kept[0], kept[1])
         else:
-            # Made for certain only where nothing makes it conditional and the folder it goes to
-            # is there to enter at this moment. A chdir, which only zsh runs, needs no rule of its
-            # own: the readings that were here never follow it, so where the shell was is judged.
-            sure = not conditional and all(
-                not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) for w in moved)
+            # Made for certain only where nothing makes it conditional, it is written in the form
+            # every shell makes (plain_move), and the folder it goes to is there to enter at this
+            # moment. In any doubt it is one that may not be made, and both folders are judged. A
+            # chdir, which only zsh runs, needs no rule of its own: the reading that follows cd
+            # alone never follows it, so where the shell was is judged.
+            sure = not conditional and plain_move(t) and all(
+                not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) and os.access(w[0], os.X_OK) for w in moved)
             f["ok"], f["fail"] = merged(moved, kept[0]), merged([] if sure else worlds, kept[1])
         if len(merged(f["ok"], f["fail"])) > WORLDS_MAX:
-            raise ValueError("more ways than are followed")
+            raise ValueError(TOO_MANY_WAYS)
     for f in shells.values():
         if f["pipe"]:
             ended(f)
@@ -1245,7 +1279,6 @@ def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
 # other command, is in no word of the command and is left to the check after the call.
 PATCH_NAMES = re.compile(r"(?:\+\+\+|---)[ \t]+(\S+)")
 PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
-PATCH_UNREAD = re.compile(r"(?:^|[\n;&|(])\s*((?:git\b[^\n;&|]*\sapply|patch)\b[^\n;&|]*<<)")
 
 def patch_folders(member):
     """The folders a command that is git apply or patch names to apply in, in order, or None for
@@ -1298,31 +1331,64 @@ def typed_patch(dirs, members, bodies):
             if t not in targets:
                 targets.append(t)
 
+# WHERE THE READING OF FOLDER CHANGES GIVES UP. shell_runs raises on a text the shared reader does
+# not vouch for and on one with more ways than it follows, and the segments are then judged by the
+# crude cut in the folders the text names (unread). That cut knows the folder each cd names and
+# the folder they all lead to, never one that only some of them lead to, and it reads no patch. So
+# what it cannot stand in for is refused here, never passed: a patch command anywhere in the text,
+# in every folder there is, whatever names it gives; and, when the reading that takes every cd for
+# made could be made and only this one gave up, the whole command, in every folder there is and
+# wherever it names a payload path.
+PATCH_WORD = re.compile(r"(?<![\w.-])(?:git\b[^\n;&|]*?[ \t]apply|patch)(?![\w.-])")
+MANY_WHAT = "a command with more folder changes the shell may not make than payload-write-gate.sh follows"
+UNREAD_MOVES_WHAT = "a command whose folder changes payload-write-gate.sh could not read as ones the shell may not make"
+MANY_WHY =("It could not tell which folder each command after them runs in, so it could not tell where a "
+            "write in it lands.")
+PATCH_UNREAD_WHAT = "a patch applied by git apply or patch, in a command payload-write-gate.sh could not follow"
+PATCH_UNREAD_WHY = ("It could not tell which folder the patch is applied in, so it could not tell which files it "
+                    "changes.")
+
+def gave_up(text, start, alone, many):
+    bases = ALL_BASES if start == cwd else [start]
+    notes, what = [], MANY_WHAT if many else UNREAD_MOVES_WHAT
+    if PATCH_WORD.search(text):
+        for d in bases:
+            for n in PATCH_NAMES.findall(text):
+                at = re.search(r"(?i)(?:^|/)payload/", n)
+                if at:
+                    add(n[at.start():].lstrip("/").rstrip("\"\x27"), d)
+            notes.append((PATCH_UNREAD_WHAT, PATCH_UNREAD_WHY, d))
+    if alone:
+        notes += [(what, MANY_WHY, d) for d in bases]
+    for about, why, d in notes:
+        t = UNTOLD + about + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
+        if t not in targets:
+            targets.append(t)
+    if alone:
+        untold(what, MANY_WHY, start)
+
 def every_way(text, start, shown, unread):
     """The segments of text once for each folder the shell may run them in, by the reading that
     takes every cd for made and then by the one that does not (may_fail). unread gives the
     segments to judge instead when a reading is one the shared reader does not vouch for."""
     again, fell_back = [], False
     for may_fail in (False, True):
-        typed = [] if may_fail else None
+        typed, many = [] if may_fail else None, False
         try:
             _sw.follow_stack(may_fail)
             runs = shell_runs(text, start, shown, 0, may_fail, typed)
-        except Exception:
-            runs = None
+        except Exception as e:
+            runs, many = None, str(e) == TOO_MANY_WAYS
         try:
             _sw.follow_stack(False)
         except Exception:
             pass
         if runs is None:
+            if may_fail:
+                gave_up(text, start, not fell_back, many)
             if not fell_back:
                 again += unread()
             fell_back = True
-            fed_patch = PATCH_UNREAD.search(text) if may_fail else None
-            if fed_patch:
-                # A patch fed from the text of a command that cannot be read: its names are looked
-                # for in the whole text, and it is judged in every folder there is.
-                typed_patch(ALL_BASES if start == cwd else [start], [fed_patch.group(1)], [text])
             continue
         for dirs, inner in runs:
             for d in dirs:

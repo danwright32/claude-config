@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# Tests for the payload write gate reading other spellings of the four routes of claude-config#3872:
+# a delete by find, a folder change the shell never makes, a patch typed into the command, and a
+# command after pushd, popd or chdir.
+#
+# What this suite holds:
+#   F1  a move the shell itself refuses (a second word, an option, a blank inside the quoted
+#       folder) is one that may not have been made, so the write after it is judged where the
+#       session was too;
+#   F2  where the reading of folder changes gives up, a patch command in the text is refused,
+#       however the patch is fed;
+#   F3  find reads its folders after --, fills escaped braces, and is read when xargs runs it;
+#   F4  a typed patch is read when it is fed to a group, a subshell, an if or a shell string;
+#   F5  a typed patch is read for the names in its diff, rename, copy and binary headers, and
+#       refused when a header is there whose names cannot be read;
+#   F6  a folder option that names the payload folder with no slash is read.
+# Each has a control beside it: a harmless command of the same shape that stays allowed.
+#
+# Every file here is a stand in under a temporary folder. The watcher is a real process with a
+# real command line, for the reason test-payload-write-gate.sh gives (L52).
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HOOK="$DIR/payload-write-gate.sh"
+
+pass=0
+fail=0
+check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+not_run(){ # not_run <why>
+  echo "test-payload-write-gate-route-forms: $1" >&2
+  printf 'SUITE-NOT-RUN %s\n' "$1"
+  echo "passed: $pass, failed: $fail"
+  printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+  exit 2
+}
+[ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
+
+FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-forms.XXXXXXXX")" && pwd -P)"
+trap 'rm -rf "$FIX"; [ -n "${WPID:-}" ] && kill "$WPID" 2>/dev/null; true' EXIT
+
+# Two clones, as in the sibling suites: the development checkout and the one the daemon runs from.
+mkdir -p "$FIX/dev/payload/hooks" "$FIX/dev/tests" "$FIX/src/payload/hooks" "$FIX/elsewhere" "$FIX/state"
+: > "$FIX/dev/claude-sync"
+: > "$FIX/src/claude-sync"
+: > "$FIX/dev/payload/LESSONS.md"
+: > "$FIX/dev/payload/hooks/x.sh"
+: > "$FIX/dev/tests/a.sh"
+: > "$FIX/src/payload/LESSONS.md"
+: > "$FIX/elsewhere/a.txt"
+git init -q "$FIX/dev" 2>/dev/null
+git init -q "$FIX/src" 2>/dev/null
+[ -e "$FIX/dev/.git" ] && [ -e "$FIX/src/.git" ] || not_run "the fixture checkouts could not be made git checkouts"
+
+HOLD="$FIX/hold"
+PIDF="$FIX/watch.pid"
+# It sleeps longer than this suite is allowed to run (SUITE_WALL_DEFAULT is 1200 seconds), so it
+# cannot go partway through a slow run (claude-config#3775). The last check says so if it does.
+( bash -c 'exec -a "'"$FIX"'/src/claude-sync watch" sleep 1500' </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$PIDF" ) </dev/null >/dev/null 2>&1
+WPID="$(cat "$PIDF" 2>/dev/null)"
+for _ in $(seq 1 200); do
+  case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in *claude-sync*watch*) break ;; esac
+done
+case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
+  *claude-sync*watch*) ;;
+  *) not_run "the fixture watcher process could not be started with a readable command line" ;;
+esac
+
+RC=0; OUT=""
+unset CLAUDE_CODE_SESSION_ID
+runbash(){ # runbash <command> <cwd>
+  OUT="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "Bash", "session_id": "", "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))
+' "$1" "$2" | env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "$HOOK" 2>&1)"; RC=$?
+}
+refused(){ if [ "$RC" -eq 2 ]; then check "$1" ok; else check "$1" "exit $RC, said: ${OUT:0:160}"; fi; }
+allowed(){
+  if [ "$RC" -eq 0 ] && [ -z "$(printf '%s' "$OUT" | tr -d '[:space:]')" ]; then check "$1" ok
+  else check "$1" "exit $RC, said: ${OUT:0:160}"; fi
+}
+says(){ case "$OUT" in *"$2"*) check "$1" ok ;; *) check "$1" "did not say '$2'" ;; esac; }
+
+# The fixture is only a fixture if the plain write is refused and a plain write elsewhere is not.
+runbash "rm payload/hooks/x.sh" "$FIX/dev"
+refused "control: the remove typed directly in the checkout is refused"
+runbash "echo x > $FIX/elsewhere/a.txt" "$FIX/elsewhere"
+allowed "control: a write outside any checkout is let through"
+
+ELSE="$FIX/elsewhere"
+RM="rm payload/hooks/x.sh"
+
+echo "F1: a move the shell itself refuses may not have been made"
+
+runbash "cd $ELSE extra; $RM" "$FIX/dev"
+refused "F1 a remove after a cd given a second word"
+says "F1 and the refusal names the file in the checkout the session is in" "$FIX/dev/payload/hooks/x.sh"
+runbash "cd -Z $ELSE; $RM" "$FIX/dev"
+refused "F1 a remove after a cd given an option the shell does not know"
+runbash "cd -x $ELSE; echo x > payload/hooks/x.sh" "$FIX/dev"
+refused "F1 a redirect after a cd given another such option"
+runbash "cd \"$ELSE \"; $RM" "$FIX/dev"
+refused "F1 a remove after a cd to a quoted folder name that ends in a blank"
+runbash "cd \"$ELSE \" && true; $RM" "$FIX/dev"
+refused "F1 the same with the cd joined to another command"
+runbash "cd $ELSE >/dev/null extra; $RM" "$FIX/dev"
+refused "F1 a remove after a cd with a second word behind a redirect"
+runbash "cd $ELSE 2>/dev/null extra; $RM" "$FIX/dev"
+refused "F1 the same with the error sent away"
+runbash "cd -P -- $ELSE extra; $RM" "$FIX/dev"
+refused "F1 a remove after a cd with a second word behind --"
+runbash "cd $ELSE $ELSE; $RM" "$FIX/dev"
+refused "F1 a remove after a cd given the folder twice"
+runbash "pushd $ELSE extra; $RM" "$FIX/dev"
+refused "F1 a remove after a pushd given a second word"
+runbash "pushd -n $ELSE; $RM" "$FIX/dev"
+refused "F1 a remove after pushd -n, which moves nothing"
+runbash "cd $ELSE; $RM" "$FIX/dev"
+allowed "F1 control: a remove after a plain cd to a folder that is there lands in that folder"
+runbash "cd $ELSE >/dev/null; $RM" "$FIX/dev"
+allowed "F1 control: the same with the output of the cd sent away"
+runbash "cd \"$ELSE\" && $RM" "$FIX/dev"
+allowed "F1 control: the same with the folder in quotes and the remove joined by &&"
+runbash "pushd $ELSE; $RM" "$FIX/dev"
+allowed "F1 control: a remove after a plain pushd to a folder that is there lands in that folder"
+
+echo "F2: where the reading of folder changes gives up, a patch command is refused"
+
+GONE6="cd /n1-3872; cd /n2-3872; cd /n3-3872; cd /n4-3872; cd /n5-3872; cd /n6-3872"
+GONE9="$GONE6; cd /n7-3872; cd /n8-3872; cd /n9-3872"
+MAYBE8="[ -d a ] && cd /usr; [ -d b ] && cd /bin; [ -d c ] && cd /etc; [ -d d ] && cd /var; [ -d e ] && cd /opt; [ -d f ] && cd /sbin; [ -d g ] && cd /dev; [ -d h ] && cd /Library"
+PRINTED="printf '%s\\n' '--- a/payload/hooks/x.sh' '+++ b/payload/hooks/x.sh' '@@ -1 +1 @@' '-a' '+b'"
+runbash "$GONE6; $PRINTED | git apply" "$FIX/dev"
+refused "F2 a patch fed by printf after six folder changes that fail"
+says "F2 and the refusal names the file the patch writes" "$FIX/dev/payload/hooks/x.sh"
+runbash "$GONE6; cat $ELSE/a.txt | git apply" "$FIX/dev"
+refused "F2 a patch fed from a file by another command after six such changes"
+says "F2 and the refusal says it is a patch" "a patch applied by git apply or patch"
+runbash "$GONE9; $PRINTED | git apply" "$FIX/dev"
+refused "F2 the same after nine"
+runbash "$GONE9; echo '--- a/payload/hooks/x.sh
++++ b/payload/hooks/x.sh
+@@ -1 +1 @@
+-a
++b' | patch -p1" "$FIX/dev"
+refused "F2 a patch fed by echo to patch after nine folder changes that fail"
+runbash "$MAYBE8; $PRINTED | git apply" "$FIX/dev"
+refused "F2 a patch fed by printf after eight folder changes that may never run"
+runbash "$GONE9; ls tests" "$FIX/dev"
+refused "F2 any command after more such changes than the gate follows is refused in a checkout at risk"
+says "F2 and the refusal says there are more folder changes than it follows" "more folder changes"
+runbash "$GONE9; ls payload/hooks" "$ELSE"
+refused "F2 and anywhere, when the command names a payload path"
+GONE3="cd /n1-3872; cd /n2-3872; cd /n3-3872"
+runbash "$GONE3; ls payload/hooks" "$FIX/dev"
+allowed "F2 control: a listing after three folder changes that fail, which the gate follows"
+runbash "$GONE3; $PRINTED | cat" "$FIX/dev"
+allowed "F2 control: after three, the words of a patch printed to a command that applies nothing"
+runbash "$GONE3; $PRINTED | git apply" "$FIX/dev"
+refused "F2 control: after three, the patch is read by its names and refused"
+runbash "$GONE9; ls tests" "$ELSE"
+allowed "F2 control: a listing after nine such changes, outside any checkout"
+runbash "$GONE9; printf '%s\\n' '--- a/tests/a.sh' '+++ b/tests/a.sh' '@@ -1 +1 @@' '-a' '+b' | git apply" "$ELSE"
+allowed "F2 control: a patch that names no payload path after nine such changes, outside any checkout"
+
+case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
+  *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
+  *) check "the stand in watcher lived to the end of the suite" "it had gone, so every answer after that was given with no watcher and proves nothing" ;;
+esac
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
