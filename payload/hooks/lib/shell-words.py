@@ -656,7 +656,7 @@ def split_operator(s, at):
 
 def cd_target(text):
     """The directory a simple command moves to when it is a cd, as the shell reads the word, or None.
-    A chdir is one too, unless only cd is followed (follow_stack).
+    A chdir is one too for a caller that asked for it to be followed (follow_stack).
 
     A bare cd goes home. Only a leading tilde is expanded later; a variable stays as written, so
     the caller refuses it rather than guessing what it holds. `cd>/dev/null <dir>` is a cd too
@@ -685,20 +685,24 @@ def cd_target(text):
 
 # ---- every word that moves the shell, read in one place (claude-config#3872) ----
 #
-# The reading followed cd alone. pushd and popd move the shell too, and so does chdir, the name
-# zsh also gives cd, so a command after one of them was placed in the folder the shell had left.
-# All four are read here, by the words cd_target reads a cd by, and followed wherever a cd is.
+# pushd and popd move the shell as cd does, and so does chdir, the name zsh also gives cd. All
+# four are read here, by the words cd_target reads a cd by.
 #
-# A shell given no chdir (bash) runs nothing for that word and stays where it is, which this
-# reading cannot tell from the command. A caller that must not misplace a command either way
-# judges it both ways: follow_stack(False) gives the reading that follows cd alone.
+# Only cd is followed unless a caller asks (follow_stack(True)). The shell does not make every
+# one of the other three that is written: pushd -n moves nothing, a pushd to a folder that is not
+# there fails, and a shell given no chdir (bash) runs nothing for that word. None of that can be
+# told from the command, so a reading that follows them places the next command in a folder the
+# shell may never have entered, and a caller that takes one answer from it can be walked past
+# what it guards. Following them is for a caller that judges a command both ways, where the word
+# leaves the shell and where the shell was, and keeps the stricter answer.
 CD_WORDS = ("cd", "chdir")
 STACK_ENTRY = re.compile(r"[+-][0-9]+\Z")
-_FOLLOWED = [True]
+_FOLLOWED = [False]
 
 
 def follow_stack(on):
-    """Set whether pushd, popd and chdir are followed as cd is, and give back what was set."""
+    """Set whether pushd, popd and chdir are followed as cd is, and give back what was set. Unset,
+    they are not."""
     was, _FOLLOWED[0] = _FOLLOWED[0], bool(on)
     return was
 

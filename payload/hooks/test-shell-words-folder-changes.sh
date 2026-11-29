@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# The shared command reader (lib/shell-words.py) follows every word that moves the shell, and reads
-# the folders a find searches (claude-config#3872).
+# The shared command reader (lib/shell-words.py) follows every word that moves the shell for a
+# caller that asks it to, and reads the folders a find searches (claude-config#3872).
 #
 # What this suite holds:
-#   R1  a command after pushd, popd or chdir is placed where that word leaves the shell, in
+#   R0  a caller that asks for nothing is given the reading that follows cd alone: the shell does
+#       not make every pushd, popd and chdir written, so following them is for a caller that also
+#       judges the command where the shell was;
+#   R1  asked (follow_stack(True)), a command after pushd, popd or chdir is placed where that word
+#       leaves the shell, in
 #       commands(), in the crude cut and in every_command(), under the rules a cd is placed by: one
 #       in brackets, in a pipeline or sent to the background moves a shell of its own;
 #   R2  an entry of the folder list named by its number is a folder only the shell knows, given as
@@ -67,6 +71,17 @@ def tried(what, f, want):
         got = "raised %s: %s" % (type(e).__name__, e)
     row(what, got, want)
 
+
+# R0: what a caller that asks for nothing is given.
+tried("R0 unasked, a command after a pushd is placed where the text starts", lambda: where("pushd /a; x"), "")
+tried("R0 unasked, so is a command after a chdir", lambda: where("chdir /a; x"), "")
+tried("R0 unasked, a chdir is no cd to cd_target", lambda: sw.cd_target("chdir /a"), None)
+tried("R0 unasked, the crude cut follows cd alone",
+      lambda: where("cd /s; pushd /a; x; echo \"open", reader=sw.crude_commands), "/s")
+tried("R0 unasked, an eval of a pushd is given no reason",
+      lambda: [why for _, _, w, why, _ in sw.every_command("eval 'pushd /a'") if w == "eval"], [""])
+tried("R0 control: unasked, a command after a cd is placed where the cd went", lambda: where("cd /a; x"), "/a")
+tried("R0 asking for the other words gives back that nothing was asked", lambda: sw.follow_stack(True), False)
 
 # R1: placed where the word leaves the shell.
 tried("R1 a command after a pushd is placed where the pushd went", lambda: where("pushd /a; x"), "/a")
@@ -152,8 +167,8 @@ while IFS=$'\t' read -r verdict what why; do
   if [ "$verdict" = "ok" ]; then check "$what" ok; else check "$what" "${why:-no reason given}"; fi
 done < "$T/rows.tsv"
 # A suite that asked nothing passes nothing: the count is what says the rows were there.
-[ "$rows" -eq 46 ] && check "every one of the 46 rows gave an answer" ok \
-  || check "every one of the 46 rows gave an answer" "$rows rows answered"
+[ "$rows" -eq 53 ] && check "every one of the 53 rows gave an answer" ok \
+  || check "every one of the 53 rows gave an answer" "$rows rows answered"
 
 echo
 echo "passed: $pass, failed: $fail"

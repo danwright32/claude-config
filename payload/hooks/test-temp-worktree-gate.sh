@@ -144,6 +144,17 @@ refused "#3322: a redirection before the action" 'git worktree >/dev/null add /t
 refused "#3322: a move with a redirection before the worktree it moves" 'git worktree move >/dev/null .claude/worktrees/wt-2528 /tmp/wt-2528' "$SUGGEST"
 refused "#3322: a move with a redirection before where it goes" 'git worktree move .claude/worktrees/wt-2528 2>/dev/null /tmp/wt-2528' "$SUGGEST"
 refused "#3322 control: a redirection after the path" 'git worktree add /tmp/wt-2528 >/dev/null 2>&1' "$SUGGEST"
+# A pushd or a chdir is not a move this gate may take for made (claude-config#3872): the shell
+# makes none of the ones below, so the relative path is still read from the session folder.
+DEEP="$REPO/a/b/c/d/e"
+CLIMB='git worktree add ../../../../private/tmp/wt-2528 -b fix/2528'
+refused "#3872: relative after pushd -n, which moves nothing" "pushd -n $DEEP; $CLIMB" "$SUGGEST"
+refused "#3872: relative after a pushd to a folder that is not there" "pushd $DEEP; $CLIMB" "$SUGGEST"
+refused "#3872: relative after a chdir to a folder that is not there" "chdir $DEEP; $CLIMB" "$SUGGEST"
+refused "#3872: relative after a pushd given a second word" "pushd $DEEP extra; $CLIMB" "$SUGGEST"
+refused "#3872: relative after a pushd that never runs" "false && pushd $DEEP; $CLIMB" "$SUGGEST"
+refused "#3872: relative after a pushd to another folder that is not there" "pushd /folder/that/is/not/there/at/all/3872; $CLIMB" "$SUGGEST"
+refused "#3872: relative after a pushd and its popd" "pushd $DEEP; popd; $CLIMB" "$SUGGEST"
 # The repository is found by git where it can be: from a worktree, the main checkout's folder.
 STUB_COMMON="/opt/work/apps/main/.git" refused "the suggestion is the main checkout's .claude/worktrees" \
   'git worktree add /tmp/wt-2528' "/opt/work/apps/main/.claude/worktrees/wt-2528"
@@ -175,6 +186,8 @@ allowed "git worktree list" 'git worktree list'
 allowed "git worktree remove of a temp worktree" 'git worktree remove /tmp/wt-2528'
 allowed "git worktree prune" 'git worktree prune'
 allowed "a move within the repository" 'git worktree move .claude/worktrees/a .claude/worktrees/b'
+allowed "#3872 control: a pushd before a path in the repository" "pushd $REPO/a; git worktree add $REPO/.claude/worktrees/fix-2528 -b fix/2528"
+allowed "#3872 control: a chdir before a relative path in the repository" "chdir $REPO/a; git worktree add .claude/worktrees/fix-2528"
 # A file the output goes to is not where the worktree goes, and a quoted `>` is a word git gets.
 allowed "#3322: a redirection before a path in the repository" 'git worktree add >/dev/null .claude/worktrees/fix-2528 -b fix/2528'
 allowed "#3322: output sent to a temp file, before a path in the repository" 'git worktree add >/var/folders/ab/cd1234/T/wt-2528.log .claude/worktrees/fix-2528'

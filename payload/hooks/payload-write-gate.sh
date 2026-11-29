@@ -542,9 +542,11 @@ try:
     _sw = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_sw)
     git_command, GIT_VALUED = _sw.git_command, _sw.GIT_VALUED
-    # Every reading below that was here before pushd, popd and chdir were followed by that file
-    # stays the reading it was, cd alone: a command after one of those words is still judged where
-    # it always was. Where they go is judged beside it, never in its place (every_change, below).
+    # Every reading below follows cd alone unless it asks that file for pushd, popd and chdir too,
+    # and each that asks sets it back: a command after one of those words is judged where the
+    # shell was, and where the word goes is judged beside that, never in its place (every_way,
+    # below). Said here as well as being what that file gives unasked, so that no reading below
+    # rests on what another reading left set.
     _sw.follow_stack(False)
 except Exception:
     GIT_VALUED = {"-C"}
@@ -1064,8 +1066,9 @@ def segments_of(text):
 #
 # Which folder changes a shell undoes is asked of lib/shell-words.py, the reader every gate shares
 # (commands): it keeps a folder for each shell a command opens and drops it when that shell ends,
-# and says how each command ended. It reads cd alone. A pushd and a popd it does not know, so that
-# one rule is kept here, read the way it reads a cd (stack_change), over the same shells.
+# and says how each command ended. It gives one folder for a command, and a command here may run
+# in several, so the folders are kept here, over the same shells: each cd, pushd and popd is read
+# by that file (cd_target, stack_change) and stepped through every way the shell may be (stepped).
 #
 # What comes back is every folder the shell MAY run a command in, since two things cannot be read
 # from the command. A shell set to keep every cd on its list of folders (zsh autopushd) goes back
