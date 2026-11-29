@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 #
-# check-memory-status.sh: print the memory lines whose pull request or issue status GitHub
-# contradicts (claude-config#3552).
+# check-memory-status.sh: print the memory lines that name a pull request or issue and hold a
+# status word its state on GitHub does not fit (claude-config#3552). Each printed line is a lead
+# for a person to read, not a verdict: the check cannot tell whether the word is about that
+# reference, so it prints only what it measured (the line names the reference and holds the word;
+# GitHub reports this state), never that the line says the reference is in a state.
 #
 # A memory folder (`~/.claude/projects/<project>/memory/`, its index MEMORY.md and the entry files
 # beside it) loads into every session in that project, and is believed without re-checking (L244).
@@ -40,7 +43,8 @@
 #
 #   0  every status line naming a repository was checked and agrees with GitHub (or there was no
 #      such line, which it says)
-#   1  at least one line disagrees with GitHub (printed, and anything below is still printed)
+#   1  at least one line holds a status word that does not fit GitHub's state for a reference it
+#      names (printed as a lead, and anything below is still printed)
 #   2  nothing could be read: no folder named, not a folder, no memory file in it, or an argument
 #      it does not know
 #   3  no disagreement found, but at least one reference or file could not be checked
@@ -147,17 +151,22 @@ for f in "${FILES[@]}"; do
     if [ "$bare" -eq 1 ]; then
       skipped_n=$((skipped_n + 1)); file_skips="${file_skips:+$file_skips, }$ln"
     fi
-    # Every status word on the line is held against every reference on it. On a line naming two,
-    # "a#1 merged, b#2 still open" therefore reports a#1 as stale when it is not. Splitting the line
-    # between references was weighed and not built: "a#1 and b#2 are both still open" would then
-    # give a#1 no status at all, and a stale a#1 would go unsaid. A false line costs a look at a
-    # print only report; a missed one is the fault this check exists for (L648), so the line is
-    # read whole and the output names the reference, which is enough to tell the two apart.
+    # Every status word on the line is held against every reference on it, because which reference
+    # a word is about, and whether the line denies, quotes or only mentions it, cannot be read from
+    # the words. Splitting the line between references would give "a#1 and b#2 are both still open"
+    # no status for a#1, and a missed stale line is the fault this check exists for (L648). So the
+    # output claims only what was measured, and says how many references the line names.
+    # Owner and repository are case blind on GitHub, so one reference written two ways (or as a
+    # link's text and its target) is one reference and one call.
+    line_keys=" "
     for r in $refs; do
-      # Owner and repository are case blind on GitHub, so one reference written two ways is still
-      # one call.
       key="$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')"
-      PAIRS="$PAIRS$key|$name|$ln|$words"$'\n'
+      [[ "$line_keys" == *" $key "* ]] || line_keys="$line_keys$key "
+    done
+    nrefs=0
+    for key in $line_keys; do nrefs=$((nrefs + 1)); done
+    for key in $line_keys; do
+      PAIRS="$PAIRS$key|$name|$ln|$words|$nrefs"$'\n'
       [[ "$KEYS" == *$'\n'"$key"$'\n'* ]] || KEYS="$KEYS$key"$'\n'
     done
   done < "$f"
@@ -228,7 +237,7 @@ EOF
 # ---------- the verdict ----------
 agree=0; disagree=0; unchecked=0
 STALE=""; CANNOT=""
-while IFS='|' read -r key name ln words; do
+while IFS='|' read -r key name ln words nrefs; do
   [ -n "$key" ] || continue
   res="$(result_of "$key")"
   case "$res" in
@@ -249,13 +258,20 @@ while IFS='|' read -r key name ln words; do
     case "$res" in
       MERGED) said="merged" ;; CLOSED) said="closed" ;; *) said="open" ;;
     esac
-    STALE="${STALE}$name line $ln: says $bad of $key, and GitHub reports it $said."$'\n'
+    if [ "$nrefs" -gt 1 ]; then
+      STALE="${STALE}$name line $ln names $nrefs references and holds $bad; GitHub reports $key $said."$'\n'
+    else
+      STALE="${STALE}$name line $ln names $key and holds $bad; GitHub reports it $said."$'\n'
+    fi
   fi
 done <<EOF
 $PAIRS
 EOF
 
-[ -n "$STALE" ] && printf '%s' "$STALE" | while IFS= read -r l; do say "$l"; done
+if [ -n "$STALE" ]; then
+  printf '%s' "$STALE" | while IFS= read -r l; do say "$l"; done
+  say "each line above names a reference and holds a status word that does not fit GitHub's state. It is a lead for a person to read, not a verdict: the word may be denied, quoted, in the past, or about something else on the line."
+fi
 [ -n "$CANNOT" ] && printf '%s' "$CANNOT" | while IFS= read -r l; do say "$l"; done
 for u in $UNREADABLE; do say "could not read $u, so any status in it was not checked."; done
 if [ "$skipped_n" -gt 0 ]; then
@@ -266,7 +282,7 @@ if [ "$status_lines" -eq 0 ] && [ -z "$UNREADABLE" ]; then
   say "no line in the ${#FILES[@]} file(s) read pairs a pull request or issue number with a status word, so there was nothing to check."
   exit 0
 fi
-say "$status_lines line(s) pair a number with a status word. Of the references on them, $agree agree with GitHub, $disagree disagree and $unchecked could not be checked; $skipped_n line(s) were skipped."
+say "$status_lines line(s) pair a number with a status word. Of the references on them, $agree agree with GitHub, $disagree do not fit a status word on their line and $unchecked could not be checked; $skipped_n line(s) were skipped."
 
 [ "$disagree" -gt 0 ] && exit 1
 { [ "$unchecked" -gt 0 ] || [ -n "$UNREADABLE" ]; } && exit 3

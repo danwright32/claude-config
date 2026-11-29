@@ -132,6 +132,63 @@ check "and the reference" "$(has "$OUT" "fixture-org/beta#11")"
 check "and the state GitHub reports" "$(has "$OUT" "merged")"
 check "and never the line's own text, since memory is private and only the number is needed" "$(lacks "$OUT" "Work PR")"
 
+# ---------------------------------------------------------------------------
+# A LEAD, NOT A VERDICT: the check cannot tell which reference a status word is about, or whether
+# the line denies it, quotes it, or uses it of something else. So it prints only what it measured,
+# that the line names the reference and holds the word, and GitHub's state, never that the line
+# "says" the reference is in that state. Each line below fits none of its words and is still printed,
+# in exactly these words.
+# ---------------------------------------------------------------------------
+lead_case() { # lead_case <what> <MEMORY.md line> <table line> <the exact line the check must print>
+  d="$(mem "lead$n" "$2")"
+  run "$d" "$3"
+  check "$1: printed as a lead in exactly these words" "$(has "$OUT" "check-memory-status: $4")"
+  check "$1: never says the line states the reference's status" "$(lacks "$OUT" " says ")"
+  check "$1: still exits 1" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
+  check "$1: and says a printed line is a lead to read" "$(has "$OUT" "a lead for a person to read")"
+}
+lead_case "two references on one line in different states" \
+  "- fixture-org/lead#1 merged, fixture-org/other#2 still open" \
+  "repos/fixture-org/lead/issues/1|0|$MERGED_PR
+repos/fixture-org/other/issues/2|0|$OPEN_PR" \
+  'MEMORY.md line 1 names 2 references and holds "still open"; GitHub reports fixture-org/lead#1 merged.'
+lead_case "a word the line denies" \
+  "- fixture-org/lead#3 is no longer open, it was closed" \
+  "repos/fixture-org/lead/issues/3|0|$CLOSED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#3 and holds "open"; GitHub reports it closed.'
+lead_case "a word in the past tense" \
+  "- fixture-org/lead#4 was open for a week, merged in September" \
+  "repos/fixture-org/lead/issues/4|0|$MERGED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#4 and holds "open"; GitHub reports it merged.'
+lead_case "open used as a verb" \
+  "- fixture-org/lead#5 merged; open a new ticket for the docs" \
+  "repos/fixture-org/lead/issues/5|0|$MERGED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#5 and holds "open"; GitHub reports it merged.'
+lead_case "a hyphenated word holding open" \
+  "- fixture-org/lead#6 merged the open-source licence change" \
+  "repos/fixture-org/lead/issues/6|0|$MERGED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#6 and holds "open"; GitHub reports it merged.'
+lead_case "a quoted status word" \
+  "- fixture-org/lead#7 merged; the old note said \"pending\"" \
+  "repos/fixture-org/lead/issues/7|0|$MERGED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#7 and holds "pending"; GitHub reports it merged.'
+lead_case "a status word about something else on the line" \
+  "- fixture-org/lead#13 merged; the vendor check is still pending" \
+  "repos/fixture-org/lead/issues/13|0|$MERGED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#13 and holds "pending"; GitHub reports it merged.'
+lead_case "a status word in a link's title" \
+  "- [Open questions on fixture-org/lead#8](open-questions.md): merged in September" \
+  "repos/fixture-org/lead/issues/8|0|$MERGED_PR" \
+  'MEMORY.md line 1 names fixture-org/lead#8 and holds "open"; GitHub reports it merged.'
+
+# A link whose text is the same reference it points at names ONE reference, so its line is printed
+# once and counted once.
+d="$(mem linktwice "- [fixture-org/lead#10](https://github.com/fixture-org/lead/pull/10) still open")"
+run "$d" "repos/fixture-org/lead/issues/10|0|$MERGED_PR"
+check "a link naming its own reference as its text is printed once" "$([ "$(printf '%s\n' "$OUT" | grep -c 'line 1 names')" -eq 1 ] && echo ok || echo "$OUT")"
+check "and as one reference, not two" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/lead#10 and holds "still open"; GitHub reports it merged.')"
+check "and counted once" "$(has "$OUT" "1 do not fit")"
+
 # "not merged" agrees with an open or closed pull request and disagrees with a merged one. Case is
 # ignored, because the measured line wrote "NOT merged".
 d="$(mem notmerged "- fixture-org/beta#12 open against main, NOT merged
@@ -139,7 +196,7 @@ d="$(mem notmerged "- fixture-org/beta#12 open against main, NOT merged
 run "$d" "repos/fixture-org/beta/issues/12|0|$OPEN_PR
 repos/fixture-org/beta/issues/13|0|$MERGED_PR"
 check "'not merged' on a merged pull request is reported, whatever its case" "$(has "$OUT" "line 2")"
-check "and 'open, not merged' on an open one is not" "$(lacks "$OUT" "line 1:")"
+check "and 'open, not merged' on an open one is not" "$(lacks "$OUT" "line 1 ")"
 check "and the run exits 1" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
 
 # An issue: "pending" on a closed issue disagrees, and says closed rather than merged.

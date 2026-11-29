@@ -1368,24 +1368,31 @@ It runs at 11:07 local time (a run missed while asleep happens on wake) and logs
 
 `hooks/check-memory-status.sh` reads one memory folder, its `MEMORY.md` and every other `.md` file
 directly beside it, for lines that pair a pull request or issue with a status word (open, still
-open, pending, awaiting, not merged), asks GitHub for the real state, and prints the file, line
-number and GitHub's state of each line the two disagree on (claude-config#3552). It only prints: it
-writes no file and changes no memory file, and its output goes to the terminal that ran it. Run it
-by hand with the folder as its one argument:
+open, pending, awaiting, not merged), asks GitHub for the real state, and prints each line where a
+status word does not fit that state (claude-config#3552). It only prints: it writes no file and
+changes no memory file, and its output goes to the terminal that ran it. Run it by hand with the
+folder as its one argument:
 
 ```bash
 bash ~/.claude/hooks/check-memory-status.sh ~/.claude/projects/<project>/memory
 ```
+
+A printed line is a lead for a person to read, not a verdict. It states only what was measured, for
+example `MEMORY.md line 3 names owner/repo#12 and holds "open"; GitHub reports it closed.`, and when
+the line names more than one reference it says how many. It never says the line claims that state,
+because the check cannot tell which reference a word is about, or whether the line denies it ("no
+longer open"), puts it in the past ("was open"), quotes it, uses "open" as a verb or inside
+"open-source", or means something else on the line (a vendor's check still pending).
 
 A line counts only when it names its repository (`owner/repo#N`, or a github.com pull or issues
 link). A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository: those lines are
 skipped and listed by number. GitHub is asked once per distinct reference, each call bounded by
 `MEMORY_STATUS_CALL_SECONDS` (15) and all of them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit
 code says what happened: 0 every named reference agrees (or no line pairs one with a status word,
-which it says), 1 at least one disagrees, 2 nothing could be read, 3 something could not be checked
-(gh missing, not signed in, no network, a repository this account cannot see, a rate limit, a
-timeout), 4 everything checked agrees but some lines were skipped. A reference that could not be
-checked is never counted as agreeing.
+which it says), 1 at least one line was printed as a lead, 2 nothing could be read, 3 something
+could not be checked (gh missing, not signed in, no network, a repository this account cannot see,
+a rate limit, a timeout), 4 everything checked agrees but some lines were skipped. A reference that
+could not be checked is never counted as agreeing.
 
 Nothing runs it yet. Whether it belongs in the session start notice, in `claude-sync status` or in
 both is still open on #3552.
