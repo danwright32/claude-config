@@ -656,6 +656,7 @@ def split_operator(s, at):
 
 def cd_target(text):
     """The directory a simple command moves to when it is a cd, as the shell reads the word, or None.
+    A chdir is one too, unless only cd is followed (follow_stack).
 
     A bare cd goes home. Only a leading tilde is expanded later; a variable stays as written, so
     the caller refuses it rather than guessing what it holds. `cd>/dev/null <dir>` is a cd too
@@ -669,7 +670,7 @@ def cd_target(text):
     i, n = 0, len(words)
     while i < n and (words[i] in RESERVED or ASSIGNMENT.match(words[i])):
         i += 1
-    if i >= n or words[i] != "cd":
+    if i >= n or words[i] not in (CD_WORDS if _FOLLOWED[0] else CD_WORDS[:1]):
         return None
     i += 1
     while i < n and words[i].startswith("-") and words[i] != "-":
@@ -680,6 +681,81 @@ def cd_target(text):
     while i < n and re.match(r"\d*[<>]", words[i]):
         i += 2 if re.fullmatch(r"\d*[<>]+&?", words[i]) else 1
     return words[i] if i < n else "~"
+
+
+# ---- every word that moves the shell, read in one place (claude-config#3872) ----
+#
+# The reading followed cd alone. pushd and popd move the shell too, and so does chdir, the name
+# zsh also gives cd, so a command after one of them was placed in the folder the shell had left.
+# All four are read here, by the words cd_target reads a cd by, and followed wherever a cd is.
+#
+# A shell given no chdir (bash) runs nothing for that word and stays where it is, which this
+# reading cannot tell from the command. A caller that must not misplace a command either way
+# judges it both ways: follow_stack(False) gives the reading that follows cd alone.
+CD_WORDS = ("cd", "chdir")
+STACK_ENTRY = re.compile(r"[+-][0-9]+\Z")
+_FOLLOWED = [True]
+
+
+def follow_stack(on):
+    """Set whether pushd, popd and chdir are followed as cd is, and give back what was set."""
+    was, _FOLLOWED[0] = _FOLLOWED[0], bool(on)
+    return was
+
+
+def stack_change(text):
+    """(pushd or popd, the word it is given or None) for a command that is one, read the way a cd
+    is (cd_target), or None."""
+    text = spaced(join_continuations(text))
+    try:
+        words = shell_split(text)
+    except ValueError:
+        words = text.split()
+    i, n = 0, len(words)
+    while i < n and (words[i] in RESERVED or ASSIGNMENT.match(words[i])):
+        i += 1
+    if i >= n or words[i] not in ("pushd", "popd"):
+        return None
+    what, dest = words[i], None
+    i += 1
+    while i < n and dest is None:
+        w = words[i]
+        if re.match(r"\d*[<>]", w):
+            # A redirect is not the folder, and neither is the word it sends its output to.
+            i += 2 if re.fullmatch(r"\d*[<>]+&?", w) else 1
+            continue
+        if STACK_ENTRY.match(w) or (what == "pushd" and not w.startswith("-")):
+            dest = w
+        i += 1
+    return what, dest
+
+
+def folder_change(text):
+    """("cd", its target), ("pushd", its word or None) or ("popd", its word or None) for a simple
+    command that moves the shell, else None."""
+    target = cd_target(text)
+    if target is not None:
+        return "cd", target
+    return stack_change(text) if _FOLLOWED[0] else None
+
+
+def changed(cwd, old, stack, change):
+    """(directory, OLDPWD, the folders pushd left) after a folder change, in a shell that puts a
+    folder on that list only at a pushd. An entry of the list named by its number is one only the
+    shell knows, so the directory is "-" there, as after a cd - with no cd before it (moved)."""
+    what, word = change
+    if what == "cd":
+        return moved(cwd, old, word) + (stack,)
+    if word is not None and STACK_ENTRY.match(word):
+        return "-", cwd, stack
+    if what == "pushd" and word is not None:
+        return moved(cwd, old, word) + (stack + (cwd,),)
+    if not stack:
+        return cwd, old, stack
+    if what == "pushd":
+        # With no word it swaps the folder with the last one left.
+        return stack[-1], cwd, stack[:-1] + (cwd,)
+    return stack[-1], cwd, stack[:-1]
 
 
 def moved(cwd, old, target):
@@ -1032,7 +1108,7 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     n = len(s)
     line_break = "\n" if "\n" in s else "; "
     out, pending = [], []
-    frames = [{"k": "top", "start": 0, "cwd": cwd, "old": None, "id": 0, "inner": [], "openers": []}]
+    frames = [{"k": "top", "start": 0, "cwd": cwd, "old": None, "stack": (), "id": 0, "inner": [], "openers": []}]
     ids = [0]
     # The unquoted heredoc bodies being read, innermost last: each is also a frame, kind "hd", that
     # holds text the way a double quoted string does (its quotes are only text), from where its body
@@ -1159,16 +1235,17 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                           "inner": [x for x in f["inner"] if start <= x[0] and x[1] <= end],
                           "openers": [x for x in f["openers"] if start <= x[0] and x[1] <= end],
                           "how": how})
-        target = cd_target(text)
-        # A cd in a pipeline or sent to the background runs in a shell of its own.
-        if target is not None and how not in ("|", "&"):
-            f["cwd"], f["old"] = moved(f["cwd"], f["old"], target)
+        change = folder_change(text)
+        # A folder change in a pipeline or sent to the background is made in a shell of its own.
+        if change is not None and how not in ("|", "&"):
+            f["cwd"], f["old"], f["stack"] = changed(f["cwd"], f["old"], f.get("stack", ()), change)
 
     def open_commands(kind, start):
         at = next(j for j in range(len(frames) - 1, -1, -1) if frames[j]["k"] in COMMAND_FRAMES)
         parent = frames[at]
         ids[0] += 1
-        frame = {"k": kind, "start": start, "cwd": parent["cwd"], "old": parent["old"], "id": ids[0],
+        frame = {"k": kind, "start": start, "cwd": parent["cwd"], "old": parent["old"],
+                 "stack": parent.get("stack", ()), "id": ids[0],
                  "inner": [], "openers": [],
                  # Where it opened, at its $( or backquote, or a process substitution's <(, >( or
                  # =(, and whether that is inside double quotes in the text of the command holding it.
@@ -1711,14 +1788,14 @@ def crude_commands(s, cwd=""):
     moves nothing, so no caller is handed less, or anything in another place, than before
     (claude-config#3473).
     """
-    out, found, old = [], [], None
+    out, found, old, stack = [], [], None, ()
     for text in re.split(r"&&|\|\||;|\||\n", s):
         if text.strip():
             found.extend((cwd, inner) for inner in crude_inner(text))
             out.append((cwd, text))
-            target = cd_target(text)
-            if target is not None:
-                cwd, old = moved(cwd, old, target)
+            change = folder_change(text)
+            if change is not None:
+                cwd, old, stack = changed(cwd, old, stack, change)
     return out + found
 
 
@@ -2745,6 +2822,45 @@ def _find_exec(words):
     return (label, "; ".join(out), why) if out else None
 
 
+def find_writes(args):
+    """What a find writes to the folders it searches, from the words after its name, quotes and
+    all: (roots, deletes, commands). roots are the folders it searches, the one it runs in when it
+    names none; deletes says it holds -delete; commands are the command lines its -exec, -execdir,
+    -ok and -okdir run, once for each root with that root where {} stands, so a caller judges
+    `find payload -exec rm {} +` as the `rm payload` it comes to. A word that is only the value of
+    another test (-name -delete) is read as the action too: one refusal too many, never one too few.
+    """
+    bare_word = lambda w: w.strip("\"'").replace("\\", "")
+    roots, k = [], 0
+    while k < len(args):
+        w = bare_word(args[k])
+        if w == "-f" and k + 1 < len(args):
+            roots.append(args[k + 1])
+            k += 2
+        elif re.fullmatch(r"-[HLPEXdsx]+|-O\d*", w):
+            k += 1
+        elif w == "-D" and k + 1 < len(args):
+            k += 2
+        elif w[:1] in ("-", "(", ")", "!", ","):
+            break
+        else:
+            roots.append(args[k])
+            k += 1
+    roots = roots or ["."]
+    deletes = any(bare_word(w) == "-delete" for w in args[k:])
+    commands = []
+    while k < len(args):
+        if bare_word(args[k]) in ("-exec", "-execdir", "-ok", "-okdir"):
+            end = k + 1
+            while end < len(args) and bare_word(args[end]) not in (";", "+"):
+                end += 1
+            run = args[k + 1:end]
+            commands += [" ".join(w.replace("{}", root) for w in run) for root in roots if run]
+            k = end
+        k += 1
+    return roots, deletes, commands
+
+
 def _watch(words):
     """wrapped() for watch: its words, run by sh -c joined by spaces, or as they stand under -x."""
     k = _options(words, "nq", {"--interval", "--equexit"})
@@ -3070,7 +3186,7 @@ def _records(s, cwd, depth, scripts=None, fields=True):
                     head, _ = first_word(rest2)
                     if head and head[0] in "$`":
                         why = WHY_VARIABLE
-                    elif wrapper == "eval" and cd_target(t2) is not None:
+                    elif wrapper == "eval" and folder_change(t2) is not None:
                         why = WHY_EVAL_CD
         out.append((d, t, wrapper + ("\x1d" + why if why else ""), rest, assigns, field, depth))
         out.extend(inner)

@@ -1686,6 +1686,205 @@ else check "#3855 and the payload file it changed is reported after the call" "e
 says "#3855 by the name of the file" "$FIX/dev/payload/hooks/x.sh"
 : > "$FIX/dev/payload/hooks/x.sh"
 
+echo "a delete done by find is judged as a remove of the folder it searches (claude-config#3872)"
+
+# find names no file it removes: -delete and the command -exec runs are given whatever it comes to
+# under the folders it searches. Each row hands the gate the command only; nothing is run.
+runbash "find payload/hooks -name x.sh -delete" "$FIX/dev"
+refused "#3872 find -delete under a payload folder is refused"
+says "#3872 and the refusal names the folder it searches" "$FIX/dev/payload/hooks"
+runbash "find payload/hooks -name x.sh -exec rm {} +" "$FIX/dev"
+refused "#3872 find -exec rm {} + under a payload folder is refused"
+runbash "find payload/hooks -name x.sh -exec rm {} \\;" "$FIX/dev"
+refused "#3872 find -exec rm {} ; is refused"
+runbash "find payload/hooks -name x.sh -execdir rm {} \\;" "$FIX/dev"
+refused "#3872 find -execdir rm is refused"
+runbash "find payload/hooks -name x.sh -ok rm {} \\;" "$FIX/dev"
+refused "#3872 find -ok rm is refused"
+runbash "find . -name x.sh -delete" "$FIX/dev/payload/hooks"
+refused "#3872 find -delete of the folder it runs in, inside a payload folder"
+runbash "find -name x.sh -delete" "$FIX/dev/payload/hooks"
+refused "#3872 find naming no folder searches the one it runs in"
+runbash "find $FIX/dev/payload -type f -delete" "$FIX/elsewhere"
+refused "#3872 find -delete of a payload folder written in full, from elsewhere"
+runbash "find $FIX/elsewhere payload/hooks -name x.sh -delete" "$FIX/dev"
+refused "#3872 the second folder a find searches is judged too"
+runbash "find -L payload/hooks -name x.sh -delete" "$FIX/dev"
+refused "#3872 an option before the folder is not the folder"
+runbash "find payload -name x.sh -exec sed -i -e s/a/b/ {} +" "$FIX/dev"
+refused "#3872 find -exec of an edit in place is refused"
+runbash "find payload/hooks -name x.sh -exec mv {} $FIX/elsewhere/ \\;" "$FIX/dev"
+refused "#3872 find -exec of a move out of a payload folder is refused"
+runbash "cd payload/hooks && find . -name x.sh -delete" "$FIX/dev"
+refused "#3872 find -delete after a cd into a payload folder is refused"
+runbash "sudo find payload/hooks -name x.sh -delete" "$FIX/dev"
+refused "#3872 find run by sudo is read"
+runbash "find payload/hooks -name x.sh" "$FIX/dev"
+allowed "#3872 twin: a find that only lists is let through"
+runbash "find payload/hooks -name x.sh -exec cat {} +" "$FIX/dev"
+allowed "#3872 twin: find -exec of a command that only reads is let through"
+runbash "find payload -name '*.sh' -exec grep -l delete {} +" "$FIX/dev"
+allowed "#3872 twin: a search for the word delete is no delete"
+runbash "find $FIX/elsewhere -name a.txt -delete" "$FIX/elsewhere"
+allowed "#3872 twin: find -delete outside any checkout is let through"
+runbash "find tests -name t.txt -delete" "$FIX/dev"
+allowed "#3872 twin: find -delete in a folder of the checkout that is not payload is let through"
+runbash "rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 control: the remove typed directly is refused"
+
+echo "a write after a folder change the shell may never make is judged where the shell was too (claude-config#3872)"
+
+# A cd that fails, or that the shell never reaches, leaves the commands after it where the shell
+# was. The gate judged them only where the cd would have gone.
+runbash "cd /folder-that-is-not-there; echo x > payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a redirect after a cd to a folder that is not there is refused where the session is"
+says "#3872 and the refusal names the file in the checkout the command runs in" "$FIX/dev/payload/hooks/x.sh"
+runbash "false && cd $FIX/elsewhere; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd behind && that may never run"
+runbash "if false; then cd $FIX/elsewhere; fi; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd inside an if"
+runbash "if false; then true; cd $FIX/elsewhere; fi; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd that is a command of its own inside an if"
+runbash "cd /folder-that-is-not-there
+rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove on the line after a cd to a folder that is not there"
+runbash "true || cd $FIX/elsewhere; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd behind || that may never run"
+runbash "true || cd $FIX/elsewhere && rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove joined by && to a cd behind ||, which runs when the cd is passed over"
+runbash "for d in; do cd $FIX/elsewhere; done; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd inside a for loop"
+runbash "while false; do cd $FIX/elsewhere; done; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd inside a while loop"
+runbash "false && { cd $FIX/elsewhere; }; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd inside a group in braces behind &&"
+runbash "cd /folder-that-is-not-there 2>/dev/null; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a failing cd whose error is sent away"
+runbash "cd /folder-that-is-not-there || true; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a failing cd whose failure is passed over"
+runbash "! cd /folder-that-is-not-there && rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove that runs only when the cd fails"
+runbash "pushd /folder-that-is-not-there; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a pushd to a folder that is not there"
+runbash "cd $FIX/elsewhere/a.txt; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a cd to a file, which is no folder to enter"
+runbash "cd /folder-that-is-not-there; python3 -c \"open('payload/hooks/x.sh','w')\"" "$FIX/dev"
+refused "#3872 an inline script opening a payload file after a cd to a folder that is not there"
+runbash "bash -c 'false && cd $FIX/elsewhere; rm payload/hooks/x.sh'" "$FIX/dev"
+refused "#3872 the same inside a command string a shell is handed"
+runbash "false && cd $FIX/elsewhere && true; rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove after a list whose cd may never run"
+runbash "cd /folder-that-is-not-there && (true) || rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 a remove behind || after brackets the failing cd passes over"
+runbash "cd $FIX/elsewhere && rm payload/hooks/x.sh" "$FIX/dev"
+allowed "#3872 twin: a remove joined to the cd by && runs only where the cd went"
+runbash "cd $FIX/elsewhere; rm payload/hooks/x.sh" "$FIX/dev"
+allowed "#3872 twin: a cd to a folder that is there, with nothing to stop it, is taken for made"
+runbash "cd $FIX/elsewhere
+rm payload/hooks/x.sh" "$FIX/dev"
+allowed "#3872 twin: the same with the remove on the next line"
+runbash "cd /folder-that-is-not-there && rm payload/hooks/x.sh" "$FIX/dev"
+allowed "#3872 twin: a remove joined by && to a cd that fails never runs"
+runbash "cd /folder-that-is-not-there; echo x > $FIX/elsewhere/a.txt" "$FIX/dev"
+allowed "#3872 twin: a write outside any checkout after a failing cd is let through"
+runbash "if true; then cd $FIX/elsewhere && rm payload/hooks/x.sh; fi" "$FIX/dev"
+allowed "#3872 twin: inside an if, a remove joined to the cd by && runs only where the cd went"
+runbash "false && cd $FIX/dev; rm payload/hooks/x.sh" "$FIX/elsewhere"
+refused "#3872 control: where the cd would go is still judged, as it always was"
+runbash "(cd $FIX/elsewhere); rm payload/hooks/x.sh" "$FIX/dev"
+refused "#3872 control: a cd the shell undoes is still judged where the session is"
+
+echo "a patch typed into the command is refused where it names a payload path (claude-config#3872)"
+
+# git apply and patch fed from the text of the command write the files the patch names. Only the
+# names after +++ and --- are read. The patch is handed to the gate, never applied.
+TYPED='--- a/payload/hooks/x.sh
++++ b/payload/hooks/x.sh
+@@ -0,0 +1 @@
++x'
+runbash "git apply <<EOF
+$TYPED
+EOF" "$FIX/dev"
+refused "#3872 git apply fed a heredoc that names a payload path is refused"
+says "#3872 and the refusal names the file the patch names" "$FIX/dev/payload/hooks/x.sh"
+runbash "patch -p1 <<EOF
+$TYPED
+EOF" "$FIX/dev"
+refused "#3872 patch fed a heredoc that names a payload path is refused"
+runbash "git apply --index - <<'EOF'
+$TYPED
+EOF" "$FIX/dev"
+refused "#3872 the same with a quoted end marker and options"
+runbash "cat <<'EOF' | git apply
+$TYPED
+EOF" "$FIX/dev"
+refused "#3872 a heredoc copied down a pipe to git apply"
+runbash "printf '%s\\n' '--- a/payload/hooks/x.sh' '+++ b/payload/hooks/x.sh' '@@ -0,0 +1 @@' '+x' | git apply" "$FIX/dev"
+refused "#3872 a patch printed down a pipe to git apply"
+runbash "patch -p1 <<< \$'--- a/payload/hooks/x.sh\\n+++ b/payload/hooks/x.sh\\n@@ -0,0 +1 @@\\n+x'" "$FIX/dev"
+refused "#3872 a patch given to patch as a here string"
+runbash "git -C $FIX/dev apply <<'EOF'
+$TYPED
+EOF" "$FIX/elsewhere"
+refused "#3872 git -C names the checkout the patch is applied in"
+runbash "patch -p1 -d $FIX/dev <<'EOF'
+$TYPED
+EOF" "$FIX/elsewhere"
+refused "#3872 patch -d names the folder the patch is applied in"
+runbash "git apply <<'EOF'
+--- a/payload/hooks/x.sh
++++ /dev/null
+@@ -1 +0,0 @@
+-x
+EOF" "$FIX/dev"
+refused "#3872 a patch that removes a payload file names it after --- alone"
+runbash "cd tests && git apply <<'EOF'
+$TYPED
+EOF" "$FIX/dev"
+refused "#3872 git apply reads a patch from the root of the checkout, so a folder below it is judged too"
+says "#3872 and that refusal says it is a typed patch" "a patch typed into the command"
+runbash "git apply <<EOF
+--- a/\$F
++++ b/\$F
+@@ -0,0 +1 @@
++x
+EOF" "$FIX/dev"
+refused "#3872 a typed patch whose file name is a value cannot be read, and is refused"
+says "#3872 and the refusal says the names could not be read" "could not read which files it changes"
+runbash "git apply <<< \"\$PATCH\"" "$FIX/dev"
+refused "#3872 a patch handed over as a value gives no name to read, and is refused"
+runbash "cd payload && git apply <<'EOF'
+--- a/hooks/x.sh
++++ b/hooks/x.sh
+@@ -0,0 +1 @@
++x
+EOF" "$FIX/dev"
+refused "#3872 a typed patch applied inside a payload folder is refused"
+runbash "git apply <<'EOF'
+$TYPED
+EOF
+echo \"a quote left open" "$FIX/dev"
+refused "#3872 a typed patch in a command the reader cannot read is still refused"
+runbash "git apply <<'EOF'
+$TYPED
+EOF" "$FIX/elsewhere"
+allowed "#3872 twin: the same typed patch applied outside any checkout is let through"
+runbash "git apply <<'EOF'
+--- a/tests/t.txt
++++ b/tests/t.txt
+@@ -0,0 +1 @@
++x
+EOF" "$FIX/dev"
+allowed "#3872 twin: a typed patch that names no payload path is let through"
+runbash "cat > $FIX/elsewhere/a.txt <<'EOF'
+$TYPED
+EOF" "$FIX/dev"
+allowed "#3872 twin: the text of a patch copied into a file elsewhere is no patch applied"
+runbash "git diff | git -C $FIX/elsewhere apply" "$FIX/dev"
+allowed "#3872 twin: a patch that is the output of another command is in no word of this one"
+runbash "git apply $FIX/elsewhere/p.patch" "$FIX/dev"
+allowed "#3872 twin: a patch file is still left to the check after the call"
+
 case "$(ps -o command= -p "$WPID" 2>/dev/null || true)" in
   *claude-sync*watch*) check "the stand in watcher lived to the end of the suite" ok ;;
   *) check "the stand in watcher lived to the end of the suite" "it had gone, so every answer after that was given with no watcher and proves nothing" ;;

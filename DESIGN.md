@@ -2671,6 +2671,43 @@ piped or sent to the background, which the shared reader does not read as a shel
 two other gates the issue asked about are answered in the pull request, from a reading of their
 code.
 
+**Four of those are now refused (#3872).** A delete done by `find` names no file, so `-delete` is
+judged as a remove of each folder the `find` searches and a command it runs (`-exec`, `-execdir`,
+`-ok`, `-okdir`) as that command given the folder; which words are folders is read in
+`lib/shell-words.py` (`find_writes`). A search that starts above a payload folder is judged as a
+remove of that folder is, and so is still left to the check after the call: refusing every
+`find . -name x -delete` at the root of a checkout would refuse the commonest tidy up there is.
+
+A folder change the shell may never make. The second reading took every `cd` for made. It is now
+made twice: once as it was, and once keeping, for each shell, the folders it may be in when the
+last command ended well and when it did not. A command after `&&` is judged in the first, after
+`||` in the second, and after anything else in both. A `cd` leaves the folder it left among the
+second unless nothing makes it conditional (no reserved word before it, not inside an `if`, a
+loop, a `case` or a group in braces of its shell) and the folder it names is there to enter at
+the moment the gate reads the command. That last test is a choice: without it, `cd worktree;`
+followed by a write on the next line would be refused from the primary checkout whenever the
+write names a relative payload path, and the count over recorded commands would say how often.
+An `exit` after `||` is not read as ending the shell, so `cd gone || exit 1; rm payload/x` is
+refused though the remove never runs: one refusal too many, in exchange for not reading `exit`.
+
+A patch typed into the command. `git apply` and `patch` fed a heredoc, a here string or the
+output of `echo` or `printf` are read only for the names after `+++` and `---`, never as a patch.
+A name that is a payload path is judged as a write to it, and the patch as a write the gate
+cannot place in the folder it is applied in, so it is refused in a checkout at risk and let
+through in a builder's own worktree. A patch applied inside a payload folder, and one whose names
+cannot be read (a value, or no name at all), are refused the same way. `--check`, `--stat` and
+`--dry-run` are not read, so those are refused too. A patch read from a file, or from the output
+of another command, is in no word of the command and stays with the check after the call.
+
+The shared reader now follows `pushd`, `popd` and `chdir` wherever it follows `cd` (`cd_target`,
+`stack_change`, `folder_change`, `changed`), for every gate that asks it. This gate could not
+simply take that reading: on main it refuses `chdir worktree; rm payload/x` from the primary
+checkout because it never follows `chdir`, and reads a script file run after `pushd` from the
+session folder, and following them would let both through. So the reader offers the older
+reading too (`follow_stack(False)`), the gate sets it once as it loads, every reading it had runs
+on it unchanged, and the new reading is added beside them: in the second reading above, and in a
+second pass over the script files a command runs.
+
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
 script too large for the shared reader); a shell script that reader takes is not counted. What

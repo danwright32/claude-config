@@ -532,6 +532,10 @@ try:
     _sw = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_sw)
     git_command, GIT_VALUED = _sw.git_command, _sw.GIT_VALUED
+    # Every reading below that was here before pushd, popd and chdir were followed by that file
+    # stays the reading it was, cd alone: a command after one of those words is still judged where
+    # it always was. Where they go is judged beside it, never in its place (every_change, below).
+    _sw.follow_stack(False)
 except Exception:
     GIT_VALUED = {"-C"}
     def git_command(words):
@@ -1060,41 +1064,48 @@ def segments_of(text):
 #
 # This reading is ADDED to the reading the loop makes, never put in its place: the loop still judges
 # every segment in the folder it always believed, so nothing it refused is let through by this.
+#
+# A FOLDER CHANGE THE SHELL MAY NEVER MAKE (claude-config#3872). That reading still took every cd
+# it met in the session shell for one the shell makes. A cd to a folder that is not there fails, a
+# cd behind && or || or inside an if or a loop may never run, and chdir is a command only in zsh;
+# after each the shell runs what follows where it was. So the commands are read once more
+# (may_fail), keeping for each shell the folders it may be in when the last command ended well and
+# when it did not: a command after && runs only in the first, after || only in the second, and
+# after anything else in both. A cd leaves the folder it left among the second unless the folder
+# it names is there now and nothing makes the cd conditional. This reading too is only added.
 WORLDS_MAX = 16
-STACK_ENTRY = re.compile(r"[+-][0-9]+\Z")
+CONDITIONAL_OPENERS = ("if", "while", "until", "{")
+CONDITIONAL_HEADS = ("for", "case", "select", "function")
+CONDITIONAL_CLOSERS = ("fi", "done", "esac", "}")
 
-def stack_change(text):
-    """(pushd or popd, the word it is given or None) for a command that is one, read the way
-    lib/shell-words.py reads a cd (cd_target), or None."""
-    text = _sw.spaced(_sw.join_continuations(text))
+def leading(text):
+    """(the reserved words a command starts with, its own first word) as the shared reader reads
+    them before a cd."""
     try:
-        words = _sw.shell_split(text)
+        words = _sw.shell_split(_sw.spaced(_sw.join_continuations(text)))
     except ValueError:
         words = text.split()
-    i, n = 0, len(words)
-    while i < n and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+    lead, i = [], 0
+    while i < len(words) and (words[i] in _sw.RESERVED or _sw.ASSIGNMENT.match(words[i])):
+        if words[i] in _sw.RESERVED:
+            lead.append(words[i])
         i += 1
-    if i >= n or words[i] not in ("pushd", "popd"):
-        return None
-    what, dest = words[i], None
-    i += 1
-    while i < n and dest is None:
-        w = words[i]
-        if re.match(r"\d*[<>]", w):
-            # A redirect is not the folder, and neither is the word it sends its output to.
-            i += 2 if re.fullmatch(r"\d*[<>]+&?", w) else 1
-            continue
-        if STACK_ENTRY.match(w) or (what == "pushd" and not w.startswith("-")):
-            dest = w
-        i += 1
-    return what, dest
+    return lead, (words[i] if i < len(words) else "")
+
+def merged(*lists):
+    out = []
+    for l in lists:
+        for w in l:
+            if w not in out:
+                out.append(w)
+    return out
 
 def stepped(world, change):
     """One way the shell may be after a folder change: (the folder it is in, the folders pushd
     left, whether this shell keeps every cd on that list too)."""
     d, stack, keeps = world
     what, dest = change
-    if dest is not None and STACK_ENTRY.match(dest):
+    if dest is not None and _sw.STACK_ENTRY.match(dest):
         # An entry of the list by its number, written as the shell writes one: only it knows it.
         return (UNKNOWN + "~" + dest, stack, keeps)
     if what == "cd":
@@ -1106,42 +1117,68 @@ def stepped(world, change):
         return (stack[-1], stack[:-1] + (d,), keeps) if stack else world
     return (stack[-1], stack[:-1], keeps) if stack else world
 
-def shell_runs(text, start, shown=None, depth=0):
+def shell_runs(text, start, shown=None, depth=0, may_fail=False, typed=None):
     """(folders, text) for each pipeline text runs, each string one of its commands hands a shell
     and each heredoc body it holds, with every folder the shell may run it in. shown is text with
-    the bodies that are only copied blanked, and is where a body is read from. Raises when the
+    the bodies that are only copied blanked, and is where a body is read from. may_fail reads a
+    folder change as one the shell may not make (above). typed, a list, is given [folders, the
+    commands of the pipeline, the heredoc bodies they are fed] for each pipeline. Raises when the
     shared reader cannot vouch for its reading, so the caller judges every folder there is."""
     parts, spans, heredocs, unsure = [], [], [], []
     found = _sw.commands(text, "", heredocs=heredocs, parts=parts, spans=spans, unsure=unsure)
     if unsure or len(found) != len(parts) or len(heredocs) != len(spans):
         raise ValueError("a reading lib/shell-words.py does not vouch for")
-    shells = {0: {"worlds": [(start, (), False), (start, (), True)], "pipe": [], "in": None, "piped": False}}
+    def shell(worlds):
+        # ok and fail: the ways the shell may be when its last command ended well, and when not.
+        return {"ok": list(worlds), "fail": [], "kept": ([], []), "prev": ";", "nested": 0,
+                "pipe": [], "at": [], "runs": None, "piped": False}
+    shells = {0: shell([(start, (), False), (start, (), True)])}
     def folders(worlds):
         out = []
         for w in worlds:
             if w[0] not in out:
                 out.append(w[0])
         return out
-    out, ran_in = [], []
-    for (_, t), p in zip(found, parts):
+    out, ran_in, fed = [], [], {}
+    def ended(f):
+        out.append((folders(f["runs"]), " | ".join(f["pipe"])))
+        if typed is not None:
+            typed.append([folders(f["runs"]), f["pipe"], []])
+            fed.update((k, typed[-1]) for k in f["at"])
+    for k, ((_, t), p) in enumerate(zip(found, parts)):
         scope = p["scope"]
         f = shells.get(scope[-1])
         if f is None:
             # A shell of its own starts where the shell that opened it is, and what it changes ends
             # with it: nothing is ever copied back.
             opened_by = next(shells[i] for i in reversed(scope[:-1]) if i in shells)
-            f = shells[scope[-1]] = {"worlds": list(opened_by["worlds"]), "pipe": [], "in": None, "piped": False}
-        worlds = f["worlds"]
+            f = shells[scope[-1]] = shell(merged(opened_by["ok"], opened_by["fail"]))
+            if not any(a <= p["start"] < b for q in parts for a, b, _ in q["inner"]):
+                # A group in brackets is a command of the list it stands in, and how it ends is
+                # not read here: the command after it is judged every way that list may be.
+                opened_by["prev"] = ";"
+        if f["runs"] is None:
+            # The first command of a pipeline: after && it runs only where the one before ended
+            # well, after || only where it did not, and the other ways wait for the next command.
+            prev = f["prev"] if may_fail else ";"
+            f["runs"] = f["ok"] if prev == "&&" else f["fail"] if prev == "||" else merged(f["ok"], f["fail"])
+            f["kept"] = (f["ok"] if prev == "||" else [], f["fail"] if prev == "&&" else [])
+        worlds = f["runs"]
         ran_in.append(folders(worlds))
-        if f["in"] is None:
-            f["in"] = folders(worlds)
         f["pipe"].append(t)
+        f["at"].append(k)
+        lead, head = leading(t) if may_fail else ([], "")
+        # Whether a folder change written here may never run: it starts with a reserved word, or
+        # stands inside an if, a loop, a case or a group in braces of this shell.
+        conditional = bool(lead) or f["nested"] > 0
+        opens = sum(1 for w in lead if w in CONDITIONAL_OPENERS) + (head in CONDITIONAL_HEADS or p["how"] == "case")
+        f["nested"] = max(0, f["nested"] + opens - (head in CONDITIONAL_CLOSERS))
         if p["how"] == "|":
             f["piped"] = True
             continue
-        dirs, members, piped = f["in"], f["pipe"], f["piped"]
-        f["pipe"], f["in"], f["piped"] = [], None, False
-        out.append((dirs, " | ".join(members)))
+        dirs, members, piped, kept = folders(worlds), f["pipe"], f["piped"], f["kept"]
+        ended(f)
+        f["pipe"], f["at"], f["runs"], f["piped"], f["prev"] = [], [], None, False, p["how"]
         if depth < 4:
             for member in members:
                 try:
@@ -1153,27 +1190,133 @@ def shell_runs(text, start, shown=None, depth=0):
                 # here, the string was read by nothing new and said nothing (L42).
                 if string and string[1] is not None:
                     for d in dirs:
-                        out += shell_runs(string[1], d, None, depth + 1)
+                        out += shell_runs(string[1], d, None, depth + 1, may_fail, typed)
         target = _sw.cd_target(t)
-        change = ("cd", target) if target is not None else stack_change(t)
+        change = ("cd", target) if target is not None else _sw.stack_change(t)
         if change is None or p["how"] == "&":
+            if may_fail:
+                f["ok"], f["fail"] = merged(worlds, kept[0]), merged(worlds, kept[1])
             continue
         moved = [stepped(w, change) for w in worlds]
-        f["worlds"] = []
-        for w in (worlds + moved if piped else moved):
-            if w not in f["worlds"]:
-                f["worlds"].append(w)
-        if len(f["worlds"]) > WORLDS_MAX:
+        if not may_fail:
+            f["ok"] = merged(worlds, moved) if piped else merged(moved)
+        elif piped or "!" in lead:
+            f["ok"] = f["fail"] = merged(worlds, moved, kept[0], kept[1])
+        else:
+            # Made for certain only where nothing makes it conditional and the folder it goes to
+            # is there to enter at this moment. A chdir, which only zsh runs, needs no rule of its
+            # own: the readings that were here never follow it, so where the shell was is judged.
+            sure = not conditional and all(
+                not w[0].startswith(UNKNOWN) and os.path.isdir(w[0]) for w in moved)
+            f["ok"], f["fail"] = merged(moved, kept[0]), merged([] if sure else worlds, kept[1])
+        if len(merged(f["ok"], f["fail"])) > WORLDS_MAX:
             raise ValueError("more ways than are followed")
     for f in shells.values():
         if f["pipe"]:
-            out.append((f["in"], " | ".join(f["pipe"])))
+            ended(f)
     for opener, body_start, body_end in spans:
         at = next((k for k, p in enumerate(parts) if any(o[0] == opener for o in p["openers"])), None)
         if at is None:
             raise ValueError("a heredoc body no command was found for")
         out.append((ran_in[at], (shown if shown is not None else text)[body_start:body_end]))
+        if at in fed:
+            fed[at][2].append(text[body_start:body_end])
     return out
+
+# A PATCH TYPED INTO THE COMMAND (claude-config#3872). git apply and patch fed a heredoc, a here
+# string or the output of an echo or printf write the files the patch names, and no word of the
+# command is a destination. Only the names a patch gives after +++ and --- are read, never the
+# patch: one naming a payload path is judged as a write to that path, and as a write this gate
+# cannot place in the folder the patch is applied in; so is one applied inside a payload folder,
+# and one whose names cannot be read at all. A patch read from a file, or from the output of any
+# other command, is in no word of the command and is left to the check after the call.
+PATCH_NAMES = re.compile(r"(?:\+\+\+|---)[ \t]+(\S+)")
+PATCH_WHAT = "a patch typed into the command, applied by git apply or patch"
+PATCH_UNREAD = re.compile(r"(?:^|[\n;&|(])\s*((?:git\b[^\n;&|]*\sapply|patch)\b[^\n;&|]*<<)")
+
+def patch_folders(member):
+    """The folders a command that is git apply or patch names to apply in, in order, or None for
+    any other command."""
+    words = member.split()
+    k = 0
+    while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
+        k += 1
+    if k >= len(words):
+        return None
+    found = git_command(words[k:])
+    if found:
+        front = found[1]
+        return [front[i + 1] for i in range(len(front) - 1) if front[i] == "-C"] if found[0] == "apply" else None
+    head, args = past_launchers(words[k:])
+    if head != "patch":
+        return None
+    out = []
+    for i, a in enumerate(args):
+        if a in ("-d", "--directory") and i + 1 < len(args):
+            out.append(args[i + 1])
+        elif a.startswith("--directory=") or re.match(r"-d.", a):
+            out.append(a.split("=", 1)[1] if a.startswith("--") else a[2:])
+    return out
+
+def typed_patch(dirs, members, bodies):
+    for k, member in enumerate(members):
+        folders = patch_folders(member)
+        if folders is None:
+            continue
+        if "<<" not in member and not any("<<" in m or re.match(r"\s*(?:echo|printf)\b", m) for m in members[:k]):
+            continue
+        names = PATCH_NAMES.findall("\n".join(members[:k + 1] + bodies))
+        for d in dirs:
+            for f in folders:
+                d = move(f, d)
+            named = [n for n in names if re.search(r"(?i)(?:^|/)payload/", n)]
+            for n in named:
+                add(n[re.search(r"(?i)(?:^|/)payload/", n).start():].lstrip("/").rstrip("\"\x27"), d)
+            if named or re.search(NAMES_PAYLOAD, member):
+                why = "It names a payload/ path, after +++ or --- or in its own words, so applying it writes there."
+            elif re.search(IN_PAYLOAD, d.lstrip(UNKNOWN)):
+                why = "It is applied inside a payload folder."
+            elif not names or any(re.search(r"[$`]", n) for n in names):
+                why = ("payload-write-gate.sh could not read which files it changes: it gives no file name after "
+                       "+++ or ---, or gives one as a value only the shell knows.")
+            else:
+                continue
+            t = UNTOLD + PATCH_WHAT + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
+            if t not in targets:
+                targets.append(t)
+
+def every_way(text, start, shown, unread):
+    """The segments of text once for each folder the shell may run them in, by the reading that
+    takes every cd for made and then by the one that does not (may_fail). unread gives the
+    segments to judge instead when a reading is one the shared reader does not vouch for."""
+    again, fell_back = [], False
+    for may_fail in (False, True):
+        typed = [] if may_fail else None
+        try:
+            _sw.follow_stack(may_fail)
+            runs = shell_runs(text, start, shown, 0, may_fail, typed)
+        except Exception:
+            runs = None
+        try:
+            _sw.follow_stack(False)
+        except Exception:
+            pass
+        if runs is None:
+            if not fell_back:
+                again += unread()
+            fell_back = True
+            fed_patch = PATCH_UNREAD.search(text) if may_fail else None
+            if fed_patch:
+                # A patch fed from the text of a command that cannot be read: its names are looked
+                # for in the whole text, and it is judged in every folder there is.
+                typed_patch(ALL_BASES if start == cwd else [start], [fed_patch.group(1)], [text])
+            continue
+        for dirs, inner in runs:
+            for d in dirs:
+                again += [(CD_TO, d)] + segments_of(inner)
+        for dirs, members, bodies in typed or ():
+            typed_patch(dirs, members, bodies)
+    return again
 
 base = cwd
 CD_TO = object()  # marks a segment that is a directory the commands after it run in
@@ -1366,16 +1509,7 @@ def string_segments(text, b):
     # shell_runs). A string that reading cannot vouch for has each segment judged where the string
     # starts as well, whatever cd it holds.
     # Held back behind the AGAIN mark, as the same reading of the whole command is (below).
-    again = []
-    try:
-        for dirs, inner in shell_runs(text, b):
-            for d in dirs:
-                again += [(CD_TO, d)] + segments_of(inner)
-    except Exception:
-        again = []
-        for seg in own:
-            again += [(CD_TO, b), seg]
-    out.append((AGAIN, again))
+    out.append((AGAIN, every_way(text, b, None, lambda: [x for seg in own for x in ((CD_TO, b), seg)])))
     return out
 
 def program_is_value(text):
@@ -1549,18 +1683,9 @@ except Exception:
 # by itself and refuses on the first that is at risk, so a command is refused when ANY reading
 # of it names one.
 SINGLE_AMP = r"(?<![&>|<])&(?![&>])"
-again = []
-try:
-    for dirs, text in shell_runs(cmd, cwd, shell_text):
-        for d in dirs:
-            again += [(CD_TO, d)] + segments_of(text)
-except Exception:
-    again = []
-    for b in ALL_BASES:
-        for seg in crude:
-            for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)):
-                again += [(CD_TO, b), piece]
-segments.append((AGAIN, again))
+segments.append((AGAIN, every_way(cmd, cwd, shell_text, lambda: [
+    x for b in ALL_BASES for seg in crude
+    for piece in dict.fromkeys([seg] + re.split(SINGLE_AMP, seg)) for x in ((CD_TO, b), piece)])))
 
 placed = set()
 # WHAT THE SEGMENTS OF THE COMMAND ITSELF PLACED, AND NOTHING A STRING ADDED (claude-config#3775). The read
@@ -1675,6 +1800,21 @@ for at, seg in in_turn():
         continue
     for w in plain_writes(head, args):
         add(w, base)
+    if head == "find":
+        # A DELETE DONE BY FIND (claude-config#3872). -delete removes what find comes to under the
+        # folders it searches, and -exec hands each to a command, with no word of the command
+        # naming a file. So -delete is judged as a remove of each folder searched, and a command
+        # find runs as that command given the folder (lib/shell-words.py, find_writes), by this
+        # loop, as the command an xargs is fed is. A search from above a payload folder is judged
+        # as a remove of that folder is, and is left to the check after the call.
+        try:
+            roots, deletes, runs = _sw.find_writes(args)
+        except Exception:
+            roots, deletes, runs = [w for w in args if not w.startswith("-")], True, []
+        for w in (roots if deletes else ()):
+            add(w, base)
+        for run in runs:
+            (segments if reading_held[0] else held_back).extend([(CD_TO, base), Fed(run)])
     # A symbolic link reads its target from its own folder (claude-config#3855, link_reads).
     for w, folder in link_reads(head, args, base):
         add(w, folder)
@@ -2137,6 +2277,20 @@ try:
         every = own
         if any(w and _sw.script_file(why) for _, _, w, why, _ in own):
             every = _sw.every_command(cmd, cwd_abs, read_by_reader)
+        if re.search(r"pushd|popd|chdir", cmd):
+            # The same records again with pushd, popd and chdir followed, after the ones above
+            # (claude-config#3872): a script file run after one of those words is also read from
+            # the folder the word leaves the shell in. Those above are read as they always were.
+            _sw.follow_stack(True)
+            try:
+                own_too = _sw.every_command(cmd, cwd_abs)
+                every_too = own_too
+                if any(w and _sw.script_file(why) for _, _, w, why, _ in own_too):
+                    every_too = _sw.every_command(cmd, cwd_abs, read_by_reader)
+            finally:
+                _sw.follow_stack(False)
+            if own_too != own:
+                own, every = own + own_too, every + every_too
     left = {}
     for d, text, _, _, depth in own:
         left[(d, text, depth)] = left.get((d, text, depth), 0) + 1
