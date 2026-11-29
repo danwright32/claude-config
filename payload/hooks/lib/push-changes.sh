@@ -341,7 +341,7 @@ pc_diff_failure() {   # $1 = pc_diff's status
 # of the code keeps its path out of the list too (claude-config#3908). The last sentence of
 # PC_MESSAGES_NOTE is the one that must never be lost: the note narrows what a subject can make the
 # judge ask for, and never what the judge reads in the paths.
-PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
+PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it.'
 # What each gate adds, since they show different parts of the push. The test gate shows the tests and
 # the rest of the diff, each cut at a size limit under a heading that then gives the bytes shown.
 # The gate's own word for a cut is kept out of the note: a row holds that a push that fits never
@@ -350,9 +350,9 @@ PC_MESSAGES_NOTE='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The 
 # refuses a long push for a migration or a template past the cut that it passed before there was a
 # note, so it judges what it is shown, as it did then. The first sentence says what may be so and
 # never that something is missing: on a push that fits, every listed path is shown whole.
-PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in this push.'
+PC_NOTE_TESTS='A listed path may have none or only part of its changes shown below. A path marked never shown is left out by rule, and when a heading below says it shows only the first part of its bytes, the changes past that point are left out too. A listed path whose changes are not shown still changed in the range this gate judges.'
 # The simplify gate shows the source files only, so most listed paths are never in front of it.
-PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.'
+PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.'
 
 # The longest list of paths a judge is handed, in bytes: a third of the most diff a gate shows, and
 # above the longest list a whole pull request merged into this repository would have made. It does
@@ -361,9 +361,10 @@ PC_NOTE_SIMPLIFY='You are shown the changes to the source files among them only,
 # measurements).
 PC_PATHS_MAX=20000
 
-# Every path the push changes, one "  - <path>" a line in byte order, with what the WHOLE push does
-# to it: one listing, from where the range starts (PC_FROM) to the tree the push delivers
-# (pc_push_tree), which for a command that commits first is the tree that commit will make. No
+# Every path git reports as changed in the range the gate judges, one "  - <path>" a line in byte
+# order, with what that WHOLE range does to it: one listing, from where the range starts (PC_FROM)
+# to the tree the push delivers (pc_push_tree), which for a command that commits first is the tree
+# that commit will make as far as the command was read. No
 # pathspec, no exclude and no rename pairing, so a renamed file is its old path deleted and its new
 # path. A path the delivered tree lacks is marked "(deleted)", and a path no gate ever shows
 # (PC_EXCLUDES) is marked "never shown".
@@ -460,6 +461,10 @@ pc_paths_failure() {   # $1 = the status
 
 # The note and the list it rests on, as the block a gate prints right under the subjects: the note
 # with the calling gate's own sentences (PC_GATE) on one line, a heading, then pc_paths' list.
+# The heading and the note speak of the range the gate judges and never say of a listed path that
+# the push changes, removes or carries it: the gates read the command before it runs, and a command
+# that writes a file it then adds, commits one named path, or reverts a commit is read as other
+# paths than it pushes, with nothing here able to tell.
 # Prints nothing and returns pc_paths' status when the list could not be built whole, and 9 when
 # there is no wording for the gate: the gate then shows the judge no note at all.
 pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show, one a line
@@ -471,7 +476,7 @@ pc_subjects_note() {   # $1 = paths the gate counted as tested and does not show
   [ -n "${PC_MESSAGES_NOTE:-}" ] && [ -n "$more" ] || return 9
   list="$(pc_paths "${1:-}")" || return $?
   [ -n "$list" ] || return 8
-  printf '%s %s\nPATHS THIS PUSH CHANGES (every one; a path this push removes is marked deleted):\n%s' \
+  printf '%s %s\nPATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):\n%s' \
     "$PC_MESSAGES_NOTE" "$more" "$list"
 }
 

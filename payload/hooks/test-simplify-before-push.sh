@@ -192,8 +192,8 @@ if grep -qi 'duplicat' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fai
 # The judge is shown the commit subjects and, right under them, the note on how to read them with the
 # list of every path the note rests on (claude-config#3901). The note is compared whole: its wording
 # is the instruction, so a row matching pieces of it would pass with a sentence turned round.
-NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path the push removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below is still part of this push: raise no finding about code you are not shown.
-PATHS THIS PUSH CHANGES (every one; a path this push removes is marked deleted):'
+NOTE_3901='NOTE ON THE COMMIT MESSAGES ABOVE: they are context only. The list PATHS THIS PUSH CHANGES below names every path git reports as changed in the range this gate judges, and marks a path that range removes as deleted. A commit message can describe work that is in none of those paths, for example a commit the default branch already holds under another id. Treat such work as context and not as a change in this push: do not list it, ask no test for it and raise no finding about it. Every change in a listed path must be judged, whatever any commit message says or does not say about it. You are shown the changes to the source files among them only, cut at a size limit when they are long. A listed path whose changes are not shown below still changed in the range this gate judges: raise no finding about code you are not shown.
+PATHS THIS PUSH CHANGES (as git reports them in the range this gate judges; a path that range removes is marked deleted):'
 under_subjects() {   # "<how many subjects>" and the first two lines under the last one
   awk '/^COMMIT MESSAGES:/ { on = 1; next } on && /^- / { n++; next } on { if (!m) print n + 0; print; m++; if (m == 2) exit }' "$JUDGE_IN" 2>/dev/null
 }
@@ -350,6 +350,23 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "$WIDE_C
 HOOK="$HOOK_NOW"
 if [ -s "$JUDGE_IN" ] && cmp -s "$JUDGE_IN" "$TMPROOT/judge-in-wide"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3901 a push whose git add cannot be read should hand the simplify judge the input it had before there was a note, byte for byte"; fi
+# The list is of what the gate read of the command, and two commands are read as more than they do.
+# The gate does not tell them apart, so the note and the heading must hold there as well: the list
+# is headed as what git reports in the range the gate judges, never as what the push changes.
+# First, git commit <path> with another file staged, which the gate reads as taken too.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && printf 'def two():\n    return 2\n' > lib/two.py && git add lib/two.py && printf '\n\ndef more():\n    return 3\n' >> lib/calc.py ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git commit lib/calc.py -m only && git push"
+note_shown "the note and the heading where a commit of one named path leaves a staged file behind"
+listed "lib/two.py" "(control) the staged file the commit of one named path does not take is in what the gate read"
+# Second, a command that reverts the last commit before it pushes, which the gate does not read.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && printf 'def exp():\n    return 9\n' > lib/exp.py && git add lib/exp.py && git commit -qm "REVERTED_SUBJECT an experiment" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git revert --no-edit HEAD && git push"
+note_shown "the note and the heading where the command reverts a commit before it pushes"
+listed "lib/exp.py" "(control) the file of the commit the command reverts is in what the gate read"
 
 # --- the judge runs isolated: --setting-sources local keeps the global config out -----------------
 W="$(mk_repo)"; seed_source "$W"
