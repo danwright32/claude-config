@@ -424,6 +424,20 @@ N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "
 net_is "$(net_paths "$N" "git add -A && git commit -m all && git push")" '  - lib/pend.js
   - lib/shared.js (deleted)
 rc=0' "(control) a command that commits the whole working tree should be listed"
+# A path the listing marks deleted that is still on disk: the command replaces a file with a folder
+# of its name, so the listing has the file removed and the folder's file added while the file's
+# path is still there, as the folder. The listing and the disk disagree, so there is no list.
+N="$(mk_net 'printf "x\n" > lib/own.js && rm lib/shared.js && mkdir lib/shared.js && printf "p\n" > lib/shared.js/part.txt')"
+net_is "$(net_paths "$N" "git add -A && git commit -m folder && git push")" 'rc=11' \
+  "a path marked deleted that is still on disk should give no list"
+# A plain push with changes in the working folder that are not committed: the push carries its
+# commits only and the list is read to the last commit, so a tracked file edited since and a new
+# file staged are not listed.
+N="$(mk_net 'printf "x\n" > lib/own.js && git add lib/own.js && git commit -qm "own" && printf "export const s = 9;\n" > lib/shared.js && printf "n\n" > lib/loose.js && git add lib/loose.js')"
+net_is "$(net_paths "$N" "git push")" "$OWN_ONLY" \
+  "a plain push with uncommitted changes in the working folder should list what its commits change and nothing more"
+# Put back the repository the rows below read.
+N="$(mk_net 'printf "export const s = 4;\n" > lib/shared.js && git commit -qam "change" && rm lib/shared.js && printf "p\n" > lib/pend.js')"
 # The tree the push delivers cannot be worked out (no folder for the copy of the index): status 12.
 net_is "$( cd "$N" && pc_resolve "git add -A && git commit -m all && git push" >/dev/null 2>&1; TMPDIR="$TMPROOT/no-such-folder" pc_paths 2>/dev/null; echo "rc=$?" )" 'rc=12' \
   "a push whose tree cannot be worked out should give no list"
