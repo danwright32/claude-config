@@ -6715,8 +6715,10 @@ its step clock readings and is counted by them: it is read as the slow run it ma
 pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
 looking. A tree whose note the reader (`tools/gate-cost-rows.py`) fails on is not called a tree
 with no reading: it is named apart, with the reader's exit status and what it printed, and counts
-toward the same four. Fewer than 9 readings is a warning that the question was not answered, never
-a pass. The same suite holds it, on notes written as a part's log holds them.
+toward the same four. With fewer than 9 readings the answer is unmeasured: main's `suite` check
+stays green, with a warning on the run's page that nothing else reads, and nothing turns red
+however long that lasts, so if the readings stop being kept the second check is off and main looks
+healthy. The same suite holds it, on notes written as a part's log holds them.
 
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
@@ -6807,11 +6809,13 @@ none of the 165 windows is past it (the two attempts of run 46080507399 sit in w
 0.878), and one run made three times as dear moves no window past it.
 
 With every run made dearer by one share, the windows past 0.930 are 11 of the 165 at 5 percent, 54
-at 10, 141 at 15, 161 at 20 and all 165 at 25. Counting a run as caught when it is not green alone
-or the nine runs ending at it are past the limit, the two checks together catch 60 of the 173 at 10
-percent (the line alone 11, 83.2 caught 42), 145 at 15 (34 and 64) and 166 at 20 (84 and 90). On
-the 94 runs where the per run check can fail that is 42, 81 and 93 (the line alone 6, 23 and 58;
-83.2 caught 41, 58 and 80). A rise that starts at one run and stays turns it red within 9 runs
+at 10, 141 at 15, 161 at 20 and all 165 at 25. Counting a run when no reading it recorded is inside
+its own limit, or the nine runs ending at it are past the limit, the two checks together count 60
+of the 173 at 10 percent (the line alone 11, 83.2 alone 42), 145 at 15 (34 and 64) and 166 at 20
+(84 and 90). Those counts include slow runs whose reading past the limit stays green as unmeasured
+(above), so the line alone's figures there are not failures. On the 94 runs where the per run check
+can fail the two checks catch 42, 81 and 93 (the line alone 6, 23 and 58; 83.2 caught 41, 58 and
+80). A rise that starts at one run and stays turns it red within 9 runs
 from 59 of the 157 runs it could start at for 10 percent, 140 for 15 and 153 for 20.
 
 What the second check does not do. It runs on pushes to main, so it names a slowdown after it has

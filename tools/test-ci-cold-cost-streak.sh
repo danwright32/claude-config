@@ -50,7 +50,12 @@ cat > "$TMPROOT/bin/gh" <<'GH'
 printf '%s\n' "$*" >> "$FAKE/calls"
 serve(){ if [ -f "$FAKE/$1" ]; then cat "$FAKE/$1"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi; }
 case "$1 $2" in
-  "api repos/owner/repo/commits?sha=main&per_page="*) serve commits.json ;;
+  # GitHub lists at most per_page commits, so the fake does too: a tool asking for too few is starved.
+  "api repos/owner/repo/commits?sha=main&per_page="*)
+    pp="${2##*per_page=}"; pp="${pp%%&*}"
+    if [ -f "$FAKE/commits.json" ] && [[ "$pp" =~ ^[0-9]+$ ]]; then
+      jq --argjson n "$pp" '.[:$n]' "$FAKE/commits.json" 2> /dev/null || cat "$FAKE/commits.json"
+    else serve commits.json; fi ;;
   "api repos/owner/repo/actions/artifacts?name=green-tree-"*) t="${2#*green-tree-}"; serve "art-${t%%&*}.json" ;;
   "api repos/owner/repo/actions/runs/"*"/jobs?"*) r="${2#repos/owner/repo/actions/runs/}"; serve "jobs-${r%%/*}.json" ;;
   "api repos/owner/repo/actions/runs/"*"/artifacts?"*) r="${2#repos/owner/repo/actions/runs/}"; serve "runart-${r%%/*}.json" ;;
@@ -316,6 +321,27 @@ make_case drift-newest-slow "$(rep M 21)"
 readings drift-newest-slow 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
 for n in 10 11 12 13 14 15 16 17 18 19 20 21; do reading drift-newest-slow "$n" 80.0 67.2; done
 drifted "#3863 and nine slow trees are red however many healthy ones lie behind them" red "*took 0.950 of its limit, past 0.930*" drift-newest-slow
+
+# Each question asks GitHub for four commits per run it needs, and the fake serves no more than it
+# is asked for, so a tool asking for too few never reaches runs it should have read.
+make_case drift-lookback "$(rep M 12)"
+for n in 4 5 6 7 8 9 10 11 12; do reading drift-lookback "$n" 80.0 76.0; done
+drifted "#3863 nine readings behind three trees without one are reached, because it asks for four commits per run it needs" red "*took 0.950 of its limit, past 0.930*c000000004 (run 1004) 0.950*(run 1012) 0.950. Passed over, having no reading: c000000001, c000000002, c000000003. One run passes alone*" drift-lookback
+make_case streak-lookback "$(rep N 10)$(rep U "$STREAK")"
+answered "#3406 $STREAK unmeasured trees behind ten with no green record still turn the streak red, because the walk asks for enough commits" red "it was unmeasured on each of main's last $STREAK readable trees:*(run 1011)*(run $((1010 + STREAK)))*" streak-lookback
+
+# Without its reader no note can be read. That is said once, as its own cause, never as trees
+# without a reading, and the streak, which needs no reader, still answers. The tool is run from a
+# folder holding it alone, so tools/gate-cost-rows.py is not beside it.
+make_case drift-no-reader "$(rep M 9)"
+readings drift-no-reader 80.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0 76.0
+mkdir -p "$TMPROOT/lone"
+cp "$TOOL" "$TMPROOT/lone/ci-cold-cost-streak.sh"
+got="$(FAKE="$TMPROOT/drift-no-reader" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TMPROOT/lone/ci-cold-cost-streak.sh" 2> "$TMPROOT/drift-no-reader.err")"
+case "$got" in
+  "cold-streak=green"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=tools/gate-cost-rows.py is not beside this tool, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known.") check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" ok ;;
+  *) check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
+esac
 
 drifted "#3863 with the streak red on five unmeasured trees and no reading handed back, the second check is unmeasured beside it" unmeasured "only 0 of main's newest * commits had a cold reading*" red
 drifted "#3863 main's commits that cannot be listed leave the second check unmeasured too" unmeasured "could not list main's commits*" no-commits
