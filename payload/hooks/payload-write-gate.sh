@@ -1115,8 +1115,8 @@ def segments_of(text):
 # This reading is ADDED to the reading the loop makes, never put in its place: the loop still judges
 # every segment in the folder it always believed, so nothing it refused is let through by this.
 #
-# A FOLDER CHANGE THE SHELL MAY NEVER MAKE (claude-config#3872). That reading still took every cd
-# it met in the session shell for one the shell makes. A cd to a folder that is not there fails, a
+# A FOLDER CHANGE THE SHELL MAY NEVER MAKE (claude-config#3872). That reading takes every cd it
+# meets in the session shell for one the shell makes. A cd to a folder that is not there fails, a
 # cd behind && or || or inside an if or a loop may never run, and chdir is a command only in zsh;
 # after each the shell runs what follows where it was. So the commands are read once more
 # (may_fail), keeping for each shell the folders it may be in when the last command ended well and

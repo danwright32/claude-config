@@ -1735,7 +1735,7 @@ refused "#3872 control: the remove typed directly is refused"
 echo "a write after a folder change the shell may never make is judged where the shell was too (claude-config#3872)"
 
 # A cd that fails, or that the shell never reaches, leaves the commands after it where the shell
-# was. The gate judged them only where the cd would have gone.
+# was, so the gate judges them there as well as where the cd would have gone.
 runbash "cd /folder-that-is-not-there; echo x > payload/hooks/x.sh" "$FIX/dev"
 refused "#3872 a redirect after a cd to a folder that is not there is refused where the session is"
 says "#3872 and the refusal names the file in the checkout the command runs in" "$FIX/dev/payload/hooks/x.sh"
