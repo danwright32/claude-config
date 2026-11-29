@@ -52,7 +52,13 @@ not_in_repo(){ ! in_repo "$1"; }
 inode(){ ls -i "$1" 2>/dev/null | awk '{print $1}'; }
 same_inode(){ [ -n "$2" ] && [ "$(inode "$1")" = "$2" ]; }
 # What status prints for a difference in the agents tree: "agents: <rsync's change flags> <file>".
-status_lists(){ printf '%s\n' "$1" | grep -E '^agents: ' | grep -Eq "[[:space:]]$2\$"; }   # $1 = status output  $2 = a file name, as a pattern
+status_lists(){   # $1 = status output  $2 = a file name
+  local line
+  while IFS= read -r line; do
+    case "$line" in "agents: "*[[:space:]]"$2") return 0 ;; esac
+  done <<< "$1"
+  return 1
+}
 status_omits(){ ! status_lists "$1" "$2"; }
 log_lacks(){ ! grep -qF "$1" "$LOGB" 2>/dev/null; }
 
@@ -139,8 +145,8 @@ check "while the written type stays" cmp -s "$CB/agents/builder.md" "$WORK/b-bef
 # line looked for, beside an agent that IS waiting to be sent and must be listed that way.
 printf -- '---\nname: unsent-agent\ndescription: an agent not sent yet\n---\nbody\n' > "$CA/agents/unsent-agent.md"
 out="$(syncA status)"
-check "(control) status lists an agent waiting to be sent, as agents: <change> <file>: $out" status_lists "$out" 'unsent-agent\.md'
-check "status on the sending Mac does not list the written type as an edit to send" status_omits "$out" 'builder\.md'
+check "(control) status lists an agent waiting to be sent, as agents: <change> <file>: $out" status_lists "$out" unsent-agent.md
+check "status on the sending Mac does not list the written type as an edit to send" status_omits "$out" builder.md
 rm -f "$CA/agents/unsent-agent.md"
 # A Mac with no renderer installed is left alone, without a word: there is nothing to write from.
 check "with no renderer installed, the send and the pull said nothing about writing the type" lacks "$said_early" "agents/builder.md"
@@ -192,8 +198,8 @@ out="$(syncA pull)"
 check "once Mac A pulls the changed rule, its type holds it: $out" grep -q 'Fixture rule as Mac B changed it\.' "$CA/agents/builder.md"
 printf -- '---\nname: unsent-agent\ndescription: an agent not sent yet\n---\nbody\n' > "$CA/agents/unsent-agent.md"
 out="$(syncA status)"
-check "(control) status lists an agent waiting to be sent: $out" status_lists "$out" 'unsent-agent\.md'
-check "status does not list the type the write step wrote as an edit to send" status_omits "$out" 'builder\.md'
+check "(control) status lists an agent waiting to be sent: $out" status_lists "$out" unsent-agent.md
+check "status does not list the type the write step wrote as an edit to send" status_omits "$out" builder.md
 rm -f "$CA/agents/unsent-agent.md"
 # A render that fails: said, nothing else fails, and the earlier copy stays whole.
 cp "$CB/agents/builder.md" "$WORK/b-whole"
