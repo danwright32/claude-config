@@ -74,6 +74,16 @@
 # With it: xargs running a command that writes is given the words the pipeline before it names,
 # and a symbolic link's relative target is read from the folder the link is made in.
 #
+# Four routes more are read, each only ever adding a refusal (claude-config#3872). A find that
+# deletes, or that runs a command, names its files only by the folders it searches, so it is judged
+# as that remove or that command on each folder. A cd the shell may never make (one a list or an
+# if makes conditional, or one to a folder that is not there) leaves the next command where the
+# shell already was, so a command after one is judged in every folder it may run in. A patch typed
+# into the command writes the files its +++ and --- lines name, so those names are read, and a
+# typed patch whose names cannot be read is refused. And pushd, popd and chdir move the shell as cd
+# does, so one more reading follows them. The readings that were there go on following cd alone:
+# what they refuse rests on it, and following the others in them would let some of that through.
+#
 # The questions come from lib/sync-clone.sh, shared with the warning hook, so the two cannot come
 # to two different answers about whether a hold is in force (L370).
 #
