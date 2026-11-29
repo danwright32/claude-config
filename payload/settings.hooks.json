@@ -192,6 +192,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-add-scope.sh",
+            "timeout": 60,
             "onFailure": "block"
           },
           {
