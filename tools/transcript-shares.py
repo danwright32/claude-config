@@ -657,9 +657,11 @@ def main(argv):
         sp_tools = c.get(SNAPSHOT_TOOLS_KEY, 0) / CPT
         if s["snapshots"] or sp_prompt or sp_tools or s["requests_without_tool_list"]:
             sp = sp_prompt + sp_tools
+            # The tool list figure is the rounded total less the rounded system prompt, so the two
+            # printed parts always add up to the printed total; rounding cannot make it negative.
             out.append("SNAPSHOT\t%s\tsnapshots=%d\tcarried_tokens=%d\tshare_of_measured=%s\tsystem_prompt_tokens=%d"
                        "\ttools_tokens=%d\trequests_without_tool_list=%d\tnote=%s"
-                       % (kind, s["snapshots"], round(sp), pct(sp, m), round(sp_prompt), round(sp_tools),
+                       % (kind, s["snapshots"], round(sp), pct(sp, m), round(sp_prompt), round(sp) - round(sp_prompt),
                           s["requests_without_tool_list"], SNAPSHOT_NOTE))
         ns = s["not_sent"]
         if ns:

@@ -438,6 +438,26 @@ check "the snapshot line splits the system prompt from the tool list and counts 
 check "and says the tool list is not counted for those requests, so the figure is a lower bound for them" \
   "no tool list is counted for the requests_without_tool_list" "$out"
 
+# The parts add up to the total a reader sees. One snapshot, system prompt and tool list 7 JSON
+# characters each (2.52 tokens each, 5.04 together), then one request: each part rounded on its own
+# gives 3 and 3 beside a total of 5.
+R="$WORK/projects-round"
+mkdir -p "$R/-fx-round"
+python3 - "$R" <<'PY'
+import json, os, sys
+a = {"type": "prompt_snapshot", "systemPrompt": "p" * 5, "tools": ["ttt"]}
+assert (len(json.dumps(a["systemPrompt"])), len(json.dumps(a["tools"]))) == (7, 7)
+lines = [json.dumps({"type": "attachment", "timestamp": "2026-03-03T10:00:00Z", "attachment": a}),
+         json.dumps({"type": "assistant", "entrypoint": "cli", "timestamp": "2026-03-03T10:00:01Z",
+                     "message": {"id": "q1", "model": "m", "content": [],
+                                 "usage": {"input_tokens": 1000, "output_tokens": 0}}})]
+with open(os.path.join(sys.argv[1], "-fx-round", "round.jsonl"), "w") as fh:
+    fh.write("\n".join(lines) + "\n")
+PY
+out="$(python3 "$TOOL" --root "$R" --since 2026-03-02 --until 2026-03-09 --tz America/New_York --settings "$WORK/settings.json" 2>&1)"
+check "the system prompt and tool list tokens add up to the carried total printed beside them" \
+  $'\tcarried_tokens=5\tshare_of_measured=0.5%\tsystem_prompt_tokens=3\ttools_tokens=2\t' "$out"
+
 # ---- Faults inside a file and inside the folder tree, in a root of their own so the counts above
 # stay as worked out. Every number here is set by this fixture, not measured.
 Q="$WORK/projects-faults"
