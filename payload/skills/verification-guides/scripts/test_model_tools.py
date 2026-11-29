@@ -129,6 +129,14 @@ class ModelToolsCheckTests(unittest.TestCase):
         self.assert_cannot_run(r, out, "model-tools-unverified", 4)
         self.assertIn("SHA-256 (64 hex characters)", r.stderr)
 
+    def test_a_digest_in_the_form_github_shows_it_is_could_not_run(self):
+        """GitHub shows `sha256:<hex>` beside an uploaded file. Pasted as shown it is not the 64 hex
+        characters the record holds, even when the hex is the jar's own."""
+        self.java()
+        self.put_jar(recorded="sha256:" + hashlib.sha256(JAR_BYTES).hexdigest())
+        r, out = self.check()
+        self.assert_cannot_run(r, out, "model-tools-unverified", 4)
+
     def test_the_helper_claims_only_that_the_jar_matches_its_record(self):
         """It compares the jar with a file beside it and cannot tell where that file came from, so
         neither its messages nor its own description may call the record published."""

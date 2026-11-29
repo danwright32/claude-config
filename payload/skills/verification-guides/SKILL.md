@@ -376,13 +376,17 @@ On first use the tools are absent. Installing them is an asked step, for two rea
 and installs software on Dan's Mac, and it decides what the jar is trusted against. Ask him by
 AskUserQuestion picker first, naming what goes where (a Java runtime, and the jar from the TLA+
 project's own release page into `~/.claude-verification/tools/`, outside `~/.claude`, so the sync
-never carries it) and what would be written into `tla2tools.jar.sha256`. The TLA+ project
-publishes a SHA-1 for each release file, in the Checksums table of the release's notes, and no
-SHA-256 (read from its releases on GitHub on 2026-11-29), so there is no published value to copy
-into that record as it is, and a SHA-1 in it is refused as `model-tools-unverified`. A SHA-256 the
-session computes from the file it has just downloaded proves nothing, because it matches whatever
-arrived: never write that into the record and call the jar verified. Dan decides what to trust
-(#3471); until he has, the record stays unwritten and the model check could not run.
+never carries it) and what would be written into `tla2tools.jar.sha256`. The TLA+ project's release
+notes give a SHA-1 for the files of some releases and a SHA-256 for none: of its five newest
+releases, v1.8.0, v1.7.4 and v1.7.2 had a SHA-1 and v1.7.3 and rolling had none. For the two newest
+(v1.8.0 and rolling) GitHub shows a SHA-256 digest of its own beside each file, worked out by
+GitHub when the file was uploaded and not by the project. All of that was read from GitHub on
+2026-11-29, and it differs from one release to the next, so read the release being installed. A
+SHA-1 in the record is refused as `model-tools-unverified`, and so is GitHub's digest with its
+`sha256:` prefix left on. A SHA-256 the session computes from the file it has just downloaded
+proves nothing, because it matches whatever arrived: never write that into the record and call the
+jar verified. Which of these, if any, the jar is trusted against is Dan's decision. Dan decides what
+to trust (#3471); until he has, the record stays unwritten and the model check could not run.
 
 ### The steps, in order
 
