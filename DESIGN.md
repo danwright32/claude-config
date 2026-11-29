@@ -2742,7 +2742,7 @@ reads as it did. The shell does not make every one of the three that is written 
 moves nothing, a `pushd` to a folder that is not there fails, bash has no `chdir`), and a gate
 that takes one answer from a reading that follows them places the next command in a folder the
 shell never entered: with the three followed for everyone, the gate for worktrees under a temp
-folder let through 6 of 14 commands it refuses on main. Following them is for a caller that
+folder let through commands it refuses on main. Following them is for a caller that
 judges a command both ways and keeps the stricter answer, and this gate is the only one that
 asks. It asks twice, and sets the reader back to `cd` alone after each: for the second pass of
 the reading of folder changes above (`every_way`), and for a second pass over the script files a

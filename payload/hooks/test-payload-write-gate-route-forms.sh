@@ -623,6 +623,40 @@ allowed "F15 control: a script file run after a pushd is read with the reader le
 runbash "pushd $ELSE && bash list.sh; popd" "$FIX/dev"
 allowed "F15 control: the same with a popd after it"
 
+echo "F16: the refusal for more folder changes than are followed says what to do, and a command xargs runs that the reader fails on is refused"
+
+runbash "$GONE9; ls tests" "$FIX/dev"
+refused "F16 control: any command after more folder changes that may fail than the gate follows is refused"
+says "F16 and the refusal says what to do" "fewer folder changes in each"
+says "F16 and the other thing to do" "write full paths in place of the folder changes"
+
+# A copy of the gate, with the libraries it loads beside it, in which the one line that reads the
+# command xargs hands a shell fails: the reader does not fail there on any text found so far.
+mkdir -p "$FIX/raises"
+cp -R "$DIR/lib" "$FIX/raises/lib"
+sed 's/^\( *\)string = _sw\.wrapped(_sw\.command_rest(seg)\[0\])$/\1raise RuntimeError("made to fail")/' "$HOOK" > "$FIX/raises/payload-write-gate.sh"
+runraises(){ # runraises <command> <cwd>: as runbash, on that copy
+  OUT="$(python3 -c '
+import json, sys
+print(json.dumps({"tool_name": "Bash", "session_id": "", "cwd": sys.argv[2], "tool_input": {"command": sys.argv[1]}}))
+' "$1" "$2" | env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$FIX/state" bash "$FIX/raises/payload-write-gate.sh" 2>&1)"; RC=$?
+}
+XARGS_SH="ls tests | xargs -I{} sh -c 'ls {}'"
+if [ "$(diff "$HOOK" "$FIX/raises/payload-write-gate.sh" | grep -c '^>')" = 1 ]; then
+  check "F16 the copy of the gate differs from it in that one line" ok
+  runraises "$XARGS_SH" "$FIX/dev"
+  refused "F16 a command xargs hands a shell, which the reader fails on, is refused in a checkout at risk"
+  says "F16 and the refusal says what could not be read" "a command xargs runs that payload-write-gate.sh could not read"
+  runraises "$XARGS_SH" "$ELSE"
+  allowed "F16 control: the same outside any checkout"
+  runraises "ls tests" "$FIX/dev"
+  allowed "F16 control: a command with no xargs in it is answered as it was on that copy"
+else
+  check "F16 the copy of the gate differs from it in that one line" "the line was not found exactly once"
+fi
+runbash "$XARGS_SH" "$FIX/dev"
+allowed "F16 control: the same command on the gate as it is"
+
 echo "The suite makes and removes nothing when no throwaway folder can be made"
 
 # The lines above that make the throwaway folder and set the trap that removes it, run on their

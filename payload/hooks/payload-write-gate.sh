@@ -1050,6 +1050,8 @@ def xargs_writes(seg):
         return bool(git_writes((found[0], found[1], list(found[2]) + [XARGS_FED]), cwd))
     return bool(head) and bool(plain_writes(head, args + [XARGS_FED]))
 
+XARGS_UNREAD = []
+
 def xargs_finds(seg):
     """The words after find for each find seg runs through xargs, itself or in a string it hands a
     shell. xargs puts the words it is fed where the find names its folders (find {} -delete), so
@@ -1062,8 +1064,10 @@ def xargs_finds(seg):
     try:
         string = _sw.wrapped(_sw.command_rest(seg)[0])
     except Exception:
-        # A string the reader does not vouch for is no find read here: shell_runs raises on the
-        # same string, and the command is then judged as one that cannot be read.
+        # The reader failed on what xargs runs, so whether it is a find cannot be told. Nothing
+        # else is sure to refuse the command for that, so it is noted here and refused once
+        # every folder the command may run in is known.
+        XARGS_UNREAD.append(seg)
         string = None
     out = []
     for piece in (re.split(SEP, string[1]) if string and string[1] is not None else ()):
@@ -1570,6 +1574,8 @@ MANY_WHAT = "a command with more folder changes the shell may not make than payl
 UNREAD_MOVES_WHAT = "a command whose folder changes payload-write-gate.sh could not read as ones the shell may not make"
 MANY_WHY =("It could not tell which folder each command after them runs in, so it could not tell where a "
             "write in it lands.")
+MANY_DO = (" Run it as more than one command, with fewer folder changes in each, or write full paths in "
+           "place of the folder changes.")
 PATCH_UNREAD_WHAT = "a patch applied by git apply or patch, in a command payload-write-gate.sh could not follow"
 PATCH_UNREAD_WHY = ("It could not tell which folder the patch is applied in, so it could not tell which files it "
                     "changes.")
@@ -1577,6 +1583,8 @@ PATCH_UNREAD_WHY = ("It could not tell which folder the patch is applied in, so 
 def gave_up(text, start, alone, many):
     bases = ALL_BASES if start == cwd else [start]
     notes, what = [], MANY_WHAT if many else UNREAD_MOVES_WHAT
+    # Fewer folder changes is a way on only where their number is what the reading gave up on.
+    why_moves = MANY_WHY + (MANY_DO if many else "")
     if PATCH_WORD.search(text):
         for d in bases:
             for n in patch_names(text):
@@ -1584,13 +1592,13 @@ def gave_up(text, start, alone, many):
                     add(n[PAYLOAD_NAME.search(n).start():].lstrip("/"), d)
             notes.append((PATCH_UNREAD_WHAT, PATCH_UNREAD_WHY, d))
     if alone:
-        notes += [(what, MANY_WHY, d) for d in bases]
+        notes += [(what, why_moves, d) for d in bases]
     for about, why, d in notes:
         t = UNTOLD + about + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
         if t not in targets:
             targets.append(t)
     if alone:
-        untold(what, MANY_WHY, start)
+        untold(what, why_moves, start)
 
 def every_way(text, start, shown, unread, ran=None):
     """The segments of text once for each folder the shell may run them in, by the reading that
@@ -2747,6 +2755,11 @@ def untold_everywhere(what, why):
         t = UNTOLD + what + "\t" + why + "\t" + ("" if d.startswith(UNKNOWN) else d)
         if t not in targets:
             targets.append(t)
+
+if XARGS_UNREAD:
+    untold_everywhere("a command xargs runs that payload-write-gate.sh could not read",
+                      "The reading of the command xargs is given failed, so it may be a find that deletes, or runs "
+                      "a command, in the folders xargs is fed, and which folders those are could not be told.")
 
 # Every reading above that asks the reader to follow pushd, popd and chdir sets it back to cd
 # alone when it ends. Found still set here, some reading after the one that left it followed
