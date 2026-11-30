@@ -517,8 +517,9 @@ if [ "$tc" -ge 500 ] && [ "$tc" -le 800 ]; then ok; else no "the seconds a hook 
 # while that much is still left, so the run by full names always starts with a full run's time.
 # The run by full names is stopped at a full run's time too, where that is less than all that is
 # left, so one that hangs is refused in the gate's own words while part of the limit is still to
-# come. The clock is set in every row. A row that waits for a stop waits the few seconds the row
-# sets, never a measured time.
+# come. A row whose answer turns on the seconds spent sets the clock, except the rows on the
+# suites' own setting further down, which read the hook's clock and hold a bound in place of a
+# number. A row that waits for a stop waits the few seconds the row sets, never a measured time.
 rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=118
 is "$RC $LOG" "0 ran short,ran full," "a run by short names that took 118 of the 120 seconds one run may take leaves the run by full names to be made, and both allowing allows"
 is "$(told short)" "$(( 250 - back - 120 - back ))" "of 250 seconds for two runs of 120, the run by short names is told what is left less what is kept for the other"
