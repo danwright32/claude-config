@@ -25,6 +25,10 @@ A run belongs to the window when its first timestamped line falls in it, from --
 with neither is read as UTC. Requests are counted once per message.id, the last line's usage winning; '<synthetic>' lines are not requests. A request's
 tokens are input + cache read + cache write. The starting load is the first request's tokens.
 
+Types are printed most runs first, then by name; a type's models by name; its runs in the order they
+started, runs starting at the same instant ordered by the row printed for them. No printed order
+depends on how a folder is listed, so the report is the same on every machine.
+
 Growth checks, per run:
 - payload: the first tool call that touches a file under payload/ (Read, Edit, Write, MultiEdit,
   NotebookEdit, Grep or Glob naming such a path, or a shell command naming payload/ other than a git object path
@@ -325,17 +329,28 @@ def main(argv):
     print("FILES\ttranscripts=%d\toutside_window=%d\tunreadable=%d\tin_window_no_requests=%d\tin_window_measured=%d\tuntyped=%d"
           % (len(paths), before, unreadable, empty, len(rows), untyped))
 
+    def run_row(r):
+        return ("%s\t%s\t%s\tfirst=%d\twrite=%d\tread=%d\treqs=%d\tpeak=%d\tpayload_jump=%s\tclaude_jump=%s\tstep=%d\thandback=%s\tfinished=%s"
+                % (r["first_ts"][:16], alias[r["project"]], r["model"], r["totals"][0], r["reqs"][0][2],
+                   r["reqs"][0][1], len(r["totals"]), max(r["totals"]), r["payload_jump"], r["claude_jump"],
+                   r["median_step"], r["handback"], r["finished"]))
+
+    # Every printed order is keyed on printed values alone, never on the order the folder happens to
+    # be listed in, which differs between machines. Runs starting at the same instant are ordered by
+    # the row printed for them, so two runs it cannot tell apart print the same row either way.
     by = defaultdict(list)
     for r in rows:
         by[r["type"]].append(r)
-    for t, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
+    for rs in by.values():
+        rs.sort(key=lambda r: (r["started"], run_row(r)))
+    for t, rs in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         fin = [r for r in rs if r["finished"]]
         firsts = [r["totals"][0] for r in rs]
         writes = [r["reqs"][0][2] for r in rs]
         reads = [r["reqs"][0][1] for r in rs]
         print("\nTYPE\t%s\truns=%d\tfinished=%d\tsessions=%d\tprojects=%d\tmodels=%s"
               % (t, len(rs), len(fin), len({r["session"] for r in rs}), len({r["project"] for r in rs}),
-                 dict(Counter(r["model"] for r in rs))))
+                 dict(sorted(Counter(r["model"] for r in rs).items()))))
         print("START\tmedian=%d\tleast=%d\tmost=%d\tmedian_cache_write=%d\tmedian_cache_read=%d\tmedian_uncached=%d"
               "\tbrief_chars_median=%d\tbrief_chars_least=%d\tbrief_chars_most=%d"
               % (med(firsts), min(firsts), max(firsts), med(writes), med(reads), med([r["reqs"][0][0] for r in rs]),
@@ -374,15 +389,12 @@ def main(argv):
                  sum(1 for r in fin if r["stopped_at_line"]), sum(1 for r in rs if r["notice"]),
                  LINE, sum(1 for r in rs if max(r["totals"]) - r["totals"][0] > LINE), len(rs) - len(fin)))
         if a.runs:
-            for i, r in enumerate(sorted(rs, key=lambda r: r["started"])):
-                print("RUN\t%s\t%d\t%s\t%s\t%s\tfirst=%d\twrite=%d\tread=%d\treqs=%d\tpeak=%d\tpayload_jump=%s\tclaude_jump=%s\tstep=%d\thandback=%s\tfinished=%s"
-                      % (t, i, r["first_ts"][:16], alias[r["project"]], r["model"], r["totals"][0], r["reqs"][0][2],
-                         r["reqs"][0][1], len(r["totals"]), max(r["totals"]), r["payload_jump"], r["claude_jump"],
-                         r["median_step"], r["handback"], r["finished"]))
+            for i, r in enumerate(rs):
+                print("RUN\t%s\t%d\t%s" % (t, i, run_row(r)))
     # Hand control: for the first run of each type, the first assistant line of the file as written
     # (no message id grouping, no filtering) against the figure above.
     for t, rs in sorted(by.items()):
-        r = min(rs, key=lambda r: r["started"])
+        r = rs[0]
         raw = r["raw_first"]
         print("HAND_CHECK\t%s\tfirst run %s\traw_first_line=%d\tscript=%d\t%s"
               % (t, r["first_ts"][:16], raw, r["totals"][0], "same" if raw == r["totals"][0] else "DIFFERENT"))

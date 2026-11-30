@@ -254,9 +254,23 @@ edge 2026-10-20T20:00:00-04:00 1108
 edge 2026-10-20T23:59:59.500Z 1109
 edge 2026-10-21T00:00:00.000Z 1110
 edge 2026-10-19T23:59:59.999Z 1111
+edge 2026-10-19T20:00:02-04:00 1112
 edge_rows(){
   exits "$1: exits 0" 0 "$rc" "$out"
-  check "$1: five runs inside, six outside" $'outside_window=6\tunreadable=0\tin_window_no_requests=0\tin_window_measured=5' "$out"
+  check "$1: six runs inside, six outside" $'outside_window=6\tunreadable=0\tin_window_no_requests=0\tin_window_measured=6' "$out"
+  check "$1: a run two seconds after --since written with an offset is inside" $'first=1112\t' "$out"
+  # 1112's time sorts before 1103's as text and after it as an instant.
+  check "$1: runs that do not tie are listed in the order they started (the earlier one)" \
+    $'RUN\tbuilder\t2\t2026-10-20T00:00\tclaude-config\tm-one\tfirst=1103\t' "$out"
+  check "$1: runs that do not tie are listed in the order they started, an offset read as its instant" \
+    $'RUN\tbuilder\t3\t2026-10-19T20:00\tclaude-config\tm-one\tfirst=1112\t' "$out"
+  # 1101 and 1107 start at the same instant; a tie is ordered by the row printed for each run, whose
+  # time text sorts 1107's first, so the order is the same on every machine.
+  check "$1: of two runs starting at the same instant, the one whose printed row sorts first is listed first" \
+    $'RUN\tbuilder\t0\t2026-10-19T20:00\tclaude-config\tm-one\tfirst=1107\t' "$out"
+  check "$1: and the other second" $'RUN\tbuilder\t1\t2026-10-20T00:00\tclaude-config\tm-one\tfirst=1101\t' "$out"
+  check "$1: the hand check takes the first run in that same order" \
+    $'HAND_CHECK\tbuilder\tfirst run 2026-10-19T20:00\traw_first_line=1107\tscript=1107\tsame' "$out"
   check "$1: a run exactly at --since is inside" $'first=1101\t' "$out"
   absent "$1: a run a second before --since is outside" $'first=1102\t' "$out"
   check "$1: a run a second after --since is inside" $'first=1103\t' "$out"
@@ -273,8 +287,25 @@ out="$(python3 -I "$TOOL" --root "$WORK/edges" --since 2026-10-20T00:00:00 --unt
 edge_rows "edges given bare, read as UTC"
 out="$(python3 -I "$TOOL" --root "$WORK/edges" --since 2026-10-19T20:00:00-04:00 --until 2026-10-21T00:00:00.000Z --runs 2>&1)"; rc=$?
 edge_rows "edges given with an offset and with Z"
-check "the runs are listed in the order they started, an offset read as its instant" \
-  $'RUN\tbuilder\t0\t2026-10-19T20:00\tclaude-config\tm-one\tfirst=1107\t' "$out"
+
+# Two types with the same number of runs are printed by name, and a type's models by name, so
+# neither order depends on how the folder happens to be listed. The m-two run starts first.
+TI="$WORK/ties/-Users-someone-Apps-claude-config/sessiiii9999/subagents"; mkdir -p "$TI"
+tie_run(){  # <name> <type> <model> <timestamp>
+  a "msg_$1" "$4" 0 0 1000 | sed "s/\"m-one\"/\"$3\"/" > "$TI/agent-$1.jsonl"
+  meta "$TI/agent-$1.jsonl" "{\"agentType\":\"$2\",\"finished\":true}"
+}
+tie_run t1 zeta-type m-one 2026-10-20T01:00:00Z
+tie_run t2 alpha-type m-two 2026-10-20T02:00:00Z
+tie_run t3 alpha-type m-one 2026-10-20T03:00:00Z
+tie_run t4 zeta-type m-one 2026-10-20T04:00:00Z
+out="$(python3 -I "$TOOL" --root "$WORK/ties" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 2>&1)"; rc=$?
+exits "two types with as many runs each exit 0" 0 "$rc" "$out"
+check "of two types with as many runs, the first by name is printed first" \
+  $'TYPE\talpha-type' "${out%%$'TYPE\tzeta-type'*}"
+check "and the other after it" $'TYPE\tzeta-type' "$out"
+check "a type's models are printed by name, not in the order their runs were read" \
+  $'TYPE\talpha-type\truns=2\tfinished=2\tsessions=1\tprojects=1\tmodels={\'m-one\': 1, \'m-two\': 1}' "$out"
 
 out="$(python3 -I "$TOOL" --root "$WORK/edges" --since garbage 2>&1)"; rc=$?
 exits "a --since that is not a time exits 2" 2 "$rc" "$out"
