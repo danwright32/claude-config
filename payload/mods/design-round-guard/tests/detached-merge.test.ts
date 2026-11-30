@@ -18,7 +18,7 @@ const HEAD_AT = 'rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD'
 const MAIN_LOG = `log -g -n 1 --format=%H%x00%gs ${MAIN_REF} --`
 const TRUE_BASE = '--no-replace-objects merge-base'
 const REPLACE_REFS = 'for-each-ref --count=1 --format=%(refname) refs/replace'
-const MERGE_SETTINGS = 'config --get-regexp ^(merge\\.default|pull\\.twohead|pull\\.octopus)$'
+const MERGE_SETTINGS = 'config --get-regexp ^(merge\\.default|pull\\.twohead|pull\\.octopus|branch\\.HEAD\\.mergeoptions)$'
 const ATTRS = 'check-attr -z merge --'
 const LOOK_FILE = 'app/globals.css'
 const LOOK_DIFF = `M\0${LOOK_FILE}\0M\0docs/notes.md\0`
@@ -190,7 +190,8 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   delete env.GIT_NO_REPLACE_OBJECTS
   // The checkout sets how a merge combines files, or names a merge driver for the file.
   const settings = `/w/slate ${MERGE_SETTINGS}`
-  for (const said of ['merge.default mine\n', 'pull.twohead ours\n', '', 'throws', 'truncated', { fails: 'fatal: bad config line 3' }] as const) {
+  // The merge options a checkout sets for a head on no branch apply to this merge, a strategy among them.
+  for (const said of ['merge.default mine\n', 'pull.twohead ours\n', 'branch.HEAD.mergeoptions -s ours\n', '', 'throws', 'truncated', { fails: 'fatal: bad config line 3' }] as const) {
     w.gitSays[settings] = said
     await held(`merge settings: ${JSON.stringify(said)}`)
   }

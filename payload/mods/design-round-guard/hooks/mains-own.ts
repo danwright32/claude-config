@@ -87,8 +87,12 @@ export const fetchedAt = (out: string, sha: string): boolean => {
  */
 export const ANY_REPLACE_REF = ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/replace'] as const
 
-/** What to ask git for the settings that change how any merge combines files: a default merge driver, or a strategy of the checkout's own. */
-export const MERGE_SETTINGS = ['config', '--get-regexp', '^(merge\\.default|pull\\.twohead|pull\\.octopus)$'] as const
+/**
+ * What to ask git for the settings that change how any merge combines files: a default merge
+ * driver, a strategy of the checkout's own, or merge options set for a head on no branch, which git
+ * reads under the branch name `HEAD` and which can name a strategy too.
+ */
+export const MERGE_SETTINGS = ['config', '--get-regexp', '^(merge\\.default|pull\\.twohead|pull\\.octopus|branch\\.HEAD\\.mergeoptions)$'] as const
 
 /** What to ask git for the merge driver each file is given. */
 export const mergeAttrs = (files: readonly string[]): string[] => ['check-attr', '-z', 'merge', '--', ...files]
