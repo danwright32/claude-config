@@ -355,6 +355,28 @@ const ENTRIES: Entry[] = [
   {"method":"commands","input":{"command":"cd \"$D\" && eval \"$BUILD_STEP\""},"want":[["cd","$D"],["eval","$BUILD_STEP"]]},
   {"method":"git","input":{"words":["cd","$D"]},"want":null},
   {"method":"writes","input":{"command":"cd \"$D\" && eval \"$BUILD_STEP\"","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"unread":[{"words":["eval","$BUILD_STEP"],"why":"run as text by eval, so what it runs cannot be read"}]}},
+  {"method":"commands","input":{"command":"bash tools/signs-copy.sh check"},"want":[["bash","tools/signs-copy.sh","check"]]},
+  {"method":"git","input":{"words":["bash","tools/signs-copy.sh","check"]},"want":null},
+  {"method":"writes","input":{"command":"bash tools/signs-copy.sh check","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}},
+  {"method":"pipeline","input":{"command":"bash tools/signs-copy.sh check","cwd":"/repo","home":""},"want":[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"bash tools/signs-copy.sh save draft.txt"},"want":[["bash","tools/signs-copy.sh","save","draft.txt"]]},
+  {"method":"git","input":{"words":["bash","tools/signs-copy.sh","save","draft.txt"]},"want":null},
+  {"method":"writes","input":{"command":"bash tools/signs-copy.sh save draft.txt","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"save","path":"/repo/save"},{"word":"draft.txt","path":"/repo/draft.txt"}]}]}},
+  {"method":"pipeline","input":{"command":"bash tools/signs-copy.sh save draft.txt","cwd":"/repo","home":""},"want":[{"words":["bash","tools/signs-copy.sh","save","draft.txt"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"./tidy.sh notes.txt >> notes.txt"},"want":[["./tidy.sh","notes.txt",">>","notes.txt"]]},
+  {"method":"git","input":{"words":["./tidy.sh","notes.txt",">>","notes.txt"]},"want":null},
+  {"method":"writes","input":{"command":"./tidy.sh notes.txt >> notes.txt","cwd":"/repo","home":""},"want":{"files":[{"word":"notes.txt","path":"/repo/notes.txt"}],"changes":[],"unnamed":[],"runs":[{"what":"a script file run directly","script":"./tidy.sh","path":"/repo/tidy.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],"stdout":[{"word":"notes.txt","path":"/repo/notes.txt"}]}},
+  {"method":"commands","input":{"command":"python3 tools/gen.py --out=result.txt"},"want":[["python3","tools/gen.py","--out=result.txt"]]},
+  {"method":"git","input":{"words":["python3","tools/gen.py","--out=result.txt"]},"want":null},
+  {"method":"writes","input":{"command":"python3 tools/gen.py --out=result.txt","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 script file","script":"tools/gen.py","path":"/repo/tools/gen.py","args":[{"word":"result.txt","path":"/repo/result.txt"}]}]}},
+  {"method":"pipeline","input":{"command":"python3 tools/gen.py --out=result.txt","cwd":"/repo","home":""},"want":[{"words":["python3","tools/gen.py","--out=result.txt"],"language":"python","script":{"files":["tools/gen.py"]},"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"bash tools/signs-copy.sh check &"},"want":[["bash","tools/signs-copy.sh","check"]]},
+  {"method":"writes","input":{"command":"bash tools/signs-copy.sh check &","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}},
+  {"method":"pipeline","input":{"command":"bash tools/signs-copy.sh check &","cwd":"/repo","home":""},"want":[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"background":true,"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"python3 -m tools.gen report"},"want":[["python3","-m","tools.gen","report"]]},
+  {"method":"git","input":{"words":["python3","-m","tools.gen","report"]},"want":null},
+  {"method":"writes","input":{"command":"python3 -m tools.gen report","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"tools.gen","tool":true,"args":[{"word":"report","path":"/repo/report"}]}]}},
+  {"method":"pipeline","input":{"command":"python3 -m tools.gen report","cwd":"/repo","home":""},"want":[{"words":["python3","-m","tools.gen","report"],"folder":"/repo"}]},
 ]
 
 const ask = (e: Entry): unknown => {
@@ -375,8 +397,8 @@ const ask = (e: Entry): unknown => {
 }
 
 describe("the collision guard's table of mod-kit answers", () => {
-  test('holds 344 entries', () => {
-    expect(ENTRIES.length).toBe(344)
+  test('holds 366 entries', () => {
+    expect(ENTRIES.length).toBe(366)
   })
   for (const e of ENTRIES) {
     test(`${e.method} ${JSON.stringify(e.input)}`, () => {
