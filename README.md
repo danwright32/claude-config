@@ -11286,11 +11286,26 @@ which a shell can turn into two, and no name holding `FETCH_HEAD` in either case
 every commit the last fetch marked for merging; a rebase and a pull stay held), typed as it runs
 or behind `rtk`, `nice`, `nohup`, `time`, `timeout` or `gtimeout` and nothing else, each typed as
 a bare name (behind `xargs`, which hands git more names, `find`, rtk's proxy, a shell, `env`,
-`sudo`, `doas`, `command`, `exec`, `stdbuf`, `arch` or any other program it is held, and so is
+`sudo`, `doas`, `command`, `exec`, `stdbuf`, `arch` or any other program mod-kit's shared reader
+looks past it is held, and so is
 one of the six typed by a path, `./nice`, because mod-kit names a program by the last part of its
 path and a file of any content can carry that name; the guard reads how it was typed from the
 call's own text, so behind one of the six a call that holds a quote, a backslash, a `$` or a
-backquote anywhere, or a word with a slash that ends in one of the six names, is held); git must
+backquote anywhere, or a word with a slash that ends in one of the six names, is held; a merge
+behind a word that reader does not know as a program that runs another, `noglob git merge
+origin/feat`, is read as no merge at all by every guard that uses the reader, on a branch as on a
+detached head, so nothing holds it and this rule lets nothing new through: that is main's
+behavior and outside this rule); the merge must be the first thing its call runs, with nothing
+run beside it, because the checks below read what the checkout records before the call runs and
+a command ahead of the merge in the same call can rewrite that record after it was read (a
+redirect into the git folder, an option that names an output file, a program that writes), or
+set `PATH` or `HOME` for the git that runs: mod-kit must have read nothing ahead of the merge but
+one `cd` to one folder, and the call's text must open with that `cd <folder> &&` or with nothing,
+then the programs the merge runs behind, then the merge's own words, each bare or quoted whole
+with no `$`, backquote or backslash in the quotes; after the merge the text may end or go on with
+`;`, a new line, `&&` or `||`, and a pipe the merge feeds or a `&` anywhere after it holds it,
+since either runs something beside it (so `git status && git merge origin/main` is held, and the
+hold says to type the merge in a call of its own or after one `cd <folder> &&`); git must
 say the head is detached and name a branch of the remote, written in full under
 `refs/remotes/origin/`, as its default (asked through mod-kit's branch reader with
 `detached: true`, so a checkout that reader cannot read is held); the newest line of that
@@ -11304,7 +11319,8 @@ no branch (`git config --get-regexp`, `branch.HEAD.mergeoptions` among the setti
 and name no merge driver for any of the look changing files the merge brings
 (`git check-attr merge`, which is asked of those files alone); the rule reads what the
 checkout records about its remote and takes that record as it stands, so where the record itself
-was changed it does not tell main's own commits from another branch's; these are examples of
+was changed in an earlier call it does not tell main's own commits from another branch's (the
+same change made in the merge's own call is held, above); these are examples of
 that one kind, not a full list of it, and each passes the rule with a branch's file: a reference
 log line that reads like a fetch (`git update-ref -m`), a real fetch that names where it writes
 (`git fetch origin feat:refs/remotes/origin/main`), the same written into the checkout's settings
@@ -11313,9 +11329,10 @@ write origin's names, the remote's default branch pointed at another branch
 (`git remote set-head`), the remote's address changed before a fetch (`git remote set-url`, a
 `url.<other>.insteadOf` setting, or the remote renamed and another added under its name), and
 `GIT_REPLACE_REF_BASE` held by the shell and not by the guard's own process; nor does the rule
-close these, each of which needs a file planted first: `PATH` assigned earlier in the same call,
-which can put another program behind a bare `git` or a bare `nice` (`HOME` assigned there, and a
-function or an alias the shell already holds, are the same kind, reasoned and not run); a merge
+close these, each of which needs a file planted first: a function or an alias the shell already
+holds for `git` or one of the six names (reasoned and not run; `PATH` or `HOME` assigned earlier
+in the same call, which was this kind, is held by the rule about what runs ahead of the merge);
+a merge
 driver named for a file that is not a look changing file, which can write one; a `post-merge`
 hook; and a smudge filter, also reasoned and not run; main's rule for a named branch passes every
 one of those that was run; the rule's readers and its checks are in the mod's

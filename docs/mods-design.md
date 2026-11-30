@@ -5433,7 +5433,13 @@ merge of any other branch, and a stash stay asked."
   already on the remote's default branch, read by a rule of its own with more checks than this one
   (the mod's `hooks/mains-own.ts`; the README's "Mods" section lists each check and what the rule
   does not close). For that merge alone the guard asks mod-kit's reader what git says of the
-  detached head (`detached: true`).
+  detached head (`detached: true`). The merge must also be the first thing its call runs, with
+  nothing run beside it: that rule's checks read what the checkout records about its remote before
+  the call runs, and a command ahead of the merge in the same call can rewrite that record after
+  it was read, by a redirect, by an option that names an output file or by a program that writes.
+  A command that only reads is not told from one of those, so everything ahead of the merge but
+  one `cd <folder> &&` holds it (`git status && git merge origin/main` among them), and so does a
+  pipe the merge feeds or a `&` after it.
 - **Each skip is written to the guard's log** (rules.ts `onDefaultSaid`): the files, the command,
   and the commit of the default branch they were read against. It is the only trace, since nothing
   is asked and nothing recorded for Dan.
