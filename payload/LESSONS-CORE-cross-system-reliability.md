@@ -28,7 +28,7 @@ the whole entry before a rule decides anything: `~/claude-config-sync/claude-syn
 - L625. A two way mirror transmits what EXISTS and cannot transmit a REMOVAL, so a replica that has not received a deletion restores the deleted item.
 - L409. Two primitives giving the same visible exclusion differ in what happens when their HOLDER DIES, so swapping one for the other ships a regression.
 - L617. An operation keeping progress in on disk resumable state leaves it behind when killed, and the leftover reads as HEALTHY to every content check.
-- L620. When replicating a system's behaviour, enumerate its inputs from what it ACTUALLY consults, never from the upstream source they should come from.
+- L620. When replicating a system's behavior, enumerate its inputs from what it ACTUALLY consults, never from the upstream source they should come from.
 - L423. Configuration INSTALLED into the platform is a COPY, so changing its definition changes nothing until each machine re-runs the installer.
 - L1011. Stop a process by the PID you traced, never by matching command text: the match finds nothing and its zero reads as success.
 - L640. A migration applied before the code that needs it deploys must leave the DEPLOYED code working, because the two are live together during the deploy.
