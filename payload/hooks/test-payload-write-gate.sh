@@ -924,6 +924,36 @@ unanswering_reader exitonereader 'def follow_stack(on):\n    raise SystemExit(1)
   "raises:SystemExit" "whose pushd setting ends the program with code 1 when asked"
 unanswering_reader interruptreader 'def follow_stack(on):\n    raise KeyboardInterrupt()\n' \
   "raises:KeyboardInterrupt" "whose pushd setting interrupts the program when asked"
+# The name's lookup can end the program as the asking can, and no except for an Exception
+# catches that either: asked the same two commands.
+unanswering_reader lookupexitreader 'globals().pop("follow_stack", None)\ndef __getattr__(name):\n    if name == "follow_stack":\n        raise SystemExit(0)\n    raise AttributeError(name)\n' \
+  "raises:SystemExit" "whose pushd setting ends the program with code 0 when looked up"
+unanswering_reader lookupinterruptreader 'globals().pop("follow_stack", None)\ndef __getattr__(name):\n    if name == "follow_stack":\n        raise KeyboardInterrupt()\n    raise AttributeError(name)\n' \
+  "raises:KeyboardInterrupt" "whose pushd setting interrupts the program when looked up"
+# A command that runs a file and holds pushd is read once more with pushd followed, and the
+# reader is told to follow and then told to stop inside that reading, which none of the
+# commands above reach. A reader that ends the program at either telling must cost what the
+# command writes no refusal: asked of one that runs a file after pushd and then removes the
+# config folder, typed in the checkout. The second reader can be turned on and ends the program
+# only when turned off, so it is the telling to stop that meets it.
+unanswering_reader offexitreader '_real_fs = follow_stack\ndef follow_stack(on):\n    if on:\n        return _real_fs(on)\n    raise SystemExit(0)\n' \
+  "raises:SystemExit" "whose pushd setting can be turned on and ends the program with code 0 when turned off"
+python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+sys.exit(0 if m.follow_stack(True) is False else 1)
+' "$FIX/offexitreader/lib/shell-words.py" 2>/dev/null \
+  && check "#3872 and that reader can be turned on" ok \
+  || check "#3872 and that reader can be turned on" "telling it to follow did not answer False, what it was set to before"
+runbash_there "pushd tests && bash a.sh && rm -rf ../payload" "$FIX/dev"
+refused "$_w a command that runs a file after pushd and then removes the config folder is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+HOOK="$FIX/exitzeroreader/payload-write-gate.sh"; _w="#3872 beside a reader whose pushd setting ends the program with code 0 when asked,"
+runbash_there "pushd tests && bash a.sh && rm -rf ../payload" "$FIX/dev"
+refused "$_w a command that runs a file after pushd and then removes the config folder is refused"
+says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
 # With no path to the reader at all there is no reader to ask, which is not a failure to answer:
 # the gate finishes on its own readings, as it does with the reader missing.
 mkdir -p "$FIX/nopathreader"
