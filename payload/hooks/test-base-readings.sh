@@ -197,6 +197,8 @@ fi
 case " ${BR_REFUSE:-} " in *" $mode "*) echo "refused under $mode" >&2; exit 2 ;; esac
 case " ${BR_ERROR:-} " in *" $mode "*) echo "errored under $mode" >&2; exit 1 ;; esac
 case " ${BR_DENY:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "denied under '"$mode"'"}}'; exit 0 ;; esac
+case " ${BR_ASK:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "asked under '"$mode"'"}}'; exit 0 ;; esac
+case " ${BR_BLOCK:-} " in *" $mode "*) echo '{"decision": "block", "reason": "blocked under '"$mode"'"}'; exit 0 ;; esac
 # A slow run waits for a file nothing writes, so only the stop under test ends it, however loaded
 # the machine is. The count is a ceiling far past any stop, so that a stop that never comes fails
 # the row instead of hanging the suite.
@@ -293,6 +295,27 @@ has "$OUT" "denied under short" "and the denial is what is printed"
 run_hook "$LOCAL" BR_DENY="short full"
 has "$OUT" "denied under full" "where both deny, the denial printed is the full reading's"
 lacks "$OUT" "denied under short" "and the short reading's is not printed beside it"
+# An ask and a block stop the command from running unasked, as a denial does, so neither is lost
+# to an allowing answer the other reading printed.
+run_hook "$LOCAL" BR_ASK=short
+is "$RC $LOG" "0 ran short,ran full," "a short reading that asks on standard output is run to its end, and so is the full one"
+has "$OUT" "asked under short" "and its ask is the answer"
+lacks "$OUT" "out full" "and the full run's allowing output is not printed in its place"
+run_hook "$LOCAL" BR_ASK=full
+has "$OUT" "asked under full" "a full reading's ask is the answer"
+lacks "$OUT" "out short" "and the short run's allowing output is not printed beside it"
+run_hook "$LOCAL" BR_BLOCK=short
+has "$OUT" "blocked under short" "a short reading's block is the answer"
+lacks "$OUT" "out full" "and the full run's allowing output is not printed in its place"
+run_hook "$LOCAL" BR_BLOCK=full
+has "$OUT" "blocked under full" "a full reading's block is the answer"
+lacks "$OUT" "out short" "and the short run's allowing output is not printed beside it"
+aloud() { if ( . "$LIB" && ps__refused_aloud "$1" ); then printf refusal; else printf 'no refusal'; fi; }
+for said in '"permissionDecision": "deny"' '"permissionDecision":"deny"' '"permissionDecision": "ask"' '"permissionDecision":"ask"' '"decision": "block"' '"decision":"block"'; do
+  is "$(aloud "{$said}")" refusal "an answer on standard output holding $said is a refusal"
+done
+is "$(aloud '{"hookSpecificOutput": {"permissionDecision": "allow"}}')" "no refusal" "an answer that allows is not a refusal"
+is "$(aloud '')" "no refusal" "no answer at all is not a refusal"
 
 # ---- 5b. a gate whose report and record are of both readings ----
 # Such a gate says so (both), and a refusal by short names then does not end the judging.
@@ -403,6 +426,54 @@ is "${got%%|*}" "0 " "local-upstream, by short names: nothing is judged, as befo
 got="$(wnm "$CONTROL" full)"
 is "${got%%|*}" "1 0" "control: the one commit judged has been pushed nowhere"
 is "$(wnm "$CONTROL" short)" "$got" "control: both readings judge the same commits and say the same"
+
+# ---- 8. questions answered outside the two runs ----
+# A hook that makes no second run of itself, and a gate before it makes them, still ask where the
+# remote's default branch is. Such a run is neither reading, and the library asks both for it: a yes
+# that means less is reviewed needs both readings to say yes, and a yes that refuses needs one.
+on_default() {  # <work> [reading]  ->  yes | no
+  if ( . "$LIB" && PS__BASE_READING="${2-}" && ps_on_default_branch "$1" ); then printf yes; else printf no; fi
+}
+W="$(sbf_held_repo "$T/q-one" src/held.ts $'// a held line\n')"
+is "$(on_default "$W")" no "a checkout with one reading, on a branch that is not the default: no"
+sbf__git "$W" checkout -q main >/dev/null 2>&1
+is "$(on_default "$W")" yes "the same checkout on the remote's default branch: yes"
+# origin/HEAD names a branch that is gone: by full names the default branch is main, and by short
+# names it is the one origin/HEAD still names.
+W="$T/lost-gone/work"
+sbf__git "$W" checkout -q main >/dev/null 2>&1
+is "$(on_default "$W" full) $(on_default "$W" short)" "yes no" "default lost, on main: the fixture holds, yes by full names and no by short names"
+is "$(on_default "$W")" no "on the default branch by full names alone is not on it"
+sbf__git "$W" checkout -q -b gone >/dev/null 2>&1
+is "$(on_default "$W" full) $(on_default "$W" short)" "no yes" "default lost, on the branch origin/HEAD names: the fixture holds, no by full names and yes by short names"
+is "$(on_default "$W")" no "on the default branch by short names alone is not on it either"
+
+# The push notice hook makes no second run, and refuses a command that concludes a merge of the
+# default branch and pushes. Here the branch being merged is the default branch by short names
+# alone, through a tag of that name.
+notice() {  # <command> <directory>  ->  NRC, NERR
+  NERR="$(printf '{"tool_name":"Bash","hook_event_name":"PreToolUse","tool_input":{"command":"%s"},"cwd":"%s"}' "$1" "$2" | bash "$DIR/push-scope-notice.sh" 2>&1 >/dev/null)"; NRC=$?
+}
+for way in tag none; do
+  W="$(sbf_held_repo "$T/pend-$way" src/held.ts $'// a held line\n')"
+  {
+    sbf__git "$W" checkout -q -b side refs/remotes/origin/main
+    printf 'side\n' > "$W/side.txt"
+    sbf__git "$W" add side.txt
+    sbf__git "$W" commit -qm side
+    sbf__git "$W" checkout -q feat
+    sbf__git "$W" merge -q --no-commit --no-ff side
+    [ "$way" = none ] || sbf__git "$W" tag origin/main side
+  } >/dev/null 2>&1
+  if [ -f "$W/.git/MERGE_HEAD" ]; then ok; else no "pending merge, $way: the fixture holds no merge in progress"; fi
+  notice "git commit --no-edit && git push" "$W"
+  if [ "$way" = tag ]; then
+    is "$NRC" 2 "a merge in progress of what only the short name calls the default branch, concluded and pushed in one command, is refused"
+    has "$NERR" "merge of origin/main" "and the refusal names the default branch the merge brings in"
+  else
+    is "$NRC" 0 "the same merge with no name in the way is a merge of another branch, and is let through"
+  fi
+done
 
 echo "SUITE-RESULT passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

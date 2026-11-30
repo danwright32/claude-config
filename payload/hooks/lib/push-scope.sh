@@ -2514,7 +2514,9 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   exit 0
 }
 
-# Is what a run printed on standard output a refusal: a decision to deny, to ask, or to block?
+# Is what a run printed on standard output a refusal: a decision to deny, to ask, or to block? An
+# ask and a block stop the command from running unasked as a denial does, so one reading's must
+# not be lost to the allowing answer the other reading printed.
 ps__refused_aloud() {   # $1 = what the run printed on standard output
   case "$1" in
     *'"permissionDecision": "deny"'*|*'"permissionDecision":"deny"'*|*'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*|*'"decision": "block"'*|*'"decision":"block"'*) return 0 ;;

@@ -165,6 +165,11 @@ else no "a push with no upstream and the base at HEAD should carry every file (0
 ( cd "$B" && PS__BASE_READING=short && pc_resolve "git commit -m z && git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[c.txt\] start=\[\]" "$TMPROOT/rc"; then ok
 else no "by short names, a command that commits first, with no upstream and the base at HEAD, should carry the commit it makes alone (0, c.txt, no start), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+# Only the reading by short names reads no range there. By full names the same command carries
+# every commit nothing on the remote holds as well as the commit it makes.
+( cd "$B" && PS__BASE_READING=full && pc_resolve "git commit -m z && git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[a.txt b.txt c.txt\] start=\[$(git -C "$B" hash-object -t tree /dev/null)\]" "$TMPROOT/rc"; then ok
+else no "by full names, a command that commits first, with no upstream and the base at HEAD, should carry every file from the empty tree (0, a.txt b.txt c.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 ( cd "$B" && PS__BASE_READING=short && pc_resolve "git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[b.txt\] start=\[$(git -C "$B" rev-parse HEAD~1)\]" "$TMPROOT/rc"; then ok
 else no "by short names, a command that only pushes, with no upstream and the base at HEAD, should carry the newest commit (0, b.txt, from the commit before HEAD), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
