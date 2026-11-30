@@ -399,6 +399,17 @@ check "and the hand check reads past it" $'raw_first_line=1000\tscript=1000\tsam
 check "a meta file nested too deep to parse leaves the run untyped" $'TYPE\t(untyped)\truns=1' "$out"
 check "and counted as untyped" $'in_window_measured=1\tuntyped=1' "$out"; no_leak "a meta nested too deep"
 
+# A request with no model beside runs that have one is printed under a fixed label.
+NM="$WORK/nomodel/-Users-someone-Apps-claude-config/sesskkkk1212/subagents"; mkdir -p "$NM"
+a msg_nm1 2026-10-20T09:00:00Z 0 0 4000 > "$NM/agent-nm1.jsonl"; meta "$NM/agent-nm1.jsonl" "$BUILDER"
+bad_req '"2026-10-20T10:00:00Z"' '"msg_nm2"' 'null' "$OKU" > "$NM/agent-nm2.jsonl"; meta "$NM/agent-nm2.jsonl" "$BUILDER"
+out="$(python3 -I "$TOOL" --root "$WORK/nomodel" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs 2>&1)"; rc=$?
+exits "a run with no model beside one with a model exits 0" 0 "$rc" "$out"
+check "its model is counted under a fixed label" $'models={\'(no model)\': 1, \'m-one\': 1}' "$out"
+check "and its starting load is reported under that label" $'START_BY_MODEL\t(no model)\truns=1\tmedian=5000' "$out"
+check "and its row names it so" $'RUN\tbuilder\t1\t2026-10-20T10:00\tclaude-config\t(no model)\tfirst=5000\t' "$out"
+check "and the report ends" $'\nEND' "$out"
+
 # A transcript removed after its first read and before the hand check reads it again is counted as
 # unreadable, and the other run is still measured.
 { good_a; good_b; } > "$WORK/next.jsonl"; shape_run vanish "$BUILDER"
@@ -435,6 +446,10 @@ check "and says only the kind of error" "builder-load: stopped on an error of ki
 absent "with no home path" "/Users" "$out"
 absent "and no session id" "$SH_SESS" "$out"
 absent "and no traceback" "Traceback" "$out"
+# Standard output saved to a file must not read as a whole report missing only its END.
+so="$(patched "/Users/someone/zanzibar/$SH_SESS" --root "$WORK/shape-vanish" --since 2026-10-20T00:00:00 2>/dev/null)"
+check "a stopped report says so on the last line of standard output too" \
+  $'STOPPED\tnot a whole report: stopped on an error of kind LookupError before END' "${so##*$'\n'}"
 
 # Below Python 3.11 a time ending in Z does not parse, which would put every run outside the window
 # and read as an honest empty one, so the tool refuses to start. pretend <version> <args> runs it as

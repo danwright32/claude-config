@@ -19,7 +19,9 @@ too deep to parse counts as not a JSON object.
 Prints only counts, tokens, types, models and dates: never a path, a project name (claude-config
 excepted, the rest printed as other-1, other-2 and so on), a session id or any transcript text.
 Exits 1 when no run in the window was measured, so an empty report is never read as zero. An error
-of a kind not foreseen ends the run with one line naming only its kind, and exit 2.
+of a kind not foreseen ends the run with one line naming only its kind on standard error, a last
+line on standard output beginning STOPPED that says the report is not whole, and exit 2. A run
+whose first request names no model is reported under the model "(no model)".
 
 Needs Python 3.11 or newer, the first whose datetime reads a time ending in Z. On an older one it
 prints one line on standard error naming the version needed and the version found, and exits 3,
@@ -77,6 +79,8 @@ TYPE_FILE = "~/.claude/agents/builder.md"
 # What json raises for text that is not JSON: RecursionError, not ValueError, for nesting deeper than
 # the interpreter's recursion limit.
 NOT_JSON = (ValueError, RecursionError)
+# The model printed for a run whose first request names none, so models still sort as text.
+NO_MODEL = "(no model)"
 
 
 def med(xs):
@@ -262,7 +266,7 @@ def read_run(path):
         "ctx_in_report": "context line" in ((handback_text or "") + " " + last_text).lower(),
         "stopped_at_line": bool(STOPPED.search(((handback_text or "") + " " + last_text).lower())),
         "notice": notice, "reload": reload_after_first,
-        "model": reqs[0][3] if reqs else None,
+        "model": (reqs[0][3] or NO_MODEL) if reqs else None,
         "brief_chars": brief_chars or 0,
     }
 
@@ -431,7 +435,14 @@ def run_cli(argv):
     try:
         return main(argv)
     except (Exception, KeyboardInterrupt) as e:
-        print("builder-load: stopped on an error of kind %s" % type(e).__name__, file=sys.stderr)
+        kind = type(e).__name__
+        # Standard output is often saved to a file, where the stop line on standard error never lands.
+        try:
+            print("\nSTOPPED\tnot a whole report: stopped on an error of kind %s before END" % kind)
+            sys.stdout.flush()
+        except (OSError, ValueError):
+            pass   # standard output itself failed (a closed pipe); standard error still says why
+        print("builder-load: stopped on an error of kind %s" % kind, file=sys.stderr)
         return 2
 
 
