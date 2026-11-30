@@ -2819,6 +2819,20 @@ one setting of whose environment, is over 131,071 bytes, and a Mac has no such l
 program past that size started on every Mac and on no Linux machine, where every command was
 then refused as one whose reading ended early. The gate's suite measures what python3 is really
 started with and fails, on a Mac too, when one argument or one setting is over 65,536 bytes.
+Descriptor 3 is a pipe that a `printf` of the shell writes the program into, never a here string
+or a here document: bash writes those to a temporary file before the command starts (in
+`/var/tmp` on the bash macOS ships, whatever `TMPDIR` says), so the gate would need room there for
+the whole program to read any command, and with room for small files only, which a disk passes
+through as it fills, it refused `ls`, a hold and the `rm` that frees the room, where main allowed
+them. The process that feeds the pipe is part of the pipeline, so one that fails or is ended
+early fails the reading, and a program that arrives cut short or not at all gives no last line.
+The gate still writes small here documents on every call (the fields of the tool call, the lists
+it loops over), as main does, and so do the libraries it sources: with no room for even those,
+the first of them leaves the working folder unset and the hook ends with code 1 on every call,
+which the settings file asks Claude Code to take as a refusal before a call (`onFailure: block`),
+on main and here alike. Each
+message the gate prints is a here document too, so with no room for it the first line of the
+message is said by `printf` in its place (`unwritten`), with why the rest is not.
 Every python3 the gate starts is started with `-I`, so python3 looks for modules neither in the
 folder the session stands in nor in the folders `PYTHONPATH` names. Without it an empty file
 there named for a module the gate loads was loaded in its stead: named `shlex.py`, the reading
