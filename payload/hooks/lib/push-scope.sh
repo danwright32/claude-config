@@ -459,7 +459,7 @@ ps__run_reading() {   # $1 = first | second, a reading of the command, or short 
   case "$1" in
     # A run under one reading of the base is told which reading of the command its parent is
     # judging, so it does not start those two again, and which hook's reading it is.
-    short|full) PS_BASE_READING="$1:$$" PS_BASE_SPLIT_OF="$2" PS_READING="${PS__READING:+$PS__READING:$$}" \
+    short|full) PS_BASE_READING="$1:$$" PS_BASE_KEPT="$3/kept.$1" PS_BASE_SPLIT_OF="$2" PS_READING="${PS__READING:+$PS__READING:$$}" \
       "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" & ;;
     *) PS_READING="$1:$$" "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" & ;;
   esac
@@ -2154,15 +2154,63 @@ ps__full_pending_base() {   # $1 = the base ref
 # and it is taken out of the environment once read, so nothing this run starts is told it is a
 # reading. Every place the two readings differ asks ps_reading_short.
 if [ "${PS__BASE_READING_OF-}" != "$$" ]; then
-  PS__BASE_READING=""
+  PS__BASE_READING=""; PS__KEPT=""
   case "${PS_BASE_READING-}" in
     "short:$PPID") PS__BASE_READING=short ;;
     "full:$PPID") PS__BASE_READING=full ;;
   esac
-  unset PS_BASE_READING
+  [ -z "$PS__BASE_READING" ] || PS__KEPT="${PS_BASE_KEPT-}"
+  unset PS_BASE_READING PS_BASE_KEPT PS_BASE_BOTH
   PS__BASE_READING_OF=$$
 fi
 ps_reading_short() { [ "${PS__BASE_READING-}" = short ]; }
+
+# ps_keep append|replace <file>, with what to write on standard input.
+# How a gate writes anything it keeps of a push: a count, a line in a record, a stamp. A push that
+# is judged under two readings is still one push, so what the two runs keep is written once: a run
+# that is a reading sets its writes aside, and ps_base_readings writes those of the one reading
+# whose answer it reports, and drops the other's. So the record of a push says what the push was
+# told. A run that is not a reading writes there and then. Returns 1 when the write, or setting it
+# aside, failed, and also when a reading can see now that the file could not be written later, so
+# the gate says its record was not kept in the same cases as a single run does. A reading that reads
+# the file back sees it as it stood before the push: nothing it keeps is there until it has answered.
+ps_keep() {   # $1 = append | replace  $2 = the file
+  local how="${1-}" file="${2-}" part
+  case "$how" in append|replace) ;; *) return 2 ;; esac
+  [ -n "$file" ] || return 2
+  if [ -z "${PS__BASE_READING-}" ]; then
+    if [ "$how" = append ]; then cat 2>/dev/null >> "$file" || return 1
+    else cat 2>/dev/null > "$file" || return 1; fi
+    return 0
+  fi
+  [ -n "${PS__KEPT-}" ] && [ -d "$PS__KEPT" ] || return 1
+  if [ -e "$file" ]; then [ -f "$file" ] && [ -w "$file" ] || return 1
+  else [ -d "${file%/*}" ] && [ -w "${file%/*}" ] || return 1; fi
+  part="$(mktemp "$PS__KEPT/k.XXXXXX" 2>/dev/null)" || return 1
+  [ -n "$part" ] || return 1
+  cat 2>/dev/null > "$part" || return 1
+  printf '%s' "$how" 2>/dev/null > "$part.how" || return 1
+  printf '%s' "$file" 2>/dev/null > "$part.to" || return 1
+  printf '%s\n' "${part##*/}" 2>/dev/null >> "$PS__KEPT/list" || return 1
+  return 0
+}
+
+# Writes what one reading kept (ps_keep), in the order it kept it. A write that fails is said and
+# changes no answer: the push was judged, and only its record is short.
+ps__keep_write() {   # $1 = the folder the reading kept in  $2 = the hook's name
+  local k how to
+  [ -f "$1/list" ] || return 0
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    how="$(cat "$1/$k.how" 2>/dev/null)"; to="$(cat "$1/$k.to" 2>/dev/null)"
+    case "$how" in
+      append) [ -n "$to" ] && cat "$1/$k" 2>/dev/null >> "$to" ;;
+      replace) [ -n "$to" ] && cat "$1/$k" 2>/dev/null > "$to" ;;
+      *) false ;;
+    esac || printf '%s: what this push was to leave in %s could not be written there, so that record is missing this push.\n' "$2" "${to:-a file it did not name}" >&2
+  done < "$1/list"
+  return 0
+}
 
 # A short name as the reference git resolves it to, named in full: what the code before #3906
 # reached each time it handed the short name to git, so the run by short names can hand a full name
@@ -2324,12 +2372,29 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # that is already one of the two readings, where the two agree, outside a work tree, and in a hook
 # that runs after the command, which has nothing left to refuse and reads by full names alone.
 # Otherwise it runs the hook's own file once under each reading, by short names and then by full
-# names, and never returns: the first run to refuse is the answer, with a note under it saying
-# which reading that was and how the two differ, and where neither refuses the run by full names is
-# the answer (or the error the run by short names ended on, if it ended on one). The two share the hook's time limit, each stopped at what is left of it, and a run
-# that could not be started or did not finish is a refusal (ps__readings_blocked).
+# names, and never returns. The two share the hook's time limit, each stopped at what is left of
+# it, and a run that could not be started or did not finish is a refusal (ps__readings_blocked)
+# unless the other reading had refused already, whose refusal then stands.
+#
+# One reading is the answer, and three things are always that one reading's: the words reported,
+# the note under a refusal naming the reading and saying what the other answered, and whatever the
+# gate keeps of the push (ps_keep). Which one, the first of these that holds:
+#   1. the run by full names refused (exit 2): it is the answer, since it is the one that reads
+#      what the remote holds;
+#   2. the run by short names refused (exit 2);
+#   3. a run that exited 0 with a refusal on standard output, the run by full names before the other;
+#   4. a run that ended on any other error, which refuses nothing, the run by full names first;
+#   5. both allowed: the run by full names, or the run by short names where it alone printed an
+#      answer on standard output.
+# A refusal by short names ends the judging there, with the run by full names not made, since the
+# push is refused whatever that run would say. A gate sets PS_BASE_BOTH=1 before the call when that
+# is not enough for it: its refusal is another program's report about the base it was handed, so
+# the report is of the push only when both readings were run. Then the run by full names is made
+# whatever the run by short names answered. Only the gate's own line sets it: the name is taken out
+# of the environment when this library loads.
 ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
-  local payload="${1-}" limit="${2-}" dir="${3:-.}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs short_rc=0
+  local payload="${1-}" limit="${2-}" dir="${3:-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs
+  local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out
   [ -z "${PS__BASE_READING-}" ] || return 0
   [ "$dir" != after ] || return 0
   [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 0
@@ -2356,60 +2421,86 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
     case "$used" in ''|*[!0-9]*) used="$limit" ;; esac
     left=$(( limit - 10#$used - PS__READING_RESERVE ))
     if [ "$left" -lt 1 ]; then
+      if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then unrun="was not run, because the $limit seconds this gate has were spent by then"; break; fi
       rm -rf "$work"
       ps__readings_blocked "$name" "By the time the reading by $r names could start, $used of the $limit seconds this gate has were spent, which leaves too little to judge it in, so it was not judged. Send the same push again when the Mac is less busy." "$how"
     fi
     rm -f "$work/over" "$work/late"
+    mkdir "$work/kept.$r" 2>/dev/null
     ps__run_reading "$r" "$hook" "$work" "$left"; rc=$?
     if [ -e "$work/late" ]; then
+      if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then unrun="did not finish in the $left seconds left of the $limit this gate has and was stopped, so it was not judged"; break; fi
       rm -rf "$work"
       ps__readings_blocked "$name" "Judging the reading by $r names did not finish in the $left seconds left of the $limit this gate has and was stopped, so it was not judged. Send the same push again when the Mac is less busy." "$how"
     fi
-    # Exit 2 is a refusal. A run by short names that ended on any other error refused nothing, so
-    # the run by full names is still owed, and its refusal stands over that error.
-    if [ "$r" = short ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then short_rc="$rc"; continue; fi
-    if [ "$rc" -ne 0 ]; then
-      ps__say_reading "$r" "$work"
-      rm -rf "$work"
-      if [ "$r" = short ]; then other=full; said="This refusal is from the reading by short names, which is how the base of a push was read before, and the reading by full names was not run."
-      elif [ "$short_rc" -ne 0 ]; then other=short; said="This refusal is from the reading by full names; the reading by short names ended on an error (exit $short_rc) and refused nothing."
-      else other=short; said="This refusal is from the reading by full names; the reading by short names allowed the push."; fi
-      # Whether the refusing reading judged a merge of the default branch whole where the other
-      # sets it apart, asked of the range a plain push starts.
-      mine="$(cd "$dir" 2>/dev/null && PS__BASE_READING="$r" && ps_merged_apart "$(ps_merge_base "$(ps_base_ref)")")"
-      theirs="$(cd "$dir" 2>/dev/null && PS__BASE_READING="$other" && ps_merged_apart "$(ps_merge_base "$(ps_base_ref)")")"
-      case "$theirs" in "apart "*)
-        case "$mine" in "apart "*) ;; *) said="$said By $r names the merge of origin's default branch in this push is not set apart, so it judged both what that merge brought in and the branch's own changes." ;; esac ;;
-      esac
-      printf 'NOTE: %s: this checkout gives the base of this push two readings, and a push is judged under each and refused when either refuses (claude-config#3906). %s %s\n' "$name" "$said" "$how" >&2
-      exit "$rc"
+    if [ "$r" = full ]; then full_rc="$rc"; continue; fi
+    short_rc="$rc"
+    # A refusal by short names ends the judging, unless the gate asked for both readings.
+    if [ "$rc" -eq 2 ] && [ "$whole" != 1 ]; then unrun="was not run"; break; fi
+  done
+  # Which reading is the answer (the order is in the header). Claude Code reads an answer on
+  # standard output only from a run that exited 0, so a refusal there counts only from such a run.
+  short_out="$(cat "$work/out.short" 2>/dev/null)"; full_out=""
+  [ -n "$unrun" ] || full_out="$(cat "$work/out.full" 2>/dev/null)"
+  if [ -z "$unrun" ] && [ "$full_rc" -eq 2 ]; then ans=full; ans_rc=2
+  elif [ "$short_rc" -eq 2 ]; then ans=short; ans_rc=2
+  elif [ "$full_rc" -eq 0 ] && ps__refused_aloud "$full_out"; then ans=full; ans_rc=0
+  elif [ "$short_rc" -eq 0 ] && ps__refused_aloud "$short_out"; then ans=short; ans_rc=0
+  elif [ "$full_rc" -ne 0 ]; then ans=full; ans_rc="$full_rc"
+  elif [ "$short_rc" -ne 0 ]; then ans=short; ans_rc="$short_rc"
+  fi
+  if [ -n "$ans" ]; then
+    ps__keep_write "$work/kept.$ans" "$name"
+    ps__say_reading "$ans" "$work"
+    rm -rf "$work"
+    # A note under a refusal by exit, and under the error of the run by full names as before. A
+    # run that exited 0 is heard on standard output alone, and an error of the run by short names
+    # is passed on as it was.
+    if [ "$ans_rc" -eq 0 ] || { [ "$ans" = short ] && [ "$ans_rc" -ne 2 ]; }; then exit "$ans_rc"; fi
+    if [ "$ans" = short ]; then
+      other=full; said="This refusal is from the reading by short names, which is how the base of a push was read before, and the reading by full names"
+      if [ -n "$unrun" ]; then said="$said $unrun."
+      elif [ "$full_rc" -eq 0 ]; then said="$said allowed the push."
+      else said="$said ended on an error (exit $full_rc) and refused nothing."; fi
+    else
+      other=short; said="This refusal is from the reading by full names; the reading by short names"
+      if [ "$short_rc" -eq 2 ]; then said="$said refused it too."
+      elif [ "$short_rc" -ne 0 ]; then said="$said ended on an error (exit $short_rc) and refused nothing."
+      else said="$said allowed the push."; fi
     fi
-  done
-  # Neither refused by its exit. A run that answered a refusal on standard output with exit 0 is
-  # still a refusal, and the run by short names is looked at first.
-  for r in short full; do
-    # Claude Code reads an answer on standard output only from a run that exited 0.
-    if [ "$r" = short ] && [ "$short_rc" -ne 0 ]; then continue; fi
-    case "$(cat "$work/out.$r" 2>/dev/null)" in
-      *'"permissionDecision": "deny"'*|*'"permissionDecision":"deny"'*|*'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*|*'"decision": "block"'*|*'"decision":"block"'*)
-        ps__say_reading "$r" "$work"; rm -rf "$work"; exit 0 ;;
+    # Whether the refusing reading judged a merge of the default branch whole where the other
+    # sets it apart, asked of the range a plain push starts.
+    mine="$(cd "$dir" 2>/dev/null && PS__BASE_READING="$ans" && ps_merged_apart "$(ps_merge_base "$(ps_base_ref)")")"
+    theirs="$(cd "$dir" 2>/dev/null && PS__BASE_READING="$other" && ps_merged_apart "$(ps_merge_base "$(ps_base_ref)")")"
+    case "$theirs" in "apart "*)
+      case "$mine" in "apart "*) ;; *) said="$said By $ans names the merge of origin's default branch in this push is not set apart, so it judged both what that merge brought in and the branch's own changes." ;; esac ;;
     esac
-  done
-  # Nothing refused: an error the run by short names ended on is the answer, as it was before.
-  if [ "$short_rc" -ne 0 ]; then ps__say_reading short "$work"; rm -rf "$work"; exit "$short_rc"; fi
+    printf 'NOTE: %s: this checkout gives the base of this push two readings, and a push is judged under each and refused when either refuses (claude-config#3906). %s %s\n' "$name" "$said" "$how" >&2
+    exit "$ans_rc"
+  fi
   # Both allowed. What the run by short names said on the way is what was said before, a notice
   # that a gate could not judge included, so it is not lost where the run by full names said
   # something else: its standard error is passed on first, and its standard output where the other
   # printed none (one answer at most may stand on standard output).
   if ! cmp -s "$work/err.short" "$work/err.full"; then cat "$work/err.short" >&2 2>/dev/null; fi
   if [ ! -s "$work/out.full" ] && [ -s "$work/out.short" ]; then
+    ps__keep_write "$work/kept.short" "$name"
     cat "$work/out.short" 2>/dev/null; cat "$work/err.full" >&2 2>/dev/null
     rm -rf "$work"
     exit 0
   fi
+  ps__keep_write "$work/kept.full" "$name"
   ps__say_reading full "$work"
   rm -rf "$work"
   exit 0
+}
+
+# Is what a run printed on standard output a refusal: a decision to deny, to ask, or to block?
+ps__refused_aloud() {   # $1 = what the run printed on standard output
+  case "$1" in
+    *'"permissionDecision": "deny"'*|*'"permissionDecision":"deny"'*|*'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*|*'"decision": "block"'*|*'"decision":"block"'*) return 0 ;;
+  esac
+  return 1
 }
 
 # Is the base $1 placed on the remote: a remote tracking reference that names a commit? A local

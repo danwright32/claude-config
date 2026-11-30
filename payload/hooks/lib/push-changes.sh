@@ -519,9 +519,10 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
     fi
   fi
   local tree; tree="$(pc_push_tree)"
+  # Through ps_keep, so a push judged under two readings of its base leaves one line.
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$now" "$host" "${PC_GATE:-}" "$outcome" "$repo" "$head" "${PC_CALL_ID:-}" \
-    "$model" "$wall" "$ms" "$cost" "$bytes" "$start" "$detail" "$tree" 2>/dev/null >> "$file" || return 1
+    "$model" "$wall" "$ms" "$cost" "$bytes" "$start" "$detail" "$tree" 2>/dev/null | ps_keep append "$file" || return 1
   return 0
 }
 

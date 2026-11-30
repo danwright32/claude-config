@@ -83,6 +83,11 @@ if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
 # reading sharing the time limit above, and refused when either refuses (claude-config#3906). With
 # no repository found the shell stands outside one, and the call goes on as one run.
+# It asks for both: a refusal here is the audit's report about the base it was handed, and by short
+# names that base can be the pushed commit itself, against which nothing shows as changed. So the
+# run by full names is made even after a refusal by short names, and is the one reported when it
+# refuses too.
+PS_BASE_BOTH=1
 ps_base_readings "$payload" 300
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
@@ -353,12 +358,13 @@ _ls_record(){        # $1 = judged | stood-down  -> prints "<judged> of the <tot
   case "$total" in ''|*[!0-9]*) total=0 ;; esac
   total=$(( total + 1 ))
   [ "$1" = "judged" ] && judged=$(( judged + 1 ))
+  # Through ps_keep, so a push judged under two readings of its base is counted once.
   {
     printf '# how often %s was judged on Linux before a push (claude-config#529)\n' "$remote"
     printf 'judged: %s\n' "$judged"
     printf 'with_sections: %s\n' "$total"
     printf 'last: %s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1"
-  } > "$file" 2>/dev/null || return 1
+  } | ps_keep replace "$file" || return 1
   printf '%s of the %s' "$judged" "$total"
 }
 

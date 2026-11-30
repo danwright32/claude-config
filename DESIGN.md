@@ -3036,8 +3036,24 @@ judging: the run by full names is still made, and its refusal stands over that e
 
 What it costs, only in a checkout where the readings differ: every gate's work twice. That
 includes the first push of a repository nothing has been fetched into, where the reading by short
-names is the newest commit and the reading by full names is the whole history. What a person sees:
-the refusal of whichever run refused, and under it which reading that was, what differs in this
+names is the newest commit and the reading by full names is the whole history.
+
+One push, one answer, one record. The first version of the two runs let each run write whatever
+the gate keeps of a push, so the Linux sections gate counted one push twice and the test and
+simplify gates left two lines in the push gate ledger, and it reported whichever run refused first,
+so the Linux gate's refusal showed the audit of the base the short reading handed it, against
+which nothing had changed. Now one reading is the answer and three things are always that one
+reading's: the words reported, the note naming the reading and saying what the other answered, and
+what the gate keeps. The order is a refusal by full names, then one by short names, then a refusal
+answered on standard output, then an error exit, and where both allow, the run by full names. A
+gate writes what it keeps through `ps_keep`; a run that is a reading sets the write aside, and the
+parent writes the answering reading's alone. A refusal by short names still ends the judging,
+since the push is refused whatever the other run would say, except in a gate that sets
+`PS_BASE_BOTH=1` (the Linux sections gate, whose refusal is another program's report about the base
+it was handed). Not yet under `ps_keep`: the lessons advisory's quiet period stamp, which each run
+that gives advice still writes. What a person sees:
+the refusal of the answering run, and under it which reading that was, what the other answered,
+what differs in this
 checkout, and the repair where one applies (a local branch or tag that answers for a short name
 is named with the command that renames or deletes it; `git remote set-head origin --auto` is named
 only where `origin/HEAD` is what differs). Two questions that are yes or no are answered inside

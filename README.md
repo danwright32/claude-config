@@ -5165,11 +5165,18 @@ code before read no range and let the push through with a notice.
 When both readings name the same default branch, the same base and the same two starts, and the
 base is a branch on the remote, the gate goes on by itself, exactly as before. Otherwise it runs
 its own file twice, as two child processes, each with one reading throughout: by short names, then
-by full names. The first refusal is the answer, with a note under it saying which reading refused,
-how the two differ in this checkout, and the repair where there is one to name (the local branch or
-tag that answers for the short name, or `git remote set-head origin --auto` where `origin/HEAD` is
-what differs). Both runs share the gate's one time limit, and a run that cannot be started or does
-not finish is a refusal that says so, never a pass. `test-base-readings.sh` fails a hook that reads
+by full names. One reading is the answer, and its words alone are reported: a refusal by full names
+where there is one, then a refusal by short names, with a note under it saying which reading
+refused, what the other answered, how the two differ in this checkout, and the repair where there
+is one to name (the local branch or tag that answers for the short name, or
+`git remote set-head origin --auto` where `origin/HEAD` is what differs). A refusal by short names
+ends the judging, except in a gate that sets `PS_BASE_BOTH=1` because its refusal is a report about
+the base it was handed (the Linux sections gate): there the run by full names is always made.
+Whatever a gate keeps of a push (the Linux gate's count, the test and simplify gates' line in the
+push gate ledger) is written through `ps_keep`, which sets a reading's writes aside so that only
+the answering reading's are written: one push, one record. Both runs share the gate's one time
+limit, and a run that cannot be started or does not finish is a refusal that says so, never a pass,
+unless the other reading had already refused. `test-base-readings.sh` fails a hook that reads
 a base without that call. What it costs, only in a checkout where the readings differ: the gate's
 work is done twice, a model judge asked twice included, and that covers the first push of a
 repository nothing has been fetched into. `ps_on_default_branch` answers yes only when both readings

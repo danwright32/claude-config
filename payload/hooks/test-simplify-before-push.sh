@@ -136,6 +136,21 @@ for shape in $SBF_SHAPES; do
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: the judge was not shown the branch's own line (or never asked)"; fi
 done
 
+# A push judged under two readings of its base is still one push: the gate's record holds one line
+# for it, the line of the reading whose answer was given.
+ledger_count() { if [ -f "$LEDGER" ]; then awk 'END { print NR }' "$LEDGER"; else echo 0; fi; }
+W="$(mmf_repo "$TMPROOT/once3906" conflict lib/main_side.py $'def main_side():\n    return 1\n' lib/shared.py $'import sys  # OWN_LINE_3906\n')"
+if mmf_built "$W" lib/main_side.py && sbf_apply "$W" default-branch; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 one record: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full"; fi
+once_before="$(ledger_count)"
+STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+want_code 0 "#3906 one record: a push both readings allow is allowed"
+once_added=$(( $(ledger_count) - once_before ))
+if [ "$once_added" -eq 1 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 one record: the push left $once_added lines in the gate's record, not one"; fi
+if [ "$(tail -n 1 "$LEDGER" | cut -f 4)" = pass ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 one record: the line holds [$(tail -n 1 "$LEDGER" | cut -f 4)], not the pass of the reading that judged the change"; fi
+
 # Reading a push from further back must never judge less than the newest commit alone did
 # (claude-config#3906). The remote holds a source line; one unpushed commit takes it out and the
 # newest puts it back. Against the remote's own upstream the push carries nothing and the judge is

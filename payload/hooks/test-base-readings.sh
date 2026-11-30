@@ -165,9 +165,14 @@ cat > "$T/hook.sh" <<'HOOK'
 . "$BR_LIB"
 payload="$(cat)"
 cd "$BR_REPO" || exit 9
+[ -z "${BR_BOTH-}" ] || PS_BASE_BOTH=1
 ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
+if [ -n "${BR_KEEP-}" ]; then
+  echo "kept $mode" | ps_keep append "$BR_KEEP" || echo "not kept $mode" >> "$BR_LOG"
+  echo "count $mode" | ps_keep replace "$BR_KEEP.count" || echo "count not kept $mode" >> "$BR_LOG"
+fi
 case " ${BR_REFUSE:-} " in *" $mode "*) echo "refused under $mode" >&2; exit 2 ;; esac
 case " ${BR_ERROR:-} " in *" $mode "*) echo "errored under $mode" >&2; exit 1 ;; esac
 case " ${BR_DENY:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "denied under '"$mode"'"}}'; exit 0 ;; esac
@@ -247,6 +252,68 @@ run_hook "$LOCAL" BR_AFTER=1
 is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is judged once"
 run_hook "$T" BR_REFUSE=one
 is "$RC $LOG" "2 ran one," "outside a repository there is no base to read two ways, and the hook goes on by itself"
+# A denial on standard output is a refusal, and an error exit of the other reading, which Claude
+# Code lets past, must not stand over it.
+run_hook "$LOCAL" BR_DENY=short BR_ERROR=full
+is "$RC $LOG" "0 ran short,ran full," "a short reading's denial stands over the full reading's error"
+has "$OUT" "denied under short" "and the denial is what is printed"
+run_hook "$LOCAL" BR_DENY="short full"
+has "$OUT" "denied under full" "where both deny, the denial printed is the full reading's"
+lacks "$OUT" "denied under short" "and the short reading's is not printed beside it"
+
+# ---- 5b. a gate whose report and record are of both readings ----
+# Such a gate says so (both), and a refusal by short names then does not end the judging.
+run_hook "$LOCAL" BR_BOTH=1 BR_REFUSE=short
+is "$RC $LOG" "2 ran short,ran full," "both: the short reading refusing refuses, and the full reading is still run"
+has "$ERR" "refused under short" "both: the refusal is the short run's own"
+has "$ERR" "This refusal is from the reading by short names" "both: the note says the short reading made it"
+has "$ERR" "the reading by full names allowed the push" "both: and says what the full reading answered"
+lacks "$ERR" "was not run" "both: and does not say the full reading was not run"
+run_hook "$LOCAL" BR_BOTH=1 BR_REFUSE="short full"
+is "$RC $LOG" "2 ran short,ran full," "both: where each refuses, each was run"
+has "$ERR" "refused under full" "both: the refusal reported is the full run's own"
+lacks "$ERR" "refused under short" "both: one reading's words are reported, never the two mixed"
+has "$ERR" "This refusal is from the reading by full names" "both: the note names the reading whose words are above it"
+has "$ERR" "the reading by short names refused it too" "both: and says the short reading refused as well"
+run_hook "$LOCAL" BR_BOTH=1 BR_REFUSE=short BR_ERROR=full
+is "$RC" 2 "both: a short refusal stands over the full reading's error"
+has "$ERR" "refused under short" "both: and the refusal is the short run's own"
+has "$ERR" "the reading by full names ended on an error (exit 1) and refused nothing" "both: and the note says what the full reading did"
+run_hook "$LOCAL" BR_BOTH=1 BR_LIMIT=8 BR_REFUSE=short BR_SLOW=full
+is "$RC" 2 "both: a short refusal stands where the full reading did not finish"
+has "$ERR" "refused under short" "both: and the refusal is the short run's own"
+has "$ERR" "the reading by full names did not finish" "both: and the note says the full reading did not finish"
+lacks "$ERR" "allowed the push" "both: and does not say the full reading allowed the push"
+run_hook "$LOCAL" BR_REFUSE=short
+has "$ERR" "the reading by full names was not run" "a gate that did not ask for both: the note says the full reading was not run"
+
+# ---- 5c. what a gate keeps of a push is kept once ----
+# The stub keeps a line (append) and a count (replace) on every run, before it answers.
+K="$T/keep"; mkdir -p "$K"
+kept() { if [ -f "$K/$1" ]; then tr '\n' ',' < "$K/$1"; fi; }
+run_hook "$CONTROL" BR_KEEP="$K/one"
+is "$(kept one) $(kept one.count)" "kept one, count one," "one run keeps what it writes, there and then"
+run_hook "$LOCAL" BR_KEEP="$K/two"
+is "$LOG" "ran short,ran full," "two runs, each keeping a line and a count"
+is "$(kept two) $(kept two.count)" "kept full, count full," "two runs that both allow keep one line and one count, the full reading's"
+run_hook "$LOCAL" BR_KEEP="$K/two"
+is "$(kept two)" "kept full,kept full," "a second push adds one line more, not two"
+run_hook "$LOCAL" BR_KEEP="$K/short" BR_REFUSE=short
+is "$(kept short) $(kept short.count)" "kept short, count short," "a short refusal that ends the judging keeps the short reading's"
+run_hook "$LOCAL" BR_KEEP="$K/full" BR_REFUSE=full
+is "$(kept full)" "kept full," "a full refusal keeps the full reading's alone"
+run_hook "$LOCAL" BR_KEEP="$K/both" BR_BOTH=1 BR_REFUSE="short full"
+is "$(kept both)" "kept full," "both, each refusing: what is kept is of the reading that is reported"
+run_hook "$LOCAL" BR_KEEP="$K/bothshort" BR_BOTH=1 BR_REFUSE=short
+is "$(kept bothshort)" "kept short," "both, the short reading alone refusing: what is kept is the short reading's"
+run_hook "$LOCAL" BR_KEEP="$K/quiet" BR_QUIET=full
+is "$RC $OUT" "0 out short" "where the short reading's output is the answer"
+is "$(kept quiet)" "kept short," "what is kept is the short reading's too"
+run_hook "$LOCAL" BR_KEEP="$K/late" BR_LIMIT=6 BR_SLOW=short
+is "$RC" 2 "a reading stopped at the time limit refuses"
+is "$(kept late)" "" "and nothing is kept of a push that no reading answered for"
+run_hook "$LOCAL" BR_KEEP="$K/nowhere/deep/file"
+is "$LOG" "ran short,not kept short,count not kept short,ran full,not kept full,count not kept full," "a record with nowhere to be written fails in the run that keeps it, so the gate can say so"
 
 # ---- 6. what a refusal says ----
 run_hook "$LOCAL" BR_REFUSE=short
