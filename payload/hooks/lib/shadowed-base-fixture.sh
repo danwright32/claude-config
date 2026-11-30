@@ -34,7 +34,7 @@
 #   SBF_NAMED  : control and the shapes that put a name in the way, for a suite that asserts names.
 #   SBF_SHAPES : every shape, control first, for a suite to loop over.
 #
-# Two more states, where reading the push from further back, or finding the default branch another
+# Further states, where reading the push from further back, or finding the default branch another
 # way, would judge LESS than reading it by the short names did. A gate must refuse in each:
 #
 #   sbf_held_repo <root> <path> <content> : builds <root>/origin.git and <root>/work and prints
@@ -56,9 +56,9 @@
 #     elsewhere   it points at another remote's branch, on the repository's first commit
 #   Returns 0 only when origin/HEAD reads so and the remote's main (or master) still names a commit.
 #
-# Four more, each ending with the upstream made a local branch on HEAD, so the reading by short
-# names starts at the commit before HEAD and the reading by full names at what the remote holds.
-# In each the newest commit alone is what a gate that read short names judged:
+# The builders below each end with the upstream made a local branch on HEAD, so the reading by
+# short names starts at the commit before HEAD and the reading by full names at what the remote
+# holds. In each the newest commit alone is what a gate that read short names judged:
 #
 #   sbf_merged_put_back <work> <path> <lines> : on sbf_held_repo, main gains <lines> at the end of
 #                              <path>, the branch merges main, one commit takes the lines out and

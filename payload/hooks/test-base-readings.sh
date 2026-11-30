@@ -587,7 +587,7 @@ rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOO
 tf="$(whole "$(told full)")"
 if [ "$tf" -gt "$(( 250 - 150 - back ))" ]; then ok; else no "without the test marker the same setting moves no clock: the run by full names was told [$(told full)]"; fi
 
-# The four gates with a long wait of their own keep time for both runs. For each, read from the
+# The gates with a long wait of their own keep time for both runs. For each, read from the
 # gate and from its registration, never written here twice: the registered limit is the number the
 # gate hands over, it holds two runs and what the library keeps back for each, and one run is the
 # gate's own budget for a single judgement and the seconds it keeps past that to say what it found.
@@ -609,9 +609,9 @@ REG=""
 # shellcheck source=/dev/null
 . "$DIR/lib/settings-file.sh" 2>/dev/null && REG="$(hook_settings_file "$DIR/..")"
 if ! command -v jq >/dev/null 2>&1; then
-  echo "SUITE-PART-UNMEASURED the four gates' limits against their registration: jq is not on PATH to read the registration with"
+  echo "SUITE-PART-UNMEASURED the gates' limits against their registration: jq is not on PATH to read the registration with"
 elif [ -z "$REG" ]; then
-  echo "SUITE-PART-UNMEASURED the four gates' limits against their registration: no settings.hooks.json or settings.json in $DIR/.. to read"
+  echo "SUITE-PART-UNMEASURED the gates' limits against their registration: no settings.hooks.json or settings.json in $DIR/.. to read"
 else
   is "$(two_run_fault "$DIR/require-tests-before-push.sh" 's/^TESTS_DEADLINE=\([0-9][0-9]*\)$/\1/p' 10)" "" "the tests gate is registered with time for two full runs"
   is "$(two_run_fault "$DIR/simplify-before-push.sh" 's/^JUDGE_TIMEOUT=\([0-9][0-9]*\)[[:space:]].*$/\1/p' 30)" "" "the simplify gate is registered with time for two full runs"
