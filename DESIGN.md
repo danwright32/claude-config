@@ -2806,9 +2806,13 @@ The gate also tells the reader to follow `cd` alone before its first reading and
 more at the end, and neither can cost it a reading it already has. A reader with no such setting
 (none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
 ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
-reading of git is kept, with the folder `git -C` names, and the passes that ask for the three
-followed are taken for readings that failed, which the gate already answers on the stricter
-side. A setting that is there and found left on, or that fails when asked, means some reading may
+reading of git is kept, with the folder `git -C` names. Every pass that asks the reader what to
+follow is taken for a reading that failed, and the pass that follows `cd` alone in the reading
+of folder changes is one of them, since it asks too (`every_way`). So beside such a reader the
+gate has that reader's reading of git and the crude cut, and neither of its two readings of
+folder changes. Of 182 commands measured there it allows none that main refuses, and it refuses
+one harmless one that main allows, `cd payload && cd .. && rm tests/a.sh`, because the crude cut
+takes the first `cd` for where the delete lands. A setting that is there and found left on, or that fails when asked, means some reading may
 have placed a command in a folder the shell never entered: the whole command is refused in every
 checkout at risk, each in words of its own, beside whatever was found.
 
