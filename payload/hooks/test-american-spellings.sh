@@ -5,7 +5,7 @@
 #
 # What it holds: every Markdown file under skills/ in a skill this repository wrote. A skill copied
 # whole from someone else's published text keeps its author's spelling (COPIED_SKILLS below).
-# LESSONS.md and CLAUDE.md join HELD_FILES once their own conversion has merged (#3954).
+# The shared CLAUDE.md is held too (HELD_FILES). LESSONS.md joins it once its conversion lands (#3954).
 # Code files inside skills are not scanned: their British forms are mostly identifiers, keys and
 # strings other code matches, which stay as written.
 #
@@ -43,8 +43,8 @@ impeccable	versioned upstream skill, Apache 2.0 license in its frontmatter
 mobile-native	names Emil Kowalski as the source of its knowledge
 review-animations	names Emil Kowalski as the source of its standards"
 
-# Files held beyond the skills, relative to the payload. Empty until #3954's other parts merge.
-HELD_FILES=""
+# Files held beyond the skills, relative to the payload, one per line.
+HELD_FILES="CLAUDE.md"
 
 # A phrase that must keep a British form on a line the scan cannot judge by itself.
 # path relative to the payload <TAB> exact phrase <TAB> reason
@@ -170,9 +170,16 @@ printf 'its colour\n' > "$TMP/tree/skills/browse/SKILL.md"
 printf 'its colour\n' > "$TMP/tree/skills/mine/SKILL.md"
 printf 'organised\n' > "$TMP/tree/skills/mine/references/more.md"
 printf 'colour = 1\n' > "$TMP/tree/skills/mine/tool.py"
-files="$(held_files "$TMP/tree" | sed "s|^$TMP/tree/||")"
+files="$(HELD_FILES="" held_files "$TMP/tree" | sed "s|^$TMP/tree/||")"
 check_eq "a copied skill is not held, and a skill written here is, Markdown only" "skills/mine/SKILL.md
 skills/mine/references/more.md" "$files"
+
+# A file named in HELD_FILES is held and scanned like a skill's file.
+printf 'the behaviour\n' > "$TMP/tree/CLAUDE.md"
+files="$(HELD_FILES="CLAUDE.md" held_files "$TMP/tree" | sed "s|^$TMP/tree/||" | tail -n 1)"
+check_eq "a file named in HELD_FILES is held" "CLAUDE.md" "$files"
+out="$(scan "$TMP/tree" "" "$TMP/tree/CLAUDE.md")"
+check_eq "and a British form in it is named" "CLAUDE.md:1: behaviour" "$out"
 
 # Every copied skill named is still a skill here, so the list cannot hide a new one by its name.
 missing=""
@@ -188,6 +195,7 @@ check_eq "every copied skill named exists" "" "$missing"
 held="$(held_files "$ROOT")"
 count="$(printf '%s\n' "$held" | grep -c .)"
 check_eq "the held file list is not empty" "yes" "$([ "${count:-0}" -gt 20 ] && echo yes || echo "only ${count:-0} files")"
+check_eq "the shared rule file CLAUDE.md is held" "yes" "$(printf '%s\n' "$held" | grep -qxF "$ROOT/CLAUDE.md" && echo yes || echo no)"
 out="$(printf '%s\n' "$held" | tr '\n' '\0' | AS_ROOT="$ROOT" AS_EXEMPT="$EXEMPT" xargs -0 perl -e "$SCANNER")"
 check_eq "the held files hold no British spelling (write it the American way, or see EXEMPT)" "" "$out"
 
