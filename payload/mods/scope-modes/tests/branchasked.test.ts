@@ -297,15 +297,49 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect((await read()).mainFolder).toBeUndefined()
   })
 
-  test('leave_pr_open: leaving deletes nothing, and merging or reopening ends with the branch deleted in both places', () => {
-    expect(prAnswersSaid('OPEN')).toEqual([
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it. Winding down stops waiting on it until it is pushed to again.',
-      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it.',
+  test('leave_pr_open: leaving deletes nothing, and merging or reopening ends with the branch deleted in both places, each worded from the branch state read', () => {
+    expect(prAnswersSaid('OPEN', { ...STATE, worktree: null })).toEqual([
+      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac. Winding down stops waiting on it until it is pushed to again.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub.',
     ])
-    expect(prAnswersSaid('CLOSED')).toEqual([
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it. Winding down stops waiting on it unless it is reopened.',
-      'Reopen it: Claude reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it.',
+    expect(prAnswersSaid('CLOSED', STATE)).toEqual([
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac, with its worktree. Winding down stops waiting on it unless it is reopened.',
+      'Reopen it: Claude reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes its worktree.',
     ])
+    // A branch that is not here, or could not be read here, is not said to stay or to be deleted here.
+    expect(prAnswersSaid('OPEN', { here: false, worktree: null, uncommitted: [], unpushed: null, pr: null })).toEqual([
+      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down stops waiting on it until it is pushed to again.',
+      'Merge it: Claude merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
+    ])
+    expect(prAnswersSaid('OPEN', { here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: null })).toEqual([
+      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and on this Mac, where it could not be read. Winding down stops waiting on it until it is pushed to again.',
+      'Merge it: Claude merges it, then deletes its branch on GitHub, and on this Mac if it is here, with any worktree on it. Whether it is here could not be read. Whether the branch holds files not committed or commits not pushed could not be read, so deleting the branch may lose either.',
+    ])
+    expect(prAnswersSaid('OPEN', { ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK })[1]).toBe(
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it. Whether the branch holds files not committed could not be read, so deleting the branch may lose them.',
+    )
+    // What deleting the branch loses is said beside the answer that deletes it, as it is for a branch.
+    expect(prAnswersSaid('OPEN', { ...STATE, uncommitted: ['notes.md'], unpushed: 3 })[1]).toBe(
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
+    )
+  })
+
+  test("leave_pr_open, with the branch checked out in the repository's main folder: merging moves the folder to another branch, and no worktree is said to be removed", () => {
+    const main: BranchState = { ...STATE, worktree: '/repo', mainFolder: true, uncommitted: ['notes.md'] }
+    const d = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', branch: 'fix-31', branchState: main, recommend: 'Merge it', reason: 'its checks pass' })
+    expect('question' in d && d.question).toBe(
+      [
+        'Leave PR #31 in o/r open, or merge it?',
+        'Read just now, from this Mac and GitHub:',
+        '- Pull request: #31, open, from the branch fix-31.',
+        "- On this Mac: the branch is here, checked out in the repository's main folder, /repo.",
+        '- Not committed: 1 file (notes.md).',
+        '- Not pushed: nothing, GitHub has every commit.',
+        'Claude recommends "Merge it": its checks pass.',
+        'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac, and /repo stays on it. Winding down stops waiting on it until it is pushed to again.',
+        'Merge it: Claude merges it, then moves /repo to another branch and deletes its branch on this Mac and on GitHub.',
+      ].join('\n'),
+    )
   })
 
   test('open_cleanup_branch: opening names the branch made, its pull request and its deletion, and declining names what stays', () => {
