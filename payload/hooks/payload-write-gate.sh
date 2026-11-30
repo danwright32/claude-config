@@ -113,40 +113,62 @@ unwritten(){ # unwritten <the first line of the message that could not be writte
   printf '%s\n' "$1" "" "The rest of what payload-write-gate.sh had to say could not be written: bash writes it through a temporary file and could not make one, for the reason in its own line above (a disk with no room left does this). What this gate decided stands all the same. Make room on the disk, then run the command again to read the whole of it." >&2
 }
 
-# A LIST THIS GATE WALKS IS CUT LINE BY LINE OFF A VARIABLE, NEVER FED THROUGH A HERE DOCUMENT
+# A LIST THIS GATE WALKS IS TAKEN APART IN THE SHELL, NEVER FED THROUGH A HERE DOCUMENT
 # (claude-config#3872). With no room for a here document's temporary file bash skips the loop it
 # feeds, whole, and goes on: nothing in the list is judged, and the hook ends by allowing the call
 # with bash's own line the only word of it. So each loop below over a list held in a variable
-# asks list_next for its lines and ends when none is left. That needs no file and no other
-# process, and it runs in this shell, so what a loop sets is still set after it. An empty line is
-# walked as it was; only the empty line a here document added after a list's last one is not, and
-# every loop passed over that one.
+# starts a walk with list_from, asks list_next for its lines and ends when none is left. That
+# needs no file and no other process, and it runs in this shell, so what a loop sets is still set
+# after it. An empty line is walked as it was; only the empty line a here document added after a
+# list's last one is not, and every loop passed over that one.
 #
-# The lines are cut off a small block, never off the whole list: to cut the first line off a
-# string bash reads the whole string, so a cut off all that is left costs the list's size for
-# every line, which for 2,000 names was most of a minute and ran the check after a call past its
-# ten seconds. Blocks of 2,048 characters are cut off a part of 65,536, and parts off the list, so
-# no cut reads more than a part except the few that take a part off the list.
+# The list is split into its lines once, on its newlines and on nothing else: globbing is off
+# while it is split, so a pattern in a line is not matched against files, and a space is a
+# character of the line it stands in. That costs about what a loop that reads the list costs.
+# Splitting drops an empty line, so a list that holds one is cut line by line instead (list_cut),
+# each line off a small block: to cut the first line off a string bash reads the whole string, so
+# blocks of 2,048 characters are cut off a part of 65,536 and parts off the list. The cut reads a
+# block again for every line, which is why no other list is walked by it.
 #
-# ONE WALK AT A TIME: the three variables are the walk's own, so a loop inside a loop that walks
-# by list_next must not walk by it too.
+# ONE WALK AT A TIME: the walk's variables are its own, so a loop inside a loop that walks by
+# list_next must not walk by it too.
 list_from(){ # list_from <list>: start a walk of its lines
-  LIST_REST="$1"; LIST_PART=""; LIST_BLOCK=""
+  LIST_LINES=(); LIST_COUNT=0; LIST_AT=0
+  case "$1" in
+    "") return 0 ;;
+    $'\n'*|*$'\n\n'*) list_cut "$1"; return 0 ;;
+  esac
+  local IFS=$'\n'
+  case "$-" in
+    *f*) LIST_LINES=($1) ;;
+    *) set -f; LIST_LINES=($1); set +f ;;
+  esac
+  LIST_COUNT=${#LIST_LINES[@]}
 }
-list_next(){ # the list's next line into LIST_LINE; fails when none is left
+list_cut(){ # list_cut <list>: its lines into LIST_LINES, an empty one where one stands
+  local rest="$1" part="" block="" line
   while :; do
-    case "$LIST_BLOCK" in
-      *$'\n'*) LIST_LINE="${LIST_BLOCK%%$'\n'*}"; LIST_BLOCK="${LIST_BLOCK:$((${#LIST_LINE} + 1))}"; return 0 ;;
+    case "$block" in
+      *$'\n'*)
+        line="${block%%$'\n'*}"; block="${block:$((${#line} + 1))}"
+        LIST_LINES[LIST_COUNT]="$line"; LIST_COUNT=$((LIST_COUNT + 1)); continue ;;
     esac
-    if [ -z "$LIST_PART" ]; then
-      if [ -z "$LIST_REST" ]; then
-        [ -n "$LIST_BLOCK" ] || return 1
-        LIST_LINE="$LIST_BLOCK"; LIST_BLOCK=""; return 0
+    if [ -z "$part" ]; then
+      if [ -z "$rest" ]; then
+        [ -n "$block" ] || return 0
+        LIST_LINES[LIST_COUNT]="$block"; LIST_COUNT=$((LIST_COUNT + 1)); return 0
       fi
-      LIST_PART="${LIST_REST:0:65536}"; LIST_REST="${LIST_REST:65536}"
+      part="${rest:0:65536}"; rest="${rest:65536}"
     fi
-    LIST_BLOCK="$LIST_BLOCK${LIST_PART:0:2048}"; LIST_PART="${LIST_PART:2048}"
+    block="$block${part:0:2048}"; part="${part:2048}"
   done
+}
+# A line is dropped once it is handed back: the bash macOS ships finds a line by its number by
+# counting from the first one it still holds, so a list kept whole costs more the further down it
+# a walk is.
+list_next(){ # the list's next line into LIST_LINE; fails when none is left
+  [ "$LIST_AT" -lt "$LIST_COUNT" ] || return 1
+  LIST_LINE="${LIST_LINES[LIST_AT]}"; unset "LIST_LINES[LIST_AT]"; LIST_AT=$((LIST_AT + 1))
 }
 
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).

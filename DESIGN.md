@@ -2834,20 +2834,34 @@ that size was never judged and the call was allowed, with bash's own line the on
 Main has the same loops, but here a `find`'s folders are read as destinations, so a find over a
 few long paths beside a payload write made this gate's list too large where main's still fitted,
 and main refused what this gate allowed. Each loop now takes its lines from the list in the shell
-(`list_next`) and ends when none is left, which needs no file and no other process. The lines are
-cut off a block of 2,048 characters, the blocks off a part of 65,536 and the parts off the list,
-never each line off the whole list: bash reads a whole string to cut its first line off, so that
-plain cut cost the list's size for every line. Measured on 2026-11-30 on the bash macOS ships,
-under load, the plain cut took 54 seconds to walk 2,000 lines of 200 characters where a loop that
-reads them took a tenth of a second; with it the whole hook took 76 seconds on a `touch` of 2,000
-names where main took 21, and the check after a call that made 500 files took 4.9 seconds where
-main took 0.8, with ten seconds allowed. Cut off blocks the same 2,000 lines take about one second,
-and `test-payload-write-gate-list-walk.sh` holds the walk to 300 times a loop that reads the same
-list, which is between the two. The lever not pulled (L308): one split of the list into an array,
-as fast as the loop that reads, which rests on how an unquoted expansion treats the bytes the gate
-marks a line with and was run on no bash but the one macOS ships. The one loop inside another, over
-the checkouts a call was noted for, still cuts each line off its whole list, which is one line a
-checkout.
+(`list_next`) and ends when none is left, which needs no file and no other process. The list is
+split into its lines once (`list_from`), on its newlines and on nothing else, with globbing off
+while it is split. A split drops an empty line, so a list that holds one is cut line by line
+instead (`list_cut`): each line off a block of 2,048 characters, the blocks off a part of 65,536
+and the parts off the list, never each line off the whole list, because bash reads a whole string
+to cut its first line off. The walk took three forms on 2026-11-30, each measured on the bash
+macOS ships. The plain cut, each line off the whole list, took 54 seconds under load to walk 2,000
+lines of 200 characters where a loop that reads them took a tenth of a second; with it the whole
+hook took 76 seconds on a `touch` of 2,000 names where main took 21, and the check after a call
+that made 500 files took 4.9 seconds where main took 0.8, with ten seconds allowed. The cut off
+blocks took about one second for the same lines, a quarter of a millisecond a line over the loop
+that reads, and that put the check after a call past its ten seconds a little sooner than main's
+own: by processor seconds at about 2,035 files changed by one call, against about 2,100. The split
+takes 0.07 processor seconds for those 2,000 lines, against 0.03 for the loop that reads them and
+0.94 for the cut off blocks. `test-payload-write-gate-list-walk.sh` holds the walk three ways: its
+lines against a loop that reads the same list, for names a shell could take for something else,
+in the C locale and in a UTF-8 one; what it makes bash handle, counted from bash's own trace so
+that the machine's load does not move it (no more than 6 characters for each character of a list,
+and growth no faster than the list's, where the cut off blocks handled 43 and grew faster); and
+its time, held to 300 times a loop that reads. What the split rests on is how an unquoted
+expansion treats the bytes the gate marks a line with. That is right on the bash macOS ships, the
+one this hook runs under on both Macs, and was run on no other, so those bytes stand in the
+suite's rows, where any other bash that runs the suite is held to them. The levers not pulled
+(L308): a `for` loop over the split lines in place of `list_next`, a hundredth of a second cheaper
+in 2,000 lines, which under `set -u` ends the hook on a list with no lines on the bash macOS
+ships; and a list that holds an empty line still pays for the cut off blocks. The one loop inside
+another, over the checkouts a call was noted for, still cuts each line off its whole list, which
+is one line a checkout.
 One here document is left on a command's path in the gate's own shell, the four fields of the
 tool call, which is as long as the folder's path and about fifty bytes more. Where bash cannot
 make even that, the working folder is left unset and the hook ends with code 1 on every call,
