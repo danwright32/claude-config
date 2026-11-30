@@ -66,7 +66,7 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
     `git -C /w/slate ${MERGE_SETTINGS}`,
     `git -C /w/slate ${ATTRS} ${LOOK_FILE}`,
   ])
-  expect(w.gitRuns.map(g => String(g.split(' -C /w/slate ')[1]).replace('--no-replace-objects ', '').split(' ')[0]).filter(sub => ['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub))).toEqual([])
+  expect(w.gitRuns.map(g => String(g.split(' -C /w/slate ')[1]).replace('--no-replace-objects ', '').split(' ')[0] ?? '').filter(sub =>['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub))).toEqual([])
   // The commit is judged, whatever names it: an older commit of the default branch, a tag on one,
   // its whole id, and the same merge with its folder written out.
   const commands = ['git merge origin/main~3', 'git merge --no-edit v1', `git merge ${TIP}`, 'git -C /w/slate merge --no-ff --no-commit origin/main', 'git status && git merge --ff-only origin/main']
