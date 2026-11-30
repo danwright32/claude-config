@@ -390,6 +390,14 @@ check "and counted as untyped" $'in_window_measured=1\tuntyped=1' "$out"; no_lea
 { good_a; good_b; } > "$WORK/next.jsonl"; shape_run metastring '"builder"'
 check "a meta file holding a string leaves the run untyped" $'TYPE\t(untyped)\truns=1' "$out"
 check "and counted as untyped" $'in_window_measured=1\tuntyped=1' "$out"; no_leak "a meta string"
+# JSON nested deeper than the parser's recursion limit, first in the file so both reads meet it.
+DEEP="$(python3 -I -c 'print("[" * 200000 + "]" * 200000)')"
+{ printf '%s\n' "$DEEP"; good_a; good_b; } > "$WORK/next.jsonl"; shape_run deepline "$BUILDER"
+check "a line nested too deep to parse is skipped" "$TWO" "$out"
+check "and the hand check reads past it" $'raw_first_line=1000\tscript=1000\tsame' "$out"; no_leak "a line nested too deep"
+{ good_a; good_b; } > "$WORK/next.jsonl"; shape_run deepmeta "$DEEP"
+check "a meta file nested too deep to parse leaves the run untyped" $'TYPE\t(untyped)\truns=1' "$out"
+check "and counted as untyped" $'in_window_measured=1\tuntyped=1' "$out"; no_leak "a meta nested too deep"
 
 # A transcript removed after its first read and before the hand check reads it again is counted as
 # unreadable, and the other run is still measured.

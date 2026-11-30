@@ -14,7 +14,8 @@ measured run with no readable type is counted as untyped on the FILES line and r
 "(untyped)", so the two agree. A run in the window with no requests is counted on the FILES line
 as in_window_no_requests only, and a transcript that cannot be read or decoded, or read again for
 the hand check, as unreadable. A line that is not a JSON object, or has a field of a shape the tool
-does not read, is skipped; a meta file that is not a JSON object leaves the run untyped.
+does not read, is skipped; a meta file that is not a JSON object leaves the run untyped. Text nested
+too deep to parse counts as not a JSON object.
 Prints only counts, tokens, types, models and dates: never a path, a project name (claude-config
 excepted, the rest printed as other-1, other-2 and so on), a session id or any transcript text.
 Exits 1 when no run in the window was measured, so an empty report is never read as zero. An error
@@ -73,6 +74,9 @@ STOPPED = re.compile(r"(stop\w*|hand\w* back)\s+(at|on reaching|near)\s+(the\s+|
 # Work above the first request, judged at the hook's own line so the two never disagree.
 LINE = context_size.DEFAULT_LINE
 TYPE_FILE = "~/.claude/agents/builder.md"
+# What json raises for text that is not JSON: RecursionError, not ValueError, for nesting deeper than
+# the interpreter's recursion limit.
+NOT_JSON = (ValueError, RecursionError)
 
 
 def med(xs):
@@ -124,7 +128,7 @@ def first_line_tokens(path):
             for line in fh:
                 try:
                     d = json.loads(line)
-                except ValueError:
+                except NOT_JSON:
                     continue
                 m = d.get("message") if isinstance(d, dict) else None
                 if not (isinstance(m, dict) and m.get("role") == "assistant"):
@@ -181,7 +185,7 @@ def read_run(path):
         for line in fh:
             try:
                 d = json.loads(line)
-            except ValueError:
+            except NOT_JSON:
                 continue
             if not isinstance(d, dict):
                 continue
@@ -328,7 +332,7 @@ def main(argv):
         try:
             with open(p[: -len(".jsonl")] + ".meta.json") as fh:
                 meta = json.load(fh)
-        except (OSError, ValueError):
+        except (OSError,) + NOT_JSON:
             meta = {}
         if not isinstance(meta, dict):
             meta = {}
