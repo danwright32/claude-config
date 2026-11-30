@@ -1411,7 +1411,7 @@ them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit code says what happened: 0
 reference agrees (or no line pairs one with a status word, which it says), 1 at least one line was
 printed as a lead, 2 nothing could be read (or a time limit is not a number above zero), 3
 something could not be checked (gh missing, not signed in, no network, a repository this account
-cannot see, an organisation requiring single sign on, a rate limit, a timeout), 4 everything
+cannot see, an organization requiring single sign on, a rate limit, a timeout), 4 everything
 checked agrees but some lines were skipped. A reference that could not be checked is never counted
 as agreeing.
 

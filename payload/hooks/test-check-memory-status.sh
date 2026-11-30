@@ -162,7 +162,7 @@ lead_case "open used as a verb" \
   "repos/fixture-org/lead/issues/5|0|$MERGED_PR" \
   'MEMORY.md line 1 names fixture-org/lead#5 and holds "open"; GitHub reports it merged.'
 lead_case "a hyphenated word holding open" \
-  "- fixture-org/lead#6 merged the open-source licence change" \
+  "- fixture-org/lead#6 merged the open-source license change" \
   "repos/fixture-org/lead/issues/6|0|$MERGED_PR" \
   'MEMORY.md line 1 names fixture-org/lead#6 and holds "open"; GitHub reports it merged.'
 lead_case "a quoted status word" \
@@ -236,7 +236,7 @@ check "and GitHub is never asked about a number with no status word" "$([ -z "$C
 check "and 'opened' or 'reopened' is not the word 'open'" "$(lacks "$OUT" "line 4")"
 check "and the run says it found no pair rather than passing silently" "$(has "$OUT" "no line")"
 
-# A status word inside a reference's own name is not a status: an organisation or repository named
+# A status word inside a reference's own name is not a status: an organization or repository named
 # with "open" or "pending" in it says nothing about the pull request.
 d="$(mem inref "- https://github.com/open-fixture/pending-repo/pull/32 merged last week
 - open-fixture/awaiting-repo#33 merged")"
@@ -448,10 +448,10 @@ cannot_case "an answer that is not a state" 0 "something else entirely" "not a s
 cannot_case "a refused connection" 1 "Get \"https://api.github.com/\": dial tcp 127.0.0.1:9: connect: connection refused" "could not reach GitHub"
 cannot_case "a proxy that will not connect" 1 "proxyconnect tcp: dial tcp 127.0.0.1:9: connect: refused" "could not reach GitHub"
 cannot_case "a network timeout" 1 "read tcp 10.0.0.2:5000->140.82.112.6:443: i/o timeout" "could not reach GitHub"
-cannot_case "an organisation requiring single sign on" 1 "gh: Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization. (HTTP 403)" "single sign on"
+cannot_case "an organization requiring single sign on" 1 "gh: Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization. (HTTP 403)" "the organization requires single sign on authorization"
 cannot_case "a failure with no message" 1 "" "gh exited 1 and printed nothing"
 cannot_case "any other failure" 7 "gh: something unforeseen" "gh exited 7"
-cannot_case "any other failure, named as unrecognised" 7 "gh: something unforeseen" "a message this check does not recognise"
+cannot_case "any other failure, named as unrecognized" 7 "gh: something unforeseen" "a message this check does not recognize"
 
 # gh not on the PATH at all. The PATH is built from links to only the tools the check needs, so the
 # real gh (in /usr/bin on a CI runner) cannot be found either.

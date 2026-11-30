@@ -148,7 +148,7 @@ for f in "${FILES[@]}"; do
   while IFS= read -r line || [ -n "$line" ]; do
     ln=$((ln + 1))
     # Names come out of the line before status words are read, so a word inside one (an
-    # organisation called open-something) is never read as a status: each reference, any other
+    # organization called open-something) is never read as a status: each reference, any other
     # link, what a link points at with its title, and a link's text that is the repo#N of a
     # reference on the line. What a link points at, with its title, goes before short references are read, so a path
     # or anchor there is never sent to GitHub. A word in a link's text is still read.
@@ -223,11 +223,11 @@ why_not() { # <exit code> <what gh printed> <seconds>  -> the reason, in words
   elif [ "$rc" -eq 4 ] || [[ "$out" == *"gh auth login"* ]] || [[ "$out" == *"HTTP 401"* ]]; then printf 'gh is not signed in, or GitHub refused its token'
   elif [[ "$out" == *"rate limit"* ]] || [[ "$out" == *"HTTP 429"* ]]; then printf 'GitHub refused it with a rate limit'
   elif [[ "$out" == *"HTTP 404"* ]]; then printf 'GitHub answered not found: the repository is not visible to this account, or it has no such number'
-  elif [[ "$out" == *"SAML"* ]]; then printf 'GitHub refused it: the organisation requires single sign on authorisation for this token'
+  elif [[ "$out" == *"SAML"* ]]; then printf 'GitHub refused it: the organization requires single sign on authorization for this token'
   elif [[ "$out" == *"error connecting"* ]] || [[ "$out" == *"no such host"* ]] || [[ "$out" == *"could not resolve"* ]] || [[ "$out" == *"network is unreachable"* ]] \
     || [[ "$out" == *"connection refused"* ]] || [[ "$out" == *"dial tcp"* ]] || [[ "$out" == *"proxyconnect"* ]] || [[ "$out" == *"i/o timeout"* ]]; then printf 'could not reach GitHub'
   elif [ -z "$out" ]; then printf 'gh exited %s and printed nothing' "$rc"
-  else printf 'gh exited %s with a message this check does not recognise' "$rc"
+  else printf 'gh exited %s with a message this check does not recognize' "$rc"
   fi
 }
 
