@@ -88,6 +88,14 @@ export const readPr = async (run: Run, repo: string, branch: string): Promise<Pr
 
 const COMMIT = /^[0-9a-f]+$/
 
+/** Whether a branch is in this Mac's copy of the repository. Both questions that ask it ask here. */
+const branchHere = async (git: (...args: string[]) => Promise<Ran>, branch: string): Promise<boolean | Unread> => {
+  // Asked for with no color: a git set to color always would wrap the name, and it would read as not here.
+  const listed = await git('branch', '--no-color', '--list', branch)
+  // git marks the checked out branch with "* " and one in another worktree with "+ ".
+  return listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) }
+}
+
 /** The folder of the worktree on `branch`, from `git worktree list --porcelain`, or null. */
 export const worktreeOn = (porcelain: string, branch: string): string | null => {
   let folder: string | null = null
@@ -107,10 +115,7 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
   const pr = known ? known.pr : await readPr(run, repo, branch)
   if (isUnread(at)) return { here: at, worktree: at, uncommitted: at, unpushed: at, pr }
   const git = (...args: string[]) => attempt(run, ['git', '-C', at.root, ...args])
-  // Asked for with no color: a git set to color always would wrap the name, and it would read as not here.
-  const listed = await git('branch', '--no-color', '--list', branch)
-  // git marks the checked out branch with "* " and one in another worktree with "+ ".
-  const here: boolean | Unread = listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) }
+  const here = await branchHere(git, branch)
   const trees = await git('worktree', 'list', '--porcelain')
   // git always lists the repository's own folder, so a list with no worktree in it was not read.
   const listsTrees = trees.stdout.split('\n').some(l => l.startsWith('worktree '))
@@ -373,10 +378,9 @@ export type CleanupState = {
 export const readCleanupState = async (run: Run, root: string, branch: string): Promise<CleanupState> => {
   const git = (...args: string[]) => attempt(run, ['git', '-C', root, ...args])
   const current = await git('branch', '--show-current')
-  const listed = await git('branch', '--no-color', '--list', branch)
   return {
     on: current.exitCode === 0 ? current.stdout.trim() || 'no branch' : { unread: why(current) },
-    exists: listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) },
+    exists: await branchHere(git, branch),
   }
 }
 
