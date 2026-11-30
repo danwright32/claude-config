@@ -209,13 +209,25 @@ const drawn = (variants: readonly string[], options: readonly string[]): Drawn =
 // ---- leave_branch ----
 
 type Recommended = { recommend: string; reason: string }
+// What deleting the branch on this Mac loses. It never says less than the state lines do: a fact that
+// could not be read, or a branch that differs from GitHub's, is said as something that may be lost.
 const lost = (s: BranchState): string => {
   const parts: string[] = []
   // Moving the main folder to another branch carries its uncommitted files along: only a removed worktree loses them.
-  if (!isUnread(s.uncommitted) && s.uncommitted.length && !s.mainFolder) parts.push(`the ${count(s.uncommitted.length, 'file', 'files')} not committed`)
+  const filesAtRisk = !s.mainFolder
+  if (!isUnread(s.uncommitted) && s.uncommitted.length && filesAtRisk) parts.push(`the ${count(s.uncommitted.length, 'file', 'files')} not committed`)
   if (typeof s.unpushed === 'number' && s.unpushed > 0) parts.push(`the ${count(s.unpushed, 'commit', 'commits')} not pushed`)
   if (s.unpushed === 'not on GitHub' && !mergedPr(s)) parts.push(isUnread(s.pr) ? 'every commit on it that was never merged, as none is on GitHub' : 'every commit on it, as none is on GitHub')
-  return parts.length ? ` Deleting it loses ${parts.join(' and ')}, unless that is saved first.` : ''
+  const known = parts.length ? ` Deleting it loses ${parts.join(' and ')}, unless that is saved first.` : ''
+  const differs = s.unpushed === 'differs' ? ' The branch on GitHub differs from the one here, so deleting it may lose commits that are only here.' : ''
+  const files = isUnread(s.uncommitted) && filesAtRisk
+  const commits = isUnread(s.unpushed)
+  const unread =
+    files && commits ? ' Whether it holds files not committed or commits not pushed could not be read, so deleting it may lose either.'
+    : files ? ' Whether it holds files not committed could not be read, so deleting it may lose them.'
+    : commits ? ' Whether it holds commits not pushed could not be read, so deleting it may lose them.'
+    : ''
+  return `${known}${differs}${unread}`
 }
 const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 
@@ -233,8 +245,10 @@ export const leaveBranchSaid = (s: BranchState, files: readonly string[]): strin
 /** What "Clean it up" does, by the pull request read. */
 export const cleanBranchSaid = (s: BranchState): string => {
   const local =
-    s.here === false ? 'Nothing of it is on this Mac to delete.'
+    isUnread(s.here) ? 'Claude deletes the branch on this Mac if it is here, with any worktree on it. Whether it is here could not be read.'
+    : !s.here ? 'Nothing of it is on this Mac to delete.'
     : s.mainFolder ? `Claude moves ${String(s.worktree)} to another branch, then deletes this branch on this Mac.`
+    : isUnread(s.worktree) ? 'Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read.'
     : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
   const github = isUnread(s.pr)
     ? ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'

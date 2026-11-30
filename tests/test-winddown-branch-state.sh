@@ -109,9 +109,20 @@ has "a branch never pushed under its own name is not on GitHub, whatever other b
 lacks "and is never given that other branch's commit" "$q" "nothing, GitHub has every commit"
 ROOT="$MAIN_ROOT"
 
+# GitHub's fix-a gains a commit this Mac never fetched, so the commits only here cannot be counted.
+git clone --quiet --branch fix-a "$W/origin.git" "$W/elsewhere"
+printf 'e\n' > "$W/elsewhere/e.txt"
+git -C "$W/elsewhere" add e.txt
+git -C "$W/elsewhere" commit --quiet -m e
+git -C "$W/elsewhere" push --quiet origin fix-a
+draw "GitHub's branch holds a commit this Mac lacks" fix-a none "Clean it up" "everything on it is pushed"
+has "a branch that differs from GitHub's is said so" "$q" "- Not pushed: the branch on GitHub differs from the one here."
+has "and cleaning up says commits only here may be lost" "$q" "The branch on GitHub differs from the one here, so deleting it may lose commits that are only here."
+
 git -C "$ROOT" remote set-url origin "$W/gone.git"
 draw "GitHub cannot be reached" fix-a fails "Leave it as it is" "it cannot be checked now"
 has "an unreachable origin is said as not read" "$q" "- Not pushed: could not be read ("
+has "and cleaning up says commits not pushed may be lost, since none could be counted" "$q" "Whether it holds commits not pushed could not be read, so deleting it may lose them."
 has "an unreadable pull request is said as not read" "$q" "- Pull request: could not be read (error connecting to api.github.com)."
 lacks "a failed read is never shown as nothing to push" "$q" "nothing, GitHub has every commit"
 lacks "a failed read is never shown as no pull request" "$q" "Pull request: none"

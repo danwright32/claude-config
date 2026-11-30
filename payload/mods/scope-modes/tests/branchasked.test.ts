@@ -198,6 +198,63 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(leaveBranchSaid(risky, ['notes.md'])).toContain(' Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.')
   })
 
+  // An answer's line never claims less loss than the state lines above it show.
+  const NO_NETWORK = { unread: 'no network' }
+  const OTHER_REPO = { unread: 'it is in another repository than this checkout' }
+  const cleanUp = (s: BranchState) => ask(s).split('\n').slice(2).filter(l => !l.startsWith('Claude recommends') && !l.startsWith('Leave it as it is'))
+  test('leave_branch, where the commits not pushed could not be read: cleaning up says it may lose them', () => {
+    expect(cleanUp({ ...STATE, unpushed: NO_NETWORK, pr: { number: 40, state: 'OPEN' } })).toEqual([
+      '- On this Mac: the branch is here, with a worktree at /repo/wt.',
+      '- Not committed: nothing.',
+      '- Not pushed: could not be read (no network).',
+      '- Pull request: #40, open.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first, and the branch on GitHub is deleted too. Whether it holds commits not pushed could not be read, so deleting it may lose them.',
+    ])
+  })
+
+  test('leave_branch, where the branch on GitHub differs from the one here: cleaning up says so, and that commits only here may be lost', () => {
+    expect(cleanUp({ ...STATE, uncommitted: ['notes.md'], unpushed: 'differs', pr: { number: 40, state: 'OPEN' } })).toEqual([
+      '- On this Mac: the branch is here, with a worktree at /repo/wt.',
+      '- Not committed: 1 file (notes.md).',
+      '- Not pushed: the branch on GitHub differs from the one here.',
+      '- Pull request: #40, open.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first, and the branch on GitHub is deleted too. Deleting it loses the 1 file not committed, unless that is saved first. The branch on GitHub differs from the one here, so deleting it may lose commits that are only here.',
+    ])
+  })
+
+  test('leave_branch, where the files not committed could not be read: cleaning up says it may lose them, beside what it is known to lose', () => {
+    expect(cleanUp({ ...STATE, uncommitted: { unread: 'fatal: not a work tree' }, unpushed: 2 })).toEqual([
+      '- On this Mac: the branch is here, with a worktree at /repo/wt.',
+      '- Not committed: could not be read (fatal: not a work tree).',
+      '- Not pushed: 2 commits.',
+      '- Pull request: none.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 2 commits not pushed, unless that is saved first. Whether it holds files not committed could not be read, so deleting it may lose them.',
+    ])
+    // The main folder is moved to another branch with its files, read or not, so none of them is at risk.
+    expect(cleanBranchSaid({ ...STATE, worktree: '/repo', mainFolder: true, uncommitted: { unread: 'fatal: not a work tree' } })).not.toContain('may lose')
+  })
+
+  test('leave_branch, where whether a worktree is on the branch could not be read: cleaning up says a worktree is removed if there is one, and what that may lose', () => {
+    const unseen = { unread: 'fatal: not a git repository' }
+    expect(cleanUp({ ...STATE, worktree: unseen, uncommitted: unseen })).toEqual([
+      '- On this Mac: the branch is here, and whether a worktree is on it could not be read (fatal: not a git repository).',
+      '- Not committed: could not be read (fatal: not a git repository).',
+      '- Not pushed: nothing, GitHub has every commit.',
+      '- Pull request: none.',
+      'Clean it up: Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Whether it holds files not committed could not be read, so deleting it may lose them.',
+    ])
+  })
+
+  test('leave_branch, where nothing of this Mac could be read: cleaning up says what it deletes if the branch is here, and that it may lose files and commits', () => {
+    expect(cleanUp({ here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: NO_NETWORK })).toEqual([
+      '- On this Mac: could not be read (it is in another repository than this checkout).',
+      '- Not committed: could not be read (it is in another repository than this checkout).',
+      '- Not pushed: could not be read (it is in another repository than this checkout).',
+      '- Pull request: could not be read (no network).',
+      'Clean it up: Claude deletes the branch on this Mac if it is here, with any worktree on it. Whether it is here could not be read. Whether the branch on GitHub is deleted depends on its pull request, which could not be read. Whether it holds files not committed or commits not pushed could not be read, so deleting it may lose either.',
+    ])
+  })
+
   test("leave_branch, on the repository's main folder: cleaning up moves the folder to another branch, and removes nothing", async () => {
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)
