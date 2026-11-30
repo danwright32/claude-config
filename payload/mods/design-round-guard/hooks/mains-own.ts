@@ -154,9 +154,10 @@ export type Asks = {
  * as the merge reads it, the default branch's own commits included; the commit is the default
  * branch's or an ancestor of it, asked with replace refs switched off and no graft file, either of
  * which can place any commit under another; the checkout sets no default merge driver, no merge
- * strategy and no merge options of its own; and no merge driver is named for any of the files,
- * since a driver writes what lands. The checks read what the checkout records about its remote, and
- * a record changed in the checkout is read as it stands.
+ * strategy and no merge options of its own; and no merge driver is named for any of `looks`, the
+ * look changing files, since a driver writes what lands (a driver named for another file is not
+ * asked about). The checks read what the checkout records about its remote, and a record changed
+ * in the checkout is read as it stands.
  */
 export const mainsOwnDetached = async (asks: Asks, stands: HeadStands, commit: string, looks: readonly string[]): Promise<{ ref: string; sha: string } | { held: string }> => {
   const ref = remoteDefaultRef(stands)

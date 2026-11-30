@@ -11278,13 +11278,20 @@ untracked files, and `git merge-base` for the commit a merged one shares with th
 (below); since #3932 a plain merge of one commit on a detached head, which names no branch and so
 no issue (a reviewer's test merge of main in a throwaway worktree), is not asked about a look
 changing file where every check here passes, and is held as before where one does not: the
-command must be `git`, the folder it runs in, options that only choose how the merge is recorded
-or how much git prints, and one name (no strategy, no strategy option, no setting on the command,
-no second name, and not `FETCH_HEAD`, which stands for every commit the last fetch marked for
-merging; a rebase and a pull stay held), typed as it runs or behind `rtk`, `nice`, `nohup`, `time`
-or `timeout` and nothing else (behind `xargs`, which hands git more names, `find`, rtk's proxy, a
-shell, `env`, `sudo`, `doas`, `command`, `exec`, `stdbuf`, `arch` or any other program it is
-held); git must say the head is detached and name a branch of the remote, written in full under
+command must be `git`, the folder it runs in given at most once (one `-C <folder>`; with a second
+the guard would judge one checkout while git runs in another), options that only choose how the
+merge is recorded or how much git prints, and one name (no strategy, no strategy option, no other
+option of `git merge`, no setting on the command, no second name, no name with a brace in it,
+which a shell can turn into two, and no name holding `FETCH_HEAD` in either case, which stands for
+every commit the last fetch marked for merging; a rebase and a pull stay held), typed as it runs
+or behind `rtk`, `nice`, `nohup`, `time`, `timeout` or `gtimeout` and nothing else, each typed as
+a bare name (behind `xargs`, which hands git more names, `find`, rtk's proxy, a shell, `env`,
+`sudo`, `doas`, `command`, `exec`, `stdbuf`, `arch` or any other program it is held, and so is
+one of the six typed by a path, `./nice`, because mod-kit names a program by the last part of its
+path and a file of any content can carry that name; the guard reads how it was typed from the
+call's own text, so behind one of the six a call that holds a quote, a backslash, a `$` or a
+backquote anywhere, or a word with a slash that ends in one of the six names, is held); git must
+say the head is detached and name a branch of the remote, written in full under
 `refs/remotes/origin/`, as its default (asked through mod-kit's branch reader with
 `detached: true`, so a checkout that reader cannot read is held); the newest line of that
 branch's own reference log (`git log -g -n 1`) must say a fetch or a pull left it at the commit it
@@ -11294,16 +11301,25 @@ read; the commit must be that one or an ancestor of it, asked with replace refs 
 no graft file (`git --no-replace-objects merge-base` with `GIT_GRAFT_FILE=/dev/null`); the
 checkout must set no default merge driver, no merge strategy and no merge options for a head on
 no branch (`git config --get-regexp`, `branch.HEAD.mergeoptions` among the settings asked for),
-and name no merge driver for any of the files (`git check-attr merge`); the rule reads what the
+and name no merge driver for any of the look changing files the merge brings
+(`git check-attr merge`, which is asked of those files alone); the rule reads what the
 checkout records about its remote and takes that record as it stands, so where the record itself
-was changed it does not tell main's own commits from another branch's, and each of these passes
-it with a branch's file: a reference log line that reads like a fetch (`git update-ref -m`), a
-real fetch that names where it writes (`git fetch origin feat:refs/remotes/origin/main`), the
-remote's default branch pointed at another branch (`git remote set-head`), the remote's address
-changed before a fetch, and `GIT_REPLACE_REF_BASE` held by the shell and not by the guard's own
-process; a smudge filter is not checked either; main's rule for a named branch passes every one
-of those too; the rule's readers and its checks are in the mod's `hooks/mains-own.ts`, and what
-was run for each is in the pull request for #3932;
+was changed it does not tell main's own commits from another branch's; these are examples of
+that one kind, not a full list of it, and each passes the rule with a branch's file: a reference
+log line that reads like a fetch (`git update-ref -m`), a real fetch that names where it writes
+(`git fetch origin feat:refs/remotes/origin/main`), the same written into the checkout's settings
+before a plain `git fetch origin` (`remote.origin.fetch`), a second remote whose fetch is set to
+write origin's names, the remote's default branch pointed at another branch
+(`git remote set-head`), the remote's address changed before a fetch (`git remote set-url`, a
+`url.<other>.insteadOf` setting, or the remote renamed and another added under its name), and
+`GIT_REPLACE_REF_BASE` held by the shell and not by the guard's own process; nor does the rule
+close these, each of which needs a file planted first: `PATH` assigned earlier in the same call,
+which can put another program behind a bare `git` or a bare `nice` (`HOME` assigned there, and a
+function or an alias the shell already holds, are the same kind, reasoned and not run); a merge
+driver named for a file that is not a look changing file, which can write one; a `post-merge`
+hook; and a smudge filter, also reasoned and not run; main's rule for a named branch passes every
+one of those that was run; the rule's readers and its checks are in the mod's
+`hooks/mains-own.ts`, and what was run for each is in the pull request for #3932;
 since #3337 a git command that names its repository or its working folder apart from the
 folder it runs in (by `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`) is read from that
 repository: every question is put to git with the command's own naming, first

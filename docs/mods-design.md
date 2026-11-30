@@ -5428,7 +5428,12 @@ merge of any other branch, and a stash stay asked."
   branch's own look changes away.
 - **Where it cannot tell, it asks.** No default branch recorded for the remote, one never fetched,
   a detached head (mod-kit's reader names no default branch there), no commit shared, git failing,
-  timing out or printing what cannot be read: every file is asked about as before.
+  timing out or printing what cannot be read: every file is asked about as before. Since #3932 one
+  case on a detached head is not asked: a plain `git merge` of one commit whose every commit is
+  already on the remote's default branch, read by a rule of its own with more checks than this one
+  (the mod's `hooks/mains-own.ts`; the README's "Mods" section lists each check and what the rule
+  does not close). For that merge alone the guard asks mod-kit's reader what git says of the
+  detached head (`detached: true`).
 - **Each skip is written to the guard's log** (rules.ts `onDefaultSaid`): the files, the command,
   and the commit of the default branch they were read against. It is the only trace, since nothing
   is asked and nothing recorded for Dan.
