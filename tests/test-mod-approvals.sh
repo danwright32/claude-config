@@ -756,6 +756,21 @@ L4="$TMP/list-noissue.tsv"
 run "$M" "$L4"
 [ "$code" -eq 4 ] && has "row 2 of $L4 cannot be used: its issue, soon, is not an issue number written as #123" && check "a row whose issue is not a number is refused, exit 4" ok \
   || check "a row whose issue is not a number is refused, exit 4" "exit $code: $out"
+# An empty cell must never be read as a cell that matches anything, so each row below is right for
+# mod two's statement in every cell it fills.
+empty_cell(){   # $1 = the empty cell's name  $2 to $5 = the mod, file, route and statement cells
+  local l="$TMP/list-no-$1.tsv"
+  { cat "$EMPTY"; row "$2" "$3" "$4" "$5" '#3681' 'a reason'; } > "$l"
+  run "$M" "$l"
+  [ "$code" -eq 4 ] && has "row 2 of $l cannot be used: its $1 is empty" && ! has "ALLOWED BY NAME" \
+    && check "a row with no $1 is refused, exit 4, naming the row, and allows nothing" ok \
+    || check "a row with no $1 is refused, exit 4, naming the row, and allows nothing" "exit $code: $out"
+}
+TWO_LINE="on('classic.PermissionRequest', async () => ({ decision: { behavior: 'allow' } }))"
+empty_cell mod '' hooks/register.ts answers-allow "$TWO_LINE"
+empty_cell file two '' answers-allow "$TWO_LINE"
+empty_cell route two hooks/register.ts '' "$TWO_LINE"
+empty_cell statement two hooks/register.ts answers-allow ''
 # A row whose statement is nowhere fails a run that found nothing else, so a row cannot outlive
 # what it allowed and wait there for the next statement of the same text.
 L5="$TMP/list-stale.tsv"
