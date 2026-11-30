@@ -918,6 +918,71 @@ mv "$PBG/.git/info/grafts" "$WORK/pbg/grafts.aside"
 run_push "$PBG" "git push"
 want_rc 2 "#3939 with the grafts file moved away the gate judges the push again"
 want_says "old/keep.ts:2: for now:" "#3939 and refuses it for the line the branch put back"
+# Only exit 1 from the checkout's merge-base says the branch shares no commit with main; any other
+# failure has said nothing. A branch that never merged main, a graft claiming it did, and a git
+# whose merge-base of two commits fails when asked in the checkout: the push is refused, and with
+# the grafts file moved away it is allowed.
+W="$(mk_repo hmb)"
+"${G[@]}" -C "$W" checkout -qb feat >/dev/null 2>&1
+commit_file "$W" notes/feat.md $'Feature notes.\n'
+"${G[@]}" -C "$W" push -qu origin feat >/dev/null 2>&1
+"${G[@]}" -C "$W" checkout -q main >/dev/null 2>&1
+commit_file "$W" notes/main.md $'Main notes.\n'
+"${G[@]}" -C "$W" push -q origin main >/dev/null 2>&1
+"${G[@]}" -C "$W" checkout -q feat >/dev/null 2>&1
+commit_file "$W" notes/own.md $'Own notes, not pushed.\n'
+mkdir -p "$WORK/mb-fails-here"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) ;; *) [ "$1" = merge-base ] && [ "$#" = 3 ] && [ "${#2}" = 40 ] && [ "${#3}" = 40 ] && exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/mb-fails-here/git"; chmod +x "$WORK/mb-fails-here/git"
+run_push "$W" "git push" "PATH=$WORK/mb-fails-here:$PATH"
+want_rc 0 "#3939 control: a branch that never merged main, with that git, is allowed"
+mkdir -p "$W/.git/info"
+printf '%s %s %s\n' "$(git -C "$W" rev-parse HEAD)" "$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse origin/main)" > "$W/.git/info/grafts"
+if [ -n "$(git -C "$W" rev-list --merges -n 1 '@{u}..HEAD' 2>/dev/null)" ]; then check "#3939 claimed merge fixture builds" ok
+else check "#3939 claimed merge fixture builds" "the graft was meant to make git, asked plainly, see a merge of main the branch never made"; fi
+run_push "$W" "git push" "PATH=$WORK/mb-fails-here:$PATH"
+want_rc 2 "#3939 a graft claiming a merge of main and a merge-base that fails in the checkout: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it" "#3939 and that refusal says the checkout reads the history differently"
+want_says "could not say which commit of" "#3939 and says the checkout could not say which commit of main the push merges"
+want_says "(exit 128)" "#3939 and gives git's exit"
+want_says "a graft (.git/info/grafts)" "#3939 and names the grafts file there"
+mv "$W/.git/info/grafts" "$WORK/hmb/grafts.aside"
+run_push "$W" "git push" "PATH=$WORK/mb-fails-here:$PATH"
+want_rc 0 "#3939 with that grafts file moved away the push is allowed again"
+# A replace ref that changes only whether the pushed commit held main's commit. The branch merged
+# main and pushed; the range merges another branch that holds the same commit of main; the replace
+# ref makes the old merge of main single parent. Asked here, git says the push merges main, and
+# asked alone it says the push merges nothing.
+W="$(mk_repo hrp)"
+"${G[@]}" -C "$W" checkout -qb feat >/dev/null 2>&1
+commit_file "$W" notes/feat.md $'Feature notes.\n'
+HRP_S0="$(git -C "$W" rev-parse HEAD)"
+"${G[@]}" -C "$W" checkout -q main >/dev/null 2>&1
+commit_file "$W" notes/main.md $'Main notes.\n'
+"${G[@]}" -C "$W" push -q origin main >/dev/null 2>&1
+"${G[@]}" -C "$W" checkout -qb other main >/dev/null 2>&1
+commit_file "$W" notes/other.md $'Other notes.\n'
+"${G[@]}" -C "$W" checkout -q feat >/dev/null 2>&1
+"${G[@]}" -C "$W" merge -q --no-edit origin/main >/dev/null 2>&1
+HRP_X0="$(git -C "$W" rev-parse HEAD)"
+commit_file "$W" notes/own.md $'Own notes.\n'
+"${G[@]}" -C "$W" push -qu origin feat >/dev/null 2>&1
+"${G[@]}" -C "$W" merge -q --no-ff --no-edit other >/dev/null 2>&1
+commit_file "$W" notes/more.md $'More notes, not pushed.\n'
+run_push "$W" "git push"
+want_rc 0 "#3939 control: another branch merged, main's commit already pushed, nothing set: allowed"
+"${G[@]}" -C "$W" replace --graft "$HRP_X0" "$HRP_S0" >/dev/null 2>&1
+if [ -n "$(git -C "$W" --no-replace-objects rev-parse --verify --quiet "$HRP_X0^2" 2>/dev/null)" ] && [ -n "$(git -C "$W" replace -l 2>/dev/null)" ] \
+   && ! git -C "$W" merge-base --is-ancestor origin/main '@{u}' 2>/dev/null \
+   && git -C "$W" --no-replace-objects merge-base --is-ancestor origin/main '@{u}' 2>/dev/null; then check "#3939 single parent merge fixture builds" ok
+else check "#3939 single parent merge fixture builds" "the replace ref was meant to make the pushed commit, asked plainly, lack main's commit it holds"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 a replace ref that makes the pushed merge of main single parent: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it" "#3939 and the refusal says the checkout reads that history differently"
+want_says "Asked here, git says this push merges" "#3939 and says the checkout reads the push as merging main"
+want_says "a replace ref (git replace -l)" "#3939 and names the replace ref there"
+git -C "$W" replace -d "$HRP_X0" >/dev/null 2>&1
+run_push "$W" "git push"
+want_rc 0 "#3939 with that replace ref deleted the push is allowed again"
 
 # A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
 # branch's own unpushed commit, so its deferral was read by nothing. The start is found with

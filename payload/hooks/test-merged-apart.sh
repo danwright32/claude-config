@@ -1022,7 +1022,7 @@ case "$cc_add" in *"+CC_OWN"*) ok ;; *) no "#3939 two commits in common, git as 
 # objects alone. So what the checkout says the push merges is compared with what git asked alone
 # says, and where the two differ the push is refused, with what was found and how to take it away.
 # Each case then does what its refusal says, and the answer is the one git gives with nothing set.
-hist_repo() {   # $1 = the folder  $2 = never | older | other: what the branch did with main
+hist_repo() {   # $1 = the folder  $2 = never | older | other | viaother: what the branch did with main
   mkdir -p "$1"
   (
     g init -q --bare -b main "$1/origin.git"
@@ -1046,6 +1046,11 @@ hist_repo() {   # $1 = the folder  $2 = never | older | other: what the branch d
         g checkout -q main; printf 'export const m1 = 1;\n' > lib/m1.js; g add lib && g commit -qm "main, older" && g push -q origin main
         g checkout -q feat; g merge -q --no-edit origin/main; g push -qu origin feat
         g checkout -qb other; printf 'other notes\n' > notes/o.md; g add notes && g commit -qm "another branch"
+        g checkout -q feat; g merge -q --no-ff --no-edit other ;;
+      viaother)   # as other, with the other branch cut from main, so it holds main's merged commit itself
+        g checkout -q main; printf 'export const m1 = 1;\n' > lib/m1.js; g add lib && g commit -qm "main, older" && g push -q origin main
+        g checkout -q feat; g merge -q --no-edit origin/main; g push -qu origin feat
+        g checkout -qb other origin/main; printf 'other notes\n' > notes/o.md; g add notes && g commit -qm "another branch, cut from main"
         g checkout -q feat; g merge -q --no-ff --no-edit other ;;
     esac
     g checkout -q main
@@ -1196,6 +1201,48 @@ history_case h10 "that git, a push that never merged main" "$HN" s_h09 "could no
 case "$HIST_ANS" in
   *"Which setting it is could not be told from here"*) ok ;;
   *) no "#3939 h10: with nothing found in the checkout the refusal says so, and names no setting (got: ${HIST_ANS:-nothing})" ;;
+esac
+# Only exit 1 from the checkout's merge-base says the branch shares no commit with main; any other
+# failure has said nothing, so it is not agreement with git asked alone. A graft claims a merge of
+# main that git asked alone does not see, and the checkout's merge-base of main and HEAD fails.
+HEREMB="$TMPROOT/heremb"; mkdir -p "$HEREMB"
+cat > "$HEREMB/git" <<FAKE
+#!/bin/bash
+case "\${GIT_DIR:-}" in */ps-merge.*) ;; *) [ "\$1" = merge-base ] && [ "\$#" = 3 ] && [ "\${#2}" = 40 ] && [ "\${#3}" = 40 ] && exit 128 ;; esac
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$HEREMB/git"
+s_h12() { s_h01; envfile "PATH=$HEREMB:$PATH_BASE"; }
+history_case h12 "a graft claiming a merge of main, and a git whose merge-base of two commits fails when asked in the checkout" "$HN" s_h12 "a graft (.git/info/grafts)" "$GRAFT_TODO" u_h01 ""
+case "$HIST_ANS" in
+  *"could not say which commit of "*" the push merges (exit 128)"*) ok ;;
+  *) no "#3939 h12: the refusal says the checkout could not say which commit of main the push merges, with git's exit (got: ${HIST_ANS:-nothing})" ;;
+esac
+# A replace ref can change only the last of the three answers: the same merge in the range, the
+# same commit of main reached, and the checkout no longer sees that the pushed commit held it. The
+# pushed commit is the branch's merge of main, which the replace ref makes single parent; the
+# range merges another branch cut from main, which reaches main's commit without it.
+HV="$TMPROOT/hist-viaother"; hist_repo "$HV" viaother; hist_ids "$HV"
+if [ -n "$(git -C "$HV/work" rev-parse --verify --quiet "$H_S^2" 2>/dev/null)" ] && [ -n "$H_X" ]; then ok
+else no "#3939 fixture: the pushed commit was meant to be the branch's merge of main, and the range to merge another branch (see $HV/build.log)"; fi
+ans="$(cd "$HV/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ -z "$ans" ]; then ok; else no "#3939 control: another branch cut from main merged, nothing set: there is nothing to set apart (got: $ans)"; fi
+hist_three() {   # what git asked plainly in this folder says to each of the three questions
+  local m
+  git rev-list --merges -n 1 "$H_S..$H_C" 2>/dev/null
+  m="$(git merge-base "$H_M" "$H_C" 2>/dev/null)"; printf '%s\n' "$m"
+  git merge-base --is-ancestor "$m" "$H_S" 2>/dev/null; printf 'held %s\n' "$?"
+}
+HV_THREE="$(cd "$HV/work" && hist_three)"
+s_h13() { g replace --graft "$H_S" "$(git rev-parse "$H_S^1")"; hist_three > ../three; }
+u_h13() { git replace -d "$H_S"; }
+history_case h13 "a replace ref that makes the pushed merge of main single parent" "$HV" s_h13 "a replace ref (git replace -l)" "$REPLACE_TODO" u_h13 ""
+h13_three="$(cat "$TMPROOT/hist.h13/three" 2>/dev/null)"
+if [ "${h13_three%held *}" = "${HV_THREE%held *}" ] && [ "${h13_three##*held }" = 1 ] && [ "${HV_THREE##*held }" = 0 ]; then ok
+else no "#3939 h13 fixture: the replace ref was meant to change only whether the pushed commit held main's commit (before: $HV_THREE; with it: ${h13_three:-nothing})"; fi
+case "$HIST_ANS" in
+  *"Asked here, git says this push merges "*" at commit "*) ok ;;
+  *) no "#3939 h13: the refusal says the checkout reads the push as merging main (got: ${HIST_ANS:-nothing})" ;;
 esac
 
 echo
