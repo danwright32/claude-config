@@ -71,6 +71,14 @@ has "an uncommitted file is counted and named" "$q" "- Not committed: 1 file (no
 has "and cleaning up says it would be lost" "$q" "Deleting it loses the 1 file not committed, unless that is saved first."
 rm "$WT/notes.md"
 
+# A new folder is read as the finish check reads it: each file in it, never the folder as one file.
+mkdir "$WT/drafts"
+printf 'n\n' > "$WT/drafts/one.md"
+printf 'n\n' > "$WT/drafts/two.md"
+draw "a new folder holding two files" fix-a none "Leave it as it is" "the drafts are not finished"
+has "each file of a new folder is counted and named" "$q" "- Not committed: 2 files (drafts/one.md, drafts/two.md)."
+rm -r "$WT/drafts"
+
 # git quotes a name holding a byte past ASCII, and shows a rename as "old -> new".
 ACCENT="caf$(printf '\303\251').md"
 printf 'n\n' > "$WT/$ACCENT"

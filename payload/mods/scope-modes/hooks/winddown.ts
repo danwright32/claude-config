@@ -366,6 +366,12 @@ export const whoseFiles = (dirty: readonly string[], root: string, written: read
 }
 
 /**
+ * What git is asked for the uncommitted files of a checkout, by every reader of them: each file by
+ * its own name, the files of a new folder included, so a name one reader holds is the name another reads.
+ */
+export const STATUS_ARGS = ['status', '--porcelain', '--untracked-files=all'] as const
+
+/**
  * The files `git status --porcelain` names, one per line: a rename's new name, and a name git
  * quoted for a space or an unusual byte without its quotes.
  */

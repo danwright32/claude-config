@@ -178,6 +178,7 @@ import {
   settledByBranchChoice,
   settledByDan,
   stashTaken,
+  STATUS_ARGS,
   whatIsLeft,
   whoseFiles,
   WITH_RECOMMENDATION,
@@ -4304,7 +4305,7 @@ const inHandFor = async ($: EngineInterface, runs: () => Promise<MergeRun[]>, re
 
 /** The files uncommitted in a checkout, by git status (#1051), or why they could not be read. */
 const uncommittedIn = async ($: EngineInterface, root: string): Promise<string[] | { unreadable: string }> => {
-  const st = await run($, ['git', '-C', root, 'status', '--porcelain', '--untracked-files=all'])
+  const st = await run($, ['git', '-C', root, ...STATUS_ARGS])
   return st.exitCode === 0 ? porcelainFiles(st.stdout) : { unreadable: st.stderr.trim() || `git status exited ${st.exitCode}` }
 }
 

@@ -34,6 +34,8 @@ type Canned = {
   colored?: true
   trees?: string
   status?: string | { fails: string }
+  /** What git prints for the same files when it is not asked for every untracked file: a new folder as one line. */
+  folded?: string
   /** GitHub's commit for the branch, 'none' where it has no such branch, or why it could not be asked. */
   remote?: { sha: string } | 'none' | { fails: string }
   /** Every reference GitHub holds, commit then name. With it, the name asked is matched as git matches it. */
@@ -52,6 +54,7 @@ const runOf = (c: Canned = {}): Run => async argv => {
   if (argv.includes('--show-current')) return ok('main\n')
   if (argv.includes('--list')) return ok(c.colored && !argv.includes('--no-color') ? '+ \u001b[36mfix-a\u001b[m\n' : (c.list ?? '+ fix-a\n'))
   if (argv.includes('worktree')) return ok(c.trees ?? 'worktree /repo\nHEAD 111\nbranch refs/heads/main\n\nworktree /repo/wt\nHEAD aaa\nbranch refs/heads/fix-a\n')
+  if (argv.includes('status') && c.folded !== undefined && !argv.includes('--untracked-files=all')) return ok(c.folded)
   if (argv.includes('status')) return typeof c.status === 'object' ? fail(128, c.status.fails) : ok(c.status ?? '')
   if (argv.includes('ls-remote') && c.refs) {
     // git matches the name asked against the tail of each reference: the whole of it, or from a slash.
@@ -90,6 +93,11 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     const s = await read({ status: 'R  old.txt -> new.txt\n?? "caf\\303\\251.md"\n?? "two words.md"\n' })
     expect(s.uncommitted).toEqual(['new.txt', 'café.md', 'two words.md'])
     expect(lines(s)).toContain('- Not committed: 3 files (new.txt, café.md, two words.md).')
+  })
+
+  test('the files of a new folder are each named, as the finish check reads them, never the folder as one file', async () => {
+    const s = await read({ status: '?? drafts/one.md\n?? drafts/two.md\n', folded: '?? drafts/\n' })
+    expect(s.uncommitted).toEqual(['drafts/one.md', 'drafts/two.md'])
   })
 
   test('commits not pushed are counted against GitHub, and a branch never pushed is said so', async () => {
