@@ -14,6 +14,13 @@
 #   6. What a refusal says about how the readings differ, and which repair it names.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
+. "$DIR/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
 LIB="$DIR/lib/push-scope.sh"
 pass=0; fail=0
 ok() { pass=$((pass+1)); }

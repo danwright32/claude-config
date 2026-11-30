@@ -383,7 +383,10 @@ _sc_supervise(){
   trap '_sc_kill_run "$body"; kill -9 "$timer" 2>/dev/null; _sc_stop_keyless_runs; exit 2' TERM HUP INT
   # The marker against a nested push is cleared for the run alone: this supervisor set it, and the
   # run must pass that check as the first and only gate, then set it again for what it starts.
+  # A supervisor that is one reading of the base (ps_base_readings) tells the run which, as its
+  # own parent told it: the run is this gate again, and one not told would have no reading to judge.
   SCANNERS_GATE_RUNNING= _SC_SUPERVISED=1 _SC_T0="$_sc_t0" _SC_PHASE_FILE="$_sc_sup_dir/phase" _SC_WORK_PARENT="$_sc_sup_dir" \
+    PS_BASE_READING="${PS__BASE_READING:+$PS__BASE_READING:$$}" PS_BASE_KEPT="${PS__KEPT-}" \
     perl -e 'setpgrp(0, 0); exec @ARGV or exit 127' bash "$self" \
     < "$_sc_sup_dir/payload" > "$_sc_sup_dir/out" 2> "$_sc_sup_dir/err" &
   body=$!
