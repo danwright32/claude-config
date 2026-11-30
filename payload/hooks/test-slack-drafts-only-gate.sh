@@ -1631,10 +1631,10 @@ N = 40
 ONE = "%s%d() {\n  local out=a%d\n  echo \"$out\" > \"out/%s%d\"\n}\n"
 USE = "  echo \"$out\" > \"out/p\"\n"
 # Each fixture: its text, its function bodies, its lines that set the name, and the most steps
-# the lookup may take on it. Each limit is twice what the lookup takes: 7,993 to 8,043 steps on
-# the first fixture, 1,678 to 1,687 on the second, 2,906 to 2,915 on the third and 2,393 to
-# 2,403 on the fourth, on Python 3.9, 3.11 and 3.14 (a count of trace events differs a little
-# between versions of Python, which is what the doubling is for). The lookups these fixtures
+# the lookup may take on it. Each limit is about twice what the lookup takes: 7,987 to 8,037
+# steps on the first fixture, 1,597 to 1,606 on the second, 2,902 to 2,911 on the third and
+# 2,467 to 2,477 on the fourth, on Python 3.9, 3.11 and 3.14 (a count of trace events differs a
+# little between versions of Python, which is what the doubling is for). The lookups these fixtures
 # were written against took 60,450, 111,802, 1,728,390 and 25,450.
 def shared():
     text = "".join(ONE % ("f", i, i, "f", i) for i in range(N))
