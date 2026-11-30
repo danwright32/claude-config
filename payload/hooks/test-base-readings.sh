@@ -282,7 +282,10 @@ cat > "$T/hook.sh" <<'HOOK'
 . "$BR_LIB"
 # A row about the time limit sets the clock: the seconds spent are what the row says they are,
 # however long the machine took to start this hook, so what is left is the same on every run.
-if [ -n "${BR_ELAPSED-}" ]; then ps__elapsed() { printf '%s' "$BR_ELAPSED"; }; fi
+# BR_ELAPSED is a number that stands still. BR_CLOCK is a file holding the number, which a run
+# named in BR_TAKES moves on in place of taking that long.
+if [ -n "${BR_CLOCK-}" ]; then ps__elapsed() { cat "$BR_CLOCK"; }
+elif [ -n "${BR_ELAPSED-}" ]; then ps__elapsed() { printf '%s' "$BR_ELAPSED"; }; fi
 payload="$(cat)"
 cd "$BR_REPO" || exit 9
 [ -z "${BR_BOTH-}" ] || PS_BASE_BOTH=1
@@ -291,8 +294,8 @@ else ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}; fi
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
 [ -z "${BR_TOLD-}" ] || echo "$mode $(ps_reading_seconds || echo nothing)" >> "$BR_TOLD"
-# A pause goes on until the clock has moved two whole seconds, however long that takes.
-case " ${BR_PAUSE:-} " in *" $mode "*) p=$SECONDS; while [ $(( SECONDS - p )) -lt 2 ]; do sleep 1; done ;; esac
+# A run that takes time moves the set clock on to 40 seconds, so no row waits for the real one.
+case " ${BR_TAKES:-} " in *" $mode "*) echo 40 > "$BR_CLOCK" ;; esac
 if [ -n "${BR_KEEP-}" ]; then
   echo "kept $mode" | ps_keep append "$BR_KEEP" || echo "not kept $mode" >> "$BR_LOG"
   echo "count $mode" | ps_keep replace "$BR_KEEP.count" || echo "count not kept $mode" >> "$BR_LOG"
@@ -303,10 +306,11 @@ case " ${BR_DENY:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventNa
 case " ${BR_ASK:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "asked under '"$mode"'"}}'; exit 0 ;; esac
 case " ${BR_BLOCK:-} " in *" $mode "*) echo '{"decision": "block", "reason": "blocked under '"$mode"'"}'; exit 0 ;; esac
 # A slow run waits for a file nothing writes, so only the stop under test ends it, however loaded
-# the machine is. The count is a ceiling far past any stop, so that a stop that never comes fails
-# the row instead of hanging the suite.
+# the machine is. The wait gives up at the ceiling only a hang reaches (lib/hang-wait.sh), far past
+# any stop, so that a stop that never comes fails the row instead of hanging the suite.
 case " ${BR_SLOW:-} " in *" $mode "*)
-  n=0; while [ ! -e "$BR_LOG.release" ] && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+  . "${BR_LIB%/*}/hang-wait.sh" || exit 9
+  hang_wait '[ -e "$BR_LOG.release" ]'
   echo "never stopped $mode" >> "$BR_LOG" ;;
 esac
 case " ${BR_NOTE:-} " in *" $mode "*) echo "noticed under $mode" >&2 ;; esac
@@ -483,17 +487,27 @@ is "$LOG" "ran short,not kept short,count not kept short,ran full,not kept full,
 
 # ---- 5d. each run is told how long it has ----
 # What is left of the limit when the run starts, which is where its stop is set, so a gate with a
-# wait of its own can size that wait instead of being stopped in it. The limit is far past anything
-# the two runs take, so the bounds hold however slowly a run starts, and the run by short names
-# waits until the clock has moved two seconds.
+# wait of its own can size that wait instead of being stopped in it.
 told() { awk -v m="$1" '$1 == m { print $2 }' "$T/told" 2>/dev/null; }
 whole() { case "$1" in ''|*[!0-9]*) printf '%s' -1 ;; *) printf '%s' "$1" ;; esac; }
 rm -f "$T/told"; run_hook "$CONTROL" BR_TOLD="$T/told"
 is "$(told one)" nothing "a run that is not a reading is told no number of seconds"
-rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told" BR_PAUSE=short
+# With the clock set, the numbers are exact: each run is told the limit less what is spent when it
+# starts and what the library keeps back, and the run by short names takes 40 seconds.
+back="$(whole "$( . "$LIB"; printf '%s' "$PS__READING_RESERVE" )")"
+rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short
+is "$(told short)" "$(( 1000 - back ))" "of a limit of 1000 seconds with none spent, the run by short names is told all but what is kept back"
+is "$(told full)" "$(( 1000 - 40 - back ))" "the run by full names is told what the run by short names left, the 40 seconds it took fewer"
+# With the hook's own clock, the limit is far past anything the two runs take, so the bounds hold
+# however slowly a run starts.
+rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told"
 ts="$(whole "$(told short)")"; tf="$(whole "$(told full)")"
 if [ "$ts" -ge 600 ] && [ "$ts" -le 997 ]; then ok; else no "of a limit of 1000 seconds the run by short names is told what is left when it starts: got [$(told short)]"; fi
-if [ "$tf" -ge 600 ] && [ "$tf" -le $(( ts - 2 )) ]; then ok; else no "the run by full names is told what the run by short names left, two seconds or more under its [$(told short)]: got [$(told full)]"; fi
+if [ "$tf" -ge 600 ] && [ "$tf" -le "$ts" ]; then ok; else no "the run by full names is told what the run by short names left, no more than its [$(told short)]: got [$(told full)]"; fi
+# The hook's own clock is the shell's count of seconds, and moves with it: set to 500, it reads
+# 500 or a little more, with nothing waited for.
+tc="$(whole "$( . "$LIB"; SECONDS=500; ps__elapsed )")"
+if [ "$tc" -ge 500 ] && [ "$tc" -le 800 ]; then ok; else no "the seconds a hook has spent are read from the shell's own clock: with it set to 500, got [$tc]"; fi
 
 # ---- 6. what a refusal says ----
 run_hook "$LOCAL" BR_REFUSE=short
