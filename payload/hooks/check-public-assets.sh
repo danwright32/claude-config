@@ -104,10 +104,11 @@ mb="$(ps_merge_base "$base")"
 # pushed once merges main in, its upstream lacks every asset main gained since, so this gate refused
 # branches for files already on main that they never added. So the base is what merging that main
 # commit into the start gives, the shared answer the other push gates read (ps_merged_apart,
-# #3015), a tree id the detector takes as its base. When it cannot be set apart the start is the
-# base as before, and the refusal says why. Where a local git setting changes how this checkout
-# merges, ps_set_apart refuses the push itself: this gate reads its start as the state before the
-# push, so no start is better than one with files left out (claude-config#3939).
+# #3015), a tree id the detector takes as its base. Where that merge cannot be worked out from the
+# repository's objects alone, or this checkout answers differently from them, ps_set_apart refuses
+# the push itself: this gate reads its start as the state before the push, so no start is better
+# than one with files left out (claude-config#3939). The start is the base, and the refusal says
+# why, only where git cannot say whether the push merges the default branch (none is known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then

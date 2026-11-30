@@ -150,10 +150,12 @@ diff_opts=(--unified=0 --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR)
 # pushed once merges main in, the range from its upstream holds every line main gained since, and
 # this advice was about lines the branch never wrote. So what that merge brought in is set apart by
 # the shared answer the push gates read (ps_merged_apart, #3015); a line the conflict resolution
-# adds is still the branch's and still scanned. When it cannot be set apart the whole range is
-# scanned as before, and the advice says why. Where a local git setting changes how this checkout
-# merges, ps_set_apart refuses the push itself, here as in every gate that reads the range: it is
-# the one case where this hook ends a push, and every gate on the same push ends it too.
+# adds is still the branch's and still scanned. Where that merge cannot be worked out from the
+# repository's objects alone, or this checkout answers differently from them, ps_set_apart refuses
+# the push itself, here as in every gate that reads the range: it is the one case where this hook
+# ends a push, and every gate on the same push ends it too. The whole range is scanned, and the
+# advice says why, only where git cannot say whether the push merges the default branch (none is
+# known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then

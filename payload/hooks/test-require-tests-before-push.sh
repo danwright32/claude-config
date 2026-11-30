@@ -1532,10 +1532,10 @@ else fail=$((fail+1)); echo "FAIL: #3908 control: with no default branch known t
 if [ -f "$JUDGE_LOG/call.1" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
 
-# A local merge driver that drops a line from the checkout's merge (claude-config#3939). Main's
-# hooks judge from that merge, so they show the judge a line the first commit already held as if
-# this push added it. A gate that asked git alone and nothing else showed the judge nothing and
-# allowed a push main's hooks refuse. The push is refused outright, with the setting named.
+# A local merge driver that drops a line from the checkout's merge (claude-config#3939). A gate
+# that judges from that merge shows the judge a line the first commit already held as if this
+# push added it, and a gate that asks git alone and nothing else shows the judge nothing. With two
+# answers for the merge the push is refused outright, with the setting named.
 DROP_RULES="$TMPROOT/judge-rules-3939d"
 printf 'shared line 5\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 5 has no test\"]}"}' > "$DROP_RULES"
 W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "shared line 3" tests/nine.test.js
@@ -1552,7 +1552,7 @@ case "$DROPPED_NINE" in
 esac
 JUDGE_LOG="$TMPROOT/judge-log-3939d2"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
-want_code 2 "#3939 a merge driver that drops a line from the checkout's merge: the push is refused, as main's hooks refuse it"
+want_code 2 "#3939 a merge driver that drops a line from the checkout's merge: the push is refused"
 want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the dropping driver the refusal says a local git setting changes the merge"
 want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the dropping driver the refusal names the merge driver"
 want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 with the dropping driver the refusal names the file"
@@ -1575,11 +1575,10 @@ want_code 2 "#3939 the dropping driver, and the gate's override on the command: 
 want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the override on the command the refusal is the same one"
 
 # A post-index-change hook the checkout holds, which makes every index git writes there hold
-# HEAD's tree. Where git cannot be asked alone, the tree the push is judged from was built through
-# an index with git asked in the checkout, so with this hook it came out as HEAD's own: the judge
-# was shown none of the branch's own untested change. Main's hooks refuse each of these pushes.
-# No tree is built there now: the push is refused outright, in words that name the state, and the
-# judge is never called, so no test file reads as added by a push that added none.
+# HEAD's tree. A tree built through an index with git asked in the checkout comes out as HEAD's
+# own with this hook, and the judge is then shown none of the branch's own untested change. Where
+# git cannot be asked alone no tree is built: the push is refused outright, in words that name the
+# state, and the judge is never called, so no test file reads as added by a push that added none.
 own_refused_3939() {  # <what> <state's words, an ERE> : the last run_hook was refused for the state, and the judge never called
   want_code 2 "#3939 $1: the push is refused"
   want_stderr "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"

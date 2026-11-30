@@ -2123,10 +2123,10 @@ ps_pushed_base() {
 # Where git cannot be asked alone (no throwaway folder, or a commit the merge needs that the
 # objects do not hold, as in a shallow clone cut above it, whose shallow file is one more local
 # file not read), ps__merged_unsure, below, answers. It asks for no merge and builds no tree. It
-# asks the checkout three history questions, so a graft, a replace ref or a shallow file can shape
-# those, as they shape the same questions for a gate that never asked alone. Where they say the
-# push merges main the answer is a refusal, and the range is judged whole only where the checkout
-# cannot say whether main was merged.
+# asks the checkout about the history (whether the range holds a merge, which commit of main was
+# merged, whether the start already held it), so a graft, a replace ref or a shallow file can
+# shape those answers. Where they say the push merges main the answer is a refusal, and the range
+# is judged whole only where the checkout cannot say whether main was merged.
 #
 # Prints one answer, and nothing when there is nothing to set apart. A gate never reads it for
 # itself: it calls ps_set_apart, below, which reads it and is the one place that refuses.
@@ -2193,10 +2193,10 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
 
 # ---- the checkout is asked for the same merge, only to compare (claude-config#3939) ----
 # A merge driver set locally can also make the checkout's merge LACK a line, by dropping it or by
-# failing, and a gate that judges from that merge blames the branch for a line it did not write.
-# The gates did so before #3908, so a gate asking git alone and nothing else allows a push they
-# refused. The checkout is therefore asked once, exactly as it was then, and what it answers is
-# compared with the merge asked alone and never judged from:
+# failing, and a gate that judges from that merge blames the branch for a line it did not write,
+# where a gate asking git alone and nothing else allows the push. So the checkout is asked once,
+# with nothing held back, and what it answers is compared with the merge asked alone and never
+# judged from:
 #   the same tree       the answer is the tree asked alone, as if the checkout were not asked;
 #   another tree        the answer is a refusal: something local changes how this checkout merges;
 #   no tree             nothing says the two agree, so the answer is the same refusal, saying the
@@ -2297,7 +2297,9 @@ ps_set_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
 # No tree is built to stand in for the merge. A tree with files left out, or the empty tree,
 # judges more only for a gate that reads added lines: a gate that takes its start as the state
 # before the push reads a file left out as a file that held nothing, and allows what it refused
-# (check-public-assets.sh). test-push-changes.sh fails on a call here that would build one.
+# (check-public-assets.sh). test-push-changes.sh fails on a read-tree, update-index, write-tree,
+# mktree or hash-object call written out in this file, the calls such a tree was built with; it
+# reads those spellings and no other.
 #
 # Where the checkout cannot say whether main was merged, the range is judged whole with the
 # reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.

@@ -173,8 +173,10 @@ fi
 # gate refused branches for copies already on main that they never wrote. So the base is what
 # merging that main commit into the start gives, the shared answer the other push gates read
 # (ps_merged_apart, #3015): a copy the conflict resolution adds is still the branch's and still
-# judged. When it cannot be set apart the start is the base as before, and the refusal says why.
-# Where a local git setting changes how this checkout merges, ps_set_apart refuses the push itself.
+# judged. Where that merge cannot be worked out from the repository's objects alone, or this
+# checkout answers differently from them, ps_set_apart refuses the push itself. The start is the
+# base, and the refusal says why, only where git cannot say whether the push merges the default
+# branch (none is known, say).
 ps_set_apart "$mb"
 from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 

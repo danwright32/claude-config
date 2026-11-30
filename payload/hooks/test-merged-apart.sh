@@ -321,17 +321,17 @@ case_of f03 "the same graft in the file GIT_GRAFT_FILE names" differs s_f03
 # History cut by a local file though every commit is there: git asked plainly gives up.
 case_of f02 "a graft making main's commit a root" fails s_f02
 case_of f04 "a shallow file naming main's commit" fails s_f04
-# A local merge driver that makes main's hooks, which judge from the checkout's merge, blame the
-# branch for a line it did not write (claude-config#3939). Git asked alone runs no driver, so a
-# gate that asked nothing else allowed a push main's hooks refuse. The push is refused instead.
+# A local merge driver that makes a gate judging from the checkout's merge blame the branch for a
+# line it did not write (claude-config#3939). Git asked alone runs no driver, so a gate that asks
+# nothing else allows the push such a gate refuses. With two answers the push is refused.
 case_of k12 "a merge driver that drops a line both sides hold" differs s_k12
-case "$CASE_MAINS" in *"+export const s5 = 5;"*) ok ;; *) no "#3939 k12 fixture: the checkout's merge was meant to lack a line both sides hold, so main's hooks read it as added" ;; esac
+case "$CASE_MAINS" in *"+export const s5 = 5;"*) ok ;; *) no "#3939 k12 fixture: the checkout's merge was meant to lack a line both sides hold, so a gate judging from it reads the line as added" ;; esac
 case "$(added "$T/work" "$PLAIN" HEAD)" in *"+export const s5 = 5;"*) no "#3939 k12 fixture: the plain merge was meant to hold that line already" ;; *) ok ;; esac
-case "${CASE_ANS//$'\n'/ } " in "refuse "*"give differently: lib/shared.js "*) ok ;; *) no "#3939 k12: a push main's hooks blame for a line a dropping merge driver took out is refused here, with the driver's file named (got: ${CASE_ANS:-nothing})" ;; esac
+case "${CASE_ANS//$'\n'/ } " in "refuse "*"give differently: lib/shared.js "*) ok ;; *) no "#3939 k12: a push blamed, from the checkout's merge, for a line a dropping merge driver took out is refused, with the driver's file named (got: ${CASE_ANS:-nothing})" ;; esac
 case_of k13 "a merge driver that fails" differs s_k13
-case "$CASE_MAINS" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 k13 fixture: the checkout's merge was meant to keep the pushed file, so main's hooks read main's own line as added" ;; esac
+case "$CASE_MAINS" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 k13 fixture: the checkout's merge was meant to keep the pushed file, so a gate judging from it reads main's own line as added" ;; esac
 case "$(added "$T/work" "$PLAIN" HEAD)" in *"+export const s8 = 80;"*) no "#3939 k13 fixture: the plain merge was meant to hold main's line already" ;; *) ok ;; esac
-case "${CASE_ANS//$'\n'/ } " in "refuse "*"give differently: lib/shared.js "*) ok ;; *) no "#3939 k13: a push main's hooks blame for a line of main's own under a failing merge driver is refused here, with the driver's file named (got: ${CASE_ANS:-nothing})" ;; esac
+case "${CASE_ANS//$'\n'/ } " in "refuse "*"give differently: lib/shared.js "*) ok ;; *) no "#3939 k13: a push blamed, from the checkout's merge, for a line of main's own under a failing merge driver is refused, with the driver's file named (got: ${CASE_ANS:-nothing})" ;; esac
 # A driver that prints on standard output puts its words where git prints the tree, so the
 # checkout's merge names no tree and there is nothing to compare with.
 case_of k14 "a merge driver that prints on standard output" garbled s_k14
@@ -406,7 +406,7 @@ if [ "$(rec args | tr '\n' ' ')" = "merge-tree --write-tree --no-messages $START
 else no "#3908 the merge is asked for by commit id, with no other option (got: $(rec args | tr '\n' ' '))"; fi
 if [ -n "$rec_dir" ] && [ ! -e "${rec_dir%/git}" ]; then ok
 else no "#3908 the throwaway folder is removed once the merge is answered (${rec_dir%/git} is still there)"; fi
-# The second time, the checkout is asked the same question as main's hooks ask it, to compare
+# The second time, the checkout is asked the same question with nothing held back, to compare
 # (claude-config#3939). No throwaway folder exists while it is asked, so no program the checkout's
 # merge runs can find the place the tree the gates judge from is built in.
 if [ -e "$REC/args.2" ] && [ ! -e "$REC/args.3" ]; then ok
@@ -419,7 +419,7 @@ names2=$'\n'"$(cat "$REC/names.2" 2>/dev/null)"$'\n'
 case "$names2" in
   *$'\n'GIT_DIR$'\n'*|*$'\n'GIT_OBJECT_DIRECTORY$'\n'*) no "#3939 the second merge is asked in the checkout, not in a throwaway folder (variables: $(tr '\n' ' ' <<< "$names2"))" ;;
   *$'\n'SOME_CALLER_VARIABLE$'\n'*) ok ;;
-  *) no "#3939 the second merge is asked with the caller's own variables, as main's hooks ask it (variables: $(tr '\n' ' ' <<< "$names2"))" ;;
+  *) no "#3939 the second merge is asked with the caller's own variables (variables: $(tr '\n' ' ' <<< "$names2"))" ;;
 esac
 if [ -s "$REC/folders.1" ] && [ -e "$REC/folders.2" ] && [ ! -s "$REC/folders.2" ]; then ok
 else no "#3939 no throwaway folder exists while the checkout is asked (there during the first call: $(cat "$REC/folders.1" 2>/dev/null | tr '\n' ' '); during the second: $(cat "$REC/folders.2" 2>/dev/null | tr '\n' ' '))"; fi
@@ -645,8 +645,8 @@ else
   no "#3939 fixture: the clone three commits deep was meant to hold the pushed commit and lack its parent"
 fi
 # A repository whose objects are SHA-256. The throwaway folder says nothing of the object format, so
-# git asked alone reads no object there and builds no tree. Main's hooks set main apart in such a
-# repository; here a push that merges main is refused, and the refusal names the object format.
+# git asked alone reads no object there and builds no tree. A push that merges main is refused,
+# and the refusal names the object format.
 T256="$TMPROOT/template256"
 build_template "$T256" sha256
 START256="$(git -C "$T256/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"

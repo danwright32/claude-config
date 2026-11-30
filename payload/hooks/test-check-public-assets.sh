@@ -463,13 +463,13 @@ want_code 2 "#3939 the push is refused where the checkout's merge cannot be aske
 want_says "could not be compared" "#3939 and the refusal says the two merges could not be compared"
 want_silent_on "nothing references it now" "#3939 and judges nothing there either"
 
-# Where git cannot be asked alone for the merge (claude-config#3939). Eighteen pushes: three
-# shapes of the same change in six states. Each merges main and takes away the only reference to
-# public/logo.svg in work of the branch's own that was never pushed, and main's hooks refuse all
-# eighteen. Handed a start with the file both sides changed left out, this gate read the asset as
-# unreferenced before the push and allowed four of them. No such start is built now: with git as
-# installed (norm) the asset is named, and in the five other states the push is refused before the
-# gate reads anything, in words that name the state.
+# Where git cannot be asked alone for the merge (claude-config#3939). Each shape of the change,
+# below, is pushed in each state. Each push merges main and takes away the only reference to
+# public/logo.svg in work of the branch's own that was never pushed. A start with the file both
+# sides changed left out reads to this gate as the asset being unreferenced before the push, which
+# allows the push. No such start is built: with git as installed (norm) the asset is named, and
+# in every other state the push is refused before the gate reads anything, in words that name the
+# state.
 #   only       the reference is in src/only.ts, which only the branch ever changes
 #   both       the reference is line 3 of src/shared.ts, which the pushed commit and main each changed
 #   mergeheld  as both, and the own edit is made in the merge commit itself
@@ -539,7 +539,7 @@ for ua_shape in only both mergeheld; do
          if [ -n "$ua_bin" ]; then ok; else bad "$ua_what fixture: the stand in for the state could not be made"; fi
          PATH="$ua_bin:$PATH" run_hook "$W" "git push" ;;
     esac
-    want_code 2 "$ua_what: the push is refused, as main's hooks refuse it"
+    want_code 2 "$ua_what: the push is refused"
     want_silent_on "already unreferenced before this push" "$ua_what: the asset is not read as dead before the push"
     if [ "$ua_state" = norm ]; then
       want_says "public/logo.svg: nothing references it now" "$ua_what: the refusal names the asset"

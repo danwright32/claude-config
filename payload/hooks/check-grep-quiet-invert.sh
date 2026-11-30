@@ -92,9 +92,10 @@ else
 fi
 # A line is this push's only when the branch itself adds it (claude-config#3015): what a merge of
 # the default branch brought in is set apart by the shared answer every push gate reads, and a line
-# the conflict resolution adds is still judged. When it cannot be set apart the whole range is read
-# as before, and the refusal says why. Where a local git setting changes how this checkout merges,
-# ps_set_apart refuses the push itself.
+# the conflict resolution adds is still judged. Where that merge cannot be worked out from the
+# repository's objects alone, or this checkout answers differently from them, ps_set_apart refuses
+# the push itself. The whole range is read, and the refusal says why, only where git cannot say
+# whether the push merges the default branch (none is known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then

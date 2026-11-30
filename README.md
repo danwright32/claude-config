@@ -5081,7 +5081,7 @@ reads: on 2026-11-28 the review of pull request 3907 made up such a push and the
 through, where the same push without the driver was refused. So `ps_merged_apart` asks git inside
 a throwaway git folder that holds no settings, attributes, refs, grafts or shallow file, hands it
 none of the caller's variables, and has it read and write the repository's own objects. While git
-answers there, the three history questions before the merge go the same way (whether the range
+answers there, the history questions before the merge go the same way (whether the range
 holds a merge, which commit of main was merged, whether the pushed commit already held it), and
 what decides the answer from outside is the objects, the two names read in the checkout (HEAD and
 the default branch's remote tracking ref), and which git PATH finds. Where the range starts is
@@ -5089,15 +5089,14 @@ found before any of that, in the checkout. Its first read, the commit the upstre
 come from, is asked with replace refs off, so a replace ref that stands HEAD in for the pushed
 commit cannot move the start past the branch's own commits. Its other reads still follow replace
 refs (#3942): on a branch rebased since its last push, one replace ref on main's newest commit
-moves the start past the branch's own commit, on main's hooks and here alike.
+moves the start past the branch's own commit.
 
 The checkout is then asked for the same merge once, only to compare (#3939, Dan's choices on
 2026-11-29). A local merge driver can also make the checkout's merge lack a line, by dropping it
-or by failing, and a gate that judges from that merge, as the gates did before #3908, then refuses
-the branch for a line it did not write. A gate that asked git alone and nothing else allowed those
-pushes, so it was looser than the gates it replaced on two of the 127 pushes the reviews made up.
-So once the merge asked alone has answered, the throwaway folder is removed and
-`git merge-tree --write-tree --no-messages` is asked in the checkout exactly as before #3908. That
+or by failing, and a gate that judges from that merge then refuses the branch for a line it did
+not write, where a gate that asks git alone and nothing else allows the push. So once the merge
+asked alone has answered, the throwaway folder is removed and
+`git merge-tree --write-tree --no-messages` is asked in the checkout with nothing held back. That
 call writes no index and no file of the working tree; the programs it can run are the merge
 drivers and filters the checkout names. Its answer is never the tree a gate judges from:
 
@@ -5115,10 +5114,10 @@ drivers and filters the checkout names. Its answer is never the tree a gate judg
   nothing says the two merges agree, so the push is refused in the same way, saying the two
   could not be compared. Never read as no difference.
 
-No tree is built for a refusal. Leaving the differing files out of the tree was tried first and
-taken back out: for a gate that reads added lines a file left out is a file read whole, but
+No tree is built for a refusal. A tree with the differing files left out judges more only for a
+gate that reads added lines, for which a file left out is a file read whole.
 `check-public-assets.sh` takes the tree as the state before the push, reads a file left out as a
-file that held nothing, and allowed a push it refused before.
+file that held nothing, and allows a push it refuses from the merge.
 
 The refusal comes from one function, `ps_set_apart` in `lib/push-scope.sh`. Every gate that reads
 the range calls it at its top level and reads the start from three variables; where the answer is
@@ -5132,9 +5131,9 @@ Where git cannot be asked alone (no throwaway folder, git failing when asked the
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
 range is not the strict side by itself: a line the branch puts back that main took out is in no
 diff from the pushed commit, which already held it, and it shows only against what main holds. So
-no merge is asked for there at all, and none is stood in for. The checkout is asked three history
-questions and nothing else, the three main's hooks ask there too: whether the range holds a
-merge, which commit of main was merged, and whether the pushed commit already held it. Where the
+no merge is asked for there at all, and none is stood in for. The checkout is asked about the
+history and nothing else: whether the range holds a merge, which commit of main was merged, and
+whether the pushed commit already held it. Where the
 answers say the push merges main, the push is refused outright (#3939, Dan's choice on
 2026-11-29), through `ps_set_apart` like the refusal above. Every gate says that the push merges
 main and that the merge could not be worked out from the repository's objects alone, names which
@@ -5152,22 +5151,25 @@ A push that merges nothing is untouched in every one of those states. The cost i
 which does merge main is refused from a shallow clone cut near the fork, with a git older than
 2.38, from a SHA-256 repository, and while the temporary folder cannot be used.
 
-No tree is built in place of a merge that could not be worked out. Two were, and both were taken
-back out: the pushed commit's tree with each file both sides changed left out, and, where even
-that could not be built, the empty tree. A gate that reads added lines judges more from either.
-`check-public-assets.sh` takes its start as the state before the push, so a file left out read
-as a file that held nothing: of eighteen test pushes whose own edit removes the last reference to
-a served image, all refused by main's hooks, four were allowed (git without merge-tree, the
-reference in a file both sides changed). Those eighteen are rows of
-`test-check-public-assets.sh`, and `test-push-changes.sh` fails on any call in
-`lib/push-scope.sh` that reads, changes or writes an index or hashes a tree of its own. That
-also keeps the checkout's `post-index-change` hook and the program `core.fsmonitor` names out of
-it: on 2026-11-29 the second review of pull request 3939 put a four line hook in a checkout and
-the gates, which then built a tree through an index there, judged an empty diff.
+No tree is built in place of a merge that could not be worked out: neither the pushed commit's
+tree with each file both sides changed left out, nor the empty tree. A gate that reads added
+lines judges more from either. `check-public-assets.sh` takes its start as the state before the
+push, so a file left out reads as a file that held nothing, and a push whose own edit removes the
+last reference to a served image is allowed where that reference sits in a file both sides
+changed. `test-check-public-assets.sh` holds that push in each state. A tree built through an
+index in the checkout is also whatever the checkout's `post-index-change` hook leaves in that
+index: with such a hook the gates judged an empty diff (the second review of pull request 3939,
+2026-11-29). So `test-push-changes.sh` fails on a line of `lib/push-scope.sh` that calls
+`read-tree`, `update-index`, `write-tree`, `mktree` or `hash-object` through `git` or `ps__alone`,
+the calls such a tree is built with. The scan reads those spellings and no other, and it does
+not keep every program of the checkout away from the gates. For a plain `git push` the gates run
+none. For a command that commits before it pushes, the library lists the new files that commit
+would take with `git ls-files --others`, which reads the index and runs the program
+`core.fsmonitor` names, and the checkout's `post-index-change` hook can run too.
 
 Where the checkout cannot say whether the range holds a merge or which commit of main was merged,
 or knows no default branch, the whole range is judged and the refusal says why; with no default
-branch known a line put back is still not seen, on main's hooks as here.
+branch known a line put back is still not seen.
 
 No attribute is read for the merge asked alone, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way

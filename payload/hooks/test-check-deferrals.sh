@@ -748,11 +748,11 @@ want_says "then push again" "#3939 and what to do"
 case "$MSG" in *"for now:"*) check "#3939 and judges no line from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 and judges no line from either merge" ok ;; esac
 case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
 
-# The checkout is asked for its merge too, only to compare (claude-config#3939). Main's hooks judge
-# from the checkout's merge, so a local merge driver that drops lines, or fails, makes them blame
-# the branch for a line it did not write: one the first commit already held, or one of main's own.
-# A gate that asked git alone and nothing else allowed those pushes. Where the two merges differ
-# the push is refused outright, with the setting named, and no line is judged from either.
+# The checkout is asked for its merge too, only to compare (claude-config#3939). A gate that judges
+# from the checkout's merge blames the branch, under a local merge driver that drops lines or
+# fails, for a line it did not write: one the first commit already held, or one of main's own. A
+# gate that asks git alone and nothing else allows those pushes. Where the two merges differ the
+# push is refused outright, with the setting named, and no line is judged from either.
 BASE_DEFERRAL="// the old lock is good enough for now"
 W="$(mmf_repo "$WORK/m3939d" both guide/new.md $'# New guide\n' src/shared.ts "$BASE_DEFERRAL" "$BASE_DEFERRAL")"
 if mmf_built "$W" guide/new.md && [ "$(sed -n 3p "$W/src/shared.ts" 2>/dev/null)" = "$BASE_DEFERRAL" ] \
@@ -767,7 +767,7 @@ case "$DROPPED" in
   *) check "#3939 the dropping driver answers git's plain merge" ok ;;
 esac
 run_push "$W" "git push"
-want_rc 2 "#3939 a merge driver that drops the line from the checkout's merge: the push is refused, as main's hooks refuse it"
+want_rc 2 "#3939 a merge driver that drops the line from the checkout's merge: the push is refused"
 want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the dropping driver the refusal says a local git setting changes the merge"
 want_says "a merge driver (merge.dropping.driver)" "#3939 with the dropping driver the refusal names the merge driver"
 want_says "Files the two merges give differently: src/shared.ts" "#3939 with the dropping driver the refusal names the file"
@@ -793,7 +793,7 @@ case "$KEPT" in
   *) check "#3939 the failing driver answers git's plain merge" ok ;;
 esac
 run_push "$W" "git push"
-want_rc 2 "#3939 a merge driver that fails: the push is refused, as main's hooks refuse it"
+want_rc 2 "#3939 a merge driver that fails: the push is refused"
 want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the failing driver the refusal says a local git setting changes the merge"
 want_says "a merge driver (merge.failing.driver)" "#3939 with the failing driver the refusal names the merge driver"
 want_says "Files the two merges give differently: src/shared.ts" "#3939 with the failing driver the refusal names the file"
@@ -912,9 +912,7 @@ want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "
 want_says "a replace ref (git replace -l)" "#3939 and that refusal names the replace ref"
 
 # A repository whose objects are SHA-256. Git asked alone reads no object there, so a push that
-# merges main is refused, with the object format named. Main's hooks allow this push. This row
-# records the stricter answer given today; whether to teach the throwaway folder the object
-# format is not decided here.
+# merges main is refused, with the object format named.
 W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939h clean)"
 if mmf_built "$W" guide/old.md && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 fixture builds" ok
 else check "#3939 SHA-256 fixture builds" "the repository was meant to hold SHA-256 objects and main's guide through one merge"; fi
@@ -923,10 +921,9 @@ unasked_refused "SHA-256, a push that only merged main" "git could not list the 
 want_says "git rev-parse --show-object-format" "#3939 SHA-256: the refusal says how to see the object format"
 
 # A post-index-change hook the checkout holds, which makes every index git writes there hold
-# HEAD's tree. Where git cannot be asked alone the tree the push is judged from was built through
-# an index with git asked in the checkout, so with this hook it came out as HEAD's own, the diff
-# was empty, and a deferral in the branch's own unpushed commit was read by nothing. Main's hooks
-# refuse each of these pushes.
+# HEAD's tree. A tree built through an index with git asked in the checkout comes out as HEAD's
+# own with this hook, so the diff is empty and a deferral in the branch's own unpushed commit is
+# read by nothing. Where git cannot be asked alone no tree is built: the push is refused.
 W="$(mk_merged_main m3939k both "// the retry is good enough for now")"
 mmf_index_hook "$W"
 if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W"; then check "#3939 index hook fixture builds" ok
