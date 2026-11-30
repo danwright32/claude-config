@@ -144,14 +144,20 @@ is "$(under "$W" full ps_merge_base "")" "$(git -C "$W" hash-object -t tree /dev
 
 # ---- 4. which reading a run is ----
 W="$T/agree-control/work"
-ASK='. "$0"; if ps_reading_short; then echo short; else echo "not short"; fi'
-is "$(cd "$W" && bash -c "$ASK" "$LIB")" "not short" "with nothing said, a run is not the short reading"
-is "$(cd "$W" && PS_BASE_READING="short:1" bash -c "$ASK" "$LIB")" "not short" "a reading named by a process that is not the parent is not believed"
-is "$(cd "$W" && ASK="$ASK" bash -c 'PS_BASE_READING="short:$$" bash -c "$ASK" "$0"; true' "$LIB")" "short" "a reading named by the parent is believed"
-is "$(cd "$W" && ASK="$ASK" bash -c 'PS_BASE_READING="short:$$" bash -c "bash -c \"\$ASK\" \"\$0\"; true" "$0"; true' "$LIB")" "not short" \
-  "a process the run starts that does not load the library hands the reading no further"
-is "$(cd "$W" && ASK="$ASK" LIB="$LIB" bash -c 'PS_BASE_READING="short:$$" bash -c ". \"\$LIB\"; bash -c \"\$ASK\" \"\$LIB\"; true"; true')" "not short" \
-  "a process the short run starts is not told it is a reading, even when it loads the library"
+# Four small scripts, written out so that every command this suite runs stands in a file: ask.sh
+# says which reading its process is; tell.sh names its own process as the parent of a run by short
+# names and starts the script it is handed; pass.sh starts ask.sh without loading the library;
+# load.sh loads the library and then starts ask.sh.
+printf '%s\n' '. "$BR_LIB"' 'if ps_reading_short; then echo short; else echo "not short"; fi' > "$T/ask.sh"
+printf '%s\n' 'PS_BASE_READING="short:$$" bash "$1"' 'true' > "$T/tell.sh"
+printf '%s\n' 'bash "$BR_T/ask.sh"' 'true' > "$T/pass.sh"
+printf '%s\n' '. "$BR_LIB"' 'bash "$BR_T/ask.sh"' 'true' > "$T/load.sh"
+asked() { ( cd "$W" && env BR_LIB="$LIB" BR_T="$T" "$@" ); }
+is "$(asked bash "$T/ask.sh")" "not short" "with nothing said, a run is not the short reading"
+is "$(asked PS_BASE_READING="short:1" bash "$T/ask.sh")" "not short" "a reading named by a process that is not the parent is not believed"
+is "$(asked bash "$T/tell.sh" "$T/ask.sh")" "short" "a reading named by the parent is believed"
+is "$(asked bash "$T/tell.sh" "$T/pass.sh")" "not short" "a process the run starts that does not load the library hands the reading no further"
+is "$(asked bash "$T/tell.sh" "$T/load.sh")" "not short" "a process the short run starts is not told it is a reading, even when it loads the library"
 
 # ---- 5. the two runs ----
 cat > "$T/hook.sh" <<'HOOK'

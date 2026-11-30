@@ -157,6 +157,18 @@ B="$(mktemp -d "$TMPROOT/noup.XXXXXX")"
 if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=a.txt" "$TMPROOT/rc"; then ok
 else no "a push with no upstream and the base at HEAD should carry every file (0, a.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 
+# The same repository under the reading by short names (ps_base_readings in lib/push-scope.sh),
+# with a second commit and a file staged. A command that commits before it pushes is read as it
+# was before #3906: no range, the commit it makes alone. A command that only pushes read as
+# "carries nothing" then, which every caller let through, so the newest commit is read instead.
+( cd "$B" && echo y > b.txt && git add b.txt && git commit -qm y && echo z > c.txt && git add c.txt ) >/dev/null 2>&1
+( cd "$B" && PS__BASE_READING=short && pc_resolve "git commit -m z && git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[c.txt\] start=\[\]" "$TMPROOT/rc"; then ok
+else no "by short names, a command that commits first, with no upstream and the base at HEAD, should carry the commit it makes alone (0, c.txt, no start), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+( cd "$B" && PS__BASE_READING=short && pc_resolve "git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[b.txt\] start=\[$(git -C "$B" rev-parse HEAD~1)\]" "$TMPROOT/rc"; then ok
+else no "by short names, a command that only pushes, with no upstream and the base at HEAD, should carry the newest commit (0, b.txt, from the commit before HEAD), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+
 # A new branch with no upstream, standing on a commit the remote's default branch already holds:
 # the push carries nothing and there is no upstream to say so against, which is 2, for the caller
 # to say rather than pass quietly (#736).

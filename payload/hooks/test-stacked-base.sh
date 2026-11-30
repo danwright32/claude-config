@@ -208,6 +208,25 @@ check "S2 the base has no pull request: not established, in those words" "none G
 check_not "S2 and no base is named" "base origin" "$out"
 check_eq "S2 a branch under this one that is not its base answers 2, for a refusal to say why" "2" "$rc"
 
+# The remote's default branch is never the base a branch is stacked on, whichever reading of the
+# base a run is (claude-config#3906). A local branch named origin/main sits on the first commit, and
+# origin's main has moved on to the base's head, where GitHub is made to hold an open pull request
+# for main. In a run by short names the default branch is that local branch, and origin's main must
+# still be passed over by its name.
+mk_stack s2r
+G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
+G update-ref refs/remotes/origin/main "$BASE_TIP"
+pr_json main OPEN "$BASE_TIP"
+# The one function, asked in a run by short names (lib/push-scope.sh ps_base_readings). A reading
+# is believed only from the process's parent, so a small script names itself as that parent.
+cat > "$ROOT/short.sh" <<'SHORT'
+PS_BASE_READING="short:$$" bash -c '. "$1/lib/stacked-base.sh" && sb_stacked_base "$2" ""' _ "$1" "$2"
+exit $?
+SHORT
+out="$(env PATH="$JUDGEBIN:$SYS_PATH" bash "$ROOT/short.sh" "$DIR" "$REPO" 2>&1)"
+check "S2r by short names, with a local branch named like the default branch: the base with no pull request is the one asked about" "none GitHub named no pull request for origin/base/one" "$out"
+check_not "S2r and origin's default branch is not named as the base" "base origin/main" "$out"
+
 # A read of GitHub that fails is not "no pull request": the reason says the read failed (L11).
 mk_stack s2b
 pr_json base/one OPEN "$BASE_TIP"
