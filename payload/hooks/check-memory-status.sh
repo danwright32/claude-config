@@ -141,7 +141,7 @@ LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:[[:space:]]*([^[:space:]"\'(][^[:spa
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 
-PAIRS=""      # "<key>|<file name>|<line number>|<status words>" per pair, in reading order
+PAIRS=""      # "<key>|<file name>|<line number>|<status words>|<references on the line>" per pair, in reading order
 KEYS=$'\n'    # each distinct reference once, between newlines
 SKIPPED=""    # "<file name> line(s) <numbers>" per file, for lines naming only a bare number
 skipped_n=0

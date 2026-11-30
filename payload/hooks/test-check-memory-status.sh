@@ -426,18 +426,18 @@ prose_case "prose after a part in parentheses after a space" \
   "fixture-org/notes#18" "repos/fixture-org/notes/issues/18" '"pending"'
 d="$(mem defurltight "[pr]:https://github.com/fixture-org/defs/pull/9 still open")"
 run "$d" "repos/fixture-org/defs/issues/9|0|$MERGED_PR"
-check "a definition with no space after its colon pointing at a pull request is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/9" ] && echo ok || echo "calls: $CALLS")"
+check "prose after a pull request link with no space after the colon: the link is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/9" ] && echo ok || echo "calls: $CALLS")"
 check "and the status word after it is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#9 and holds "still open"; GitHub reports it merged.')"
 # A line that starts with a bracketed word but has no colon after it is prose, and is read.
 d="$(mem bracketprose "[2026-11-01] fixture-org/defs#23 still open")"
 run "$d" "repos/fixture-org/defs/issues/23|0|$MERGED_PR"
 check "a line starting with a bracketed word and no colon is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#23 and holds "still open"; GitHub reports it merged.')"
 # A github.com pull or issues link names its repository wherever it stands, a definition's target
-# included, so it is looked up as an inline link's is. Here and in the row above, the words after
-# the link make the line prose rather than a definition, and the link is read from it either way.
+# included, so it is looked up as an inline link's is. Here and in the defurltight row above, the
+# words after the link make the line prose rather than a definition, and the link is read from it.
 d="$(mem defurl "[pr]: https://github.com/fixture-org/defs/pull/7 still open")"
 run "$d" "repos/fixture-org/defs/issues/7|0|$MERGED_PR"
-check "a definition pointing at a pull request is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/7" ] && echo ok || echo "calls: $CALLS")"
+check "prose after a pull request link: the link is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/7" ] && echo ok || echo "calls: $CALLS")"
 check "and every status word after it is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#7 and holds "still open"; GitHub reports it merged.')"
 # Only a line that starts with the label is a definition: a list item or a footnote shaped like one
 # is prose, and a reference in it is read.
