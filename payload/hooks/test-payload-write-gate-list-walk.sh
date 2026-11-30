@@ -33,6 +33,21 @@ pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 
+# Two rows walk their lists in a UTF-8 locale, where bash counts a list in characters, a letter of
+# two bytes is one of them, and the cut costs most. The locale is one this machine has: a name it
+# lacks falls back to C, where those rows would pass without having counted a character.
+. "$DIR/lib/test_bad_byte_locale.sh" || {
+  echo "FAIL: $(basename "$0"): lib/test_bad_byte_locale.sh is missing, so the rows that walk a list in a UTF-8 locale have no locale to run under."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+WALK_UTF8=yes
+WALK_LOCALE="$(bad_byte_locale)" || WALK_UTF8=no
+if [ "$WALK_UTF8" = no ]; then
+  echo "SUITE-PART-UNMEASURED #3872 the write gate's walk of a list in a UTF-8 locale (two rows: every line of 300 as it stands, and the cost of 2,000 lines): this machine lists none of the UTF-8 locales lib/test_bad_byte_locale.sh looks for, so the walk would count bytes here, never characters"
+fi
+check_utf8() { if [ "$WALK_UTF8" = yes ]; then check "$@"; fi; }
+
 if [ ! -f "$HOOK" ]; then
   echo "test-payload-write-gate-list-walk: there is no payload-write-gate.sh beside this suite at $DIR." >&2
   printf 'SUITE-NOT-RUN %s\n' "needs payload-write-gate.sh beside it"
@@ -71,7 +86,7 @@ echo "payload write gate: the walk hands back each line as it stands (claude-con
 # measured: 300 lines, some of 5,000 characters, longer than the block lines are cut off; one of
 # 70,000, longer than the part blocks are cut off; empty ones; ones that begin with the bytes the
 # gate marks a line with; a backslash, a letter of two bytes and a star.
-WALKED="$(LC_ALL=en_US.UTF-8 BASH_ENV="$FIX/list-fns.sh" bash -c '
+WALKED="$(LC_ALL="$WALK_LOCALE" BASH_ENV="$FIX/list-fns.sh" bash -c '
 nl="$(printf "\nx")"; nl="${nl%x}"
 long="$(printf "%*s" 5000 "" | tr " " y)"; part="$(printf "%*s" 70000 "" | tr " " z)"; wide="$(printf "%*s" 300 "" | tr " " w)"
 mark="$(printf "\001a\177b\\\\c\303\251 *")"
@@ -95,8 +110,8 @@ done
 [ "$back" = "$list" ] && echo "same $count" || echo "differs $count"
 ' 2>/dev/null)"
 [ "$WALKED" = "same 300" ] \
-  && check "#3872 list_next hands back every line of a list of 300 as it stands, lines longer than a block and than a part, empty ones and marked ones among them" ok \
-  || check "#3872 list_next hands back every line of a list of 300 as it stands, lines longer than a block and than a part, empty ones and marked ones among them" "the lines walked, joined again, gave '$WALKED' where 'same 300' was expected"
+  && check_utf8 "#3872 list_next hands back every line of a list of 300 as it stands, lines longer than a block and than a part, empty ones and marked ones among them" ok \
+  || check_utf8 "#3872 list_next hands back every line of a list of 300 as it stands, lines longer than a block and than a part, empty ones and marked ones among them" "the lines walked, joined again, gave '$WALKED' where 'same 300' was expected"
 # The ends of a list: none, one line, an empty line alone, and a last line that ends in a newline.
 ENDS="$(BASH_ENV="$FIX/list-fns.sh" bash -c '
 nl="$(printf "\nx")"; nl="${nl%x}"
@@ -108,7 +123,7 @@ walk ""; walk "a"; walk "$nl"; walk "a$nl"; walk "a${nl}b"; walk "a$nl${nl}b"; w
   || check "#3872 list_next walks nothing of an empty list, an empty line where one stands, and no line after a list's last newline" "seven small lists were walked as '$ENDS'"
 
 echo "payload write gate: a long list is walked in time that grows with its size, never with its size times its lines (claude-config#3872)"
-WALK_COST="$(LC_ALL=en_US.UTF-8 BASH_ENV="$FIX/list-fns.sh" WALK_LIST="$FIX/walk-list.txt" WALK_OUT="$FIX/walk-count" bash -c '
+WALK_COST="$(LC_ALL="$WALK_LOCALE" BASH_ENV="$FIX/list-fns.sh" WALK_LIST="$FIX/walk-list.txt" WALK_OUT="$FIX/walk-count" bash -c '
 nl="$(printf "\nx")"; nl="${nl%x}"
 line="$(printf "%*s" 200 "" | tr " " x)"; list=""; n=0
 while [ "$n" -lt 2000 ]; do n=$((n + 1)); list="$list$line$n$nl"; done
@@ -135,7 +150,7 @@ walk_verdict="$(awk -v cost="$WALK_COST" 'BEGIN {
     if (r < 0.01) r = 0.01
     if (w <= r * 300) print "ok"
     else printf "list_next took %.3f s at its least of three for 2000 lines of 200 characters, over 300 times the %.3f s of a loop that reads them from a file (%.0f times)\n", w, r, w / r }')"
-check "#3872 list_next walks 2,000 lines of 200 characters in under 300 times what a loop that reads them from a file takes, the least of three turns of each" "${walk_verdict:-the walk was not timed}"
+check_utf8 "#3872 list_next walks 2,000 lines of 200 characters in under 300 times what a loop that reads them from a file takes, the least of three turns of each" "${walk_verdict:-the walk was not timed}"
 echo "  timed: lines read, lines walked, three turns of the loop that reads, three of list_next: ${WALK_COST:-nothing}"
 
 echo
