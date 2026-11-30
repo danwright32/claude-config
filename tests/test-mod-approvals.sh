@@ -826,9 +826,12 @@ files_read="$(printf '%s\n' "$out" | sed -n 's/.* mods checked in .*, \([0-9][0-
   || check "payload/mods passes with the three known statements allowed by name" "exit $code: $out"
 has "0 found, 3 allowed by name" && check "and exactly three are allowed by name, no more" ok \
   || check "and exactly three are allowed by name, no more" "$out"
-has "ALLOWED BY NAME scope-modes hooks/register.ts:" && has "ALLOWED BY NAME job-watcher hooks/register.ts:" \
-  && has "ALLOWED BY NAME scope-modes hooks/overnight.ts:" \
-  && check "each printed with its file and line" ok || check "each printed with its file and line" "$out"
+allowed_as(){   # $1 = mod  $2 = file, as a pattern  $3 = route
+  printf '%s\n' "$out" | grep -qE -- "^check-mod-approvals: ALLOWED BY NAME $1 $2:[0-9]+ \[$3\] "
+}
+allowed_as scope-modes 'hooks/register\.ts' answers-allow && allowed_as job-watcher 'hooks/register\.ts' own-tool-call \
+  && allowed_as scope-modes 'hooks/overnight\.ts' holds-approve \
+  && check "each printed with its file, its line and its route" ok || check "each printed with its file, its line and its route" "$out"
 
 [ -x "$CHECK" ] && check "tools/check-mod-approvals.sh is executable" ok || check "tools/check-mod-approvals.sh is executable" "not executable"
 
