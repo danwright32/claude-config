@@ -34,8 +34,9 @@ winning; '<synthetic>' lines are not requests. A request's tokens are input + ca
 write. The starting load is the tokens of the first request whose tokens are above zero.
 
 Types are printed most runs first, then by name; a type's models by name; its runs in the order they
-started, runs starting at the same instant ordered by the row printed for them. No printed order
-depends on how a folder is listed, so the report is the same on every machine.
+started, runs starting at the same instant ordered by the row printed for them, then by the first
+line the hand check reads, then by the transcript's path under --root, which is never printed. No
+printed order depends on how a folder is listed, so the report is the same on every machine.
 
 Growth checks, per run:
 - payload: the first tool call that touches a file under payload/ (Read, Edit, Write, MultiEdit,
@@ -344,9 +345,10 @@ def main(argv):
         if not isinstance(t, str):
             untyped += 1
             t = "(untyped)"
-        proj = os.path.relpath(p, a.root).split(os.sep)[0].split("--claude-worktrees")[0]
+        rel = os.path.relpath(p, a.root)
+        proj = rel.split(os.sep)[0].split("--claude-worktrees")[0]
         r.update(type=t, finished=meta.get("finished") is True, session=p.split(os.sep)[-3], raw_first=raw_first,
-                 project="claude-config" if proj.endswith("claude-config") else proj, path=p)
+                 project="claude-config" if proj.endswith("claude-config") else proj, rel=rel)
         rows.append(r)
 
     projects = sorted({r["project"] for r in rows if r["project"] != "claude-config"})
@@ -362,14 +364,16 @@ def main(argv):
                    r["reqs"][0][1], len(r["totals"]), max(r["totals"]), r["payload_jump"], r["claude_jump"],
                    r["median_step"], r["handback"], r["finished"]))
 
-    # Every printed order is keyed on printed values alone, never on the order the folder happens to
-    # be listed in, which differs between machines. Runs starting at the same instant are ordered by
-    # the row printed for them, so two runs it cannot tell apart print the same row either way.
+    # No order may follow the order the folder happens to be listed in, which differs between
+    # machines. Runs starting at the same instant are ordered by the row printed for them, then by the
+    # first line the hand check prints, so printed values decide wherever they differ. The path under
+    # --root, never printed, comes last: every run has its own, so no two runs can swap, and runs
+    # it orders print the same lines either way.
     by = defaultdict(list)
     for r in rows:
         by[r["type"]].append(r)
     for rs in by.values():
-        rs.sort(key=lambda r: (r["started"], run_row(r)))
+        rs.sort(key=lambda r: (r["started"], run_row(r), r["raw_first"], r["rel"]))
     for t, rs in sorted(by.items(), key=lambda kv: (-len(kv[1]), kv[0])):
         fin = [r for r in rs if r["finished"]]
         firsts = [r["totals"][0] for r in rs]

@@ -307,6 +307,24 @@ check "and the other after it" $'TYPE\tzeta-type' "$out"
 check "a type's models are printed by name, not in the order their runs were read" \
   $'TYPE\talpha-type\truns=2\tfinished=2\tsessions=1\tprojects=1\tmodels={\'m-one\': 1, \'m-two\': 1}' "$out"
 
+# Two builder runs start at the same instant and print the same row, but their first assistant lines
+# differ: ht2's first request is two lines with one id, the first carrying part of the usage, and
+# ht1's is one line. The hand check prints that first line, so which run it takes must not depend on
+# the listing: the run whose first line reads lower comes first. ht1's path sorts first.
+HT="$WORK/handtie/-Users-someone-Apps-claude-config"; mkdir -p "$HT/sessllll1313/subagents" "$HT/sessmmmm1414/subagents"
+a msg_ht1 2026-10-20T10:00:00Z 0 1000 9000 > "$HT/sessllll1313/subagents/agent-ht1.jsonl"
+meta "$HT/sessllll1313/subagents/agent-ht1.jsonl" '{"agentType":"builder","finished":true}'
+{ a msg_ht2 2026-10-20T10:00:00Z 0 100 900; a msg_ht2 2026-10-20T10:00:01Z 0 1000 9000; } > "$HT/sessmmmm1414/subagents/agent-ht2.jsonl"
+meta "$HT/sessmmmm1414/subagents/agent-ht2.jsonl" '{"agentType":"builder","finished":true}'
+out="$(python3 -I "$TOOL" --root "$WORK/handtie" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs 2>&1)"; rc=$?
+exits "two runs printing the same row exit 0" 0 "$rc" "$out"
+r0="$(printf '%s\n' "$out" | grep $'^RUN\tbuilder\t0\t' | cut -f4-)"
+r1="$(printf '%s\n' "$out" | grep $'^RUN\tbuilder\t1\t' | cut -f4-)"
+check "the first of two runs at one instant prints its row" $'2026-10-20T10:00\tclaude-config\tm-one\tfirst=10000\twrite=9000\tread=1000\treqs=1\t' "$r0"
+check "and the second prints the very same row" "$r0" "$r1"
+check "the hand check takes the run whose first line reads lower, whatever the listing" \
+  $'HAND_CHECK\tbuilder\tfirst run 2026-10-20T10:00\traw_first_line=1000\tscript=10000\tDIFFERENT' "$out"
+
 # A run belongs to the window by its FIRST timestamped line, whatever its later lines say: sp1 starts
 # inside and runs past --until, sp2 starts before --since and runs into the window. sp1's first line
 # carries input tokens, which the hand check must count as the script does.
