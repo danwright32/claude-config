@@ -20,10 +20,15 @@ excepted, the rest printed as other-1, other-2 and so on), a session id or any t
 Exits 1 when no run in the window was measured, so an empty report is never read as zero. An error
 of a kind not foreseen ends the run with one line naming only its kind, and exit 2.
 
+Needs Python 3.11 or newer, the first whose datetime reads a time ending in Z. On an older one it
+prints one line on standard error naming the version needed and the version found, and exits 3,
+before reading any argument or file: run there, every run would fall outside the window.
+
 A run belongs to the window when its first timestamped line falls in it, from --since inclusive to
 --until exclusive, compared as instants: a Z or an offset on either side is honored, and a time
-with neither is read as UTC. Requests are counted once per message.id, the last line's usage winning; '<synthetic>' lines are not requests. A request's
-tokens are input + cache read + cache write. The starting load is the first request's tokens.
+with neither is read as UTC. Requests are counted once per message.id, the last line's usage
+winning; '<synthetic>' lines are not requests. A request's tokens are input + cache read + cache
+write. The starting load is the tokens of the first request whose tokens are above zero.
 
 Types are printed most runs first, then by name; a type's models by name; its runs in the order they
 started, runs starting at the same instant ordered by the row printed for them. No printed order
@@ -39,15 +44,24 @@ Growth checks, per run:
 Outcome: a SubagentHandback call; 'context line' in the hand back text or the last text written;
 the context notice ('past the context line') among the run's attachments.
 """
-import argparse
-import datetime
-import glob
-import json
-import os
-import re
-import statistics
 import sys
-from collections import Counter, defaultdict
+
+# Checked before anything else is imported or read: below 3.11 a time ending in Z, as Claude Code
+# writes every time, does not parse, so every run would count as outside the window and the report
+# would read as an honest empty one.
+if sys.version_info < (3, 11):
+    sys.stderr.write("builder-load: needs Python 3.11 or newer, and this is Python %d.%d.%d\n"
+                     % tuple(sys.version_info[:3]))
+    sys.exit(3)
+
+import argparse  # noqa: E402
+import datetime  # noqa: E402
+import glob  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+import statistics  # noqa: E402
+from collections import Counter, defaultdict  # noqa: E402
 
 sys.dont_write_bytecode = True   # no cache left in the hooks lib (#2600)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
@@ -250,7 +264,12 @@ def read_run(path):
 
 
 def main(argv):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Starting load and growth of subagent runs by agent type. Needs Python 3.11 or newer.",
+        epilog="exit codes:\n  0 runs measured\n  1 no run in the window measured\n"
+               "  2 a bad argument, or an error not foreseen\n"
+               "  3 Python older than 3.11, refused before anything is read")
     ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--since", required=True)
     ap.add_argument("--until", default="9999")

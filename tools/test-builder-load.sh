@@ -410,6 +410,30 @@ absent "with no home path" "/Users" "$out"
 absent "and no session id" "$SH_SESS" "$out"
 absent "and no traceback" "Traceback" "$out"
 
+# Below Python 3.11 a time ending in Z does not parse, which would put every run outside the window
+# and read as an honest empty one, so the tool refuses to start. pretend <version> <args> runs it as
+# its own main program with the version it reads replaced, so this needs no old Python installed.
+pretend(){ python3 -I -B -c '
+import runpy, sys
+sys.version_info = tuple(int(x) for x in sys.argv[1].split(".")) + ("final", 0)
+tool = sys.argv[2]
+sys.argv = [tool] + sys.argv[3:]
+runpy.run_path(tool, run_name="__main__")
+' "$@"; }
+so="$(pretend 3.10.14 "$TOOL" --root "$P" --since 2026-10-20T00:00:00 --runs 2>/dev/null)"; rc=$?
+exits "Python 3.10 is refused with its own exit code" 3 "$rc" "$so"
+exits "and nothing is printed on standard output" 0 "${#so}" "$so"
+se="$(pretend 3.10.14 "$TOOL" --root "$P" --since 2026-10-20T00:00:00 --runs 2>&1 >/dev/null)"
+check "and one line on standard error names the version needed and the version found" \
+  "builder-load: needs Python 3.11 or newer, and this is Python 3.10.14" "$se"
+out="$(pretend 3.10.14 "$TOOL" --root "$P" --since garbage 2>&1)"; rc=$?
+exits "the refusal comes before even the arguments are read" 3 "$rc" "$out"
+out="$(pretend 3.11.0 "$TOOL" --root "$P" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 2>&1)"; rc=$?
+exits "Python 3.11.0 runs" 0 "$rc" "$out"
+check "and measures the window" $'in_window_measured=6\tuntyped=1' "$out"
+out="$(python3 -I "$TOOL" --help 2>&1)"
+check "the help names the exit code for an old Python" "3 Python older than 3.11" "$out"
+
 # An empty transcripts folder is never a clean measurement of zero.
 mkdir -p "$WORK/empty"
 out="$(python3 -I "$TOOL" --root "$WORK/empty" --since 2026-10-20T00:00:00 2>&1)"; rc=$?
