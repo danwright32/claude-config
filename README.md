@@ -5196,8 +5196,12 @@ instead of being stopped in it; the Linux sections gate does. `test-base-reading
 that reads
 a base without that call. What it costs, only in a checkout where the readings differ: the gate's
 work is done twice, a model judge asked twice included, and that covers the first push of a
-repository nothing has been fetched into. `ps_on_default_branch` answers yes only when both readings
-do, and `ps_pending_merge_of_default` when either does. A hook that runs after the command (the
+repository nothing has been fetched into. Three questions are asked outside the two runs, by the
+push notice hook, which makes none, and by a gate before it makes them, and each answers for both
+readings: `ps_on_default_branch` answers yes only when both readings do, and
+`ps_pending_merge_of_default` and `ps_push_to_held_branch` refuse when either does. The same suite
+derives from the libraries which functions read a base under one reading, so a hook that names one
+before that call fails it. A hook that runs after the command (the
 push review) cannot refuse and reads by full names alone. `ps__unplaced_start` also leaves out a
 symbolic reference under `refs/remotes`, which can be pointed at a local branch.
 `lib/shadowed-base-fixture.sh` makes the shapes for the style, deferral, test and simplify suites

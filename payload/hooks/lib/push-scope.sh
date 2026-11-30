@@ -2095,6 +2095,16 @@ ps__on_default_branch() {   # $1 = a directory inside the repository
   return 1
 }
 
+# The remote's default branch under every reading the run answers for, one a line: its own in a
+# run that is a reading, and both, by full names first, in a run that is neither. For a question
+# whose yes is a refusal and which no second run of the hook asks again: it is asked of each line
+# and is yes when any line says yes. A reading that names no default branch leaves an empty line.
+ps__default_refs() {
+  if [ -n "${PS__BASE_READING-}" ]; then ps__default_ref; echo; return 0; fi
+  ( PS__BASE_READING=full; ps__default_ref ); echo
+  ( PS__BASE_READING=short; ps__default_ref ); echo
+}
+
 ps_merge_base() {   # $1 = the base ref, usually from ps_base_ref
   if ps_reading_short; then ps__short_merge_base "${1:-}"; return; fi
   ps__full_merge_base "${1:-}"
@@ -2154,6 +2164,15 @@ ps__full_pending_base() {   # $1 = the base ref
 # names this process's parent, so the same words in any other process's environment change nothing,
 # and it is taken out of the environment once read, so nothing this run starts is told it is a
 # reading. Every place the two readings differ asks ps_reading_short.
+#
+# A hook that makes no two runs (push-scope-notice.sh), and a gate before it makes them, still ask
+# where the default branch is, and nothing asks them again under the other reading. So the three
+# questions they ask answer for both readings in a run that is neither: ps_on_default_branch, where
+# yes means less is reviewed, is yes only when both say yes, and ps_pending_merge_of_default and
+# ps_push_to_held_branch refuse when either reading does (ps__default_refs). Beside those and what
+# ps_base_readings itself asks, a function that reaches ps_reading_short answers for one reading,
+# and test-base-readings.sh derives which functions those are and fails a hook that names one
+# before its call to ps_base_readings.
 #
 # A run that is a reading is also told how many seconds it has, which is what was left of the
 # hook's time limit when it started and where its stop is set (PS_BASE_SECONDS, believed only with
@@ -2670,12 +2689,8 @@ ps_pending_merge_of_default() {   # $1 = the command  $2 = the repository direct
   mh="$(git -C "$d" rev-parse --path-format=absolute --git-path MERGE_HEAD 2>/dev/null)" || return "$PS_NO"
   [ -f "$mh" ] || return "$PS_NO"
   # Yes is the refusal here, so a run that is neither reading of the base asks both and answers yes
-  # when either does (claude-config#3906, ps_base_readings).
-  if [ -z "${PS__BASE_READING-}" ]; then
-    defs="$(cd "$d" 2>/dev/null && { PS__BASE_READING=full; ps__default_ref; echo; PS__BASE_READING=short; ps__default_ref; echo; })"
-  else
-    defs="$(cd "$d" 2>/dev/null && ps__default_ref)"
-  fi
+  # when either does (claude-config#3906, ps__default_refs).
+  defs="$(cd "$d" 2>/dev/null && ps__default_refs)"
   while IFS= read -r def; do
     [ -n "$def" ] || continue
     while read -r sha rest; do
@@ -3581,6 +3596,9 @@ ps__push_words() {
 # Why the default branch: a worktree whose branch has no commits of its own yet stands on main's tip,
 # and every other worktree's HEAD contains main's tip, so containment alone would pass the incident
 # whenever the owner had not committed yet. With no default branch known, containment alone decides.
+# The hook that asks this makes no second run of itself under each reading of the base, so both
+# readings of the default branch are asked here, and a tip that either one holds has no commits of
+# its own (claude-config#3906).
 #
 # When the worktree list cannot be read, the name is reported as unlisted and the push is refused:
 # a check that could not be made is not one that passed, a refused push is run again once the list
@@ -3597,7 +3615,7 @@ ps_push_to_held_branch() {   # $1 = the command  $2 = the repository directory t
 # The judge ps_push_to_held_branch hands each push to: 0 with PS__SOURCE set for the first refspec it
 # refuses, 1 when it refuses none.
 ps__push_dests() {   # $1 = the repository directory
-  local dir="$1" a src dst short cur list="" listed=0 holder sent tip def
+  local dir="$1" a src dst short cur list="" listed=0 holder sent tip def defs own
   PS__SOURCE=""
   ps__push_words
   [ "$PS__PW_DRY" = 1 ] && return 1
@@ -3650,9 +3668,17 @@ ps__push_dests() {   # $1 = the repository directory
     tip="$(git -C "$dir" rev-parse --verify --quiet "refs/heads/$short^{commit}" 2>/dev/null)" || tip=""
     [ -n "$tip" ] && [ "$sent" = "$tip" ] && continue
     if [ -n "$tip" ] && git -C "$dir" merge-base --is-ancestor "$tip" "$sent" 2>/dev/null; then
-      def="$(cd "$dir" 2>/dev/null && ps__default_ref)" || def=""
-      [ -z "$def" ] && continue
-      git -C "$dir" merge-base --is-ancestor "$tip" "$def" 2>/dev/null || continue
+      # The branch has work of its own unless a default branch holds its tip. No is the refusal
+      # here, so it is no when either reading's default branch holds the tip (ps__default_refs).
+      own=1
+      defs="$(cd "$dir" 2>/dev/null && ps__default_refs)"
+      while IFS= read -r def; do
+        [ -n "$def" ] || continue
+        if git -C "$dir" merge-base --is-ancestor "$tip" "$def" 2>/dev/null; then own=0; fi
+      done <<PS_DEFS
+$defs
+PS_DEFS
+      [ "$own" = 1 ] && continue
     fi
     PS__SOURCE="held $dst"$'\x1f'"$holder"$'\x1f'"$src"$'\x1f'"$PS__PW_REMOTE"
     return 0

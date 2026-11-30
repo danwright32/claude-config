@@ -5,13 +5,15 @@
 #
 #   1. THE SCAN. Every hook that reads the base of a push says, once and at its top level, what it
 #      does where the two readings differ, before it reads a base, with the time limit it gave
-#      ps_both_readings.
+#      ps_both_readings. Which functions read a base is derived from the libraries.
 #   2. Where the reading is switched: the files that ask ps_reading_short.
 #   3. When the two readings agree, and when they do not.
 #   4. Which reading a run is, and who it believes that from.
 #   5. The two runs: both made, either refusing refuses, and a run that cannot be made or finished is
 #      a refusal that says so.
 #   6. What a refusal says about how the readings differ, and which repair it names.
+#   7. The commit message check, where the upstream is a local branch.
+#   8. The questions a hook asks outside the two runs, which answer for both readings.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -40,9 +42,103 @@ trap 'rm -rf "$T"' EXIT
 . "$DIR/lib/shadowed-base-fixture.sh"
 
 # ---- 1. the scan ----
-READERS='ps_base_ref|ps_merge_base|ps_pending_base|ps_pushed_base|ps_merged_apart|ps__default_ref|ps__base_merge_base|pc_resolve|wnm_push_messages|sb_stacked_base'
+# Who reads a base is derived from the libraries, never listed by hand: a list is exactly as long
+# as what its writer thought of. The two readings differ where a function asks ps_reading_short. A
+# function that names one of those reaches a reading, and so does one that names it, and so on.
+# The chain ends at a function that asks which reading the run is (it names PS__BASE_READING):
+# that one answers by itself for a run that is neither reading, so a hook may call it with no
+# second run. Those are printed apart, for the check below that each is known and has rows.
+derive_readers() {  # <library file>...  ->  "readers a|b", "settled a b", and "stray <file>:<line>" for a line outside any function that names a reader
+  awk '
+    function words(s,   n, a, i, out) {
+      n = split(s, a, /[^A-Za-z0-9_]+/); out = " "
+      for (i = 1; i <= n; i++) if (a[i] != "") out = out a[i] " "
+      return out
+    }
+    FNR == 1 { cur = "" }
+    /^[[:space:]]*#/ { next }
+    match($0, /^[A-Za-z_][A-Za-z0-9_]*\(\)[[:space:]]*\{/) {
+      cur = $0; sub(/\(\).*$/, "", cur)
+      rest = substr($0, RLENGTH + 1)
+      # What follows the brace on its line is a comment, or the body of a one line function.
+      if (rest ~ /^[[:space:]]*#/) rest = ""
+      if (!(cur in body)) order[++nf] = cur
+      body[cur] = body[cur] words(rest)
+      if (rest ~ /\}[[:space:]]*$/) cur = ""
+      next
+    }
+    cur != "" && /^\}/ { cur = ""; next }
+    cur != "" { body[cur] = body[cur] words($0); next }
+    { loose[++nl] = FILENAME ":" FNR; loosew[nl] = words($0) }
+    END {
+      for (i = 1; i <= nf; i++) if (index(body[order[i]], " PS__BASE_READING ")) settled[order[i]] = 1
+      n = 0
+      for (i = 1; i <= nf; i++) {
+        f = order[i]
+        if (!(f in settled) && index(body[f], " ps_reading_short ")) { reads[f] = 1; list[++n] = f }
+      }
+      for (k = 1; k <= n; k++) {
+        m = " " list[k] " "
+        for (i = 1; i <= nf; i++) {
+          f = order[i]
+          if (!(f in reads) && !(f in settled) && index(body[f], m)) { reads[f] = 1; list[++n] = f }
+        }
+      }
+      printf "readers "
+      for (k = 1; k <= n; k++) printf "%s%s", (k > 1 ? "|" : ""), list[k]
+      printf "\nsettled"
+      for (i = 1; i <= nf; i++) {
+        f = order[i]
+        if (!(f in settled)) continue
+        hit = index(body[f], " ps_reading_short ")
+        for (k = 1; k <= n && !hit; k++) hit = index(body[f], " " list[k] " ")
+        if (hit) printf " %s", f
+      }
+      printf "\n"
+      for (j = 1; j <= nl; j++) {
+        for (k = 1; k <= n; k++) if (index(loosew[j], " " list[k] " ")) { print "stray " loose[j]; break }
+      }
+    }' "$@"
+}
+LIBS=()
+for f in "$DIR"/lib/*.sh; do
+  case "${f##*/}" in test-*|test_*) continue ;; esac
+  LIBS+=("$f")
+done
+READERS=""; SETTLED=""; STRAY=""
+while IFS= read -r line; do
+  case "$line" in
+    "readers "*) READERS="${line#readers }" ;;
+    settled*) SETTLED="${line#settled}" ;;
+    "stray "*) STRAY="$STRAY ${line#stray }" ;;
+  esac
+done <<DERIVED
+$(derive_readers "${LIBS[@]}")
+DERIVED
+is "$STRAY" "" "no line of a library outside a function names a reader of a base, where the derivation would not see who runs it"
+# The derivation is only a check while it finds the readers that were once listed here by hand.
+for n in ps_base_ref ps_merge_base ps_pending_base ps_pushed_base ps_merged_apart ps__default_ref ps__base_merge_base pc_resolve wnm_push_messages sb_stacked_base; do
+  case "|$READERS|" in *"|$n|"*) ok ;; *) no "the derivation does not find $n, which reads the base of a push" ;; esac
+done
+is "$SETTLED" " ps_on_default_branch ps__default_refs ps__readings_agree ps__readings_how ps_base_readings" \
+  "the functions that answer for both readings in a run that is neither (a new one is a new place a hook may ask with no second run, and needs rows of its own)"
+# The derivation itself, on a small library: a chain of readers, a function that settles the
+# question, one that only calls it, and a line outside any function.
+mkdir -p "$T/derive"
+printf '%s\n' 'ps_reading_short() { [ "${PS__BASE_READING-}" = short ]; }' \
+  'd_default() {' '  if ps_reading_short; then echo short; else echo full; fi' '}' \
+  'd_reader() {   # PS__BASE_READING is named here in a comment alone' '  d_default' '}' \
+  'd_far() { d_reader; }' \
+  'd_both() {' '  if [ -z "${PS__BASE_READING-}" ]; then ( PS__BASE_READING=full; d_default ); ( PS__BASE_READING=short; d_default ); return; fi' '  d_default' '}' \
+  'd_asks_both() { d_both; }' \
+  'd_other() { echo nothing; }' > "$T/derive/lib.sh"
+is "$(derive_readers "$T/derive/lib.sh" | tr '\n' ';')" "readers d_default|d_reader|d_far;settled d_both;" \
+  "derivation: the readers are the chain up from ps_reading_short, and it ends at the function that asks which reading the run is"
+printf '%s\n' 'd_far' >> "$T/derive/lib.sh"
+has "$(derive_readers "$T/derive/lib.sh")" "stray $T/derive/lib.sh:15" "derivation: a reader named outside any function is said, with its line"
+
 scan_hook() {  # <file>  ->  why it is wrong, or "reads" when it reads a base and is right, or nothing
-  awk -v readers="$READERS" '
+  awk -v readers="ps_reading_short|$READERS" '
     /^[[:space:]]*#/ { next }
     /declare -F/ { next }
     /^ps_both_readings "\$payload" [0-9]+( after)?[[:space:]]*$/ { both = $3; both_after = ($4 == "after") }
@@ -89,9 +185,13 @@ printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30 after' 'pc_resolve 
 printf '%s\n' "$TOP" "$BOTH" 'if true; then' '  ps_base_readings "$payload" 30' 'fi' 'pc_resolve "$cmd"' > "$T/scan/nested.sh"
 printf '%s\n' "$TOP" "$BOTH" '# ps_base_readings "$payload" 30' 'wnm_push_messages "$cmd"' > "$T/scan/commented.sh"
 printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30' 'ps_base_readings "$payload" 30' 'pc_resolve "$cmd"' > "$T/scan/twice.sh"
+printf '%s\n' "$TOP" "$BOTH" 'found="$(ps_push_to_held_branch "$cmd" "$dir")"' 'ps_on_default_branch "$top" && exit 0' 'def="$(ps_pending_merge_of_default "$cmd" "$dir")"' > "$T/scan/asks-both.sh"
+printf '%s\n' "$TOP" "$BOTH" 'if ps_reading_short; then exit 0; fi' > "$T/scan/asks-which.sh"
+printf '%s\n' "$TOP" "$BOTH" 'ps__on_default_branch "$top" && exit 0' > "$T/scan/one-reading.sh"
 for n in right right-dir right-after; do is "$(scan_hook "$T/scan/$n.sh")" reads "scan: $n.sh is right"; done
 is "$(scan_hook "$T/scan/no-reader.sh")" "" "scan: a hook that reads no base is passed over"
-for n in missing late other-limit after-on-a-gate nested commented twice; do
+is "$(scan_hook "$T/scan/asks-both.sh")" "" "scan: a hook that asks only the questions that answer for both readings needs no second run"
+for n in missing late other-limit after-on-a-gate nested commented twice asks-which one-reading; do
   case "$(scan_hook "$T/scan/$n.sh")" in ""|reads) no "scan: $n.sh is not flagged" ;; *) ok ;; esac
 done
 
@@ -474,6 +574,34 @@ for way in tag none; do
     is "$NRC" 0 "the same merge with no name in the way is a merge of another branch, and is let through"
   fi
 done
+
+# The same hook refuses a push of this worktree's commits onto a branch another worktree holds,
+# unless that branch has work of its own, which is asked of the default branch. The other branch
+# stands one commit past the remote's default branch, and a name in the way sits past it again.
+for way in default-tag default-branch control; do
+  W="$(sbf_held_repo "$T/held-$way" src/held.ts $'// a held line\n')"
+  if sbf_apply "$W" "$way"; then ok; else no "held, $way: the fixture does not hold"; fi
+  sbf__git "$W" worktree add -q "$T/held-$way/wt" -b other HEAD~1 >/dev/null 2>&1
+  is "$(git -C "$T/held-$way/wt" symbolic-ref --quiet --short HEAD 2>/dev/null)" other "held, $way: another worktree has the branch other checked out"
+  notice "git push origin HEAD:other" "$W"
+  if [ "$way" = control ]; then
+    is "$NRC" 0 "held, control: the other branch has a commit of its own under the one reading there is, and the push that builds on it is let through"
+  else
+    is "$NRC" 2 "held, $way: by short names the other branch has no commit of its own, so the push onto it is refused though by full names it has one"
+    has "$NERR" "checked out in another worktree" "held, $way: and the refusal says another worktree holds the branch"
+  fi
+done
+# The other way about: the other branch stands on the remote's default branch, with nothing of its
+# own, and by short names the default branch is a commit that shares no history with it.
+W="$(sbf_held_repo "$T/held-full" src/held.ts $'// a held line\n')"
+sbf__git "$W" worktree add -q "$T/held-full/wt" -b other refs/remotes/origin/main >/dev/null 2>&1
+notice "git push origin HEAD:other" "$W"
+is "$NRC" 2 "held, nothing of its own: with one reading the push onto the other branch is refused"
+apart="$(sbf__git "$W" commit-tree -m apart "$(git -C "$W" hash-object -t tree /dev/null)" 2>/dev/null)"
+sbf__git "$W" tag origin/main "$apart" >/dev/null 2>&1
+is "$(under "$W" short ps__default_ref)" refs/tags/origin/main "held, nothing of its own: by short names the default branch is now the tag"
+notice "git push origin HEAD:other" "$W"
+is "$NRC" 2 "held, nothing of its own: it is still refused where only the reading by full names says so"
 
 echo "SUITE-RESULT passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

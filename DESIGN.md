@@ -3010,8 +3010,9 @@ of those than two other starts do does not exist in general, so "never less" was
 pushes somebody had thought to try.
 
 So the first way is the one taken. `ps_base_readings` runs the gate's own file once per reading
-and refuses when either run refuses. That the result refuses whenever main's reading refuses now
-follows from the shape and not from a list of pushes: the run by short names is a whole gate in
+and refuses when either run refuses. That a gate making the two runs refuses whenever main's
+reading refuses now follows from the shape and not from a list of pushes (a question asked outside
+the two runs is taken up further down): the run by short names is a whole gate in
 which the library answers as it did before (`ps__short_*`, the code as it stood, each short name
 handed on as the full name git resolves it to, so that git is asked about the same reference main
 asked about), and its refusal is the answer. One case of that run is narrowed on purpose
@@ -3062,10 +3063,22 @@ the refusal of the answering run, and under it which reading that was, what the 
 what differs in this
 checkout, and the repair where one applies (a local branch or tag that answers for a short name
 is named with the command that renames or deletes it; `git remote set-head origin --auto` is named
-only where `origin/HEAD` is what differs). Two questions that are yes or no are answered inside
+only where `origin/HEAD` is what differs). Three questions that are yes or no are answered inside
 the library with no second run: `ps_on_default_branch` is yes only when both readings say so, since
-yes there means less is reviewed, and `ps_pending_merge_of_default` is yes when either does. A hook
-that runs after the command cannot refuse, and reads by full names alone.
+yes there means less is reviewed, and `ps_pending_merge_of_default` and `ps_push_to_held_branch`
+refuse when either reading does. A hook that runs after the command cannot refuse, and reads by
+full names alone.
+
+The third of those questions was found by the third review, on a hook the earlier comparisons with
+main had left out. The push notice hook makes no two runs, and its check of a push onto a branch
+another worktree holds asked the default branch by full names alone, so with a tag or local branch
+named like the default branch on the other branch's tip it let through a push main refuses. So the
+claim above holds for a gate that makes the two runs, and for a question asked outside them only
+because that question asks both readings itself. Who is which is no longer a list somebody keeps:
+`test-base-readings.sh` derives, from the libraries, every function that reaches
+`ps_reading_short` without first asking which reading the run is, and fails a hook that names one
+with no call to `ps_base_readings` before it. The functions that do ask which reading the run is
+are few, the suite holds their names, and each has rows in a checkout where the readings differ.
 
 What the config settings showed is also gone with the tree: the new code compares names and commit
 ids and never text a diff printed. The git calls it makes are `symbolic-ref`, `rev-parse`,
