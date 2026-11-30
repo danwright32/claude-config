@@ -780,6 +780,8 @@ test('#3932: a merge opens its call where the text holds one cd joined by && or 
     { typed: `${MERGE} &| echo x` },
     { typed: `${MERGE} && true & echo x` },
     { typed: `${MERGE} || true & echo x` },
+    { typed: `${MERGE} && true &! echo x` },
+    { typed: `${MERGE} || true &| echo x` },
     { typed: `${MERGE}; sleep 1 & echo x` },
     { typed: `${MERGE}\ntrue &\necho x` },
     { typed: `${MERGE} && true &> log` },
