@@ -280,6 +280,9 @@ is "$(asked PS_BASE_SECONDS=44 bash "$T/ask-seconds.sh" 2>&1)" nothing "seconds 
 cat > "$T/hook.sh" <<'HOOK'
 #!/usr/bin/env bash
 . "$BR_LIB"
+# A row about the time limit sets the clock: the seconds spent are what the row says they are,
+# however long the machine took to start this hook, so what is left is the same on every run.
+if [ -n "${BR_ELAPSED-}" ]; then ps__elapsed() { printf '%s' "$BR_ELAPSED"; }; fi
 payload="$(cat)"
 cd "$BR_REPO" || exit 9
 [ -z "${BR_BOTH-}" ] || PS_BASE_BOTH=1
@@ -316,7 +319,8 @@ run_hook() {  # <work> [VAR=value ...]  ->  RC, OUT, ERR, LOG
   rm -f "$T/log"
   OUT="$(env BR_LIB="$LIB" BR_REPO="$w" BR_LOG="$T/log" "$@" bash "$T/hook.sh" <<< '{"tool_input":{"command":"git push"}}' 2> "$T/err")"; RC=$?
   ERR="$(cat "$T/err")"
-  LOG="$(tr '\n' ',' < "$T/log" 2>/dev/null)"
+  LOG=""
+  if [ -f "$T/log" ]; then LOG="$(tr '\n' ',' < "$T/log")"; fi
 }
 CONTROL="$T/agree-control/work"
 LOCAL="$T/agree-local-upstream/work"
@@ -330,6 +334,8 @@ is "$ERR" "" "both allowing says nothing more"
 run_hook "$LOCAL" BR_NOTE=short
 is "$RC $OUT" "0 out full" "a notice from the short reading does not change the answer"
 has "$ERR" "noticed under short" "and the notice is passed on"
+has "$ERR" "what stands above is from the reading by short names" "with a line under it saying which reading's words they are"
+has "$ERR" "The reading by full names allowed the push as well" "and that the other reading allowed the push too"
 run_hook "$LOCAL" BR_NOTE="short full"
 has "$ERR" "noticed under short" "where each reading gave a notice of its own, the short reading's is passed on"
 has "$ERR" "noticed under full" "and so is the full reading's"
@@ -371,14 +377,18 @@ is "$RC" 0 "and the exit is the one Claude Code reads a denial from"
 run_hook "$LOCAL" BR_LIMIT=abc
 is "$RC $LOG" "2 " "a hook that does not say how long it may take judges nothing, and refuses"
 has "$ERR" "BLOCKED" "and says so"
-run_hook "$LOCAL" BR_LIMIT=6 BR_SLOW=short
+run_hook "$LOCAL" BR_LIMIT=6 BR_ELAPSED=1 BR_SLOW=short
 is "$RC" 2 "a reading that does not finish in the time it has is a refusal"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
 lacks "$LOG" "never stopped" "and the run was ended by the stop, not by itself"
-run_hook "$LOCAL" BR_LIMIT=8 BR_SLOW=full
+run_hook "$LOCAL" BR_LIMIT=8 BR_ELAPSED=1 BR_SLOW=full
 is "$RC" 2 "the second reading not finishing is a refusal too"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
 lacks "$LOG" "never stopped" "and that run was ended by the stop too"
+# With the clock set past what a run needs, the run is never started, and the refusal says that.
+run_hook "$LOCAL" BR_LIMIT=6 BR_ELAPSED=5
+is "$RC $LOG" "2 " "a hook with too little of its limit left starts neither reading, and refuses"
+has "$ERR" "By the time the reading by short names could start, 5 of the 6 seconds this gate has were spent" "and the refusal says how much of the limit was spent"
 run_hook "$LOCAL" BR_AFTER=1
 is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is judged once"
 # A gate that hands over the repository's directory and has none hands over nothing: the checkout
@@ -435,7 +445,7 @@ run_hook "$LOCAL" BR_BOTH=1 BR_REFUSE=short BR_ERROR=full
 is "$RC" 2 "both: a short refusal stands over the full reading's error"
 has "$ERR" "refused under short" "both: and the refusal is the short run's own"
 has "$ERR" "the reading by full names ended on an error (exit 1) and refused nothing" "both: and the note says what the full reading did"
-run_hook "$LOCAL" BR_BOTH=1 BR_LIMIT=8 BR_REFUSE=short BR_SLOW=full
+run_hook "$LOCAL" BR_BOTH=1 BR_LIMIT=8 BR_ELAPSED=1 BR_REFUSE=short BR_SLOW=full
 is "$RC" 2 "both: a short refusal stands where the full reading did not finish"
 has "$ERR" "refused under short" "both: and the refusal is the short run's own"
 has "$ERR" "the reading by full names did not finish" "both: and the note says the full reading did not finish"
@@ -465,7 +475,7 @@ is "$(kept bothshort)" "kept short," "both, the short reading alone refusing: wh
 run_hook "$LOCAL" BR_KEEP="$K/quiet" BR_QUIET=full
 is "$RC $OUT" "0 out short" "where the short reading's output is the answer"
 is "$(kept quiet)" "kept short," "what is kept is the short reading's too"
-run_hook "$LOCAL" BR_KEEP="$K/late" BR_LIMIT=6 BR_SLOW=short
+run_hook "$LOCAL" BR_KEEP="$K/late" BR_LIMIT=6 BR_ELAPSED=1 BR_SLOW=short
 is "$RC" 2 "a reading stopped at the time limit refuses"
 is "$(kept late)" "" "and nothing is kept of a push that no reading answered for"
 run_hook "$LOCAL" BR_KEEP="$K/nowhere/deep/file"
@@ -507,6 +517,16 @@ for state in $SBF_DEFAULT_LOST; do
 done
 run_hook "$T/agree-no-base/work" BR_REFUSE=full
 has "$ERR" "holds nothing of the remote" "no-base: the refusal says there is nothing of the remote to compare against"
+# The upstream was deleted on the remote and pruned here. git then hands back the question it was
+# asked in place of the upstream's short name, which is no name to show a person.
+W="$(sbf_held_repo "$T/upstream-gone" src/held.ts $'// a held line\n')"
+sbf__git "$W" update-ref -d refs/remotes/origin/feat >/dev/null 2>&1
+if [ "$(git -C "$W" config --get branch.feat.merge)" = refs/heads/feat ] && ! git -C "$W" rev-parse --verify --quiet refs/remotes/origin/feat >/dev/null 2>&1; then ok
+else no "upstream gone: the fixture does not hold"; fi
+run_hook "$W" BR_REFUSE=short
+is "$RC" 2 "upstream gone: the two readings differ and the refusal stands"
+has "$ERR" "This branch's upstream, feat on origin, names no commit in this checkout" "upstream gone: the refusal names the branch that is gone"
+lacks "$ERR" "@{u}" "upstream gone: it does not show the question git was asked as if it were a name"
 
 # ---- 7. the commit message check, where the upstream is a local branch ----
 # The fixture's branch has one commit origin/feat holds and one nothing on the remote holds. With a

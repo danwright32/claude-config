@@ -2352,7 +2352,7 @@ ps__in_the_way() {   # $1 = the short name  $2 = what git resolves it to, in ful
 # says only what git answered just now, and a repair is named only where the reference it removes
 # or resets was read.
 ps__readings_how() {
-  local fd sd fb sb s sym up out=""
+  local fd sd fb sb s sym up cur gone rem out=""
   fd="$(PS__BASE_READING=full; ps__default_ref)"; sd="$(PS__BASE_READING=short; ps__default_ref)"
   fb="$(PS__BASE_READING=full; ps_base_ref)"; sb="$(PS__BASE_READING=short; ps_base_ref)"
   if [ "$fd" != "$sd" ]; then
@@ -2370,12 +2370,23 @@ ps__readings_how() {
   fi
   if [ "$fb" != "$sb" ] && { [ "$fb" != "$fd" ] || [ "$sb" != "$sd" ]; }; then
     s="$(ps__short_base_ref)"
-    out="$out By full names the base of this push is ${fb:-not known}. By its short name it is ${s:-not known}"
-    if [ -n "$s" ]; then
-      if git rev-parse --verify --quiet "$sb^{commit}" >/dev/null 2>&1; then out="$out, which git resolves to $sb"
-      else out="$out, which names no commit"; fi
+    out="$out By full names the base of this push is ${fb:-not known}."
+    if [ "$s" = '@{u}' ]; then
+      # git hands the question back in place of a name when the upstream set for the branch is
+      # not a reference this checkout holds, and a short name that is the question tells nobody
+      # which branch that was.
+      cur="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"
+      gone="$(git config --get "branch.$cur.merge" 2>/dev/null)"
+      rem="$(git config --get "branch.$cur.remote" 2>/dev/null)"
+      out="$out This branch's upstream, ${gone#refs/heads/} on ${rem:-its remote}, names no commit in this checkout (the branch is gone from the remote, or was never fetched), so by short names the push is its newest commit alone."
+    else
+      out="$out By its short name it is ${s:-not known}"
+      if [ -n "$s" ]; then
+        if git rev-parse --verify --quiet "$sb^{commit}" >/dev/null 2>&1; then out="$out, which git resolves to $sb"
+        else out="$out, which names no commit"; fi
+      fi
+      out="$out.$(ps__in_the_way "$s" "$sb")"
     fi
-    out="$out.$(ps__in_the_way "$s" "$sb")"
   fi
   if ! ps__placed "$fb"; then
     up="$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
@@ -2519,8 +2530,13 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   # Both allowed. What the run by short names said on the way is what was said before, a notice
   # that a gate could not judge included, so it is not lost where the run by full names said
   # something else: its standard error is passed on first, and its standard output where the other
-  # printed none (one answer at most may stand on standard output).
-  if ! cmp -s "$work/err.short" "$work/err.full"; then cat "$work/err.short" >&2 2>/dev/null; fi
+  # printed none (one answer at most may stand on standard output). Its words are true of its
+  # reading alone (a gate that skipped by short names may have judged by full names), so a line
+  # under them says whose they are.
+  if [ -s "$work/err.short" ] && ! cmp -s "$work/err.short" "$work/err.full"; then
+    cat "$work/err.short" >&2 2>/dev/null
+    printf 'NOTE: %s: what stands above is from the reading by short names, which is how the base of a push was read before (claude-config#3906). The reading by full names allowed the push as well, and whatever it said follows.\n' "$name" >&2
+  fi
   if [ ! -s "$work/out.full" ] && [ -s "$work/out.short" ]; then
     ps__keep_write "$work/kept.short" "$name"
     cat "$work/out.short" 2>/dev/null; cat "$work/err.full" >&2 2>/dev/null
