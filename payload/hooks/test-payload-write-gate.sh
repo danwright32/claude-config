@@ -1492,16 +1492,19 @@ if [ "$STAGED" = small ] && here_doc_unmade "${#LONGS}"; then
   refused "$_w a removal of the config folder is refused"
   small_files_only "$FIX/dev" "$(bash_json "rm payload/hooks/a.sh && find $L24 -type d -name __pycache__ -exec rm -rf {} +" "$FIX/dev")"
   refused "$_w a removal of a file under the config folder is refused"
-  # The list that asks whether any destination's real path is wanted: a write through a link that
-  # lives outside the config folder is refused only by its real path.
+  # The list that asks whether any destination's real path is wanted. A link to a FILE, kept in a
+  # folder outside every checkout: its words place it nowhere at risk, and a link to a folder
+  # would be seen through by the judging of the words, so only the real path refuses this one.
   _w="#3872 able to write no file over 1 KB, beside a find over five long paths,"
-  mkdir -p "$FIX/elsewhere" "$FIX/dev/payload/hooks"
-  ln -s "$FIX/dev/payload/hooks" "$FIX/elsewhere/hooks-by-link"
-  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/hooks-by-link/x.sh; find $LONGS -delete" "$FIX/dev")"
-  refused "#3872 control: with room for every file, a write through a link into the config folder beside that find is refused"
-  small_files_only "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/hooks-by-link/x.sh; find $LONGS -delete" "$FIX/dev")"
-  refused "$_w a write through a link into the config folder is refused"
-  rm -f "$FIX/elsewhere/hooks-by-link"
+  mkdir -p "$FIX/elsewhere"
+  ln -s "$FIX/dev/payload/LESSONS.md" "$FIX/elsewhere/lessons-by-link"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/lessons-by-link; find $LONGS -delete" "$FIX/dev")"
+  refused "#3872 control: with room for every file, a write through a link to a file under the config folder beside that find is refused"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/lessons-not-a-link; find $LONGS -delete" "$FIX/dev")"
+  allowed "#3872 control: and a write to a file beside the link, which is no link, is allowed, so only the real path refused it"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/lessons-by-link; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a write through a link to a file under the config folder is refused"
+  rm -f "$FIX/elsewhere/lessons-by-link"
   # The list of folders the note before a call is taken for.
   PREPOST_UNDER=small_room prepost PreToolUse "python3 $FIX/w.py; find $LONGS -delete" "$FIX/dev" big1
   allowed "$_w a script file run from the checkout is not refused before it runs"
