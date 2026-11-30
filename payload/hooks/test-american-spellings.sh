@@ -127,8 +127,8 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/american-spellings.XXXXXXXX")"; trap 'rm -rf "
 # A British form is flagged, by file, line and word, and the scan fails.
 printf 'line one is fine\nthe behaviour of a guard, and its colour\n' > "$TMP/british.md"
 out="$(scan "$TMP" "" "$TMP/british.md")"; rc=$?
-check_eq "a British form is named with its file, line and word" "british.md:2: behaviour
-british.md:2: colour" "$out"
+want="$(printf 'british.md:2: behaviour\nbritish.md:2: colour')"
+check_eq "a British form is named with its file, line and word" "$want" "$out"
 check_eq "and the scan fails on it" 1 "$rc"
 
 # Every family the rule names is caught.
@@ -178,8 +178,8 @@ printf 'its colour\n' > "$TMP/tree/skills/mine/SKILL.md"
 printf 'organised\n' > "$TMP/tree/skills/mine/references/more.md"
 printf 'colour = 1\n' > "$TMP/tree/skills/mine/tool.py"
 files="$(HELD_FILES="" held_files "$TMP/tree" | sed "s|^$TMP/tree/||")"
-check_eq "a copied skill is not held, and a skill written here is, Markdown only" "skills/mine/SKILL.md
-skills/mine/references/more.md" "$files"
+want="$(printf 'skills/mine/SKILL.md\nskills/mine/references/more.md')"
+check_eq "a copied skill is not held, and a skill written here is, Markdown only" "$want" "$files"
 
 # A file named in HELD_FILES is held and scanned like a skill's file.
 printf 'the behaviour\n' > "$TMP/tree/CLAUDE.md"
@@ -202,8 +202,9 @@ check_eq "every copied skill named exists" "" "$missing"
 held="$(held_files "$ROOT")"
 count="$(printf '%s\n' "$held" | grep -c .)"
 check_eq "the held file list is not empty" "yes" "$([ "${count:-0}" -gt 20 ] && echo yes || echo "only ${count:-0} files")"
-check_eq "the shared rule file CLAUDE.md is held" "yes" "$(printf '%s\n' "$held" | grep -qxF "$ROOT/CLAUDE.md" && echo yes || echo no)"
-check_eq "the lessons library LESSONS.md is held" "yes" "$(printf '%s\n' "$held" | grep -qxF "$ROOT/LESSONS.md" && echo yes || echo no)"
+printf '%s\n' "$held" > "$TMP/held.txt"
+check_eq "the shared rule file CLAUDE.md is held" "yes" "$(grep -qxF "$ROOT/CLAUDE.md" "$TMP/held.txt" && echo yes || echo no)"
+check_eq "the lessons library LESSONS.md is held" "yes" "$(grep -qxF "$ROOT/LESSONS.md" "$TMP/held.txt" && echo yes || echo no)"
 out="$(printf '%s\n' "$held" | tr '\n' '\0' | AS_ROOT="$ROOT" AS_EXEMPT="$EXEMPT" xargs -0 perl -e "$SCANNER")"
 check_eq "the held files hold no British spelling (write it the American way, or see EXEMPT)" "" "$out"
 
