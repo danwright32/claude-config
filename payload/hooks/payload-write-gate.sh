@@ -1219,9 +1219,10 @@ def segments_of(text):
 # after each the shell runs what follows where it was. So the commands are read once more
 # (may_fail), keeping for each shell the folders it may be in when the last command ended well and
 # when it did not: a command after && runs only in the first, after || only in the second, and
-# after anything else in both. A cd leaves the folder it left among the second unless it is written
-# in the plain form (plain_move), the folder it names is there now and nothing makes the cd
-# conditional. This reading too is only added.
+# after anything else in both. A cd leaves the folder it left among the second unless nothing makes
+# the cd conditional, it is written in the plain form (plain_move), the folder it names is there
+# now and can be entered, and every folder its path steps back out of with a .. is there too
+# (way_there). This reading too is only added.
 WORLDS_MAX = 16
 TOO_MANY_WAYS = "more ways than are followed"
 CONDITIONAL_OPENERS = ("if", "while", "until", "{")
