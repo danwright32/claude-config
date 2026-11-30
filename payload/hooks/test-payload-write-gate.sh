@@ -834,13 +834,55 @@ HOOK="$FIX/badfollowreader/payload-write-gate.sh"; _w="#3872 beside a reader who
 runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
 refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
 says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
-runbash "ls" "$FIX/dev"
+# Asked of a command that writes nothing and whose text holds payload/, with the hook itself
+# started in the checkout: the refusal for a reading that failed is given only to a call that
+# holds payload/, and never to a hook started in a worktree of the session's own, which is where
+# this suite is often run from. Only so can the row show which of the two refusals it got.
+runbash_there(){ # runbash_there <command> <cwd>: as runbash, with the hook started in <cwd>
+  local back="$PWD"
+  cd "$2" || { OUT="could not enter $2"; RC=99; return; }
+  runbash "$1" "$2"
+  cd "$back" || exit 1
+}
+runbash_there "ls payload/" "$FIX/dev"
 refused "$_w a command in a checkout at risk is refused, since no reading of it can be trusted"
 says "$_w and the refusal says the reader could not be asked" "REFUSED a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir"
 case "$OUT" in
   *"could not work out which files it writes"*) check "$_w and it is not the refusal for a reading that failed" "it said the reading failed partway" ;;
   *) check "$_w and it is not the refusal for a reading that failed" ok ;;
 esac
+runbash "ls" "$FIX/elsewhere"
+allowed "$_w control: a command outside every checkout is allowed"
+# reader_asks <reader file> <what telling it what to follow does>: true when the reader loads
+# whole and does that, written answers:<what it gives back> or raises:<the exception's name>.
+reader_asks(){
+  python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+whole = all(hasattr(m, name) for name in ("git_command", "GIT_VALUED", "commands", "every_command"))
+try:
+    did = "answers:%r" % (m.follow_stack(False),)
+except BaseException as e:
+    did = "raises:" + type(e).__name__
+sys.exit(0 if whole and did == sys.argv[2] else 1)
+' "$1" "$2" 2>/dev/null
+}
+# A reader found still following pushd, popd and chdir when the gate asks at its end is refused in
+# the words for that: some reading may have placed a command in a folder the shell never entered.
+# The reader is the real one with a follow_stack that always answers that it was following.
+mkdir -p "$FIX/leftfollowingreader"
+cp "$HOOK_SAVED" "$FIX/leftfollowingreader/payload-write-gate.sh"
+cp -R "$DIR/lib" "$FIX/leftfollowingreader/lib"
+printf '\ndef follow_stack(on):\n    return True\n' >> "$FIX/leftfollowingreader/lib/shell-words.py"
+reader_asks "$FIX/leftfollowingreader/lib/shell-words.py" "answers:True" \
+  && check "#3872 the reader that says it was left following is in place" ok \
+  || check "#3872 the reader that says it was left following is in place" "it does not load whole, or follow_stack does not answer True"
+HOOK="$FIX/leftfollowingreader/payload-write-gate.sh"; _w="#3872 beside a reader found left following pushd, popd and chdir,"
+runbash "ls" "$FIX/dev"
+refused "$_w a command in a checkout at risk is refused"
+says "$_w and the refusal says what the reader was left doing" "REFUSED a command payload-write-gate.sh read with its reader left following pushd, popd and chdir"
 runbash "ls" "$FIX/elsewhere"
 allowed "$_w control: a command outside every checkout is allowed"
 # With no path to the reader at all there is no reader to ask, which is not a failure to answer:
