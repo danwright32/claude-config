@@ -23,8 +23,9 @@
 #
 # THE WAIT. A review usually starts at COMMIT time (ai-review-on-pr.sh), so it is often done by the
 # push. When it is still running, or this gate had to start it, the push waits for it, polling,
-# for at most PR_REVIEW_PUSH_WAIT_SECONDS (100 by default, inside the hook's 150 s timeout so the
-# hook is never killed into allowing; L110, L743). Past that the push is refused with how long it
+# for at most PR_REVIEW_PUSH_WAIT_SECONDS (100 by default, inside the 150 seconds one run of the
+# hook may take so the hook is never killed into allowing; L110, L743; the registered limit is 310,
+# which holds two runs where the base of a push reads two ways). Past that the push is refused with how long it
 # waited and how long the review has run against its own deadline, and the review goes on in the
 # background for the next attempt. Never an unbounded wait.
 #
@@ -95,7 +96,7 @@ fi
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 150
+ps_both_readings "$payload" 310
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" pr-review-push-gate.sh SKIP_PR_REVIEW "a push" '*push*'
 command="${parsed%%$'\x1f'*}"
@@ -129,8 +130,11 @@ head="$MT_PUSH_GATE_HEAD"
 branch="$MT_PUSH_GATE_BRANCH"
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
-ps_base_readings "$payload" 150 "$top"
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
+# limit holds two runs: one may take 150 seconds, the 100 of the wait for the review and 50 for the
+# rest of the gate, and the run by full names always starts with that much left.
+PS_BASE_RUN=150
+ps_base_readings "$payload" 310 "$top"
 
 [ -f "$HOOK_DIR/lib/pr-review.sh" ] \
   || refuse "Refusing to push: the lessons review could not run, because $HOOK_DIR/lib/pr-review.sh is missing. $OVERRIDE_HOW"

@@ -599,6 +599,26 @@ payload_of "git commit -m x" PostToolUse | env PATH="$REVIEWBIN:$PATH" bash "$DI
 hang_wait '[ -e "$(review_file "$CHILD_TIP")" ]'
 check_eq "L8 the review a commit starts on a stacked branch reads from the base's head" "$BASE_TIP" "$(meta "$(review_file "$CHILD_TIP")" base)"
 
+# L9: the gate's time limit holds both runs where the base reads two ways (claude-config#3906). A
+# local branch named origin/main is in the way, so the push is judged under each reading. The
+# seconds the run by short names took are set, never waited for: with 148 of the 150 one run may
+# take, the run by full names is still made, and the gate answers as it does with no time taken.
+# With the limit all but spent, the push is refused, and the refusal says which reading was not
+# judged and that the limit holds two runs.
+mk_stack l9
+pr_json base/one OPEN "$BASE_TIP"
+G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
+run_review_gate "git push -u origin child/two"
+l9_rc="$RG_RC"
+check_not "L9 with no time taken, both readings are judged" "was not judged" "$RG_OUT"
+HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=148 run_review_gate "git push -u origin child/two"
+check_eq "L9 a run by short names that took 148 seconds leaves time for the run by full names: the gate answers as with no time taken" "$l9_rc" "$RG_RC"
+check_not "L9 and nothing is refused for time" "was not judged" "$RG_OUT"
+HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=308 run_review_gate "git push -u origin child/two"
+check_eq "L9 with the limit spent before the run by full names could start, the push is refused" "2" "$RG_RC"
+check "L9 the refusal says which reading was not judged" "The reading by full names was not judged: by the time it could start" "$RG_OUT"
+check "L9 and that the limit holds two full runs" "seconds this gate has hold two full runs of 150 each, so send the same push again when the Mac is less busy" "$RG_OUT"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

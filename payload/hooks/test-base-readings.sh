@@ -548,6 +548,45 @@ rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOO
 tf="$(whole "$(told full)")"
 if [ "$tf" -gt "$(( 250 - 118 - back ))" ]; then ok; else no "without the test marker the same setting moves no clock: the run by full names was told [$(told full)]"; fi
 
+# The four gates with a long wait of their own keep time for both runs. For each, read from the
+# gate and from its registration, never written here twice: the registered limit is the number the
+# gate hands over, it holds two runs and what the library keeps back for each, and one run is the
+# gate's own budget for a single judgement and the seconds it keeps past that to say what it found.
+two_run_fault() {  # <gate file> <sed program printing its own budget> <seconds kept past it>  ->  why, or nothing
+  local name="${1##*/}" run inner handed declared
+  run="$(sed -n 's/^PS_BASE_RUN=\([0-9][0-9]*\)$/\1/p' "$1")"
+  inner="$(sed -n "$2" "$1")"
+  handed="$(sed -n 's/^\([A-Z_]*= \)*ps_base_readings "\$payload" \([0-9][0-9]*\).*$/\2/p' "$1")"
+  declared="$(jq -r --arg n "/$name" '[.hooks[][].hooks[]? | select((.command // "") | endswith($n)) | (.timeout // "none") | tostring] | unique | join(" ")' "$REG" 2>/dev/null)"
+  case "$run:$inner:$handed:$declared" in
+    *[!0-9:]*|:*|*::*|*:) printf 'its numbers could not all be read: one run [%s], its own budget [%s], handed over [%s], registered [%s]' "$run" "$inner" "$handed" "$declared"; return 0 ;;
+  esac
+  [ "$handed" -eq "$declared" ] || { printf 'it is registered with %s seconds and hands over %s' "$declared" "$handed"; return 0; }
+  [ "$declared" -ge $(( 2 * run + 2 * back )) ] || { printf 'its registered %s seconds do not hold two runs of %s and the %s kept back for each' "$declared" "$run" "$back"; return 0; }
+  [ $(( run - inner )) -ge "$3" ] || { printf 'one run of %s seconds does not hold its own budget of %s and the %s it keeps to say what it found' "$run" "$inner" "$3"; return 0; }
+  return 0
+}
+REG=""
+# shellcheck source=/dev/null
+. "$DIR/lib/settings-file.sh" 2>/dev/null && REG="$(hook_settings_file "$DIR/..")"
+if ! command -v jq >/dev/null 2>&1; then
+  echo "SUITE-PART-UNMEASURED the four gates' limits against their registration: jq is not on PATH to read the registration with"
+elif [ -z "$REG" ]; then
+  echo "SUITE-PART-UNMEASURED the four gates' limits against their registration: no settings.hooks.json or settings.json in $DIR/.. to read"
+else
+  is "$(two_run_fault "$DIR/pr-review-push-gate.sh" 's/^WAIT="\${PR_REVIEW_PUSH_WAIT_SECONDS:-\([0-9][0-9]*\)}"$/\1/p' 50)" "" "the lessons review gate is registered with time for two full runs"
+  # The check itself, on a gate that gets each part wrong.
+  mkdir -p "$T/two/hooks"
+  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "__CLAUDE_HOME__/hooks/gate.sh", "timeout": 250}]}]}}' > "$T/two/settings.json"
+  two_gate() { printf '%s\n' "OWN=$1" "PS_BASE_RUN=$2" "ps_base_readings \"\$payload\" $3" > "$T/two/hooks/gate.sh"; REG="$T/two/settings.json" two_run_fault "$T/two/hooks/gate.sh" 's/^OWN=\([0-9][0-9]*\)$/\1/p' 10; }
+  is "$(two_gate 110 120 250)" "" "the check passes a gate whose registered limit holds two runs, each its own budget and what it keeps past it"
+  has "$(two_gate 110 120 120)" "is registered with 250 seconds and hands over 120" "the check fails a gate that hands over another number than its registration"
+  has "$(two_gate 110 123 250)" "do not hold two runs of 123" "the check fails a gate whose registered limit does not hold two of its runs"
+  has "$(two_gate 115 120 250)" "does not hold its own budget of 115 and the 10" "the check fails a gate whose run does not hold its own budget and what it keeps past it"
+  printf '%s\n' 'OWN=110' 'ps_base_readings "$payload" 250' > "$T/two/hooks/gate.sh"
+  has "$(REG="$T/two/settings.json" two_run_fault "$T/two/hooks/gate.sh" 's/^OWN=\([0-9][0-9]*\)$/\1/p' 10)" "could not all be read" "the check fails a gate that does not say how long one run may take"
+fi
+
 # ---- 6. what a refusal says ----
 run_hook "$LOCAL" BR_REFUSE=short
 has "$ERR" "the local branch sbf-local" "local-upstream: the refusal names the local branch the upstream is"

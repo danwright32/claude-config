@@ -138,7 +138,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/pr-review-push-gate.sh",
-            "timeout": 150,
+            "timeout": 310,
             "onFailure": "block",
             "statusMessage": "Waiting for the lessons review of the branch before pushing"
           },
