@@ -1250,6 +1250,37 @@ hist_ids "$HN"
 ans="$(cd "$HN/work" && env "HOME=$HOME" "PATH=$PATH_BASE" "TMPDIR=$TMPROOT/nowhere" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
 if [ ! -e "$TMPROOT/nowhere" ] && [ -z "$ans" ]; then ok
 else no "#3939 a push that never merged main, TMPDIR naming no folder: there is nothing to set apart and nothing judged whole (got: $ans)"; fi
+# A commit graph file also records each commit's parents, and git asked in the checkout reads it,
+# with no graft, replace ref or shallow file. Here it makes the branch's merge of main single
+# parent, so the checkout sees no merge where git asked alone sets main apart: the push is
+# refused. The refusal names no setting, because none of those it looks for is there. The merge is
+# below HEAD because git reads the commit a range ends at from its object, not from the graph.
+CGEDIT="$TMPROOT/cg-edit.py"
+cat > "$CGEDIT" <<'PY'
+import hashlib, os, struct, sys
+path, child = sys.argv[1], sys.argv[2]
+data = bytearray(open(path, "rb").read())
+assert data[:4] == b"CGPH", "not a commit graph"
+chunks = {}
+for i in range(data[6] + 1):
+    off = 8 + i * 12
+    chunks[bytes(data[off:off + 4])] = struct.unpack(">Q", data[off + 4:off + 12])[0]
+oidf, oidl, cdat = chunks[b"OIDF"], chunks[b"OIDL"], chunks[b"CDAT"]
+n = struct.unpack(">I", data[oidf + 255 * 4:oidf + 256 * 4])[0]
+oids = [bytes(data[oidl + i * 20:oidl + (i + 1) * 20]).hex() for i in range(n)]
+entry = cdat + oids.index(child) * 36
+data[entry + 24:entry + 28] = struct.pack(">I", 0x70000000)
+body = bytes(data[:-20])
+os.chmod(path, 0o644)
+open(path, "wb").write(body + hashlib.sha1(body).digest())
+PY
+s_h14() { g commit-graph write --reachable && python3 -I "$CGEDIT" .git/objects/info/commit-graph "$H_X"; }
+history_case h14 "a commit graph file that makes the merge of main the branch made single parent" "$HO" s_h14 "Which setting it is could not be told from here" "To look:" "" ""
+rm -f "$TMPROOT/hist.h14/work/.git/objects/info/commit-graph"
+hist_ids "$HO"
+ans="$(cd "$TMPROOT/hist.h14/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>/dev/null)"
+if [ "$ans" = "apart ${HO_OUT%%$'\n'*} $HO_M1" ]; then ok
+else no "#3939 h14: with the commit graph file removed, the answer is the one git gives with nothing set (wanted: apart ${HO_OUT%%$'\n'*} $HO_M1; got: ${ans:-nothing})"; fi
 
 echo
 echo "passed: $pass, failed: $fail"
