@@ -1692,6 +1692,9 @@ else:
         compare([p], [(), (p,)])
     for p, q in itertools.combinations(spans, 2):
         compare([p, q], [(), (p,), (q,), (p, q), (q, p)])
+        # A span in the chain that is no body of the text reaches lines no count of bodies knows
+        # of, and each line must still be handed over once.
+        compare([p], [(q, p), (p, q)])
     for n, (p, q, r) in enumerate(itertools.combinations(spans, 3)):
         if n % 211 == 0:
             compare([p, q, r], [(), (p,), (p, q), (q, p, r), (r, q)])
