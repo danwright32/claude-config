@@ -1525,6 +1525,32 @@ if [ "$STAGED" = small ] && here_doc_unmade "${#LONGS}"; then
   else check "$_w the change is reported" "exit $RC, said: ${OUT:0:160}"; fi
   says "$_w and the report says how many files changed" "5 file(s) changed under a development checkout's payload/ while that command ran"
   for n24 in 1 2 3 4 5; do rm -f "$FIX/dev/payload/$long_dir$n24"; done
+  # The list of checkouts a call was noted for, walked once for each file that changed, to find
+  # the file's place under its checkout and so its installed copy. Five more checkouts at long
+  # paths are named before the call, with room for the note, so the list is over 1 KB when the
+  # check after the call walks it with room for small files only. A loop that could not be fed
+  # finds no place for the file, and a file that matches its installed copy is reported.
+  _w="#3872 able to write no file over 1 KB after a call noted for six checkouts, five at long paths,"
+  roots_cmd="ls"
+  for n24 in 1 2 3 4 5; do
+    mkdir -p "$FIX/l/$long_dir/$n24/payload"; : > "$FIX/l/$long_dir/$n24/claude-sync"
+    git init -q "$FIX/l/$long_dir/$n24" 2>/dev/null
+    roots_cmd="$roots_cmd $FIX/l/$long_dir/$n24/payload/"
+  done
+  prepost PreToolUse "$roots_cmd" "$FIX/dev" big3
+  roots_bytes="$(LC_ALL=C wc -c < "$STATE/big3.roots" 2>/dev/null | tr -d ' ')"
+  [ "${roots_bytes:-0}" -gt 1024 ] \
+    && check "#3872 control: the note of a call that names five more checkouts at long paths lists over 1 KB of checkouts" ok \
+    || check "#3872 control: the note of a call that names five more checkouts at long paths lists over 1 KB of checkouts" "the list was ${roots_bytes:-0} bytes, so the 1 KB limit below does not stand in the way of a here document of it"
+  printf 'not as installed\n' > "$FIX/dev/payload/LESSONS.md"; printf 'installed\n' > "$INST/LESSONS.md"
+  PREPOST_UNDER=small_room prepost PostToolUse "$roots_cmd" "$FIX/dev" big3
+  if [ "$RC" -eq 2 ]; then check "#3872 control: in that state a file that changed and differs from its installed copy is reported" ok
+  else check "#3872 control: in that state a file that changed and differs from its installed copy is reported" "exit $RC, said: ${OUT:0:160}"; fi
+  prepost PreToolUse "$roots_cmd" "$FIX/dev" big4
+  printf 'installed\n' > "$FIX/dev/payload/LESSONS.md"
+  PREPOST_UNDER=small_room prepost PostToolUse "$roots_cmd" "$FIX/dev" big4
+  allowed "$_w a file that changed and matches its installed copy is still left out of the report"
+  rm -f "$INST/LESSONS.md"; rm -rf "$FIX/l"
 else
   echo "SUITE-PART-UNMEASURED #3872 the lists payload-write-gate.sh walks, in a folder with room for small files only: under a 1 KB limit on a file's size this bash still made a here document the size of five long paths, or the limit could not be set, so a loop fed through a here document would be fed here and is never skipped, the state is not reached, and the rows that ask what the gate decides in it were not counted"
 fi
