@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { WRITE_RETRY_MAX_MS } from '../hooks/board.ts'
 import { toBase64 } from '../hooks/github.ts'
-import { listReadings, putFile, readEveryMac, readFile, WRITE_TRIES, writeMacFile } from '../hooks/readings-io.ts'
+import { listReadings, listReadingsIfChanged, putFile, readEveryMac, readFile, WRITE_TRIES, writeMacFile } from '../hooks/readings-io.ts'
 import type { ReadingsIo, Run } from '../hooks/readings-io.ts'
 import { serialize } from '../hooks/store.ts'
 import type { MacFile } from '../hooks/store.ts'
@@ -189,4 +189,49 @@ test('with nothing worth writing, no write is sent and the copy read is given ba
   const r = await writeMacFile(io, REPO, { path: 'readings/mac-a.json', held: undefined, next: () => undefined, commit: 'c', pauseMs: 0 })
   expect(r).toEqual({ ok: true, value: { held: { file: mac('mac-a'), sha: 'sha-a' }, wrote: false } })
   expect(calls.map(c => c.method)).toEqual(['GET'])
+})
+
+// A listing asked with an ETag, as gh answers it with --include (measured 2026-11-30).
+const included = (status: number, etag: string, body: string): Run => ({ exitCode: status < 300 ? 0 : 1, stdout: `HTTP/2.0 ${status} X\nEtag: ${etag}\r\n\r\n${body}`, stderr: status < 300 ? '' : `gh: HTTP ${status}\n` })
+const LISTED = JSON.stringify([{ name: 'mac-a.json', type: 'file', sha: 'sha-a' }])
+const recording = (io: ReadingsIo) => {
+  const argvs: string[][] = []
+  const inner = io.run
+  io.run = async (argv, init) => {
+    argvs.push([...argv])
+    return inner(argv, init)
+  }
+  return argvs
+}
+
+test('a listing asked with the ETag it was last given answers unchanged on a 304, and sends the ETag', async () => {
+  const { io } = world(() => included(304, '"e1"', ''))
+  const argvs = recording(io)
+  expect(await listReadingsIfChanged(io, REPO, '"e1"')).toEqual({ ok: true, value: { changed: false } })
+  expect(argvs).toEqual([['gh', 'api', `${BASE}/contents/readings`, '--include', '-H', 'If-None-Match: "e1"']])
+})
+
+test('a changed listing gives every entry with its sha and the new ETag, and a first listing sends no ETag', async () => {
+  const { io } = world(() => included(200, '"e2"', LISTED))
+  const argvs = recording(io)
+  expect(await listReadingsIfChanged(io, REPO, undefined)).toEqual({ ok: true, value: { changed: true, etag: '"e2"', entries: [{ name: 'mac-a.json', type: 'file', sha: 'sha-a' }] } })
+  expect(argvs[0]).toEqual(['gh', 'api', `${BASE}/contents/readings`, '--include'])
+})
+
+test('an asked listing names each failure as the plain one does: unreachable, not logged in, not a folder, unseen', async () => {
+  expect(await listReadingsIfChanged(world(everyCall(OFFLINE)).io, REPO, '"e1"')).toMatchObject({ ok: false, kind: 'unreachable' })
+  expect(await listReadingsIfChanged(world(everyCall(LOGGED_OUT)).io, REPO, '"e1"')).toMatchObject({ ok: false, kind: 'not-logged-in' })
+  expect(await listReadingsIfChanged(world(() => included(200, '"e3"', '{"message":"x"}')).io, REPO, undefined)).toMatchObject({ ok: false, kind: 'not-a-folder' })
+  expect(await listReadingsIfChanged(world(() => ({ exitCode: 0, stdout: LISTED, stderr: '' })).io, REPO, undefined)).toMatchObject({ ok: false, kind: 'not-json' })
+  const unseen = world((_, path) => (path === 'user' ? ok({ login: 'someone' }) : refused(404, 'Not Found')))
+  expect(await listReadingsIfChanged(unseen.io, REPO, undefined)).toMatchObject({ ok: false, kind: 'not-found', status: 404 })
+  const empty = world((_, path) => (path === BASE ? ok({ full_name: REPO }) : refused(404, 'This repository is empty.')))
+  expect(await listReadingsIfChanged(empty.io, REPO, undefined)).toEqual({ ok: true, value: { changed: true, etag: undefined, entries: [] } })
+})
+
+test('an asked listing is given no longer than what is left of its deadline, and none is started past it', async () => {
+  const { io, calls, now } = world(() => included(304, '"e1"', ''))
+  await listReadingsIfChanged(io, REPO, '"e1"', now() + 5_000)
+  expect(calls[0]?.timeoutMs).toBe(5_000)
+  expect(await listReadingsIfChanged(io, REPO, '"e1"', now() - 1)).toMatchObject({ ok: false, kind: 'out-of-time' })
 })
