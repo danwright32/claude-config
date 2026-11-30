@@ -246,6 +246,15 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     if (sub === 'worktree list --porcelain') return { exitCode: 0, stdout: `worktree ${tree === '/w/slate-wt' || tree === '/w/slate-wt2' ? '/w/slate' : tree}\nHEAD abc\nbranch refs/heads/main\n\n`, stderr: '' }
     // git's own words and exit code where a clone never recorded it, measured with git 2.51.1 for #3279.
     if (sub === 'symbolic-ref --short refs/remotes/origin/HEAD') return ctl.noDefault ? { exitCode: 128, stdout: '', stderr: 'fatal: ref refs/remotes/origin/HEAD is not a symbolic ref\n' } : { exitCode: 0, stdout: 'origin/main\n', stderr: '' }
+    // #3932: where the head stands and which reference the remote's HEAD names, which the reader
+    // asks of a detached head when its caller wants it, answered as the test says (`gitSays`).
+    if (sub === 'rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD') {
+      const said = gitSays[`${tree} ${sub}`]
+      if (said === 'throws') throw new Error('spawn git ENOENT')
+      if (said === 'truncated') return { exitCode: 0, stdout: 'M\0', stderr: '' }
+      if (typeof said === 'string') return { exitCode: 0, stdout: said, stderr: '' }
+      return { exitCode: said?.code ?? 128, stdout: '', stderr: `${said?.fails ?? "fatal: ambiguous argument 'refs/remotes/origin/HEAD': unknown revision or path not in the working tree."}\n` }
+    }
     throw new Error(`unexpected git: ${argv.join(' ')}`)
   }
   on('process.run', async ($, e) => {
@@ -315,9 +324,9 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // mod-kit's branch reader, read here with its copy, over the checkouts the stand-in's walk finds.
     if (cmd === '__modkit' && args[0] === 'branch') {
       if (ctl.branchFails) return { value: { exitCode: 1, stdout: '', stderr: 'mod-kit: the branch reader failed', isStdoutTruncated: false, isStderrTruncated: false } } as never
-      const { path } = JSON.parse(String(args[1])) as { path: string }
+      const { path, detached } = JSON.parse(String(args[1])) as { path: string; detached?: boolean }
       const root = [...COPIES, '/w/slate-wt2', '/w/slate-wt', '/w/slate', '/w/other', '/w/tests/shop'].find(r => path === r || path.startsWith(r + '/'))
-      return ok(JSON.stringify(root === undefined ? null : await readBranch(root, git)))
+      return ok(JSON.stringify(root === undefined ? null : await readBranch(root, git, { detached: detached === true })))
     }
     if (cmd === '__modkit' && args[0] === 'repo') {
       const input = JSON.parse(String(args[1])) as { root?: string | null; remote: string | null }

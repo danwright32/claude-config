@@ -11,7 +11,10 @@ const failed = (stderr: string) => ({ exitCode: 128, stdout: '', stderr })
 // A git that answers each of the three reads as the test says; every other command is a failure of the test.
 // `rebasing` is the branch a rebase in progress names in its notes, as git keeps them under the
 // checkout's git folder (rebase-merge for an interactive or merge rebase, rebase-apply for the rest).
-const gitSays = (says: { branch?: ReturnType<typeof ok>; worktrees?: ReturnType<typeof ok>; head?: ReturnType<typeof ok> | 'throws'; rebasing?: { kind: 'rebase-merge' | 'rebase-apply'; headName: string; inWorktree?: boolean } }): { run: Run; asked: string[] } => {
+// `stands` is git's answer to where the head stands and which reference the remote's HEAD names, a
+// question the reader puts only where its caller asks; with none given, that question fails the test.
+const STANDS = 'rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD'
+const gitSays = (says: { branch?: ReturnType<typeof ok>; worktrees?: ReturnType<typeof ok>; head?: ReturnType<typeof ok> | 'throws'; stands?: ReturnType<typeof ok> | 'throws'; rebasing?: { kind: 'rebase-merge' | 'rebase-apply'; headName: string; inWorktree?: boolean } }): { run: Run; asked: string[] } => {
   const asked: string[] = []
   const run: Run = async argv => {
     asked.push(argv.join(' '))
@@ -29,6 +32,10 @@ const gitSays = (says: { branch?: ReturnType<typeof ok>; worktrees?: ReturnType<
     if (sub === 'symbolic-ref --short refs/remotes/origin/HEAD') {
       if (says.head === 'throws') throw new Error('git could not be started')
       return says.head ?? ok('origin/main\n')
+    }
+    if (sub === STANDS && says.stands !== undefined) {
+      if (says.stands === 'throws') throw new Error('git could not be started')
+      return says.stands
     }
     throw new Error(`unexpected git read: ${sub}`)
   }
@@ -175,6 +182,48 @@ test('a rebase in progress in a worktree reads as its branch, from notes named b
     const g = gitSays({ branch: ok('\n'), rebasing: { kind, headName: 'refs/heads/fix/1205-shared-login-follower', inWorktree: true } })
     expect(await readBranch('/r', g.run)).toMatchObject({ branch: 'fix/1205-shared-login-follower', issues: [1205] })
   }
+})
+
+// #3932: a reader that judges a merge into a detached head needs git's own word that the head is on
+// no branch, and the reference the remote's HEAD names in full: the short name the default branch is
+// read from is `origin/main` for a remote HEAD pointing at a local branch or a tag of that name too.
+const MAIN = `${'/Users'}/x/Apps/slate`
+const DETACHED = { root: '/r', main: MAIN, unreadable: 'a detached head names no branch' }
+
+test('#3932: asked to, a detached head is said in git\'s own words, with the reference the remote\'s HEAD names as git printed it', async () => {
+  for (const ref of ['refs/remotes/origin/main', 'refs/remotes/origin/release/2.x', 'refs/heads/main', 'refs/heads/origin/main', 'refs/tags/origin/main', 'refs/remotes/origin/HEAD']) {
+    const g = gitSays({ branch: ok('\n'), stands: ok(`HEAD\n${ref}\n`) })
+    expect(await readBranch('/r', g.run, { detached: true })).toEqual({ ...DETACHED, detached: true, defaultRef: ref })
+    expect(g.asked.filter(a => a.endsWith(STANDS))).toEqual([`git -C /r ${STANDS}`])
+  }
+  expect(await branchAt('/r/app/page.tsx', async () => '/r', gitSays({ branch: ok('\n'), stands: ok('HEAD\nrefs/remotes/origin/main\n') }).run, { detached: true })).toEqual({ ...DETACHED, detached: true, defaultRef: 'refs/remotes/origin/main' })
+})
+
+test('#3932: a detached head is not said, nor a reference handed on, where git answers anything but a head on no branch and one reference', async () => {
+  const none = ['', 'HEAD\n', 'HEAD\n\n', `refs/heads/x\nrefs/remotes/origin/main\n`, 'HEAD\nrefs/remotes/origin/main', 'HEAD\nrefs/remotes/origin/main\nmore\n', 'HEAD\nrefs/remotes/origin/main\n\n', 'head\nrefs/remotes/origin/main\n', ' HEAD\nrefs/remotes/origin/main\n', 'HEAD \nrefs/remotes/origin/main\n', 'refs/remotes/origin/main\nHEAD\n']
+  for (const out of none) expect([out, await readBranch('/r', gitSays({ branch: ok('\n'), stands: ok(out) }).run, { detached: true })]).toEqual([out, DETACHED])
+  // git fails where the checkout records no default branch, and a git that cannot be started says nothing.
+  expect(await readBranch('/r', gitSays({ branch: ok('\n'), stands: failed("fatal: ambiguous argument 'refs/remotes/origin/HEAD'") }).run, { detached: true })).toEqual(DETACHED)
+  expect(await readBranch('/r', gitSays({ branch: ok('\n'), stands: 'throws' }).run, { detached: true })).toEqual(DETACHED)
+})
+
+test('#3932: the question about a detached head is put only where the caller asks and the head names no branch, so every other answer is as it was', async () => {
+  // Not asked for: the answer holds nothing more, and git is asked nothing more (the stand-in fails the test on that question).
+  const plain = gitSays({ branch: ok('\n') })
+  expect(await readBranch('/r', plain.run)).toEqual(DETACHED)
+  expect(await readBranch('/r', plain.run, {})).toEqual(DETACHED)
+  expect(await readBranch('/r', plain.run, { detached: false })).toEqual(DETACHED)
+  expect(plain.asked.filter(a => a.endsWith(STANDS))).toEqual([])
+  // Asked for where the head is on a branch, a rebase is under way, or the checkout cannot be read: not put either.
+  const onBranch = gitSays({})
+  expect(await readBranch('/r', onBranch.run, { detached: true })).toEqual({ root: '/r', main: MAIN, branch: '978-design-round-guard', defaultBranch: 'main', isDefault: false, issues: [978] })
+  const rebase = gitSays({ branch: ok('\n'), rebasing: { kind: 'rebase-merge', headName: 'refs/heads/fix/1205-shared-login-follower' } })
+  expect(await readBranch('/r', rebase.run, { detached: true })).toMatchObject({ branch: 'fix/1205-shared-login-follower' })
+  const unread = gitSays({ branch: failed('fatal: not a git repository') })
+  expect(await readBranch('/r', unread.run, { detached: true })).toEqual({ root: '/r', main: MAIN, unreadable: 'git could not read the branch: fatal: not a git repository' })
+  const unlisted = gitSays({ branch: ok('\n'), worktrees: failed('fatal: bad config') })
+  expect(await readBranch('/r', unlisted.run, { detached: true })).toEqual({ root: '/r', main: null, unreadable: 'git could not list its worktrees: fatal: bad config' })
+  expect([...onBranch.asked, ...rebase.asked, ...unread.asked, ...unlisted.asked].filter(a => a.endsWith(STANDS))).toEqual([])
 })
 
 test('a detached head with no rebase in progress, or notes naming no branch, is still unreadable', async () => {

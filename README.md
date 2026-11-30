@@ -10290,7 +10290,13 @@ between a `/`, `-`, `_` or `.` that is 2 to 6 digits with at most one letter aft
 `961a-x`), never digits inside a word, so an agent worktree's `worktree-agent-<hex id>` names none
 and is kept under its own name (#1306), from three git reads at once, each bounded at 3 seconds (a
 bound chosen on 2026-10-08 to sit inside a noun's 10, not measured); null in no checkout, and a
-branch git cannot read, a detached head or no main working tree `unreadable`, saying which; made for
+branch git cannot read, a detached head or no main working tree `unreadable`, saying which; since
+#3932 a caller that passes `detached: true` has a detached head put one more read
+(`git rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD`), and the answer then says
+`detached` where git itself calls the head detached, with `defaultRef`, the reference the remote's
+HEAD names, in full as git printed it and unjudged, because the short name the default branch is
+read from is `origin/main` for a remote HEAD pointing at a local branch or a tag of that name too;
+a caller that does not pass it gets the answer and the reads it always got; made for
 the design round guard, and read by scope modes (what winding down finishes, and the branches a push
 overnight is judged by) and the collision guard (the branch its judge is told) since #980, which
 deleted their own readings), and of a session's repository (`$.modkit.repo({ root, remote })`, given
@@ -11278,8 +11284,9 @@ no second name, and not `FETCH_HEAD`, which stands for every commit the last fet
 merging; a rebase and a pull stay held), typed as it runs or behind `rtk`, `nice`, `nohup`, `time`
 or `timeout` and nothing else (behind `xargs`, which hands git more names, `find`, rtk's proxy, a
 shell, `env`, `sudo`, `doas`, `command`, `exec`, `stdbuf`, `arch` or any other program it is
-held); git must say the head is detached and name the remote's default branch
-(`git rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD`); the newest line of that
+held); git must say the head is detached and name a branch of the remote, written in full under
+`refs/remotes/origin/`, as its default (asked through mod-kit's branch reader with
+`detached: true`, so a checkout that reader cannot read is held); the newest line of that
 branch's own reference log (`git log -g -n 1`) must say a fetch or a pull left it at the commit it
 holds; the checkout must hold no replace ref (`git for-each-ref refs/replace`), and the session
 must not set `GIT_REPLACE_REF_BASE`, which moves replace refs to where that question does not

@@ -276,8 +276,13 @@ export type ModKit = {
    * path is in no checkout. A branch git cannot read, a detached head, or no main working tree is
    * `unreadable`, saying which, with `main` where git named it. Rejects as `workingTree` does. Asked
    * of git with three reads at once, each bounded at 3 seconds. The one reading every mod uses (L613).
+   * With `detached: true` a detached head is put one more read (#3932), and the answer then says
+   * `detached` where git itself calls the head detached, with `defaultRef`, the reference the
+   * remote's HEAD names, in full as git printed it and unjudged: a reader must require of it what
+   * it needs (a branch of the remote starts `refs/remotes/origin/`). Neither is present where git
+   * does not say both, and no answer differs for a caller that does not ask.
    */
-  branch: (input: { path: string }) => Promise<ModKitBranch | null>
+  branch: (input: { path: string; detached?: boolean }) => Promise<ModKitBranch | null>
   /**
    * Shows a row in the band above the prompt, or replaces the row this mod already shows under the
    * same id (it keeps its place). Claude Code gives the band ONE drawing, so no mod but mod-kit
@@ -365,7 +370,7 @@ export type ModKitRepo = { github: string | null; name: string | null }
 /** Where a checkout stands, as `$.modkit.branch` reads it, or why that could not be read. */
 export type ModKitBranch =
   | { root: string; main: string; branch: string; defaultBranch: string | null; isDefault: boolean; issues: number[] }
-  | { root: string; main: string | null; unreadable: string }
+  | { root: string; main: string | null; unreadable: string; detached?: true; defaultRef?: string }
 /** The login file's account fields a /login is followed by, each present only where the file has it as a string. */
 export type ModKitAccount = { accountUuid?: string; organizationUuid?: string; displayName?: string; emailAddress?: string; organizationName?: string; organizationType?: string }
 /** A /login in this session: the account the login file names after it, or null when it could not be read. */

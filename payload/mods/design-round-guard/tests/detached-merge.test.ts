@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { detachedDefaultRef, fetchedAt, noMergeDriver, plainMerge } from '../hooks/mains-own.ts'
+import { fetchedAt, noMergeDriver, plainMerge, remoteDefaultRef } from '../hooks/mains-own.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
 // #3932: a reviewer checking a pull request's merge with main works in a throwaway worktree on a
@@ -53,7 +53,8 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
   expect(w.ran.length).toBe(1)
   // Every question changes nothing and none reaches the network. The history question is put with
   // replace refs switched off and no graft file, so neither can place a commit on the default branch.
-  // Left out: the four questions mod-kit's branch reader asks of a detached head, the last for a rebase under way.
+  // Left out: what mod-kit's branch reader asks of every checkout, and what it asks about a rebase
+  // under way. Its question about the detached head, asked for this rule, is in the list.
   expect(w.gitRuns.filter(g => !/ (branch|worktree|symbolic-ref) /.test(g) && !g.includes(' --git-path '))).toEqual([
     `git -C /w/slate rev-parse --verify --quiet origin/main^{commit}`,
     `git -C /w/slate ${DIFF} HEAD...${TIP}`,
@@ -137,7 +138,9 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
     await held(command, command)
   // git does not say the head is detached with the remote's default branch recorded as a branch.
   const head = `/w/slate ${HEAD_AT}`
-  for (const said of [undefined, 'throws', 'truncated', `refs/heads/x\n${MAIN_REF}\n`, 'HEAD\nrefs/remotes/origin/HEAD\n', 'HEAD\nrefs/heads/main\n', `HEAD\n${MAIN_REF}\nmore\n`, 'HEAD\n', { fails: "fatal: ambiguous argument 'refs/remotes/origin/HEAD'" }] as const) {
+  // A remote HEAD pointing at a local branch or a tag is no branch of the remote, though git's short
+  // name for one named origin/main is the default branch's own.
+  for (const said of [undefined, 'throws', 'truncated', `refs/heads/x\n${MAIN_REF}\n`, 'HEAD\nrefs/remotes/origin/HEAD\n', 'HEAD\nrefs/heads/main\n', 'HEAD\nrefs/heads/origin/main\n', 'HEAD\nrefs/tags/origin/main\n', `HEAD\n${MAIN_REF}\nmore\n`, 'HEAD\n', { fails: "fatal: ambiguous argument 'refs/remotes/origin/HEAD'" }] as const) {
     if (said === undefined) delete w.gitSays[head]
     else w.gitSays[head] = said
     await held(`where the head stands: ${JSON.stringify(said)}`)
@@ -213,7 +216,10 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   w.branches['/w/slate'] = 'UNREADABLE'
   w.gitSays[head] = { fails: 'fatal: not a git repository' }
   await held('git could not read the branch')
+  // The reader puts the question about the head only where it read a head on no branch itself, so a
+  // checkout it cannot read is held whatever git would say of the head.
   w.gitSays[head] = `HEAD\n${MAIN_REF}\n`
+  await held('the reader could not read the checkout, though git would call the head detached')
   w.branches['/w/slate'] = ''
   expect(ran).toEqual([])
   expect(w.ran).toEqual([])
@@ -385,10 +391,14 @@ test('#3932: on a detached head a merge behind a program that runs it is plain o
 })
 
 test("#3932: git's answers are read whole, and anything else is no answer", () => {
-  expect(detachedDefaultRef(`HEAD\n${MAIN_REF}\n`)).toBe(MAIN_REF)
-  expect(detachedDefaultRef('HEAD\nrefs/remotes/origin/release/2.x\n')).toBe('refs/remotes/origin/release/2.x')
-  const none = ['', 'HEAD\n', `HEAD\n${MAIN_REF}`, `refs/heads/x\n${MAIN_REF}\n`, `${MAIN_REF}\nHEAD\n`, 'HEAD\nrefs/remotes/origin/HEAD\n', 'HEAD\nrefs/heads/main\n', 'HEAD\nrefs/remotes/upstream/main\n', 'HEAD\nrefs/remotes/origin/\n', 'HEAD\nrefs/remotes/origin/a..b\n', `HEAD\n${MAIN_REF}\n\n`, `HEAD\n${MAIN_REF}\nmore\n`, `HEAD \n${MAIN_REF}\n`]
-  expect(none.filter(out => detachedDefaultRef(out) !== undefined)).toEqual([])
+  // What the branch reader says of a detached head when asked (git's answer itself is read in
+  // mod-kit, whose suite holds the answers that are no answer): the reference must be a branch of
+  // the remote, written in full, and the reader must say the head is detached.
+  expect(remoteDefaultRef({ detached: true, defaultRef: MAIN_REF })).toBe(MAIN_REF)
+  expect(remoteDefaultRef({ detached: true, defaultRef: 'refs/remotes/origin/release/2.x' })).toBe('refs/remotes/origin/release/2.x')
+  const none = ['', 'origin/main', 'main', 'refs/remotes/origin/HEAD', 'refs/heads/main', 'refs/heads/origin/main', 'refs/tags/origin/main', 'refs/origin/main', 'refs/remotes/upstream/main', 'refs/remotes/origin/', 'refs/remotes/origin/a..b', `${MAIN_REF}\n`, ` ${MAIN_REF}`, 'REFS/REMOTES/ORIGIN/main']
+  expect(none.filter(defaultRef => remoteDefaultRef({ detached: true, defaultRef }) !== undefined)).toEqual([])
+  expect([remoteDefaultRef({ defaultRef: MAIN_REF }), remoteDefaultRef({ detached: true }), remoteDefaultRef({}), remoteDefaultRef({ detached: false as unknown as true, defaultRef: MAIN_REF })]).toEqual([undefined, undefined, undefined, undefined])
   // The reference's own log: what git 2.51.1 wrote for each fetch on this Mac, and for a pull.
   const fetched = ['fetch --quiet --no-tags origin main: fast-forward', 'fetch -q origin +refs/heads/main:refs/remotes/origin/main: fast-forward', 'fetch origin main: fast-forward', 'fetch: fast-forward', 'pull: fast-forward', 'pull origin main: fast-forward', 'fetch origin: forced-update']
   expect(fetched.filter(subject => !fetchedAt(`${TIP}\0${subject}\n`, TIP))).toEqual([])

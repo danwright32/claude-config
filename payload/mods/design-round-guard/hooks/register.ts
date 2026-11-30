@@ -163,7 +163,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
-import { NOT_PLAIN, mainsOwnDetached, mainsOwnSaid, notMainsOwnSaid, plainMerge } from './mains-own.ts'
+import { NOT_PLAIN, type HeadStands, mainsOwnDetached, mainsOwnSaid, notMainsOwnSaid, plainMerge } from './mains-own.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -642,9 +642,10 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 // remote's default branch's own, so that `looks`, the look changing files it brings, have shipped:
 // the default branch's ref and the commit it was last fetched at where every check of mains-own.ts
 // mainsOwnDetached passes, and which check did not where one fails, which holds the merge as
-// before. This puts that rule's questions to git in `tree`: the question about history with replace
-// refs switched off, and the session's own setting for where replace refs are kept.
-const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | { held: string }> =>
+// before. `stands` is what mod-kit's branch reader said of the head when asked. This puts that
+// rule's questions to git in `tree`: the question about history with replace refs switched off, and
+// the session's own setting for where replace refs are kept.
+const mainsOwn = async ($: EngineInterface, tree: string, stands: HeadStands, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | { held: string }> =>
   mainsOwnDetached(
     {
       git: (args, apart) => (apart === undefined ? askGit($, tree, args) : askGit($, ['-C', tree, '--no-replace-objects'], args, apart.env)),
@@ -654,6 +655,7 @@ const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks:
       },
       replaceBase: await $.env.get('GIT_REPLACE_REF_BASE'),
     },
+    stands,
     commit,
     looks,
   )
@@ -663,23 +665,24 @@ const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks:
 // the commit holds exactly as the default branch does (rules.ts beyondDefault), which has shipped.
 // The default branch is the one mod-kit reads from the checkout's own record of its remote, at the
 // commit last fetched; it is never taken from the command, and nothing here reaches the network.
-// Three more questions that change nothing, asked only when a look changing file arrives: the
-// default branch's commit (rev-parse), the newest commit the two share (merge-base), and, where
-// that is not the commit itself, what the commit holds beyond it (diff --name-status). Each skip
-// is written to the guard's log before the files are left out. Every file is returned, so asked
-// about as before, where the checkout's branch cannot be read, it records no default branch, that
+// On a branch, further questions that change nothing are asked only when a look changing file
+// arrives: the default branch's commit (rev-parse), the newest commit the two share (merge-base),
+// and, where that is not the commit itself, what the commit holds beyond it (diff --name-status).
+// Each skip is written to the guard's log before the files are left out. Every file is returned,
+// so asked about as before, where the checkout is on a branch and records no default branch, that
 // branch was never fetched, or git fails, shares no commit or prints what cannot be read. A reader
 // or a log that throws stops the whole check, which holds the call.
-// Where the branch cannot be read, a plain merge (`plain`, mains-own.ts plainMerge) is put to
-// mainsOwn, which leaves out every look changing file only where the head is detached and every
-// check of that rule passes (#3932). Where one does not, or the merge is not plain, `notOwn` is
-// told which, for the hold's words; the files are returned all the same.
+// Where the branch cannot be read, every file is returned too, but for one case (#3932): a plain
+// merge (`plain`, mains-own.ts plainMerge) is put to mainsOwn, with what the reader says of a
+// detached head, which it is asked for a plain merge alone, and where every check of that rule
+// passes every look changing file is left out. Where one does not, or the merge is not plain,
+// `notOwn` is told which, for the hold's words, and the files are returned.
 const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, plain: boolean, notOwn: (held: string) => void): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
-  const b = await kitBranch($, asks, { path: tree })
+  const b = await kitBranch($, asks, plain ? { path: tree, detached: true } : { path: tree })
   if (b !== null && 'unreadable' in b) {
-    const own = plain ? await mainsOwn($, tree, commit, looks.map(f => f.rel)) : { held: NOT_PLAIN }
+    const own = plain ? await mainsOwn($, tree, b, commit, looks.map(f => f.rel)) : { held: NOT_PLAIN }
     if ('held' in own) {
       notOwn(own.held)
       return files

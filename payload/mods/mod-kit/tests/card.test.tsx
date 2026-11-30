@@ -335,6 +335,40 @@ test('where a checkout stands is shared as $.modkit.branch: null in no checkout,
   expect(await ask('/locked/page.tsx')).toMatch(/^refused: /)
 })
 
+// #3932: a reader that asks what git says of a detached head. A path ending in `?` asks without it.
+const detachedReader: { name: string; register: Register } = {
+  name: 'detached-reader',
+  register: on => {
+    on('tool.call', { tool: 'Bash' }, async ($, e) => {
+      const path = String((e as { command?: string }).command)
+      return { deny: JSON.stringify(await $.modkit.branch(path.endsWith('?') ? { path: path.slice(0, -1) } : { path, detached: true })) }
+    })
+  },
+}
+
+test('#3932: $.modkit.branch says what git says of a detached head only to a caller that asks, with the same bound on the read', { plugins: [detachedReader] }, async ($, on) => {
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  on('fs.exists', ($, e) => ({ value: e.path === '/tmp/repo/.git' }) as never)
+  const runs: { argv: string; timeoutMs?: number }[] = []
+  const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
+  on('process.run', ($, e) => {
+    runs.push({ argv: e.argv.join(' '), timeoutMs: e.init?.timeoutMs })
+    const sub = e.argv.slice(3).join(' ')
+    if (sub === 'branch --show-current') return out('\n')
+    if (sub === 'worktree list --porcelain') return out('worktree /tmp/repo\nHEAD a\n')
+    if (sub === 'symbolic-ref --short refs/remotes/origin/HEAD') return out('origin/main\n')
+    if (sub === 'rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD') return out('HEAD\nrefs/heads/origin/main\n')
+    return out('', 1)
+  })
+  const ask = async (path: string) => JSON.parse(String(((await $.tool.call({ tool: 'Bash', command: path } as never)) as { deny?: string }).deny)) as unknown
+  const stands = 'git -C /tmp/repo rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD'
+  expect(await ask('/tmp/repo/app/page.tsx')).toEqual({ root: '/tmp/repo', main: '/tmp/repo', unreadable: 'a detached head names no branch', detached: true, defaultRef: 'refs/heads/origin/main' })
+  expect(runs.filter(r => r.argv === stands).map(r => r.timeoutMs)).toEqual([3_000])
+  runs.length = 0
+  expect(await ask('/tmp/repo/app/page.tsx?')).toEqual({ root: '/tmp/repo', main: '/tmp/repo', unreadable: 'a detached head names no branch' })
+  expect(runs.filter(r => r.argv === stands)).toEqual([])
+})
+
 // #951: a session's repository, read once by the kit for every mod: the GitHub repository and the
 // name, each its own answer. The reader stands in for a mod, handing the kit what
 // $.session.repo() gives.

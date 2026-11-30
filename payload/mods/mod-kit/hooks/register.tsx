@@ -360,11 +360,12 @@ export const register: Register = (on, options) => {
       },
       workingTree: async ({ path }) => (await workingTree(path, dir => built.fs.exists(`${dir === '/' ? '' : dir}/.git`))) ?? null,
       repo: async ({ root, remote }) => ({ github: githubRepo(remote), name: repoName({ root, remote }) }),
-      branch: async ({ path }) =>
+      branch: async ({ path, detached }) =>
         branchAt(
           path,
           p => workingTree(p, dir => built.fs.exists(`${dir === '/' ? '' : dir}/.git`)),
           argv => built.process.run(argv, { timeoutMs: 3_000 }),
+          { detached: detached === true },
         ),
       ghRepo: async ({ spelling }) => ghRepo(spelling),
       linkRepo: async ({ link }) => linkRepo(link),

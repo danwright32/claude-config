@@ -80,11 +80,30 @@ const tryRun = async (run: Run, argv: string[]) => {
  * found by `walk` (the kit's one walk for a `.git` entry), then read by `readBranch`. A walk that
  * finds none is null, and git is asked nothing.
  */
-export const branchAt = async (path: string, walk: (path: string) => Promise<string | null | undefined>, run: Run): Promise<ModKitBranch | null> => {
+export const branchAt = async (path: string, walk: (path: string) => Promise<string | null | undefined>, run: Run, ask: AskBranch = {}): Promise<ModKitBranch | null> => {
   const root = await walk(path)
   // Undefined and null alike: no checkout never reaches git as `git -C null` (#985 review).
   if (root == null) return null
-  return readBranch(root, run)
+  return readBranch(root, run, ask)
+}
+
+/** What a caller may ask beyond the three reads: `detached`, git's own account of a head on no branch. */
+export type AskBranch = { detached?: boolean }
+
+/**
+ * What git says of a head on no branch (#3932): that it is detached, in git's own word for it, and
+ * the reference the remote's HEAD names, in full as git printed it. The short name the default
+ * branch is read from cannot stand in for that reference: git prints `origin/main` for a remote
+ * HEAD pointing at a local branch or a tag of that name too, so a reader that must know the
+ * reference is a branch of the remote needs it whole. Nothing where git fails (it does where the
+ * checkout records no default branch), names a branch for the head, or prints anything but those
+ * two lines; the reference is handed on unjudged, for the reader to require what it needs of it.
+ */
+const detachedHead = async (root: string, run: Run): Promise<{ detached?: true; defaultRef?: string }> => {
+  const r = await tryRun(run, ['git', '-C', root, 'rev-parse', '--symbolic-full-name', 'HEAD', 'refs/remotes/origin/HEAD'])
+  const lines = r.exitCode === 0 ? r.stdout.split('\n') : []
+  const named = lines[1]
+  return lines.length === 3 && lines[0] === 'HEAD' && lines[2] === '' && named ? { detached: true, defaultRef: named } : {}
 }
 
 /**
@@ -112,9 +131,11 @@ const rebasing = async (root: string, run: Run): Promise<string> => {
  * bounded by the slowest one). A branch git cannot read, a detached head, or a main working tree
  * git does not name is `unreadable`, saying which, never a guess: a reader deciding what an edit
  * may do must not decide on one. A default branch that cannot be read is none, and main or master
- * is taken as it.
+ * is taken as it. A caller that asks for `detached` gets, on a detached head alone, what git says
+ * of it (`detachedHead`), at the cost of one more read there; no other answer changes, and a caller
+ * that does not ask gets the answer it always got, with git asked nothing more.
  */
-export const readBranch = async (root: string, run: Run): Promise<ModKitBranch> => {
+export const readBranch = async (root: string, run: Run, ask: AskBranch = {}): Promise<ModKitBranch> => {
   const [b, w, h] = await Promise.all([
     tryRun(run, ['git', '-C', root, 'branch', '--show-current']),
     tryRun(run, ['git', '-C', root, 'worktree', 'list', '--porcelain']),
@@ -124,7 +145,7 @@ export const readBranch = async (root: string, run: Run): Promise<ModKitBranch> 
   if (main === null) return { root, main: null, unreadable: w.exitCode === 0 ? 'git named no main working tree' : `git could not list its worktrees: ${said(w)}` }
   if (b.exitCode !== 0) return { root, main, unreadable: `git could not read the branch: ${said(b)}` }
   const branch = b.stdout.trim() || (await rebasing(root, run))
-  if (!branch) return { root, main, unreadable: 'a detached head names no branch' }
+  if (!branch) return { root, main, unreadable: 'a detached head names no branch', ...(ask.detached === true ? await detachedHead(root, run) : {}) }
   const defaultBranch = h.exitCode === 0 && h.stdout.trim() ? h.stdout.trim().replace(/^origin\//, '') : null
   return { root, main, branch, defaultBranch, isDefault: isDefaultBranch(branch, defaultBranch), issues: issuesOfBranch(branch) }
 }

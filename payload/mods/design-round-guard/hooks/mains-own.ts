@@ -2,7 +2,9 @@
 // commit is not asked about a look changing file where every commit it brings in is already on the
 // remote's default branch as the checkout last fetched it. This file holds the readers of words
 // and of git's answers, and the checks in their order (mainsOwnDetached); it runs nothing itself,
-// and puts each question through the asker it is handed, which register.ts gives it. Callers can
+// and puts each question through the asker it is handed, which register.ts gives it. Where the
+// head stands and what the remote's default branch is come from mod-kit's branch reader, as every
+// mod's reading of a branch does. Callers can
 // rely on each reader answering no for anything it does not recognize whole: none of them guesses
 // toward letting a merge through.
 import { defaultBranchRef } from './rules.ts'
@@ -50,20 +52,19 @@ export const plainMerge = (words: readonly string[], ran: RunAs = {}): boolean =
   return names.length === 1 && !MANY_COMMITS.test(names[0] as string) && rest.every(w => !w.startsWith('-') || RECORDING_ONLY.has(w))
 }
 
-/** What to ask git to learn where the head stands and which branch is the remote's default, in one question. */
-export const HEAD_AND_DEFAULT = ['rev-parse', '--symbolic-full-name', 'HEAD', 'refs/remotes/origin/HEAD'] as const
+/** What mod-kit's branch reader says of a detached head when asked: that git calls the head detached, and the reference the remote's HEAD names, in full as git printed it. */
+export type HeadStands = { detached?: true; defaultRef?: string }
 
 /**
- * The ref of the remote's default branch, from git's answer to HEAD_AND_DEFAULT, where that answer
- * says the head is detached: `HEAD` for a head on no branch, then the branch the remote's own HEAD
- * names in full. None where the head is on a branch, where the checkout records no default branch
- * (git fails, or names the remote's HEAD itself, a plain reference somebody set), or where the
- * answer is anything else.
+ * The ref of the remote's default branch, from what the branch reader says of a detached head. None
+ * where the reader does not say the head is detached, where it hands on no reference, or where the
+ * reference is not a branch of the remote written in full: a local branch or a tag can carry the
+ * short name of the default branch, and the remote's HEAD naming itself is a plain reference
+ * somebody set.
  */
-export const detachedDefaultRef = (out: string): string | undefined => {
-  const lines = out.split('\n')
-  const named = lines[1] ?? ''
-  if (lines.length !== 3 || lines[0] !== 'HEAD' || lines[2] !== '' || !named.startsWith('refs/remotes/origin/')) return undefined
+export const remoteDefaultRef = (stands: HeadStands): string | undefined => {
+  const named = stands.detached === true ? stands.defaultRef : undefined
+  if (named === undefined || !named.startsWith('refs/remotes/origin/')) return undefined
   const branch = named.slice('refs/remotes/origin/'.length)
   return branch !== 'HEAD' && defaultBranchRef(branch) === named ? named : undefined
 }
@@ -127,8 +128,9 @@ export type Asks = {
  * Whether every commit a merge of `commit` brings into a detached head is the remote's default
  * branch's own, so that `looks`, the look changing files it brings, have shipped: the default
  * branch's ref and the commit it was last fetched at where every check passes, and which check did
- * not where one fails, which holds the merge. The checks, in order: git says the head is detached
- * and names the remote's default branch; that branch was fetched; the newest line of its own log
+ * not where one fails, which holds the merge. The checks, in order: `stands`, the branch reader's
+ * answer for the checkout, says git calls the head detached and names a branch of the remote as
+ * its default (remoteDefaultRef); that branch was fetched; the newest line of its own log
  * says a fetch or a pull left it at the commit it holds; the session's settings do not move replace
  * refs to a place the next question does not read (set to anything, an empty value included,
  * GIT_REPLACE_REF_BASE does); the checkout holds no replace ref, which swaps what any object holds
@@ -139,9 +141,8 @@ export type Asks = {
  * since a driver writes what lands. The checks read what the checkout records about its remote, and
  * a record changed in the checkout is read as it stands.
  */
-export const mainsOwnDetached = async (asks: Asks, commit: string, looks: readonly string[]): Promise<{ ref: string; sha: string } | { held: string }> => {
-  const stands = await asks.git([...HEAD_AND_DEFAULT])
-  const ref = 'out' in stands ? detachedDefaultRef(stands.out) : undefined
+export const mainsOwnDetached = async (asks: Asks, stands: HeadStands, commit: string, looks: readonly string[]): Promise<{ ref: string; sha: string } | { held: string }> => {
+  const ref = remoteDefaultRef(stands)
   if (ref === undefined) return { held: 'git does not say the head is detached with a default branch recorded for the remote' }
   const sha = await asks.commit(ref)
   if (sha === undefined) return { held: `git knows no commit for ${ref}` }
