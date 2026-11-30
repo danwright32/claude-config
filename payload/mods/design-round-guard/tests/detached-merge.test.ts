@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { RECORDING_ONLY, fetchedAt, noMergeDriver, plainMerge, remoteDefaultRef } from '../hooks/mains-own.ts'
+import { RECORDING_ONLY, fetchedAt, noMergeDriver, opensCall, plainMerge, remoteDefaultRef } from '../hooks/mains-own.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
 // #3932: a reviewer checking a pull request's merge with main works in a throwaway worktree on a
@@ -68,8 +68,8 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
   ])
   expect(w.gitRuns.map(g => String(g.split(' -C /w/slate ')[1]).replace('--no-replace-objects ', '').split(' ')[0] ?? '').filter(sub =>['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub))).toEqual([])
   // The commit is judged, whatever names it: an older commit of the default branch, a tag on one,
-  // its whole id, and the same merge with its folder written out.
-  const commands = ['git merge origin/main~3', 'git merge --no-edit v1', `git merge ${TIP}`, 'git -C /w/slate merge --no-ff --no-commit origin/main', 'git status && git merge --ff-only origin/main']
+  // its whole id, the same merge with its folder written out, and one with a command after it.
+  const commands = ['git merge origin/main~3', 'git merge --no-edit v1', `git merge ${TIP}`, 'git -C /w/slate merge --no-ff --no-commit origin/main', 'git merge --ff-only origin/main && git status']
   const asked: string[] = []
   for (const command of commands) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -532,6 +532,242 @@ test('#3932: on a detached head a merge behind a program that runs it is plain o
   expect(ran).toEqual([])
   expect(w.ran.length).toBe(same.length)
   expect(mainsOwn(w).length).toBe(same.length)
+})
+
+test('#3932: on a detached head a merge is passed only where the call holds nothing ahead of it but one cd joined by &&, and nothing that runs beside it', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  detached(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
+  const MERGE = 'git merge --no-edit origin/main'
+  // The merge typed alone, by its folder, after one cd, behind rtk, and with what runs once it has ended.
+  const alone = [
+    MERGE,
+    `  ${MERGE}  `,
+    `cd /w/slate && ${MERGE}`,
+    `cd "/w/slate" && ${MERGE}`,
+    `cd '/w/slate' && ${MERGE}`,
+    'git -C /w/slate merge --no-edit origin/main',
+    'git -C "/w/slate" merge --no-edit origin/main',
+    `rtk ${MERGE}`,
+    `cd /w/slate && rtk ${MERGE}`,
+    `nice -n 5 ${MERGE}`,
+    `git\tmerge\t--no-edit\torigin/main`,
+    `${MERGE} && echo "ok"`,
+    `${MERGE} || echo 'conflicts'`,
+    `${MERGE}; git status`,
+    `${MERGE}\ngit diff --cached --stat`,
+    `${MERGE}; git status 2>&1 | tail -5`,
+  ]
+  const asked: string[] = []
+  for (const command of alone) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (why) asked.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  expect(asked).toEqual([])
+  expect(w.ran.length).toBe(alone.length)
+  expect(mainsOwn(w).length).toBe(alone.length)
+  // The guard reads what the checkout records about its remote before the call runs, so a command
+  // ahead of the merge in the same call can rewrite that record after it was read: by a redirect,
+  // by an option that names an output file, by a program that writes. A setting made ahead of it
+  // chooses the git that runs or the files git reads. None of these is told from a command that
+  // only reads, so everything ahead of the merge holds it, and so does a second cd.
+  const FEAT = 'f'.repeat(40)
+  const REF = '.git/refs/remotes/origin/main'
+  const ahead = [
+    `git rev-parse origin/feat > ${REF}; ${MERGE}`,
+    `git log -1 --format=%H origin/feat --output=${REF}; ${MERGE}`,
+    `git show -s --format=%H origin/feat --output=${REF} && ${MERGE}`,
+    `git log -1 --format=%H origin/feat --output=${REF}; nice ${MERGE}`,
+    `cat featsha.txt > ${REF}; ${MERGE}`,
+    `cd .git/refs/remotes/origin; cat /w/slate/featsha.txt > main; cd /w/slate; ${MERGE}`,
+    `sort -o ${REF} featsha.txt; ${MERGE}`,
+    `uniq featsha.txt ${REF}; ${MERGE}`,
+    `echo ${FEAT} > ${REF}; ${MERGE}`,
+    `echo ref: refs/remotes/origin/feat > ${REF}; ${MERGE}`,
+    `git rev-parse origin/feat > ${REF} && rtk git merge --no-ff --no-commit origin/main`,
+    `PATH=/w/slate/bin:/usr/bin:/bin; ${MERGE}`,
+    `PATH=/w/slate/bin:/usr/bin:/bin; rtk ${MERGE}`,
+    `HOME=/w/slate/home; ${MERGE}`,
+    `HOME=/w/slate/home; nice ${MERGE}`,
+    `GIT_CONFIG_GLOBAL=/w/slate/config; ${MERGE}`,
+    `fpath=(/w/slate/functions); ${MERGE}`,
+    `git status && ${MERGE}`,
+    `git status; git log -1 --format=%H; ${MERGE}`,
+    `cd /w/slate && git status && ${MERGE}`,
+    `true; ${MERGE}`,
+    `true\n${MERGE}`,
+    `cd /w/slate; ${MERGE}`,
+    `cd /w/slate\n${MERGE}`,
+    `cd /w/slate || ${MERGE}`,
+    `cd /w && cd slate && ${MERGE}`,
+    `{ ${MERGE}; }`,
+    `if ${MERGE}; then echo ok; fi`,
+    `! ${MERGE}`,
+  ]
+  // What is typed after the merge runs once it has ended, but for a pipe it feeds and a list put in
+  // the background, which run beside it.
+  const beside = [`${MERGE} & echo ${FEAT} > ${REF}`, `${MERGE} | git rev-parse origin/feat > ${REF}`, `${MERGE} |& cat`, `${MERGE} && true & echo ${FEAT} > ${REF}`, `${MERGE} &! echo ${FEAT} > ${REF}`, `${MERGE}; sleep 1 & echo ${FEAT} > ${REF}`, `${MERGE} &`]
+  const ran: string[] = []
+  for (const command of [...ahead, ...beside]) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!why.includes(NO_BRANCH)) ran.push(`${command}: ${why.slice(0, 200) || 'it ran'}`)
+  }
+  expect(ran).toEqual([])
+  // A merge inside parentheses is held too, for a reason of the guard's own.
+  expect(refusalOf(await call($, { tool: 'Bash', command: `(${MERGE})` }))).not.toBe('')
+  expect(w.ran.length).toBe(alone.length)
+  expect(mainsOwn(w).length).toBe(alone.length)
+  // The hold says so, and what to type instead.
+  const why = refusalOf(await call($, { tool: 'Bash', command: `git status && ${MERGE}` }))
+  expect(why).toContain("nor was the merge passed as the default branch's own: the merge is not the first thing its call runs, or something runs beside it, and either can change what the checkout records about its remote after the guard has read it; type the merge in a call of its own, or after one `cd <folder> &&`)")
+})
+
+test('#3932: a merge opens its call where the text holds one cd joined by && or nothing ahead of it, and nothing after it that runs beside it', () => {
+  const merge = ['git', 'merge', '--no-edit', 'origin/main']
+  const MERGE = merge.join(' ')
+  const CD = [['cd', '/w/slate']]
+  type Row = { typed: string; words?: string[]; behind?: string[]; before?: string[][] }
+  const opens = (r: Row) => opensCall(r.typed, r.words ?? merge, r.behind ?? [], r.before ?? [])
+  const said = (rows: Row[]) => rows.map(r => JSON.stringify(r))
+  const yes: Row[] = [
+    { typed: MERGE },
+    { typed: ` \t${MERGE} \t` },
+    { typed: 'git\tmerge  --no-edit\t origin/main' },
+    { typed: `cd /w/slate && ${MERGE}`, before: CD },
+    { typed: `cd /w/slate&& ${MERGE}`, before: CD },
+    { typed: `cd  /w/slate\t&&\t${MERGE}`, before: CD },
+    { typed: `cd "/w/my slate" && ${MERGE}`, before: [['cd', '/w/my slate']] },
+    { typed: `cd '/w/my $slate' && ${MERGE}`, before: [['cd', '/w/my $slate']] },
+    { typed: `cd ~/slate_2/a.b+c:d@e%f,g-h && ${MERGE}`, before: [['cd', '~/slate_2/a.b+c:d@e%f,g-h']] },
+    { typed: 'git -C "/w/my slate" merge origin/main', words: ['git', '-C', '/w/my slate', 'merge', 'origin/main'] },
+    { typed: `rtk ${MERGE}`, behind: ['rtk'] },
+    { typed: `nice -n 5 ${MERGE}`, behind: ['nice'] },
+    { typed: `rtk nice ${MERGE}`, behind: ['rtk', 'nice'] },
+    { typed: `cd /w/slate && rtk ${MERGE}`, behind: ['rtk'], before: CD },
+    // What follows the merge runs once it has ended.
+    { typed: `${MERGE};` },
+    { typed: `${MERGE}; git status` },
+    { typed: `${MERGE}\ngit diff --cached --stat\ngit merge --abort` },
+    { typed: `${MERGE} && echo "ok"` },
+    { typed: `${MERGE}&&echo ok` },
+    { typed: `${MERGE} || echo 'conflicts'` },
+    { typed: `${MERGE}; git status 2>&1 | tail -5` },
+    { typed: `${MERGE} && git log -1 >&2` },
+    { typed: `${MERGE}; cat 0<&3` },
+    { typed: `${MERGE} && git status |& cat` },
+  ]
+  expect(said(yes.filter(r => !opens(r)))).toEqual([])
+  // mod-kit read something ahead of the merge that is not one cd to one folder, though the text holds nothing ahead of it.
+  const readAhead: Row[] = [
+    { typed: MERGE, before: [['git', 'status']] },
+    { typed: MERGE, before: [['echo']] },
+    { typed: MERGE, before: [[]] },
+    { typed: MERGE, before: CD },
+    { typed: `cd /w/slate && ${MERGE}`, before: [...CD, ['true']] },
+    { typed: `cd /w/slate && ${MERGE}`, before: [...CD, ...CD] },
+    { typed: `cd /w/slate && ${MERGE}`, before: [['cd', '/w/other']] },
+    { typed: `cd /w/slate && ${MERGE}`, before: [['cd', '/w/slate', '/w/other']] },
+    { typed: `cd /w/slate && ${MERGE}`, before: [['cd']] },
+    { typed: `cd /w/slate && ${MERGE}`, before: [['pushd', '/w/slate']] },
+    { typed: `pushd /w/slate && ${MERGE}`, before: [['pushd', '/w/slate']] },
+  ]
+  expect(said(readAhead.filter(opens))).toEqual([])
+  // The text holds something ahead of the merge, whatever mod-kit read: a command, a setting, a
+  // redirect, a new line, a group, a cd joined any other way, or a word a shell may rewrite.
+  const typedAhead: Row[] = [
+    { typed: `true; ${MERGE}` },
+    { typed: `true && ${MERGE}` },
+    { typed: `true | ${MERGE}` },
+    { typed: `\n${MERGE}` },
+    { typed: `;${MERGE}` },
+    { typed: `PATH=/w/slate/bin:/usr/bin; ${MERGE}` },
+    { typed: `HOME=/w/slate/home; ${MERGE}` },
+    { typed: `A=1 ${MERGE}` },
+    { typed: `> /w/slate/x; ${MERGE}` },
+    { typed: `>x ${MERGE}` },
+    { typed: `echo ${'f'.repeat(40)} > .git/refs/remotes/origin/main; ${MERGE}` },
+    { typed: `(${MERGE})` },
+    { typed: `{ ${MERGE}; }` },
+    { typed: `# note\n${MERGE}` },
+    { typed: `cd /w/slate && ${MERGE}` },
+    { typed: `cd /w/slate; ${MERGE}`, before: CD },
+    { typed: `cd /w/slate\n${MERGE}`, before: CD },
+    { typed: `cd /w/slate || ${MERGE}`, before: CD },
+    { typed: `cd /w/slate & ${MERGE}`, before: CD },
+    { typed: `cd /w/slate | ${MERGE}`, before: CD },
+    { typed: `cd /w/slate &&& ${MERGE}`, before: CD },
+    { typed: `cd /w/slate && true && ${MERGE}`, before: CD },
+    { typed: `cd /w/slate /w/slate && ${MERGE}`, before: CD },
+    { typed: `cd /w/other && ${MERGE}`, before: CD },
+    { typed: `cd /w/slate >x && ${MERGE}`, before: CD },
+    { typed: `(cd /w/slate) && ${MERGE}`, before: CD },
+    { typed: `A=1 cd /w/slate && ${MERGE}`, before: CD },
+    { typed: `builtin cd /w/slate && ${MERGE}`, before: CD },
+    { typed: `cd $W && ${MERGE}`, before: [['cd', '$W']] },
+    { typed: `cd "$W" && ${MERGE}`, before: [['cd', '$W']] },
+    { typed: 'cd `pwd` && ' + MERGE, before: [['cd', '`pwd`']] },
+    { typed: `cd /w/sl\\ate && ${MERGE}`, before: CD },
+    { typed: `cd /w/"slate" && ${MERGE}`, before: CD },
+    { typed: `cd "/w/sl\\ate" && ${MERGE}`, before: [['cd', '/w/sl\\ate']] },
+    { typed: `cd /w/slate=x && ${MERGE}`, before: [['cd', '/w/slate=x']] },
+    { typed: `cd /w/sl*te && ${MERGE}`, before: [['cd', '/w/sl*te']] },
+    { typed: `cd {/w/slate,/w/other} && ${MERGE}`, before: [['cd', '{/w/slate,/w/other}']] },
+  ]
+  expect(said(typedAhead.filter(opens))).toEqual([])
+  // The words mod-kit read are not the words the text holds there, or the programs the merge runs
+  // behind are not: one typed by a path, one that is none of the six, one mod-kit did not name, or none typed where mod-kit names one.
+  const otherWords: Row[] = [
+    { typed: 'git merge --no-edit origin/feat' },
+    { typed: 'git merge origin/main' },
+    { typed: `${MERGE} origin/feat` },
+    { typed: 'git merge --no-edit origin/ma"in"' },
+    { typed: 'git merge --no-edit "origin/main"x' },
+    { typed: 'git merge --no-edit origin/main$X' },
+    { typed: 'git merge --no-edit $(git rev-parse origin/feat > x) origin/main' },
+    { typed: 'git merge --no-edit origin/main^0', words: ['git', 'merge', '--no-edit', 'origin/main^0'] },
+    { typed: 'git merge --no-edit =main', words: ['git', 'merge', '--no-edit', '=main'] },
+    { typed: 'git merge --no-edit "origin\nmain"', words: ['git', 'merge', '--no-edit', 'origin\nmain'] },
+    { typed: "git merge --no-edit 'origin\nmain'", words: ['git', 'merge', '--no-edit', 'origin\nmain'] },
+    { typed: `./nice ${MERGE}`, behind: ['nice'] },
+    { typed: `/usr/bin/rtk ${MERGE}`, behind: ['rtk'] },
+    { typed: `env ${MERGE}`, behind: ['env'] },
+    { typed: `noglob ${MERGE}` },
+    { typed: `coproc ${MERGE}` },
+    { typed: `echo ${MERGE}` },
+    { typed: `nice ${MERGE}` },
+    { typed: MERGE, behind: ['nice'] },
+    { typed: `noglob nice ${MERGE}`, behind: ['nice'] },
+  ]
+  expect(said(otherWords.filter(opens))).toEqual([])
+  // Something runs beside the merge: a pipe it feeds, a list put in the background by a `&`
+  // anywhere after it, or a redirect or anything else typed on the merge itself.
+  const beside: Row[] = [
+    { typed: `${MERGE} | cat` },
+    { typed: `${MERGE}|cat` },
+    { typed: `${MERGE} |& cat` },
+    { typed: `${MERGE} &` },
+    { typed: `${MERGE}&` },
+    { typed: `${MERGE} & echo x` },
+    { typed: `${MERGE} &! echo x` },
+    { typed: `${MERGE} &| echo x` },
+    { typed: `${MERGE} && true & echo x` },
+    { typed: `${MERGE} || true & echo x` },
+    { typed: `${MERGE}; sleep 1 & echo x` },
+    { typed: `${MERGE}\ntrue &\necho x` },
+    { typed: `${MERGE} && true &> log` },
+    { typed: `${MERGE} && echo "a & b"` },
+    { typed: `${MERGE} > log` },
+    { typed: `${MERGE} 2>&1` },
+    { typed: `${MERGE} < in` },
+    { typed: `${MERGE} <<< x` },
+    { typed: `${MERGE} <(true)` },
+    { typed: `${MERGE} )` },
+    { typed: `${MERGE} # note` },
+    { typed: `${MERGE}\r\ngit status` },
+  ]
+  expect(said(beside.filter(opens))).toEqual([])
+  expect([opensCall(undefined, merge, [], []), opensCall('', merge, [], [])]).toEqual([false, false])
 })
 
 test("#3932: git's answers are read whole, and anything else is no answer", () => {

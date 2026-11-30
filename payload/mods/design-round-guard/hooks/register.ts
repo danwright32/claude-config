@@ -163,7 +163,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
-import { NOT_PLAIN, type HeadStands, mainsOwnDetached, mainsOwnSaid, notMainsOwnSaid, plainMerge } from './mains-own.ts'
+import { type HeadStands, mainsOwnDetached, mainsOwnSaid, notMainsOwnSaid, notPutToChecks } from './mains-own.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -673,16 +673,17 @@ const mainsOwn = async ($: EngineInterface, tree: string, stands: HeadStands, co
 // branch was never fetched, or git fails, shares no commit or prints what cannot be read. A reader
 // or a log that throws stops the whole check, which holds the call.
 // Where the branch cannot be read, every file is returned too, but for one case (#3932): a plain
-// merge (`plain`, mains-own.ts plainMerge) is put to mainsOwn, with what the reader says of a
-// detached head, which it is asked for a plain merge alone, and where every check of that rule
-// passes every look changing file is left out. Where one does not, or the merge is not plain,
-// `notOwn` is told which, for the hold's words, and the files are returned.
-const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, plain: boolean, notOwn: (held: string) => void): Promise<MovedFile[]> => {
+// merge that opens its call (`notPut` undefined, mains-own.ts notPutToChecks) is put to mainsOwn,
+// with what the reader says of a detached head, which it is asked for such a merge alone, and
+// where every check of that rule passes every look changing file is left out. Where one does not,
+// or the merge is not put to them (`notPut` says why), `notOwn` is told which, for the hold's
+// words, and the files are returned.
+const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, notPut: string | undefined, notOwn: (held: string) => void): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
-  const b = await kitBranch($, asks, plain ? { path: tree, detached: true } : { path: tree })
+  const b = await kitBranch($, asks, notPut === undefined ? { path: tree, detached: true } : { path: tree })
   if (b !== null && 'unreadable' in b) {
-    const own = plain ? await mainsOwn($, tree, b, commit, looks.map(f => f.rel)) : { held: NOT_PLAIN }
+    const own = notPut === undefined ? await mainsOwn($, tree, b, commit, looks.map(f => f.rel)) : { held: notPut }
     if ('held' in own) {
       notOwn(own.held)
       return files
@@ -911,7 +912,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     const noted = (why: string) => {
       if (g.sub === 'merge') notOwn ??= why
     }
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, { ...c, typed: command }), noted))
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, notPutToChecks(c.words, { ...c, typed: command }, commands.slice(0, i).map(b => b.words)), noted))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue

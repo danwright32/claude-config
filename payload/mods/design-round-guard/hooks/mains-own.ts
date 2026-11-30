@@ -37,6 +37,60 @@ const SAME_MERGE_BEHIND: ReadonlySet<string> = new Set(['rtk', 'nice', 'nohup', 
 const bareRunners = (typed: string | undefined): boolean =>
   typed !== undefined && typed !== '' && !/['"\\$`]/.test(typed) && !typed.split(/[\s;&|()<>]+/).some(word => word.includes('/') && SAME_MERGE_BEHIND.has(word.split('/').pop() ?? ''))
 
+// One word of a call's text that a shell hands on as typed: bare, or quoted whole with nothing in
+// the quotes a shell rewrites, and ended by a blank, a mark that ends a command, or the text.
+const TYPED_WORD = /(?:[A-Za-z0-9_.\/~+:@%,-]+|"[^"\\$`\n]*"|'[^'\n]*')(?=[ \t\n;&|]|$)/y
+
+// The words `text` holds from `at` up to the first thing that is not such a word, each without its
+// quotes, and where the last one ends.
+const typedWords = (text: string, at: number): { words: string[]; end: number } => {
+  const words: string[] = []
+  let end = at
+  for (;;) {
+    let from = end
+    while (text[from] === ' ' || text[from] === '\t') from++
+    TYPED_WORD.lastIndex = from
+    const word = TYPED_WORD.exec(text)?.[0]
+    if (word === undefined) return { words, end }
+    words.push(word.startsWith('"') || word.startsWith("'") ? word.slice(1, -1) : word)
+    end = from + word.length
+  }
+}
+
+/**
+ * Whether a merge is the first thing its call runs, with nothing run beside it. The checks of
+ * mainsOwnDetached read what the checkout records about its remote before the call runs, so a
+ * command ahead of the merge in the same call can rewrite that record after it was read (a redirect
+ * into the git folder, an option that names an output file, a program that writes), and a setting
+ * made ahead of it can choose the git that runs or the files git reads. None of those is told from a
+ * command that only reads, so all are refused alike. `typed` is the whole text of the call, `words`
+ * and `behind` the merge as mod-kit read it, and `before` the words of every command mod-kit read
+ * ahead of it. So only where mod-kit read nothing ahead of it but one `cd` to one folder, and the
+ * text says the same: it opens with that `cd <folder> &&` or with nothing, then the programs the
+ * merge runs behind, the first a bare name of SAME_MERGE_BEHIND, then the merge's own words, each a
+ * word a shell hands on as typed (TYPED_WORD). After the merge the text ends, or goes on with `;`,
+ * a new line, `&&` or `||`, which run what follows once the merge has ended; a pipe the merge
+ * feeds, and a `&` anywhere after it, which can put the list the merge is in into the background,
+ * run something beside it and are refused. A `&` inside quotes or a redirect written `&>` is not
+ * told from that one.
+ */
+export const opensCall = (typed: string | undefined, words: readonly string[], behind: readonly string[], before: readonly (readonly string[])[]): boolean => {
+  if (typed === undefined || before.length > 1) return false
+  let run = typedWords(typed, 0)
+  const cd = before[0]
+  if (cd !== undefined) {
+    if (cd.length !== 2 || cd[0] !== 'cd' || run.words.length !== 2 || run.words[0] !== 'cd' || run.words[1] !== cd[1]) return false
+    const joined = /^[ \t]*&&(?!&)/.exec(typed.slice(run.end))
+    if (joined === null) return false
+    run = typedWords(typed, run.end + joined[0].length)
+  }
+  const ahead = run.words.length - words.length
+  if (ahead < 0 || words.some((word, k) => run.words[ahead + k] !== word)) return false
+  if (ahead > 0 ? !behind.length || !SAME_MERGE_BEHIND.has(run.words[0] as string) : behind.length > 0) return false
+  const rest = typed.slice(run.end)
+  return /^[ \t]*(?:$|[;\n]|&&|\|\|)/.test(rest) && !/(?<![&<>|])&(?!&)/.test(rest)
+}
+
 /**
  * How a command is run, as mod-kit gives it for each command: the settings written for it, the
  * programs it is run behind, and whether xargs, find's -exec or rtk's proxy runs it. `typed` is the
@@ -183,9 +237,20 @@ export const mainsOwnDetached = async (asks: Asks, stands: HeadStands, commit: s
 /** Why a command that is not a plain merge is not put to the checks, in the words a hold gives. */
 export const NOT_PLAIN = 'the command is not a plain `git merge` of one commit, typed as it runs'
 
+/** Why a plain merge that does not open its call (opensCall) is not put to the checks, in the words a hold gives. */
+export const NOT_FIRST = 'the merge is not the first thing its call runs, or something runs beside it, and either can change what the checkout records about its remote after the guard has read it; type the merge in a call of its own, or after one `cd <folder> &&`'
+
+/**
+ * Why a merge is not put to the checks, or undefined where it is: its words are a plain merge
+ * (plainMerge) and it opens its call (opensCall). `before` is the words of every command mod-kit
+ * read ahead of it in the call.
+ */
+export const notPutToChecks = (words: readonly string[], ran: RunAs, before: readonly (readonly string[])[]): string | undefined =>
+  !plainMerge(words, ran) ? NOT_PLAIN : !opensCall(ran.typed, words, ran.behind ?? [], before) ? NOT_FIRST : undefined
+
 /**
  * What a hold on a detached head adds to its reason where a merge was not passed: `held` is which
- * check failed (mainsOwnDetached) or NOT_PLAIN, so the reader is not left to guess at a cure.
+ * check failed (mainsOwnDetached), NOT_PLAIN or NOT_FIRST, so the reader is not left to guess at a cure.
  */
 export const notMainsOwnSaid = (held: string): string => `nor was the merge passed as the default branch's own: ${held}`
 
