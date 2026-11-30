@@ -4761,6 +4761,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
 
+- **L874. A code a person receives in a message gets retyped and gets sentence punctuation stuck to
+  it, so mint it without case or look alike pairs and strip trailing punctuation before matching. A
+  miss that falls back to a generic page reads as working, so count the misses.**
+  (slate#5481, 2026-11-30)
+  NO CHECK: each project mints and matches its own codes
+  SHORT: A code sent to a person gets retyped and punctuated: mint it without case or look alike pairs, strip trailing punctuation, count misses.
+
 - **L872. A field recording a fact about who originated a record (their IP address, device or ad
   attribution ID) must be written once, by the action that creates the record, never by code that
   runs whenever a page showing the record loads, because every later visitor then replaces the
@@ -8373,6 +8380,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   STARTED. An issue filed weeks earlier had predicted this exact defect, down to the mutation check.)
 
 ## Codebase hygiene
+
+- **L873. Hold a dependency back on purpose and tell the update bot in the same change, or every
+  grouped update carrying it fails and blocks the other bumps.**
+  (bidspoke#4190, 2026-11-30)
+  NO CHECK: the one guard that holds part of it is in a private work repository this public file cannot name
 
 - **L854. A branch that handles a whole family as its one current member sends that member's
   output for every later one, and a cast hides it, so switch on the member and refuse an unknown
