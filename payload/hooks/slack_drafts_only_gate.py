@@ -1556,6 +1556,49 @@ def sh_assign_starts(name, text):
             at = text.find(name, at + 1)
 
 
+# Every NAME=, NAME+= and NAME[i]= of a text, as one search finds them for all its names at once.
+SH_ASSIGN_SITE = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=")
+
+
+@functools.lru_cache(maxsize=None)
+def sh_assign_sites(s):
+    """{name: [where SH_ASSIGN_SITE finds it assigned in s]}, the names in the order s first assigns
+    them. One search of s serves the walk of its variables, which wants the names, and sh_locals,
+    which wants the places (claude-config#3406). Every caller shares it, so none may change it."""
+    sites = {}
+    for m in SH_ASSIGN_SITE.finditer(s):
+        sites.setdefault(m.group(1), []).append(m.start())
+    return sites
+
+
+@functools.lru_cache(maxsize=None)
+def sh_assign_lines(s, name):
+    """The lines of s holding an assignment of name that Judge.sh_binds counts, each as (where the
+    line starts, where it ends, before its line break), in order. Each line is read by itself, as
+    sh_binds reads it inside a longer text: sh_assign_starts, sh_comment_at and sh_quoted_word_at
+    look no further than the line the name is on, and an assignment never spans a line break."""
+    lines, past = [], -1
+    for at in sh_assign_sites(s).get(name, ()):
+        if at <= past:
+            continue
+        start = s.rfind("\n", 0, at) + 1
+        end = s.find("\n", at)
+        end = past = len(s) if end < 0 else end
+        line = s[start:end]
+        if any(not sh_comment_at(line, a) and not sh_quoted_word_at(line, a) for a in sh_assign_starts(name, line)):
+            lines.append((start, end))
+    return tuple(lines)
+
+
+def sh_assigned_past(s, name, spans):
+    """Whether s with every span of spans cut out certainly still assigns name where Judge.sh_binds
+    counts it: an assignment on a line of s that no span reaches, the line break before it and the
+    one after it included. The cut text then holds that line whole, between the same line breaks,
+    and sh_binds reads it there as sh_assign_lines read it here. False settles nothing: the name may
+    be bound another way, or on a line a span cuts into, which only reading the cut text tells."""
+    return any(all(b <= start - 1 or a > end for a, b in spans) for start, end in sh_assign_lines(s, name))
+
+
 @functools.lru_cache(maxsize=None)
 def sh_eval_mention(names):
     """Where a command mentions any of names (the functions of a text that evaluate an argument) as a
@@ -4203,7 +4246,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         items = list(zip(cmds, parts))
         struct = self.sh_struct_of(s, cwd, items)
         rows, blocks = struct if struct else (None, None)
-        allnames = set(re.findall(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]\n]*\])?\+?=", s))
+        # A set of this walk's own, filled in the order s first assigns each name.
+        allnames = set(tuple(sh_assign_sites(s)))
         funcs = self.sh_funcs(s)
         shopt = sh_runs_shopt(s)
         env, since, regions, spans, tainted, handled = {}, {}, {}, {}, set(), set()
@@ -5155,6 +5199,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
                     spans += others
+                # An assignment of n on a line no span reaches is in the cut text as it is in s, and
+                # sh_binds would say yes of it there: settled without the cut or the search of it,
+                # which was a copy and a reading of the whole text for each local (#3406).
+                if sh_assigned_past(s, n, spans):
+                    continue
                 cut, upto = [], 0
                 for a0, b0 in sorted(spans):
                     if a0 > upto:

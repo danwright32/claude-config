@@ -1341,6 +1341,138 @@ PY
   work="$(python3 -B "$T/work.py" "$DIR/slack_drafts_only_gate.py" "$CS" 2>&1)"
   check "claude-sync is read once in a run, and sh_binds answers as it did (#2784)" "$work"
 
+  # For each NAME=value in a block whose value it had worked out, sh_locals built a copy of the whole
+  # text without that command and asked sh_binds whether the copy binds NAME anywhere else, a copy
+  # and a search of the whole file for every such assignment (#3406). Most have the same answer in
+  # plain sight, an assignment of the name on a line the copy leaves whole, which is looked up
+  # (sh_assign_lines) before any copy is made.
+  # Counted, so the copies cannot come back unseen, and a count is the same on every machine: a
+  # fixture of 20 if blocks setting one name, 10 functions each with a local it sets again, and one
+  # name set once, for which alone the whole text still has to be read. Then the answers: what the
+  # walk knows of every variable must be the same with the lookup and with it switched off, over
+  # the fixture, a file of the cases at a line's edges, and claude-sync itself.
+  mkdir -p "$T/locals"
+  {
+    printf '%s\n' '# top of the fixture' 'mode=plain'
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      printf 'if [ -n "$A%s" ]; then\n  mode=m%s\n  echo "$mode" > "/tmp/o%s"\nfi\n' "$i" "$i" "$i"
+    done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      printf 'f%s() {\n  local out=a%s\n  out=b%s\n  echo "$out" > "/tmp/p%s"\n}\n' "$i" "$i" "$i" "$i"
+    done
+    printf '%s\n' 'if [ -n "$B" ]; then' '  solo=1' '  echo "$solo" > "/tmp/q"' 'fi'
+  } > "$T/locals/blocks.sh"
+  cat > "$T/locals/edges.sh" <<'SH'
+# top of the fixture
+same_line() { local x=1; x=2; echo "$x" > /tmp/e1; }
+own() {
+  local y=1
+  echo "$y" > /tmp/e2
+}
+other() { y=2; }
+unseen() {
+  local z=1
+  # z=2
+  echo "z=3" 'z=4' > /tmp/e3
+  echo "$z" > /tmp/e4
+}
+if [ -n "$A" ]; then
+  w=1
+  echo "$w" > /tmp/e5
+fi
+export 'w=5'
+if [ -n "$B" ]; then
+  v=1; echo "$v" > /tmp/e6
+fi
+printf '%s\n' "v=2" > /tmp/e7
+if [ -n "$C" ]; then
+  u=1
+u=2
+  echo "$u" > /tmp/e8
+fi
+SH
+  cat > "$T/locals.py" <<'PY'
+import importlib.util, os, sys
+gate_path, cs, d = sys.argv[1], sys.argv[2], sys.argv[3]
+spec = importlib.util.spec_from_file_location("gate", gate_path)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+spec = importlib.util.spec_from_file_location("shell_words", os.path.join(os.path.dirname(gate_path), "lib", "shell-words.py"))
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+gate.remember_readings(sw)
+# Every text sh_binds is asked about while sh_locals runs. The copy it cuts always holds the text
+# outside every function and block, so the fixtures' first line marks a reading of the whole text;
+# a function's body or one command, which it also asks about, holds no such line. claude-sync's
+# own opening lines, read from the file, mark a reading of its whole text the same way.
+MARK = "# top of the fixture"
+with open(cs) as f:
+    CS_MARK = "".join(f.readlines()[:3])
+asked, inside = [], [0]
+plain_binds, plain_locals = gate.Judge.sh_binds, gate.Judge.sh_locals
+def binds(name, text, allowed=0):
+    if inside[0]:
+        asked.append((name, text))
+    return plain_binds(name, text, allowed)
+def locals_(self, *a, **k):
+    inside[0] += 1
+    try:
+        return plain_locals(self, *a, **k)
+    finally:
+        inside[0] -= 1
+gate.Judge.sh_binds, gate.Judge.sh_locals = staticmethod(binds), locals_
+def walk(line):
+    """(the verdict, what the walk knows of every text's variables, the names whose whole text was read)."""
+    judge = gate.Judge(sw)
+    del asked[:]
+    reason = judge.line(line, "/", 0, line)
+    return reason, dict(judge.known_memo), sorted(n for n, t in asked if (CS_MARK if line.startswith(cs) else MARK) in t)
+wrong = []
+if len(CS_MARK) < 20 or CS_MARK.count("\n") != 3:
+    wrong.append("claude-sync does not open with three lines to mark a reading of its whole text by")
+blocks, edges = os.path.join(d, "blocks.sh"), os.path.join(d, "edges.sh")
+lines = ["bash " + blocks, "bash " + edges, cs + " lesson L174"]
+got = [walk(l) for l in lines]
+for l, f in zip(lines[:2], (blocks, edges)):
+    text = open(f).read()
+    reason, known, whole = got[lines.index(l)]
+    if reason is not None:
+        wrong.append("%s was refused: %s" % (os.path.basename(f), reason[:80]))
+    if not any(k[0] == text for k in known):
+        wrong.append("the variables of %s were never walked, so nothing about it was counted or compared" % os.path.basename(f))
+reason, known, whole = got[0]
+if whole != ["solo"]:
+    wrong.append("judging the fixture, sh_locals read the whole text again for %d of its 41 assignments (%s), where only solo, set nowhere else, needs it"
+                 % (len(whole), ", ".join("%s x%d" % (n, whole.count(n)) for n in sorted(set(whole))) or "none"))
+text = open(blocks).read()
+if not any("solo" in v["regions"] for k, v in known.items() if k[0] == text):
+    wrong.append("solo, set once in its block, has no known value")
+if got[2][0] is not None:
+    wrong.append("a claude-sync lesson was refused")
+if not hasattr(gate, "sh_assign_lines"):
+    wrong.append("the gate has no sh_assign_lines, so nothing is settled before the whole text is copied and read")
+else:
+    kept, gate.sh_assign_lines = gate.sh_assign_lines, lambda s, name: ()
+    try:
+        off = [walk(l) for l in lines]
+    finally:
+        gate.sh_assign_lines = kept
+    # The switch must be seen to bring the readings back, or the comparison below compared nothing.
+    if len(off[0][2]) != 41:
+        wrong.append("with the lookup switched off the fixture's whole text was read again %d times, not once for each of its 41 assignments" % len(off[0][2]))
+    for l, a, b in zip(lines, got, off):
+        if a[0] != b[0]:
+            wrong.append("%s: the verdict differs with the lookup (%r) and without (%r)" % (l[-30:], a[0], b[0]))
+        if a[1] != b[1]:
+            differ = sorted(k[0][:40] for k in set(a[1]) | set(b[1]) if a[1].get(k) != b[1].get(k))
+            wrong.append("%s: what is known of the variables differs with the lookup and without, for %d texts, first %r" % (l[-30:], len(differ), differ[0]))
+    if len(off[2][2]) < 100:
+        wrong.append("claude-sync gave only %d whole text readings with the lookup switched off, too few to compare" % len(off[2][2]))
+print("; ".join(wrong) or "ok")
+PY
+  locals_work="$(python3 -B "$T/locals.py" "$DIR/slack_drafts_only_gate.py" "$CS" "$T/locals" 2>&1)"
+  check "a name set on another line is settled without copying and reading the whole text again, and what the walk knows is unchanged (#3406)" "$locals_work"
+
   cat > "$T/cost.py" <<'PY'
 import json, os, re, resource, statistics, subprocess, sys, tempfile, time
 hook, cs, ceiling = sys.argv[1], sys.argv[2], float(sys.argv[3])
