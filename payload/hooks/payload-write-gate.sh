@@ -570,7 +570,13 @@ for v in seen:
     # Judged by the DESTINATION (claude-config#647): a relative path is resolved against where the
     # command actually runs, the session's directory or a cd earlier in the same command, so a
     # write made from inside payload/ counts whether or not its words say payload.
-    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c '
+    #
+    # The program is held in a variable and python3 reads it from file descriptor 3, below. It is
+    # never handed over as one argument: Linux refuses to start a program with an argument over
+    # 131,071 bytes, a Mac has no such limit, and this program is larger than that. The variable
+    # is never exported, since Linux holds a setting of the environment to the same limit and
+    # every program this hook starts would then be refused.
+    READ_COMMAND_PY='
 import importlib.util, os, re, sys
 
 sys.stdout.reconfigure(errors="replace")
@@ -2899,7 +2905,10 @@ for t in targets:
 # written, and an empty answer is what a command that writes nothing gives. The hook takes the
 # answer only with this line at its end.
 print("\n".join(seen + ["\x06"]))
-' 2>/dev/null)" || targets=""
+'
+    # Standard input carries the command. A descriptor that could not be given the program is a
+    # program that never started, which the check for the last line below refuses.
+    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c 'exec(compile(open(3, "rb").read(), "payload-write-gate.sh", "exec"))' 3<<<"$READ_COMMAND_PY" 2>/dev/null)" || targets=""
     case "$targets" in
       $'\x06'|*$'\n\x06') targets="${targets%$'\x06'}" ;;
       *) refuse_no_verdict ;;

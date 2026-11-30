@@ -2812,7 +2812,14 @@ when it has run to its end, and the hook takes an answer only with that line and
 of 0. Without them the command is refused wherever it is typed and whatever it names, unless a
 hold covers the session (`refuse_no_verdict`), where main allows every command when its program
 ends with code 0 and nothing written. Not covered: a reader that writes that last line itself
-before it ends the process. A reader with no such setting
+before it ends the process. That program is held in a shell variable (`READ_COMMAND_PY`) and
+python3 reads it from file descriptor 3, with standard input still carrying the command; it is
+never handed over as one argument. Linux refuses to start a program one of whose arguments, or
+one setting of whose environment, is over 131,071 bytes, and a Mac has no such limit, so a
+program past that size started on every Mac and on no Linux machine, where every command was
+then refused as one whose reading ended early. The gate's suite measures what python3 is really
+started with and fails, on a Mac too, when one argument or one setting is over 65,536 bytes.
+A reader with no such setting
 (none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
 ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
 reading of git is kept, with the folder `git -C` names. Every pass that asks the reader what to

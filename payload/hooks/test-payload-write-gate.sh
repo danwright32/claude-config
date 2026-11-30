@@ -1049,6 +1049,74 @@ says "$_w and it is refused as that write, naming the file" "REFUSED a write to 
 runbash "ls" "$FIX/dev"
 allowed "$_w control: a command that writes nothing is allowed"
 HOOK="$HOOK_SAVED"
+# NOTHING THIS GATE STARTS PYTHON3 WITH IS OVER 65,536 BYTES IN ONE PIECE (claude-config#3872).
+# Linux refuses to start a program one of whose arguments, or one setting of whose environment,
+# is over 131,071 bytes, and a Mac has no such limit: a program grown past it starts on every
+# Mac and on no Linux machine, where the gate then refuses every command as one whose reading
+# ended early. So the sizes are measured here, on whichever machine this runs, as the shell
+# passes them: a python3 placed first on PATH writes down the bytes of what it was started with
+# and then runs the real one. Every program the file hands over with -c, as the scans of inline
+# programs read them (lib/python_c_programs.py), must be among those seen started, so a call
+# added later that these askings do not reach fails here and is not left unmeasured. The ceiling
+# is half the limit, so this fails on a Mac long before a push would fail on a Linux runner.
+ARG_CEILING=65536
+ARGPY="$FIX/argpy"; ARGLOG="$FIX/argpy.log"
+mkdir -p "$ARGPY"
+REAL_PY="$(command -v python3)"
+printf '%s\n' '#!/bin/bash' \
+  '# Writes down what python3 was started with (the bytes of the program after -c, of the largest' \
+  '# argument and of the largest setting of the environment), then runs the real one.' \
+  'c=-; big=0; prev=' \
+  'for a in "$@"; do' \
+  '  n="$(printf %s "$a" | LC_ALL=C wc -c | tr -d " ")"' \
+  '  [ "$n" -gt "$big" ] && big="$n"' \
+  '  [ "$prev" = -c ] && [ "$c" = - ] && c="$n"' \
+  '  prev="$a"' \
+  'done' \
+  'e="$(LC_ALL=C awk "BEGIN { m = 0; for (k in ENVIRON) { n = length(k) + 1 + length(ENVIRON[k]); if (n > m) m = n } print m }")"' \
+  'printf "%s %s %s\n" "$c" "$big" "$e" >> "$ARG_LOG"' \
+  'exec "$ARG_REAL_PY" "$@"' > "$ARGPY/python3"
+chmod +x "$ARGPY/python3"
+argsized(){ # argsized <payload JSON>: ask the hook, started in the fixture's checkout, with the python3 that writes sizes down first on PATH
+  OUT="$(printf '%s' "$1" | ( cd "$FIX/dev" && env PATH="$ARGPY:$PATH" ARG_LOG="$ARGLOG" ARG_REAL_PY="$REAL_PY" SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
+}
+: > "$ARGLOG"
+_w="#3872 with a python3 that writes down what it is started with,"
+argsized "$(printf '{"tool_name":"Bash","session_id":"","cwd":"%s","tool_input":{"command":"echo x > payload/hooks/x.sh"}}' "$FIX/dev")"
+refused "$_w a write under the config folder is refused as ever"
+says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
+argsized "$(printf '{"tool_name":"Edit","session_id":"","cwd":"%s","tool_input":{"file_path":"%s"}}' "$FIX/dev" "$FIX/dev/payload/LESSONS.md")"
+refused "$_w an edit of a payload file is refused as ever"
+# line and bytes of each program the file hands python3 with -c, as the shell joins the word.
+C_PROGRAMS="$(python3 -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from python_c_programs import programs
+for line, _, _, prog in programs(open(sys.argv[2], "rb").read()):
+    print(line, -1 if prog is None else len(prog))
+' "$DIR/lib" "$HOOK" 2>/dev/null)"
+c_count="$(printf '%s\n' "$C_PROGRAMS" | grep -c '^[0-9][0-9]* [0-9][0-9]*$')"
+[ "$c_count" -ge 4 ] \
+  && check "#3872 the programs payload-write-gate.sh hands python3 with -c are found, each read whole" ok \
+  || check "#3872 the programs payload-write-gate.sh hands python3 with -c are found, each read whole" "found $c_count where there were 4 on 2026-11-30: $(printf '%s' "$C_PROGRAMS" | tr '\n' ';')"
+c_unseen=""
+while read -r c_line c_bytes; do
+  [ -n "$c_line" ] || continue
+  grep -q "^$c_bytes " "$ARGLOG" || c_unseen="$c_unseen the one at line $c_line ($c_bytes bytes);"
+done <<< "$C_PROGRAMS"
+[ -z "$c_unseen" ] \
+  && check "#3872 and each of them was seen started, at the bytes the shell passed" ok \
+  || check "#3872 and each of them was seen started, at the bytes the shell passed" "not seen started by these askings:$c_unseen so its size as the shell passes it was not measured"
+read -r arg_big env_big py_starts <<< "$(awk '{ if ($2 > a) a = $2; if ($3 > e) e = $3 } END { print a + 0, e + 0, NR }' "$ARGLOG")"
+[ "$py_starts" -ge 4 ] \
+  && check "#3872 the gate started python3 through it for both askings" ok \
+  || check "#3872 the gate started python3 through it for both askings" "it was started $py_starts times, so nothing was measured"
+[ "$arg_big" -gt 0 ] && [ "$arg_big" -le "$ARG_CEILING" ] \
+  && check "#3872 no argument payload-write-gate.sh starts python3 with is over $ARG_CEILING bytes, half of what Linux allows one argument" ok \
+  || check "#3872 no argument payload-write-gate.sh starts python3 with is over $ARG_CEILING bytes, half of what Linux allows one argument" "the largest was $arg_big bytes. Linux refuses to start a program with an argument over 131071 bytes, and every command is then refused there. Hand that program to python3 on a file descriptor, as the program that reads a shell command is, and do not shorten it to fit"
+[ "$env_big" -gt 0 ] && [ "$env_big" -le "$ARG_CEILING" ] \
+  && check "#3872 and no setting of the environment it starts python3 with is over that either" ok \
+  || check "#3872 and no setting of the environment it starts python3 with is over that either" "the largest was $env_big bytes, and Linux holds a setting of the environment to the limit it holds an argument to: a program held in a shell variable must never be exported"
 # restore --staged rewrites only the index, never the file, and -s names a commit, not a path.
 runbash "git restore --staged LESSONS.md" "$FIX/dev/payload"
 allowed "a git restore --staged of a payload file writes no file, so it is allowed"
