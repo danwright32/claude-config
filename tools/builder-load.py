@@ -151,7 +151,7 @@ def reads_claude_md(name, inp):
 
 def read_run(path):
     order, usage = [], {}
-    first_ts = last_ts = None
+    first_ts = None
     payload_at = claude_at = None
     edited = False
     handback_text = None
@@ -180,7 +180,6 @@ def read_run(path):
                 continue
             if ts:
                 first_ts = first_ts or ts
-                last_ts = ts
             if is_attachment:
                 if a.get("type") == "instructions" and order:
                     reload_after_first += 1
@@ -233,7 +232,7 @@ def read_run(path):
 
     steps = [totals[i + 1] - totals[i] for i in range(len(totals) - 1)]
     return {
-        "first_ts": first_ts, "last_ts": last_ts, "reqs": reqs, "totals": totals,
+        "first_ts": first_ts, "reqs": reqs, "totals": totals,
         "payload_at": payload_at, "payload_jump": jump(payload_at),
         "claude_at": claude_at, "claude_jump": jump(claude_at), "edited": edited,
         "median_step": med(steps),
