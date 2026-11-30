@@ -320,9 +320,12 @@ if [ -n "$(copies "$OLD")" ]; then ok; else no "the copy scan does not fire on a
 
 # ---- one place asks git for a merge (claude-config#3908) ------------------------------------------
 # The merge that sets main's changes apart is asked alone, through ps__alone in lib/push-scope.sh.
-# A second call written anywhere a hook can reach would be asked in the checkout, where a merge
-# driver answers for git. Every hook and every library a hook names is read; a library only test
-# suites name is not a hook's, and is left out by that measure rather than by a list.
+# A call asked in the checkout is answered by whatever merge driver is set there, so one such call
+# is allowed and no other: the one line in lib/push-scope.sh that asks the checkout for the same
+# merge to COMPARE it with the one asked alone (claude-config#3939). What that call prints is never
+# the tree a gate judges from, which the rows of test-merged-apart.sh hold. Every hook and every
+# library a hook names is read; a library only test suites name is not a hook's, and is left out
+# by that measure rather than by a list.
 merge_calls() {   # $1 = a hooks folder: its lines that run merge-tree with an option, comments left out
   local f u lib users hits
   for f in "$1"/*.sh "$1"/*.py "$1"/lib/*.sh "$1"/lib/*.py; do
@@ -344,12 +347,44 @@ merge_calls() {   # $1 = a hooks folder: its lines that run merge-tree with an o
     printf '%s\n' "$hits"
   done
 }
+# What merge_calls may print: the call asked alone, once, and at most once the one line that asks
+# the checkout to compare, spelled exactly as here, indentation and all. Prints what is wrong with
+# a listing, or nothing.
+COMPARE_CALL='lib/push-scope.sh:   out="$(git merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?'
+merge_calls_fault() {   # $1 = what merge_calls printed
+  local line alone=0 compare=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in
+      "lib/push-scope.sh: "*'ps__alone "$alone" "$objs" merge-tree --write-tree'*) alone=$((alone+1)) ;;
+      "$COMPARE_CALL") compare=$((compare+1)) ;;
+      *) printf 'a merge is asked for in the checkout, and it is not the one call that compares: %s\n' "$line"; return 0 ;;
+    esac
+  done <<< "$1"
+  if [ "$alone" != 1 ]; then printf 'the merge asked alone, through ps__alone in lib/push-scope.sh, is there %s times, not once\n' "$alone"; return 0; fi
+  if [ "$compare" -gt 1 ]; then printf 'the checkout is asked to compare %s times, not once\n' "$compare"; fi
+}
 found="$(merge_calls "$DIR")"
-case "$found" in
-  "lib/push-scope.sh: "*'ps__alone "$alone" "$objs" merge-tree --write-tree'*) ok ;;
-  *) no "#3908 the one merge the hooks ask of git is ps__alone's, in lib/push-scope.sh: $found" ;;
-esac
-if [ "$(awk 'END { print NR }' <<< "$found")" = 1 ]; then ok; else no "#3908 a second place in the hooks runs git merge-tree: $found"; fi
+fault="$(merge_calls_fault "$found")"
+if [ -n "$found" ] && [ -z "$fault" ]; then ok
+else no "#3908 the hooks ask git for a merge alone, in lib/push-scope.sh, and the checkout at most once to compare: ${fault:-no call found} (found: $found)"; fi
+# The verdict is seen to fire. The two allowed calls alone pass; so does the call asked alone by
+# itself. A third call fails, whatever it is: the compare call written twice, the same words in
+# another file, the compare call with one more option, or the call asked alone missing.
+ALONE_CALL='lib/push-scope.sh:   out="$(ps__alone "$alone" "$objs" merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?'
+if [ -z "$(merge_calls_fault "$ALONE_CALL"$'\n'"$COMPARE_CALL")" ] && [ -z "$(merge_calls_fault "$ALONE_CALL")" ]; then ok
+else no "#3939 the merge verdict refuses the two calls it is meant to allow: $(merge_calls_fault "$ALONE_CALL"$'\n'"$COMPARE_CALL")"; fi
+for third in "$COMPARE_CALL" \
+             'check-deferrals.sh:   out="$(git merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?' \
+             'lib/push-scope.sh:   out="$(git merge-tree --write-tree --no-messages --allow-unrelated-histories "$start" "$m" 2>/dev/null)"; rc=$?' \
+             'lib/push-scope.sh:   tree="$(git merge-tree --write-tree "$start" "$m")"'; do
+  if [ -n "$(merge_calls_fault "$ALONE_CALL"$'\n'"$COMPARE_CALL"$'\n'"$third")" ]; then ok
+  else no "#3939 the merge verdict allows a third merge call: $third"; fi
+done
+if [ -n "$(merge_calls_fault "$ALONE_CALL"$'\n''lib/push-scope.sh:   tree="$(git merge-tree --write-tree "$start" "$m")"')" ]; then ok
+else no "#3939 the merge verdict allows a second call in the checkout that is not the one that compares"; fi
+if [ -n "$(merge_calls_fault "$COMPARE_CALL")" ]; then ok
+else no "#3939 the merge verdict allows the checkout to be asked where the merge asked alone is gone"; fi
 # The scan is seen to fire: a gate asking git for the merge in the checkout, and a library a hook
 # names doing the same, are each found; the same library named by no hook is not.
 SCAN="$TMPROOT/merge-scan"; mkdir -p "$SCAN/lib"
