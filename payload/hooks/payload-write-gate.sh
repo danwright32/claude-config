@@ -486,6 +486,46 @@ MSG
   say_lost 2
 fi
 
+# THE READING OF A SHELL COMMAND THAT ENDED BEFORE ITS LAST LINE (claude-config#3872).
+#
+# The program below that reads where a shell command writes loads lib/shell-words.py into itself,
+# so anything that file does happens inside the program: an exit it raises where no guard is
+# asked, or an end of the process that raises nothing, ends the program with whatever it had
+# found unwritten. Ended with code 0 that was an empty answer, which is what a command that
+# writes nothing gives, and every command was allowed with nothing said. Ended with any other
+# code it was refused as a call that could not be read, which is refused only where the raw text
+# holds payload/ and the session is not in a worktree of its own: enough for a payload that could
+# not be parsed, and too little here, where rm -rf payload typed in the checkout and git -C of a
+# checkout typed outside it hold no such text.
+#
+# So the program writes a last line when it has run to its end, and an answer without that line,
+# or from a program that ended with a code other than 0, is no answer: the command is refused
+# wherever it is typed and whatever it names, on the terms a path that cannot be placed is, while
+# a watcher could revert a write and no hold covers this session. Nothing narrower is known: the
+# folders the command reaches were in the answer that never came. What is not covered is a reader
+# that writes that last line itself before it ends the process: it runs inside the program and
+# can write whatever the program can.
+refuse_no_verdict(){
+  sc_hold_covers "$sid" && { targets=""; return 0; }
+  local what="a command payload-write-gate.sh could not finish reading" about="The program this gate reads a shell command with ended before it wrote its last line: it ended in an error, or something it ran ended it, with whatever exit code. What it had found about this command never reached the gate, and a reading that ended early is not one that found nothing, so the command is refused wherever it is typed and whatever it names, never allowed (claude-config#3872). This is a fault in the gate or its reader, not in the command."
+  watcher_seen || refuse_watcher_unread "$what" "$about"
+  others_note "the way below"
+  cat >&2 <<MSG
+claude-sync: REFUSED $what.
+
+$about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
+
+${OTHERS_NOTE}One way on:
+
+  Take a hold first, then run this again:
+
+     claude-sync hold 120 "why you are editing the checkout"
+
+  Where the hold is refused in these same words, the reading is ending early on every command, and only a hold typed by hand in a terminal is a way on.
+MSG
+  exit 2
+}
+
 # WHICH FILES this call would write. Two shapes, because two kinds of tool call write a file and
 # only covering the first would leave the gate silent on the way most of this session's own edits
 # were actually made (L247).
@@ -566,9 +606,11 @@ except Exception:
 # where what it left unsettled is.
 def follow(on):
     """Tell the reader whether to follow pushd, popd and chdir as it follows cd, and give back
-    what it was set to. However the reader fails at that, the caller gets an Exception: a
-    reader that ends the program when told (an exit, an interrupt) would otherwise end this
-    one with nothing judged, and an end with code 0 is every command allowed."""
+    what it was set to. Whatever the reader raises at that, an exit or an interrupt too, the
+    caller gets an Exception, so what this program has found is still written out and judged.
+    A reader that ends the process and raises nothing ends this program here, past this and
+    every other guard: the last line below is then never written, and the hook refuses the
+    command for that."""
     try:
         return _sw.follow_stack(on)
     except Exception:
@@ -2805,16 +2847,17 @@ if XARGS_UNREAD:
 # Every reading above that asks the reader to follow pushd, popd and chdir sets it back to cd
 # alone when it ends. Found still set here, some reading after the one that left it followed
 # them unasked and may have placed a command in a folder the shell never entered. Refused in its
-# own words, never by ending in an error: the refusal for a reading that failed asks only where
-# the session is, and lets a command through when that is a worktree of the session itself.
+# own words, never by ending in an error: a program that ends before its last line has every
+# command refused by the hook, wherever it is typed, in words that name nothing found here.
 # With the reader missing, failing as it loaded, or written before it had the setting, there is
 # no such setting to find, and asking for it must not be what ends this in an error: the targets
 # found above are still to be judged. That is told by the name alone, apart from the asking, so
 # that a setting that is there and fails when asked is never taken for one that is not there:
 # what it was left as is then unknown, which is refused as left following is, in words of its
-# own, and never by ending in an error either. That holds however the name or the asking fails:
-# a lookup that raises anything else, and an asking that ends the program in place of raising
-# an Exception, are both a setting that could not be asked.
+# own, and never by ending in an error either. That holds whatever the lookup, the asking or
+# the truth of the answer raises, an exit or an interrupt too: each is a setting that could not
+# be asked. It does not hold for a reader that ends the process and raises nothing, which no
+# guard here sees: the last line below is then never written, and the hook goes by that.
 left_following = could_not_ask = False
 try:
     ask_following = _sw.follow_stack
@@ -2850,8 +2893,17 @@ seen = []
 for t in targets:
     if t not in seen:
         seen.append(t)
-print("\n".join(seen))
-' 2>/dev/null)" || refuse_unread "payload-write-gate.sh read this command and then could not work out which files it writes: the reading of where a shell command writes failed partway, and @WATCHER@. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#1900)."
+# THE LAST LINE (claude-config#3872). Written after everything found, as the one sign that this
+# program ran to its end. The reader runs inside this program, and any function of it can end
+# the process where no guard above is asked, with code 0 too: what was found is then never
+# written, and an empty answer is what a command that writes nothing gives. The hook takes the
+# answer only with this line at its end.
+print("\n".join(seen + ["\x06"]))
+' 2>/dev/null)" || targets=""
+    case "$targets" in
+      $'\x06'|*$'\n\x06') targets="${targets%$'\x06'}" ;;
+      *) refuse_no_verdict ;;
+    esac
     ;;
   *) exit 0 ;;
 esac

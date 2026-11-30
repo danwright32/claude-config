@@ -2803,9 +2803,16 @@ payload/x` from the primary checkout and a script file run after `pushd` are sti
 session folder as on main. Giving the other gates both readings is a change of its own.
 
 The gate also tells the reader to follow `cd` alone before its first reading and asks it once
-more at the end, and however the reader fails at being told or asked, by ending the program
-too, that costs the gate no reading it already has (`follow`). A reader that ends the program
-as it loads still ends this one, as it does on main. A reader with no such setting
+more at the end, and whatever the reader raises at being told or asked, an exit or an interrupt
+too, or when the truth of its answer is taken, that costs the gate no reading it already has
+(`follow`). What no guard in the program can see is a reader that ends the process and raises
+nothing, or one that raises an exit where no guard is asked (as it loads, or in its reading of
+script files): the program ends with what it found unwritten. So the program writes a last line
+when it has run to its end, and the hook takes an answer only with that line and an exit code
+of 0. Without them the command is refused wherever it is typed and whatever it names, unless a
+hold covers the session (`refuse_no_verdict`), where main allows every command when its program
+ends with code 0 and nothing written. Not covered: a reader that writes that last line itself
+before it ends the process. A reader with no such setting
 (none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
 ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
 reading of git is kept, with the folder `git -C` names. Every pass that asks the reader what to
@@ -2814,8 +2821,8 @@ of folder changes is one of them, since it asks too (`every_way`). So beside suc
 gate has that reader's reading of git and the crude cut, and neither of its two readings of
 folder changes. Of 182 commands measured there it allows none that main refuses, and it refuses
 one harmless one that main allows, `cd payload && cd .. && rm tests/a.sh`, because the crude cut
-takes the first `cd` for where the delete lands. A setting that is there and found left on, or that cannot be asked (the asking raises or ends
-the program, or looking the name up raises anything but that it is missing), means some reading
+takes the first `cd` for where the delete lands. A setting that is there and found left on, or that cannot be asked (the asking or the truth of
+its answer raises, an exit too, or looking the name up raises anything but that it is missing), means some reading
 may have placed a command in a folder the shell never entered: the whole command is refused in
 every checkout at risk, each in words of its own, beside whatever was found. A reader that
 cannot be asked cannot be asked about any command, so that refusal is of every command typed in

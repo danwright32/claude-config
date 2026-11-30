@@ -733,8 +733,8 @@ HOOK="$HOOK_SAVED"
 # With the shared reader missing, or failing as it loads, the gate still finishes on its own
 # readings, so a write into the config folder whose text names no payload/ path (a cd first, a bare
 # folder name, a file named from inside the folder) is refused as that write. Ending in an error
-# instead hands the call to the refusal for a reading that failed, which lets through every text
-# that does not hold payload/ (claude-config#3872).
+# instead is a reading that ended early, which names no write and refuses every command, the
+# harmless ones too (claude-config#3872).
 mkdir -p "$FIX/noreader" "$FIX/raisingreader"
 cp "$HOOK" "$FIX/noreader/payload-write-gate.sh"
 cp -R "$DIR/lib" "$FIX/noreader/lib"
@@ -808,9 +808,9 @@ allowed "$_w control: a command that writes nothing is allowed"
 # A reader that has the setting and fails when asked about it cannot say whether a reading was
 # left following pushd, popd and chdir, so no answer about the command can be trusted: what was
 # found is still refused as itself, and the whole command is refused in a checkout at risk, in
-# words of its own. Ending in an error instead hands the call to the refusal for a reading that
-# failed, which lets through every text that does not hold payload/ (claude-config#3872). The
-# reader is the real one with that one function replaced.
+# words of its own. Ending in an error instead is a reading that ended early, which names no
+# write and refuses the command outside every checkout as well (claude-config#3872). The reader
+# is the real one with that one function replaced.
 mkdir -p "$FIX/badfollowreader"
 cp "$HOOK_SAVED" "$FIX/badfollowreader/payload-write-gate.sh"
 cp -R "$DIR/lib" "$FIX/badfollowreader/lib"
@@ -834,10 +834,9 @@ HOOK="$FIX/badfollowreader/payload-write-gate.sh"; _w="#3872 beside a reader who
 runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
 refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
 says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
-# Asked of a command that writes nothing and whose text holds payload/, with the hook itself
-# started in the checkout: the refusal for a reading that failed is given only to a call that
-# holds payload/, and never to a hook started in a worktree of the session's own, which is where
-# this suite is often run from. Only so can the row show which of the two refusals it got.
+# Asked of a command that writes nothing, with the hook itself started in the checkout, and
+# told apart from the refusal for a reading that ended early by the words of each: both refuse
+# this command, and only the first says what the reader could not be asked.
 runbash_there(){ # runbash_there <command> <cwd>: as runbash, with the hook started in <cwd>
   local back="$PWD"
   cd "$2" || { OUT="could not enter $2"; RC=99; return; }
@@ -848,8 +847,8 @@ runbash_there "ls payload/" "$FIX/dev"
 refused "$_w a command in a checkout at risk is refused, since no reading of it can be trusted"
 says "$_w and the refusal says the reader could not be asked" "REFUSED a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir"
 case "$OUT" in
-  *"could not work out which files it writes"*) check "$_w and it is not the refusal for a reading that failed" "it said the reading failed partway" ;;
-  *) check "$_w and it is not the refusal for a reading that failed" ok ;;
+  *"could not finish reading"*|*"could not work out which files it writes"*) check "$_w and it is not the refusal for a reading that ended early" "it said the reading ended early" ;;
+  *) check "$_w and it is not the refusal for a reading that ended early" ok ;;
 esac
 runbash "ls" "$FIX/elsewhere"
 allowed "$_w control: a command outside every checkout is allowed"
@@ -894,12 +893,12 @@ refused "$_w a hold typed in the checkout is refused as every command there is"
 says "$_w and the refusal says a hold typed there is not a way on" "a hold among them"
 runbash "claude-sync hold 120 why" "$FIX/elsewhere"
 allowed "$_w a hold typed outside every checkout is allowed"
-# However the reader fails when told what to follow, the gate still judges what it found and
+# Whatever the reader raises when told what to follow, the gate still judges what it found and
 # refuses the rest as unknown: a name whose lookup raises, and a setting that ends the program
-# when asked (an exit with either code, an interrupt), which no except for an Exception catches.
-# Ended with code 0 the program hands back no writes at all and every command is allowed; ended
-# with any other it hands the call to the refusal for a reading that failed (claude-config#3872).
-# Each reader is the real one with the text given added at its end.
+# when asked by raising an exit, with either code, or an interrupt, which no except for an
+# Exception catches. Let through, each ends the program before its last line, and the refusal
+# for that names no write (claude-config#3872). Each reader is the real one with the text given
+# added at its end.
 unanswering_reader(){ # unanswering_reader <name> <python added to the real reader> <what telling it does> <words for the rows>
   mkdir -p "$FIX/$1"
   cp "$HOOK_SAVED" "$FIX/$1/payload-write-gate.sh"
@@ -961,6 +960,79 @@ unanswering_reader notruthreader 'class _NoTruth:\n    def __repr__(self):\n    
   "answers:notruth" "whose answer about pushd raises when its truth is taken"
 unanswering_reader truthexitreader 'class _NoTruth:\n    def __repr__(self):\n        return "notruth"\n    def __bool__(self):\n        raise SystemExit(0)\n_real_fs = follow_stack\ndef follow_stack(on):\n    _real_fs(on)\n    return _NoTruth()\n' \
   "answers:notruth" "whose answer about pushd ends the program with code 0 when its truth is taken"
+# THE PROGRAM THAT READS A COMMAND ENDED BEFORE ITS LAST LINE (claude-config#3872). The reader
+# runs inside that program, so one that ends the process and raises nothing (os._exit) ends it
+# past every guard in it, with nothing it found written out. Ended with code 0 that read as a
+# command that writes nothing, and with any other code as a reading that failed, which was
+# refused only where the text held payload/. The program now writes a last line, and without
+# it, or with an exit code other than 0, the hook refuses the command wherever it is typed and
+# whatever it names, unless a hold covers the session.
+reader_ends(){ # reader_ends <reader file> <python run once it is loaded> <exit code> <what is printed>: true when the process ends with that code having printed only that
+  local said rc
+  said="$(python3 -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("shell_words", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+print("loaded", flush=True)
+exec(sys.argv[2])
+print("went on", flush=True)
+' "$1" "$2" 2>/dev/null | tr '\n' ' '; exit "${PIPESTATUS[0]}")"; rc=$?
+  [ "$said" = "$4" ] && [ "$rc" = "$3" ]
+}
+ending_reader(){ # ending_reader <name> <python added to the real reader> <python that meets it> <exit code> <what is printed> <words for the rows>
+  mkdir -p "$FIX/$1"
+  cp "$HOOK_SAVED" "$FIX/$1/payload-write-gate.sh"
+  cp -R "$DIR/lib" "$FIX/$1/lib"
+  printf '\n%b' "$2" >> "$FIX/$1/lib/shell-words.py"
+  reader_ends "$FIX/$1/lib/shell-words.py" "$3" "$4" "$5" \
+    && check "#3872 the reader $6 is in place" ok \
+    || check "#3872 the reader $6 is in place" "it does not load, or the process does not end there with code $4"
+  HOOK="$FIX/$1/payload-write-gate.sh"; _w="#3872 beside a reader $6,"
+}
+NO_VERDICT="REFUSED a command payload-write-gate.sh could not finish reading"
+ending_reader endszeroreader 'import os as _os_end\ndef follow_stack(on):\n    _os_end._exit(0)\n' \
+  "m.follow_stack(False)" 0 "loaded " "whose pushd setting ends the process with code 0 and raises nothing"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+runbash_there "rm -rf payload" "$FIX/dev"
+refused "$_w a removal of the config folder typed in the checkout is refused"
+runbash "ls" "$FIX/elsewhere"
+refused "$_w a command that writes nothing, typed outside every checkout, is refused too, since nothing was read of it"
+says "$_w and that refusal says a hold refused in the same words is one only a terminal can take" "only a hold typed by hand in a terminal is a way on"
+SID="$ME"
+printf '%s %s host session=%s my work\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "$ME" > "$HOLD"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+allowed "$_w the same command is allowed under a hold of the session itself"
+printf '%s %s host session=%s their work\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" "$THEM" > "$HOLD"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w and refused under a hold of another session only"
+says "$_w in the words for a reading that ended early" "$NO_VERDICT"
+rm -f "$HOLD"; SID=""
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere" "$NOPIDF"
+allowed "$_w control: with no watcher on this Mac the same command is allowed"
+ending_reader endsonereader 'import os as _os_end\ndef follow_stack(on):\n    _os_end._exit(1)\n' \
+  "m.follow_stack(False)" 1 "loaded " "whose pushd setting ends the process with code 1 and raises nothing"
+runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+runbash_there "rm -rf payload" "$FIX/dev"
+refused "$_w a removal of the config folder typed in the checkout is refused"
+# Any function of the reader can end the program, with code 0 and by an exit that is raised
+# too: no reading of script files is guarded against that, here or on main.
+ending_reader everyexitreader 'def every_command(*a, **k):\n    raise SystemExit(0)\n' \
+  "m.every_command(\"ls\", \"\")" 0 "loaded " "whose reading of script files ends the program with code 0"
+runbash_there "bash tests/a.sh && rm -rf payload" "$FIX/dev"
+refused "$_w a command that runs a file and then removes the config folder is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
+# The last line alone is not the whole answer: a program that wrote it and then ended with a
+# code other than 0 did not end as one that finished does.
+ending_reader afterlastreader 'import atexit as _at_end, os as _os_end, sys as _sys_end\ndef _end_after_last():\n    _sys_end.stdout.flush()\n    _os_end._exit(3)\n_at_end.register(_end_after_last)\n' \
+  "pass" 3 "loaded went on " "that ends the process with code 3 after the last line is written"
+runbash "ls" "$FIX/elsewhere"
+refused "$_w a command typed outside every checkout is refused"
+says "$_w and the refusal says the reading ended early" "$NO_VERDICT"
 # With no path to the reader at all there is no reader to ask, which is not a failure to answer:
 # the gate finishes on its own readings, as it does with the reader missing.
 mkdir -p "$FIX/nopathreader"
@@ -1854,6 +1926,14 @@ says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
 PATH="$BADPS:$PATH" runbash "cp /tmp/x \"\$P/payload/LESSONS.md\"" "$FIX/dev"
 refused "#3547 and so is a write to a path only the shell can work out"
 says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
+# A reading that ended before its last line claims no live watcher either (claude-config#3872).
+HOOK_KEPT="$HOOK"; HOOK="$FIX/endszeroreader/payload-write-gate.sh"
+PATH="$BADPS:$PATH" runbash "ls" "$FIX/elsewhere"
+refused "#3872 with a ps that fails, a command whose reading ended early is refused"
+says "#3872 naming what was refused" "$NO_VERDICT"
+says "#3872 saying the watcher could not be read" "$UNREAD_WORDS"
+unsaid "#3872 and it does not claim a watcher is live, which nothing measured" "$LIVE_WORDS"
+HOOK="$HOOK_KEPT"
 PATH="$QUIETPS:$PATH" edit "$FIX/dev/payload/LESSONS.md" "$FIX/dev"
 refused "#3547 a ps that exits 0 and says nothing of a running process is refused the same way"
 says "#3547 saying the watcher could not be read" "$UNREAD_WORDS"
