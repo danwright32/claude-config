@@ -1571,22 +1571,54 @@ def sh_assign_sites(s):
     return sites
 
 
+# What sh_quote_open steps over as it reads a line: a backslash and the character after it, or a
+# quoted string, whose closing quote is the group where it has one. Inside '...' a backslash is a
+# character like any other.
+SH_QUOTED_RUN = re.compile(r"""\\.?|'[^']*(')?|"(?:[^"\\]|\\.?)*(")?""", re.S)
+# The front of a line that is only a comment, as sh_comment_at reads one.
+SH_COMMENT_LINE = re.compile(r"[ \t]*#")
+
+
+@functools.lru_cache(maxsize=None)
+def sh_quoted_runs(s, start, end):
+    """(where each quoted string of the line s[start:end] opens, the first offset past each that
+    is outside it again), both in order: sh_quote_open(s, at) is -1 for an offset at on that line
+    exactly where at is in none of them, an opening quote not being inside its own string. Read
+    once for the line and kept, whatever the number of names and offsets asked about on it."""
+    opens, shuts = [], []
+    for m in SH_QUOTED_RUN.finditer(s, start, end):
+        if s[m.start()] != "\\":
+            opens.append(m.start())
+            shuts.append(m.end() if m.lastindex else end + 1)
+    return opens, shuts
+
+
 @functools.lru_cache(maxsize=None)
 def sh_assign_lines(s, name):
-    """The lines of s holding an assignment of name that Judge.sh_binds counts, each as (where the
-    line starts, where it ends, before its line break), in order. Each line is read by itself, as
-    sh_binds reads it inside a longer text: sh_assign_starts, sh_comment_at and sh_quoted_word_at
-    look no further than the line the name is on, and an assignment never spans a line break."""
-    lines, past = [], -1
+    """The lines of s holding an assignment of name that Judge.sh_binds certainly counts, each as
+    (where the line starts, where it ends, before its line break), in order: a line that is not
+    only a comment, with the name assigned outside every quoted string of the line. sh_binds reads
+    that assignment the same way inside a longer text, since sh_assign_starts, sh_comment_at and
+    sh_quoted_word_at look no further than the line the name is on, and an assignment never spans
+    a line break. An assignment inside a quoted string binds only where the string is handed to a
+    builtin or a trap, which is left to sh_binds. Each line is read once (sh_quoted_runs) and each
+    assignment looked up in that: reading the line again from its start for every mention of the
+    name is the square of the mentions on a line."""
+    lines, past, end = [], -1, -1
     for at in sh_assign_sites(s).get(name, ()):
         if at <= past:
             continue
-        start = s.rfind("\n", 0, at) + 1
-        end = s.find("\n", at)
-        end = past = len(s) if end < 0 else end
-        line = s[start:end]
-        if any(not sh_comment_at(line, a) and not sh_quoted_word_at(line, a) for a in sh_assign_starts(name, line)):
+        if at > end:
+            start, end = s.rfind("\n", 0, at) + 1, s.find("\n", at)
+            end = len(s) if end < 0 else end
+            if SH_COMMENT_LINE.match(s, start, end):
+                past = end
+                continue
+            opens, shuts = sh_quoted_runs(s, start, end)
+        k = bisect.bisect_left(opens, at)
+        if not k or at >= shuts[k - 1]:
             lines.append((start, end))
+            past = end
     return tuple(lines)
 
 
