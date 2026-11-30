@@ -294,7 +294,8 @@ else ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}; fi
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
 [ -z "${BR_TOLD-}" ] || echo "$mode $(ps_reading_seconds || echo nothing)" >> "$BR_TOLD"
-# A run that takes time moves the set clock on to 40 seconds, so no row waits for the real one.
+# A run that takes time moves the set clock on in place of taking that time, so no row waits for
+# the real one.
 case " ${BR_TAKES:-} " in *" $mode "*) echo 40 > "$BR_CLOCK" ;; esac
 if [ -n "${BR_KEEP-}" ]; then
   echo "kept $mode" | ps_keep append "$BR_KEEP" || echo "not kept $mode" >> "$BR_LOG"
@@ -493,7 +494,8 @@ whole() { case "$1" in ''|*[!0-9]*) printf '%s' -1 ;; *) printf '%s' "$1" ;; esa
 rm -f "$T/told"; run_hook "$CONTROL" BR_TOLD="$T/told"
 is "$(told one)" nothing "a run that is not a reading is told no number of seconds"
 # With the clock set, the numbers are exact: each run is told the limit less what is spent when it
-# starts and what the library keeps back, and the run by short names takes 40 seconds.
+# starts and what the library keeps back. What the run by short names takes is the number the
+# stand in writes to the clock, which is set, not measured.
 back="$(whole "$( . "$LIB"; printf '%s' "$PS__READING_RESERVE" )")"
 rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short
 is "$(told short)" "$(( 1000 - back ))" "of a limit of 1000 seconds with none spent, the run by short names is told all but what is kept back"
