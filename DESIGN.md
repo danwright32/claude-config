@@ -2826,11 +2826,25 @@ the whole program to read any command, and with room for small files only, which
 through as it fills, it refused `ls`, a hold and the `rm` that frees the room, where main allowed
 them. The process that feeds the pipe is part of the pipeline, so one that fails or is ended
 early fails the reading, and a program that arrives cut short or not at all gives no last line.
-The gate still writes small here documents on every call (the fields of the tool call, the lists
-it loops over), as main does, and so do the libraries it sources: with no room for even those,
-the first of them leaves the working folder unset and the hook ends with code 1 on every call,
+The lists the gate loops over are fed to their loops through no here document either: the
+destinations it judges, the question whether any of them needs its real path, the folders the
+note before a call is taken for, and the files that changed while a call ran. bash skips a loop
+whose here document it cannot make and goes on, so with room for small files only a list over
+that size was never judged and the call was allowed, with bash's own line the only word of it.
+Main has the same loops, but here a `find`'s folders are read as destinations, so a find over a
+few long paths beside a payload write made this gate's list too large where main's still fitted,
+and main refused what this gate allowed. Each loop now cuts the first line off a copy of its list
+in the shell and ends when nothing is left, which needs no file and no other process. The cut
+costs time with the list's size times its lines: under a millisecond a line for a list of a few
+KB, and seconds for one of a megabyte, which a faster cut (in blocks, or one split into an array)
+would bring down and no command typed so far has needed.
+One here document is left on a command's path in the gate's own shell, the four fields of the
+tool call, which is as long as the folder's path and about fifty bytes more. Where bash cannot
+make even that, the working folder is left unset and the hook ends with code 1 on every call,
 which the settings file asks Claude Code to take as a refusal before a call (`onFailure: block`),
-on main and here alike. Each
+on main and here alike. `lib/sync-clone.sh` still feeds two loops that way, for the names of the
+other sessions holding the watcher, which are words of a refusal and decide nothing; the here
+documents of `lib/push-scope.sh` are in functions this gate does not call. Each
 message the gate prints is a here document too, so with no room for it the first line of the
 message is said by `printf` in its place (`unwritten`), with why the rest is not.
 Every python3 the gate starts is started with `-I`, so python3 looks for modules neither in the
