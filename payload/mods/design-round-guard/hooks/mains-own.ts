@@ -14,9 +14,10 @@ import { defaultBranchRef } from './rules.ts'
 export const RECORDING_ONLY: ReadonlySet<string> = new Set(['--ff', '--no-ff', '--ff-only', '--commit', '--no-commit', '--edit', '-e', '--no-edit', '--stat', '-n', '--no-stat', '-q', '--quiet', '-v', '--verbose', '--progress', '--no-progress'])
 
 // FETCH_HEAD is not one commit: it is every commit the last fetch marked for merging, and git
-// merges them all, where a question about the name reads the first alone. Any spelling that starts
-// with it is taken the same way, in either case, since a disk that ignores case opens the same file.
-const MANY_COMMITS = /^fetch_head/i
+// merges them all, where a question about the name reads the first alone. Any name that holds the
+// word is taken the same way, a worktree's own FETCH_HEAD named through another checkout included,
+// in either case, since a disk that ignores case opens the same file.
+const MANY_COMMITS = /fetch_head/i
 
 // The programs a merge may be run behind and still be the same merge: each runs the words after it
 // as they are, with the settings and the folder it was given, and has no option that changes
@@ -26,11 +27,22 @@ const MANY_COMMITS = /^fetch_head/i
 // runs anything. The rest are not shown to run the same merge.
 const SAME_MERGE_BEHIND: ReadonlySet<string> = new Set(['rtk', 'nice', 'nohup', 'time', 'timeout', 'gtimeout'])
 
+// mod-kit names a program a command is run behind by the last part of its path, so `./nice` is
+// `nice` to it, and a file of any content can carry that name. The word as typed is not handed on,
+// so it is read from the call's own text, which shows it only where the text holds nothing a shell
+// rewrites before it runs (a quote, a backslash, a `$` or a backquote): every word is then in the
+// text as typed, between spaces and the shell's own marks. Whether every such program in the text
+// was typed as a bare name; a folder whose last part is one of the names is not told from the
+// program, which holds the merge.
+const bareRunners = (typed: string | undefined): boolean =>
+  typed !== undefined && typed !== '' && !/['"\\$`]/.test(typed) && !typed.split(/[\s;&|()<>]+/).some(word => word.includes('/') && SAME_MERGE_BEHIND.has(word.split('/').pop() ?? ''))
+
 /**
  * How a command is run, as mod-kit gives it for each command: the settings written for it, the
- * programs it is run behind, and whether xargs, find's -exec or rtk's proxy runs it.
+ * programs it is run behind, and whether xargs, find's -exec or rtk's proxy runs it. `typed` is the
+ * whole text of the call the command was read from.
  */
-export type RunAs = { env?: readonly string[]; behind?: readonly string[]; xargs?: boolean; found?: readonly string[]; proxied?: boolean }
+export type RunAs = { env?: readonly string[]; behind?: readonly string[]; xargs?: boolean; found?: readonly string[]; proxied?: boolean; typed?: string }
 
 /**
  * Whether a command's words are a plain merge of one commit: `git`, then nothing before `merge` but
@@ -39,11 +51,13 @@ export type RunAs = { env?: readonly string[]; behind?: readonly string[]; xargs
  * can too), a git named by a path, a second name (each further name is another side merged in), a
  * name that stands for more than one commit (`FETCH_HEAD`), or a `--`. Not so either for a command
  * run by xargs, by find or by rtk's proxy, which splits one word into the command itself, or behind
- * any program but those of SAME_MERGE_BEHIND.
+ * any program but those of SAME_MERGE_BEHIND, each typed as a bare name in a call whose text shows
+ * how it was typed (bareRunners).
  */
 export const plainMerge = (words: readonly string[], ran: RunAs = {}): boolean => {
   if (ran.env?.length || ran.xargs || ran.proxied || ran.found !== undefined || words[0] !== 'git') return false
   if (ran.behind?.some(name => !SAME_MERGE_BEHIND.has(name))) return false
+  if (ran.behind?.length && !bareRunners(ran.typed)) return false
   let i = 1
   while (words[i] === '-C' && words[i + 1] !== undefined) i += 2
   if (words[i] !== 'merge') return false

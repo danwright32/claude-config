@@ -111,7 +111,8 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   await held('a branch beside the default branch', 'git merge pr-branch origin/main')
   // FETCH_HEAD is every commit the last fetch marked for merging, and git merges them all, where
   // the guard's own question reads the first alone: here the default branch's commit.
-  for (const name of ['FETCH_HEAD', 'fetch_head', 'FETCH_HEAD^0', 'FETCH_HEAD@{0}']) {
+  // A worktree's own FETCH_HEAD, named through the main checkout or another worktree, is held too.
+  for (const name of ['FETCH_HEAD', 'fetch_head', 'FETCH_HEAD^0', 'FETCH_HEAD@{0}', 'main-worktree/FETCH_HEAD', 'worktrees/a1/FETCH_HEAD', 'worktrees/a1/fetch_head']) {
     knows(w, name, TIP)
     await held(`what the last fetch brought, named ${name}`, `git merge -q --no-commit ${name}`)
   }
@@ -301,6 +302,10 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
     'git merge FETCH_HEAD^0',
     'git merge FETCH_HEAD~0',
     'git merge FETCH_HEAD@{0}',
+    'git merge main-worktree/FETCH_HEAD',
+    'git merge worktrees/a1/FETCH_HEAD',
+    'git merge worktrees/a1/fetch_head^0',
+    'git merge xFETCH_HEADx',
     'git merge --no-ff',
     'git merge origin/main other',
     'git merge -s ours origin/main',
@@ -327,12 +332,29 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
   const merge = words('git merge origin/main')
   expect(plainMerge(merge, { env: ['GIT_CONFIG_COUNT=1'] })).toBe(false)
   expect(plainMerge(merge, { env: [] })).toBe(true)
-  // Behind a program that hands git the same words, settings and folder it is the same merge.
+  // Behind a program that hands git the same words, settings and folder it is the same merge,
+  // where the call's text shows the program was typed as a bare name.
+  const typedBehind = (behind: string[]) => `${[...behind, 'git merge origin/main'].join(' ')}`
   const same = [['rtk'], ['nice'], ['nohup'], ['time'], ['timeout'], ['gtimeout'], ['rtk', 'nice'], []]
-  expect(same.filter(behind => !plainMerge(merge, { behind }))).toEqual([])
+  expect(same.filter(behind => !plainMerge(merge, { behind, typed: typedBehind(behind) }))).toEqual([])
   // Behind any other it is not: one that can add names, change the settings, the folder or the git that runs, or a shell.
   const other = [['xargs'], ['env'], ['sudo'], ['doas'], ['command'], ['exec'], ['stdbuf'], ['caffeinate'], ['setsid'], ['flock'], ['ionice'], ['arch'], ['bash'], ['sh'], ['zsh'], ['find'], ['rtk', 'env'], ['nice', 'xargs'], ['constructor'], ['']]
-  expect(other.filter(behind => plainMerge(merge, { behind }))).toEqual([])
+  expect(other.filter(behind => plainMerge(merge, { behind, typed: typedBehind(behind) }))).toEqual([])
+  // A program named by a path is any file of that name: the reader is handed the last part of the
+  // path alone, so the call's own text must show every such program typed with no slash.
+  const byPath = ['./nice git merge origin/main', '/usr/bin/nice git merge origin/main', 'bin/rtk git merge origin/main', '~/bin/time git merge origin/main', 'nice ./rtk git merge origin/main', 'cd /w/slate && ./nohup git merge origin/main', 'true;./timeout 5 git merge origin/main', '(/opt/gtimeout 5 git merge origin/main)']
+  expect(byPath.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
+  // Text a shell rewrites before it runs (a quote, a backslash, a `$`, a backquote) does not show
+  // how a program was typed, so behind a program such a call is not plain, wherever the mark is.
+  const rewritten = ['"./nice" git merge origin/main', "./ni''ce git merge origin/main", './n\\ice git merge origin/main', '$D/nice git merge origin/main', '`pwd`/nice git merge origin/main', 'nice git merge origin/main && echo "done"', "nice git merge origin/main; echo 'done'"]
+  expect(rewritten.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
+  expect([plainMerge(merge, { behind: ['nice'] }), plainMerge(merge, { behind: ['rtk'], typed: '' })]).toEqual([false, false])
+  // Typed as it runs, behind nothing, the text is not read: a quote elsewhere in the call changes nothing.
+  expect([plainMerge(merge, { typed: 'cd "/w/slate" && git merge origin/main' }), plainMerge(merge, { behind: [], typed: 'echo "$HOME"; git merge origin/main' }), plainMerge(merge)]).toEqual([true, true, true])
+  // A path that only holds such a name on its way is no such program. One that ends in it is not
+  // told from the program, a folder of that name included, and holds the merge.
+  expect(plainMerge(merge, { behind: ['nice'], typed: 'cd /w/nice/x && nice git merge origin/main' })).toBe(true)
+  expect(plainMerge(merge, { behind: ['nice'], typed: 'cd /w/nice && nice git merge origin/main' })).toBe(false)
   expect([plainMerge(merge, { xargs: true }), plainMerge(merge, { behind: ['rtk'], proxied: true }), plainMerge(merge, { found: ['.'] }), plainMerge(merge, { found: [] })]).toEqual([false, false, false, false])
 })
 
@@ -457,6 +479,14 @@ test('#3932: on a detached head a merge behind a program that runs it is plain o
     'rtk proxy git merge origin/main',
     'rtk proxy "git merge origin/main"',
     'rtk env git merge origin/main',
+    // A file of any content can carry the name of one of those programs: typed by a path, it is held.
+    './nice git merge origin/main',
+    '/usr/bin/nice git merge origin/main',
+    '/w/slate/rtk git merge --no-ff --no-commit origin/main',
+    'nice ./nohup git merge origin/main',
+    "./ni''ce git merge origin/main",
+    '"./nice" git merge origin/main',
+    './n\\ice git merge origin/main',
   ]
   const ran: string[] = []
   for (const command of adds) {

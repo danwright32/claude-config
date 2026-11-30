@@ -911,7 +911,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     const noted = (why: string) => {
       if (g.sub === 'merge') notOwn ??= why
     }
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, c), noted))
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, { ...c, typed: command }), noted))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue
