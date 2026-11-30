@@ -1341,12 +1341,12 @@ PY
   work="$(python3 -B "$T/work.py" "$DIR/slack_drafts_only_gate.py" "$CS" 2>&1)"
   check "claude-sync is read once in a run, and sh_binds answers as it did (#2784)" "$work"
 
-  # For each NAME=value in a block whose value it had worked out, sh_locals built a copy of the whole
-  # text without that command and asked sh_binds whether the copy binds NAME anywhere else, a copy
-  # and a search of the whole file for every such assignment (#3406). Most have the same answer in
-  # plain sight, an assignment of the name on a line the copy leaves whole, which is looked up
-  # (sh_assign_lines) before any copy is made.
-  # Counted, so the copies cannot come back unseen, and a count is the same on every machine: a
+  # For each NAME=value in a block whose value it has worked out, sh_locals must know whether the
+  # text without that command binds NAME anywhere else. A copy of the whole text without it,
+  # searched by sh_binds, answers that at the cost of the whole file for every such assignment
+  # (#3406). Most have the same answer in plain sight, an assignment of the name on a line the copy
+  # would leave whole, which is looked up (sh_assign_lines) before any copy is made.
+  # Counted, so a copy for every assignment cannot go unseen, and a count is the same on every machine: a
   # fixture of 20 if blocks setting one name, 10 functions each with a local it sets again, and one
   # name set once, for which alone the whole text still has to be read. Then the answers: what the
   # walk knows of every variable must be the same with the lookup and with it switched off, over

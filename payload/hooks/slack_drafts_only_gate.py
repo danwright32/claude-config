@@ -4278,7 +4278,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         items = list(zip(cmds, parts))
         struct = self.sh_struct_of(s, cwd, items)
         rows, blocks = struct if struct else (None, None)
-        # A set of this walk's own, filled in the order s first assigns each name.
+        # A set of this walk's own, since names are added to it below and sh_assign_sites is shared.
         allnames = set(tuple(sh_assign_sites(s)))
         funcs = self.sh_funcs(s)
         shopt = sh_runs_shopt(s)
