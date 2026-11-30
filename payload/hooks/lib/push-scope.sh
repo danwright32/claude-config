@@ -2196,7 +2196,7 @@ ps__shows_more() {   # $1, $2 = two starts  $3 = a path from the repository root
     for (i = 0; i < d; i++) print tag, r[1] + i }'
   da="$(git diff --no-renames --no-ext-diff -U0 "$1" HEAD -- "$spec" 2>/dev/null)" || return 0
   db="$(git diff --no-renames --no-ext-diff -U0 "$2" HEAD -- "$spec" 2>/dev/null)" || return 0
-  { printf '%s\n' "$da" | awk -v tag=a "$lines"; printf '%s\n' "$db" | awk -v tag=b "$lines"; } | awk '
+  { awk -v tag=a "$lines" <<< "$da"; awk -v tag=b "$lines" <<< "$db"; } | awk '
     $1 == "a" { A[$2] = 1; next } { B[$2] = 1 }
     END { for (n in B) if (!(n in A)) bx = 1
           for (n in A) if (!(n in B)) ax = 1
