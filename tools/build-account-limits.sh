@@ -111,6 +111,37 @@ al_read_back(){
   al_say "running: pid $pid, commit $got_commit"
 }
 
+# The new copy is made whole at <installed>.new before the installed one is touched (ditto on macOS,
+# which keeps everything a bundle holds; cp elsewhere, for the tests).
+al_stage(){
+  local built="$1" installed="$2" staged="$2.new"
+  rm -rf "$staged"
+  if command -v ditto >/dev/null 2>&1; then ditto "$built" "$staged"; else cp -R "$built" "$staged"; fi \
+    || { rm -rf "$staged"; al_refuse "could not copy the built app to $staged; the installed copy is untouched"; return 1; }
+}
+
+# Puts <installed>.new in place of <installed>. The old copy is moved aside first and deleted only
+# once the new one is in place; when that fails the old one is put back, and the message says what
+# was actually left where.
+al_swap(){
+  local installed="$1" staged="$1.new" previous="$1.previous"
+  rm -rf "$previous"
+  if [ -e "$installed" ]; then
+    mv "$installed" "$previous" || { al_refuse "could not move the installed copy aside; it is untouched, and the new one is at $staged"; return 1; }
+  fi
+  if ! mv "$staged" "$installed"; then
+    if [ ! -e "$previous" ]; then
+      al_refuse "could not put the new copy in place, and there was no earlier copy; the new one is at $staged"
+    elif mv "$previous" "$installed"; then
+      al_refuse "could not put the new copy in place; the previous one is back at $installed"
+    else
+      al_refuse "could not put the new copy in place, nor the previous one back; it is at $previous and the new one at $staged"
+    fi
+    return 1
+  fi
+  rm -rf "$previous"
+}
+
 al_quit_running(){
   local pid waited
   for pid in $(al_pids_at "$AL_EXE"); do
@@ -181,27 +212,10 @@ al_main(){
     || { al_refuse "could not write $folder/install.json"; return 1; }
   al_say "wrote $folder/install.json"
 
-  # The new copy is made whole beside the installed one before the installed one is moved aside, and
-  # the old copy is deleted only once the new one is in its place.
-  local staged="$AL_INSTALLED.new" previous="$AL_INSTALLED.previous"
-  rm -rf "$staged" "$previous"
-  ditto "$built" "$staged" || { rm -rf "$staged"; al_refuse "could not copy the built app to $staged; the installed copy is untouched"; return 1; }
+  al_stage "$built" "$AL_INSTALLED" || return 1
   al_quit_running
   rm -f "$folder/running.json"
-  if [ -e "$AL_INSTALLED" ]; then
-    mv "$AL_INSTALLED" "$previous" || { al_refuse "could not move the installed copy aside; it is untouched, and the new one is at $staged"; return 1; }
-  fi
-  if ! mv "$staged" "$AL_INSTALLED"; then
-    if [ ! -e "$previous" ]; then
-      al_refuse "could not put the new copy in place, and there was no earlier copy; the new one is at $staged"
-    elif mv "$previous" "$AL_INSTALLED"; then
-      al_refuse "could not put the new copy in place; the previous one is back at $AL_INSTALLED"
-    else
-      al_refuse "could not put the new copy in place, nor the previous one back; it is at $previous and the new one at $staged"
-    fi
-    return 1
-  fi
-  rm -rf "$previous"
+  al_swap "$AL_INSTALLED" || return 1
   # The build registered its own copy with Launch Services; only the installed one may stay.
   "$AL_LSREGISTER" -u "$built" >/dev/null 2>&1 || true
   rm -rf "$AL_SCRATCH/dd/Build/Products"
