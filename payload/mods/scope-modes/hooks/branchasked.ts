@@ -92,16 +92,20 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
   if (isUnread(here)) unpushed = here
   else if (here) {
     // Asked of GitHub itself: the copy of its branch kept on this Mac is as old as the last fetch.
-    const remote = await git('ls-remote', '--exit-code', '--heads', 'origin', branch)
+    // Asked for by its whole reference and read by that name: git matches a name against the tail of
+    // every reference, so a bare branch name is also answered by feature/<that name>.
+    const ref = `refs/heads/${branch}`
+    const remote = await git('ls-remote', '--exit-code', 'origin', ref)
+    const there = remote.stdout.split('\n').map(l => l.trim().split(/\s+/)).find(f => f[1] === ref)?.[0] ?? ''
     if (remote.exitCode === 2) unpushed = 'not on GitHub'
     else if (remote.exitCode !== 0) unpushed = { unread: why(remote) }
+    else if (!there) unpushed = 'not on GitHub'
     else {
-      const there = remote.stdout.trim().split(/\s+/)[0] ?? ''
-      const tip = await git('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)
-      if (tip.exitCode !== 0 || !there) unpushed = { unread: tip.exitCode !== 0 ? why(tip) : 'GitHub named no commit for it' }
+      const tip = await git('rev-parse', '--verify', '--quiet', ref)
+      if (tip.exitCode !== 0) unpushed = { unread: why(tip) }
       else if (tip.stdout.trim() === there) unpushed = 0
       else {
-        const ahead = await git('rev-list', '--count', `${there}..refs/heads/${branch}`)
+        const ahead = await git('rev-list', '--count', `${there}..${ref}`)
         const n = ahead.exitCode === 0 ? Number(ahead.stdout.trim()) : NaN
         unpushed = Number.isInteger(n) && n > 0 ? n : 'differs'
       }

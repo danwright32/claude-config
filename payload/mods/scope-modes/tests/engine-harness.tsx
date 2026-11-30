@@ -993,7 +993,8 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'git' && a.includes('--list') && o.alsoHere?.includes(a[a.length - 1] as string)) return ok(`  ${a[a.length - 1]}\n`)
     if (cmd === 'git' && a.includes('--list')) return ok(o.branchHere === false ? '' : `  ${o.branch ?? 'scope-modes-616'}\n`)
     if (cmd === 'git' && a.includes('ls-remote') && o.lsRemoteFails) return fail(128, o.lsRemoteFails)
-    if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${o.branch ?? 'scope-modes-616'}\n`)
+    // Answered under the name asked for, as git does: a bare branch name, or its whole reference.
+    if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${String(a[a.length - 1]).replace(/^refs\/heads\//, '')}\n`)
     if (cmd === 'git' && a.includes('rev-parse') && a.includes('--verify')) return ok(`${o.branchTip ?? 'abc'}\n`)
     if (cmd === 'git' && a.includes('rev-list') && a.includes('--count')) return ok(`${o.ahead ?? 0}\n`)
     if (cmd === 'git' && a.includes('worktree')) return ok(o.worktrees ?? `worktree /repo\nbranch refs/heads/main\n`)

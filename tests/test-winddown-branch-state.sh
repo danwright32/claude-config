@@ -93,6 +93,22 @@ draw "a branch never pushed, with no worktree" never-pushed none "Leave it as it
 has "a branch GitHub does not have is said so" "$q" "- Not pushed: the whole branch, which is not on GitHub."
 has "a branch with no worktree is said so" "$q" "- On this Mac: the branch is here, with no worktree."
 
+# git matches a branch name against the tail of every reference, so GitHub holding only
+# feature/fix-a answers a question about fix-a unless the whole reference is asked for.
+MAIN_ROOT="$ROOT"; ROOT="$W/tail"
+git init --quiet --bare --initial-branch=main "$W/tail-origin.git"
+git init --quiet --initial-branch=main "$ROOT"
+git -C "$ROOT" remote add origin "$W/tail-origin.git"
+printf 'one\n' > "$ROOT/README.md"
+git -C "$ROOT" add README.md
+git -C "$ROOT" commit --quiet -m one
+git -C "$ROOT" push --quiet origin main:refs/heads/feature/fix-a
+git -C "$ROOT" branch fix-a
+draw "GitHub holds only feature/fix-a, and the branch asked about is fix-a" fix-a none "Leave it as it is" "it was never pushed"
+has "a branch never pushed under its own name is not on GitHub, whatever other branch ends with its name" "$q" "- Not pushed: the whole branch, which is not on GitHub."
+lacks "and is never given that other branch's commit" "$q" "nothing, GitHub has every commit"
+ROOT="$MAIN_ROOT"
+
 git -C "$ROOT" remote set-url origin "$W/gone.git"
 draw "GitHub cannot be reached" fix-a fails "Leave it as it is" "it cannot be checked now"
 has "an unreachable origin is said as not read" "$q" "- Not pushed: could not be read ("

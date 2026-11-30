@@ -34,6 +34,8 @@ type Canned = {
   status?: string | { fails: string }
   /** GitHub's commit for the branch, 'none' where it has no such branch, or why it could not be asked. */
   remote?: { sha: string } | 'none' | { fails: string }
+  /** Every reference GitHub holds, commit then name. With it, the name asked is matched as git matches it. */
+  refs?: [string, string][]
   tip?: string
   ahead?: string
   gh?: Gh
@@ -49,6 +51,12 @@ const runOf = (c: Canned = {}): Run => async argv => {
   if (argv.includes('--list')) return ok(c.list ?? '+ fix-a\n')
   if (argv.includes('worktree')) return ok(c.trees ?? 'worktree /repo\nHEAD 111\nbranch refs/heads/main\n\nworktree /repo/wt\nHEAD aaa\nbranch refs/heads/fix-a\n')
   if (argv.includes('status')) return typeof c.status === 'object' ? fail(128, c.status.fails) : ok(c.status ?? '')
+  if (argv.includes('ls-remote') && c.refs) {
+    // git matches the name asked against the tail of each reference: the whole of it, or from a slash.
+    const asked = argv[argv.length - 1] as string
+    const found = c.refs.filter(([, ref]) => (!argv.includes('--heads') || ref.startsWith('refs/heads/')) && (ref === asked || ref.endsWith(`/${asked}`)))
+    return found.length ? ok(found.map(([sha, ref]) => `${sha}\t${ref}\n`).join('')) : fail(2)
+  }
   if (argv.includes('ls-remote')) return c.remote === 'none' ? fail(2) : typeof c.remote === 'object' && 'fails' in c.remote ? fail(128, c.remote.fails) : ok(`${typeof c.remote === 'object' ? c.remote.sha : 'aaa'}\trefs/heads/fix-a\n`)
   if (argv.includes('rev-parse')) return ok(`${c.tip ?? 'aaa'}\n`)
   if (argv.includes('rev-list')) return ok(`${c.ahead ?? '0'}\n`)
@@ -85,6 +93,16 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     expect(never.unpushed).toBe('not on GitHub')
     expect(lines(never)).toContain('- Not pushed: the whole branch, which is not on GitHub.')
     expect(lines(never)).toContain('- On this Mac: the branch is here, with no worktree.')
+  })
+
+  test('a branch never pushed under its own name is not given the commit of another branch whose name ends with it', async () => {
+    // GitHub holds only feature/fix-a, which the bare name fix-a matches by its tail.
+    const never = await read({ refs: [['aaa', 'refs/heads/feature/fix-a']] })
+    expect(never.unpushed).toBe('not on GitHub')
+    expect(lines(never)).toContain('- Not pushed: the whole branch, which is not on GitHub.')
+    // The answer is read by the reference's name, wherever its line falls.
+    expect((await read({ refs: [['bbb', 'refs/heads/refs/heads/fix-a'], ['aaa', 'refs/heads/fix-a']] })).unpushed).toBe(0)
+    expect((await read({ refs: [['bbb', 'refs/heads/refs/heads/fix-a']] })).unpushed).toBe('not on GitHub')
   })
 
   test('an open pull request and a merged one are read from GitHub, the open one first', async () => {
