@@ -1396,7 +1396,7 @@ test('a PR the session opened in another repository has its branch cleanup said 
   expect(block).toMatch(/whether a worktree is still on fix-31 could not be read \(PR #31 is in o\/other, whose checkout this session cannot see\)/)
   // GitHub's copy of the branch is checked in that repository.
   expect(block).not.toMatch(/gone from GitHub/)
-  expect(w.runs.some(r => r.join(' ') === 'git -C /repo ls-remote --exit-code --heads https://github.com/o/other.git fix-31')).toBe(true)
+  expect(w.runs.some(r => r.join(' ') === 'git -C /repo ls-remote --exit-code https://github.com/o/other.git refs/heads/fix-31')).toBe(true)
   expect(w.toasts).toEqual([])
 })
 
