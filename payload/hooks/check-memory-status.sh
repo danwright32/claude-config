@@ -328,7 +328,8 @@ if [ "$status_lines" -eq 0 ] && [ -z "$UNREADABLE" ]; then
   say "no line in the ${#FILES[@]} file(s) read pairs a pull request or issue number with a status word, so there was nothing to check."
   exit 0
 fi
-say "$status_lines line(s) pair a number with a status word. Of the references on them, $agree agree with GitHub, $disagree do not fit a status word on their line and $unchecked could not be checked; $skipped_n line(s) were skipped."
+# The three counts are per reference and line, so one reference on several lines is counted on each.
+say "$status_lines line(s) pair a number with a status word. Counting each reference once for every line it is named on, $agree agree with GitHub, $disagree do not fit a status word on that line and $unchecked could not be checked; $skipped_n line(s) were skipped."
 
 [ "$disagree" -gt 0 ] && exit 1
 { [ "$unchecked" -gt 0 ] || [ -n "$UNREADABLE" ]; } && exit 3

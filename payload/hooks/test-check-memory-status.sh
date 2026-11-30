@@ -484,6 +484,14 @@ check "a reference named on five lines in three files is asked about once" "$([ 
 check "and two distinct references cost two calls in all" "$([ "$(printf '%s\n' "$CALLS" | grep -c .)" -eq 2 ] && echo ok || echo "calls: $CALLS")"
 check "an entry file's disagreement is reported under its own name" "$(has "$OUT" "entry-one.md line 2")"
 check "and the index lines that agree are not" "$(lacks "$OUT" "MEMORY.md line")"
+# The closing counts are per line a reference is named on, and the sentence says so: one reference
+# on three lines is one call and three agreeing.
+d="$(mem thrice "- fixture-org/thrice#5 open
+- fixture-org/thrice#5 still open
+- fixture-org/thrice#5 pending")"
+run "$d" "repos/fixture-org/thrice/issues/5|0|$OPEN_PR"
+check "a reference named on three lines is asked about once" "$([ "$CALLS" = "repos/fixture-org/thrice/issues/5" ] && echo ok || echo "calls: $CALLS")"
+check "and the closing line counts it once for each line, saying so" "$(has "$OUT" "3 line(s) pair a number with a status word. Counting each reference once for every line it is named on, 3 agree with GitHub, 0 do not fit a status word on that line and 0 could not be checked; 0 line(s) were skipped.")"
 
 # ---------------------------------------------------------------------------
 # COULD NOT CHECK: every way gh can fail is printed as "could not check" with its own reason, never
