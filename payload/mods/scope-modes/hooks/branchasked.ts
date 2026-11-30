@@ -24,6 +24,8 @@ export type BranchState = {
   here: boolean | Unread
   /** The folder of the worktree checked out on it, or null with none. */
   worktree: string | null | Unread
+  /** That folder is the repository's own: it can be moved to another branch, never removed. */
+  mainFolder?: true
   /** The files not committed in that worktree, none where no worktree is on it. */
   uncommitted: string[] | Unread
   /** Commits on it here that GitHub lacks; null when the branch is not here to compare. */
@@ -105,7 +107,9 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
       }
     }
   }
-  return { here, worktree, uncommitted, unpushed, pr }
+  // git lists the repository's own folder first.
+  const mainFolder = typeof worktree === 'string' && trees.stdout.split('\n')[0] === `worktree ${worktree}`
+  return { here, worktree, ...(mainFolder ? { mainFolder: true as const } : {}), uncommitted, unpushed, pr }
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -117,16 +121,25 @@ const hereLine = (s: BranchState): string =>
     isUnread(s.here) ? notRead(s.here)
     : !s.here ? 'the branch is not here'
     : isUnread(s.worktree) ? `the branch is here, and whether a worktree is on it ${notRead(s.worktree)}`
+    : s.worktree && s.mainFolder ? `the branch is here, checked out in the repository's main folder, ${s.worktree}`
     : s.worktree ? `the branch is here, with a worktree at ${s.worktree}`
     : 'the branch is here, with no worktree'
   }.`
+// Gone from GitHub means never pushed only while no pull request merged it: a merged one's branch is
+// deleted there as a matter of course, and a squash merge leaves nothing to compare its commits with.
+const mergedPr = (s: BranchState) => (!isUnread(s.pr) && s.pr?.state === 'MERGED' ? s.pr : null)
+const goneSaid = (s: BranchState): string => {
+  const merged = mergedPr(s)
+  if (merged) return `not compared, as the branch is no longer on GitHub (pull request #${merged.number} is merged)`
+  return isUnread(s.pr) ? 'the branch is not on GitHub, and whether a pull request merged it could not be read' : 'the whole branch, which is not on GitHub'
+}
 const uncommittedLine = (s: BranchState, names: boolean): string =>
   `- Not committed: ${isUnread(s.uncommitted) ? notRead(s.uncommitted) : s.uncommitted.length ? `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${filesSaid(s.uncommitted)})` : ''}` : 'nothing'}.`
 const unpushedLine = (s: BranchState): string =>
   `- Not pushed: ${
     isUnread(s.unpushed) ? notRead(s.unpushed)
     : s.unpushed === null ? 'nothing to compare, as the branch is not on this Mac'
-    : s.unpushed === 'not on GitHub' ? 'the whole branch, which is not on GitHub'
+    : s.unpushed === 'not on GitHub' ? goneSaid(s)
     : s.unpushed === 'differs' ? 'the branch on GitHub differs from the one here'
     : s.unpushed === 0 ? 'nothing, GitHub has every commit'
     : count(s.unpushed, 'commit', 'commits')
@@ -194,9 +207,10 @@ const drawn = (variants: readonly string[], options: readonly string[]): Drawn =
 type Recommended = { recommend: string; reason: string }
 const lost = (s: BranchState): string => {
   const parts: string[] = []
-  if (!isUnread(s.uncommitted) && s.uncommitted.length) parts.push(`the ${count(s.uncommitted.length, 'file', 'files')} not committed`)
+  // Moving the main folder to another branch carries its uncommitted files along: only a removed worktree loses them.
+  if (!isUnread(s.uncommitted) && s.uncommitted.length && !s.mainFolder) parts.push(`the ${count(s.uncommitted.length, 'file', 'files')} not committed`)
   if (typeof s.unpushed === 'number' && s.unpushed > 0) parts.push(`the ${count(s.unpushed, 'commit', 'commits')} not pushed`)
-  if (s.unpushed === 'not on GitHub') parts.push('every commit on it, as none is on GitHub')
+  if (s.unpushed === 'not on GitHub' && !mergedPr(s)) parts.push(isUnread(s.pr) ? 'every commit on it that was never merged, as none is on GitHub' : 'every commit on it, as none is on GitHub')
   return parts.length ? ` Deleting it loses ${parts.join(' and ')}, unless that is saved first.` : ''
 }
 const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
@@ -204,22 +218,26 @@ const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 /** What "Leave it as it is" does, by the pull request read. `files` are the uncommitted files his answer covers. */
 export const leaveBranchSaid = (s: BranchState, files: readonly string[]): string => {
   const pr = isUnread(s.pr) ? null : s.pr
-  const kept = `The branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
-  const covered = files.length ? ` It also stops waiting for ${filesSaid(files)} to be committed, and a change to any other file asks again.` : ''
-  if (pr?.state === 'MERGED') return `Leave it as it is: ${kept}. The branch on GitHub is still deleted, as pull request #${pr.number} is merged.${covered}`
+  const kept = s.mainFolder ? `The branch stays on this Mac, and ${String(s.worktree)} stays on it` : `The branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
+  const covered = files.length ? ` Winding down also stops waiting for ${filesSaid(files)} to be committed, and a change to any other file asks again.` : ''
+  if (pr?.state === 'MERGED')
+    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub, as pull request #${pr.number} is merged.`}${covered}`
   if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #${pr.number}.${covered}`
   return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.${covered}`
 }
 
 /** What "Clean it up" does, by the pull request read. */
 export const cleanBranchSaid = (s: BranchState): string => {
-  const local = s.here === false ? 'Nothing of it is on this Mac to delete.' : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
+  const local =
+    s.here === false ? 'Nothing of it is on this Mac to delete.'
+    : s.mainFolder ? `Claude moves ${String(s.worktree)} to another branch, then deletes this branch on this Mac.`
+    : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
   const github = isUnread(s.pr)
     ? ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'
     : s.pr === null
       ? ' It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.'
       : s.pr.state === 'MERGED'
-        ? ` The branch on GitHub is deleted too. Pull request #${s.pr.number} is merged, so its work is kept.`
+        ? `${s.unpushed === 'not on GitHub' ? '' : ' The branch on GitHub is deleted too.'} Pull request #${s.pr.number} is merged, so its work is kept.`
         : s.pr.state === 'OPEN'
           ? ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
           : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.`

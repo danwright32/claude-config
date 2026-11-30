@@ -155,8 +155,16 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch, by the pull request read: merged, open, closed and unread each say what happens on GitHub', () => {
     const merged: BranchState = { ...STATE, pr: { number: 40, state: 'MERGED' } }
-    expect(leaveBranchSaid(merged, [])).toBe('Leave it as it is: The branch and its worktree stay on this Mac. The branch on GitHub is still deleted, as pull request #40 is merged.')
+    expect(leaveBranchSaid(merged, [])).toBe('Leave it as it is: The branch and its worktree stay on this Mac. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
     expect(cleanBranchSaid(merged)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
+    // A merged pull request's branch is usually gone from GitHub already: nothing there is left to delete, and nothing reads as never pushed.
+    const gone: BranchState = { ...merged, unpushed: 'not on GitHub' }
+    expect(stateLines(gone)[2]).toBe('- Not pushed: not compared, as the branch is no longer on GitHub (pull request #40 is merged).')
+    expect(leaveBranchSaid(gone, [])).toBe('Leave it as it is: The branch and its worktree stay on this Mac.')
+    expect(cleanBranchSaid(gone)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged, so its work is kept.')
+    const unknown: BranchState = { ...STATE, unpushed: 'not on GitHub', pr: { unread: 'no network' } }
+    expect(stateLines(unknown)[2]).toBe('- Not pushed: the branch is not on GitHub, and whether a pull request merged it could not be read.')
+    expect(cleanBranchSaid(unknown)).toContain(' Deleting it loses every commit on it that was never merged, as none is on GitHub, unless that is saved first.')
     const open: BranchState = { ...STATE, worktree: null, pr: { number: 40, state: 'OPEN' } }
     expect(leaveBranchSaid(open, [])).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #40.')
     expect(cleanBranchSaid(open)).toBe('Clean it up: Claude deletes the branch on this Mac. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
@@ -169,7 +177,17 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(cleanBranchSaid(risky)).toContain(' Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.')
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toContain(' Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.')
     expect(cleanBranchSaid(STATE)).not.toContain('loses')
-    expect(leaveBranchSaid(risky, ['notes.md'])).toContain(' It also stops waiting for notes.md to be committed, and a change to any other file asks again.')
+    expect(leaveBranchSaid(risky, ['notes.md'])).toContain(' Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.')
+  })
+
+  test("leave_branch, on the repository's main folder: cleaning up moves the folder to another branch, and removes nothing", async () => {
+    const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
+    expect(s.mainFolder).toBe(true)
+    expect(stateLines(s)[0]).toBe("- On this Mac: the branch is here, checked out in the repository's main folder, /repo.")
+    expect(leaveBranchSaid(s, [])).toBe('Leave it as it is: The branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
+    // The files not committed move with the folder, so none is said to be lost.
+    expect(cleanBranchSaid(s)).toBe('Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
+    expect((await read()).mainFolder).toBeUndefined()
   })
 
   test('leave_pr_open: leaving deletes nothing, and merging or reopening ends with the branch deleted in both places', () => {
@@ -209,7 +227,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         '- Not pushed: 3 commits.',
         '- Pull request: none.',
         'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
-        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. It also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.',
         'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
       ].join('\n'),
     )

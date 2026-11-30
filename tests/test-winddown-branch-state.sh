@@ -80,7 +80,13 @@ has "leaving the branch still waits on that pull request" "$q" "still waits on p
 
 draw "a merged pull request" fix-a merged "Clean it up" "its pull request is merged"
 has "a merged pull request is read from GitHub, not from the branch's history" "$q" "- Pull request: #40, merged."
-has "leaving a merged branch still deletes it on GitHub" "$q" "The branch on GitHub is still deleted, as pull request #40 is merged."
+has "leaving a merged branch still deletes it on GitHub" "$q" "Claude still deletes the branch on GitHub, as pull request #40 is merged."
+
+MAIN="$(git -C "$ROOT" branch --show-current)"
+draw "the repository's main folder is on the branch" "$MAIN" none "Leave it as it is" "another session stands on it"
+has "the main folder is told from a worktree" "$q" "- On this Mac: the branch is here, checked out in the repository's main folder, "
+has "cleaning up moves the main folder, since it cannot be removed" "$q" " to another branch, then deletes this branch on this Mac."
+lacks "and never says a worktree is removed" "$q" "removes its worktree"
 
 git -C "$ROOT" branch never-pushed
 draw "a branch never pushed, with no worktree" never-pushed none "Leave it as it is" "it is a spare"
