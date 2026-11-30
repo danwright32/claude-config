@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { RECORDING_ONLY, fetchedAt, noMergeDriver, opensCall, plainMerge, remoteDefaultRef } from '../hooks/mains-own.ts'
+import { RECORDING_ONLY, fetchedAt, noMergeDriver, opensCall, plainMerge, remoteDefaultRef, typedWords } from '../hooks/mains-own.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
 // #3932: a reviewer checking a pull request's merge with main works in a throwaway worktree on a
@@ -378,6 +378,9 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
   // behind it, and so do two spaces.
   const blanks = ['./nice\tgit merge origin/main', 'echo a\n\t./nice\tgit merge origin/main', 'nice\t./nohup\tgit merge origin/main', 'nice\t-n\t5\tbin/nohup\tgit\tmerge\torigin/main', './nice\nnice git merge origin/main', 'true\n./nice\ngit merge origin/main', './nice  git merge origin/main', 'nice  ./nohup  git merge origin/main']
   expect(blanks.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
+  // Each of the shell's own marks ends a word too, glued behind a program typed by a path.
+  const glued = ['./nice;nice git merge origin/main', './nice&nice git merge origin/main', './nice|nice git merge origin/main', '(./nice)nice git merge origin/main', './nice(nice git merge origin/main', './nice<in nice git merge origin/main', './nice>log nice git merge origin/main']
+  expect(glued.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
   // Text a shell rewrites before it runs (a quote, a backslash, a `$`, a backquote) does not show
   // how a program was typed, so behind a program such a call is not plain, wherever the mark is.
   const rewritten = ['"./nice" git merge origin/main', "./ni''ce git merge origin/main", './n\\ice git merge origin/main', '$D/nice git merge origin/main', '`pwd`/nice git merge origin/main', 'nice git merge origin/main && echo "done"', "nice git merge origin/main; echo 'done'"]
@@ -632,6 +635,19 @@ test('#3932: on a detached head a merge is passed only where the call holds noth
   expect(why).toContain("nor was the merge passed as the default branch's own: the merge is not the first thing its call runs, or something runs beside it, and either can change what the checkout records about its remote after the guard has read it; type the merge in a call of its own, or after one `cd <folder> &&`)")
 })
 
+test('#3932: git is asked where a detached head stands only for a merge that is put to the checks', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  detached(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
+  const asked = () => w.gitRuns.filter(g => g.includes(HEAD_AT)).length
+  // No plain merge, a plain merge that does not open its call, and a rebase: held, and git is not asked.
+  for (const command of ['git merge --squash origin/main', 'env git merge origin/main', 'git status && git merge origin/main', 'git rebase origin/main']) expect([command, refusalOf(await call($, { tool: 'Bash', command })).includes(NO_BRANCH)]).toEqual([command, true])
+  expect(asked()).toBe(0)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge origin/main' }))).toBe('')
+  expect(asked()).toBe(1)
+})
+
 test('#3932: a merge opens its call where the text holds one cd joined by && or nothing ahead of it, and nothing after it that runs beside it', () => {
   const merge = ['git', 'merge', '--no-edit', 'origin/main']
   const MERGE = merge.join(' ')
@@ -680,6 +696,7 @@ test('#3932: a merge opens its call where the text holds one cd joined by && or 
     { typed: `cd /w/slate && ${MERGE}`, before: [['cd']] },
     { typed: `cd /w/slate && ${MERGE}`, before: [['pushd', '/w/slate']] },
     { typed: `pushd /w/slate && ${MERGE}`, before: [['pushd', '/w/slate']] },
+    { typed: `pushd /w/slate && ${MERGE}`, before: CD },
   ]
   expect(said(readAhead.filter(opens))).toEqual([])
   // The text holds something ahead of the merge, whatever mod-kit read: a command, a setting, a
@@ -715,6 +732,7 @@ test('#3932: a merge opens its call where the text holds one cd joined by && or 
     { typed: `builtin cd /w/slate && ${MERGE}`, before: CD },
     { typed: `cd $W && ${MERGE}`, before: [['cd', '$W']] },
     { typed: `cd "$W" && ${MERGE}`, before: [['cd', '$W']] },
+    { typed: 'cd "`pwd`" && ' + MERGE, before: [['cd', '`pwd`']] },
     { typed: 'cd `pwd` && ' + MERGE, before: [['cd', '`pwd`']] },
     { typed: `cd /w/sl\\ate && ${MERGE}`, before: CD },
     { typed: `cd /w/"slate" && ${MERGE}`, before: CD },
@@ -777,6 +795,12 @@ test('#3932: a merge opens its call where the text holds one cd joined by && or 
   ]
   expect(said(beside.filter(opens))).toEqual([])
   expect([opensCall(undefined, merge, [], []), opensCall('', merge, [], [])]).toEqual([false, false])
+  // The reader of the text's words stops before a word that is not ended by a blank, a mark that
+  // ends a command or the text, so a quote glued to a word is never read as a word of its own.
+  expect(typedWords('git  merge\t"a b" \'c $d\' x;y', 0)).toEqual({ words: ['git', 'merge', 'a b', 'c $d', 'x'], end: 25 })
+  expect(['a"b" c', 'a\'b\' c', '"a"b c', 'a(b', 'a>b', 'a<b', 'a=b', 'a)b', 'a\rb'].map(text => typedWords(text, 0).words)).toEqual([[], [], [], [], [], [], [], [], []])
+  expect(['a b', 'a\tb', 'a;b', 'a&b', 'a|b', 'a\nb'].map(text => typedWords(text, 0).words)).toEqual([['a', 'b'], ['a', 'b'], ['a'], ['a'], ['a'], ['a']])
+  expect(typedWords('x git merge', 1)).toEqual({ words: ['git', 'merge'], end: 11 })
 })
 
 test("#3932: git's answers are read whole, and anything else is no answer", () => {

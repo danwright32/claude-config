@@ -41,9 +41,11 @@ const bareRunners = (typed: string | undefined): boolean =>
 // the quotes a shell rewrites, and ended by a blank, a mark that ends a command, or the text.
 const TYPED_WORD = /(?:[A-Za-z0-9_.\/~+:@%,-]+|"[^"\\$`\n]*"|'[^'\n]*')(?=[ \t\n;&|]|$)/y
 
-// The words `text` holds from `at` up to the first thing that is not such a word, each without its
-// quotes, and where the last one ends.
-const typedWords = (text: string, at: number): { words: string[]; end: number } => {
+/**
+ * The words `text` holds from `at` up to the first thing that is not such a word (TYPED_WORD), each
+ * without its quotes, and where the last one ends.
+ */
+export const typedWords =(text: string, at: number): { words: string[]; end: number } => {
   const words: string[] = []
   let end = at
   for (;;) {
@@ -80,12 +82,12 @@ export const opensCall = (typed: string | undefined, words: readonly string[], b
   const cd = before[0]
   if (cd !== undefined) {
     if (cd.length !== 2 || cd[0] !== 'cd' || run.words.length !== 2 || run.words[0] !== 'cd' || run.words[1] !== cd[1]) return false
-    const joined = /^[ \t]*&&(?!&)/.exec(typed.slice(run.end))
+    const joined = /^[ \t]*&&/.exec(typed.slice(run.end))
     if (joined === null) return false
     run = typedWords(typed, run.end + joined[0].length)
   }
   const ahead = run.words.length - words.length
-  if (ahead < 0 || words.some((word, k) => run.words[ahead + k] !== word)) return false
+  if (words.some((word, k) => run.words[ahead + k] !== word)) return false
   if (ahead > 0 ? !behind.length || !SAME_MERGE_BEHIND.has(run.words[0] as string) : behind.length > 0) return false
   const rest = typed.slice(run.end)
   return /^[ \t]*(?:$|[;\n]|&&|\|\|)/.test(rest) && !/(?<![&<>|])&(?!&)/.test(rest)
