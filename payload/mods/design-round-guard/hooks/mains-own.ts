@@ -1,9 +1,10 @@
-// The parts of one rule that read words and git's answers, and ask nothing themselves (#3932): on a
-// detached head, which names no branch and so no issue, a plain merge of one commit is not asked
-// about a look changing file where every commit it brings in is already on the remote's default
-// branch as the checkout last fetched it. register.ts puts the questions to git and holds the merge
-// as before wherever one of these readers says no. Callers can rely on each reader answering no
-// for anything it does not recognize whole: none of them guesses toward letting a merge through.
+// One rule (#3932): on a detached head, which names no branch and so no issue, a plain merge of one
+// commit is not asked about a look changing file where every commit it brings in is already on the
+// remote's default branch as the checkout last fetched it. This file holds the readers of words
+// and of git's answers, and the checks in their order (mainsOwnDetached); it runs nothing itself,
+// and puts each question through the asker it is handed, which register.ts gives it. Callers can
+// rely on each reader answering no for anything it does not recognize whole: none of them guesses
+// toward letting a merge through.
 import { defaultBranchRef } from './rules.ts'
 
 // The options of `git merge` that only choose whether and how the merge is recorded, or how much
@@ -105,6 +106,58 @@ export const noMergeDriver = (out: string, files: readonly string[]): boolean =>
   const parts = out.split('\0')
   if (!files.length || parts.pop() !== '' || parts.length !== files.length * 3) return false
   return files.every((f, i) => parts[i * 3] === f && parts[i * 3 + 1] === 'merge' && parts[i * 3 + 2] === 'unspecified')
+}
+
+/** git's answer to one question, or why it gave none, with its exit code and what it printed on standard error where it failed. */
+export type GitSaid = { out: string } | { why: string; code?: number; stderr?: string }
+
+/**
+ * How the rule's questions are put, by whoever holds git. `git` puts one read only question in the
+ * checkout, with replace refs switched off and the settings given where `apart` is passed. `commit`
+ * gives the commit a name is, or none. `replaceBase` is the session's GIT_REPLACE_REF_BASE setting,
+ * undefined where it is not set.
+ */
+export type Asks = {
+  git: (args: string[], apart?: { env: Record<string, string> }) => Promise<GitSaid>
+  commit: (name: string) => Promise<string | undefined>
+  replaceBase: string | undefined
+}
+
+/**
+ * Whether every commit a merge of `commit` brings into a detached head is the remote's default
+ * branch's own, so that `looks`, the look changing files it brings, have shipped: the default
+ * branch's ref and the commit it was last fetched at where every check passes, and which check did
+ * not where one fails, which holds the merge. The checks, in order: git says the head is detached
+ * and names the remote's default branch; that branch was fetched; the newest line of its own log
+ * says a fetch or a pull left it at the commit it holds; the session's settings do not move replace
+ * refs to a place the next question does not read (set to anything, an empty value included,
+ * GIT_REPLACE_REF_BASE does); the checkout holds no replace ref, which swaps what any object holds
+ * as the merge reads it, the default branch's own commits included; the commit is the default
+ * branch's or an ancestor of it, asked with replace refs switched off and no graft file, either of
+ * which can place any commit under another; the checkout sets no default merge driver, no merge
+ * strategy and no merge options of its own; and no merge driver is named for any of the files,
+ * since a driver writes what lands. The checks read what the checkout records about its remote, and
+ * a record changed in the checkout is read as it stands.
+ */
+export const mainsOwnDetached = async (asks: Asks, commit: string, looks: readonly string[]): Promise<{ ref: string; sha: string } | { held: string }> => {
+  const stands = await asks.git([...HEAD_AND_DEFAULT])
+  const ref = 'out' in stands ? detachedDefaultRef(stands.out) : undefined
+  if (ref === undefined) return { held: 'git does not say the head is detached with a default branch recorded for the remote' }
+  const sha = await asks.commit(ref)
+  if (sha === undefined) return { held: `git knows no commit for ${ref}` }
+  const log = await asks.git(newestLogLine(ref))
+  if (!('out' in log) || !fetchedAt(log.out, sha)) return { held: `the newest line of the log of ${ref} does not say a fetch or a pull left it at the commit it holds` }
+  if (asks.replaceBase !== undefined) return { held: 'GIT_REPLACE_REF_BASE is set, so replace refs may be kept where the guard does not read' }
+  const replaced = await asks.git([...ANY_REPLACE_REF])
+  if (!('out' in replaced) || replaced.out !== '') return { held: 'the checkout holds a replace ref, or git could not say' }
+  const base = await asks.git(['merge-base', commit, sha], { env: { GIT_GRAFT_FILE: '/dev/null' } })
+  if (!('out' in base) || base.out !== `${commit}\n`) return { held: `the commit is not on ${ref}, asked with replace refs and grafts off` }
+  // git config --get-regexp says nothing and exits 1 where no setting matches.
+  const set = await asks.git([...MERGE_SETTINGS])
+  if ('out' in set || set.code !== 1 || (set.stderr ?? '').trim() !== '') return { held: 'the checkout sets a merge driver, strategy or options of its own, or git could not say' }
+  const attrs = await asks.git(mergeAttrs(looks))
+  if (!('out' in attrs) || !noMergeDriver(attrs.out, looks)) return { held: 'a merge driver is named for one of the files, or git could not say' }
+  return { ref, sha }
 }
 
 /** What the guard's log says of look changing files a merge into a detached head was not asked about: the files, the command, and the commit of the default branch it was read against. */

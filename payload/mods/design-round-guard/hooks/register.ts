@@ -163,7 +163,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
-import { ANY_REPLACE_REF, HEAD_AND_DEFAULT, MERGE_SETTINGS, detachedDefaultRef, fetchedAt, mainsOwnSaid, mergeAttrs, newestLogLine, noMergeDriver, plainMerge } from './mains-own.ts'
+import { mainsOwnDetached, mainsOwnSaid, plainMerge } from './mains-own.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -638,38 +638,24 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 
 // #3932: whether every commit a merge of `commit` brings into the detached head of `tree` is the
 // remote's default branch's own, so that `looks`, the look changing files it brings, have shipped:
-// the default branch's ref and the commit it was last fetched at where every check below passes,
-// undefined where one does not, which holds the merge as before. The checks: git says the head is
-// detached and names the remote's default branch; the newest line of that branch's own log says a
-// fetch or a pull left it at the commit it holds; the checkout holds no replace ref, which swaps
-// what any object holds as the merge reads it, the default branch's own commits included, and the
-// session's settings do not move replace refs to a place that question does not read; the commit
-// is that one or an ancestor of it, asked with replace refs switched off and no graft file, either
-// of which can place any commit under another; the checkout sets no default merge driver and no
-// merge strategy of its own; and no merge driver is named for any of the files, since a driver
-// writes what lands. The checks read what the checkout records about its remote, and a record
-// changed in the checkout is read as it stands.
-const mainsOwnDetached = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | undefined> => {
-  const stands = await askGit($, tree, [...HEAD_AND_DEFAULT])
-  const ref = 'out' in stands ? detachedDefaultRef(stands.out) : undefined
-  if (ref === undefined) return undefined
-  const tip = await commitOf($, tree, ref)
-  if ('why' in tip) return undefined
-  const log = await askGit($, tree, newestLogLine(ref))
-  if (!('out' in log) || !fetchedAt(log.out, tip.sha)) return undefined
-  // Set to anything, an empty value included, GIT_REPLACE_REF_BASE has git keep replace refs in
-  // another place, which the question after it does not read.
-  if ((await $.env.get('GIT_REPLACE_REF_BASE')) !== undefined) return undefined
-  const replaced = await askGit($, tree, [...ANY_REPLACE_REF])
-  if (!('out' in replaced) || replaced.out !== '') return undefined
-  const base = await askGit($, ['-C', tree, '--no-replace-objects'], ['merge-base', commit, tip.sha], { GIT_GRAFT_FILE: '/dev/null' })
-  if (!('out' in base) || base.out !== `${commit}\n`) return undefined
-  // git config --get-regexp says nothing and exits 1 where no setting matches.
-  const set = await askGit($, tree, [...MERGE_SETTINGS])
-  if ('out' in set || set.code !== 1 || (set.stderr ?? '').trim() !== '') return undefined
-  const attrs = await askGit($, tree, mergeAttrs(looks))
-  if (!('out' in attrs) || !noMergeDriver(attrs.out, looks)) return undefined
-  return { ref, sha: tip.sha }
+// the default branch's ref and the commit it was last fetched at where every check of mains-own.ts
+// mainsOwnDetached passes, undefined where one does not, which holds the merge as before. This puts
+// that rule's questions to git in `tree`: the question about history with replace refs switched
+// off, and the session's own setting for where replace refs are kept.
+const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | undefined> => {
+  const own = await mainsOwnDetached(
+    {
+      git: (args, apart) => (apart === undefined ? askGit($, tree, args) : askGit($, ['-C', tree, '--no-replace-objects'], args, apart.env)),
+      commit: async name => {
+        const c = await commitOf($, tree, name)
+        return 'sha' in c ? c.sha : undefined
+      },
+      replaceBase: await $.env.get('GIT_REPLACE_REF_BASE'),
+    },
+    commit,
+    looks,
+  )
+  return 'held' in own ? undefined : own
 }
 
 // #3279 (Dan, 2026-11-20, "Skip what is on main"): of the files a merge of `commit`, or a rebase onto
@@ -685,14 +671,14 @@ const mainsOwnDetached = async ($: EngineInterface, tree: string, commit: string
 // branch was never fetched, or git fails, shares no commit or prints what cannot be read. A reader
 // or a log that throws stops the whole check, which holds the call.
 // Where the branch cannot be read, a plain merge (`plain`, mains-own.ts plainMerge) is put to
-// mainsOwnDetached, which leaves out every look changing file only where the head is detached and
-// every commit the merge brings in is the default branch's own (#3932).
+// mainsOwn, which leaves out every look changing file only where the head is detached and every
+// check of that rule passes (#3932).
 const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, plain: boolean): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
   const b = await kitBranch($, asks, { path: tree })
   if (b !== null && 'unreadable' in b) {
-    const own = plain ? await mainsOwnDetached($, tree, commit, looks.map(f => f.rel)) : undefined
+    const own = plain ? await mainsOwn($, tree, commit, looks.map(f => f.rel)) : undefined
     if (own === undefined) return files
     await $.ui.log(mainsOwnSaid(said, looks.map(f => f.rel), own.ref, own.sha), { to: 'debug' })
     const skip = new Set(looks.map(f => f.rel))
