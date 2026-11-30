@@ -2894,7 +2894,9 @@ def find_writes(args):
     all: (roots, deletes, commands). roots are the folders it searches, the one it runs in when it
     names none; deletes says it holds -delete; commands are the command lines its -exec, -execdir,
     -ok and -okdir run, once for each root with that root where {} stands, so a caller judges
-    `find payload -exec rm {} +` as the `rm payload` it comes to. A word that is only the value of
+    `find payload -exec rm {} +` as the `rm payload` it comes to. Such a command ends at a ; or at
+    a + that stands straight after {}, as find ends it: any other + is a word of the command, so
+    `-exec rm + {} ;` runs `rm + payload`. A word that is only the value of
     another test (-name -delete) is read as the action too: one refusal too many, never one too few.
     The word after -- is a folder whatever it starts with, and braces the shell is handed escaped
     (\\{\\}) are the braces find is given.
@@ -2924,7 +2926,8 @@ def find_writes(args):
     while k < len(args):
         if bare_word(args[k]) in ("-exec", "-execdir", "-ok", "-okdir"):
             end = k + 1
-            while end < len(args) and bare_word(args[end]) not in (";", "+"):
+            while end < len(args) and not (bare_word(args[end]) == ";" or (
+                    bare_word(args[end]) == "+" and end > k + 1 and bare_word(args[end - 1]) == "{}")):
                 end += 1
             run = args[k + 1:end]
             run = [re.sub(r"\\([{}])", r"\1", w) for w in run]

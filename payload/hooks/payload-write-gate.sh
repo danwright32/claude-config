@@ -1189,14 +1189,67 @@ def handed_words(text):
             out += fed_words(piece)
     return out
 
+# A SEMICOLON THAT BELONGS TO A FIND (claude-config#3872). The cut at each separator takes every
+# semicolon for the end of a command. The one that ends what a find runs is a word the shell hands
+# the find, written escaped or alone in quotes, so a find was read only up to its first: an action
+# after it (-delete, a second -exec that removes) was a piece by itself that nothing took for part
+# of the find. So where the cut fell on such a word, the pieces either side of it are read once
+# more as the one command the shell runs, when that command is a find. It is read beside the
+# pieces, each of which is still read alone as it was, so a command after a semicolon that does
+# end the find is judged as before.
+OWN_SEMICOLON = re.compile(r"(?:^|\s)(\\|[\"\x27])$")
+
+def own_semicolon(before, after):
+    """Whether the semicolon cut out between two pieces is a word of the command before it and no
+    end of it: one escaped (\\;) or alone in quotes, with a blank or nothing after it."""
+    m = OWN_SEMICOLON.search(before)
+    if m is None:
+        return False
+    if m.group(1) == "\\":
+        return after[:1].strip() == ""
+    return after[:1] == m.group(1) and after[1:2].strip() == ""
+
+def whole_again(bits):
+    """{place in bits of a first piece: the command whole}, for each command the cut at each
+    separator split at a semicolon of its own. bits is the text cut with its separators kept."""
+    out, i = {}, 0
+    try:
+        while i < len(bits):
+            j, text = i, bits[i]
+            while j + 2 < len(bits) and bits[j + 1] == ";" and own_semicolon(bits[j], bits[j + 2]):
+                text += ";" + bits[j + 2]
+                j += 2
+            if j > i:
+                out[i] = text
+            i = j + 2
+    except Exception:
+        return {}
+    return out
+
+def find_typed(text):
+    """Whether the command text holds is a find, past what is set before it and what launches it."""
+    try:
+        words = text.split()
+        k = 0
+        while k < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[k]):
+            k += 1
+        return k < len(words) and past_launchers(words[k:])[0] == "find"
+    except Exception:
+        return False
+
 def segments_of(text):
     """text cut into segments at each separator, as it always was, with one more after each xargs
-    that runs a command that writes: that command given the words the pipeline before it names."""
+    that runs a command that writes: that command given the words the pipeline before it names.
+    And one more after the first piece of a find cut at a semicolon of its own (whole_again), to
+    be read in the folder that piece is read in."""
     bits = re.split("(" + SEP + ")", text)
+    whole = whole_again(bits)
     out, fed = [], []
     for i in range(0, len(bits), 2):
         seg = bits[i]
         out.append(seg)
+        if i in whole and find_typed(whole[i]):
+            out.append(Fed(whole[i]))
         try:
             if fed and xargs_writes(seg):
                 out.append(Fed(seg + " " + " ".join(fed)))
@@ -1206,6 +1259,10 @@ def segments_of(text):
             # substitution; a remove fed the last two is judged by those words where they stand
             # in the command, and a find reads only the words before its first test.
             finds = xargs_finds(seg) if "xargs" in seg else ()
+            # A find xargs runs itself, cut at a semicolon of its own, is read whole as well.
+            run = xargs_command(whole[i]) if finds and i in whole else None
+            if run is not None and run[0] == "find":
+                finds = merged(finds, [" ".join(run[1])])
             given = merged(fed, handed_words(text)) if finds else []
             out += [Fed("find " + " ".join(given) + " " + rest) for rest in (finds if given else ())]
             fed = fed + fed_words(seg) if bits[i + 1:i + 2] == ["|"] else []

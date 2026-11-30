@@ -165,6 +165,18 @@ tried("R4 and so are braces with one of the two escaped",
       lambda: sw.find_writes(["a", "-exec", "rm", "\\{}", "+"]), (["a"], False, ["rm a"]))
 tried("R4 control: a folder whose name holds the word is no action",
       lambda: sw.find_writes("x-delete -name y".split()), (["x-delete"], False, []))
+tried("R4 a + that does not stand straight after {} is a word of the command, never its end",
+      lambda: sw.find_writes(["a", "-exec", "rm", "-rf", "+", "{}", "\\;"]), (["a"], False, ["rm -rf + a"]))
+tried("R4 the same with the + in quotes and with -ok",
+      lambda: sw.find_writes(["a", "-ok", "rm", "'+'", "{}", ";"]), (["a"], False, ["rm '+' a"]))
+tried("R4 a + inside a command ended by ; leaves the command after it read too",
+      lambda: sw.find_writes("a -exec expr 1 + 1 ; -exec rm {} ;".split()), (["a"], False, ["expr 1 + 1", "rm a"]))
+tried("R4 a + straight after {} ends the command, and a second + after it is no part of it",
+      lambda: sw.find_writes("a -exec rm + {} + -print".split()), (["a"], False, ["rm + a"]))
+tried("R4 a + straight after escaped braces ends the command",
+      lambda: sw.find_writes(["a", "-exec", "rm", "\\{\\}", "+", "-delete"]), (["a"], True, ["rm a"]))
+tried("R4 control: a + as the first word after -exec ends nothing",
+      lambda: sw.find_writes("a -exec + {} ;".split()), (["a"], False, ["+ a"]))
 PY
 rc=$?
 [ "$rc" -eq 0 ] && check "the reader was loaded and every row was asked" ok \
@@ -177,8 +189,8 @@ while IFS=$'\t' read -r verdict what why; do
   if [ "$verdict" = "ok" ]; then check "$what" ok; else check "$what" "${why:-no reason given}"; fi
 done < "$T/rows.tsv"
 # A suite that asked nothing passes nothing: the count is what says the rows were there.
-[ "$rows" -eq 58 ] && check "every one of the 58 rows gave an answer" ok \
-  || check "every one of the 58 rows gave an answer" "$rows rows answered"
+[ "$rows" -eq 64 ] && check "every one of the 64 rows gave an answer" ok \
+  || check "every one of the 64 rows gave an answer" "$rows rows answered"
 
 echo
 echo "passed: $pass, failed: $fail"
