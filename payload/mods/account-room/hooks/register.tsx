@@ -6,19 +6,24 @@ import { isRepoName, notRepoName } from './github.ts'
 import { planOf, planText } from './plan.ts'
 import { readEveryMac, writeMacFile } from './readings-io.ts'
 import type { ReadingsIo } from './readings-io.ts'
+import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, requestAhead } from './replies.ts'
+import type { Loops } from './replies.ts'
 import { card, fromRateLimits, nameOf, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
-import { accountKey, combine, isWorthWriting, merge, mergeNicknames, nicknameRefusal, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
+import { accountKey, combine, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
 import type { MacFile, Nicknames } from './store.ts'
 
 // The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
 // sentence settled in design rounds the same day (docs/mods-design.md "Account room (#659)").
 //
-// - Every rate limit reading this session receives is recorded under the account and org the
-//   session is on: read at its start, and moved when mod-kit raises a login (a /login here, or one
-//   made elsewhere and seen at the next prompt, #1235, L175), in this Mac's readings file in the
-//   private readings repository on GitHub (#750), rewritten only when a figure moved or its newest
-//   reading is over 10 minutes old.
+// - A rate limit figure is recorded under the account and org the session is on only when it is
+//   known to be that account's own (#3979): the limits were seen to change between two steps of a
+//   turn whose requests all went after the session last saw its account (replies.ts), and the
+//   login file still names that account afterwards. The session's account is read at its start and
+//   moved when mod-kit raises a login (a /login here, or one made elsewhere and seen at the next
+//   prompt, #1235, L175), or when that later look finds another. Figures go to this Mac's readings
+//   file in the private readings repository on GitHub (#750), rewritten only when a figure moved
+//   or its newest reading is over 10 minutes old.
 // - When this account reaches 95% on the 5 hour limit or 90% weekly, a boxed card in the band names
 //   the account with the most room, from every Mac's readings, with Switch and Dismiss.
 // - Switch signs claude.ai out in the browser (signOut below, route still to be proven), then
@@ -27,8 +32,9 @@ import type { MacFile, Nicknames } from './store.ts'
 //   changes one later. Nicknames live in the claude-sync payload, so both Macs share them.
 //
 // The one recorder of rate limits: the status bar draws its 5 hour and weekly figures from Claude
-// Code's status line JSON in statusline.sh and records nothing, so this mod reads the engine's own
-// measurement (session.measure) and nothing reads usage twice.
+// Code's status line JSON in statusline.sh and records nothing. This mod reads the limits Claude
+// Code holds ($.session.usage) at each step of a turn, never at a measurement or a reply row, whose
+// place among a reply's events is not known.
 
 const MOD = 'account-room'
 const PANE = 'account-room-nickname'
@@ -37,7 +43,9 @@ const LOCK_STALE_MS = 30_000
 const LOGIN_TIMEOUT_MS = 10 * MIN
 
 const sessionRef = { plugin: 'account-room', key: 'session' } as const
-const liveRef = { plugin: 'account-room', key: 'live' } as const
+// The key the builds before #3979 used is `live`. What they stored there may be another account's
+// figures, so it is never read.
+const readingRef = { plugin: 'account-room', key: 'reading' } as const
 const phaseRef = { plugin: 'account-room', key: 'phase' } as const
 const dismissedRef = { plugin: 'account-room', key: 'isDismissed' } as const
 const askingRef = { plugin: 'account-room', key: 'asking' } as const
@@ -62,6 +70,12 @@ const serialWrites = queue()
 const serialLive = queue()
 // Each login mod-kit raises is followed in turn, so two cannot interleave over the record (#1205).
 const serialLogin = queue()
+// The steps of every turn and each change of account, taken in the order they were heard: which
+// request went before which change of account is the whole of what replies.ts decides on.
+const serialLoops = queue()
+// Starts empty each time the module loads. A request under way then is heard of at its first row
+// or step and held as one of an unknown account until its next step.
+let loops: Loops<Reading | null> = noLoops()
 // Things said once per session, so a fault that repeats on every reading is not a note per reading.
 const noted = new Set<string>()
 // Whether this module instance is running a Switch: after a reload a "working" phase has no runner.
@@ -358,12 +372,12 @@ const clearRow = async ($: EngineInterface) => {
  */
 const recompute = async ($: EngineInterface) => {
   const first = (await $.state.get(sessionRef)).value
-  const low = !!first && first.isInteractive && !(await $.state.get(dismissedRef)).value && triggered((await $.state.get(liveRef)).value ?? undefined, await $.clock.now()).length > 0
+  const low = !!first && first.isInteractive && !(await $.state.get(dismissedRef)).value && triggered((await $.state.get(readingRef)).value ?? undefined, await $.clock.now()).length > 0
   const readings = low ? await loadReadings($) : undefined
   return serial(async () => {
     const s = (await $.state.get(sessionRef)).value
     if (!s || !s.isInteractive) return
-    const live = (await $.state.get(liveRef)).value ?? undefined
+    const live = (await $.state.get(readingRef)).value ?? undefined
     const now = await $.clock.now()
     if ((await $.state.get(dismissedRef)).value || !triggered(live, now).length) {
       lastBest = undefined
@@ -641,10 +655,12 @@ const sessionFrom = async ($: EngineInterface, acct: ModKitAccount | undefined, 
 }
 
 /**
- * The account a /login in this session landed on, as mod-kit raises it (#1205), the record moved
- * onto it. An account mod-kit could not read stops the record, so nothing is saved under the account
- * from before the login while it may no longer be this session's; the old account's live reading
- * never carries over to the new one. A failure is logged, never thrown over the login (L95).
+ * The account a /login in this session landed on, as mod-kit raises it (#1205), or the one a look
+ * at the login file found in place of the session's (#3979), the record moved onto it. An account
+ * mod-kit could not read stops the record, so nothing is saved under the account from before the
+ * login while it may no longer be this session's; the old account's live reading never carries
+ * over to the new one, and every request already under way is held as the old account's
+ * (replies.ts). A failure is logged, never thrown over the login (L95).
  */
 const followLogin = async ($: EngineInterface, account: ModKitAccount | null) => {
   if (!started_ || ended) return
@@ -656,8 +672,9 @@ const followLogin = async ($: EngineInterface, account: ModKitAccount | null) =>
     const id = typeof s === 'string' ? '' : s.id
     if (s !== 'unreadable' && (had?.id ?? '') === id) return
     await $.state.set(sessionRef, typeof s === 'string' ? null : s)
-    await $.state.set(liveRef, null)
+    await $.state.set(readingRef, null)
     await $.state.set(dismissedRef, false)
+    await sawAccountMove()
     if (typeof s !== 'string') {
       $.clock.after(0, () => {
         afterStart($, s).catch(err => once($, 'after-login', `Account room: the account this session logged in to could not be set up: ${message(err)}`))
@@ -669,25 +686,20 @@ const followLogin = async ($: EngineInterface, account: ModKitAccount | null) =>
   }
 }
 
+/** Every request under way went before the account was seen to change, in its turn among the steps heard. */
+const sawAccountMove = () =>
+  serialLoops(async () => {
+    loops = accountMoved(loops)
+  })
+
+/**
+ * The account a session starts on, or moves to, recorded as seen in this Mac's file. No figure is
+ * read here: the limits Claude Code holds were reported before this look at the account, so whose
+ * they are cannot be known (#3979).
+ */
 const afterStart = async ($: EngineInterface, s: AccountRoomSession) => {
-  let reading: Reading | undefined
-  try {
-    reading = fromRateLimits((await $.session.usage()).rateLimits, await $.clock.now())
-  } catch (err) {
-    // Unmeasured, not empty: the first session.measure brings the figures (L215).
-    once($, 'usage-start', `account-room: could not read this session's rate limits at start: ${message(err)}`, true)
-  }
-  // Merged, never overwritten: a session.measure may already have stored a newer reading, which
-  // wins limit by limit over this older start reading (L510).
-  if (reading) {
-    const start = reading
-    await serialLive(async () => {
-      const already = (await $.state.get(liveRef)).value ?? undefined
-      await $.state.set(liveRef, combine(start, already) as Reading)
-    })
-  }
   // Started here and awaited once the card is drawn, so the start never waits on GitHub (#758).
-  const write = started(record($, s, reading))
+  const write = started(record($, s, undefined))
   try {
     await settleNicknames($, s.home)
     if (s.isInteractive) {
@@ -704,15 +716,79 @@ const afterStart = async ($: EngineInterface, s: AccountRoomSession) => {
   await drawBeside($, write)
 }
 
-/** One measurement's windows taken in: this session's live reading, this Mac's file, the card. */
-const takeIn = async ($: EngineInterface, windows: Parameters<typeof fromRateLimits>[0]) => {
+/**
+ * One thing heard of a loop (the main conversation, or a subagent by its id), in its turn: a
+ * request about to go at a turn's start ('first') or after a tool's result ('next'), a reply row
+ * ('row'), or the turn's end ('end'). At each step the limits Claude Code holds are read once:
+ * that read is what the request about to go is told it left behind, and what the request before
+ * it is judged against. Limits that changed inside a bracket replies.ts allows go on to takeIn,
+ * dated by when the earlier request went.
+ */
+const hear = ($: EngineInterface, kind: 'first' | 'next' | 'row' | 'end', agentId: string | undefined) => {
+  const loop = agentId === undefined ? 'main' : `agent:${agentId}`
+  serialLoops(async () => {
+    const now = await $.clock.now()
+    loops = expire(loops, now)
+    if (kind === 'row') {
+      loops = replyArrived(loops, loop, now)
+      return
+    }
+    const step = kind === 'end' ? loopEnded(loops, loop, now) : requestAhead(loops, loop, now, kind === 'first')
+    loops = step.loops
+    const { tick, era } = loops
+    let windows: Parameters<typeof fromRateLimits>[0]
+    try {
+      windows = (await $.session.usage()).rateLimits
+    } catch (err) {
+      // Unmeasured, not unchanged: said in the transcript, since no figure and no card can follow (L215).
+      once($, 'usage', `Account room: this session's rate limits could not be read, so its figures are not recorded: ${message(err)}`)
+      return
+    }
+    if (kind !== 'end') loops = holding(loops, loop, tick, fromRateLimits(windows, now) ?? null)
+    if (!step.take) return
+    const reading = fromRateLimits(windows, step.take.at)
+    if (!reading || !moved(step.take.since ?? undefined, reading)) return
+    // Filing it can wait on GitHub, so it leaves the queue the next step is heard on.
+    $.clock.after(0, () => {
+      takeIn($, reading, era).catch(err => once($, 'measure-failed', `Account room: a rate limit reading could not be taken in: ${message(err)}`))
+    })
+  }).catch(err => once($, 'hear-failed', `Account room: a step of a turn could not be heard, so its figures are not recorded: ${message(err)}`))
+}
+
+/**
+ * Limits seen to change while every request under way was this account's: this session's reading,
+ * this Mac's file, the card. Filed only when they differ from what the session already holds, and
+ * only once a look at the login file made now still names the session's account, so the requests
+ * went between two looks that agree (#3979). A file naming another account moves the session's
+ * record to it and files these limits under neither; one that cannot be read files nothing.
+ */
+const takeIn = async ($: EngineInterface, reading: Reading, era: number) => {
   const s = (await $.state.get(sessionRef)).value
-  if (!s) return
-  const reading = fromRateLimits(windows, await $.clock.now())
-  if (!reading) return
+  if (!s || loops.era !== era) return
+  if (!moved((await $.state.get(readingRef)).value ?? undefined, reading)) return
+  let acct: ModKitAccount | null
+  try {
+    acct = await $.modkit.account()
+  } catch (err) {
+    $.ui.log(`account-room: mod-kit could not read the login file, so a rate limit reading was not recorded: ${message(err)}`, { to: 'debug' })
+    return
+  }
+  if (acct === null) {
+    $.ui.log('account-room: ~/.claude.json could not be read, so a rate limit reading was not recorded', { to: 'debug' })
+    return
+  }
+  const named = typeof acct.accountUuid === 'string' && typeof acct.organizationUuid === 'string' ? await accountKey(acct.accountUuid, acct.organizationUuid) : ''
+  if (named !== s.id) {
+    const found = acct
+    void serialLogin(() => followLogin($, found))
+    return
+  }
+  // The awaits above let a login be followed meanwhile.
+  const still = (await $.state.get(sessionRef)).value
+  if (loops.era !== era || !still || still.id !== s.id) return
   // Limit by limit, so a response reporting one window keeps the other (L510).
   await serialLive(async () => {
-    await $.state.set(liveRef, combine((await $.state.get(liveRef)).value ?? undefined, reading) as Reading)
+    await $.state.set(readingRef, combine((await $.state.get(readingRef)).value ?? undefined, reading) as Reading)
   })
   await drawBeside($, started(record($, s, reading)))
 }
@@ -757,6 +833,13 @@ export const register: Register = (on, options) => {
     ended = false
     const s = await readSession($, home, e.isInteractive)
     if (typeof s === 'string') return r
+    // A session that starts again on another account keeps nothing of the one before.
+    const had = (await $.state.get(sessionRef)).value
+    if (had && had.id !== s.id) {
+      await $.state.set(readingRef, null)
+      await $.state.set(dismissedRef, false)
+      await sawAccountMove()
+    }
     await $.state.set(sessionRef, s)
     if (e.isInteractive) {
       await $.command.register({ name: 'accounts', description: 'Rename a Claude account: /accounts rename, or /accounts rename <nickname or email>' })
@@ -783,16 +866,25 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('session.measure', async ($, e, next) => {
-    // The reading work (saving it, reading every Mac's figures, drawing the card) runs once this
-    // hook has returned, so a slow write or a held lock never holds up the measurement for the
-    // mods beneath (#736). A failure there is said once, never dropped (L73).
-    if (e.changed.includes('rateLimits')) {
-      const windows = e.rateLimits
-      $.clock.after(0, () => {
-        takeIn($, windows).catch(err => once($, 'measure-failed', `Account room: a rate limit reading could not be taken in: ${message(err)}`))
-      })
-    }
+  // The steps of every loop's turn (#3979): a request is about to go at a turn's start and after
+  // each tool result, a reply row is stored, the turn ends. None of them waits on the reading work
+  // (reading the limits, the login file, GitHub, drawing the card), which runs on its own queue
+  // once the hook has returned, so nothing here holds a turn up (#736). A failure there is said
+  // once, never dropped (L73). The model's stream is never carried: turn.step is not heard (#2726).
+  on('turn.start', ($, e, next) => {
+    hear($, 'first', e.agentId)
+    return next(e)
+  })
+  on('session.append', { door: 'tool-result' }, ($, e, next) => {
+    hear($, 'next', e.agentId)
+    return next(e)
+  })
+  on('session.append', { door: 'response' }, ($, e, next) => {
+    hear($, 'row', e.agentId)
+    return next(e)
+  })
+  on('turn.complete', ($, e, next) => {
+    hear($, 'end', e.agentId)
     return next(e)
   })
 
