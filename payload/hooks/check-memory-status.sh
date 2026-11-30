@@ -55,7 +55,7 @@
 #   1  at least one line holds a status word that does not fit GitHub's state for a reference it
 #      names (printed as a lead, and anything below is still printed)
 #   2  nothing could be read: no folder named, not a folder, no memory file in it, an argument it
-#      does not know, or a time limit below that is not a number above zero
+#      does not know, or a time limit (Environment, below) that is not a number above zero
 #   3  no disagreement found, but at least one reference or file could not be checked
 #   4  everything checked agrees, but at least one status line named a number with no repository
 #

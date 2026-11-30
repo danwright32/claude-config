@@ -318,8 +318,9 @@ repos/fixture-org/edge/issues/10|0|$OPEN_PR"
 check "a reference before a full stop is still looked up" "$([ "$(calls_to repos/fixture-org/edge/issues/9)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 check "and one at the end of the line" "$([ "$(calls_to repos/fixture-org/edge/issues/10)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 
-# A link's target is a file or a page, never a reference, whatever it holds: a heading anchor, or a
-# path in the shape owner/repo#N, there is neither sent to GitHub nor printed.
+# A link's target is a file or a page, never a reference, unless it is a github.com pull or issues
+# link: a heading anchor, or a path in the shape owner/repo#N, there is neither sent to GitHub nor
+# printed.
 names_case "a link to a heading anchor in an entry file" \
   "- [rollout](notes/decisions.md#3-rollout) pending" \
   "repos/notes/decisions.md/issues/3|0|$MERGED_PR"
