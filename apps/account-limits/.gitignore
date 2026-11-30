@@ -1,0 +1,6 @@
+# The Apple team id lives only here (see Config/Local.xcconfig.example).
+Config/Local.xcconfig
+# One Mac user's Xcode state, which names that user.
+xcuserdata/
+build/
+DerivedData/
