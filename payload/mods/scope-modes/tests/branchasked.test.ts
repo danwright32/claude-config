@@ -30,6 +30,8 @@ type Gh = { prs: { number: number; state: string }[] } | { fails: string }
 type Canned = {
   /** `git branch --list`, as git prints it. */
   list?: string
+  /** git is set to color its output always: it does, unless asked for none. */
+  colored?: true
   trees?: string
   status?: string | { fails: string }
   /** GitHub's commit for the branch, 'none' where it has no such branch, or why it could not be asked. */
@@ -48,7 +50,7 @@ const runOf = (c: Canned = {}): Run => async argv => {
     return 'fails' in gh ? fail(1, gh.fails) : ok(JSON.stringify(gh.prs))
   }
   if (argv.includes('--show-current')) return ok('main\n')
-  if (argv.includes('--list')) return ok(c.list ?? '+ fix-a\n')
+  if (argv.includes('--list')) return ok(c.colored && !argv.includes('--no-color') ? '+ \u001b[36mfix-a\u001b[m\n' : (c.list ?? '+ fix-a\n'))
   if (argv.includes('worktree')) return ok(c.trees ?? 'worktree /repo\nHEAD 111\nbranch refs/heads/main\n\nworktree /repo/wt\nHEAD aaa\nbranch refs/heads/fix-a\n')
   if (argv.includes('status')) return typeof c.status === 'object' ? fail(128, c.status.fails) : ok(c.status ?? '')
   if (argv.includes('ls-remote') && c.refs) {
@@ -125,6 +127,26 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     expect(text).toContain('- Not committed: could not be read (fatal: not a work tree).')
     expect(text).not.toContain('nothing')
     expect(text).not.toContain('none')
+  })
+
+  test('an answer that is not in the form asked for is said as not read, never as none, nothing or not here', async () => {
+    const unknown = '- Pull request: could not be read (GitHub listed a pull request in a form this tool does not know).'
+    expect(lines(await read({ gh: { prs: [{ number: 40, state: 'DRAFT' }] } }))).toContain(unknown)
+    expect(lines(await read({ gh: { prs: [{ state: 'OPEN' } as never] } }))).toContain(unknown)
+    // As many as were asked for may not be all there are, so finding no open one among them is not "none open".
+    const full = Array.from({ length: 30 }, (_, i) => ({ number: i + 1, state: 'MERGED' }))
+    expect(lines(await read({ gh: { prs: full } }))).toContain('- Pull request: could not be read (GitHub listed 30 pull requests for it, and may hold more).')
+    expect((await read({ gh: { prs: [...full.slice(1), { number: 99, state: 'OPEN' }] } })).pr).toEqual({ number: 99, state: 'OPEN' })
+    expect((await read({ gh: { prs: full.slice(1) } })).pr).toEqual({ number: 2, state: 'MERGED' })
+    // git's own answers: a line that names no commit, a tip that is no commit, and a list with no worktree in it.
+    expect(lines(await read({ remote: { sha: '' } }))).toContain('- Not pushed: could not be read (git listed the branch on GitHub in a form this tool does not know).')
+    expect(lines(await read({ remote: { sha: 'aaa' }, tip: '' }))).toContain('- Not pushed: could not be read (git named no commit for the branch here).')
+    const noTrees = lines(await read({ trees: '\n' }))
+    expect(noTrees).toContain('- On this Mac: the branch is here, and whether a worktree is on it could not be read (git listed no worktree at all).')
+    expect(noTrees).toContain('- Not committed: could not be read (git listed no worktree at all).')
+    // A git set to color its output even into a pipe is asked for none, so the branch's name is read as it is.
+    expect((await read({ colored: true })).here).toBe(true)
+    expect((await readCleanupState(runOf({ colored: true }), '/repo', 'fix-a')).exists).toBe(true)
   })
 
   test('with no checkout to read, every fact of this Mac says why, and a branch not here has nothing to compare', async () => {

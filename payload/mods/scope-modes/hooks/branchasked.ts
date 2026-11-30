@@ -39,9 +39,14 @@ const why = (r: { exitCode: number; stderr: string }): string => (r.stderr.trim(
 const attempt = (run: Run, argv: string[]) =>
   run(argv).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }))
 
+const PR_STATES = ['OPEN', 'MERGED', 'CLOSED'] as const
+const PR_LIMIT = 30
+const isPr = (p: unknown): p is { number: number; state: PrState } =>
+  !!p && typeof p === 'object' && Number.isInteger((p as { number?: unknown }).number) && PR_STATES.includes((p as { state?: unknown }).state as PrState)
+
 /** The pull request GitHub holds for a branch: the open one, else the merged one, else one closed unmerged. */
 export const readPr = async (run: Run, repo: string, branch: string): Promise<PrFact | Unread> => {
-  const res = await attempt(run, ['gh', 'pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--json', 'number,state', '--limit', '30'])
+  const res = await attempt(run, ['gh', 'pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--json', 'number,state', '--limit', String(PR_LIMIT)])
   if (res.exitCode !== 0) return { unread: why(res) }
   let list: unknown
   try {
@@ -50,13 +55,18 @@ export const readPr = async (run: Run, repo: string, branch: string): Promise<Pr
     return { unread: 'GitHub answered something that is not JSON' }
   }
   if (!Array.isArray(list)) return { unread: 'GitHub answered something that is not a list' }
-  const prs = list.filter((p): p is { number: number; state: PrState } => !!p && typeof p === 'object' && Number.isInteger((p as { number?: unknown }).number))
-  for (const state of ['OPEN', 'MERGED', 'CLOSED'] as const) {
-    const found = prs.find(p => p.state === state)
+  // An entry that is no pull request in one of the three states is never dropped: dropped, a list of them reads as none.
+  if (!list.every(isPr)) return { unread: 'GitHub listed a pull request in a form this tool does not know' }
+  for (const state of PR_STATES) {
+    const found = list.find(p => p.state === state)
     if (found) return { number: found.number, state }
+    // As many as were asked for may not be all there are, and the open one could be among the rest.
+    if (state === 'OPEN' && list.length >= PR_LIMIT) return { unread: `GitHub listed ${PR_LIMIT} pull requests for it, and may hold more` }
   }
   return null
 }
+
+const COMMIT = /^[0-9a-f]+$/
 
 /** The folder of the worktree on `branch`, from `git worktree list --porcelain`, or null. */
 export const worktreeOn = (porcelain: string, branch: string): string | null => {
@@ -77,11 +87,14 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
   const pr = known ? known.pr : await readPr(run, repo, branch)
   if (isUnread(at)) return { here: at, worktree: at, uncommitted: at, unpushed: at, pr }
   const git = (...args: string[]) => attempt(run, ['git', '-C', at.root, ...args])
-  const listed = await git('branch', '--list', branch)
+  // Asked for with no color: a git set to color always would wrap the name, and it would read as not here.
+  const listed = await git('branch', '--no-color', '--list', branch)
   // git marks the checked out branch with "* " and one in another worktree with "+ ".
   const here: boolean | Unread = listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) }
   const trees = await git('worktree', 'list', '--porcelain')
-  const worktree: string | null | Unread = trees.exitCode === 0 ? worktreeOn(trees.stdout, branch) : { unread: why(trees) }
+  // git always lists the repository's own folder, so a list with no worktree in it was not read.
+  const listsTrees = trees.stdout.split('\n').some(l => l.startsWith('worktree '))
+  const worktree: string | null | Unread = trees.exitCode !== 0 ? { unread: why(trees) } : listsTrees ? worktreeOn(trees.stdout, branch) : { unread: 'git listed no worktree at all' }
   let uncommitted: string[] | Unread = []
   if (isUnread(worktree)) uncommitted = worktree
   else if (worktree !== null) {
@@ -96,14 +109,20 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
     // every reference, so a bare branch name is also answered by feature/<that name>.
     const ref = `refs/heads/${branch}`
     const remote = await git('ls-remote', '--exit-code', 'origin', ref)
-    const there = remote.stdout.split('\n').map(l => l.trim().split(/\s+/)).find(f => f[1] === ref)?.[0] ?? ''
+    const answered = remote.stdout.split('\n').filter(l => l.trim() !== '').map(l => /^([0-9a-f]+)\t(\S+)$/.exec(l))
+    const there = answered.find(m => m?.[2] === ref)?.[1]
     if (remote.exitCode === 2) unpushed = 'not on GitHub'
     else if (remote.exitCode !== 0) unpushed = { unread: why(remote) }
+    // Only a whole answer of commits and references can say the branch is not among them.
+    else if (!answered.length || answered.includes(null)) unpushed = { unread: 'git listed the branch on GitHub in a form this tool does not know' }
     else if (!there) unpushed = 'not on GitHub'
     else {
       const tip = await git('rev-parse', '--verify', '--quiet', ref)
+      const mine = tip.stdout.trim()
       if (tip.exitCode !== 0) unpushed = { unread: why(tip) }
-      else if (tip.stdout.trim() === there) unpushed = 0
+      // Two commits are compared, never two answers that happen to match.
+      else if (!COMMIT.test(mine)) unpushed = { unread: 'git named no commit for the branch here' }
+      else if (mine === there) unpushed = 0
       else {
         const ahead = await git('rev-list', '--count', `${there}..${ref}`)
         const n = ahead.exitCode === 0 ? Number(ahead.stdout.trim()) : NaN
@@ -342,7 +361,7 @@ export type CleanupState = {
 export const readCleanupState = async (run: Run, root: string, branch: string): Promise<CleanupState> => {
   const git = (...args: string[]) => attempt(run, ['git', '-C', root, ...args])
   const current = await git('branch', '--show-current')
-  const listed = await git('branch', '--list', branch)
+  const listed = await git('branch', '--no-color', '--list', branch)
   return {
     on: current.exitCode === 0 ? current.stdout.trim() || 'no branch' : { unread: why(current) },
     exists: listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) },
