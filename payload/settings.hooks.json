@@ -43,7 +43,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-tests-before-push.sh",
-            "timeout": 120,
+            "timeout": 250,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes include tests"
           },

@@ -535,6 +535,26 @@ check "T10 and the refusal says the branch was judged from its base" "stacked on
 # The base is named as a person writes it, as the default branch is on the other route.
 check "T10 and names the base the branch left by its short name" "since it left origin/base/one." "$TG_ERR"
 
+# T11: the gate's time limit holds both runs where the base reads two ways (claude-config#3906). A
+# local branch named origin/main is in the way, so the push is judged under each reading. The
+# seconds the run by short names took are set, never waited for: with 118 of the 120 one run may
+# take, the run by full names is still made, and the gate answers as it does with no time taken.
+# With the limit all but spent, the push is refused, and the refusal says which reading was not
+# judged and that the limit holds two runs.
+mk_stack t11
+pr_json base/one OPEN "$BASE_TIP"
+G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
+run_tests_gate "git push -u origin child/two"
+t11_rc="$TG_RC"
+check_not "T11 with no time taken, both readings are judged" "was not judged" "$TG_ERR"
+HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=118 run_tests_gate "git push -u origin child/two"
+check_eq "T11 a run by short names that took 118 seconds leaves time for the run by full names: the gate answers as with no time taken" "$t11_rc" "$TG_RC"
+check_not "T11 and nothing is refused for time" "was not judged" "$TG_ERR"
+HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=248 run_tests_gate "git push -u origin child/two"
+check_eq "T11 with the limit spent before the run by full names could start, the push is refused" "2" "$TG_RC"
+check "T11 the refusal says which reading was not judged" "The reading by full names was not judged: by the time it could start" "$TG_ERR"
+check "T11 and that the limit holds two full runs" "seconds this gate has hold two full runs of 120 each, so send the same push again when the Mac is less busy" "$TG_ERR"
+
 # ===========================================================================================
 # L. The lessons review before a push, and the review a commit starts.
 # ===========================================================================================

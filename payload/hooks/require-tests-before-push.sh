@@ -63,8 +63,9 @@ TEST_PARTS_MAX=40
 # does not, it is refused as could not judge, never allowed unread.
 PARTS_AT_ONCE=16
 PART_OVERLAP=4096      # bytes of a file repeated at the start of the next part, so a test cut in two is whole in one
-# The hook's own finish line, inside the 120 seconds its registration in settings.hooks.json sets
-# (a setting, not measured; these two are settings too): any call, the first included (#2249), is
+# The hook's own finish line, inside the 120 seconds one run of it may take (PS_BASE_RUN below; its
+# registration in settings.hooks.json sets 250, which holds two runs where the base of a push reads
+# two ways) (a setting, not measured; these two are settings too): any call, the first included (#2249), is
 # started only with PART_MIN_SECONDS left, and its timeout never runs past this. A hook killed at
 # its timeout refuses with no reason ("onFailure": "block"), so the gate stops first and says why.
 # REQUIRE_TESTS_DEADLINE_SECONDS sets another, for the suite; it can only end the readings sooner.
@@ -176,7 +177,7 @@ gate_clock() {
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 120
+ps_both_readings "$payload" 250
 
 parsed="$(ps_parse_payload "$payload" segmented)" || fail_open "hook payload did not parse"
 cmd="${parsed%%$'\x1f'*}"
@@ -209,8 +210,12 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
-ps_base_readings "$payload" 120
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
+# limit holds two runs: one may take 120 seconds, the 110 of the gate's own finish line
+# (TESTS_DEADLINE) and 10 past it to say what it found, and the run by full names always starts
+# with that much left.
+PS_BASE_RUN=120
+ps_base_readings "$payload" 250
 
 # ---------------------------------------------------------------------------
 # 3. The files the push carries: the committed range plus, when the command commits before it
@@ -956,7 +961,7 @@ MISSING_EOF
     left=$(( TESTS_DEADLINE - $(gate_clock) ))
     if [ "$left" -lt "$PART_MIN_SECONDS" ]; then
       RT_CAUSE=time
-      RT_WHY="it ran out of time: $(gate_clock) seconds had gone and the hook must finish inside 120"; break
+      RT_WHY="it ran out of time: $(gate_clock) seconds had gone and one run of the gate must finish inside 120"; break
     fi
     t=$JUDGE_TIMEOUT; [ "$left" -lt "$t" ] && t=$left
     last=$(( k + PARTS_AT_ONCE - 1 ))
@@ -1049,7 +1054,7 @@ except Exception:
         " $fj") why="reading $fj of the rest was asked $tries $how and never answered in a form the gate could read: ${part_err[fj]}" ;;
         *) why="readings$todo of the rest were each asked $tries $how and never answered in a form the gate could read (reading $fj: ${part_err[fj]})" ;;
       esac
-      [ "$RT_CAUSE" = notime ] && why="$why; there was no time to ask again: $(gate_clock) seconds had gone and the hook must finish inside 120"
+      [ "$RT_CAUSE" = notime ] && why="$why; there was no time to ask again: $(gate_clock) seconds had gone and one run of the gate must finish inside 120"
       RT_WHY="${RT_WHY:+$RT_WHY, and }$why"
     fi
     k=$((last + 1))
@@ -1111,7 +1116,7 @@ makes sense. Never override silently.
 REFUSAL
 }
 if [ "$first_left" -lt "$PART_MIN_SECONDS" ]; then
-  first_cut "The gate ran out of time before its first reading: $(gate_clock) seconds had gone reading the push, and the hook must finish inside 120"
+  first_cut "The gate ran out of time before its first reading: $(gate_clock) seconds had gone reading the push, and one run of the gate must finish inside 120"
 fi
 # The first reading, asked again while its answer could not be read (no single JSON object, an
 # error envelope, or nothing at all), up to READ_TRIES times in all and only with PART_MIN_SECONDS
@@ -1143,10 +1148,10 @@ if ! first_reading; then
   fi
   if [ "$first_t" -lt "$JUDGE_TIMEOUT" ]; then
     case "$PC_JUDGE_ERR" in
-      "judge timed out"*) first_cut "The first reading was cut short at the gate's deadline: it started ${first_left} seconds before it, short of the ${JUDGE_TIMEOUT} a reading may take, and the hook must finish inside 120" judged ;;
+      "judge timed out"*) first_cut "The first reading was cut short at the gate's deadline: it started ${first_left} seconds before it, short of the ${JUDGE_TIMEOUT} a reading may take, and one run of the gate must finish inside 120" judged ;;
     esac
     if [ -n "$last_start" ] && [ -n "$last_end" ] && [ $(( last_end - last_start )) -ge "$first_t" ]; then
-      first_cut "The first reading ran to the gate's deadline without an answer ($PC_JUDGE_ERR), and the hook must finish inside 120" judged
+      first_cut "The first reading ran to the gate's deadline without an answer ($PC_JUDGE_ERR), and one run of the gate must finish inside 120" judged
     fi
   fi
   fail_open "$PC_JUDGE_ERR" judged

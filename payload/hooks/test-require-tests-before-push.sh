@@ -836,7 +836,7 @@ want_code 2 "#3333 earlier branch tests whose reading could not start are still 
 want_stderr "once that reason is cleared" "#3333 for a reading that failed, so this case is not about size"
 case "$ERR" in *'split the branch'*|*'pushed earlier are read with every push'*) fail=$((fail+1)); echo "FAIL: #3333 a refusal for a reading that could not start still says to split the branch" ;; *) pass=$((pass+1)) ;; esac
 
-# Out of time: the hook must finish inside the 120 seconds its registration sets (a setting, not
+# Out of time: one run of the hook must finish inside the 120 seconds it may take (a setting, not
 # measured), so a later call is not started without time for it, and the push is refused saying so.
 # Since #2249 the first call keeps to the deadline too, so the deadline here (25) leaves the first
 # call its 20 seconds, and the stand in judge taking 6 seconds leaves the later call short of them.
@@ -1461,6 +1461,23 @@ if [ "$once_added" -eq 1 ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3906 one record: the push left $once_added lines in the gate's record, not one"; fi
 if [ "$(ledger_last 4)" = pass ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3906 one record: the line holds [$(ledger_last 4)], not the pass of the reading that judged the change"; fi
+
+# The gate's time limit holds both runs (claude-config#3906). The seconds the run by short names
+# took are set, never waited for: with 118 of the 120 one run may take, the run by full names is
+# still made and its judge asked. With the limit all but spent, the push is refused, and the
+# refusal says which reading was not judged and that the limit holds two runs.
+JUDGE_LOG="$TMPROOT/judge-log-two3906"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_merged_main "$W" own
+if sbf_apply "$W" default-branch; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 two runs: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=118 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$TMPROOT/judge-rules-none" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#3906 two runs: a run by short names that took 118 seconds leaves time for the run by full names, and the push both allow is allowed"
+if [ -f "$JUDGE_LOG/call.1" ] && [ "$(ledger_last 4)" = pass ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 two runs: the judge was not asked, or the record holds [$(ledger_last 4)] and not the pass of the reading that judged the change"; fi
+HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=248 STUB_CLAUDE_RULES="$TMPROOT/judge-rules-none" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3906 two runs: with the limit spent before the run by full names could start, the push is refused"
+want_stderr "The reading by full names was not judged: by the time it could start" "#3906 two runs: the refusal says which reading was not judged"
+want_stderr "seconds this gate has hold two full runs of 120 each, so send the same push again when the Mac is less busy" "#3906 two runs: and that the limit holds two full runs"
 
 # Reading a push from further back must never judge less than the newest commit alone did
 # (claude-config#3906). The remote holds an untested source file; one unpushed commit empties it and
