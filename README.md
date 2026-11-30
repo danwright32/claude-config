@@ -5077,12 +5077,11 @@ suite builds its case with `lib/merged-main-fixture.sh`.
 Git is asked for that merge alone (#3908). Asked in the checkout, as it was, git lets what is set
 there answer for it. A merge driver is a program named in git's settings, and one that writes the
 pushed file puts the branch's own change into the merged tree, so the change is in no diff a gate
-reads: on 2026-11-28 the review of pull request 3907 made up such a push and the test gate let it
-through, where the same push without the driver was refused. So `ps_merged_apart` asks git inside
-a throwaway git folder that holds no settings, attributes, refs, grafts or shallow file, hands it
-none of the caller's variables, and has it read and write the repository's own objects. While git
-answers there, the history questions before the merge go the same way (whether the range
-holds a merge, which commit of main was merged, whether the pushed commit already held it), and
+reads. So `ps_merged_apart` asks git inside a throwaway git folder that holds no settings,
+attributes, refs, grafts or shallow file, hands it none of the caller's variables, and has it
+read and write the repository's own objects. While git answers there, the history questions
+before the merge go the same way (whether the range holds a merge, which commit of main was merged,
+whether the pushed commit already held it), and
 what decides the answer from outside is the objects, the two names read in the checkout (HEAD and
 the default branch's remote tracking ref), and which git PATH finds. Where the range starts is
 found before any of that, in the checkout. Its first read, the commit the upstream and HEAD both
@@ -5091,10 +5090,10 @@ commit cannot move the start past the branch's own commits. Its other reads stil
 refs (#3942): on a branch rebased since its last push, one replace ref on main's newest commit
 moves the start past the branch's own commit.
 
-The checkout is then asked for the same merge once, only to compare (#3939, Dan's choices on
-2026-11-29). A local merge driver can also make the checkout's merge lack a line, by dropping it
-or by failing, and a gate that judges from that merge then refuses the branch for a line it did
-not write, where a gate that asks git alone and nothing else allows the push. So once the merge
+The checkout is then asked for the same merge once, only to compare (#3939). A local merge driver
+can also make the checkout's merge lack a line, by dropping it or by failing, and a gate that
+judges from that merge then refuses the branch for a line it did not write, where a gate that
+asks git alone and nothing else allows the push. So once the merge
 asked alone has answered, the throwaway folder is removed and
 `git merge-tree --write-tree --no-messages` is asked in the checkout with nothing held back. That
 call writes no index and no file of the working tree; the programs it can run are the merge
@@ -5147,11 +5146,10 @@ range is not the strict side by itself: a line the branch puts back that main to
 diff from the pushed commit, which already held it, and it shows only against what main holds. So
 no merge is asked for there at all, and none is stood in for. The checkout is asked about the
 history and nothing else: whether the range holds a merge, which commit of main was merged, and
-whether the pushed commit already held it. Where the
-answers say the push merges main, the push is refused outright (#3939, Dan's choice on
-2026-11-29), through `ps_set_apart` like the refusal above. Every gate says that the push merges
-main and that the merge could not be worked out from the repository's objects alone, names which
-state it is, and says what to do:
+whether the pushed commit already held it. Where the answers say the push merges main, the push
+is refused outright (#3939), through `ps_set_apart` like the refusal above. Every gate says that
+the push merges main and that the merge could not be worked out from the repository's objects
+alone, names which state it is, and says what to do:
 
 - no throwaway folder (`TMPDIR` naming no folder, say): give `mktemp` a temporary folder it can
   write in;
@@ -5179,9 +5177,9 @@ push, so a file left out reads as a file that held nothing, and a push whose own
 last reference to a served image is allowed where that reference sits in a file both sides
 changed. `test-check-public-assets.sh` holds that push in each state. A tree built through an
 index in the checkout is also whatever the checkout's `post-index-change` hook leaves in that
-index: with such a hook the gates judged an empty diff (the second review of pull request 3939,
-2026-11-29). So `test-push-changes.sh` fails on a line of `lib/push-scope.sh` that calls
-`read-tree`, `update-index`, `write-tree`, `mktree` or `hash-object` through `git` or `ps__alone`,
+index: with such a hook the gates would judge an empty diff. So `test-push-changes.sh` fails on a
+line of `lib/push-scope.sh` that calls `read-tree`, `update-index`, `write-tree`, `mktree` or
+`hash-object` through `git` or `ps__alone`,
 the calls such a tree is built with. The scan reads those spellings and no other, and it does
 not keep every program of the checkout away from the gates. For a plain `git push` the gates run
 none. For a command that commits before it pushes, the library lists the new files that commit

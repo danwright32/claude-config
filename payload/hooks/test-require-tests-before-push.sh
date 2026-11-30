@@ -1461,9 +1461,9 @@ else fail=$((fail+1)); echo "FAIL: #3939 when the merge cannot be worked out, th
 
 # --- claude-config#3908: nothing set in the checkout answers for git in that merge ------------------
 # The pushed commit and main each changed lib/nine.js, the merge is clean, and the untested change
-# is in a commit of the branch's own that was never pushed. A merge driver in the repository's own
-# settings that writes the pushed file made the set apart merge already hold that change, so the
-# judge was shown no code and no source file for it. The stub refuses whatever shows it the mark.
+# is in a commit of the branch's own that was never pushed. A merge driver set in the checkout must
+# not change what the push is judged from: with one that writes the pushed file, the push is
+# refused or judged the same as without it. The stub refuses whatever shows it the mark.
 . "$DIR/lib/merged-main-fixture.sh"
 OWN_UNTESTED='export const own = 22; // OWN_UNTESTED_MARK'
 BOTH_RULES="$TMPROOT/judge-rules-3908"
@@ -1532,10 +1532,9 @@ else fail=$((fail+1)); echo "FAIL: #3908 control: with no default branch known t
 if [ -f "$JUDGE_LOG/call.1" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
 
-# A local merge driver that drops a line from the checkout's merge (claude-config#3939). A gate
-# that judges from that merge shows the judge a line the first commit already held as if this
-# push added it, and a gate that asks git alone and nothing else shows the judge nothing. With two
-# answers for the merge the push is refused outright, with the setting named.
+# A local merge driver that drops a line from the checkout's merge (claude-config#3939). The
+# checkout's merge and the one asked alone then differ, and with two answers for the merge the push
+# is refused outright, with the setting named.
 DROP_RULES="$TMPROOT/judge-rules-3939d"
 printf 'shared line 5\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 5 has no test\"]}"}' > "$DROP_RULES"
 W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "shared line 3" tests/nine.test.js

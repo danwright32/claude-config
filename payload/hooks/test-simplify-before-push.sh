@@ -424,9 +424,10 @@ if grep -qi 'lines the diff does not show' "$ARGS_FILE" 2>/dev/null; then pass=$
 
 # --- claude-config#3908: nothing set in the checkout answers for git in the merge that sets main apart
 # The pushed commit and main each changed lib/nine.js, the merge of main is clean, and the line to
-# judge is in a commit of the branch's own that was never pushed. A merge driver in the
-# repository's own settings that writes the pushed file made the set apart merge already hold that
-# line, so the push read as touching no source and the judge was never asked.
+# judge is in a commit of the branch's own that was never pushed. A merge driver set in the
+# checkout that writes the pushed file must not change which lines the judge is shown: without it
+# the judge is shown the branch's own line, and with it the push is refused with the driver named
+# and the judge is not asked.
 . "$DIR/lib/merged-main-fixture.sh"
 OWN_SOURCE='export const own = 22; // OWN_SOURCE_MARK'
 JUDGE_IN="$TMPROOT/judge-stdin-3908"

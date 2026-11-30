@@ -2644,9 +2644,8 @@ out="$(wn_fire "$RD" "git push -u origin rename-unarmed")"; rc=$?
 # Nothing set in the checkout answers for git in the merge that sets main's changes apart
 # (claude-config#3908). A published suite that arms, which the pushed commit and main each changed;
 # a commit of the branch's own that was never pushed takes its arming out, and the branch merges
-# main. A merge driver in the repository's own settings that writes the pushed file made the set
-# apart merge already hold the suite without its arming, so the suite was in no list of the push's
-# files and went unjudged.
+# main. That suite, which both sides changed and whose arming the branch's own commit took out,
+# must not escape judgement through a merge driver set in the checkout that writes the pushed file.
 . "$DIR/lib/merged-main-fixture.sh" || check "#3908 lib/merged-main-fixture.sh loads" "it is missing"
 dl_shared(){   # $1 = arm | bare  $2 = its line 7  $3 = its line 11 (two lines fewer when bare)
   { printf '#!/usr/bin/env bash\n'

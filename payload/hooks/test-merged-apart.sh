@@ -549,7 +549,8 @@ DRV_OUT="$(cd "$DRV" && git merge-tree --write-tree --no-messages "$START" "$M" 
 if [ "$(blob "$DRV" "${DRV_OUT%%$'\n'*}" lib/shared.js)" = "$(blob "$DRV" "$HEADC" lib/shared.js)" ]; then ok
 else no "#3939 fixture: the merge driver was meant to make the checkout's merge hold the branch's own edit"; fi
 unasked_case "no throwaway folder, and a merge driver hiding the own edit" "a folder to ask git in could not be made" "$DRV" "PATH=$NOMK:$PATH_BASE"
-# The merge asked alone fails and the checkout's does not.
+# Where the merge asked alone fails, no merge is asked for in the checkout, and the push is refused
+# with the failed merge named.
 LONEMT="$TMPROOT/lonemt"; mkdir -p "$LONEMT"
 cat > "$LONEMT/git" <<FAKE
 #!/bin/bash
