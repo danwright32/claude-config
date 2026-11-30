@@ -88,8 +88,8 @@ test('each window keeps its own time, so a later merge never puts an older figur
 })
 
 // R4 (#3979): a figure's time is when a reply or a lookup reported it, so the later time decides and
-// the figures themselves never do. While a figure's time was when the mod read it, the later reset
-// stood instead (#848), which let one wrong figure with a later reset hide every true reading.
+// the figures themselves never do: were a later reset to stand, one wrong figure with a later reset
+// would hide every true reading.
 const W1 = 1791316800000 // the earlier five hour window's reset
 const W2 = 1791318600000 // the later one
 const at = (used: number, resetsAt: number | null, takenAt: number) => ({ takenAt, five: { used, resetsAt } })

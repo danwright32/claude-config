@@ -65,8 +65,8 @@ const queue = () => {
 // seconds counting, which is how a stalled step is told from a live one (#750).
 const serial = queue()
 const serialWrites = queue()
-// The live reading is read, combined and written back in one turn, so two measurements arriving
-// together cannot each combine over the same old value and drop the other's window (L443).
+// The session's reading is read, combined and written back in one turn, so two readings arriving
+// together cannot each combine over the same old value and drop the other's window.
 const serialLive = queue()
 // Each login mod-kit raises is followed in turn, so two cannot interleave over the record (#1205).
 const serialLogin = queue()

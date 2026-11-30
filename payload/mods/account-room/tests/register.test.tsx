@@ -571,9 +571,9 @@ const named = async (names: Record<string, string | null>) => {
   return JSON.stringify({ v: 1, names: out })
 }
 
-// R25 (#3979): a figure is filed only under the account whose own reply reported it. A session used
-// to file every reading under the account it started on until its next prompt (#1235), so a login
-// made in another window put the new account's figures under the old one.
+// R25 (#3979): a figure is filed only under the account whose own reply reported it. A login made
+// in another window changes the account between two replies of one session, and the limits held
+// name neither.
 test('when the login file comes to name another account, a reply is filed under neither, and the session moves to the account the file names (R25)', withKit, async ($, on) => {
   const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }) } })
   await start($, clock)
@@ -948,9 +948,8 @@ test('rate limits that cannot be read are said once in the transcript, not taken
   expect(transcript.filter(l => /this session's rate limits could not be read, so its figures are not recorded: \S/.test(l))).toHaveLength(1)
 })
 
-// A session used to read the limits Claude Code held as it started and file them under its account
-// (#659). They were reported before the session looked at which account it is on, so they are no
-// longer read at all (R25, #3979).
+// The limits Claude Code holds as a session starts were reported before the session looked at which
+// account it is on, so no figure is read from them (R25, #3979).
 test('a session start files none of the limits Claude Code already holds, and shows no card from them (R25)', withKit, async ($, on) => {
   const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() } })
   w.usage = limits(97, 50)
