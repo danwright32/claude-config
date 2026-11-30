@@ -526,6 +526,20 @@ is "${got%%|*}" "0 " "local-upstream, by short names: nothing is judged, as befo
 got="$(wnm "$CONTROL" full)"
 is "${got%%|*}" "1 0" "control: the one commit judged has been pushed nowhere"
 is "$(wnm "$CONTROL" short)" "$got" "control: both readings judge the same commits and say the same"
+# An upstream that is a local branch level with the remote's own: the local branch holds exactly
+# what the remote has, so the phrase may say only that it tells nothing of the remote.
+W="$(sbf_held_repo "$T/level" src/held.ts $'// a held line\n')"
+{
+  sbf__git "$W" checkout -q -b tracked --track main
+  printf 'Tracked notes.\n' > "$W/tracked.txt"
+  sbf__git "$W" add tracked.txt
+  sbf__git "$W" commit -qm tracked
+} >/dev/null 2>&1
+is "$(git -C "$W" rev-parse --symbolic-full-name '@{u}' 2>/dev/null) $(git -C "$W" rev-parse refs/heads/main)" "refs/heads/main $(git -C "$W" rev-parse refs/remotes/origin/main)" \
+  "level upstream: the fixture holds, the upstream is the local main and it is level with the remote's"
+got="$(wnm "$W" full)"
+has "$got" "(the branch's upstream is the local branch main, which says nothing of what the remote holds)" "level upstream: the phrase says the local upstream tells nothing of the remote"
+lacks "$got" "holds nothing the remote has" "level upstream: it does not say the local branch holds nothing the remote has, which is false there"
 
 # ---- 8. questions answered outside the two runs ----
 # A hook that makes no second run of itself, and a gate before it makes them, still ask where the

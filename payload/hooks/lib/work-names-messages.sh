@@ -56,8 +56,8 @@ wnm_push_messages() {   # $1 = the push command
   fi
   git rev-parse --verify --quiet HEAD >/dev/null 2>&1 || return 0
   # Both named in full, so a local branch or tag called origin/<branch> cannot answer for either.
-  # An upstream that is a local branch holds nothing the remote has, so its commits stay judged,
-  # and the phrase says that is why. In a run by short names (ps_base_readings in
+  # An upstream that is a local branch says nothing of what the remote holds, so its commits stay
+  # judged, and the phrase says that is why. In a run by short names (ps_base_readings in
   # lib/push-scope.sh) the upstream is the one git abbreviates and resolves again, a local branch
   # included, as it was before claude-config#3906.
   local local_up=""
@@ -77,7 +77,7 @@ wnm_push_messages() {   # $1 = the push command
   [ -n "$def" ] && [ "$def" != "$up" ] && not+=("^$def")
   if [ -n "$up" ] && [ -n "$def" ] && [ "$up" != "$def" ]; then WNM_JUDGED="the commits on neither $(ps_ref_label "$up") nor $(ps_ref_label "$def")"
   elif [ -n "$up" ]; then WNM_JUDGED="the commits not on $(ps_ref_label "$up")"
-  elif [ -n "$def" ] && [ -n "$local_up" ]; then WNM_JUDGED="the commits not on $(ps_ref_label "$def") (the branch's upstream is the local branch $local_up, which holds nothing the remote has)"
+  elif [ -n "$def" ] && [ -n "$local_up" ]; then WNM_JUDGED="the commits not on $(ps_ref_label "$def") (the branch's upstream is the local branch $local_up, which says nothing of what the remote holds)"
   elif [ -n "$def" ]; then WNM_JUDGED="the commits not on $(ps_ref_label "$def") (the branch has no upstream yet)"
   elif [ -n "$local_up" ]; then WNM_JUDGED="every commit, since the branch's upstream is the local branch $local_up and this repository knows no remote branch to compare against"
   else WNM_JUDGED="every commit, since this repository knows no remote branch to compare against"; fi
