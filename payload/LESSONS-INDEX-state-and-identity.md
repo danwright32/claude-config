@@ -32,7 +32,7 @@ which is NOT loaded into the session.
 - L275. An image drawn small must be DECODED small: the renderer decodes the whole source file, and the platform drops that texture on leaving the foreground.
 - L131. A map keyed by a value the real data repeats keeps the LAST writer and discards the rest, invisibly, on the very screen meant to report them.
 - L162. A completion flag written only by actions INSIDE your product is permanently wrong for anyone doing the work in the tool it really lives in.
-- L163. When the model has no field for a fact, never express it by NEGATING a neighbouring one, which is still read as its own fact everywhere else.
+- L163. When the model has no field for a fact, never express it by NEGATING a neighboring one, which is still read as its own fact everywhere else.
 - L166. An action carrying out a decision must be addressed by every attribute the decision was made over, or it silently acts on records that were excluded.
 - L169. A variable recording that a step ALREADY HAPPENED is inherited by every process it starts, which reads it as true of itself and skips work it never did.
 - L454. A local copy of something that lives elsewhere is named after what it mirrors, so state what a report was read against and check it against the source.
@@ -51,7 +51,7 @@ which is NOT loaded into the session.
 - L317. A type whose two halves of a round trip are maintained differently, one generated and one hand written, silently drops every field added afterwards.
 - L521. A lookup that requires exactly one match must treat MANY matches as its own refusal, never as absence
 - L326. A chain of fallback matchers gives no redundancy when every arm reads a field from the SAME upstream payload
-- L261. Several behaviours a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
+- L261. Several behaviors a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
 - L327. When a record's identifier is minted from whichever route it carries, any sort breaking ties on it orders by which KIND of route the record has.
 - L332. A repair wired to STARTUP is blind to everything the running system writes after it, so the state a person actually works in is the unrepaired one.
 - L1038. A dedupe keyed on fewer fields than tell its rows apart keeps one copy's other fields, so compare them before deleting.
