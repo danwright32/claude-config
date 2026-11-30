@@ -9882,8 +9882,13 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
   command hook of its event across every matcher, a repeated command counted once, and labelled
   as inferred from today's settings, because adding a hook renumbers those after it. The rule was
   fitted to refusals, not read from Claude Code, and a project's own hooks may shift it.
+- **What a subagent starts with, by type** (claude-config#3389). `python3 -I tools/builder-load.py
+  --since type` gives each agent type's starting load (the first request's input, cache read and
+  cache write) as medians, whether the load grows back during a run, and how runs ended, counts
+  only; `--before-days N` measures the days before the builder type was written instead. It needs
+  Python 3.11 or newer, and on an older one says so and exits 3 rather than report an empty window.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
-  `tools/test-transcript-shares.sh`.
+  `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
 
 ## Mods
 
