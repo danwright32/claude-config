@@ -307,6 +307,24 @@ check "and the other after it" $'TYPE\tzeta-type' "$out"
 check "a type's models are printed by name, not in the order their runs were read" \
   $'TYPE\talpha-type\truns=2\tfinished=2\tsessions=1\tprojects=1\tmodels={\'m-one\': 1, \'m-two\': 1}' "$out"
 
+# A run belongs to the window by its FIRST timestamped line, whatever its later lines say: sp1 starts
+# inside and runs past --until, sp2 starts before --since and runs into the window. sp1's first line
+# carries input tokens, which the hand check must count as the script does.
+SP="$WORK/span/-Users-someone-Apps-claude-config/sessjjjj0000/subagents"; mkdir -p "$SP"
+{ a msg_sp1a 2026-10-20T23:59:58Z 300 0 2200; a msg_sp1b 2026-10-21T00:00:05Z 0 0 2600; } > "$SP/agent-sp1.jsonl"
+meta "$SP/agent-sp1.jsonl" '{"agentType":"builder","finished":true}'
+{ a msg_sp2a 2026-10-19T23:59:50Z 0 0 2700; a msg_sp2b 2026-10-20T00:00:10Z 0 0 2800; } > "$SP/agent-sp2.jsonl"
+meta "$SP/agent-sp2.jsonl" '{"agentType":"builder","finished":true}'
+out="$(python3 -I "$TOOL" --root "$WORK/span" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs 2>&1)"; rc=$?
+exits "runs spanning an edge exit 0" 0 "$rc" "$out"
+check "a run starting inside and ending after --until is inside, and one starting before --since is outside" \
+  $'outside_window=1\tunreadable=0\tin_window_no_requests=0\tin_window_measured=1' "$out"
+check "the run inside is the one whose first line is inside, dated by that line" \
+  $'RUN\tbuilder\t0\t2026-10-20T23:59\tclaude-config\tm-one\tfirst=2500\t' "$out"
+absent "the run whose later lines fall inside stays outside" $'first=2700\t' "$out"
+check "the hand check counts the first line's input tokens" \
+  $'HAND_CHECK\tbuilder\tfirst run 2026-10-20T23:59\traw_first_line=2500\tscript=2500\tsame' "$out"
+
 out="$(python3 -I "$TOOL" --root "$WORK/edges" --since garbage 2>&1)"; rc=$?
 exits "a --since that is not a time exits 2" 2 "$rc" "$out"
 check "and says what it takes" "take a date and time" "$out"
