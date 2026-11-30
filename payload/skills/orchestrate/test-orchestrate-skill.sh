@@ -273,6 +273,13 @@ check "#3317 the board states include held by" "$(holds "$(section "## 4. While 
 check "#3317 Finish releases claims left standing" "$(holds "$finish" 'claim-issue.sh release' 'Finish does not release claims')"
 check "#3317 the script the skill names is there and executable" "$([ -x "$DIR/claim-issue.sh" ] && echo ok || echo "$DIR/claim-issue.sh missing or not executable")"
 
+# claude-config#3932: a reviewer on a detached head cannot test a merge of main, which the design
+# round guard holds there and lets through on a named branch, so a brief puts a reviewer's worktree
+# on a throwaway named branch and says why.
+check "#3932 a reviewer's worktree goes on a throwaway named branch, never a detached head" "$(holds "$briefs" 'on a throwaway named branch (`review/<pull request or issue number>-<round>-throwaway`), never a detached head' 'section 3 does not put a reviewer worktree on a throwaway named branch')"
+check "#3932 the rule gives its reason: the guard holds a test merge of main on a detached head" "$(holds "$briefs" 'The design round guard holds a test merge of main (`git merge --no-ff --no-commit origin/main`) on a detached head' 'section 3 gives no reason for the named branch')"
+check "#3932 the rule says the same merge goes through on a named branch" "$(holds "$briefs" 'lets the same merge through on a named branch' 'section 3 does not say the merge goes through on a named branch')"
+
 echo ""
 echo "passed: $pass, failed: $fail"
 echo "SUITE-RESULT passed=$pass failed=$fail"
