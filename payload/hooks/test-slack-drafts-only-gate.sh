@@ -1629,10 +1629,11 @@ PY
   # functions a local each of a name of its own, every name also set on a top line that another
   # function's body reaches: no line of the name is clear, so each question runs to its end, and
   # a lookup that puts every other function's body in order for each local does the square of the
-  # functions. That ordering is done in C (a sort, a zip), which is no trace event, so on these
-  # two the names the gate reaches such passes by (sorted, zip, max, min, sum, any, all) count
-  # one step for each element they are handed while the lookup runs. A pass made another way (a
-  # list's own sort, a slice, a set built from a list, two lists joined) is not counted.
+  # functions. That ordering is done in C (a sort, a zip), which is no trace event, so on the
+  # last four fixtures the names the gate reaches such passes by (sorted, zip, max, min, sum,
+  # any, all) count one step for each element they are handed while the lookup runs. A pass
+  # made another way (a list's own sort, a slice, a set built from a list, two lists joined) is
+  # not counted.
   # A seventh nests 3 * N functions in one another with a local of one name in each, before the
   # next opens: a lookup that reads the bodies around a local off the block stack for each
   # local, or puts them in order for each, does the locals times the nesting. An eighth nests
@@ -1655,11 +1656,8 @@ N = 40
 ONE = "%s%d() {\n  local out=a%d\n  echo \"$out\" > \"out/%s%d\"\n}\n"
 USE = "  echo \"$out\" > \"out/p\"\n"
 # Each fixture: its text, its function bodies, its lines that set the name, and the most steps
-# the lookup may take on it. Each limit is about twice what the lookup takes: 7,987 to 8,037
-# steps on the first fixture, 1,597 to 1,606 on the second, 2,902 to 2,911 on the third and
-# 2,467 to 2,477 on the fourth, on Python 3.9, 3.11 and 3.14 (a count of trace events differs a
-# little between versions of Python, which is what the doubling is for). The lookups these fixtures
-# were written against took 60,450, 111,802, 1,728,390 and 25,450.
+# the lookup may take on it. Each limit is about twice what the lookup took on the fixture when
+# the limit was set, since a count of trace events differs a little between versions of Python.
 def shared():
     text = "".join(ONE % ("f", i, i, "f", i) for i in range(N))
     text += "".join("g%d() {\n  local out=a%d\n  out=b%d\n  echo \"$out\" > \"out/g%d\"\n}\n" % (i, i, i, i) for i in range(N))
@@ -1674,9 +1672,7 @@ def quoted():
 def settled():
     text = "f() {\n  local out=a\n" + "".join("  [ -n x ] || out=b%d\n" % i for i in range(2 * N)) + USE + "}\n"
     return text, 1, 2 * N + 1, 4800
-# The two below take 10,233 and 8,949 steps on Python 3.14 (10,362 and 9,549 on 3.9), the
-# passes made in C counted, each limit about twice that. The lookup they were written against
-# took 221,930 and 114,870.
+# On the four below the passes made in C are counted too (sized, further down).
 def oneline():
     text = "; ".join("f%d() { local out=a%d; echo \"$out\" > \"out/p%d\"; }" % (i, i, i) for i in range(3 * N)) + "\n"
     return text, 3 * N, 1, 20600
