@@ -486,6 +486,24 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     expect(unread.question).not.toContain('also stops waiting')
   })
 
+  test('the pull request question shows the commit a "Leave it open" answer is recorded against, and hands back that commit', () => {
+    const head = 'aaa1111bbb2222ccc3333ddd4444eee5555fff66'
+    const open = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', head, branch: 'fix-31', branchState: STATE, recommend: 'Merge it', reason: 'its checks pass' })
+    expect('question' in open && open.question.split('\n')[2]).toBe('- Pull request: #31, open at commit aaa1111, from the branch fix-31.')
+    expect('question' in open && open.leaves).toEqual({ head })
+    // A closed one is recorded against no commit, so none is shown.
+    const closed = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'CLOSED', branch: 'fix-31', branchState: STATE, closedAs: 'its closing comment names PR #40', recommend: 'Reopen it', reason: 'its work is not in #40' })
+    expect('question' in closed && closed.question.split('\n')[2]).toBe('- Pull request: #31, closed without merging, from the branch fix-31.')
+    expect('question' in closed && closed.leaves).toEqual({ head: '' })
+  })
+
+  test('the cleanup question hands back the files "Open it" covers, which are the files it names', () => {
+    const files = short(6)
+    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files, state: { on: 'main', exists: false }, recommend: 'Open it', reason: 'finishing needs them committed' })
+    expect('question' in c && c.question).toContain(`\n- Not committed in /repo: ${files.join(', ')}.\n`)
+    expect('question' in c && c.opens).toEqual({ files })
+  })
+
   test('the pull request question names every file that fits too, and counts them where they do not', () => {
     const pr = (uncommitted: string[]) => prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', branch: 'fix-31', branchState: { ...STATE, uncommitted }, recommend: 'Merge it', reason: 'its checks pass' })
     const fits = pr(short(6))

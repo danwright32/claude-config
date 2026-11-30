@@ -262,7 +262,7 @@ test('leave_pr_open draws the recommended answer first and marked, its reason, t
     [
       'Leave PR #31 in o/r open, or merge it?',
       'Read just now, from this Mac and GitHub:',
-      '- Pull request: #31, open, from the branch fix-31.',
+      '- Pull request: #31, open at commit aaa1111, from the branch fix-31.',
       '- On this Mac: the branch is here, with no worktree.',
       '- Not committed: nothing.',
       '- Not pushed: nothing, GitHub has every commit.',
@@ -326,7 +326,7 @@ for (const [state, opts, lines] of [
     Object.assign(w.o, opts)
     await call($ as never, prAsk(31, { reason: 'it is merged already, and its branch is clean and pushed' }))
     expect(w.asked.length).toBe(1)
-    expect((w.asked[0] as string).split('\n').slice(1, 6)).toEqual(['Read just now, from this Mac and GitHub:', '- Pull request: #31, open, from the branch fix-31.', ...lines])
+    expect((w.asked[0] as string).split('\n').slice(1, 6)).toEqual(['Read just now, from this Mac and GitHub:', '- Pull request: #31, open at commit aaa1111, from the branch fix-31.', ...lines])
   })
 
 test('leave_pr_open says the branch of a PR in another repository could not be read on this Mac (#3966 R3)', withDeps, async ($, on) => {
@@ -335,7 +335,17 @@ test('leave_pr_open says the branch of a PR in another repository could not be r
   await start($ as never, clock)
   await call($ as never, prAsk(31, { repo: 'o/other' }))
   const other = 'could not be read (it is in another repository than this checkout).'
-  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open, from the branch fix-31.', `- On this Mac: ${other}`, `- Not committed: ${other}`, `- Not pushed: ${other}`])
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open at commit aaa1111, from the branch fix-31.', `- On this Mac: ${other}`, `- Not committed: ${other}`, `- Not pushed: ${other}`])
+})
+
+test('leave_pr_open shows the commit his answer to leave it open is recorded against, and records the commit it showed (#3966)', withDeps, async ($, on) => {
+  const head = 'aaa1111bbb2222ccc3333ddd4444eee5555fff66'
+  const { w, clock } = watched(on, { alsoHere: ['fix-31'], ask: 'Leave it open' })
+  w.o.gh = { ...merged(), others: [openPr(31, head)] }
+  await start($ as never, clock)
+  expect(await call($ as never, prAsk(31))).toBe('Dan chose to leave PR #31 in o/r open at aaa1111: winding down counts it settled until it is pushed to again.')
+  expect((w.asked[0] as string).split('\n')[2]).toBe('- Pull request: #31, open at commit aaa1111, from the branch fix-31.')
+  expect(kept('leftOpen')).toEqual([{ repo: 'o/r', number: 31, head, why: 'chosen over the recommendation to merge it' }])
 })
 
 // Where this session stands is read the same way by both questions that read it: a read that
@@ -349,7 +359,7 @@ test("leave_pr_open shows this Mac's side as not read when this session's folder
   await start($ as never, clock)
   w.o.cwdThrows = true
   expect(await call($ as never, prAsk(31))).toBe('Dan said merge it: winding down waits on PR #31 in o/r until it is merged.')
-  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open, from the branch fix-31.', `- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${FOLDER_UNREAD}`, `- Not pushed: ${FOLDER_UNREAD}`])
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open at commit aaa1111, from the branch fix-31.', `- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${FOLDER_UNREAD}`, `- Not pushed: ${FOLDER_UNREAD}`])
 })
 
 test("leave_branch shows this Mac's side as not read when this session's folder cannot be read, and its answer covers no file (#3966)", withDeps, async ($, on) => {
@@ -450,6 +460,19 @@ test('open_cleanup_branch shows the files, the branch they are on and whether th
   w.o.alsoHere = ['chore/readings']
   await call($ as never, cleanAsk(claim, 'k2'))
   expect((w.asked[1] as string).split('\n')[4]).toBe('- The branch chore/readings: already on this Mac.')
+})
+
+test('open_cleanup_branch tells the session every file Dan agreed to, as the question named them and the record holds them (#3966)', withDeps, async ($, on) => {
+  const files = [READINGS, 'f1.md', 'f2.md', 'f3.md', 'f4.md', 'f5.md']
+  const { w, clock } = watched(on, onMainDirty({ ask: 'Open it', dirtyFiles: files }))
+  await startWrote($ as never, clock)
+  for (const [i, f] of files.slice(1).entries()) expect(await call($ as never, edit(`/repo/${f}`, `e${i}`))).toBe('ran')
+  await command($ as never, 'winddown')
+  expect(await call($ as never, cleanAsk())).toBe(
+    `Dan agreed: make the branch chore/readings now, with git switch -c chore/readings in /repo, commit only ${files.join(', ')} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`,
+  )
+  expect(w.asked[0]).toContain(`\n- Not committed in /repo: ${files.join(', ')}.\n`)
+  expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files, why: 'the reading belongs in the committed record' }])
 })
 
 test("open_cleanup_branch takes an answer in Dan's own words as no choice: no branch may start, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {

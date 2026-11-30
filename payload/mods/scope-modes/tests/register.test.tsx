@@ -967,7 +967,7 @@ test('a PR Dan chose to leave open settles winding down and is listed as left op
   // Nobody decided yet: #856's default holds.
   expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: PR #31 is not merged yet\./)
   const r = await call($ as never, leave(31, { repo: 'o/r' }))
-  expect(w.asked).toEqual([prAsked('Leave PR #31 in o/r open, or merge it?', 31, 'open', `"Leave it open": ${WHY}`, OPEN_ANSWERS_SAID)])
+  expect(w.asked).toEqual([prAsked('Leave PR #31 in o/r open, or merge it?', 31, 'open at commit aaa1111', `"Leave it open": ${WHY}`, OPEN_ANSWERS_SAID)])
   expect(w.askedOptions).toEqual([['Leave it open (Recommended)', 'Merge it']])
   expect(r).toBe('Dan chose to leave PR #31 in o/r open at aaa1111: winding down counts it settled until it is pushed to again.')
   expect(w.runs.some(a => a.join(' ') === 'gh pr view 31 --repo o/r --json number,state,url,headRefOid,headRefName,closedAt,comments')).toBe(true)

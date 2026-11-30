@@ -386,9 +386,18 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
     : [`Leave it closed: ${kept} Winding down stops waiting on it unless it is reopened.`, `Reopen it: Claude reopens it and merges it, ${cleaned}`]
 }
 
-export const prQuestion = (q: { pr: string; number: number; state: 'OPEN' | 'CLOSED'; branch: string; branchState: BranchState; closedAs?: string } & Recommended): Drawn => {
+const SHORT_COMMIT = 7
+/**
+ * The pull request question. `head` is the commit an open one stands at, which "Leave it open" is
+ * recorded against (a push after it asks again): it is shown by its first characters, and handed
+ * back whole in `leaves` to be recorded. A closed one is recorded against no commit and shows none.
+ */
+export const prQuestion = (
+  q: { pr: string; number: number; state: 'OPEN' | 'CLOSED'; head?: string; branch: string; branchState: BranchState; closedAs?: string } & Recommended,
+): Drawn<{ leaves: { head: string } }> => {
   const first = q.state === 'OPEN' ? `Leave ${q.pr} open, or merge it?` : `Leave ${q.pr} closed without merging, as ${q.closedAs ?? 'it is'}, or reopen it?`
-  const from = q.branch ? `, from the branch ${q.branch}` : ''
+  const head = q.state === 'OPEN' ? (q.head ?? '') : ''
+  const from = `${head ? ` at commit ${head.slice(0, SHORT_COMMIT)}` : ''}${q.branch ? `, from the branch ${q.branch}` : ''}`
   const variant = (names: boolean) => ({
     question: [
       first,
@@ -400,6 +409,7 @@ export const prQuestion = (q: { pr: string; number: number; state: 'OPEN' | 'CLO
       recommends(q.recommend, q.reason),
       ...prAnswersSaid(q.state, q.branchState),
     ].join('\n'),
+    leaves: { head },
   })
   return drawn([variant(true), variant(false)], optionsFor(PR_ANSWERS[q.state], q.recommend))
 }
@@ -422,8 +432,10 @@ export const readCleanupState = async (run: Run, root: string, branch: string): 
   }
 }
 
-// Every file is named, never counted: what Dan agrees to is exactly what the branch may carry.
-export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): Drawn => {
+// Every file is named, never counted, and a question that cannot name them all is not asked: his
+// answer lets a branch carry these files, so it is given only to names he read. `opens` hands the
+// same list back to be recorded.
+export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): Drawn<{ opens: { files: string[] } }> => {
   const these = q.files.length === 1 ? 'this file' : 'these files'
   const question = [
     `Open the branch ${q.branch} to commit ${count(q.files.length, 'file', 'files')} this session wrote, or not?`,
@@ -435,5 +447,5 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.`,
     `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and winding down keeps waiting on ${q.files.length === 1 ? 'it' : 'them'}.`,
   ].join('\n')
-  return drawn([{ question }], optionsFor(CLEANUP_ANSWERS, q.recommend))
+  return drawn([{ question, opens: { files: [...q.files] } }], optionsFor(CLEANUP_ANSWERS, q.recommend))
 }

@@ -4893,7 +4893,7 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   }
   const branchState = await readBranchState(stateRun($), from, repo, headBranch, { pr: { number, state: prState } })
   const still = `winding down still waits on ${pr}`
-  const drawn = prQuestion({ pr, number, state: prState, branch: headBranch, branchState, ...(closedAs ? { closedAs } : {}), ...rec })
+  const drawn = prQuestion({ pr, number, state: prState, head, branch: headBranch, branchState, ...(closedAs ? { closedAs } : {}), ...rec })
   if ('fault' in drawn) return notWhole(drawn, still)
   const question = drawn.question
   const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
@@ -4912,8 +4912,9 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   const picked = chosen(answer, answers)
   if (picked === asIs.keep) {
     const why = closedWhy ?? (rec.recommend === asIs.keep ? rec.reason : 'chosen over the recommendation to merge it')
-    await changeLeft(pickedIo($), all => [...others(all), asIs.record(repo, number, why, head)])
-    return asIs.keptSaid(pr, head)
+    // Recorded against the commit the question showed, as the question hands it back.
+    await changeLeft(pickedIo($), all => [...others(all), asIs.record(repo, number, why, drawn.leaves.head)])
+    return asIs.keptSaid(pr, drawn.leaves.head)
   }
   // Only his keep answer leaves it as it is: the other choice or anything typed withdraws an earlier one.
   let had = false
@@ -5048,8 +5049,10 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   const picked = chosen(answer, CLEANUP_ANSWERS)
   if (picked === open) {
     const why = rec.recommend === open ? rec.reason : 'chosen over the recommendation not to open it'
-    await $.state.set(cleanupRef, [...others, { root: t.root, branch, files, why }])
-    return `Dan agreed: make the branch ${branch} now, with git switch -c ${branch} in ${t.root}, commit only ${filesSaid(files)} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`
+    // Recorded, and told to the session, as the question named them: every file, none cut short.
+    const agreed = drawn.opens.files
+    await $.state.set(cleanupRef, [...others, { root: t.root, branch, files: agreed, why }])
+    return `Dan agreed: make the branch ${branch} now, with git switch -c ${branch} in ${t.root}, commit only ${agreed.join(', ')} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`
   }
   await $.state.set(cleanupRef, others)
   if (picked === not) return `Dan did not agree to the branch ${branch}, so winding down still refuses it.`
