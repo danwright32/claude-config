@@ -5100,19 +5100,33 @@ asked alone has answered, the throwaway folder is removed and
 call writes no index and no file of the working tree; the programs it can run are the merge
 drivers and filters the checkout names. Its answer is never the tree a gate judges from:
 
-- the same tree as the one asked alone, which is every push where nothing local changes the
-  merge: the answer is the tree asked alone, as if the checkout had not been asked;
-- another tree: the push is refused outright. Every gate that reads the range says that a local
-  git setting changes how this checkout merges, names what it found there that can do that (merge
-  drivers, filters, merge and diff settings, attributes files, replace refs, a graft, a shallow
-  file), lists the files the two merges give differently, and says to remove or disable the
-  setting for the push, with the commands to look with. A common setting does this too: with
-  `merge.conflictStyle` set to `diff3` or `zdiff3`, a file the merge leaves in conflict is
-  written with other markers in the checkout, so a push whose merge of main has a conflict is
-  refused until the setting is off;
+- the same tree as the one asked alone, which is every push where nothing the checkout reads
+  changes the merge: the answer is the tree asked alone, once the history agrees too (below);
+- another tree: the push is refused outright. Every gate that reads the range says that this
+  checkout does not merge as git merges from the repository's objects alone, names what it found
+  that can do that (merge drivers, filters, merge and diff settings, an attributes file in any
+  place git reads one from, replace refs, a graft, a shallow file), lists the files the two
+  merges give differently, and says to remove or disable it for the push, with the commands to
+  look with and every place git reads attributes from. The refusal does not call the cause
+  local, because it need not be: a committed `.gitattributes` that names `merge=union`, or a
+  merge driver the repository's own installer registers, does this in every clone, and a
+  repository that commits such a rule has its pushes that merge main refused wherever the rule
+  changes the merge. A common setting does this too: with `merge.conflictStyle` set to `diff3`
+  or `zdiff3`, a file the merge leaves in conflict is written with other markers in the
+  checkout, so a push whose merge of main has a conflict is refused until the setting is off;
 - no tree (git fails there, prints something else first, or names a tree the objects lack):
   nothing says the two merges agree, so the push is refused in the same way, saying the two
   could not be compared. Never read as no difference.
+
+What the checkout says of the history is compared in the same way. A graft or a replace ref can
+make the checkout say a push merges a commit of main it never merged, or hide a merge it made,
+and a gate that reads the history in the checkout then judges another range than one that reads
+the objects alone. So once git asked alone has said what the push merges (nothing, or one commit
+of main), the checkout is asked the same questions, and where it answers anything else, or cannot
+answer, the push is refused: the refusal gives both answers, names the replace refs, grafts file
+or shallow file it found, and says how to take each away for the push (`git replace -d`, moving
+the grafts file to another name, `git fetch --unshallow origin`). Files inside the git folder are
+named where git keeps them, so in a linked worktree the path is the main checkout's.
 
 No tree is built for a refusal. A tree with the differing files left out judges more only for a
 gate that reads added lines, for which a file left out is a file read whole.
@@ -5145,11 +5159,18 @@ state it is, and says what to do:
   near the fork: `git fetch --unshallow origin`. A SHA-256 repository is always in this state,
   because the throwaway folder says nothing of the object format, and there only a push that
   merges nothing of the default branch gets through;
-- `git merge-tree` fails there or is missing (before git 2.38): a newer git, or a full clone.
+- `git merge-tree` fails there or is missing, and the remedy is named by what the repository is.
+  A partial clone (blobless or treeless) holds every commit and lacks files until git first
+  reads them in the checkout, and git asked alone has no remote to fetch from, so
+  `git fetch --unshallow` has nothing to bring in there: the refusal gives the command
+  `git merge-tree <pushed commit> <main's commit>` with both ids filled in, which run once in the
+  checkout makes git fetch what that merge reads. A shallow clone: `git fetch --unshallow origin`.
+  Neither: a git older than 2.38 has no such merge, and the remedy is a newer git.
 
 A push that merges nothing is untouched in every one of those states. The cost is that a push
 which does merge main is refused from a shallow clone cut near the fork, with a git older than
-2.38, from a SHA-256 repository, and while the temporary folder cannot be used.
+2.38, from a SHA-256 repository, from a partial clone until that merge has been asked once in the
+checkout, and while the temporary folder cannot be used.
 
 No tree is built in place of a merge that could not be worked out: neither the pushed commit's
 tree with each file both sides changed left out, nor the empty tree. A gate that reads added
@@ -5169,7 +5190,9 @@ would take with `git ls-files --others`, which reads the index and runs the prog
 
 Where the checkout cannot say whether the range holds a merge or which commit of main was merged,
 or knows no default branch, the whole range is judged and the refusal says why; with no default
-branch known a line put back is still not seen.
+branch known a line put back is still not seen. Where the checkout names the commit of main the
+range reaches and cannot say whether the pushed commit already held it, the push is refused like
+one it says merges main.
 
 No attribute is read for the merge asked alone, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way

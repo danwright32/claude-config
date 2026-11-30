@@ -2677,7 +2677,7 @@ mmf_driver_answers "$RD" tests/test-shared.sh \
 out="$(wn_fire "$RD" "git push")"; rc=$?
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting (claude-config#3939).
-[ "$rc" -eq 2 ] && grep -q -F "PUSH BLOCKED: A local git setting changes how this checkout merges" <<< "$out" \
+[ "$rc" -eq 2 ] && grep -q -F "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" <<< "$out" \
   && grep -q -F "a merge driver (merge.pushedfile.driver)" <<< "$out" \
   && grep -q -F "Files the two merges give differently: tests/test-shared.sh" <<< "$out" \
   && check "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" ok \

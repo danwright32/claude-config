@@ -902,7 +902,7 @@ run_style_hook "$E2E" "cd $W && git push"
 want_style_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting (claude-config#3939).
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
 want_says "Files the two merges give differently: app/shared.ts" "#3939 and the file the two merges give differently"
 want_says "then push again" "#3939 and what to do"
@@ -913,7 +913,7 @@ git -C "$W" config --unset merge.pushedfile.driver
 run_style_hook "$E2E" "cd $W && git push"
 want_style_code 2 "#3939 control: with the driver gone the branch's own line is judged again"
 want_says "app/shared.ts:" "#3939 control: and the refusal names the branch's own line"
-want_silent_on "A local git setting" "#3939 control: and says nothing of a local setting"
+want_silent_on "This checkout does not merge as git merges" "#3939 control: and says nothing of the checkout merging differently"
 # Where git cannot be asked alone for the merge, the same push is refused outright, in words that
 # name the state, and no line is judged from a start standing in for the merge (claude-config#3939).
 unasked_style() {  # <state> : the last run_style_hook was refused for the state

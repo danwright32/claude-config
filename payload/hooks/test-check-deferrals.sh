@@ -741,7 +741,7 @@ run_push "$W" "git push"
 want_rc 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting (claude-config#3939).
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
 want_says "Files the two merges give differently: src/shared.ts" "#3939 and the file the two merges give differently"
 want_says "then push again" "#3939 and what to do"
@@ -768,7 +768,7 @@ case "$DROPPED" in
 esac
 run_push "$W" "git push"
 want_rc 2 "#3939 a merge driver that drops the line from the checkout's merge: the push is refused"
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the dropping driver the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 with the dropping driver the refusal says this checkout does not merge as the objects alone do"
 want_says "a merge driver (merge.dropping.driver)" "#3939 with the dropping driver the refusal names the merge driver"
 want_says "Files the two merges give differently: src/shared.ts" "#3939 with the dropping driver the refusal names the file"
 case "$MSG" in *"for now:"*) check "#3939 with the dropping driver no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the dropping driver no line is judged from either merge" ok ;; esac
@@ -794,7 +794,7 @@ case "$KEPT" in
 esac
 run_push "$W" "git push"
 want_rc 2 "#3939 a merge driver that fails: the push is refused"
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the failing driver the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 with the failing driver the refusal says this checkout does not merge as the objects alone do"
 want_says "a merge driver (merge.failing.driver)" "#3939 with the failing driver the refusal names the merge driver"
 want_says "Files the two merges give differently: src/shared.ts" "#3939 with the failing driver the refusal names the file"
 case "$MSG" in *"for now:"*) check "#3939 with the failing driver no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the failing driver no line is judged from either merge" ok ;; esac
@@ -888,6 +888,36 @@ else check "#3939 shallow put back fixture builds" "a clone four commits deep th
 run_push "$SHW" "git push"
 unasked_refused "a line put back, in a shallow clone cut just below the fork" "git merge-tree could not work out the merge"
 want_says "git fetch --unshallow origin" "#3939 in the shallow clone the refusal says how to bring the history in"
+# A git that cannot say whether the pushed commit already held main's commit, asked alone or in
+# the checkout. The checkout has said the range holds a merge that reaches main, so the push is
+# refused: judged whole, the line put back is in no diff.
+mkdir -p "$WORK/no-ancestor"
+printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = --is-ancestor ] && exit 128; done\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/no-ancestor/git"; chmod +x "$WORK/no-ancestor/git"
+run_push "$W" "git push" "PATH=$WORK/no-ancestor:$PATH"
+unasked_refused "a line put back, a git that cannot say whether the pushed commit held main's" "could not say whether the last pushed commit already held it"
+run_push "$W" "git push" "PATH=$WORK/no-ancestor:$PATH" "TMPDIR=$WORK/names-no-folder"
+unasked_refused "a line put back, that git and TMPDIR naming no folder" "a folder to ask git in could not be made"
+
+# What the checkout says of the history is compared with the objects' too. A graft that hides the
+# merge the branch made leaves the checkout seeing no merge, where git asked alone sets main
+# apart: two answers for what was merged, so the push is refused, and with the grafts file moved
+# away as the refusal says the gate judges the line again.
+cp -R "$WORK/pb" "$WORK/pbg"; PBG="$WORK/pbg/work"
+mkdir -p "$PBG/.git/info"
+printf '%s %s\n' "$(git -C "$PBG" rev-parse HEAD)" "$(git -C "$PBG" rev-parse 'HEAD^1')" > "$PBG/.git/info/grafts"
+if [ -z "$(git -C "$PBG" rev-list --merges -n 1 '@{u}..HEAD' 2>/dev/null)" ] \
+   && [ -n "$(git -C "$W" rev-list --merges -n 1 '@{u}..HEAD' 2>/dev/null)" ]; then check "#3939 hidden merge fixture builds" ok
+else check "#3939 hidden merge fixture builds" "the graft was meant to make git, asked plainly, see no merge where the branch made one"; fi
+run_push "$PBG" "git push"
+want_rc 2 "#3939 a graft that hides the merge of main: the push is refused"
+want_says "PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it" "#3939 and the refusal says the checkout reads the history differently"
+want_says "a graft (.git/info/grafts)" "#3939 and names the grafts file"
+want_says "Move the grafts file" "#3939 and says what to do"
+case "$MSG" in *"for now:"*) check "#3939 with the graft no line is judged" "said: ${MSG:0:300}" ;; *) check "#3939 with the graft no line is judged" ok ;; esac
+mv "$PBG/.git/info/grafts" "$WORK/pbg/grafts.aside"
+run_push "$PBG" "git push"
+want_rc 2 "#3939 with the grafts file moved away the gate judges the push again"
+want_says "old/keep.ts:2: for now:" "#3939 and refuses it for the line the branch put back"
 
 # A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
 # branch's own unpushed commit, so its deferral was read by nothing. The start is found with
@@ -901,14 +931,14 @@ run_push "$W" "git push"
 want_rc 2 "#3939 a replace ref putting HEAD in place of the pushed commit: the push is refused"
 # The replace ref also makes the checkout's merge another one than the merge worked out alone, so
 # the push is refused outright with the replace ref named, and no line is judged from either.
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_says "a replace ref (git replace -l)" "#3939 and the refusal names the replace ref"
 case "$MSG" in *"for now:"*) check "#3939 with the replace ref no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the replace ref no line is judged from either merge" ok ;; esac
 W="$(mk_merged_main m3939s both "// the retry is good enough for now")"
 git -C "$W" update-ref "refs/alt/$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
 run_push "$W" "git push" "GIT_REPLACE_REF_BASE=refs/alt/"
 want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE names: the push is refused"
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and that refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and that refusal says this checkout does not merge as the objects alone do"
 want_says "a replace ref (git replace -l)" "#3939 and that refusal names the replace ref"
 
 # A repository whose objects are SHA-256. Git asked alone reads no object there, so a push that

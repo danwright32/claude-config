@@ -2115,24 +2115,27 @@ ps_pushed_base() {
 # attributes, hooks, refs, grafts or shallow file, is handed none of the caller's variables, and
 # reads and writes the repository's own objects. The checkout is asked only what HEAD, the start
 # and the default branch's remote tracking ref name, where the objects are, whether the tree
-# the merge wrote is there, and last, once, for the same merge, to compare the two
-# (ps__merged_compared, below): what the checkout answers there can turn the answer into a refusal
-# and is never the tree a gate reads. While git answers alone, what decides the tree from outside is
-# therefore the objects, those names, and which git PATH finds.
+# the merge wrote is there, and last, only to compare: once for the same merge
+# (ps__merged_compared, below), and for what it says the push merges (ps__history_compared,
+# below). What the checkout answers there can turn the answer into a refusal and is never the tree
+# a gate reads. While git answers alone, what decides the tree from outside is therefore the
+# objects, those names, and which git PATH finds.
 #
 # Where git cannot be asked alone (no throwaway folder, or a commit the merge needs that the
 # objects do not hold, as in a shallow clone cut above it, whose shallow file is one more local
 # file not read), ps__merged_unsure, below, answers. It asks for no merge and builds no tree. It
 # asks the checkout about the history (whether the range holds a merge, which commit of main was
 # merged, whether the start already held it), so a graft, a replace ref or a shallow file can
-# shape those answers. Where they say the push merges main the answer is a refusal, and the range
-# is judged whole only where the checkout cannot say whether main was merged.
+# shape those answers. Where they say the push merges main, or name the commit of main the range
+# reaches without saying whether the start held it, the answer is a refusal, and the range is
+# judged whole only where the checkout cannot list the commits or name that commit.
 #
 # Prints one answer, and nothing when there is nothing to set apart. A gate never reads it for
 # itself: it calls ps_set_apart, below, which reads it and is the one place that refuses.
 #   apart <tree> <commit>   diff the range from <tree>; <commit> is the default branch commit merged
 #   whole <reason>          the range merges main but is judged whole, for <reason>
 #   refuse <words>          the push is refused, in <words>, which run over several lines
+PS_NO_DEFAULT="this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master), so main's commits could not be told from the branch's; git fetch origin, then git remote set-head origin --auto, gives it one"
 ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
   local start="${1:-}" head def defc m out rc tree objs alone
   local unshallow="in a shallow clone (git rev-parse --is-shallow-repository says true), git fetch --unshallow origin brings the missing history in, then push again."
@@ -2156,21 +2159,21 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
       "where the objects are SHA-256 (git rev-parse --show-object-format says sha256), the gates cannot read them alone, and only a push that merges nothing of the default branch gets through; $unshallow"
     return 0
   fi
-  if [ -z "$out" ]; then ps__alone_close "$alone"; return 0; fi
+  if [ -z "$out" ]; then ps__alone_close "$alone"; ps__history_compared "$start" "$head" ""; return 0; fi
   def="$(ps__default_ref)" || def=""
   defc=""
   [ -n "$def" ] && defc="$(git rev-parse --verify --quiet "$def^{commit}" 2>/dev/null)"
   if [ -z "$defc" ]; then
     ps__alone_close "$alone"
-    printf 'whole %s\n' "this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master), so main's commits could not be told from the branch's; git fetch origin, then git remote set-head origin --auto, gives it one"
+    printf 'whole %s\n' "$PS_NO_DEFAULT"
     return 0
   fi
   m="$(ps__alone "$alone" "$objs" merge-base "$defc" "$head" 2>/dev/null)"; rc=$?
   if [ "$rc" -eq 0 ] && [ -n "$m" ]; then
     ps__alone "$alone" "$objs" merge-base --is-ancestor "$m" "$start" 2>/dev/null; rc=$?
-    if [ "$rc" -eq 0 ]; then ps__alone_close "$alone"; return 0; fi
+    if [ "$rc" -eq 0 ]; then ps__alone_close "$alone"; ps__history_compared "$start" "$head" ""; return 0; fi
   elif [ "$rc" -eq 1 ]; then
-    ps__alone_close "$alone"; return 0
+    ps__alone_close "$alone"; ps__history_compared "$start" "$head" ""; return 0
   fi
   if [ "$rc" -ne 1 ]; then
     ps__alone_close "$alone"
@@ -2183,12 +2186,30 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
      && git rev-parse --verify --quiet "$tree^{tree}" >/dev/null 2>&1; then
     # Closed before the checkout is asked, so no program its merge runs finds a folder to write in.
     ps__alone_close "$alone"
-    ps__merged_compared "$start" "$m" "$tree" "$objs" "$def"
+    ps__merged_compared "$start" "$m" "$tree" "$objs" "$def" "$head"
     return 0
   fi
   ps__alone_close "$alone"
   ps__merged_unsure "$start" "$head" "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later, and every commit and file the merge reads in this repository's objects)" \
-    "where git --version says it is older than 2.38, use a newer git; in a shallow or partial clone, git fetch --unshallow origin, or a full clone, brings in what the merge reads; then push again."
+    "$(ps__unmerged_remedy "$start" "$m")"
+}
+
+# What to do where git merge-tree, asked alone, gave no merge: by what this repository is, because
+# one command does not serve every kind of clone. A shallow clone lacks commits and takes them with
+# --unshallow. A partial clone holds every commit and lacks files until git first reads them in
+# the checkout, so --unshallow has nothing to bring; git asked alone has no remote to fetch from,
+# and the same merge asked once in the checkout fetches what it reads. With neither, what is left
+# is a git with no merge-tree --write-tree.
+ps__unmerged_remedy() {   # $1 = the start  $2 = main's commit
+  local todo=""
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+    todo="this is a shallow clone (git rev-parse --is-shallow-repository says true), and git fetch --unshallow origin brings in the history the merge reads; "
+  fi
+  if [ -n "$(git config --get-regexp '^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$' 2>/dev/null)" ]; then
+    todo="${todo}this is a partial clone (git config --get-regexp 'promisor|partialclone' shows the setting), which fetches a file only when git first reads it in this checkout: git merge-tree $1 $2, run here, makes git fetch what this merge reads; "
+  fi
+  [ -n "$todo" ] || todo="where git --version says it is older than 2.38, use a newer git; "
+  printf '%sthen push again.' "$todo"
 }
 
 # ---- the checkout is asked for the same merge, only to compare (claude-config#3939) ----
@@ -2197,25 +2218,30 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
 # where a gate asking git alone and nothing else allows the push. So the checkout is asked once,
 # with nothing held back, and what it answers is compared with the merge asked alone and never
 # judged from:
-#   the same tree       the answer is the tree asked alone, as if the checkout were not asked;
-#   another tree        the answer is a refusal: something local changes how this checkout merges;
+#   the same tree       the answer is the tree asked alone, once the checkout also says the push
+#                       merges that commit of main (ps__history_compared, below);
+#   another tree        the answer is a refusal: this checkout does not merge as the objects alone
+#                       do. The cause is not known to be local: a committed .gitattributes that
+#                       every clone holds does it too, so the refusal does not call it local;
 #   no tree             nothing says the two agree, so the answer is the same refusal, saying the
 #                       two could not be compared. Never "no difference".
 # No tree is built for a refusal. A tree with the differing files left out judges more only for a
 # gate that reads added lines: a gate that takes its start as the state before the push reads a
 # file left out as a file that held nothing, and allows what it refused (check-public-assets.sh).
 # The call writes objects and no index, and no throwaway folder exists while it runs.
-ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of the merge asked alone  $4 = the repository's objects folder  $5 = the default branch's name
-  local start="$1" m="$2" tree="$3" objs="$4" def="$5" out rc theirs alone names="" found why
+ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of the merge asked alone  $4 = the repository's objects folder  $5 = the default branch's name  $6 = HEAD
+  local start="$1" m="$2" tree="$3" objs="$4" def="$5" head="$6" out rc theirs alone names="" found why
   out="$(git merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
   theirs="${out%%$'\n'*}"
   if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ "$theirs" = "$tree" ]; then
+    why="$(ps__history_compared "$start" "$head" "$m")"
+    if [ -n "$why" ]; then printf '%s\n' "$why"; return 0; fi
     printf 'apart %s %s\n' "$tree" "$m"
     return 0
   fi
   if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ -n "$theirs" ] \
      && git rev-parse --verify --quiet "$theirs^{tree}" >/dev/null 2>&1; then
-    why="A local git setting changes how this checkout merges: the merge of $def into the last pushed commit that git works out here is not the merge it works out from the repository's objects alone. The push gates read what this branch changed beyond that merge, and with two answers for it they judge nothing."
+    why="This checkout does not merge as git merges from the repository's objects alone: the merge of $def into the last pushed commit that git works out here is not the merge it works out from the objects alone, where no setting, attributes file, replace ref or graft is read. The push gates read what this branch changed beyond that merge, and with two answers for it they judge nothing."
     # Only to name the files for the person. The checkout's tree is an argument to a listing and
     # is never read by a gate.
     alone="$(ps__alone_open)" || alone=""
@@ -2224,40 +2250,168 @@ ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of
       ps__alone_close "$alone"
     fi
   else
-    why="Git, asked in this checkout for the merge of $def into the last pushed commit, gave no tree (exit $rc), so that merge could not be compared with the one worked out from the repository's objects alone, and nothing says a local git setting does not change how this checkout merges. The push gates judge nothing they cannot be sure of."
+    why="Git, asked in this checkout for the merge of $def into the last pushed commit, gave no tree (exit $rc), so that merge could not be compared with the one worked out from the repository's objects alone, and nothing says this checkout merges as the objects alone do. The push gates judge nothing they cannot be sure of."
   fi
-  found="$(ps__local_merge_settings)"
+  found="$(ps__local_merge_settings "$names")"
   printf 'refuse PUSH BLOCKED: %s\n' "$why"
   if [ -n "$found" ]; then printf 'Found here, each of which can do that: %s.\n' "$found"
   else printf 'Which setting it is could not be told from here.\n'; fi
   [ -n "$names" ] && printf 'Files the two merges give differently: %s\n' "$(tr '\n' ' ' <<< "$names")"
-  printf '%s\n' "What to do: remove or disable that setting for this push, then push again, and put it back afterwards if you use it. To look: git config --show-origin --get-regexp '^(merge|diff|filter)\\.' lists merge drivers, filters and merge settings with the file each is set in; git check-attr -a -- <file> shows the attributes a file is given, and which attributes file gives them is one of .gitattributes, .git/info/attributes and the file core.attributesFile names; git replace -l lists replace refs; a graft or a shallow file is .git/info/grafts or .git/shallow."
+  printf '%s\n' "What to do: remove or disable what does it for this push, then push again, and put it back afterwards if you use it. To look: git config --show-origin --get-regexp '^(merge|diff|filter|attr)\\.' lists merge drivers, filters, merge settings and attr.tree with the file each is set in; git check-attr -a -- <file> shows the attributes a file is given. $(ps__attr_places) $(ps__history_places)"
+}
+
+# A file inside the git folder, where git keeps it for this checkout: in a linked worktree that is
+# the main checkout's git folder, not the worktree's.
+ps__git_file() {   # $1 = the path inside the git folder, as git names it
+  local p
+  p="$(git rev-parse --path-format=absolute --git-path "$1" 2>/dev/null)" || return 1
+  case "$p" in /*) printf '%s' "$p" ;; *) return 1 ;; esac
+}
+
+# A path as the person can use it: from the top of the working tree where it lies inside, as
+# .git/info/grafts does in an ordinary checkout, and whole where it lies elsewhere.
+ps__shown() {   # $1 = an absolute path
+  local top
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+  case "$1" in
+    "$top"/*) if [ -n "$top" ]; then printf '%s' "${1#"$top"/}"; return 0; fi ;;
+  esac
+  printf '%s' "$1"
+}
+
+# The attributes file git reads for every repository of this user, and the one for every
+# repository on this machine: git says where each is, and before git could say (git var knows
+# them from 2.41), the first is the file core.attributesFile names or its documented default.
+ps__attr_global() {
+  local p
+  p="$(git var GIT_ATTR_GLOBAL 2>/dev/null)" && [ -n "$p" ] && { printf '%s' "$p"; return 0; }
+  p="$(git config --type=path --get core.attributesfile 2>/dev/null)" && [ -n "$p" ] && { printf '%s' "$p"; return 0; }
+  if [ -n "${XDG_CONFIG_HOME:-}" ]; then printf '%s' "$XDG_CONFIG_HOME/git/attributes"
+  elif [ -n "${HOME:-}" ]; then printf '%s' "$HOME/.config/git/attributes"
+  else return 1; fi
+}
+ps__attr_system() {
+  local p
+  p="$(git var GIT_ATTR_SYSTEM 2>/dev/null)" && [ -n "$p" ] && printf '%s' "$p"
+}
+
+# Every place git reads attributes from, as one sentence for a refusal.
+ps__attr_places() {
+  local info glob sys out
+  info="$(ps__git_file info/attributes)" && info="$(ps__shown "$info")" || info="info/attributes in the git folder"
+  out="Git reads attributes from a .gitattributes file in the file's folder or any folder above it, from $info"
+  glob="$(ps__attr_global)" && out="$out, from $glob (for every repository of this user: the file core.attributesFile names, or git's default)"
+  sys="$(ps__attr_system)" && out="$out, from $sys (for every repository on this machine)"
+  printf '%s, and, in place of the working tree'"'"'s files, from the tree attr.tree or GIT_ATTR_SOURCE names.' "$out"
+}
+
+# Where the things that change history are kept, as one sentence for a refusal.
+ps__history_places() {
+  local grafts shallow
+  grafts="$(ps__git_file info/grafts)" && grafts="$(ps__shown "$grafts")" || grafts="info/grafts in the git folder"
+  shallow="$(ps__git_file shallow)" && shallow="$(ps__shown "$shallow")" || shallow="shallow in the git folder"
+  printf 'git replace -l lists replace refs; a grafts file is %s, or the file GIT_GRAFT_FILE names; a shallow file is %s.' "$grafts" "$shallow"
+}
+
+# What this checkout holds that can change what git says of history, for a refusal to name. With
+# "found", one line, the kinds parted by "; ", or nothing; with "remedy", what takes each away for
+# one push, as sentences. It names what is there, not which one made the difference.
+ps__local_history_settings() {   # $1 = found | remedy
+  local found="" todo="" p
+  if [ -n "$(git replace -l 2>/dev/null)" ]; then
+    found="a replace ref (git replace -l)"
+    todo="git replace -l --format=medium lists each replace ref with what stands in for it; git replace -d <object> takes one away, and git replace <object> <replacement> puts it back."
+  fi
+  if [ -n "${GIT_GRAFT_FILE:-}" ] && [ -s "$GIT_GRAFT_FILE" ]; then
+    found="${found:+$found; }a graft (the file GIT_GRAFT_FILE names)"
+    todo="${todo:+$todo }Move the grafts file GIT_GRAFT_FILE names, $GIT_GRAFT_FILE, to another name, and back afterwards."
+  elif p="$(ps__git_file info/grafts)" && [ -s "$p" ]; then
+    p="$(ps__shown "$p")"
+    found="${found:+$found; }a graft ($p)"
+    todo="${todo:+$todo }Move the grafts file $p to another name, and back afterwards."
+  fi
+  if p="$(ps__git_file shallow)" && [ -s "$p" ]; then
+    found="${found:+$found; }a shallow file ($(ps__shown "$p"))"
+    todo="${todo:+$todo }git fetch --unshallow origin brings in the history the shallow file cuts off, and leaves nothing to put back."
+  fi
+  if [ "$1" = remedy ]; then printf '%s' "$todo"; else printf '%s' "$found"; fi
 }
 
 # What this checkout holds that can change a merge, for the refusal to name: one line, the kinds
-# parted by "; ", or nothing. Read with git config, a listing of refs and tests of files, none of
-# which reads or writes an index, so no program the checkout holds runs for it. It names what is
-# there, not which one made the difference: that the person finds with the commands the refusal
-# gives.
-ps__local_merge_settings() {
-  local found="" keys k gd top f
+# parted by "; ", or nothing. Read with git config, git var, a listing of refs and tests of files,
+# none of which reads or writes an index, so no program the checkout holds runs for it. It names
+# what is there, not which one made the difference: that the person finds with the commands the
+# refusal gives. An attributes file is looked for in every place git reads one from; among the
+# working tree's .gitattributes files, in the folders above the files the two merges give
+# differently, which are the ones that can reach those files.
+ps__local_merge_settings() {   # $1 = the files the two merges give differently, one a line, or nothing
+  local found="" keys k top p n d seen=$'\n'
   keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
   while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge driver ($k)"; done <<< "$keys"
   keys="$(git config --name-only --get-regexp '^filter\..+\.(clean|smudge|process)$' 2>/dev/null)" || keys=""
   while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a filter ($k)"; done <<< "$keys"
   keys="$(git config --name-only --get-regexp '^(merge\.(conflictstyle|renames|renamelimit|directoryrenames|renormalize|default)|diff\.(renames|renamelimit|algorithm))$' 2>/dev/null)" || keys=""
   while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge setting ($k)"; done <<< "$keys"
-  gd="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || gd=""
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
-  [ -n "$top" ] && [ -s "$top/.gitattributes" ] && found="${found:+$found; }an attributes file (.gitattributes)"
-  [ -n "$gd" ] && [ -s "$gd/info/attributes" ] && found="${found:+$found; }an attributes file (.git/info/attributes)"
-  f="$(git config --get core.attributesfile 2>/dev/null)" || f=""
-  [ -n "$f" ] && found="${found:+$found; }an attributes file (core.attributesFile names $f)"
-  [ -n "$(git replace -l 2>/dev/null)" ] && found="${found:+$found; }a replace ref (git replace -l)"
-  if [ -n "${GIT_GRAFT_FILE:-}" ] && [ -s "$GIT_GRAFT_FILE" ]; then found="${found:+$found; }a graft (the file GIT_GRAFT_FILE names)"
-  elif [ -n "$gd" ] && [ -s "$gd/info/grafts" ]; then found="${found:+$found; }a graft (.git/info/grafts)"; fi
-  [ -n "$gd" ] && [ -s "$gd/shallow" ] && found="${found:+$found; }a shallow file (.git/shallow)"
+  if [ -n "$top" ]; then
+    [ -s "$top/.gitattributes" ] && found="${found:+$found; }an attributes file (.gitattributes)"
+    while IFS= read -r n; do
+      d="$n"
+      while case "$d" in */*) true ;; *) false ;; esac; do
+        d="${d%/*}"
+        case "$seen" in *$'\n'"$d"$'\n'*) break ;; esac
+        seen="$seen$d"$'\n'
+        [ -s "$top/$d/.gitattributes" ] && found="${found:+$found; }an attributes file ($d/.gitattributes)"
+      done
+    done <<< "${1:-}"
+  fi
+  p="$(ps__git_file info/attributes)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($(ps__shown "$p"))"
+  k="$(git config --get core.attributesfile 2>/dev/null)" || k=""
+  if [ -n "$k" ]; then found="${found:+$found; }an attributes file (core.attributesFile names $k)"
+  elif p="$(ps__attr_global)" && [ -s "$p" ]; then found="${found:+$found; }an attributes file ($p, read for every repository of this user)"; fi
+  p="$(ps__attr_system)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($p, read for every repository on this machine)"
+  k="$(git config --get attr.tree 2>/dev/null)" || k=""
+  [ -n "$k" ] && found="${found:+$found; }attributes read from a tree (attr.tree names $k)"
+  [ -n "${GIT_ATTR_SOURCE:-}" ] && found="${found:+$found; }attributes read from a tree (GIT_ATTR_SOURCE names $GIT_ATTR_SOURCE)"
+  k="$(ps__local_history_settings found)"
+  [ -n "$k" ] && found="${found:+$found; }$k"
   printf '%s' "$found"
+}
+
+# ---- what the checkout says the push merges is compared too (claude-config#3939) ----
+# A graft or a replace ref can make the checkout say a push merges a commit of main it never
+# merged, or hide a merge it made. A gate that reads the history in the checkout then judges
+# another range than one that reads the objects alone, and neither answer can be told to be the
+# one the person meant. So once git asked alone has said what the push merges, the checkout is
+# asked the same, and where it says anything else, or cannot say, the answer is a refusal that
+# names what was found and how to take it away. Prints nothing where the two agree.
+ps__history_compared() {   # $1 = the start  $2 = HEAD  $3 = the commit of main git asked alone says the push merges, or nothing
+  local start="$1" head="$2" want="$3" here def here_said alone_said found todo
+  here="$(ps__history_here "$start" "$head")"
+  case "$here" in
+    none|nodefault|"nobase 1") [ -z "$want" ] && return 0 ;;
+    "merged "*) [ -n "$want" ] && [ "${here#merged }" = "$want" ] && return 0 ;;
+  esac
+  def="$(ps__default_ref)" && [ -n "$def" ] || def="the default branch"
+  case "$here" in
+    none|nodefault|"nobase 1") here_said="says this push merges nothing of $def that the last pushed commit lacks" ;;
+    "merged "*) here_said="says this push merges $def at commit ${here#merged }" ;;
+    "unlisted "*) here_said="could not list the commits being pushed (exit ${here#unlisted })" ;;
+    "nobase "*) here_said="could not say which commit of $def the push merges (exit ${here#nobase })" ;;
+    *) here_said="could not say whether the last pushed commit already held the commit of $def the range reaches (exit ${here##* })" ;;
+  esac
+  if [ -n "$want" ]; then alone_said="says it merges $def at commit $want"
+  else alone_said="says it merges nothing of $def that the last pushed commit lacks"; fi
+  found="$(ps__local_history_settings found)"
+  todo="$(ps__local_history_settings remedy)"
+  printf 'refuse PUSH BLOCKED: %s\n' "This checkout does not read the history being pushed as the repository's objects alone give it. Asked here, git $here_said. Asked from the objects alone, where no replace ref, graft or shallow file is read, git $alone_said. The push gates read what this branch changed beyond a merge of $def, and with two answers for what was merged they judge nothing."
+  if [ -n "$found" ]; then
+    printf 'Found here, each of which can do that: %s.\n' "$found"
+    printf 'What to do: take it away for this push. %s Then push again, and put back afterwards what you still use.\n' "$todo"
+  else
+    printf 'Which setting it is could not be told from here.\n'
+    printf 'What to do: find what makes git answer differently in this checkout and take it away for this push. To look: %s Then push again.\n' "$(ps__history_places)"
+  fi
 }
 
 # ---- the one place a gate reads the shared answer, and the one place it refuses (claude-config#3939) ----
@@ -2301,31 +2455,55 @@ ps_set_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
 # mktree or hash-object call written out in this file, the calls such a tree was built with; it
 # reads those spellings and no other.
 #
-# Where the checkout cannot say whether main was merged, the range is judged whole with the
-# reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.
+# Where the checkout cannot list the commits, knows no default branch, or names no commit of main
+# the range reaches, nothing says the push merges main, and the range is judged whole with the
+# reason. Where the checkout names that commit and cannot say whether the start already held it,
+# the push is refused as where it says the push merges main: a range judged whole there hides a
+# line the branch put back. Where it sees no merge to set apart it prints nothing, as
+# ps_merged_apart does.
 ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = why git could not be asked alone  $4 = what the person can do about it, as a sentence
-  local start="$1" head="$2" why="$3" todo="$4" def defc m out rc
+  local start="$1" head="$2" why="$3" todo="$4" def here lead
+  here="$(ps__history_here "$start" "$head")"
+  def="$(ps__default_ref)" && [ -n "$def" ] || def="the default branch"
+  lead="This push merges $def, and the push gates"
+  case "$here" in
+    none) return 0 ;;
+    "unlisted "*) printf 'whole %s\n' "$why; asked in the checkout, git could not list them either (exit ${here#unlisted })"; return 0 ;;
+    nodefault) printf 'whole %s\n' "$PS_NO_DEFAULT"; return 0 ;;
+    # No common commit is said with the reason too: the checkout may be cut short by a shallow file.
+    "nobase "*) printf 'whole %s\n' "$why"; return 0 ;;
+    "unsure "*) lead="This push merges $def as far as this checkout can say: asked here, git says the range holds a merge that reaches a commit of $def, and could not say whether the last pushed commit already held it (exit ${here##* }). The push gates" ;;
+  esac
+  printf 'refuse PUSH BLOCKED: %s\n' "$lead could not work that merge out from the repository's objects alone: $why. The gates read what this branch changed beyond that merge, and with no merge worked out they judge nothing."
+  printf 'What to do: %s\n' "$todo"
+}
+
+# What this checkout says the push merges, as one line. Asked plainly, so a graft, a replace ref
+# or a shallow file shapes it: it is compared with what git asked alone says, or read where git
+# cannot be asked alone, and is never a start a gate judges from.
+#   none              no merge in the range, or the start already holds the commit of main reached
+#   merged <commit>   the range merges <commit> of main, which the start lacks
+#   nodefault         a merge in the range, and no default branch known
+#   unlisted <exit>   git could not list the commits
+#   nobase <exit>     git named no commit of main the range reaches (exit 1: none in common)
+#   unsure <commit> <exit>   git could not say whether the start already holds <commit> of main
+ps__history_here() {   # $1 = the start  $2 = HEAD
+  local start="$1" head="$2" def defc m out rc
   out="$(git rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'whole %s\n' "$why; asked in the checkout, git could not list them either (exit $rc)"
-    return 0
-  fi
-  [ -n "$out" ] || return 0
+  if [ "$rc" -ne 0 ]; then printf 'unlisted %s' "$rc"; return 0; fi
+  if [ -z "$out" ]; then printf 'none'; return 0; fi
   def="$(ps__default_ref)" || def=""
   defc=""
   [ -n "$def" ] && defc="$(git rev-parse --verify --quiet "$def^{commit}" 2>/dev/null)"
-  if [ -z "$defc" ]; then
-    printf 'whole %s\n' "this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master), so main's commits could not be told from the branch's; git fetch origin, then git remote set-head origin --auto, gives it one"
-    return 0
-  fi
-  # No common commit is said with the reason too: the checkout may be cut short by a shallow file.
+  if [ -z "$defc" ]; then printf 'nodefault'; return 0; fi
   m="$(git merge-base "$defc" "$head" 2>/dev/null)"; rc=$?
-  if [ "$rc" -ne 0 ] || [ -z "$m" ]; then printf 'whole %s\n' "$why"; return 0; fi
+  if [ "$rc" -ne 0 ] || [ -z "$m" ]; then printf 'nobase %s' "$rc"; return 0; fi
   git merge-base --is-ancestor "$m" "$start" 2>/dev/null; rc=$?
-  if [ "$rc" -eq 0 ]; then return 0; fi
-  if [ "$rc" -ne 1 ]; then printf 'whole %s\n' "$why"; return 0; fi
-  printf 'refuse PUSH BLOCKED: %s\n' "This push merges $def, and the push gates could not work that merge out from the repository's objects alone: $why. The gates read what this branch changed beyond that merge, and with no merge worked out they judge nothing."
-  printf 'What to do: %s\n' "$todo"
+  case "$rc" in
+    0) printf 'none' ;;
+    1) printf 'merged %s' "$m" ;;
+    *) printf 'unsure %s %s' "$m" "$rc" ;;
+  esac
 }
 
 # The throwaway git folder ps__alone asks in: a HEAD naming no commit, a config saying only that

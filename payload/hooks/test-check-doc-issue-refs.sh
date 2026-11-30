@@ -742,7 +742,7 @@ run_hook "$BIN" "$R" "git push"
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting (claude-config#3939).
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
 want_says "Files the two merges give differently: docs/shared.md" "#3939 and the file the two merges give differently"
 case "$MSG" in *"docs/shared.md:3"*) bad "#3939 and judges no line from either merge: said [$MSG]" ;; *) ok ;; esac

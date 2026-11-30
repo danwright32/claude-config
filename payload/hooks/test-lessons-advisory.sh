@@ -1200,7 +1200,7 @@ rm -f "$WORK/tmp"/.claude-lessons-advisory-*
 p3939="$(payload "git push" "$M")"
 out="$(printf '%s' "$p3939" | env -u CLAUDE_DETACHED_RUN TMPDIR="$WORK/tmp" "$HOOK" 2>&1)"; rc3939=$?
 if [ "$rc3939" = 2 ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 with a merge driver set that writes the pushed file into the merge, the hook ends with the shared refusal (exit $rc3939)"; fi
-assert_contains "#3939 and the refusal says a local git setting changes the merge" 'PUSH BLOCKED: A local git setting changes how this checkout merges' "$out"
+assert_contains "#3939 and the refusal says this checkout does not merge as the objects alone do" "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "$out"
 assert_contains "#3939 and names the merge driver" 'a merge driver (merge.pushedfile.driver)' "$out"
 assert_absent "#3939 and raises no lesson from either merge" 'L5' "$out"
 assert_absent "#3908 and main's file is still set apart" 'scripts/clean.sh' "$out"

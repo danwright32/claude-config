@@ -1485,7 +1485,7 @@ STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$P
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting, and the judge is never called (claude-config#3939).
-want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_stderr "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 and names the merge driver"
 want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 and the file the two merges give differently"
 want_stderr "then push again" "#3939 and what to do"
@@ -1511,7 +1511,7 @@ JUDGE_LOG="$TMPROOT/judge-log-3939u"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#3939 control: with the driver gone the push is judged again, and refused for the branch's change"
 want_stderr "lib/nine\.js line 3 has no test" "#3939 control: the refusal names the branch's change"
-not_in_stderr "A local git setting" "#3939 control: and says nothing of a local setting"
+not_in_stderr "This checkout does not merge as git merges" "#3939 control: and says nothing of the checkout merging differently"
 if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1" && ! grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3939 control: with the driver gone the judge was meant to be shown the branch's own line and not main's (or was never called)"; fi
 # The control for that absence: the same history with no default branch known, where main's
@@ -1553,7 +1553,7 @@ esac
 JUDGE_LOG="$TMPROOT/judge-log-3939d2"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#3939 a merge driver that drops a line from the checkout's merge: the push is refused"
-want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the dropping driver the refusal says a local git setting changes the merge"
+want_stderr "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 with the dropping driver the refusal says this checkout does not merge as the objects alone do"
 want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the dropping driver the refusal names the merge driver"
 want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 with the dropping driver the refusal names the file"
 if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))

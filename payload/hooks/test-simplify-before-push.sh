@@ -447,7 +447,7 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git pu
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting, and the judge is never asked (claude-config#3939).
-want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_stderr "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 and names the merge driver"
 want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 and the file the two merges give differently"
 want_stderr "then push again" "#3939 and what to do"

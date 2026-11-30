@@ -140,6 +140,7 @@ named_for() {   # $1 = a case's id
     k14) printf 'a merge driver (merge.loud.driver)' ;;
     a*|g*) printf 'a merge driver (merge.evil.driver)' ;;
     b03|b05) printf 'an attributes file (.gitattributes' ;;
+    b06) printf 'an attributes file (lib/.gitattributes)' ;;
     b*) printf 'an attributes file (' ;;
     e*) printf 'a replace ref' ;;
     f04) printf 'a shallow file' ;;
@@ -214,6 +215,13 @@ case_of() {
   named="$(named_for "$id")"
   case "$ans" in *"$named"*) ok ;; *) no "#3939 $id: with $what, the refusal names what it found here, \"$named\" (got: ${ans:-nothing})" ;; esac
   case "$ans" in *"then push again"*"git config --show-origin"*) ok ;; *) no "#3939 $id: with $what, the refusal says how to look and what to do (got: ${ans:-nothing})" ;; esac
+  # It says every place git reads attributes from, and calls none of what it found local: a
+  # .gitattributes file can be one every clone holds.
+  case "$ans" in
+    *"Git reads attributes from a .gitattributes file in the file's folder or any folder above it, from .git/info/attributes, from "*"core.attributesFile"*"attr.tree or GIT_ATTR_SOURCE names."*) ok ;;
+    *) no "#3939 $id: with $what, the refusal says every place git reads attributes from (got: ${ans:-nothing})" ;;
+  esac
+  case "$ans" in *[Ll]ocal*) no "#3939 $id: with $what, the refusal calls nothing local (got: $ans)" ;; *) ok ;; esac
   case "$kind" in
     fails|garbled)
       # The checkout's merge gave no tree, so nothing says the two agree: never "no difference".
@@ -290,11 +298,20 @@ case_of a07 "a merge driver in the GIT_CONFIG_COUNT variables" hides s_a07
 case_of a08 "a merge driver in GIT_CONFIG_PARAMETERS" hides s_a08
 case_of a09 "a merge driver in a file include.path names" hides s_a09
 case_of a10 "a merge driver in the worktree's own config" hides s_a10
+# Wherever the attribute comes from, the refusal names that place.
+also_names() {   # $1 = a case's id  $2 = words the last case's refusal must hold
+  case "$CASE_ANS" in *"$2"*) ok ;; *) no "#3939 $1: the refusal names where the attribute comes from, with \"$2\" (got: ${CASE_ANS:-nothing})" ;; esac
+}
 case_of a11 "attributes in the file core.attributesFile names" hides s_a11
+also_names a11 "an attributes file (core.attributesFile names "
 case_of a12 "attributes in XDG_CONFIG_HOME/git/attributes" hides s_a12
+also_names a12 "xdg/git/attributes, read for every repository of this user)"
 case_of a13 "attributes in ~/.config/git/attributes" hides s_a13
+also_names a13 "/.config/git/attributes, read for every repository of this user)"
 case_of a15 "attributes in the tree GIT_ATTR_SOURCE names" hides s_a15
+also_names a15 "attributes read from a tree (GIT_ATTR_SOURCE names "
 case_of a16 "attributes in the tree attr.tree names" hides s_a16
+also_names a16 "attributes read from a tree (attr.tree names "
 case_of a18 "a merge driver that answers a conflict with the pushed file" hides s_a18
 case_of g04 "a merge driver, with GIT_DIR and GIT_WORK_TREE held by the caller" hides s_g04
 # A filter run on each side before the merge.
@@ -311,6 +328,22 @@ case_of b02 "the merge attribute unset in .git/info/attributes" differs s_b02
 case_of b03 "the binary driver named in a .gitattributes in the working tree" differs s_b03
 case_of b04 "a conflict-marker-size attribute" differs s_b04
 case_of b05 "the union driver named in a .gitattributes in the working tree" differs s_b05
+s_b06() { printf 'conf.js merge=union\n' > lib/.gitattributes; }
+case_of b06 "the union driver named in a .gitattributes in the file's own folder" differs s_b06
+# In a linked worktree the files git keeps for the checkout are in the main checkout's git folder,
+# and the refusal names them where they are.
+WTM="$TMPROOT/wt-main"; cp -R "$T" "$WTM"
+git -C "$WTM/work" worktree add -q --detach "$WTM/linked" HEAD >/dev/null 2>&1
+git -C "$WTM/work" config merge.evil.driver "$EVIL"
+WT_ATTR="$(cd "$WTM/linked" 2>/dev/null && git rev-parse --path-format=absolute --git-path info/attributes 2>/dev/null)"
+mkdir -p "${WT_ATTR%/*}" 2>/dev/null; printf 'lib/shared.js merge=evil\n' > "$WT_ATTR"
+ans="$(cd "$WTM/linked" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+case "$WT_ATTR" in "$WTM/work/.git/info/attributes"|/private"$WTM/work/.git/info/attributes") ok ;; *) no "#3939 fixture: a linked worktree's attributes file was meant to be in the main checkout's git folder (got: ${WT_ATTR:-nothing})" ;; esac
+case "$ans" in
+  "refuse PUSH BLOCKED: This checkout does not merge as git merges"*"an attributes file ($WT_ATTR)"*"from $WT_ATTR, from "*) ok ;;
+  *) no "#3939 a merge driver named in a linked worktree's attributes file: the refusal names that file where it is, $WT_ATTR (got: ${ans:-nothing})" ;;
+esac
+case "$ans" in *"(.git/info/attributes)"*|*"from .git/info/attributes"*) no "#3939 in a linked worktree the refusal names no .git/info/attributes, which is not a file there (got: $ans)" ;; *) ok ;; esac
 case_of c01 "merge.conflictStyle diff3" differs s_c01
 case_of c02 "merge.conflictStyle zdiff3" differs s_c02
 case_of c03 "merge.renames false" differs s_c03
@@ -482,7 +515,7 @@ unasked_case() {   # $1 = what  $2 = words the refusal must name the state with 
   case "$ans" in *"What to do: "*"$todo"*"then push again"*) ok ;; *) no "#3939 $what: the refusal says what to do, with \"$todo\" (got: ${ans:-nothing})" ;; esac
   # It claims nothing it did not see: no local setting is blamed, and no file is named as differing.
   case "$ans" in
-    *"A local git setting"*|*"could not be compared"*|*"give differently"*) no "#3939 $what: the refusal blames no local setting and names no differing file (got: $ans)" ;;
+    *"This checkout does not merge as git merges"*|*"could not be compared"*|*"give differently"*) no "#3939 $what: the refusal blames no merge of the checkout's and names no differing file (got: $ans)" ;;
     *) ok ;;
   esac
   # No tree stands in the answer under any other first word either: no object id is printed.
@@ -554,6 +587,76 @@ exec "$REAL_GIT" "\$@"
 FAKE
 chmod +x "$NOMB/git"
 whole_case "a git that cannot find a merge base" "could not be read from this repository's objects alone" "PATH=$NOMB:$PATH_BASE"
+# And where git cannot list the commits, asked alone or in the checkout, the reason says both.
+NORL="$TMPROOT/norl"; mkdir -p "$NORL"
+cat > "$NORL/git" <<FAKE
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = rev-list ] && exit 128; done
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$NORL/git"
+whole_case "a git that cannot list the commits anywhere: what git asked alone could not do" "git could not list the commits being pushed from this repository's objects alone" "PATH=$NORL:$PATH_BASE"
+whole_case "a git that cannot list the commits anywhere: and that the checkout could not either" "asked in the checkout, git could not list them either (exit 128)" "PATH=$NORL:$PATH_BASE"
+# The checkout says the range holds a merge and names the commit of main it reaches, and cannot
+# say whether the pushed commit already held it. Judged whole, the line the branch put back
+# (lib/undo.js) is in no diff from the pushed commit, so the push is refused there too.
+NOANC="$TMPROOT/noanc"; mkdir -p "$NOANC"
+cat > "$NOANC/git" <<FAKE
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = --is-ancestor ] && exit 128; done
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$NOANC/git"
+unasked_case "a git that cannot say whether the pushed commit held main's" "could not be read from this repository's objects alone" "$T/work" "PATH=$NOANC:$PATH_BASE"
+case "$UNASKED_ANS" in
+  *"could not say whether the last pushed commit already held it (exit 128)"*) ok ;;
+  *) no "#3939 a git that cannot say whether the pushed commit held main's: the refusal says what the checkout could not say (got: ${UNASKED_ANS:-nothing})" ;;
+esac
+unasked_case "that git, and TMPDIR naming no folder" "a folder to ask git in could not be made" "$T/work" "PATH=$NOANC:$PATH_BASE" "TMPDIR=$TMPROOT/nowhere"
+# A partial clone holds every commit and lacks files until git first reads them in the checkout.
+# Git asked alone has no remote to fetch from, so the merge fails there, and --unshallow has
+# nothing to bring in. The refusal gives the command that does bring them in, which is then run
+# here, in a real clone of each kind.
+PSRC="$TMPROOT/partial-src"; cp -R "$T" "$PSRC"
+git -C "$PSRC/work" config uploadpack.allowFilter true; git -C "$PSRC/work" config uploadpack.allowAnySHA1InWant true
+partial_case() {   # $1 = what  $2 = the clone's filter
+  local what="$1" w="$TMPROOT/partial.$RANDOM$RANDOM" ans lacks
+  git clone -q "--filter=$2" --branch feat "file://$PSRC/work" "$w" >/dev/null 2>&1
+  git -C "$w" update-ref refs/remotes/origin/main "$M" 2>/dev/null
+  git -C "$w" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main 2>/dev/null
+  lacks="$(git -C "$w" rev-list --objects --missing=print "$START" "$M" 2>/dev/null)"
+  case $'\n'"$lacks" in
+    *$'\n'"?"*) ok ;;
+    *) no "#3939 $what fixture: the clone was meant to lack files the merge of main reads"; return 0 ;;
+  esac
+  ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+  case "$ans" in
+    "refuse PUSH BLOCKED: This push merges "*"git merge-tree could not work out the merge"*"this is a partial clone"*"git merge-tree $START $M, run here"*"then push again.") ok ;;
+    *) no "#3939 $what: the push is refused, and the refusal gives the command that fetches what the merge reads (got: ${ans:-nothing})" ;;
+  esac
+  case "$ans" in
+    *"--unshallow"*|*"use a newer git"*) no "#3939 $what: the refusal gives no command meant for another kind of clone (got: $ans)" ;;
+    *) ok ;;
+  esac
+  ( cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" git merge-tree "$START" "$M" ) >/dev/null 2>&1
+  ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+  if [ "$ans" = "apart $PLAIN $M" ]; then ok
+  else no "#3939 $what: with the refusal's command run, the merge is worked out alone (wanted: apart ${PLAIN:0:12} ${M:0:12}; got: ${ans:-nothing})"; fi
+}
+partial_case "a blobless partial clone" blob:none
+partial_case "a treeless partial clone" tree:0
+# The same failure where git says the clone is shallow: the refusal says so and gives the command
+# for a shallow clone, and none for another kind. The shallow file names the first commit, which
+# has no parent, so it cuts nothing off and only the merge asked alone fails.
+SHF="$TMPROOT/shallow-file"; cp -R "$T/work" "$SHF"
+git -C "$SHF" rev-list --max-parents=0 HEAD > "$SHF/.git/shallow" 2>/dev/null
+if [ "$(git -C "$SHF" rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then ok
+else no "#3939 fixture: with a shallow file git was meant to say the repository is shallow"; fi
+UC_TODO="this is a shallow clone (git rev-parse --is-shallow-repository says true), and git fetch --unshallow origin" unasked_case "a shallow clone, and a merge that fails when asked alone" "git merge-tree could not work out the merge" "$SHF" "PATH=$LONEMT:$PATH_BASE"
+case "$UNASKED_ANS" in
+  *"use a newer git"*|*"partial clone"*) no "#3939 a shallow clone, and a merge that fails when asked alone: the refusal gives no command meant for another kind of clone (got: $UNASKED_ANS)" ;;
+  *) ok ;;
+esac
 # A shallow clone cut just below the commit the branch forks from. Git asked plainly reads the
 # clone's shallow file and stops at the cut. The merge asked alone reads no shallow file, a local
 # file that says where history ends, so it looks for the commit below the cut, does not find it,
@@ -730,7 +833,7 @@ out="$(set_apart "$DRV" "$START" 2>"$TMPROOT/sa.err")"; rc=$?
 if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok
 else no "#3939 ps_set_apart, a merge driver set: the hook ends there with exit 2 and reads no start (exit $rc, got: ${out:-nothing})"; fi
 case "$(cat "$TMPROOT/sa.err")" in
-  "PUSH BLOCKED: A local git setting changes how this checkout merges"*"a merge driver (merge.evil.driver)"*"then push again"*) ok ;;
+  "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone"*"a merge driver (merge.evil.driver)"*"then push again"*) ok ;;
   *) no "#3939 ps_set_apart, a merge driver set: the refusal is on standard error, in words a person can act on (got: $(cat "$TMPROOT/sa.err"))" ;;
 esac
 case "$(cat "$TMPROOT/sa.err")" in *"refuse "*) no "#3939 ps_set_apart: the answer's first word is not shown to the person" ;; *) ok ;; esac
@@ -911,6 +1014,189 @@ case "$cc_add" in
   *) ok ;;
 esac
 case "$cc_add" in *"+CC_OWN"*) ok ;; *) no "#3939 two commits in common, git as installed: the branch's own file is judged (the answer: ${ans:-nothing})" ;; esac
+
+# ---- what the checkout says of the history is compared too (claude-config#3939) -----------------------
+# The merge is not the only answer a local setting can change. A graft or a replace ref can make
+# the checkout say the push merges a commit of main it never merged, or hide a merge it made, and a
+# gate that reads the history in the checkout then judges another range than one that reads the
+# objects alone. So what the checkout says the push merges is compared with what git asked alone
+# says, and where the two differ the push is refused, with what was found and how to take it away.
+# Each case then does what its refusal says, and the answer is the one git gives with nothing set.
+hist_repo() {   # $1 = the folder  $2 = never | older | other: what the branch did with main
+  mkdir -p "$1"
+  (
+    g init -q --bare -b main "$1/origin.git"
+    g init -q -b main "$1/work"
+    cd "$1/work" || exit 1
+    mkdir -p lib notes
+    shared "" "" "" > lib/shared.js; printf 'notes\n' > notes/n.md
+    g add lib notes && g commit -qm init
+    g remote add origin "$1/origin.git" && g push -qu origin main && g remote set-head origin main
+    g checkout -qb feat
+    shared "export const s1 = 11;" "" "" > lib/shared.js
+    g add lib && g commit -qm "feat edits"
+    case "$2" in
+      never)   # main moves on and the branch never merges it
+        g push -qu origin feat ;;
+      older)   # the branch merges an older commit of main, and main then moves on
+        g push -qu origin feat
+        g checkout -q main; printf 'export const m1 = 1;\n' > lib/m1.js; g add lib && g commit -qm "main, older" && g push -q origin main
+        g checkout -q feat; g merge -q --no-edit origin/main ;;
+      other)   # main was merged and pushed; the range merges another branch, and main then moves on
+        g checkout -q main; printf 'export const m1 = 1;\n' > lib/m1.js; g add lib && g commit -qm "main, older" && g push -q origin main
+        g checkout -q feat; g merge -q --no-edit origin/main; g push -qu origin feat
+        g checkout -qb other; printf 'other notes\n' > notes/o.md; g add notes && g commit -qm "another branch"
+        g checkout -q feat; g merge -q --no-ff --no-edit other ;;
+    esac
+    g checkout -q main
+    shared "" "" "export const s8 = 80;" > lib/shared.js
+    g add lib && g commit -qm "main moves on, never merged" && g push -q origin main
+    g checkout -q feat
+    printf 'more notes\n' >> notes/n.md
+    g add notes && g commit -qm "feat own note, not pushed"
+  ) >"$1/build.log" 2>&1
+}
+hist_ids() {   # $1 = the folder : H_S the pushed commit, H_M main's newest, H_C HEAD, H_X the newest merge in the range
+  H_S="$(git -C "$1/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
+  H_M="$(git -C "$1/work" rev-parse --verify --quiet origin/main 2>/dev/null)"
+  H_C="$(git -C "$1/work" rev-parse --verify --quiet HEAD 2>/dev/null)"
+  H_X="$(git -C "$1/work" rev-list --merges -n 1 "$H_S..$H_C" 2>/dev/null)"
+}
+hist_plain() {   # $1 = a work tree  $2... = variables : what git asked plainly there says of the range and of main
+  local w="$1"; shift
+  ( cd "$w" && env "$@" git rev-list --parents "$H_S..$H_C" 2>/dev/null; printf 'exit %s\n' "$?"; env "$@" git merge-base "$H_M" "$H_C" 2>/dev/null )
+}
+HIST_SAID="refuse PUSH BLOCKED: This checkout does not read the history being pushed as the repository's objects alone give it"
+history_case() {   # $1 = id  $2 = what  $3 = the folder to copy  $4 = setup, run in the copy  $5 = what the refusal names  $6 = what it says to do  $7 = that remedy, run in the copy, or nothing  $8 = the answer once it is done
+  local id="$1" what="$2" src="$3" setup="$4" named="$5" todo="$6" remedy="$7" after="${8:-}" root="$TMPROOT/hist.$1" w ans err out rc line
+  local -a vars=()
+  w="$root/work"; mkdir -p "$root/home"
+  cp -R "$src/work" "$w" && cp -R "$src/origin.git" "$root/origin.git"
+  git -C "$w" remote set-url origin "$root/origin.git"
+  hist_ids "$root"
+  ( cd "$w" && HOME="$root/home" "$setup" ) >"$root/setup.log" 2>&1
+  vars=("HOME=$root/home" "PATH=$PATH_BASE")
+  if [ -f "$root/env" ]; then while IFS= read -r line; do vars+=("$line"); done < "$root/env"; fi
+  # The fixture: asked plainly in the copy, git does not say of the history what it says in the
+  # repository copied. Without that a case could pass on a refusal for something else.
+  if [ "$(hist_plain "$w" "${vars[@]}")" != "$(hist_plain "$src/work" "HOME=$HOME" "PATH=$PATH_BASE")" ]; then ok
+  else no "#3939 $id fixture: $what was meant to change what git, asked plainly in the checkout, says of the history"; fi
+  ans="$(cd "$w" && env "${vars[@]}" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>"$root/err")"
+  err="$(cat "$root/err" 2>/dev/null)"
+  HIST_ANS="$ans"
+  case $'\n'"$ans" in
+    *$'\n'"apart "*|*$'\n'"whole "*) no "#3939 $id: with $what, the answer names no tree to judge from and no range judged whole (got: $ans)" ;;
+    $'\n'"$HIST_SAID"*) ok ;;
+    *) no "#3939 $id: with $what, the push is refused for a history the checkout reads differently (got: ${ans:-nothing})" ;;
+  esac
+  if [ -z "$err" ]; then ok; else no "#3939 $id: with $what, the refusal is the answer itself, with nothing on standard error (got: $err)"; fi
+  case "$ans" in *"$named"*) ok ;; *) no "#3939 $id: with $what, the refusal names \"$named\" (got: ${ans:-nothing})" ;; esac
+  case "$ans" in *"What to do: "*"$todo"*"push again"*) ok ;; *) no "#3939 $id: with $what, the refusal says what to do, with \"$todo\" (got: ${ans:-nothing})" ;; esac
+  # It blames no merge setting: nothing here says the merges differ.
+  case "$ans" in
+    *"changes how this checkout merges"*|*"give differently"*|*"a merge driver"*) no "#3939 $id: with $what, the refusal blames no merge setting and names no differing file (got: $ans)" ;;
+    *) ok ;;
+  esac
+  out="$(cd "$w" && env "${vars[@]}" bash -c '. "$1" && ps_set_apart "$2"; printf "%s|%s|%s|REACHED\n" "$PS_APART_FROM" "$PS_APART_MERGED" "$PS_APART_WHOLE"' _ "$LIB" "$H_S" 2>"$root/err")"; rc=$?
+  if [ "$rc" -eq 2 ] && [ -z "$out" ]; then ok
+  else no "#3939 $id: with $what, through ps_set_apart the hook ends with exit 2 and the gate reads no start (exit $rc, got: ${out:-nothing})"; fi
+  [ -n "$remedy" ] || return 0
+  ( cd "$w" && for line in "${vars[@]}"; do export "${line?}"; done && "$remedy" ) >"$root/remedy.log" 2>&1
+  ans="$(cd "$w" && env "${vars[@]}" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>/dev/null)"
+  if [ "$ans" = "$after" ]; then ok
+  else no "#3939 $id: with $what, doing what the refusal says gives the answer git gives with nothing set (wanted: ${after:-nothing}; got: ${ans:-nothing})"; fi
+}
+HN="$TMPROOT/hist-never"; hist_repo "$HN" never; hist_ids "$HN"
+if [ -n "$H_S" ] && [ -n "$H_M" ] && [ -z "$H_X" ] && [ "$(git -C "$HN/work" rev-list --count "$H_S..$H_C" 2>/dev/null)" = 1 ] \
+   && ! git -C "$HN/work" merge-base --is-ancestor "$H_M" "$H_C" 2>/dev/null; then ok
+else no "#3939 fixture: the branch was meant to hold one unpushed commit and never to have merged main's newest (see $HN/build.log)"; fi
+# The control: with nothing set there is nothing to set apart, and nothing is refused.
+ans="$(cd "$HN/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ -z "$ans" ]; then ok; else no "#3939 control: a push that never merged main, nothing set: there is nothing to set apart (got: $ans)"; fi
+# A graft that leaves every commit the parents it has changes no answer, and refuses nothing.
+HSAME="$TMPROOT/hist-same"; cp -R "$HN" "$HSAME"
+printf '%s %s\n' "$H_C" "$H_S" > "$HSAME/work/.git/info/grafts"
+ans="$(cd "$HSAME/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ -s "$HSAME/work/.git/info/grafts" ] && [ -z "$ans" ]; then ok
+else no "#3939 a graft that gives a commit the parent it already has: nothing is refused (got: $ans)"; fi
+GRAFT_TODO="Move the grafts file"
+REPLACE_TODO="git replace -d"
+s_h01() { mkdir -p .git/info; printf '%s %s %s\n' "$H_C" "$H_S" "$H_M" > .git/info/grafts; }
+u_h01() { mv .git/info/grafts ../grafts.aside; }
+s_h02() { g replace --graft "$H_C" "$H_S" "$H_M"; }
+u_h02() { git replace -d "$H_C"; }
+s_h03() { printf '%s %s %s\n' "$H_C" "$H_S" "$H_M" > ../grafts; envfile "GIT_GRAFT_FILE=$PWD/../grafts"; }
+u_h03() { mv ../grafts ../grafts.aside; }
+s_h04() { g replace --graft "$H_C" "$H_S" "$H_M"; git update-ref "refs/other/$H_C" "$(git rev-parse "refs/replace/$H_C")"; git update-ref -d "refs/replace/$H_C"; envfile "GIT_REPLACE_REF_BASE=refs/other/"; }
+s_h07() { g replace --graft "$H_C" "$H_S" "$H_M"; git pack-refs --all; }
+history_case h01 "a grafts file giving the own commit main's newest as a second parent" "$HN" s_h01 "a graft (.git/info/grafts)" "$GRAFT_TODO" u_h01 ""
+history_case h02 "git replace --graft giving the own commit main's newest as a second parent" "$HN" s_h02 "a replace ref (git replace -l)" "$REPLACE_TODO" u_h02 ""
+history_case h03 "the same graft in the file GIT_GRAFT_FILE names" "$HN" s_h03 "a graft (the file GIT_GRAFT_FILE names)" "$GRAFT_TODO" u_h03 ""
+history_case h04 "the same replace ref under the namespace GIT_REPLACE_REF_BASE names" "$HN" s_h04 "a replace ref (git replace -l)" "$REPLACE_TODO" u_h02 ""
+history_case h07 "the same replace ref, packed" "$HN" s_h07 "a replace ref (git replace -l)" "$REPLACE_TODO" u_h02 ""
+# A real merge of an older commit of main, which a graft says was a merge of main's newest. Both
+# sides set a merge apart, from different commits of main.
+HO="$TMPROOT/hist-older"; hist_repo "$HO" older; hist_ids "$HO"
+HO_M1="$(git -C "$HO/work" merge-base "$H_M" "$H_C" 2>/dev/null)"
+HO_OUT="$(git -C "$HO/work" merge-tree --write-tree --no-messages "$H_S" "$HO_M1" 2>/dev/null)"
+if [ -n "$H_X" ] && [ -n "$HO_M1" ] && [ "$HO_M1" != "$H_M" ] && [ -n "${HO_OUT%%$'\n'*}" ]; then ok
+else no "#3939 fixture: the branch was meant to merge an older commit of main than its newest (see $HO/build.log)"; fi
+ans="$(cd "$HO/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ "$ans" = "apart ${HO_OUT%%$'\n'*} $HO_M1" ]; then ok
+else no "#3939 control: an older commit of main merged, nothing set: that merge is set apart (got: ${ans:-nothing})"; fi
+s_h05() { mkdir -p .git/info; printf '%s %s %s\n' "$H_X" "$H_S" "$H_M" > .git/info/grafts; }
+history_case h05 "a graft saying the merge of an older commit of main was of main's newest" "$HO" s_h05 "a graft (.git/info/grafts)" "$GRAFT_TODO" u_h01 "apart ${HO_OUT%%$'\n'*} $HO_M1"
+# Main was merged and pushed; the range merges another branch, and a graft gives that merge
+# main's newest commit as one more parent.
+HB="$TMPROOT/hist-other"; hist_repo "$HB" other; hist_ids "$HB"
+if [ -n "$H_X" ] && git -C "$HB/work" merge-base --is-ancestor "$(git -C "$HB/work" merge-base "$H_M" "$H_C" 2>/dev/null)" "$H_S" 2>/dev/null; then ok
+else no "#3939 fixture: the range was meant to merge another branch, with main's merged commit already pushed (see $HB/build.log)"; fi
+ans="$(cd "$HB/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ -z "$ans" ]; then ok; else no "#3939 control: another branch merged, nothing set: there is nothing to set apart (got: $ans)"; fi
+s_h06() { mkdir -p .git/info; printf '%s %s %s %s\n' "$H_X" "$(git rev-parse "$H_X^1")" "$(git rev-parse "$H_X^2")" "$H_M" > .git/info/grafts; }
+history_case h06 "a graft giving a merge of another branch main's newest commit as a parent" "$HB" s_h06 "a graft (.git/info/grafts)" "$GRAFT_TODO" u_h01 ""
+# A branch that shares no commit with main, whose range merges another branch: asked alone git
+# finds nothing of main to set apart, and a graft gives that merge main's commit as a parent.
+HU="$TMPROOT/hist-unrelated"; mkdir -p "$HU"
+(
+  g init -q --bare -b main "$HU/origin.git"
+  g init -q -b main "$HU/work"
+  cd "$HU/work" || exit 1
+  printf 'main\n' > main.txt; g add main.txt && g commit -qm "main, its own root"
+  g remote add origin "$HU/origin.git" && g push -qu origin main && g remote set-head origin main
+  g checkout -q --orphan feat && g rm -rfq .
+  mkdir -p notes; printf 'notes\n' > notes/n.md; g add notes && g commit -qm "feat, its own root" && g push -qu origin feat
+  g checkout -qb other; printf 'other notes\n' > notes/o.md; g add notes && g commit -qm "another branch"
+  g checkout -q feat; g merge -q --no-ff --no-edit other
+  printf 'more notes\n' >> notes/n.md; g add notes && g commit -qm "feat own note, not pushed"
+) >"$HU/build.log" 2>&1
+hist_ids "$HU"
+git -C "$HU/work" merge-base "$H_M" "$H_C" >/dev/null 2>&1; hu_rc=$?
+if [ -n "$H_X" ] && [ "$hu_rc" = 1 ]; then ok
+else no "#3939 fixture: the branch was meant to merge another branch and share no commit with main (merge-base exit $hu_rc; see $HU/build.log)"; fi
+ans="$(cd "$HU/work" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ -z "$ans" ]; then ok; else no "#3939 control: no commit in common with main, nothing set: there is nothing to set apart (got: $ans)"; fi
+history_case h11 "a graft giving a merge main's commit as a parent, on a branch that shares no commit with main" "$HU" s_h06 "a graft (.git/info/grafts)" "$GRAFT_TODO" u_h01 ""
+# The other way round: a graft that hides the merge the branch really made. Asked alone git sets
+# the merge apart, and asked in the checkout it sees no merge at all.
+s_h08() { mkdir -p .git/info; printf '%s %s\n' "$H_X" "$(git rev-parse "$H_X^1")" > .git/info/grafts; }
+history_case h08 "a graft that hides the merge of main the branch made" "$T" s_h08 "a graft (.git/info/grafts)" "$GRAFT_TODO" u_h01 "apart $PLAIN $M"
+# A checkout that cannot answer has not said the same: asked alone git answers, and nothing says
+# the checkout agrees.
+HERERL="$TMPROOT/hererl"; mkdir -p "$HERERL"
+cat > "$HERERL/git" <<FAKE
+#!/bin/bash
+case "\${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "\$@"; do [ "\$a" = rev-list ] && exit 128; done ;; esac
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$HERERL/git"
+s_h09() { envfile "PATH=$HERERL:$PATH_BASE"; }
+history_case h09 "a git that cannot list the commits when asked in the checkout, a push that merged main" "$T" s_h09 "could not list the commits being pushed (exit 128)" "To look:" "" ""
+history_case h10 "that git, a push that never merged main" "$HN" s_h09 "could not list the commits being pushed (exit 128)" "To look:" "" ""
+case "$HIST_ANS" in
+  *"Which setting it is could not be told from here"*) ok ;;
+  *) no "#3939 h10: with nothing found in the checkout the refusal says so, and names no setting (got: ${HIST_ANS:-nothing})" ;;
+esac
 
 echo
 echo "passed: $pass, failed: $fail"

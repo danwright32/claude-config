@@ -445,7 +445,7 @@ want_code 2 "#3908 the same push is refused with a merge driver set that writes 
 # The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
 # refuses outright and names the setting (claude-config#3939). No start with files left out is
 # built, which this gate would read as the state before the push and find nothing taken away in.
-want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "#3939 and the refusal says this checkout does not merge as the objects alone do"
 want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
 want_says "Files the two merges give differently: src/shared.ts" "#3939 and the file the two merges give differently"
 want_says "then push again" "#3939 and what to do"
