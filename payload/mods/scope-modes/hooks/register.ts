@@ -125,6 +125,7 @@ import {
   branchQuestion,
   chosen,
   cleanupQuestion,
+  coversSaid,
   githubBranch,
   isUnread,
   notAnswered,
@@ -4934,10 +4935,13 @@ const askedWhileAsleep = async ($: EngineInterface, sleeping: SleepReading, ques
 // 2026-10-11 he answered "leave it as is" twice about a branch a shared checkout sat on, and nothing
 // could record it, so every stop was refused again. Only his "Leave it as it is" is recorded, by the
 // branch's repository and name: winding down then stops waiting for the branch to be deleted here or
-// a worktree on it to go, and, when this session's checkout is on it, for the files uncommitted there
-// as he answered (named in the question, so a change to any other file asks again). The branch on
-// GitHub is not covered: it holds no checkout, so deleting it moves nobody's work. Any other answer
-// withdraws an earlier one. Nothing is asked while Dan is asleep (#841).
+// a worktree on it to go, and, when this session's checkout is on it, for the files this session
+// left uncommitted there as he answered. The question names each of those files while the names fit
+// the dialog, and then any other file asks again; where they do not fit it says how many there are
+// and names none, and then only more files than that ask again. What is recorded is what the
+// question drew (branchasked.ts's Covers). The branch on GitHub is not covered: it holds no
+// checkout, so deleting it moves nobody's work. Any other answer withdraws an earlier one. Nothing
+// is asked while Dan is asleep (#841).
 const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): Promise<string> => {
   const branch = String(input.branch ?? '').trim()
   if (!isBranchName(branch)) return `"${branch}" is not a branch name git takes, so Dan was not asked and nothing was recorded.`
@@ -4948,9 +4952,6 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
   const fault = recommendFault(input, BRANCH_ANSWERS)
   if (fault) return `${fault} Dan was not asked and nothing was recorded.`
   const rec = recommended(input)
-  // The files his answer leaves uncommitted: this session's checkout's, when it is on that branch, and
-  // only the ones this session wrote, which alone wind down waits on (#1108).
-  let files: string[] = []
   let at
   try {
     at = await $.modkit.branch({ path: await $.session.cwd() })
@@ -4958,14 +4959,17 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
     return `Where this session's checkout stands could not be read (${msg(err)}), so Dan was not asked and nothing was recorded.`
   }
   const own = !named || named.toLowerCase() === (await sessionSlug($))?.toLowerCase()
-  if (at && !('unreadable' in at) && at.branch === branch && own) {
-    const now = await uncommittedOwn($, at.root)
-    if ('unreadable' in now) return `Whether anything is uncommitted in ${at.root} could not be read (${now.unreadable}), so Dan was not asked and nothing was recorded.`
-    files = now.own
-  }
   const state = await readBranchState(stateRun($), readFrom(own, at), repo, branch)
+  // The files his answer may cover: this session's checkout's, when it is on that branch, and only
+  // the ones this session wrote, which alone wind down waits on (#1108). They are picked out of the
+  // list the question shows, never read a second time.
+  let mine: string[] = []
+  if (at && !('unreadable' in at) && at.branch === branch && own) {
+    if (isUnread(state.uncommitted)) return `Whether anything is uncommitted in ${at.root} could not be read (${state.uncommitted.unread}), so Dan was not asked and nothing was recorded.`
+    mine = whoseFiles(state.uncommitted, at.root, await writtenOf($)).own
+  }
   const still = `winding down still waits on the branch ${branch}`
-  const drawn = branchQuestion({ branch, repo, state, files, ...rec })
+  const drawn = branchQuestion({ branch, repo, state, own: mine, ...rec })
   if ('fault' in drawn) return notWhole(drawn, still)
   const question = drawn.question
   const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
@@ -4985,8 +4989,10 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
   const picked = chosen(answer, BRANCH_ANSWERS)
   if (picked === leave) {
     const why = rec.recommend === leave ? rec.reason : 'chosen over the recommendation to clean it up'
-    await $.state.set(leftBranchRef, [...others, { repo, branch, files, why }])
-    return `Dan chose to leave the branch ${branch} in ${repo} as it is: winding down counts it settled${files.length ? `, with ${filesSaid(files)} uncommitted` : ''}.`
+    // Recorded as the question drew it: the names it showed, or the number of the files it could not name.
+    const { files, unnamed } = drawn.leaves
+    await $.state.set(leftBranchRef, [...others, { repo, branch, files, ...(unnamed ? { unnamed } : {}), why }])
+    return `Dan chose to leave the branch ${branch} in ${repo} as it is: winding down counts it settled${coversSaid(drawn.leaves)}.`
   }
   await $.state.set(leftBranchRef, others)
   if (picked === clean) return `Dan said clean it up: winding down waits for the branch ${branch} to be deleted here and any worktree on it to go.`

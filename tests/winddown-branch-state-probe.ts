@@ -25,6 +25,6 @@ if (args[0] === '--on-github') {
 } else {
   const [root = '', branch = '', , recommend = '', reason = ''] = args
   const state = await readBranchState(run, { root }, 'o/r', branch)
-  const drawn = branchQuestion({ branch, repo: 'o/r', state, files: [], recommend, reason })
+  const drawn = branchQuestion({ branch, repo: 'o/r', state, own: [], recommend, reason })
   console.log('fault' in drawn ? `NOT DRAWN: ${drawn.fault}` : drawn.question)
 }

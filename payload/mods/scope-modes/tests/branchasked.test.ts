@@ -70,11 +70,12 @@ const runOf = (c: Canned = {}): Run => async argv => {
 const read = (c: Canned = {}, branch = 'fix-a') => readBranchState(runOf(c), { root: '/repo' }, 'o/r', branch)
 const lines = (s: BranchState) => stateLines(s).join('\n')
 const REC = { recommend: 'Clean it up', reason: 'its work is merged and nothing is left on it' }
-const ask = (state: BranchState, files: string[] = []) => {
-  const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state, files, ...REC })
+const drawnFor = (state: BranchState, own: string[] = []) => {
+  const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state, own, ...REC })
   if ('fault' in d) throw new Error(d.fault)
-  return d.question
+  return d
 }
+const ask = (state: BranchState, own: string[] = []) => drawnFor(state, own).question
 
 describe('R3: the branch state in the question is read from git and GitHub', () => {
   test('a branch committed and pushed, with no pull request', async () => {
@@ -201,7 +202,7 @@ describe('R1: every question carries the recommended answer and why', () => {
 
 describe('R2: each answer says what it does to the branch on this Mac, its worktree and the branch on GitHub', () => {
   test('leave_branch, with no pull request', () => {
-    expect(leaveBranchSaid(STATE, [])).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.')
+    expect(leaveBranchSaid(STATE)).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.')
     expect(cleanBranchSaid(STATE)).toBe(
       'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.',
     )
@@ -209,18 +210,18 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch, by the pull request read: merged, open, closed and unread each say what happens on GitHub', () => {
     const merged: BranchState = { ...STATE, pr: { number: 40, state: 'MERGED' } }
-    expect(leaveBranchSaid(merged, [])).toBe('Leave it as it is: the branch and its worktree stay on this Mac. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
+    expect(leaveBranchSaid(merged)).toBe('Leave it as it is: the branch and its worktree stay on this Mac. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
     expect(cleanBranchSaid(merged)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
     // A merged pull request's branch is usually gone from GitHub already: nothing there is left to delete, and nothing reads as never pushed.
     const gone: BranchState = { ...merged, unpushed: 'not on GitHub' }
     expect(stateLines(gone)[2]).toBe('- Not pushed: not compared, as the branch is no longer on GitHub (pull request #40 is merged).')
-    expect(leaveBranchSaid(gone, [])).toBe('Leave it as it is: the branch and its worktree stay on this Mac.')
+    expect(leaveBranchSaid(gone)).toBe('Leave it as it is: the branch and its worktree stay on this Mac.')
     expect(cleanBranchSaid(gone)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged, so its work is kept.')
     const unknown: BranchState = { ...STATE, unpushed: 'not on GitHub', pr: { unread: 'no network' } }
     expect(stateLines(unknown)[2]).toBe('- Not pushed: the branch is not on GitHub, and whether a pull request merged it could not be read.')
     expect(cleanBranchSaid(unknown)).toContain(' Deleting it loses every commit on it that was never merged, as none is on GitHub, unless that is saved first.')
     const open: BranchState = { ...STATE, worktree: null, pr: { number: 40, state: 'OPEN' } }
-    expect(leaveBranchSaid(open, [])).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #40.')
+    expect(leaveBranchSaid(open)).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #40.')
     expect(cleanBranchSaid(open)).toBe('Clean it up: Claude deletes the branch on this Mac. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
     expect(cleanBranchSaid({ ...STATE, pr: { number: 40, state: 'CLOSED' } })).toContain('Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.')
     expect(cleanBranchSaid({ ...STATE, pr: { unread: 'no network' } })).toContain('Whether the branch on GitHub is deleted depends on its pull request, which could not be read.')
@@ -231,7 +232,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(cleanBranchSaid(risky)).toContain(' Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.')
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toContain(' Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.')
     expect(cleanBranchSaid(STATE)).not.toContain('loses')
-    expect(leaveBranchSaid(risky, ['notes.md'])).toContain(' Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.')
+    expect(leaveBranchSaid(risky, { files: ['notes.md'], unnamed: 0 })).toContain(' Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.')
   })
 
   // An answer's line never claims less loss than the state lines above it show.
@@ -308,18 +309,18 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       ].join('\n'),
     )
     const unseen: BranchState = { here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: merged }
-    expect(leaveBranchSaid(unseen, [])).toBe(
+    expect(leaveBranchSaid(unseen)).toBe(
       'Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read. Claude still deletes the branch on GitHub if it is there, as pull request #40 is merged.',
     )
     // Here, with a worktree that could not be read: no worktree is said to stay as a fact.
-    expect(leaveBranchSaid({ ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK, pr: merged }, [])).toBe(
+    expect(leaveBranchSaid({ ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK, pr: merged })).toBe(
       'Leave it as it is: the branch stays on this Mac, with any worktree on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.',
     )
   })
 
   test('leave_branch, where the pull request could not be read: leaving does not say the branch on GitHub is kept', () => {
-    expect(leaveBranchSaid({ ...STATE, pr: NO_NETWORK }, ['notes.md'])).toBe(
-      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+    expect(leaveBranchSaid({ ...STATE, pr: NO_NETWORK }, { files: ['notes.md'], unnamed: 0 })).toBe(
+      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.',
     )
   })
 
@@ -327,7 +328,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)
     expect(stateLines(s)[0]).toBe("- On this Mac: the branch is here, checked out in the repository's main folder, /repo.")
-    expect(leaveBranchSaid(s, [])).toBe('Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
+    expect(leaveBranchSaid(s)).toBe('Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
     // The files not committed move with the folder, so none is said to be lost.
     expect(cleanBranchSaid(s)).toBe('Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
     expect((await read()).mainFolder).toBeUndefined()
@@ -404,7 +405,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         '- Not pushed: 3 commits.',
         '- Pull request: none.',
         'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
-        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.',
         'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
       ].join('\n'),
     )
@@ -413,10 +414,84 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
   test('a question too tall for the dialog counts the files, and one that still cannot be shown whole is not drawn', () => {
     const many = Array.from({ length: 5 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
     const reason = 'x'.repeat(MAX_REASON)
-    const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state: { ...STATE, uncommitted: many, unpushed: 3, pr: { number: 40, state: 'CLOSED' } }, files: [], recommend: 'Clean it up', reason })
-    expect('question' in d && d.question).toContain('- Not committed: 5 files.')
+    const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state: { ...STATE, uncommitted: many, unpushed: 3, pr: { number: 40, state: 'CLOSED' } }, own: [], recommend: 'Clean it up', reason })
+    expect('question' in d && d.question).toContain('- Not committed: 5 files, too many to name in this question.')
     const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
     expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units/)
+  })
+})
+
+describe('what "Leave it as it is" covers is exactly what the question shows', () => {
+  const short = (n: number) => Array.from({ length: n }, (_, i) => `f${i}.md`)
+  const long = (n: number) => Array.from({ length: n }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
+  // The names the question shows as not committed, read back from its own line.
+  const shown = (question: string): string[] => {
+    const m = /^- Not committed: \d+ files? \((.*)\)\.$/m.exec(question)
+    return m ? (m[1] as string).split(', ') : []
+  }
+  const leaveLine = (question: string) => question.split('\n').find(l => l.startsWith('Leave it as it is: ')) ?? ''
+
+  for (const n of [1, 5, 6])
+    test(`${n} files that fit are each named, in the state and in the answer, and the answer covers those names`, () => {
+      const files = short(n)
+      const d = drawnFor({ ...STATE, uncommitted: files }, files)
+      expect(shown(d.question)).toEqual(files)
+      expect(leaveLine(d.question)).toContain(` Winding down also stops waiting for ${files.join(', ')} to be committed, and any other file this session leaves uncommitted asks again.`)
+      expect(d.question).not.toContain(' more')
+      expect(d.leaves).toEqual({ files, unnamed: 0 })
+    })
+
+  test('40 files that do not fit are counted in the state and in the answer, and the answer covers that number and no name', () => {
+    const files = long(40)
+    const d = drawnFor({ ...STATE, uncommitted: files }, files)
+    expect(d.question).toContain('- Not committed: 40 files, too many to name in this question.')
+    expect(leaveLine(d.question)).toContain(
+      ' Winding down also stops waiting for 40 files this session wrote to be committed, which this question counts and does not name, as the names do not fit: it asks again once more than 40 are uncommitted.',
+    )
+    expect(d.question).not.toContain('file-number-')
+    expect(d.leaves).toEqual({ files: [], unnamed: 40 })
+  })
+
+  for (const [kind, files] of [
+    ['1 short name', short(1)],
+    ['5 short names', short(5)],
+    ['6 short names', short(6)],
+    ['40 short names', short(40)],
+    ['6 long names', long(6)],
+    ['40 long names', long(40)],
+  ] as [string, string[]][])
+    test(`the answer covers every file, and no name the question did not show: ${kind}`, () => {
+      const d = drawnFor({ ...STATE, uncommitted: files }, files)
+      // The names recorded are the names shown, and what is not named is counted, never both.
+      expect(d.leaves.files).toEqual(shown(d.question))
+      expect(d.leaves.files.length + d.leaves.unnamed).toBe(files.length)
+      expect(Math.min(d.leaves.files.length, d.leaves.unnamed)).toBe(0)
+      expect(files.filter(f => leaveLine(d.question).includes(f))).toEqual(d.leaves.files)
+    })
+
+  test('only the files this session wrote are covered, each by its name', () => {
+    const d = drawnFor({ ...STATE, uncommitted: ['a.md', 'b.md', 'c.md'] }, ['a.md', 'c.md'])
+    expect(shown(d.question)).toEqual(['a.md', 'b.md', 'c.md'])
+    expect(leaveLine(d.question)).toContain(' Winding down also stops waiting for a.md, c.md to be committed, and any other file this session leaves uncommitted asks again.')
+    expect(d.leaves).toEqual({ files: ['a.md', 'c.md'], unnamed: 0 })
+  })
+
+  test('a file the state read does not show is never covered, whatever the caller hands in', () => {
+    const ghost = drawnFor({ ...STATE, uncommitted: ['a.md'] }, ['ghost.md'])
+    expect(ghost.leaves).toEqual({ files: [], unnamed: 0 })
+    expect(ghost.question).not.toContain('ghost.md')
+    const unread = drawnFor({ ...STATE, uncommitted: { unread: 'no network' } }, ['notes.md'])
+    expect(unread.leaves).toEqual({ files: [], unnamed: 0 })
+    expect(unread.question).not.toContain('notes.md')
+    expect(unread.question).not.toContain('also stops waiting')
+  })
+
+  test('the pull request question names every file that fits too, and counts them where they do not', () => {
+    const pr = (uncommitted: string[]) => prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', branch: 'fix-31', branchState: { ...STATE, uncommitted }, recommend: 'Merge it', reason: 'its checks pass' })
+    const fits = pr(short(6))
+    expect('question' in fits && shown(fits.question)).toEqual(short(6))
+    const not = pr(long(40))
+    expect('question' in not && not.question).toContain('- Not committed: 40 files, too many to name in this question.')
   })
 })
 

@@ -459,9 +459,10 @@ export const outstanding = (r: Reading): string[] => {
     else {
       // Dan's answer to leave the branch as it is settles the files he was asked about, never one
       // changed since (#1074), as his answer about a PR never covers commits he was not asked about.
+      // Files the question could only count are settled by that count, the one thing he was shown.
       const asked = r.branchLeft?.files ?? []
       const left = r.dirty.filter(f => !asked.includes(f))
-      if (left.length) out.push(uncommitted(left))
+      if (left.length > (r.branchLeft?.unnamed ?? 0)) out.push(uncommitted(left))
     }
     return out
   }

@@ -6978,7 +6978,7 @@ test("uncommitted work this session wrote in the checkout of a branch that is no
       '- Not pushed: nothing, GitHub has every commit.',
       '- Pull request: #2212, merged.',
       'Claude recommends "Leave it as it is": another session\'s work.',
-      'Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #2212 is merged. Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+      'Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #2212 is merged. Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.',
       'Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #2212 is merged, so its work is kept.',
     ].join('\n'),
   ])

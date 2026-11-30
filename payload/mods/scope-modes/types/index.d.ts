@@ -38,10 +38,12 @@ export type ScopeModesLeftAsIs = ScopeModesLeftOpen | ScopeModesLeftClosed
 /**
  * A branch Dan himself chose to leave as it is (#1074), from his answer to leave_branch: never
  * deleted here, a worktree on it kept, and the uncommitted `files` in the session's checkout on it
- * when he answered left uncommitted (a change to any other file asks again). Found by repository and
- * branch; one per branch. The branch on GitHub is not covered: it holds no checkout.
+ * that the question named left uncommitted (any other file asks again). Where the question could
+ * only count them, `files` is empty and `unnamed` is that count: up to that many may stay
+ * uncommitted, and one more asks again. Found by repository and branch; one per branch. The branch
+ * on GitHub is not covered: it holds no checkout.
  */
-export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; why: string }
+export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; unnamed?: number; why: string }
 /** A branch this session pushed into another by refspec (#2533): from the branch pushed, to the one it landed in. */
 export type ScopeModesPushedInto = { from: string; to: string }
 /**

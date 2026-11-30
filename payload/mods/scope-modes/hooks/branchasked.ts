@@ -11,7 +11,7 @@
 // Pure but for the commands the caller's `run` carries out.
 
 import { askFault } from './mod-kit/shown.ts'
-import { STATUS_ARGS, filesSaid, porcelainFiles } from './winddown.ts'
+import { STATUS_ARGS, porcelainFiles } from './winddown.ts'
 
 export type Run = (argv: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 export type Unread = { unread: string }
@@ -173,8 +173,13 @@ const goneSaid = (s: BranchState): string => {
   if (merged) return `not compared, as the branch is no longer on GitHub (pull request #${merged.number} is merged)`
   return isUnread(s.pr) ? 'the branch is not on GitHub, and whether a pull request merged it could not be read' : 'the whole branch, which is not on GitHub'
 }
+// Every file is named or none is: a list cut short would show some of what an answer is about and hide the rest.
 const uncommittedLine = (s: BranchState, names: boolean): string =>
-  `- Not committed: ${isUnread(s.uncommitted) ? notRead(s.uncommitted) : s.uncommitted.length ? `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${filesSaid(s.uncommitted)})` : ''}` : 'nothing'}.`
+  `- Not committed: ${
+    isUnread(s.uncommitted) ? notRead(s.uncommitted)
+    : !s.uncommitted.length ? 'nothing'
+    : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : ', too many to name in this question'}`
+  }.`
 const unpushedLine = (s: BranchState): string =>
   `- Not pushed: ${
     isUnread(s.unpushed) ? notRead(s.unpushed)
@@ -187,7 +192,7 @@ const unpushedLine = (s: BranchState): string =>
 const prLine = (s: BranchState, more = ''): string =>
   `- Pull request: ${isUnread(s.pr) ? notRead(s.pr) : s.pr === null ? 'none' : `#${s.pr.number}, ${PR_SAID[s.pr.state]}${more}`}.`
 
-/** The state as Dan reads it, one fact a line. Without `names`, files are counted and not named. */
+/** The state as Dan reads it, one fact a line. With `names` every file is named; without, they are counted and none is. */
 export const stateLines = (s: BranchState, names = true): string[] => [hereLine(s), uncommittedLine(s, names), unpushedLine(s), prLine(s)]
 
 const READ_NOW = 'Read just now, from this Mac and GitHub:'
@@ -230,17 +235,35 @@ export const notAnswered = (words: string, still: string): string =>
 
 const recommends = (recommend: string, reason: string) => `Claude recommends "${recommend}": ${reason}.`
 
-/** The question, or why it would not reach Dan whole (the dialog's own limits, shown.ts). */
-export type Drawn = { question: string } | { fault: string }
-const drawn = (variants: readonly string[], options: readonly string[]): Drawn => {
+/**
+ * The question, or why it would not reach Dan whole (the dialog's own limits, shown.ts). Beside the
+ * question stands what its recorded answer covers (`A`), built with the text in one step from the
+ * one state read: a tool records that value and keeps no list of its own, so a record holds
+ * nothing the question did not show.
+ */
+export type Drawn<A = Record<never, never>> = ({ question: string } & A) | { fault: string }
+const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''
-  for (const question of variants) {
-    const bad = askFault({ questions: [{ question, header: 'Plugin', options: options.map(label => ({ label, description: '' })), multiSelect: false }] })
-    if (!bad) return { question }
+  for (const variant of variants) {
+    const bad = askFault({ questions: [{ question: variant.question, header: 'Plugin', options: options.map(label => ({ label, description: '' })), multiSelect: false }] })
+    if (!bad) return variant
     fault = `${bad.what}: ${bad.fault}`
   }
   return { fault }
 }
+
+/**
+ * The uncommitted files a "Leave it as it is" answer covers, as the question showed them: each by
+ * its name, or, where the names do not fit the dialog, their number alone and no name.
+ */
+export type Covers = { files: string[]; unnamed: number }
+const COVERS_NOTHING: Covers = { files: [], unnamed: 0 }
+
+/** What the session is told his answer covers of the uncommitted files. */
+export const coversSaid = (c: Covers): string =>
+  c.files.length ? `, with ${c.files.join(', ')} uncommitted`
+  : c.unnamed ? `, with ${count(c.unnamed, 'file', 'files')} uncommitted that the question counted and did not name, so he is asked again once more than ${c.unnamed} are uncommitted`
+  : ''
 
 // ---- leave_branch ----
 
@@ -269,8 +292,8 @@ const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 // GitHub is asked for the branch only when it is here to compare: otherwise its presence there was not read.
 const onGitHub = (s: BranchState) => (s.unpushed === null || isUnread(s.unpushed) ? ' if it is there' : '')
 
-/** What "Leave it as it is" does, by the pull request read. `files` are the uncommitted files his answer covers. */
-export const leaveBranchSaid = (s: BranchState, files: readonly string[]): string => {
+/** What "Leave it as it is" does, by the pull request read, and what it covers of the uncommitted files. */
+export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING): string => {
   const pr = isUnread(s.pr) ? null : s.pr
   // Only what was read is said to stay: a branch that is not here, or was not read, is not named as kept.
   const kept =
@@ -279,7 +302,12 @@ export const leaveBranchSaid = (s: BranchState, files: readonly string[]): strin
     : s.mainFolder ? `the branch stays on this Mac, and ${String(s.worktree)} stays on it`
     : isUnread(s.worktree) ? 'the branch stays on this Mac, with any worktree on it'
     : `the branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
-  const covered = files.length ? ` Winding down also stops waiting for ${filesSaid(files)} to be committed, and a change to any other file asks again.` : ''
+  // The rule each sentence states is the one the finish check applies to what is recorded: names by name, a number by number.
+  const covered =
+    covers.files.length ? ` Winding down also stops waiting for ${covers.files.join(', ')} to be committed, and any other file this session leaves uncommitted asks again.`
+    : covers.unnamed
+      ? ` Winding down also stops waiting for ${count(covers.unnamed, 'file', 'files')} this session wrote to be committed, which this question counts and does not name, as the names do not fit: it asks again once more than ${covers.unnamed} are uncommitted.`
+      : ''
   if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read.${covered}`
   if (pr?.state === 'MERGED')
     return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
@@ -307,17 +335,26 @@ export const cleanBranchSaid = (s: BranchState): string => {
   return `Clean it up: ${local}${github}${lost(s)}`
 }
 
-export const branchQuestion = (q: { branch: string; repo: string; state: BranchState; files: readonly string[] } & Recommended): Drawn => {
-  const text = (names: boolean) =>
-    [
+/**
+ * The branch question. `own` says which of the uncommitted files this session wrote, which alone
+ * winding down waits on. `leaves` is what his "Leave it as it is" covers of them, to be recorded as it stands.
+ */
+export const branchQuestion = (q: { branch: string; repo: string; state: BranchState; own: readonly string[] } & Recommended): Drawn<{ leaves: Covers }> => {
+  // Cut from the list the state line shows, so no file the question does not show can be covered.
+  const own = isUnread(q.state.uncommitted) ? [] : q.state.uncommitted.filter(f => q.own.includes(f))
+  const variant = (names: boolean) => {
+    const leaves: Covers = names ? { files: own, unnamed: 0 } : { files: [], unnamed: own.length }
+    const question = [
       `Leave the branch ${q.branch} in ${q.repo} as it is, or clean it up?`,
       READ_NOW,
       ...stateLines(q.state, names),
       recommends(q.recommend, q.reason),
-      leaveBranchSaid(q.state, q.files),
+      leaveBranchSaid(q.state, leaves),
       cleanBranchSaid(q.state),
     ].join('\n')
-  return drawn([text(true), text(false)], optionsFor(BRANCH_ANSWERS, q.recommend))
+    return { question, leaves }
+  }
+  return drawn([variant(true), variant(false)], optionsFor(BRANCH_ANSWERS, q.recommend))
 }
 
 /** The question in one line, for the morning report when Dan is asleep. */
@@ -352,8 +389,8 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
 export const prQuestion = (q: { pr: string; number: number; state: 'OPEN' | 'CLOSED'; branch: string; branchState: BranchState; closedAs?: string } & Recommended): Drawn => {
   const first = q.state === 'OPEN' ? `Leave ${q.pr} open, or merge it?` : `Leave ${q.pr} closed without merging, as ${q.closedAs ?? 'it is'}, or reopen it?`
   const from = q.branch ? `, from the branch ${q.branch}` : ''
-  const text = (names: boolean) =>
-    [
+  const variant = (names: boolean) => ({
+    question: [
       first,
       READ_NOW,
       prLine({ ...q.branchState, pr: { number: q.number, state: q.state } }, from),
@@ -362,8 +399,9 @@ export const prQuestion = (q: { pr: string; number: number; state: 'OPEN' | 'CLO
       unpushedLine(q.branchState),
       recommends(q.recommend, q.reason),
       ...prAnswersSaid(q.state, q.branchState),
-    ].join('\n')
-  return drawn([text(true), text(false)], optionsFor(PR_ANSWERS[q.state], q.recommend))
+    ].join('\n'),
+  })
+  return drawn([variant(true), variant(false)], optionsFor(PR_ANSWERS[q.state], q.recommend))
 }
 
 // ---- open_cleanup_branch ----
@@ -397,5 +435,5 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.`,
     `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and winding down keeps waiting on ${q.files.length === 1 ? 'it' : 'them'}.`,
   ].join('\n')
-  return drawn([question], optionsFor(CLEANUP_ANSWERS, q.recommend))
+  return drawn([{ question }], optionsFor(CLEANUP_ANSWERS, q.recommend))
 }

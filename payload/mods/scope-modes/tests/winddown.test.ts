@@ -444,6 +444,12 @@ describe("a branch that is not this session's, and Dan's answer to leave a branc
     expect(outstanding({ ...asked, dirty: ['notes.md'] })).toEqual([])
     expect(outstanding({ ...asked, dirty: ['notes.md', 'new.ts'] })).toEqual([UNCOMMITTED('new.ts')])
   })
+  test('asked about files by their number alone, it settles up to that many uncommitted, and one more asks again (#3966)', () => {
+    const counted: Reading = { ...inherited, branch: left.branch, branchLeft: { ...left, files: [], unnamed: 2 } }
+    expect(outstanding({ ...counted, dirty: ['a.md'] })).toEqual([])
+    expect(outstanding({ ...counted, dirty: ['a.md', 'b.md'] })).toEqual([])
+    expect(outstanding({ ...counted, dirty: ['a.md', 'b.md', 'c.md'] })).toEqual([UNCOMMITTED('a.md, b.md, c.md')])
+  })
 })
 
 // #2533: a local branch made only to push one commit into another branch's PR (git worktree add

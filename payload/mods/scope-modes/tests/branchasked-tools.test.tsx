@@ -140,6 +140,73 @@ test('leave_branch asks nothing when the question would not reach Dan whole, and
   expect(kept('leftBranch')).toEqual([])
 })
 
+// What his "leave" answer records is cut from the question he read: every name it holds is one the
+// question named, and files it could not name are recorded as a number.
+const wroteFiles = async ($: $T, files: string[]) => {
+  for (const [i, f] of files.entries()) expect(await call($, edit(`/repo/${f}`, `w${i}`))).toBe('ran')
+}
+const leaveAsk = (id = 'b1') => branchAsk({ recommend: 'Leave it as it is', reason: 'the notes are not finished' }, id)
+const LONG_NAMES = Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
+const COUNTED_LEAVE = ' Winding down also stops waiting for 40 files this session wrote to be committed, which this question counts and does not name, as the names do not fit: it asks again once more than 40 are uncommitted.'
+
+for (const n of [1, 5, 6])
+  test(`leave_branch names each of ${n} uncommitted files this session wrote, and records exactly the names it showed (#3966)`, withDeps, async ($, on) => {
+    const files = Array.from({ length: n }, (_, i) => `f${i}.md`)
+    const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: files, ask: 'Leave it as it is' })
+    await start($ as never, clock)
+    await wroteFiles($ as never, files)
+    expect(await call($ as never, leaveAsk())).toBe(`Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with ${files.join(', ')} uncommitted.`)
+    const question = w.asked[0] as string
+    expect(question).toContain(`\n- Not committed: ${n} file${n === 1 ? '' : 's'} (${files.join(', ')}).\n`)
+    expect(question).toContain(` Winding down also stops waiting for ${files.join(', ')} to be committed, and any other file this session leaves uncommitted asks again.`)
+    expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files, why: 'the notes are not finished' }])
+    // A name the record holds is a name the question showed.
+    expect((kept('leftBranch')[0] as { files: string[] }).files.filter(f => !question.includes(f))).toEqual([])
+    // A file he was not asked about asks again.
+    w.o.dirtyFiles = [...files, 'new.ts']
+    expect(await call($ as never, edit('/repo/new.ts', 'x1'))).toBe('ran')
+    await command($ as never, 'winddown')
+    expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: there are uncommitted changes \(new\.ts\)/)
+  })
+
+test('leave_branch counts 40 uncommitted files whose names do not fit, says they are not named, and records their number and no name (#3966)', withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: LONG_NAMES, ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  await wroteFiles($ as never, LONG_NAMES)
+  expect(await call($ as never, leaveAsk())).toBe(
+    'Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with 40 files uncommitted that the question counted and did not name, so he is asked again once more than 40 are uncommitted.',
+  )
+  const question = w.asked[0] as string
+  expect(question).toContain('\n- Not committed: 40 files, too many to name in this question.\n')
+  expect(question).toContain(COUNTED_LEAVE)
+  expect(question).not.toContain('file-number-')
+  expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], unnamed: 40, why: 'the notes are not finished' }])
+  await command($ as never, 'winddown')
+  expect((await stop($ as never)).block).toBeUndefined()
+})
+
+test('a counted leave answer asks again once more files are uncommitted than it counted (#3966)', withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: LONG_NAMES, ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  await wroteFiles($ as never, LONG_NAMES)
+  await call($ as never, leaveAsk())
+  w.o.dirtyFiles = [...LONG_NAMES, 'new.ts']
+  expect(await call($ as never, edit('/repo/new.ts', 'x1'))).toBe('ran')
+  await command($ as never, 'winddown')
+  expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: there are uncommitted changes \(/)
+})
+
+test("leave_branch covers only the files this session wrote, each by its name, where the checkout holds another's too (#3966)", withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: ['mine.md', 'theirs.md'], ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  await wroteFiles($ as never, ['mine.md'])
+  await call($ as never, leaveAsk())
+  const question = w.asked[0] as string
+  expect(question).toContain('\n- Not committed: 2 files (mine.md, theirs.md).\n')
+  expect(question).toContain(' Winding down also stops waiting for mine.md to be committed, and any other file this session leaves uncommitted asks again.')
+  expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: ['mine.md'], why: 'the notes are not finished' }])
+})
+
 test("leave_branch takes an answer in Dan's own words as no choice: nothing is recorded, an earlier answer no longer stands, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
   const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: HIS_WORDS })
   await start($ as never, clock)
