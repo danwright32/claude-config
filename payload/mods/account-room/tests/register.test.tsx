@@ -584,7 +584,9 @@ test('when the login file comes to name another account, a reply is filed under 
   expect(savedIn(w).accounts[home]?.email).toBe('home@example.com')
   expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
   // Another window logs in to Work, and mod-kit has not raised it yet: this session's next request
-  // may have gone out on either account.
+  // may have gone out on either account. A minute on, so a figure filed under Home now would be
+  // the later one and stand.
+  await clock.advance(MIN)
   w.files[LOGIN] = login('acct-work', 'work@example.com')
   await measure($, clock, limits(10, 20))
   expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
@@ -603,6 +605,8 @@ test('a reply in the middle of a turn, after the login file changed, is filed un
   await turnStart($, clock)
   holds(limits(40, 50))
   await row($, clock, 'response')
+  // The next request goes a minute later, so a figure it brought would be the later one and stand.
+  await clock.advance(MIN)
   await row($, clock, 'tool-result')
   const home = await accountKey('acct-home', 'org-1')
   // Taken in at the tool's result, before the turn is over.
@@ -824,9 +828,10 @@ test('at 95% on the 5 hour limit the boxed card names the account with room; bel
   expect(await shown(ui)).toBe('This account is low. Work has room   88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago')
   expect((await ui.find({ type: 'Button', key: 'account-room:switch' }))?.props).toMatchObject({ label: 'Switch' })
   expect((await ui.find({ type: 'Button', key: 'account-room:dismiss' }))?.props).toMatchObject({ label: 'Dismiss' })
-  // Back under the trigger because the window reset, so the next window's reset time comes with
-  // it: a lower figure in the same window is an older one and never clears the card (#848).
-  await measure($, clock, limits(3, 50, T0 + 8 * HOUR))
+  // A later reply reports a lower figure in the same window: the limit was raised, or the window
+  // reset early. The later figure stands, so the card goes (R4, #3979).
+  await clock.advance(MIN)
+  await measure($, clock, limits(3, 50))
   expect(await shown(ui)).toBe('engine band')
   await ui.unmount()
 })
