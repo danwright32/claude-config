@@ -574,6 +574,7 @@ if ! command -v jq >/dev/null 2>&1; then
 elif [ -z "$REG" ]; then
   echo "SUITE-PART-UNMEASURED the four gates' limits against their registration: no settings.hooks.json or settings.json in $DIR/.. to read"
 else
+  is "$(two_run_fault "$DIR/simplify-before-push.sh" 's/^JUDGE_TIMEOUT=\([0-9][0-9]*\)[[:space:]].*$/\1/p' 30)" "" "the simplify gate is registered with time for two full runs"
   is "$(two_run_fault "$DIR/pr-review-push-gate.sh" 's/^WAIT="\${PR_REVIEW_PUSH_WAIT_SECONDS:-\([0-9][0-9]*\)}"$/\1/p' 50)" "" "the lessons review gate is registered with time for two full runs"
   # The check itself, on a gate that gets each part wrong.
   mkdir -p "$T/two/hooks"

@@ -50,7 +50,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/simplify-before-push.sh",
-            "timeout": 120,
+            "timeout": 250,
             "onFailure": "block",
             "statusMessage": "Checking pushed source for code that should be simplified"
           },
