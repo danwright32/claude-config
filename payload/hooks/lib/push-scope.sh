@@ -2101,7 +2101,7 @@ ps_pushed_base() {
 # with no default branch known the range is judged whole, never not at all. What that gets wrong
 # is the defect itself, main's changes judged as the branch's, so the answer says why, for a
 # refusal to carry. A merge git cannot work out (merge-tree missing before git 2.38, or failing)
-# is not judged whole: it is judged from the tree ps__merged_unsure builds, below, which shows more.
+# is not judged whole, and no tree stands in for it: ps__merged_unsure, below, refuses the push.
 # Only the default branch is set apart: a merge of any other branch brings commits the gates never
 # judged on main, and they stay in.
 #
@@ -2122,12 +2122,11 @@ ps_pushed_base() {
 #
 # Where git cannot be asked alone (no throwaway folder, or a commit the merge needs that the
 # objects do not hold, as in a shallow clone cut above it, whose shallow file is one more local
-# file not read), ps__merged_unsure, below, answers. It asks for no merge. It asks the checkout
-# four history questions, so a graft, a replace ref or a shallow file can shape those, as they
-# shape the same questions for a gate that never asked alone. The tree it hands the gates is built
-# by git asked alone or not built: it shows more than the pushed commit does, or it is the empty
-# tree, and the range is judged whole only where the checkout cannot say which commit of main was
-# merged.
+# file not read), ps__merged_unsure, below, answers. It asks for no merge and builds no tree. It
+# asks the checkout three history questions, so a graft, a replace ref or a shallow file can shape
+# those, as they shape the same questions for a gate that never asked alone. Where they say the
+# push merges main the answer is a refusal, and the range is judged whole only where the checkout
+# cannot say whether main was merged.
 #
 # Prints one answer, and nothing when there is nothing to set apart. A gate never reads it for
 # itself: it calls ps_set_apart, below, which reads it and is the one place that refuses.
@@ -2136,6 +2135,7 @@ ps_pushed_base() {
 #   refuse <words>          the push is refused, in <words>, which run over several lines
 ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
   local start="${1:-}" head def defc m out rc tree objs alone
+  local unshallow="in a shallow clone (git rev-parse --is-shallow-repository says true), git fetch --unshallow origin brings the missing history in, then push again."
   [ -n "$start" ] || return 0
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 0
   start="$(git rev-parse --verify --quiet "$start^{commit}" 2>/dev/null)" || return 0
@@ -2144,14 +2144,17 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
   alone="$(ps__alone_open)" || alone=""
   if [ -z "$alone" ] || [ -z "$objs" ]; then
     [ -n "$alone" ] && ps__alone_close "$alone"
-    ps__merged_unsure "$start" "$head" "" "" "a folder to ask git in could not be made (mktemp, or the repository's objects folder), so main's changes could not be told from the branch's"
+    ps__merged_unsure "$start" "$head" "a folder to ask git in could not be made (mktemp, or the repository's objects folder), so main's changes could not be told from the branch's" \
+      "give mktemp a temporary folder it can write in (TMPDIR names the folder it uses, and /tmp when TMPDIR is unset), then push again."
     return 0
   fi
   # A git that could not answer has not said the range merges nothing, so its exit status is read.
   out="$(ps__alone "$alone" "$objs" rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
-    ps__merged_unsure "$start" "$head" "$alone" "$objs" "git could not list the commits being pushed from this repository's objects alone (exit $rc), as in a shallow clone cut at the last pushed commit, or a repository whose objects are not SHA-1"
-    ps__alone_close "$alone"; return 0
+    ps__alone_close "$alone"
+    ps__merged_unsure "$start" "$head" "git could not list the commits being pushed from this repository's objects alone (exit $rc), as in a shallow clone cut at the last pushed commit, or a repository whose objects are not SHA-1" \
+      "where the objects are SHA-256 (git rev-parse --show-object-format says sha256), the gates cannot read them alone, and only a push that merges nothing of the default branch gets through; $unshallow"
+    return 0
   fi
   if [ -z "$out" ]; then ps__alone_close "$alone"; return 0; fi
   def="$(ps__default_ref)" || def=""
@@ -2170,8 +2173,9 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
     ps__alone_close "$alone"; return 0
   fi
   if [ "$rc" -ne 1 ]; then
-    ps__merged_unsure "$start" "$head" "$alone" "$objs" "git merge-tree could not work out the merge of $def into the last pushed commit: the history between them could not be read from this repository's objects alone (exit $rc), as in a shallow clone"
-    ps__alone_close "$alone"; return 0
+    ps__alone_close "$alone"
+    ps__merged_unsure "$start" "$head" "git merge-tree could not work out the merge of $def into the last pushed commit: the history between them could not be read from this repository's objects alone (exit $rc), as in a shallow clone" "$unshallow"
+    return 0
   fi
   out="$(ps__alone "$alone" "$objs" merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
   tree="${out%%$'\n'*}"
@@ -2182,8 +2186,9 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
     ps__merged_compared "$start" "$m" "$tree" "$objs" "$def"
     return 0
   fi
-  ps__merged_unsure "$start" "$head" "$alone" "$objs" "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later, and every commit and file the merge reads in this repository's objects)"
   ps__alone_close "$alone"
+  ps__merged_unsure "$start" "$head" "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later, and every commit and file the merge reads in this repository's objects)" \
+    "where git --version says it is older than 2.38, use a newer git; in a shallow or partial clone, git fetch --unshallow origin, or a full clone, brings in what the merge reads; then push again."
 }
 
 # ---- the checkout is asked for the same merge, only to compare (claude-config#3939) ----
@@ -2285,24 +2290,19 @@ ps_set_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
 # Judging the range whole is not the strict side by itself. A change of the branch's own that puts
 # back what main took out is in no diff from the pushed commit, which already held it; it is seen
 # only against what main holds. So where git cannot be asked alone, no merge is asked for at all.
-# The checkout is asked whether the range holds a merge, which commit of main was merged, whether
-# the start already held it, and which commit both sides come from, and the gates are handed a
-# tree that judges MORE than a range judged whole. It is the pushed commit's tree, except in each
-# file main changed:
-#   where HEAD holds main's file, the pushed commit's file stays: main's lines there are judged as
-#     the branch's, exactly as in a range judged whole;
-#   where HEAD holds the pushed commit's file, main's file stands in: what HEAD holds that main
-#     does not is judged, which is where a line put back shows;
-#   where HEAD's file is neither, there is no file: every line HEAD's file holds is judged.
-# So a diff from that tree adds every line the range adds, and every line HEAD holds that main's
-# commit lacks in a file main changed. Where that tree cannot be built by git asked alone, the
-# gates are handed the empty tree, and every file HEAD holds is judged. `apart` carries no reason,
-# so the reason goes to standard error, where a refusing gate's own words follow it.
+# The checkout is asked whether the range holds a merge, which commit of main was merged and
+# whether the start already held it, and where it says the push merges main the answer is a
+# refusal that names the state and says what to do.
 #
-# Where the checkout cannot say which commit of main was merged, the range is judged whole with
-# the reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.
-ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, or empty  $4 = the repository's objects folder, or empty  $5 = why git could not be asked alone
-  local start="$1" head="$2" alone="$3" objs="$4" why="$5" def defc m out rc base strict note
+# No tree is built to stand in for the merge. A tree with files left out, or the empty tree,
+# judges more only for a gate that reads added lines: a gate that takes its start as the state
+# before the push reads a file left out as a file that held nothing, and allows what it refused
+# (check-public-assets.sh). test-push-changes.sh fails on a call here that would build one.
+#
+# Where the checkout cannot say whether main was merged, the range is judged whole with the
+# reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.
+ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = why git could not be asked alone  $4 = what the person can do about it, as a sentence
+  local start="$1" head="$2" why="$3" todo="$4" def defc m out rc
   out="$(git rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'whole %s\n' "$why; asked in the checkout, git could not list them either (exit $rc)"
@@ -2322,67 +2322,8 @@ ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, 
   git merge-base --is-ancestor "$m" "$start" 2>/dev/null; rc=$?
   if [ "$rc" -eq 0 ]; then return 0; fi
   if [ "$rc" -ne 1 ]; then printf 'whole %s\n' "$why"; return 0; fi
-  # The commit both sides come from says which files main changed. With none, or more than one,
-  # every file that differs between the pushed commit and main's counts as changed by main.
-  base="$(git merge-base --all "$start" "$m" 2>/dev/null)" || base=""
-  case "$base" in *$'\n'*) base="" ;; esac
-  note="The push gates could not set apart what the merge of main brought in from what this branch changed: $why."
-  if strict="$(ps__stricter_tree "$start" "$m" "$head" "$base" "$alone" "$objs")" && [ -n "$strict" ]; then
-    printf 'apart %s %s\n' "$strict" "$m"
-    printf '%s\n' "$note So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, a file both sides changed is read whole, and so is anything the branch put back that main took out." >&2
-    return 0
-  fi
-  # No tree could be built by git asked alone, and none is built any other way. Every file HEAD
-  # holds is judged, from the empty tree, which git knows without it being written. Hashing nothing
-  # writes no index and reads no object, so no hook runs for it. Never whole here: main's commit
-  # shows a diff that a range judged whole would leave out.
-  strict="$(git hash-object -t tree /dev/null 2>/dev/null)"
-  if [ -n "$strict" ]; then
-    printf 'apart %s %s\n' "$strict" "$m"
-    printf '%s\n' "$note No tree to judge it from could be built from this repository's objects alone either, so every file the branch holds is read whole, as if this push added it." >&2
-    return 0
-  fi
-  printf 'whole %s\n' "$why"
-}
-
-# The tree ps__merged_unsure prints. Every git call that reads or writes for it is asked alone, in
-# the throwaway folder, whose index it is built in: git asked in the checkout runs the checkout's
-# post-index-change hook on each index it writes, the one GIT_INDEX_FILE names included, and the
-# program core.fsmonitor names on each it reads, so a tree built there is whatever those leave in
-# the index. The throwaway folder holds no hooks and names no such program. Nonzero, and nothing
-# printed, when there is no folder or git could not build the tree there.
-ps__stricter_tree() {   # $1 = the start  $2 = main's commit  $3 = HEAD  $4 = the commit both come from, or empty  $5 = the throwaway folder, or empty  $6 = the repository's objects folder, or empty
-  local start="$1" mains="$2" head="$3" base="$4" dir="$5" objs="$6" d0="" d1 d2 d3 t
-  [ -n "$dir" ] && [ -n "$objs" ] || return 1
-  if [ -n "$base" ]; then
-    d0="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --name-only "$base" "$mains" 2>/dev/null)" || return 1
-  fi
-  d1="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --raw --no-abbrev "$start" "$mains" 2>/dev/null)" || return 1
-  d2="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --name-only "$mains" "$head" 2>/dev/null)" || return 1
-  d3="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --name-only "$start" "$head" 2>/dev/null)" || return 1
-  ps__alone "$dir" "$objs" read-tree "$start" 2>/dev/null || return 1
-  # A path holding a tab is printed quoted, so a line that is one tab is no path, and it parts the
-  # four lists. Each path goes to update-index as git printed it, quoting and all.
-  #
-  # Where HEAD's file is neither side's and HEAD has no such file, the tree has no file either, so
-  # the diff from it shows no deletion. No gate reads a deletion from this answer.
-  printf '%s\n\t\n%s\n\t\n%s\n\t\n%s\n' "$d0" "$d2" "$d3" "$d1" | awk -F'\t' -v based="${base:+1}" '
-    $0 == "\t" { part++; next }
-    $0 == "" { next }
-    part == 0 { main_changed[$0] = 1; next }
-    part == 1 { not_mains[$0] = 1; next }
-    part == 2 { not_start[$0] = 1; next }
-    {
-      split($1, f, " "); path = $2
-      if (based && !(path in main_changed)) next
-      if (!(path in not_mains)) next
-      zero = f[4]; gsub(/./, "0", zero)
-      if (!(path in not_start) && f[2] != "000000") printf "%s %s\t%s\n", f[2], f[4], path
-      else printf "0 %s\t%s\n", zero, path
-    }' | ps__alone "$dir" "$objs" update-index --index-info 2>/dev/null || return 1
-  t="$(ps__alone "$dir" "$objs" write-tree 2>/dev/null)" || return 1
-  [ -n "$t" ] || return 1
-  printf '%s' "$t"
+  printf 'refuse PUSH BLOCKED: %s\n' "This push merges $def, and the push gates could not work that merge out from the repository's objects alone: $why. The gates read what this branch changed beyond that merge, and with no merge worked out they judge nothing."
+  printf 'What to do: %s\n' "$todo"
 }
 
 # The throwaway git folder ps__alone asks in: a HEAD naming no commit, a config saying only that

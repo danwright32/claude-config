@@ -399,27 +399,36 @@ case "$(merge_calls "$SCAN")" in
   *) no "#3908 the merge scan does not read a library once a hook names it: $(merge_calls "$SCAN")" ;;
 esac
 
-# Where git cannot be asked alone no merge is asked for, and the tree the push is judged from is
-# built through an index. Git asked in the checkout runs the checkout's hook on every index it
-# writes, so in lib/push-scope.sh every call that reads a tree into an index, changes one or
-# writes one out goes through ps__alone as well. The option of merge-tree that shares a name with
-# one of them is not such a call.
-index_calls() {   # $1 = a file: its lines that run read-tree, update-index or write-tree, comments left out
-  awk '/(git|ps__alone)[^|;]*[[:space:]](read-tree|update-index|write-tree)([[:space:]]|[)"]|$)/ && $0 !~ /^[[:space:]]*#/ { sub(/^[[:space:]]+/, ""); print }' "$1"
+# Where git cannot be asked alone no merge is asked for, and no tree is built to stand in for it:
+# the push is refused (claude-config#3939). A tree built through an index is whatever the
+# checkout's hook leaves in each index git writes there, and a tree with files left out, or the
+# empty tree, reads to a gate as a state the repository was never in. So lib/push-scope.sh holds
+# no call that reads a tree into an index, changes one or writes one out, asked in the checkout
+# or alone, and none that hashes a tree of its own. The option of merge-tree that shares a name
+# with one of them is not such a call.
+index_calls() {   # $1 = a file: its lines that run read-tree, update-index, write-tree, mktree or hash-object, comments left out
+  awk '/(git|ps__alone)[^|;]*[[:space:]](read-tree|update-index|write-tree|mktree|hash-object)([[:space:]]|[)"]|$)/ && $0 !~ /^[[:space:]]*#/ { sub(/^[[:space:]]+/, ""); print }' "$1"
 }
 found="$(index_calls "$DIR/lib/push-scope.sh")"
-if [ "$(awk 'END { print NR }' <<< "$found")" = 3 ]; then ok
-else no "#3908 lib/push-scope.sh builds its tree with three index calls, one each of read-tree, update-index and write-tree: $found"; fi
-outside="$(awk 'index($0, "ps__alone \"$dir\" \"$objs\" ") == 0 { print }' <<< "$found")"
-if [ -n "$found" ] && [ -z "$outside" ]; then ok
-else no "#3908 an index call in lib/push-scope.sh is asked in the checkout, where a hook answers for git: $outside"; fi
-# The scan is seen to fire on a call asked in the checkout, and to leave merge-tree's option alone.
+if [ -z "$found" ]; then ok
+else no "#3939 lib/push-scope.sh builds no tree of its own, so it holds no read-tree, update-index, write-tree, mktree or hash-object call: $found"; fi
+# The names of what built those trees are gone with them, comments aside.
+gone="$(awk '!/^[[:space:]]*#/ && /ps__stricter_tree|ps__tree_with|ps__apart_strict/ { print }' "$DIR/lib/push-scope.sh")"
+if [ -z "$gone" ]; then ok
+else no "#3939 lib/push-scope.sh no longer holds the functions that built a tree to stand in for a merge: $gone"; fi
+# Every answer that names a tree names one git merge-tree wrote: the only line that prints an
+# answer starting with apart prints the tree the merge asked alone gave.
+aparts="$(awk '!/^[[:space:]]*#/ && /printf .apart / { sub(/^[[:space:]]+/, ""); print }' "$DIR/lib/push-scope.sh")"
+if [ "$aparts" = "printf 'apart %s %s\\n' \"\$tree\" \"\$m\"" ]; then ok
+else no "#3939 lib/push-scope.sh prints one answer that names a tree, the merge asked alone: $aparts"; fi
+# The scan is seen to fire on a call asked in the checkout, on one asked alone and on the empty
+# tree hashed, and to leave a comment and merge-tree's option alone.
 printf '%s\n' '# git read-tree in a comment is not a call' 'git read-tree "$start"' 'ps__alone "$dir" "$objs" read-tree "$start"' \
-  't="$(GIT_INDEX_FILE="$idx" git write-tree)"' 'out="$(git merge-tree --write-tree "$a" "$b")"' > "$SCAN/index-calls.sh"
+  't="$(GIT_INDEX_FILE="$idx" git write-tree)"' 'out="$(git merge-tree --write-tree "$a" "$b")"' \
+  'strict="$(git hash-object -t tree /dev/null 2>/dev/null)"' > "$SCAN/index-calls.sh"
 found="$(index_calls "$SCAN/index-calls.sh")"
-outside="$(awk 'index($0, "ps__alone \"$dir\" \"$objs\" ") == 0 { print }' <<< "$found")"
-if [ "$outside" = 'git read-tree "$start"'$'\n''t="$(GIT_INDEX_FILE="$idx" git write-tree)"' ]; then ok
-else no "#3908 the index scan finds a call asked in the checkout, and neither a comment, a call asked alone, nor merge-tree's option: $outside"; fi
+if [ "$found" = 'git read-tree "$start"'$'\n''ps__alone "$dir" "$objs" read-tree "$start"'$'\n''t="$(GIT_INDEX_FILE="$idx" git write-tree)"'$'\n''strict="$(git hash-object -t tree /dev/null 2>/dev/null)"' ]; then ok
+else no "#3939 the index scan finds a call asked in the checkout, one asked alone and the empty tree hashed, and neither a comment nor merge-tree's option: $found"; fi
 
 echo
 echo "passed: $pass, failed: $fail"

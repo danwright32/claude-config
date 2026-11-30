@@ -860,17 +860,22 @@ else check "#3939 put back fixture builds" "the branch's merge of main must put 
 run_push "$W" "git push"
 want_rc 2 "#3939 control: a deferral main took out and the branch's merge put back is refused"
 want_says "old/keep.ts:2: for now:" "#3939 control: the refusal names the line put back"
+# Where git cannot be asked alone the push is refused outright, with the state named and what to
+# do: no start is built for the gate to judge the line from, and none it could misread.
+unasked_refused() {  # unasked_refused <what> <state's words> : the last run_push was refused for the state, and no line was judged
+  want_rc 2 "#3939 $1: the push is refused"
+  want_says "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_says "$2" "#3939 $1: the refusal names the state"
+  want_says "then push again" "#3939 $1: the refusal says what to do"
+  case "$MSG" in *"for now:"*|*"judged more strictly"*|*"every file the branch holds"*) check "#3939 $1: no line is judged, from no start standing in for the merge" "said: ${MSG:0:300}" ;; *) check "#3939 $1: no line is judged, from no start standing in for the merge" ok ;; esac
+}
 run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
-want_rc 2 "#3939 the same push is refused when TMPDIR names no folder to ask git in"
-want_says "old/keep.ts:2: for now:" "#3939 with no folder the refusal names the line put back"
-want_says "could not set apart what the merge of main brought in from what this branch changed: a folder to ask git in could not be made" "#3939 with no folder the refusal says why the push is judged more strictly"
+unasked_refused "a line put back, TMPDIR naming no folder to ask git in" "a folder to ask git in could not be made"
 # A git that fails when asked alone has not said the range merges nothing.
 mkdir -p "$WORK/lone-fails"
 printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/lone-fails/git"; chmod +x "$WORK/lone-fails/git"
 run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
-want_rc 2 "#3939 the same push is refused when git asked alone fails at every call"
-want_says "old/keep.ts:2: for now:" "#3939 with git failing alone the refusal names the line put back"
-want_says "could not set apart what the merge of main brought in from what this branch changed: git could not list the commits being pushed" "#3939 with git failing alone the refusal says why the push is judged more strictly"
+unasked_refused "a line put back, git asked alone failing at every call" "git could not list the commits being pushed"
 SHW="$WORK/pb/shallow"
 if git clone -q --depth 4 --branch feat "file://$W" "$SHW" >/dev/null 2>&1 \
    && git -C "$SHW" remote set-url origin "$WORK/pb/origin.git" \
@@ -881,9 +886,8 @@ if git clone -q --depth 4 --branch feat "file://$W" "$SHW" >/dev/null 2>&1 \
    && [ -s "$SHW/.git/shallow" ]; then check "#3939 shallow put back fixture builds" ok
 else check "#3939 shallow put back fixture builds" "a clone four commits deep that tracks origin/feat and knows origin/main"; fi
 run_push "$SHW" "git push"
-want_rc 2 "#3939 the same push is refused in a shallow clone cut just below the fork"
-want_says "old/keep.ts:2: for now:" "#3939 in the shallow clone the refusal names the line put back"
-want_says "could not set apart what the merge of main brought in from what this branch changed: git merge-tree could not work out the merge" "#3939 in the shallow clone the refusal says why the push is judged more strictly"
+unasked_refused "a line put back, in a shallow clone cut just below the fork" "git merge-tree could not work out the merge"
+want_says "git fetch --unshallow origin" "#3939 in the shallow clone the refusal says how to bring the history in"
 
 # A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
 # branch's own unpushed commit, so its deferral was read by nothing. The start is found with
@@ -907,17 +911,16 @@ want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE n
 want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and that refusal says a local git setting changes the merge"
 want_says "a replace ref (git replace -l)" "#3939 and that refusal names the replace ref"
 
-# A repository whose objects are SHA-256. Git asked alone reads no object there and builds no
-# tree, so every file the branch holds is judged: main's line is read as the branch's and the
-# refusal says why. Main's hooks allow this push. This row records the stricter answer given
-# today; whether to teach the throwaway folder the object format is not decided here.
+# A repository whose objects are SHA-256. Git asked alone reads no object there, so a push that
+# merges main is refused, with the object format named. Main's hooks allow this push. This row
+# records the stricter answer given today; whether to teach the throwaway folder the object
+# format is not decided here.
 W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939h clean)"
 if mmf_built "$W" guide/old.md && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 fixture builds" ok
 else check "#3939 SHA-256 fixture builds" "the repository was meant to hold SHA-256 objects and main's guide through one merge"; fi
 run_push "$W" "git push"
-want_rc 2 "#3939 SHA-256: a push that only merged main is refused today, the stricter answer"
-want_says "guide/old.md:2: for now:" "#3939 SHA-256: main's line is read as the branch's"
-want_says "could not set apart what the merge of main brought in from what this branch changed: git could not list the commits being pushed" "#3939 SHA-256: the refusal says why"
+unasked_refused "SHA-256, a push that only merged main" "git could not list the commits being pushed"
+want_says "git rev-parse --show-object-format" "#3939 SHA-256: the refusal says how to see the object format"
 
 # A post-index-change hook the checkout holds, which makes every index git writes there hold
 # HEAD's tree. Where git cannot be asked alone the tree the push is judged from was built through
@@ -928,26 +931,39 @@ W="$(mk_merged_main m3939k both "// the retry is good enough for now")"
 mmf_index_hook "$W"
 if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W"; then check "#3939 index hook fixture builds" ok
 else check "#3939 index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+mmf_index_hook_forget "$W"
 run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
-want_rc 2 "#3939 a hook that rewrites every index, TMPDIR naming no folder: the push is refused"
-want_says "src/shared.ts:3: for now:" "#3939 with that hook and no folder the refusal names the branch's own line"
+unasked_refused "a hook that rewrites every index, TMPDIR naming no folder" "a folder to ask git in could not be made"
 run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
-want_rc 2 "#3939 a hook that rewrites every index, git failing when asked alone: the push is refused"
-want_says "src/shared.ts:3: for now:" "#3939 with that hook and git failing alone the refusal names the branch's own line"
+unasked_refused "a hook that rewrites every index, git failing when asked alone" "git could not list the commits being pushed"
+if [ "$(mmf_index_hook_runs "$W")" = 0 ]; then check "#3939 the hook that rewrites every index does not run for either refusal" ok
+else check "#3939 the hook that rewrites every index does not run for either refusal" "ran $(mmf_index_hook_runs "$W") times"; fi
+# A row per state, on the same push: the own deferral sits in a file both sides changed, the file
+# a start with files left out would leave out.
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$WORK/unasked-bin")"
+  if [ -n "$ua_bin" ]; then check "#3939 $ua_state: the stand in for the state is made" ok; else check "#3939 $ua_state: the stand in for the state is made" "mmf_unasked_bin printed nothing"; fi
+  run_push "$W" "git push" "PATH=$ua_bin:$PATH"
+  unasked_refused "an own deferral in a file both sides changed, state $ua_state" "$(mmf_unasked_words "$ua_state")"
+done
+# The control: with git as installed the same push is refused by the gate itself, for the line.
+git -C "$W" config --unset core.hooksPath >/dev/null 2>&1; rm -f "$W/.git/hooks/post-index-change"
+run_push "$W" "git push"
+want_rc 2 "#3939 control: with git as installed the same push is refused for the branch's own line"
+want_says "src/shared.ts:3: for now:" "#3939 control: and the refusal names that line"
+case "$MSG" in *"PUSH BLOCKED: This push merges"*) check "#3939 control: and it is not the refusal for a state" "said: ${MSG:0:300}" ;; *) check "#3939 control: and it is not the refusal for a state" ok ;; esac
 W="$(mk_merged_main m3939kp both "// the retry is good enough for now")"
 mmf_index_hook "$W" "$WORK/m3939kp/hooks-elsewhere"
 if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W" && [ ! -e "$W/.git/hooks/post-index-change" ]; then check "#3939 index hook under core.hooksPath fixture builds" ok
 else check "#3939 index hook under core.hooksPath fixture builds" "the hook was meant to be found through core.hooksPath alone"; fi
 run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
-want_rc 2 "#3939 the same hook under core.hooksPath, TMPDIR naming no folder: the push is refused"
-want_says "src/shared.ts:3: for now:" "#3939 with the hook under core.hooksPath the refusal names the branch's own line"
+unasked_refused "the same hook under core.hooksPath, TMPDIR naming no folder" "a folder to ask git in could not be made"
 W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939k256 both "// the retry is good enough for now")"
 mmf_index_hook "$W"
 if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 index hook fixture builds" ok
 else check "#3939 SHA-256 index hook fixture builds" "a SHA-256 repository holding the hook"; fi
 run_push "$W" "git push"
-want_rc 2 "#3939 a hook that rewrites every index, in a SHA-256 repository: the push is refused"
-want_says "src/shared.ts:3: for now:" "#3939 with that hook in a SHA-256 repository the refusal names the branch's own line"
+unasked_refused "a hook that rewrites every index, in a SHA-256 repository (an own deferral in a file both sides changed)" "git could not list the commits being pushed"
 
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).

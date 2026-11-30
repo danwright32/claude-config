@@ -192,6 +192,48 @@ mmf_index_hook_forget() {  # <work>
   rm -f "$ran"
 }
 
+#   mmf_unasked_bin <state> <folder>
+#
+# makes <folder>/<state> hold a stand in that puts a gate in one of the states where git cannot be
+# asked alone for the merge of main (claude-config#3939), and prints that folder, for a suite to
+# put first on the PATH of the gate's process. MMF_UNASKED_STATES lists the states:
+#   notmp       mktemp fails for the throwaway folder git is asked alone in, and for nothing else
+#   alonefail   git fails at every call made in that folder
+#   nomt-alone  git merge-tree fails in that folder and answers in the checkout
+#   nomt-all    git has no merge-tree anywhere, as before git 2.38
+# A fifth state is no stand in but a repository: one whose objects are SHA-256, which a suite
+# builds with GIT_DEFAULT_HASH=sha256 set while its fixture is made.
+MMF_UNASKED_STATES="notmp alonefail nomt-alone nomt-all"
+mmf_unasked_bin() {  # <state> <folder>
+  local dir="$2/$1" real_git real_mktemp
+  real_git="$(command -v git)" || return 1
+  real_mktemp="$(command -v mktemp)" || return 1
+  mkdir -p "$dir" || return 1
+  case "$1" in
+    notmp)
+      printf '#!/bin/sh\ncase "$*" in *ps-merge.*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real_mktemp" > "$dir/mktemp" && chmod +x "$dir/mktemp" || return 1 ;;
+    alonefail)
+      printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$real_git" > "$dir/git" && chmod +x "$dir/git" || return 1 ;;
+    nomt-alone)
+      printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) for a in "$@"; do [ "$a" = merge-tree ] && exit 128; done ;; esac\nexec "%s" "$@"\n' "$real_git" > "$dir/git" && chmod +x "$dir/git" || return 1 ;;
+    nomt-all)
+      printf '#!/bin/sh\nfor a in "$@"; do [ "$a" = merge-tree ] && { echo "git: merge-tree is not a git command" >&2; exit 1; }; done\nexec "%s" "$@"\n' "$real_git" > "$dir/git" && chmod +x "$dir/git" || return 1 ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "$dir"
+}
+
+#   mmf_unasked_words <state> : words only that state's refusal holds, for a suite to look for.
+#                               sha256 is a state here too.
+mmf_unasked_words() {  # <state>
+  case "$1" in
+    notmp) printf '%s' "a folder to ask git in could not be made" ;;
+    alonefail|sha256) printf '%s' "git could not list the commits being pushed" ;;
+    nomt-alone|nomt-all) printf '%s' "git merge-tree could not work out the merge" ;;
+    *) return 1 ;;
+  esac
+}
+
 # The remote tracking ref of the default branch in <work>, whatever a suite's repository named it.
 mmf__default() {  # <work>
   local c

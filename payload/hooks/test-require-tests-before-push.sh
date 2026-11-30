@@ -1444,16 +1444,20 @@ want_code 2 "#2028 with no default branch known, the whole push is judged"
 in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "with no default branch known, main's change is judged too"
 want_stderr "could not set apart" "#2028 the refusal says the merged changes could not be set apart"
 
-# The merge cannot be worked out (git merge-tree fails): the same, everything is judged and said so.
+# The merge cannot be worked out (git merge-tree fails): the push is refused outright, with the
+# state named, and the judge is never called (claude-config#3939). Nothing stands in for the merge.
 GIT_REAL="$(command -v git)"
 FAKE_GIT_DIR="$TMPROOT/fake-git-2028"; mkdir -p "$FAKE_GIT_DIR"
 printf '#!/usr/bin/env bash\n[ "${1:-}" = merge-tree ] && exit 128\nexec "%s" "$@"\n' "$GIT_REAL" > "$FAKE_GIT_DIR/git"; chmod +x "$FAKE_GIT_DIR/git"
 JUDGE_LOG="$TMPROOT/judge-log-2028f"; mkdir -p "$JUDGE_LOG"
 W="$(mk_repo)"; mk_merged_main "$W" own
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$FAKE_GIT_DIR:$PATH_STUB"
-want_code 2 "#2028 when the merge cannot be worked out, the whole push is judged"
-in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "when the merge cannot be worked out, main's change is judged too"
-want_stderr "could not set apart" "#2028 the refusal says why main's changes were judged"
+want_code 2 "#2028 when the merge cannot be worked out, the push is refused"
+want_stderr "PUSH BLOCKED: This push merges" "#3939 when the merge cannot be worked out, the refusal is the one for a merge git could not be asked alone for"
+want_stderr "git merge-tree could not work out the merge" "#3939 when the merge cannot be worked out, the refusal names the state"
+want_stderr "use a newer git.*then push again" "#3939 when the merge cannot be worked out, the refusal says what to do"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 when the merge cannot be worked out, the judge was called, though the gate has no start to judge from"; fi
 
 # --- claude-config#3908: nothing set in the checkout answers for git in that merge ------------------
 # The pushed commit and main each changed lib/nine.js, the merge is clean, and the untested change
@@ -1574,11 +1578,16 @@ want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the overrid
 # HEAD's tree. Where git cannot be asked alone, the tree the push is judged from was built through
 # an index with git asked in the checkout, so with this hook it came out as HEAD's own: the judge
 # was shown none of the branch's own untested change. Main's hooks refuse each of these pushes.
-own_refused_3939() {  # <what> : the last run_hook refused, named the change, and showed the judge the own line
+# No tree is built there now: the push is refused outright, in words that name the state, and the
+# judge is never called, so no test file reads as added by a push that added none.
+own_refused_3939() {  # <what> <state's words, an ERE> : the last run_hook was refused for the state, and the judge never called
   want_code 2 "#3939 $1: the push is refused"
-  want_stderr "lib/nine\.js line 3 has no test" "#3939 $1: the refusal names the branch's change"
-  if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-  else fail=$((fail+1)); echo "FAIL: #3939 $1: the judge was not shown the branch's own line (or never called)"; fi
+  want_stderr "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_stderr "$2" "#3939 $1: the refusal names the state"
+  want_stderr "then push again" "#3939 $1: the refusal says what to do"
+  not_in_stderr "has no test|judged more strictly|every file the branch holds" "#3939 $1: the gate judges nothing from a start standing in for the merge"
+  if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3939 $1: the judge was called, though the gate has no start to judge from"; fi
 }
 LONE_3939="$TMPROOT/lone-git-3939"; mkdir -p "$LONE_3939"
 printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$LONE_3939/git"; chmod +x "$LONE_3939/git"
@@ -1588,24 +1597,41 @@ if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W
 else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
 JUDGE_LOG="$TMPROOT/judge-log-3939k1"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$PATH_STUB" "TMPDIR=$TMPROOT/names-no-folder"
-own_refused_3939 "a hook that rewrites every index, TMPDIR naming no folder"
+own_refused_3939 "a hook that rewrites every index, TMPDIR naming no folder" "a folder to ask git in could not be made"
 JUDGE_LOG="$TMPROOT/judge-log-3939k2"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$LONE_3939:$PATH_STUB"
-own_refused_3939 "a hook that rewrites every index, git failing when asked alone"
+own_refused_3939 "a hook that rewrites every index, git failing when asked alone" "git could not list the commits being pushed"
+# A row per state, on the same history with nothing set in the checkout.
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the history for the states where git cannot be asked alone must be built as the cases above build it"; fi
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$TMPROOT/unasked-bin")"
+  if [ -n "$ua_bin" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3939 $ua_state fixture: the stand in for the state could not be made"; fi
+  JUDGE_LOG="$TMPROOT/judge-log-3939u-$ua_state"; mkdir -p "$JUDGE_LOG"
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$ua_bin:$PATH_STUB"
+  own_refused_3939 "state $ua_state" "$(mmf_unasked_words "$ua_state")"
+done
+# The control: with git as installed the same push reaches the judge and is refused for the change.
+JUDGE_LOG="$TMPROOT/judge-log-3939u-norm"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 control: with git as installed the same push is judged, and refused for the branch's change"
+want_stderr "lib/nine\.js line 3 has no test" "#3939 control: and the refusal names the branch's change"
+not_in_stderr "PUSH BLOCKED: This push merges" "#3939 control: and it is not the refusal for a state"
 W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
 mmf_index_hook "$W" "$TMPROOT/hooks-elsewhere-3939"
 if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W" && [ ! -e "$W/.git/hooks/post-index-change" ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to be found through core.hooksPath alone"; fi
 JUDGE_LOG="$TMPROOT/judge-log-3939k3"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$PATH_STUB" "TMPDIR=$TMPROOT/names-no-folder"
-own_refused_3939 "the same hook under core.hooksPath, TMPDIR naming no folder"
+own_refused_3939 "the same hook under core.hooksPath, TMPDIR naming no folder" "a folder to ask git in could not be made"
 W="$(GIT_DEFAULT_HASH=sha256 mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
 mmf_index_hook "$W"
 if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the hook"; fi
 JUDGE_LOG="$TMPROOT/judge-log-3939k4"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
-own_refused_3939 "a hook that rewrites every index, in a SHA-256 repository"
+own_refused_3939 "a hook that rewrites every index, in a SHA-256 repository" "git could not list the commits being pushed"
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate

@@ -470,6 +470,39 @@ else fail=$((fail+1)); echo "FAIL: #3908 with nothing set the judge was shown ma
 # With the driver set the refusal quotes no line of main's as the branch's.
 if [ -n "$MAIN_LINE" ] && ! grep -qF "$MAIN_LINE" <<< "$ERR"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the refusal quoted main's line: [$ERR]"; fi
+# Where git cannot be asked alone for the merge, the same push with nothing set is refused
+# outright, in words that name the state, and the judge is never asked: no start standing in for
+# the merge is built for it to be shown lines from (claude-config#3939).
+unasked_simplify() {  # <state> : the last run_hook was refused for the state, and the judge not asked
+  want_code 2 "#3939 $1: the push is refused"
+  want_stderr "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_stderr "$(mmf_unasked_words "$1")" "#3939 $1: and it names the state"
+  want_stderr "then push again" "#3939 $1: and says what to do"
+  if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3939 $1: the judge was asked, though the gate has no start to judge from"; fi
+}
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the history for the states where git cannot be asked alone must be built as the cases above build it"; fi
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$TMPROOT/unasked-bin")"
+  if [ -n "$ua_bin" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3939 $ua_state fixture: the stand in for the state could not be made"; fi
+  rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push" "$ua_bin:$PATH_STUB"
+  unasked_simplify "$ua_state"
+done
+# The control: with git as installed the same push reaches the judge, and is refused on its finding.
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3939 control: with git as installed the same push is judged, and refused on the finding"
+if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 control: with git as installed the judge was not shown the branch's own line (or never asked)"; fi
+W="$(GIT_DEFAULT_HASH=sha256 mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"
+if mmf_both_built "$W" lib/nine.js "$OWN_SOURCE" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the same history"; fi
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+unasked_simplify sha256
 # The control for that absence: the same history with no default branch known, where main's
 # changes cannot be set apart, so the judge is shown main's line and the same search finds it.
 W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"

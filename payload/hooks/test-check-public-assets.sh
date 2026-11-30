@@ -463,6 +463,97 @@ want_code 2 "#3939 the push is refused where the checkout's merge cannot be aske
 want_says "could not be compared" "#3939 and the refusal says the two merges could not be compared"
 want_silent_on "nothing references it now" "#3939 and judges nothing there either"
 
+# Where git cannot be asked alone for the merge (claude-config#3939). Eighteen pushes: three
+# shapes of the same change in six states. Each merges main and takes away the only reference to
+# public/logo.svg in work of the branch's own that was never pushed, and main's hooks refuse all
+# eighteen. Handed a start with the file both sides changed left out, this gate read the asset as
+# unreferenced before the push and allowed four of them. No such start is built now: with git as
+# installed (norm) the asset is named, and in the five other states the push is refused before the
+# gate reads anything, in words that name the state.
+#   only       the reference is in src/only.ts, which only the branch ever changes
+#   both       the reference is line 3 of src/shared.ts, which the pushed commit and main each changed
+#   mergeheld  as both, and the own edit is made in the merge commit itself
+ua_nine(){  # <line 1> <line 3> <line 9>, each empty for the line as first written
+  local i l
+  for i in 1 2 3 4 5 6 7 8 9; do
+    l="const line$i = $i;"
+    [ "$i" = 1 ] && [ -n "$1" ] && l="$1"
+    [ "$i" = 3 ] && [ -n "$2" ] && l="$2"
+    [ "$i" = 9 ] && [ -n "$3" ] && l="$3"
+    printf '%s\n' "$l"
+  done
+}
+UA_REF='const logo = "/logo.svg";'
+UA_GONE='const logo = "none";'
+mk_unasked(){  # <name> <shape> -> the work tree
+  local root="$WORK/unasked-$1" w="$WORK/unasked-$1/work" v="$2" r3=""
+  [ "$v" = only ] || r3="$UA_REF"
+  mkdir -p "$root"
+  (
+    git init -q --bare "$root/origin.git" && git init -q -b main "$w" && cd "$w" || exit 1
+    git config user.name t; git config user.email t@t.t; git config commit.gpgsign false
+    mkdir -p src public
+    printf '<svg/>\n' > public/logo.svg; printf 'baseline\n' > README.md
+    ua_nine "" "$r3" "" > src/shared.ts
+    if [ "$v" = only ]; then printf '%s\n' "$UA_REF" > src/only.ts; else printf 'export const x = 1;\n' > src/only.ts; fi
+    git add -A && git commit -qm first
+    git remote add origin "$root/origin.git" && git push -qu origin main && git remote set-head origin main
+    git checkout -qb feat
+    ua_nine "const line1 = 11;" "$r3" "" > src/shared.ts
+    git add -A && git commit -qm "feat, pushed" && git push -qu origin feat
+    git checkout -q main
+    ua_nine "" "$r3" "const line9 = 99;" > src/shared.ts
+    git add -A && git commit -qm "main moves" && git push -q origin main
+    git checkout -q feat
+    if [ "$v" = mergeheld ]; then
+      git merge -q --no-commit origin/main
+      ua_nine "const line1 = 11;" "$UA_GONE" "const line9 = 99;" > src/shared.ts
+      git add -A && git commit -q --no-edit
+    else
+      git merge -q --no-edit origin/main
+      if [ "$v" = only ]; then printf 'export const x = 2;\n' > src/only.ts
+      else ua_nine "const line1 = 11;" "$UA_GONE" "const line9 = 99;" > src/shared.ts; fi
+      git add -A && git commit -qm "own: the reference goes"
+    fi
+  ) >"$root/build.log" 2>&1
+  printf '%s' "$w"
+}
+ua_built(){  # <work> : one merge in the range, a clean tree, the asset there and nothing naming it
+  [ "$(git -C "$1" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] || return 1
+  [ -z "$(git -C "$1" status --porcelain 2>/dev/null)" ] || return 1
+  [ -f "$1/public/logo.svg" ] || return 1
+  case "$(cat "$1/src/shared.ts" "$1/src/only.ts" 2>/dev/null)" in *logo.svg*) return 1 ;; esac
+  return 0
+}
+for ua_shape in only both mergeheld; do
+  for ua_state in norm $MMF_UNASKED_STATES sha256; do
+    if [ "$ua_state" = sha256 ]; then W="$(GIT_DEFAULT_HASH=sha256 mk_unasked "$ua_shape-$ua_state" "$ua_shape")"
+    else W="$(mk_unasked "$ua_shape-$ua_state" "$ua_shape")"; fi
+    ua_what="#3939 $ua_shape, $ua_state"
+    ua_format=sha1; [ "$ua_state" = sha256 ] && ua_format=sha256
+    if ua_built "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = "$ua_format" ]; then ok
+    else bad "$ua_what fixture: the push must merge main once and take away the only reference to public/logo.svg (see $WORK/unasked-$ua_shape-$ua_state/build.log)"; fi
+    case "$ua_state" in
+      norm|sha256) run_hook "$W" "git push" ;;
+      *) ua_bin="$(mmf_unasked_bin "$ua_state" "$WORK/unasked-bin")"
+         if [ -n "$ua_bin" ]; then ok; else bad "$ua_what fixture: the stand in for the state could not be made"; fi
+         PATH="$ua_bin:$PATH" run_hook "$W" "git push" ;;
+    esac
+    want_code 2 "$ua_what: the push is refused, as main's hooks refuse it"
+    want_silent_on "already unreferenced before this push" "$ua_what: the asset is not read as dead before the push"
+    if [ "$ua_state" = norm ]; then
+      want_says "public/logo.svg: nothing references it now" "$ua_what: the refusal names the asset"
+      want_silent_on "PUSH BLOCKED: This push merges" "$ua_what: and it is the gate's own refusal, with git as installed"
+    else
+      want_says "PUSH BLOCKED: This push merges" "$ua_what: the refusal is the one for a merge git could not be asked alone for"
+      want_says "$(mmf_unasked_words "$ua_state")" "$ua_what: and it names the state"
+      want_says "then push again" "$ua_what: and says what to do"
+      want_silent_on "nothing references it now" "$ua_what: and the gate judges nothing from a start it was not given"
+      want_silent_on "added in this push" "$ua_what: and reads no asset as added by the push"
+    fi
+  done
+done
+
 # When the merge cannot be set apart (no default branch known), the range is judged whole as
 # before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged mm3)"

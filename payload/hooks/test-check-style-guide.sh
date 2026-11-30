@@ -914,6 +914,27 @@ run_style_hook "$E2E" "cd $W && git push"
 want_style_code 2 "#3939 control: with the driver gone the branch's own line is judged again"
 want_says "app/shared.ts:" "#3939 control: and the refusal names the branch's own line"
 want_silent_on "A local git setting" "#3939 control: and says nothing of a local setting"
+# Where git cannot be asked alone for the merge, the same push is refused outright, in words that
+# name the state, and no line is judged from a start standing in for the merge (claude-config#3939).
+unasked_style() {  # <state> : the last run_style_hook was refused for the state
+  want_style_code 2 "#3939 $1: the push is refused"
+  want_says "PUSH BLOCKED: This push merges" "#3939 $1: the refusal is the one for a merge git could not be asked alone for"
+  want_says "$(mmf_unasked_words "$1")" "#3939 $1: and it names the state"
+  want_says "then push again" "#3939 $1: and says what to do"
+  want_silent_on "app/shared.ts:" "#3939 $1: and judges no line"
+  want_silent_on "guide/old.md" "#3939 $1: and reads no line of main's as the branch's"
+}
+for ua_state in $MMF_UNASKED_STATES; do
+  ua_bin="$(mmf_unasked_bin "$ua_state" "$WORKDIR/unasked-bin")"
+  if [ -n "$ua_bin" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3939 $ua_state fixture: the stand in for the state could not be made"; fi
+  PATH="$ua_bin:$PATH" run_style_hook "$E2E" "cd $W && git push"
+  unasked_style "$ua_state"
+done
+W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main_repo both "$BAD")"
+if mmf_built "$W" guide/old.md && grep -qF -- "$BAD" "$W/app/shared.ts" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the branch's own line in app/shared.ts through one clean merge"; fi
+run_style_hook "$E2E" "cd $W && git push"
+unasked_style sha256
 
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).

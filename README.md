@@ -5061,8 +5061,8 @@ anything the merge commit holds that is in neither parent, so a conflict resolut
 slipped into a merge, is still judged; a file that conflicted is always judged, however it was
 resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`), the
 whole push is judged as before, never none of it, and a refusal says main's changes were in it and
-why. When git cannot work out the merge (it needs 2.38 or later), the push is judged more strictly
-than the whole range (see "Where git cannot be asked alone" below), and a refusal says why.
+why. When git cannot work out the merge (it needs 2.38 or later), the push is refused, and the
+refusal says why and what to do (see "Where git cannot be asked alone" below).
 
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
@@ -5132,29 +5132,42 @@ Where git cannot be asked alone (no throwaway folder, git failing when asked the
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
 range is not the strict side by itself: a line the branch puts back that main took out is in no
 diff from the pushed commit, which already held it, and it shows only against what main holds. So
-no merge is asked for there at all. The checkout is asked four history questions and nothing
-else: whether the range holds a merge, which commit of main was merged, whether the pushed commit
-already held it (the three main's hooks ask there too), and which commit both sides come from,
-which says which files main changed. The gates are then handed a
-tree that judges more than the whole range: the pushed commit's tree, except in each file main
-changed. There it keeps the pushed commit's file where HEAD holds main's (main's lines are judged
-as the branch's, as in a range judged whole), takes main's file where HEAD holds the pushed
-commit's (so what HEAD holds that main does not is judged, which is where a line put back shows),
-and holds no file where HEAD's is neither (every line of it is judged).
+no merge is asked for there at all, and none is stood in for. The checkout is asked three history
+questions and nothing else, the three main's hooks ask there too: whether the range holds a
+merge, which commit of main was merged, and whether the pushed commit already held it. Where the
+answers say the push merges main, the push is refused outright (#3939, Dan's choice on
+2026-11-29), through `ps_set_apart` like the refusal above. Every gate says that the push merges
+main and that the merge could not be worked out from the repository's objects alone, names which
+state it is, and says what to do:
 
-That tree is built by git asked alone, in the throwaway folder, or not at all. Git asked in the
-checkout runs the checkout's `post-index-change` hook on every index it writes, an index of the
-gate's own included, and the program `core.fsmonitor` names on every index it reads, so a tree
-built there is whatever those leave in the index: on 2026-11-29 the second review of pull request
-3939 put a four line hook in a checkout and the gates judged an empty diff. Where there is no
-throwaway folder (`TMPDIR` naming no folder, say), or git cannot read the trees when asked there,
-the gates are handed the empty tree instead and every file the branch holds is judged whole, which
-in practice refuses the push until the cause is gone. A SHA-256 repository is always in that
-state, because the throwaway folder says nothing of the object format. The reason is printed on
-standard error, ahead of a refusing gate's own words, because the answer that names a tree carries
-none. Where the checkout cannot say which commit of main was merged, or knows no default branch,
-the whole range is judged and the refusal says why; with no default branch known a line put back
-is still not seen, on main's hooks as here.
+- no throwaway folder (`TMPDIR` naming no folder, say): give `mktemp` a temporary folder it can
+  write in;
+- git cannot list the commits or read the history when asked there, as in a shallow clone cut
+  near the fork: `git fetch --unshallow origin`. A SHA-256 repository is always in this state,
+  because the throwaway folder says nothing of the object format, and there only a push that
+  merges nothing of the default branch gets through;
+- `git merge-tree` fails there or is missing (before git 2.38): a newer git, or a full clone.
+
+A push that merges nothing is untouched in every one of those states. The cost is that a push
+which does merge main is refused from a shallow clone cut near the fork, with a git older than
+2.38, from a SHA-256 repository, and while the temporary folder cannot be used.
+
+No tree is built in place of a merge that could not be worked out. Two were, and both were taken
+back out: the pushed commit's tree with each file both sides changed left out, and, where even
+that could not be built, the empty tree. A gate that reads added lines judges more from either.
+`check-public-assets.sh` takes its start as the state before the push, so a file left out read
+as a file that held nothing: of eighteen test pushes whose own edit removes the last reference to
+a served image, all refused by main's hooks, four were allowed (git without merge-tree, the
+reference in a file both sides changed). Those eighteen are rows of
+`test-check-public-assets.sh`, and `test-push-changes.sh` fails on any call in
+`lib/push-scope.sh` that reads, changes or writes an index or hashes a tree of its own. That
+also keeps the checkout's `post-index-change` hook and the program `core.fsmonitor` names out of
+it: on 2026-11-29 the second review of pull request 3939 put a four line hook in a checkout and
+the gates, which then built a tree through an index there, judged an empty diff.
+
+Where the checkout cannot say whether the range holds a merge or which commit of main was merged,
+or knows no default branch, the whole range is judged and the refusal says why; with no default
+branch known a line put back is still not seen, on main's hooks as here.
 
 No attribute is read for the merge asked alone, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way
