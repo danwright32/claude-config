@@ -5059,9 +5059,10 @@ commit gives (`git merge-tree`, which touches neither the index nor the working 
 main's commit subjects out of what the judge reads. What remains is the branch's own commits plus
 anything the merge commit holds that is in neither parent, so a conflict resolution, or an edit
 slipped into a merge, is still judged; a file that conflicted is always judged, however it was
-resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`) or
-git cannot work out the merge (it needs 2.38 or later), the whole push is judged as before, never
-none of it, and a refusal says main's changes were in it and why.
+resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`), the
+whole push is judged as before, never none of it, and a refusal says main's changes were in it and
+why. When git cannot work out the merge (it needs 2.38 or later), the push is judged more strictly
+than the whole range (see "Where git cannot be asked alone" below), and a refusal says why.
 
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
@@ -5079,28 +5080,44 @@ pushed file puts the branch's own change into the merged tree, so the change is 
 reads: on 2026-11-28 the review of pull request 3907 made up such a push and the test gate let it
 through, where the same push without the driver was refused. So `ps_merged_apart` asks git inside
 a throwaway git folder that holds no settings, attributes, refs, grafts or shallow file, hands it
-none of the caller's variables, and has it read and write the repository's own objects; the
-history questions around the merge go the same way. What still decides the answer from outside is
-the objects, the two names read in the checkout (HEAD and the default branch's remote tracking
-ref), and which git PATH finds. Where the range starts is asked with replace refs off, so a
-replace ref that stands HEAD in for the pushed commit cannot move the start past the branch's own
-commits.
+none of the caller's variables, and has it read and write the repository's own objects. While git
+answers there, the three history questions before the merge go the same way (whether the range
+holds a merge, which commit of main was merged, whether the pushed commit already held it), and
+what decides the answer from outside is the objects, the two names read in the checkout (HEAD and
+the default branch's remote tracking ref), and which git PATH finds. Where the range starts is
+found before any of that, in the checkout. Its first read, the commit the upstream and HEAD both
+come from, is asked with replace refs off, so a replace ref that stands HEAD in for the pushed
+commit cannot move the start past the branch's own commits. Its other reads still follow replace
+refs (#3942): on a branch rebased since its last push, one replace ref on main's newest commit
+moves the start past the branch's own commit, on main's hooks and here alike.
 
 Where git cannot be asked alone (no throwaway folder, git failing when asked there, or a commit
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
 range is not the strict side by itself: a line the branch puts back that main took out is in no
 diff from the pushed commit, which already held it, and it shows only against what main holds. So
-no merge is asked for there at all. The checkout is asked only which commit of main was merged and
-which commit both sides come from, and the gates are handed a tree that judges more than the whole
-range: the pushed commit's tree, except in each file main changed. There it keeps the pushed
-commit's file where HEAD holds main's (main's lines are judged as the branch's, as in a range
-judged whole), takes main's file where HEAD holds the pushed commit's (so what HEAD holds that
-main does not is judged, which is where a line put back shows), and holds no file where HEAD's is
-neither (every line of it is judged). The reason is printed on standard error, ahead of a refusing
-gate's own words, because the answer that names a tree carries none. Where the checkout cannot say
-which commit of main was merged, or knows no default branch, the whole range is judged and the
-refusal says why; with no default branch known a line put back is still not seen, on main's hooks
-as here.
+no merge is asked for there at all. The checkout is asked four history questions and nothing
+else: whether the range holds a merge, which commit of main was merged, whether the pushed commit
+already held it (the three main's hooks ask there too), and which commit both sides come from,
+which says which files main changed. The gates are then handed a
+tree that judges more than the whole range: the pushed commit's tree, except in each file main
+changed. There it keeps the pushed commit's file where HEAD holds main's (main's lines are judged
+as the branch's, as in a range judged whole), takes main's file where HEAD holds the pushed
+commit's (so what HEAD holds that main does not is judged, which is where a line put back shows),
+and holds no file where HEAD's is neither (every line of it is judged).
+
+That tree is built by git asked alone, in the throwaway folder, or not at all. Git asked in the
+checkout runs the checkout's `post-index-change` hook on every index it writes, an index of the
+gate's own included, and the program `core.fsmonitor` names on every index it reads, so a tree
+built there is whatever those leave in the index: on 2026-11-29 the second review of pull request
+3939 put a four line hook in a checkout and the gates judged an empty diff. Where there is no
+throwaway folder (`TMPDIR` naming no folder, say), or git cannot read the trees when asked there,
+the gates are handed the empty tree instead and every file the branch holds is judged whole, which
+in practice refuses the push until the cause is gone. A SHA-256 repository is always in that
+state, because the throwaway folder says nothing of the object format. The reason is printed on
+standard error, ahead of a refusing gate's own words, because the answer that names a tree carries
+none. Where the checkout cannot say which commit of main was merged, or knows no default branch,
+the whole range is judged and the refusal says why; with no default branch known a line put back
+is still not seen, on main's hooks as here.
 
 No attribute is read for that merge, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way

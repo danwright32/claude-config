@@ -2097,10 +2097,11 @@ ps_pushed_base() {
 #
 # Nothing is set apart, and the range is judged whole as before, when the range merges nothing,
 # when the merged default branch commit was already in the start, or when the base IS the default
-# branch (no upstream), whose merge base already starts past what was merged. The fallbacks (L93):
-# with no default branch known, or a merge git cannot work out (merge-tree missing before git 2.38,
-# or failing), the range is judged whole, never not at all. What that gets wrong is the defect
-# itself, main's changes judged as the branch's, so the answer says why, for a refusal to carry.
+# branch (no upstream), whose merge base already starts past what was merged. The fallback (L93):
+# with no default branch known the range is judged whole, never not at all. What that gets wrong
+# is the defect itself, main's changes judged as the branch's, so the answer says why, for a
+# refusal to carry. A merge git cannot work out (merge-tree missing before git 2.38, or failing)
+# is not judged whole: it is judged from the tree ps__merged_unsure builds, below, which shows more.
 # Only the default branch is set apart: a merge of any other branch brings commits the gates never
 # judged on main, and they stay in.
 #
@@ -2109,18 +2110,22 @@ ps_pushed_base() {
 # the checkout, git lets what is set there answer for it: a merge driver or a clean filter is a
 # program, and one that writes the pushed file puts the branch's own change into the tree, so the
 # change is in no diff a gate reads; a replace ref or a graft does the same by standing one object
-# or one parent in for another. So every question below that reads history or merges goes to
-# ps__alone, which asks git inside a throwaway git folder that holds no settings, attributes, refs,
-# grafts or shallow file, is handed none of the caller's variables, and reads and writes the
-# repository's own objects. Only what names a commit is read in the checkout: HEAD, and the remote
-# tracking ref of the default branch. What still decides the answer from outside is therefore the
-# objects, those two names, and which git PATH finds.
+# or one parent in for another. So in ps_merged_apart every question that reads history or merges
+# goes to ps__alone, which asks git inside a throwaway git folder that holds no settings,
+# attributes, hooks, refs, grafts or shallow file, is handed none of the caller's variables, and
+# reads and writes the repository's own objects. The checkout is asked only what HEAD, the start
+# and the default branch's remote tracking ref name, where the objects are, and whether the tree
+# the merge wrote is there. While git answers alone, what decides the answer from outside is
+# therefore the objects, those names, and which git PATH finds.
 #
 # Where git cannot be asked alone (no throwaway folder, or a commit the merge needs that the
 # objects do not hold, as in a shallow clone cut above it, whose shallow file is one more local
-# file not read), the range is never set apart on an answer the checkout could have shaped. It is
-# judged from a tree that shows more than the pushed commit does (ps__merged_unsure, below), or
-# whole where the checkout cannot say which commit of main was merged.
+# file not read), ps__merged_unsure, below, answers. It asks for no merge. It asks the checkout
+# four history questions, so a graft, a replace ref or a shallow file can shape those, as they
+# shape the same questions for a gate that never asked alone. The tree it hands the gates is built
+# by git asked alone or not built: it shows more than the pushed commit does, or it is the empty
+# tree, and the range is judged whole only where the checkout cannot say which commit of main was
+# merged.
 #
 # Prints one line, and nothing when there is nothing to set apart:
 #   apart <tree> <commit>   diff the range from <tree>; <commit> is the default branch commit merged
@@ -2179,18 +2184,20 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
 # ---- where git cannot be asked alone (claude-config#3908) ----
 # Judging the range whole is not the strict side by itself. A change of the branch's own that puts
 # back what main took out is in no diff from the pushed commit, which already held it; it is seen
-# only against what main holds. So where git cannot be asked alone, no merge is asked for at all:
-# the checkout is asked only which commit of main was merged and which commit both sides come
-# from, and the gates are handed a tree that judges MORE than a range judged whole. It is the
-# pushed commit's tree, except in each file main changed:
+# only against what main holds. So where git cannot be asked alone, no merge is asked for at all.
+# The checkout is asked whether the range holds a merge, which commit of main was merged, whether
+# the start already held it, and which commit both sides come from, and the gates are handed a
+# tree that judges MORE than a range judged whole. It is the pushed commit's tree, except in each
+# file main changed:
 #   where HEAD holds main's file, the pushed commit's file stays: main's lines there are judged as
 #     the branch's, exactly as in a range judged whole;
 #   where HEAD holds the pushed commit's file, main's file stands in: what HEAD holds that main
 #     does not is judged, which is where a line put back shows;
 #   where HEAD's file is neither, there is no file: every line HEAD's file holds is judged.
 # So a diff from that tree adds every line the range adds, and every line HEAD holds that main's
-# commit lacks in a file main changed. `apart` carries no reason, so the reason goes to standard
-# error, where a refusing gate's own words follow it; nothing else in this file writes there.
+# commit lacks in a file main changed. Where that tree cannot be built by git asked alone, the
+# gates are handed the empty tree, and every file HEAD holds is judged. `apart` carries no reason,
+# so the reason goes to standard error, where a refusing gate's own words follow it.
 #
 # Where the checkout cannot say which commit of main was merged, the range is judged whole with
 # the reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.

@@ -39,7 +39,7 @@
 # sets, in <work>'s own git settings and .git/info/attributes, a merge driver that answers every
 # merge of <path> with the file as HEAD holds it. The merge a push gate makes to set main apart
 # then gives back a tree already holding whatever the branch did to <path>, so the branch's own
-# line is in no diff the gate reads: the push the review of pull request 3907 made up, its r35.
+# line is in no diff the gate reads (claude-config#3908).
 #
 #   mmf_built <work> <main path> : 0 when the fixture holds what the cases rest on: the branch
 #                                  tracks origin/feat, main's file is in its tree, and exactly one

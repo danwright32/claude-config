@@ -742,8 +742,8 @@ want_rc 2 "#3908 the same push is refused with a merge driver set that writes th
 want_says "src/shared.ts:3: for now:" "#3908 and the refusal still names the branch's own line"
 case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
 
-# Where git cannot be asked alone for that merge, judging the range whole is not enough (pull request
-# 3939, first review). Main takes a deferral out of old/keep.ts and the branch's merge commit puts
+# Where git cannot be asked alone for that merge, judging the range whole is not enough. Main
+# takes a deferral out of old/keep.ts and the branch's merge commit puts
 # it back: the pushed commit held the line and so does HEAD, so no diff between those two has it,
 # and only the merge shows it. Every commit carries one time, so in the shallow clone the walk
 # asked alone always runs into the cut.
@@ -807,8 +807,8 @@ want_says "old/keep.ts:2: for now:" "#3939 in the shallow clone the refusal name
 want_says "could not set apart what the merge of main brought in from what this branch changed: git merge-tree could not work out the merge" "#3939 in the shallow clone the refusal says why the push is judged more strictly"
 
 # A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
-# branch's own unpushed commit, so its deferral was read by nothing (pull request 3939, the first
-# review's rows a20 and a28). The start is found with replace refs off.
+# branch's own unpushed commit, so its deferral was read by nothing. The start is found with
+# replace refs off.
 W="$(mk_merged_main m3939r both "// the retry is good enough for now")"
 git -C "$W" replace "$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
 if mmf_built "$W" guide/old.md && [ -n "$(git -C "$W" for-each-ref refs/replace/ 2>/dev/null)" ] \
@@ -823,10 +823,10 @@ run_push "$W" "git push" "GIT_REPLACE_REF_BASE=refs/alt/"
 want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE names: the push is refused"
 want_says "src/shared.ts:3: for now:" "#3939 and that refusal names the branch's own line"
 
-# A repository whose objects are SHA-256 (pull request 3939, the first review's row a43). Git asked
-# alone reads no object there, so the push is judged more strictly: main's line is read as the
-# branch's and the refusal says why. Main's hooks allow this push. This row records the stricter
-# answer given today; whether to teach the throwaway folder the object format is not decided here.
+# A repository whose objects are SHA-256. Git asked alone reads no object there and builds no
+# tree, so every file the branch holds is judged: main's line is read as the branch's and the
+# refusal says why. Main's hooks allow this push. This row records the stricter answer given
+# today; whether to teach the throwaway folder the object format is not decided here.
 W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939h clean)"
 if mmf_built "$W" guide/old.md && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 fixture builds" ok
 else check "#3939 SHA-256 fixture builds" "the repository was meant to hold SHA-256 objects and main's guide through one merge"; fi

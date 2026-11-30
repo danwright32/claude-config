@@ -460,7 +460,7 @@ whole_case "a git that cannot find a merge base" "could not be read from this re
 # A shallow clone cut just below the commit the branch forks from. Git asked plainly reads the
 # clone's shallow file and stops at the cut. The merge asked alone reads no shallow file, a local
 # file that says where history ends, so it looks for the commit below the cut, does not find it,
-# and the checkout's merge is used only to judge more.
+# and no merge is asked for anywhere: the range is judged from the tree that shows more.
 SH="$TMPROOT/shallow"
 if git clone -q --depth 4 --branch feat "file://$T/work" "$SH/work" >/dev/null 2>&1 \
    && git -C "$SH/work" update-ref refs/remotes/origin/main "$M" \
@@ -476,7 +476,7 @@ else
   no "#3908 fixture: the shallow clone was meant to hold the pushed commit and main's, lack the first commit, and still give the plain merge when git is asked plainly"
 fi
 
-# ---- two things the first review's mutants showed no row held (pull request 3939) --------------------
+# ---- the start named another way, and a throwaway folder that cannot be entered ----------------------
 # The start is handed in as whatever names the commit, here a tag object. Asked alone git knows no
 # name, so the start is made a commit id first; without that the merge could not be asked alone.
 TAGW="$TMPROOT/tag.work"; cp -R "$T/work" "$TAGW"
@@ -497,7 +497,7 @@ esac
 if [ -z "$(ls -A "$LEAK" 2>/dev/null)" ]; then ok
 else no "#3939 a throwaway folder that cannot be entered is removed, not left behind (left: $(ls -A "$LEAK" | tr '\n' ' '))"; fi
 
-# ---- where the range starts is not moved by a replace ref (pull request 3939, rows a20 and a28) ------
+# ---- where the range starts is not moved by a replace ref ---------------------------------------------
 # The gates find the start of the range before they ask for the merge. A replace ref that makes the
 # pushed commit read as HEAD moved that start past the branch's own commit, so its edit was before
 # the range and no gate read it.
@@ -517,7 +517,7 @@ s_r02() { git update-ref "refs/other/$START" "$HEADC"; }
 start_case "a replace ref putting HEAD in place of the pushed commit" s_r01
 start_case "the same replace ref under the namespace GIT_REPLACE_REF_BASE names" s_r02 "GIT_REPLACE_REF_BASE=refs/other/"
 
-# ---- a git that could not answer has not said the range merges nothing (pull request 3939) -----------
+# ---- a git that could not answer has not said the range merges nothing --------------------------------
 # The first question asked alone is whether the range holds a merge. A git that fails there used to
 # read as "no merge": the range was judged whole and no reason was given.
 LONEALL="$TMPROOT/loneall"; mkdir -p "$LONEALL"

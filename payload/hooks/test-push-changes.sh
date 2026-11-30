@@ -364,6 +364,28 @@ case "$(merge_calls "$SCAN")" in
   *) no "#3908 the merge scan does not read a library once a hook names it: $(merge_calls "$SCAN")" ;;
 esac
 
+# Where git cannot be asked alone no merge is asked for, and the tree the push is judged from is
+# built through an index. Git asked in the checkout runs the checkout's hook on every index it
+# writes, so in lib/push-scope.sh every call that reads a tree into an index, changes one or
+# writes one out goes through ps__alone as well. The option of merge-tree that shares a name with
+# one of them is not such a call.
+index_calls() {   # $1 = a file: its lines that run read-tree, update-index or write-tree, comments left out
+  awk '/(git|ps__alone)[^|;]*[[:space:]](read-tree|update-index|write-tree)([[:space:]]|[)"]|$)/ && $0 !~ /^[[:space:]]*#/ { sub(/^[[:space:]]+/, ""); print }' "$1"
+}
+found="$(index_calls "$DIR/lib/push-scope.sh")"
+if [ "$(awk 'END { print NR }' <<< "$found")" = 3 ]; then ok
+else no "#3908 lib/push-scope.sh builds its tree with three index calls, one each of read-tree, update-index and write-tree: $found"; fi
+outside="$(awk 'index($0, "ps__alone \"$dir\" \"$objs\" ") == 0 { print }' <<< "$found")"
+if [ -n "$found" ] && [ -z "$outside" ]; then ok
+else no "#3908 an index call in lib/push-scope.sh is asked in the checkout, where a hook answers for git: $outside"; fi
+# The scan is seen to fire on a call asked in the checkout, and to leave merge-tree's option alone.
+printf '%s\n' '# git read-tree in a comment is not a call' 'git read-tree "$start"' 'ps__alone "$dir" "$objs" read-tree "$start"' \
+  't="$(GIT_INDEX_FILE="$idx" git write-tree)"' 'out="$(git merge-tree --write-tree "$a" "$b")"' > "$SCAN/index-calls.sh"
+found="$(index_calls "$SCAN/index-calls.sh")"
+outside="$(awk 'index($0, "ps__alone \"$dir\" \"$objs\" ") == 0 { print }' <<< "$found")"
+if [ "$outside" = 'git read-tree "$start"'$'\n''t="$(GIT_INDEX_FILE="$idx" git write-tree)"' ]; then ok
+else no "#3908 the index scan finds a call asked in the checkout, and neither a comment, a call asked alone, nor merge-tree's option: $outside"; fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
