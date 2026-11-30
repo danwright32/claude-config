@@ -1244,6 +1244,12 @@ case "$HIST_ANS" in
   *"Asked here, git says this push merges "*" at commit "*) ok ;;
   *) no "#3939 h13: the refusal says the checkout reads the push as merging main (got: ${HIST_ANS:-nothing})" ;;
 esac
+# Where git cannot be asked alone and the checkout sees no merge in the range, there is nothing to
+# set apart: the range is no merge judged whole, and no default branch is said to be missing.
+hist_ids "$HN"
+ans="$(cd "$HN/work" && env "HOME=$HOME" "PATH=$PATH_BASE" "TMPDIR=$TMPROOT/nowhere" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$H_S" 2>&1)"
+if [ ! -e "$TMPROOT/nowhere" ] && [ -z "$ans" ]; then ok
+else no "#3939 a push that never merged main, TMPDIR naming no folder: there is nothing to set apart and nothing judged whole (got: $ans)"; fi
 
 echo
 echo "passed: $pass, failed: $fail"
