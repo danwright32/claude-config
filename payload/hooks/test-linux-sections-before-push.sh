@@ -635,8 +635,8 @@ done
 #     The stand-in is told which Linux runs never finish and which fail: those whose base shows
 #     nothing as changed (the run by short names here, whose base is the pushed commit), those
 #     whose base shows the branch's change (the run by full names), or both. A run that never
-#     finishes waits for a file nothing writes, so only a stop ends it; the ceiling and the folder
-#     check end one that a broken stop left behind.
+#     finishes waits for a file nothing writes, so only a stop ends it; the ceiling only a hang
+#     reaches (lib/hang-wait.sh) and the folder check end one that a broken stop left behind.
 TWO_LOG="$TMPROOT/two.log"; TWO_NEVER="$TMPROOT/two.never"; TWO_FAIL="$TMPROOT/two.fail"
 two_audit(){   # $1 = the repository
   cat > "$1/tests/audit-changed-sections.sh" <<AUDIT
@@ -646,7 +646,8 @@ kind=unchanged
 echo "started \$kind" >> "$TWO_LOG"
 case " \$(cat "$TWO_NEVER" 2>/dev/null) " in
   *" \$kind "*)
-    n=0; while [ -d "$TMPROOT" ] && [ ! -e "$TWO_LOG.release" ] && [ "\$n" -lt 60 ]; do sleep 1; n=\$((n + 1)); done
+    . "$DIR/lib/hang-wait.sh" || exit 9
+    hang_wait '[ ! -d "$TMPROOT" ] || [ -e "$TWO_LOG.release" ]'
     echo "never stopped \$kind" >> "$TWO_LOG" ;;
 esac
 case " \$(cat "$TWO_FAIL" 2>/dev/null) " in
