@@ -81,14 +81,17 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906). With
-# no repository found the shell stands outside one, and the call goes on as one run.
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906). The
+# repository is handed over by its top, which is empty when none was found: the shell may then
+# stand in some other checkout, which is not the push's, and the call goes on as one run.
 # It asks for both: a refusal here is the audit's report about the base it was handed, and by short
 # names that base can be the pushed commit itself, against which nothing shows as changed. So the
 # run by full names is made even after a refusal by short names, and is the one reported when it
 # refuses too.
+top=""
+[ -z "$repo_dir" ] || top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
 PS_BASE_BOTH=1
-ps_base_readings "$payload" 300
+ps_base_readings "$payload" 300 "$top"
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote

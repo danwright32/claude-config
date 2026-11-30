@@ -792,6 +792,23 @@ else
   echo "SUITE-PART-UNMEASURED the linux gate's pair of runs against its declared timeout: no hooks block beside this copy of the hooks"
 fi
 
+# --- a push whose repository cannot be resolved is judged once, from its words alone. The hook's
+#     own directory is not the push's, so a checkout the hook happens to stand in is never read for
+#     two readings of a base (claude-config#3906). The hook is started inside the checkout above,
+#     whose base reads two ways, with a command whose repository it cannot resolve.
+runin(){   # $1 = the directory the hook stands in   then as runwith   -> fills $OUT and $RC
+  local where="$1"; shift
+  ( cd "$where" && runwith "$@"; printf '%s' "$RC" > "$OUTFILE.rc" )
+  RC="$(cat "$OUTFILE.rc" 2>/dev/null)"; OUT="$(cat "$OUTFILE" 2>/dev/null || true)"
+}
+runin "$R41" "$R13" 'cd "$SCRATCH_NOT_EXPANDED" && git push origin main'
+two_check "no repository resolved, pushing main from inside another checkout: still refused" "$([ "$RC" = 2 ] && has_text "$OUT" 'could not tell which repository' || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "no repository resolved: and the refusal says nothing of two readings of a checkout that is not the push's" "$(no_text "$OUT" 'two readings')"
+# With nowhere to keep two runs, a gate that read the other checkout would refuse this push over
+# that checkout's readings; judged once, it has nothing to say about a branch that is not main.
+runin "$R41" "$R13" 'cd "$SCRATCH_NOT_EXPANDED" && git push origin feature' TMPDIR="$TMPROOT/no-such-folder"
+two_check "no repository resolved, pushing a branch: let through with nothing said, as one run" "$([ "$RC" = 0 ] && [ -z "$OUT" ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

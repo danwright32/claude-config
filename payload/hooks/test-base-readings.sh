@@ -183,7 +183,8 @@ cat > "$T/hook.sh" <<'HOOK'
 payload="$(cat)"
 cd "$BR_REPO" || exit 9
 [ -z "${BR_BOTH-}" ] || PS_BASE_BOTH=1
-ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}
+if [ -n "${BR_NODIR-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-30}" ""
+else ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}; fi
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
 [ -z "${BR_TOLD-}" ] || echo "$mode $(ps_reading_seconds || echo nothing)" >> "$BR_TOLD"
@@ -278,6 +279,10 @@ has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stop
 lacks "$LOG" "never stopped" "and that run was ended by the stop too"
 run_hook "$LOCAL" BR_AFTER=1
 is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is judged once"
+# A gate that hands over the repository's directory and has none hands over nothing: the checkout
+# the hook stands in is not the push's, and is not read in its place.
+run_hook "$LOCAL" BR_NODIR=1
+is "$RC $LOG $OUT" "0 ran one, out one" "a hook that found no repository and says so is judged once, wherever it stands"
 run_hook "$T" BR_REFUSE=one
 is "$RC $LOG" "2 ran one," "outside a repository there is no base to read two ways, and the hook goes on by itself"
 # A denial on standard output is a refusal, and an error exit of the other reading, which Claude

@@ -2383,8 +2383,9 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # ps_base_readings <payload> <limit> [after | <directory>]
 # Called by every hook that reads the base of a push, once it stands in the repository (or handed
 # the repository's directory) and before it reads a base. Returns 0 to carry on as one run: in a run
-# that is already one of the two readings, where the two agree, outside a work tree, and in a hook
-# that runs after the command, which has nothing left to refuse and reads by full names alone.
+# that is already one of the two readings, where the two agree, outside a work tree, handed an
+# empty directory by a gate that found no repository, and in a hook that runs after the command,
+# which has nothing left to refuse and reads by full names alone.
 # Otherwise it runs the hook's own file once under each reading, by short names and then by full
 # names, and never returns. The two share the hook's time limit, each stopped at what is left of
 # it and told that number (ps_reading_seconds), and a run that could not be started or did not
@@ -2408,10 +2409,13 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # whatever the run by short names answered. Only the gate's own line sets it: the name is taken out
 # of the environment when this library loads.
 ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
-  local payload="${1-}" limit="${2-}" dir="${3:-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs
+  local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs
   local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out
   [ -z "${PS__BASE_READING-}" ] || return 0
   [ "$dir" != after ] || return 0
+  # A directory handed over empty is the gate saying it found no repository for the push. The
+  # directory the hook stands in is not the push's, so it is not read in its place.
+  [ -n "$dir" ] || return 0
   [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 0
   ( cd "$dir" 2>/dev/null && ps__readings_agree ) && return 0
   name="${hook##*/}"
