@@ -1473,6 +1473,29 @@ PY
   locals_work="$(python3 -B "$T/locals.py" "$DIR/slack_drafts_only_gate.py" "$CS" "$T/locals" 2>&1)"
   check "a name set on another line is settled without copying and reading the whole text again, and what the walk knows is unchanged (#3406)" "$locals_work"
 
+  # The lookup asked directly at a line's two edges, which no span sh_locals makes can reach: a
+  # command's span stops at its separator. A span that takes the line break in front of a line
+  # joins the line to the one above, here a comment, so the cut text no longer assigns the name.
+  cat > "$T/locals-edges.py" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+ABOVE, BELOW = "# note\nx=2\n", "x=2\ny=1\n"
+wrong = []
+for text, span, want, what in (
+        (ABOVE, (2, 6), True, "a span that stops at the line break before the line leaves the line whole"),
+        (ABOVE, (2, 7), False, "a span that takes the line break before the line joins it to the comment above"),
+        (BELOW, (3, 4), False, "a span that starts on the line break after the line reaches the line"),
+        (BELOW, (4, 5), True, "a span that starts past the line break after the line leaves the line whole")):
+    got = gate.sh_assigned_past(text, "x", [span])
+    if bool(got) is not want:
+        wrong.append("%s, so the answer for %r less %r must be %s and was %r" % (what, text, span, want, got))
+print("; ".join(wrong) or "ok")
+PY
+  locals_edges="$(python3 -B "$T/locals-edges.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+  check "the lookup says a name is set elsewhere only where no span reaches that line or the line breaks around it (#3406)" "$locals_edges"
+
   cat > "$T/cost.py" <<'PY'
 import json, os, re, resource, statistics, subprocess, sys, tempfile, time
 hook, cs, ceiling = sys.argv[1], sys.argv[2], float(sys.argv[3])
