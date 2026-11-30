@@ -191,7 +191,7 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   // The checkout sets how a merge combines files, or names a merge driver for the file.
   const settings = `/w/slate ${MERGE_SETTINGS}`
   // The merge options a checkout sets for a head on no branch apply to this merge, a strategy among them.
-  for (const said of ['merge.default mine\n', 'pull.twohead ours\n', 'branch.HEAD.mergeoptions -s ours\n', '', 'throws', 'truncated', { fails: 'fatal: bad config line 3' }] as const) {
+  for (const said of ['merge.default mine\n', 'pull.twohead ours\n', 'branch.HEAD.mergeoptions -s ours\n', '', 'throws', 'truncated', { fails: 'fatal: bad config line 3' }, { fails: 'warning: unable to access a config file: Permission denied', code: 1 }] as const) {
     w.gitSays[settings] = said
     await held(`merge settings: ${JSON.stringify(said)}`)
   }
@@ -224,6 +224,25 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   w.gitSays[log] = `${TIP}\0pull origin main: fast-forward\n`
   expect(await merge()).toBe('')
   expect(w.ran.length).toBe(3)
+})
+
+test('#3932: on a detached head every look changing file a merge brings is asked for its merge driver, and one driver holds the merge', withKit, async ($, on) => {
+  const SECOND = 'app/page.module.css'
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n', [`/w/slate/${SECOND}`]: 'b{}\n' } })
+  knows(w, 'origin/main', TIP)
+  detached(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = `M\0${LOOK_FILE}\0M\0${SECOND}\0M\0docs/notes.md\0`
+  const both = `/w/slate ${ATTRS} ${LOOK_FILE} ${SECOND}`
+  const attr = (file: string, value = 'unspecified') => `${file}\0merge\0${value}\0`
+  // The first file has no driver and the second has one: asked about the first alone, the merge would run.
+  w.gitSays[both] = attr(LOOK_FILE) + attr(SECOND, 'mine')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge --no-ff --no-commit origin/main' }))).toContain(NO_BRANCH)
+  expect(w.ran).toEqual([])
+  w.gitSays[both] = attr(LOOK_FILE) + attr(SECOND)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge --no-ff --no-commit origin/main' }))).toBe('')
+  expect(w.ran.length).toBe(1)
+  expect(w.gitRuns.filter(g => g.includes(' check-attr '))).toEqual([`git -C ${both}`, `git -C ${both}`])
+  expect(w.logged.filter(l => l.text.includes('into a detached head') && l.text.includes(`${LOOK_FILE}, ${SECOND}`)).length).toBe(1)
 })
 
 test('#3932: a plain merge is git, the folder it runs in, recording options and one name, and nothing else', () => {

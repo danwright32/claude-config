@@ -210,10 +210,10 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   const blobs: Record<string, string> = { ...(init.blobs ?? {}) }
   // What git answers the questions the guard asks before a move (#3279), by the checkout and the
   // words after it (`/w/slate rev-parse --verify --quiet main^{commit}`): what it prints, or `fails`
-  // with what it says. A question a test did not answer is a name git does not know: silent, exit 1,
-  // for rev-parse --verify --quiet, nothing listed for for-each-ref, no setting found (silent, exit 1)
-  // for config, and exit 128 for the rest.
-  const gitSays: Record<string, string | { fails: string } | 'throws' | 'truncated'> = {}
+  // with what it says, exiting 128 or with `code`. A question a test did not answer is a name git does
+  // not know: silent, exit 1, for rev-parse --verify --quiet, nothing listed for for-each-ref, no
+  // setting found (silent, exit 1) for config, and exit 128 for the rest.
+  const gitSays: Record<string, string | { fails: string; code?: number } | 'throws' | 'truncated'> = {}
   const ran: { tool: string; input: Record<string, unknown> }[] = []
   const asked: Asked[] = []
   const dialog: Dialog = {}
@@ -278,7 +278,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
       if (said === 'throws') throw new Error('spawn git ENOENT')
       if (said === 'truncated') return { value: { exitCode: 0, stdout: 'M\0', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
       if (typeof said === 'string') return ok(said)
-      if (said !== undefined) return { value: { exitCode: 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
+      if (said !== undefined) return { value: { exitCode: said.code ?? 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
       if (question === 'for-each-ref') return ok('')
       // `git config --get-regexp` with no setting matching says nothing and exits 1 (git 2.51.1, measured for #3932).
       const silent = question === 'rev-parse' || question === 'config'
