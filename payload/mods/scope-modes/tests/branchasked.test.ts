@@ -1,0 +1,244 @@
+import { describe, expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import {
+  BRANCH_ANSWERS,
+  CLEANUP_ANSWERS,
+  MAX_REASON,
+  PR_ANSWERS,
+  branchQuestion,
+  chosen,
+  cleanBranchSaid,
+  cleanupQuestion,
+  leaveBranchSaid,
+  notAnswered,
+  optionsFor,
+  prAnswersSaid,
+  prQuestion,
+  readBranchState,
+  readCleanupState,
+  recommendFault,
+  stateLines,
+  type BranchState,
+  type Run,
+} from '../hooks/branchasked.ts'
+
+// #3966: the questions winding down asks about a branch or a pull request. Here git and GitHub answer
+// as each test says; tests/test-winddown-branch-state.sh reads the same states from repositories it
+// builds, since a mod's test cannot start a process.
+
+type Gh = { prs: { number: number; state: string }[] } | { fails: string }
+type Canned = {
+  /** `git branch --list`, as git prints it. */
+  list?: string
+  trees?: string
+  status?: string | { fails: string }
+  /** GitHub's commit for the branch, 'none' where it has no such branch, or why it could not be asked. */
+  remote?: { sha: string } | 'none' | { fails: string }
+  tip?: string
+  ahead?: string
+  gh?: Gh
+}
+const runOf = (c: Canned = {}): Run => async argv => {
+  const ok = (stdout = '') => ({ exitCode: 0, stdout, stderr: '' })
+  const fail = (exitCode: number, stderr = '') => ({ exitCode, stdout: '', stderr })
+  if (argv[0] === 'gh') {
+    const gh = c.gh ?? { prs: [] }
+    return 'fails' in gh ? fail(1, gh.fails) : ok(JSON.stringify(gh.prs))
+  }
+  if (argv.includes('--show-current')) return ok('main\n')
+  if (argv.includes('--list')) return ok(c.list ?? '+ fix-a\n')
+  if (argv.includes('worktree')) return ok(c.trees ?? 'worktree /repo\nHEAD 111\nbranch refs/heads/main\n\nworktree /repo/wt\nHEAD aaa\nbranch refs/heads/fix-a\n')
+  if (argv.includes('status')) return typeof c.status === 'object' ? fail(128, c.status.fails) : ok(c.status ?? '')
+  if (argv.includes('ls-remote')) return c.remote === 'none' ? fail(2) : typeof c.remote === 'object' && 'fails' in c.remote ? fail(128, c.remote.fails) : ok(`${typeof c.remote === 'object' ? c.remote.sha : 'aaa'}\trefs/heads/fix-a\n`)
+  if (argv.includes('rev-parse')) return ok(`${c.tip ?? 'aaa'}\n`)
+  if (argv.includes('rev-list')) return ok(`${c.ahead ?? '0'}\n`)
+  return fail(1, `unexpected: ${argv.join(' ')}`)
+}
+const read = (c: Canned = {}, branch = 'fix-a') => readBranchState(runOf(c), { root: '/repo' }, 'o/r', branch)
+const lines = (s: BranchState) => stateLines(s).join('\n')
+const REC = { recommend: 'Clean it up', reason: 'its work is merged and nothing is left on it' }
+const ask = (state: BranchState, files: string[] = []) => {
+  const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state, files, ...REC })
+  if ('fault' in d) throw new Error(d.fault)
+  return d.question
+}
+
+describe('R3: the branch state in the question is read from git and GitHub', () => {
+  test('a branch committed and pushed, with no pull request', async () => {
+    const s = await read()
+    expect(s).toEqual({ here: true, worktree: '/repo/wt', uncommitted: [], unpushed: 0, pr: null })
+    expect(lines(s)).toBe(['- On this Mac: the branch is here, with a worktree at /repo/wt.', '- Not committed: nothing.', '- Not pushed: nothing, GitHub has every commit.', '- Pull request: none.'].join('\n'))
+  })
+
+  test('files not committed are counted and named from the worktree on the branch', async () => {
+    const s = await read({ status: ' M a.txt\n?? notes.md\n' })
+    expect(s.uncommitted).toEqual(['a.txt', 'notes.md'])
+    expect(lines(s)).toContain('- Not committed: 2 files (a.txt, notes.md).')
+  })
+
+  test('commits not pushed are counted against GitHub, and a branch never pushed is said so', async () => {
+    expect(lines(await read({ remote: { sha: 'bbb' }, ahead: '2' }))).toContain('- Not pushed: 2 commits.')
+    expect(lines(await read({ remote: { sha: 'bbb' }, ahead: '1' }))).toContain('- Not pushed: 1 commit.')
+    // GitHub's commit is one this Mac cannot count from: said as a difference, never as nothing.
+    expect(lines(await read({ remote: { sha: 'bbb' }, ahead: '0' }))).toContain('- Not pushed: the branch on GitHub differs from the one here.')
+    const never = await read({ remote: 'none', list: '  fix-a\n', trees: 'worktree /repo\nbranch refs/heads/main\n' })
+    expect(never.unpushed).toBe('not on GitHub')
+    expect(lines(never)).toContain('- Not pushed: the whole branch, which is not on GitHub.')
+    expect(lines(never)).toContain('- On this Mac: the branch is here, with no worktree.')
+  })
+
+  test('an open pull request and a merged one are read from GitHub, the open one first', async () => {
+    expect(lines(await read({ gh: { prs: [{ number: 40, state: 'OPEN' }] } }))).toContain('- Pull request: #40, open.')
+    expect(lines(await read({ gh: { prs: [{ number: 40, state: 'MERGED' }] } }))).toContain('- Pull request: #40, merged.')
+    expect(lines(await read({ gh: { prs: [{ number: 39, state: 'CLOSED' }] } }))).toContain('- Pull request: #39, closed without merging.')
+    expect((await read({ gh: { prs: [{ number: 38, state: 'MERGED' }, { number: 41, state: 'OPEN' }] } })).pr).toEqual({ number: 41, state: 'OPEN' })
+  })
+
+  test('a fact that cannot be read is said as not read, never as nothing', async () => {
+    const text = lines(await read({ remote: { fails: 'fatal: unable to access origin' }, gh: { fails: 'error connecting to api.github.com' }, status: { fails: 'fatal: not a work tree' } }))
+    expect(text).toContain('- Not pushed: could not be read (fatal: unable to access origin).')
+    expect(text).toContain('- Pull request: could not be read (error connecting to api.github.com).')
+    expect(text).toContain('- Not committed: could not be read (fatal: not a work tree).')
+    expect(text).not.toContain('nothing')
+    expect(text).not.toContain('none')
+  })
+
+  test('with no checkout to read, every fact of this Mac says why, and a branch not here has nothing to compare', async () => {
+    const s = await readBranchState(runOf(), { unread: 'it is in another repository than this checkout' }, 'o/other', 'fix-a')
+    expect(lines(s)).toBe(
+      ['- On this Mac: could not be read (it is in another repository than this checkout).', '- Not committed: could not be read (it is in another repository than this checkout).', '- Not pushed: could not be read (it is in another repository than this checkout).', '- Pull request: none.'].join('\n'),
+    )
+    const absent = await read({ list: '' }, 'no-such-branch')
+    expect(absent.here).toBe(false)
+    expect(lines(absent)).toContain('- Not pushed: nothing to compare, as the branch is not on this Mac.')
+  })
+
+  test('the cleanup question reads the branch the files are on and whether the new branch exists', async () => {
+    expect(await readCleanupState(runOf({ list: '' }), '/repo', 'chore/readings')).toEqual({ on: 'main', exists: false })
+    expect(await readCleanupState(runOf({ list: '  chore/readings\n' }), '/repo', 'chore/readings')).toEqual({ on: 'main', exists: true })
+  })
+})
+
+const STATE: BranchState = { here: true, worktree: '/repo/wt', uncommitted: [], unpushed: 0, pr: null }
+
+describe('R1: every question carries the recommended answer and why', () => {
+  for (const [tool, answers] of [['leave_branch', BRANCH_ANSWERS], ['leave_pr_open, open', PR_ANSWERS.OPEN], ['leave_pr_open, closed', PR_ANSWERS.CLOSED], ['open_cleanup_branch', CLEANUP_ANSWERS]] as const)
+    test(`${tool}: a call with no recommendation, one that is no answer of the question, or no reason is refused, saying what to pass`, () => {
+      const pass = `Pass recommend, the answer you recommend to Dan, as exactly "${answers[0]}" or "${answers[1]}", and reason, one or two plain sentences (at most 160 characters) saying why you recommend it.`
+      expect(recommendFault({ why: 'another session stands on it' } as never, answers)).toBe(`This question is asked only with a recommendation. ${pass}`)
+      expect(recommendFault({ recommend: 'Whatever is best', reason: 'r' }, answers)).toBe(`"Whatever is best" is not an answer this question offers. ${pass}`)
+      expect(recommendFault({ recommend: answers[1] }, answers)).toBe(`This question is asked only with the reason for the recommendation. ${pass}`)
+      expect(recommendFault({ recommend: answers[0], reason: 'x'.repeat(MAX_REASON + 1) }, answers)).toBe(`The reason is 161 characters, and at most 160 are shown beside the answers. ${pass}`)
+      // Either answer is recommended as easily as the other, and is drawn first and marked.
+      for (const a of answers) {
+        expect(recommendFault({ recommend: a, reason: 'x'.repeat(MAX_REASON) }, answers)).toBeUndefined()
+        expect(optionsFor(answers, a)).toEqual([`${a} (Recommended)`, answers.find(x => x !== a) as string])
+      }
+    })
+
+  test('each question shows the recommendation and its reason above what the answers do', () => {
+    expect(ask(STATE)).toContain('Claude recommends "Clean it up": its work is merged and nothing is left on it.\nLeave it as it is: ')
+    const pr = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', branch: 'fix-31', branchState: STATE, recommend: 'Leave it open', reason: 'Denys reviews it on Monday' })
+    expect('question' in pr && pr.question).toContain('Claude recommends "Leave it open": Denys reviews it on Monday.\nLeave it open: ')
+    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: ['readings.csv'], state: { on: 'main', exists: false }, recommend: 'Do not', reason: 'the reading is a job of its own' })
+    expect('question' in c && c.question).toContain('Claude recommends "Do not": the reading is a job of its own.\nOpen it: ')
+  })
+})
+
+describe('R2: each answer says what it does to the branch on this Mac, its worktree and the branch on GitHub', () => {
+  test('leave_branch, with no pull request', () => {
+    expect(leaveBranchSaid(STATE, [])).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.')
+    expect(cleanBranchSaid(STATE)).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.',
+    )
+  })
+
+  test('leave_branch, by the pull request read: merged, open, closed and unread each say what happens on GitHub', () => {
+    const merged: BranchState = { ...STATE, pr: { number: 40, state: 'MERGED' } }
+    expect(leaveBranchSaid(merged, [])).toBe('Leave it as it is: The branch and its worktree stay on this Mac. The branch on GitHub is still deleted, as pull request #40 is merged.')
+    expect(cleanBranchSaid(merged)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
+    const open: BranchState = { ...STATE, worktree: null, pr: { number: 40, state: 'OPEN' } }
+    expect(leaveBranchSaid(open, [])).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #40.')
+    expect(cleanBranchSaid(open)).toBe('Clean it up: Claude deletes the branch on this Mac. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
+    expect(cleanBranchSaid({ ...STATE, pr: { number: 40, state: 'CLOSED' } })).toContain('Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.')
+    expect(cleanBranchSaid({ ...STATE, pr: { unread: 'no network' } })).toContain('Whether the branch on GitHub is deleted depends on its pull request, which could not be read.')
+  })
+
+  test('leave_branch names what deleting would lose, from the state read, and the files a leave answer covers', () => {
+    const risky: BranchState = { ...STATE, uncommitted: ['notes.md'], unpushed: 3 }
+    expect(cleanBranchSaid(risky)).toContain(' Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.')
+    expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toContain(' Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.')
+    expect(cleanBranchSaid(STATE)).not.toContain('loses')
+    expect(leaveBranchSaid(risky, ['notes.md'])).toContain(' It also stops waiting for notes.md to be committed, and a change to any other file asks again.')
+  })
+
+  test('leave_pr_open: leaving deletes nothing, and merging or reopening ends with the branch deleted in both places', () => {
+    expect(prAnswersSaid('OPEN')).toEqual([
+      'Leave it open: nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it. Winding down stops waiting on it until it is pushed to again.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it.',
+    ])
+    expect(prAnswersSaid('CLOSED')).toEqual([
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it. Winding down stops waiting on it unless it is reopened.',
+      'Reopen it: Claude reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it.',
+    ])
+  })
+
+  test('open_cleanup_branch: opening names the branch made, its pull request and its deletion, and declining names what stays', () => {
+    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: ['readings.csv', 'log.md'], state: { on: 'main', exists: false }, recommend: 'Open it', reason: 'finishing needs the reading committed' })
+    expect('question' in c && c.question).toBe(
+      [
+        'Open the branch chore/readings to commit 2 files this session wrote, or not?',
+        'Read just now, from this Mac:',
+        '- Not committed in /repo: readings.csv, log.md.',
+        '- That folder is on the branch: main.',
+        '- The branch chore/readings: not on this Mac yet.',
+        'Claude recommends "Open it": finishing needs the reading committed.',
+        'Open it: Claude makes the branch chore/readings on this Mac, commits only these files on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
+        'Do not: no branch is made, on this Mac or on GitHub. The files stay uncommitted, and winding down keeps waiting on them.',
+      ].join('\n'),
+    )
+  })
+
+  test('the whole leave_branch question, as drawn', () => {
+    expect(ask({ ...STATE, uncommitted: ['notes.md'], unpushed: 3 }, ['notes.md'])).toBe(
+      [
+        'Leave the branch fix-a in o/r as it is, or clean it up?',
+        'Read just now, from this Mac and GitHub:',
+        '- On this Mac: the branch is here, with a worktree at /repo/wt.',
+        '- Not committed: 1 file (notes.md).',
+        '- Not pushed: 3 commits.',
+        '- Pull request: none.',
+        'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
+        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. It also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+        'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
+      ].join('\n'),
+    )
+  })
+
+  test('a question too tall for the dialog counts the files, and one that still cannot be shown whole is not drawn', () => {
+    const many = Array.from({ length: 5 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
+    const reason = 'x'.repeat(MAX_REASON)
+    const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state: { ...STATE, uncommitted: many, unpushed: 3, pr: { number: 40, state: 'CLOSED' } }, files: [], recommend: 'Clean it up', reason })
+    expect('question' in d && d.question).toContain('- Not committed: 5 files.')
+    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
+    expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units/)
+  })
+})
+
+describe("an answer in Dan's own words is no choice of either answer", () => {
+  test('only an answer of the question, marked recommended or not, is a choice', () => {
+    expect(chosen('Clean it up', BRANCH_ANSWERS)).toBe('Clean it up')
+    expect(chosen('Clean it up (Recommended)', BRANCH_ANSWERS)).toBe('Clean it up')
+    expect(chosen('can you commit it without merging to main?', BRANCH_ANSWERS)).toBeUndefined()
+    expect(chosen('Leave it as it is, but delete it on GitHub', BRANCH_ANSWERS)).toBeUndefined()
+    expect(chosen('yes', CLEANUP_ANSWERS)).toBeUndefined()
+    expect(chosen('Open it (Recommended)', CLEANUP_ANSWERS)).toBe('Open it')
+    expect(chosen('Merge it', PR_ANSWERS.CLOSED)).toBeUndefined()
+  })
+
+  test('the session is told it was not answered, with his words, and to ask again', () => {
+    expect(notAnswered('can you commit it without merging to main?', 'winding down still waits on the branch fix-a')).toBe(
+      'Dan has not answered: he wrote "can you commit it without merging to main?". That is not a choice of either answer, so nothing is recorded as his decision and neither answer may be acted on: winding down still waits on the branch fix-a. Answer what he wrote, then ask him again with this tool.',
+    )
+  })
+})

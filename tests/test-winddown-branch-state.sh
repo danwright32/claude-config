@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The branch state scope modes shows in the questions winding down asks Dan (claude-config#3966) is
+# read from git and GitHub, never taken from the session's words. Each case here is a real branch in
+# a repository this suite builds in a temporary folder and removes, with a bare repository beside it
+# standing in for GitHub's copy. GitHub's pull requests are answered by the probe, never the network.
+# With a file named as the first argument, every question drawn is also written there, to be read.
+set -uo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if ! command -v node >/dev/null 2>&1; then
+  echo "SUITE-UNMEASURED node is not installed, so the question could not be drawn"
+  exit 0
+fi
+pass=0; fail=0
+check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+has(){ case "$2" in *"$3"*) check "$1" ok ;; *) check "$1" "wanted: $3 / got: $2" ;; esac; }
+lacks(){ case "$2" in *"$3"*) check "$1" "did not want: $3 / got: $2" ;; *) check "$1" ok ;; esac; }
+PROBE="$DIR/winddown-branch-state-probe.ts"
+W="$(mktemp -d "${TMPDIR:-/tmp}/winddown-branch-state.XXXXXX")" || exit 1
+trap 'rm -rf "$W"' EXIT
+OUT="${1:-}"
+[ -n "$OUT" ] && : > "$OUT"
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+
+# A repository on main, pushed, with the branch fix-a in a worktree of its own, pushed too.
+ROOT="$W/work"; WT="$W/wt"
+git init --quiet --bare --initial-branch=main "$W/origin.git"
+git init --quiet --initial-branch=main "$ROOT"
+git -C "$ROOT" remote add origin "$W/origin.git"
+printf 'one\n' > "$ROOT/README.md"
+git -C "$ROOT" add README.md
+git -C "$ROOT" commit --quiet -m one
+git -C "$ROOT" push --quiet origin main
+git -C "$ROOT" worktree add --quiet -b fix-a "$WT"
+printf 'a\n' > "$WT/a.txt"
+git -C "$WT" add a.txt
+git -C "$WT" commit --quiet -m a
+git -C "$WT" push --quiet origin fix-a
+
+# draw <title> <branch> <pull requests> <recommend> <reason>
+draw(){
+  q="$(node "$PROBE" "$ROOT" "$2" "$3" "$4" "$5" 2>&1)"
+  [ -n "$OUT" ] && printf '== %s ==\n%s\n\n' "$1" "$q" >> "$OUT"
+}
+
+draw "committed and pushed, no pull request" fix-a none "Clean it up" "nothing is left to do on it"
+has "a clean branch: the worktree on it is found" "$q" "- On this Mac: the branch is here, with a worktree at "
+has "a clean branch: nothing is uncommitted" "$q" "- Not committed: nothing."
+has "a clean branch: every commit is on GitHub" "$q" "- Not pushed: nothing, GitHub has every commit."
+has "a clean branch: no pull request" "$q" "- Pull request: none."
+has "the recommendation and its reason are shown" "$q" 'Claude recommends "Clean it up": nothing is left to do on it.'
+lacks "a clean branch: deleting loses nothing, so no loss is claimed" "$q" "Deleting it loses"
+
+printf 'n\n' > "$WT/notes.md"
+draw "one file not committed" fix-a none "Leave it as it is" "the notes are not finished"
+has "an uncommitted file is counted and named" "$q" "- Not committed: 1 file (notes.md)."
+has "and cleaning up says it would be lost" "$q" "Deleting it loses the 1 file not committed, unless that is saved first."
+rm "$WT/notes.md"
+
+for f in b.txt c.txt; do
+  printf 'x\n' > "$WT/$f"
+  git -C "$WT" add "$f"
+  git -C "$WT" commit --quiet -m "$f"
+done
+draw "two commits not pushed, and a reason that says otherwise" fix-a none "Clean it up" "everything on it is pushed"
+has "commits not on GitHub are counted, whatever the session's reason says" "$q" "- Not pushed: 2 commits."
+has "and cleaning up says they would be lost" "$q" "Deleting it loses the 2 commits not pushed, unless that is saved first."
+git -C "$WT" push --quiet origin fix-a
+
+draw "an open pull request" fix-a open "Leave it as it is" "a reviewer has it"
+has "an open pull request is read from GitHub" "$q" "- Pull request: #40, open."
+has "leaving the branch still waits on that pull request" "$q" "still waits on pull request #40."
+
+draw "a merged pull request" fix-a merged "Clean it up" "its pull request is merged"
+has "a merged pull request is read from GitHub, not from the branch's history" "$q" "- Pull request: #40, merged."
+has "leaving a merged branch still deletes it on GitHub" "$q" "The branch on GitHub is still deleted, as pull request #40 is merged."
+
+git -C "$ROOT" branch never-pushed
+draw "a branch never pushed, with no worktree" never-pushed none "Leave it as it is" "it is a spare"
+has "a branch GitHub does not have is said so" "$q" "- Not pushed: the whole branch, which is not on GitHub."
+has "a branch with no worktree is said so" "$q" "- On this Mac: the branch is here, with no worktree."
+
+git -C "$ROOT" remote set-url origin "$W/gone.git"
+draw "GitHub cannot be reached" fix-a fails "Leave it as it is" "it cannot be checked now"
+has "an unreachable origin is said as not read" "$q" "- Not pushed: could not be read ("
+has "an unreadable pull request is said as not read" "$q" "- Pull request: could not be read (error connecting to api.github.com)."
+lacks "a failed read is never shown as nothing to push" "$q" "nothing, GitHub has every commit"
+lacks "a failed read is never shown as no pull request" "$q" "Pull request: none"
+has "what this Mac holds is still read" "$q" "- Not committed: nothing."
+
+echo
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

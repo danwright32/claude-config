@@ -1,0 +1,306 @@
+// The three questions winding down puts to Dan about a branch or a pull request (leave_branch,
+// leave_pr_open, open_cleanup_branch): what each must carry before it is asked, and how his answer is
+// read. Callers can rely on this:
+// - a call names the answer the session recommends, one of the question's own, and why, or it is
+//   refused in words that say what to pass (recommendFault);
+// - the branch's state in the question is read here from git and GitHub (readBranchState), never
+//   taken from the call, and a fact that could not be read is said as not read, never as nothing;
+// - each answer's line says what it does to the branch on this Mac, its worktree and the branch on
+//   GitHub, worded from the state read, by the rules winddown.ts's outstanding() applies;
+// - an answer in Dan's own words is no choice of either answer (chosen answers undefined).
+// Pure but for the commands the caller's `run` carries out.
+
+import { askFault } from './mod-kit/shown.ts'
+import { filesSaid } from './winddown.ts'
+
+export type Run = (argv: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+export type Unread = { unread: string }
+export const isUnread = (v: unknown): v is Unread => !!v && typeof v === 'object' && 'unread' in v
+
+export type PrState = 'OPEN' | 'MERGED' | 'CLOSED'
+export type PrFact = { number: number; state: PrState } | null
+export type BranchState = {
+  /** Whether the branch is in this Mac's copy of the repository. */
+  here: boolean | Unread
+  /** The folder of the worktree checked out on it, or null with none. */
+  worktree: string | null | Unread
+  /** The files not committed in that worktree, none where no worktree is on it. */
+  uncommitted: string[] | Unread
+  /** Commits on it here that GitHub lacks; null when the branch is not here to compare. */
+  unpushed: number | 'not on GitHub' | 'differs' | null | Unread
+  pr: PrFact | Unread
+}
+
+// A failed read's reason is another program's words: one line of it, short enough to sit in a list.
+const MAX_WHY = 80
+const why = (r: { exitCode: number; stderr: string }): string => (r.stderr.trim().split('\n')[0] ?? '').slice(0, MAX_WHY) || `exit ${r.exitCode}`
+const attempt = (run: Run, argv: string[]) =>
+  run(argv).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }))
+
+/** The pull request GitHub holds for a branch: the open one, else the merged one, else one closed unmerged. */
+export const readPr = async (run: Run, repo: string, branch: string): Promise<PrFact | Unread> => {
+  const res = await attempt(run, ['gh', 'pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--json', 'number,state', '--limit', '30'])
+  if (res.exitCode !== 0) return { unread: why(res) }
+  let list: unknown
+  try {
+    list = JSON.parse(res.stdout)
+  } catch {
+    return { unread: 'GitHub answered something that is not JSON' }
+  }
+  if (!Array.isArray(list)) return { unread: 'GitHub answered something that is not a list' }
+  const prs = list.filter((p): p is { number: number; state: PrState } => !!p && typeof p === 'object' && Number.isInteger((p as { number?: unknown }).number))
+  for (const state of ['OPEN', 'MERGED', 'CLOSED'] as const) {
+    const found = prs.find(p => p.state === state)
+    if (found) return { number: found.number, state }
+  }
+  return null
+}
+
+/** The folder of the worktree on `branch`, from `git worktree list --porcelain`, or null. */
+export const worktreeOn = (porcelain: string, branch: string): string | null => {
+  let folder: string | null = null
+  for (const line of porcelain.split('\n')) {
+    if (line.startsWith('worktree ')) folder = line.slice('worktree '.length)
+    else if (line === `branch refs/heads/${branch}` && folder !== null) return folder
+  }
+  return null
+}
+
+/**
+ * The branch's state, read now. `at` is the checkout to read this Mac's side from, or why there is
+ * none to read (the branch is in another repository, say): then every fact of this Mac is unread.
+ * `known` hands in a pull request the caller has just read from GitHub itself.
+ */
+export const readBranchState = async (run: Run, at: { root: string } | Unread, repo: string, branch: string, known?: { pr: PrFact | Unread }): Promise<BranchState> => {
+  const pr = known ? known.pr : await readPr(run, repo, branch)
+  if (isUnread(at)) return { here: at, worktree: at, uncommitted: at, unpushed: at, pr }
+  const git = (...args: string[]) => attempt(run, ['git', '-C', at.root, ...args])
+  const listed = await git('branch', '--list', branch)
+  // git marks the checked out branch with "* " and one in another worktree with "+ ".
+  const here: boolean | Unread = listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) }
+  const trees = await git('worktree', 'list', '--porcelain')
+  const worktree: string | null | Unread = trees.exitCode === 0 ? worktreeOn(trees.stdout, branch) : { unread: why(trees) }
+  let uncommitted: string[] | Unread = []
+  if (isUnread(worktree)) uncommitted = worktree
+  else if (worktree !== null) {
+    const status = await attempt(run, ['git', '-C', worktree, 'status', '--porcelain'])
+    uncommitted = status.exitCode === 0 ? status.stdout.split('\n').filter(l => l.trim() !== '').map(l => l.slice(3)) : { unread: why(status) }
+  }
+  let unpushed: BranchState['unpushed'] = null
+  if (isUnread(here)) unpushed = here
+  else if (here) {
+    // Asked of GitHub itself: the copy of its branch kept on this Mac is as old as the last fetch.
+    const remote = await git('ls-remote', '--exit-code', '--heads', 'origin', branch)
+    if (remote.exitCode === 2) unpushed = 'not on GitHub'
+    else if (remote.exitCode !== 0) unpushed = { unread: why(remote) }
+    else {
+      const there = remote.stdout.trim().split(/\s+/)[0] ?? ''
+      const tip = await git('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)
+      if (tip.exitCode !== 0 || !there) unpushed = { unread: tip.exitCode !== 0 ? why(tip) : 'GitHub named no commit for it' }
+      else if (tip.stdout.trim() === there) unpushed = 0
+      else {
+        const ahead = await git('rev-list', '--count', `${there}..refs/heads/${branch}`)
+        const n = ahead.exitCode === 0 ? Number(ahead.stdout.trim()) : NaN
+        unpushed = Number.isInteger(n) && n > 0 ? n : 'differs'
+      }
+    }
+  }
+  return { here, worktree, uncommitted, unpushed, pr }
+}
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const notRead = (u: Unread) => `could not be read (${u.unread})`
+const PR_SAID: Record<PrState, string> = { OPEN: 'open', MERGED: 'merged', CLOSED: 'closed without merging' }
+
+const hereLine = (s: BranchState): string =>
+  `- On this Mac: ${
+    isUnread(s.here) ? notRead(s.here)
+    : !s.here ? 'the branch is not here'
+    : isUnread(s.worktree) ? `the branch is here, and whether a worktree is on it ${notRead(s.worktree)}`
+    : s.worktree ? `the branch is here, with a worktree at ${s.worktree}`
+    : 'the branch is here, with no worktree'
+  }.`
+const uncommittedLine = (s: BranchState, names: boolean): string =>
+  `- Not committed: ${isUnread(s.uncommitted) ? notRead(s.uncommitted) : s.uncommitted.length ? `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${filesSaid(s.uncommitted)})` : ''}` : 'nothing'}.`
+const unpushedLine = (s: BranchState): string =>
+  `- Not pushed: ${
+    isUnread(s.unpushed) ? notRead(s.unpushed)
+    : s.unpushed === null ? 'nothing to compare, as the branch is not on this Mac'
+    : s.unpushed === 'not on GitHub' ? 'the whole branch, which is not on GitHub'
+    : s.unpushed === 'differs' ? 'the branch on GitHub differs from the one here'
+    : s.unpushed === 0 ? 'nothing, GitHub has every commit'
+    : count(s.unpushed, 'commit', 'commits')
+  }.`
+const prLine = (s: BranchState, more = ''): string =>
+  `- Pull request: ${isUnread(s.pr) ? notRead(s.pr) : s.pr === null ? 'none' : `#${s.pr.number}, ${PR_SAID[s.pr.state]}${more}`}.`
+
+/** The state as Dan reads it, one fact a line. Without `names`, files are counted and not named. */
+export const stateLines = (s: BranchState, names = true): string[] => [hereLine(s), uncommittedLine(s, names), unpushedLine(s), prLine(s)]
+
+const READ_NOW = 'Read just now, from this Mac and GitHub:'
+
+// ---- The recommendation ----
+
+export const RECOMMENDED = ' (Recommended)'
+export const BRANCH_ANSWERS = ['Leave it as it is', 'Clean it up'] as const
+export const PR_ANSWERS = { OPEN: ['Leave it open', 'Merge it'], CLOSED: ['Leave it closed', 'Reopen it'] } as const
+export const CLEANUP_ANSWERS = ['Open it', 'Do not'] as const
+/** The longest reason asked with: two rows of the dialog, so the answers' own lines stay in view. */
+export const MAX_REASON = 160
+
+const quoted = (answers: readonly string[]) => answers.map(a => `"${a}"`).join(' or ')
+
+/** The reason as it is shown: one line, with no full stop of its own. */
+export const reasonOf = (input: { reason?: unknown }): string => String(input.reason ?? '').replace(/\s+/g, ' ').trim().replace(/[.?]+$/, '')
+
+/** Why a call cannot be asked as it is, in words that say what to pass, or undefined when it can. */
+export const recommendFault = (input: { recommend?: unknown; reason?: unknown }, answers: readonly string[]): string | undefined => {
+  const pass = `Pass recommend, the answer you recommend to Dan, as exactly ${quoted(answers)}, and reason, one or two plain sentences (at most ${MAX_REASON} characters) saying why you recommend it`
+  const recommend = String(input.recommend ?? '').trim()
+  if (!recommend) return `This question is asked only with a recommendation. ${pass}.`
+  if (!answers.includes(recommend)) return `"${recommend}" is not an answer this question offers. ${pass}.`
+  const reason = reasonOf(input)
+  if (!reason) return `This question is asked only with the reason for the recommendation. ${pass}.`
+  if (reason.length > MAX_REASON) return `The reason is ${reason.length} characters, and at most ${MAX_REASON} are shown beside the answers. ${pass}.`
+  return undefined
+}
+
+/** The answers as the picker draws them: the recommended one first, and marked. */
+export const optionsFor = (answers: readonly string[], recommend: string): string[] => [`${recommend}${RECOMMENDED}`, ...answers.filter(a => a !== recommend)]
+
+/** Which of the answers Dan picked, or undefined when he answered in his own words. */
+export const chosen = (answer: string, answers: readonly string[]): string | undefined => answers.find(a => answer === a || answer === `${a}${RECOMMENDED}`)
+
+/** What the session is told when Dan answered in his own words: nothing is decided, and what holds meanwhile. */
+export const notAnswered = (words: string, still: string): string =>
+  `Dan has not answered: he wrote "${words}". That is not a choice of either answer, so nothing is recorded as his decision and neither answer may be acted on: ${still}. Answer what he wrote, then ask him again with this tool.`
+
+const recommends = (recommend: string, reason: string) => `Claude recommends "${recommend}": ${reason}.`
+
+/** The question, or why it would not reach Dan whole (the dialog's own limits, shown.ts). */
+export type Drawn = { question: string } | { fault: string }
+const drawn = (variants: readonly string[], options: readonly string[]): Drawn => {
+  let fault = ''
+  for (const question of variants) {
+    const bad = askFault({ questions: [{ question, header: 'Plugin', options: options.map(label => ({ label, description: '' })), multiSelect: false }] })
+    if (!bad) return { question }
+    fault = `${bad.what}: ${bad.fault}`
+  }
+  return { fault }
+}
+
+// ---- leave_branch ----
+
+type Recommended = { recommend: string; reason: string }
+const lost = (s: BranchState): string => {
+  const parts: string[] = []
+  if (!isUnread(s.uncommitted) && s.uncommitted.length) parts.push(`the ${count(s.uncommitted.length, 'file', 'files')} not committed`)
+  if (typeof s.unpushed === 'number' && s.unpushed > 0) parts.push(`the ${count(s.unpushed, 'commit', 'commits')} not pushed`)
+  if (s.unpushed === 'not on GitHub') parts.push('every commit on it, as none is on GitHub')
+  return parts.length ? ` Deleting it loses ${parts.join(' and ')}, unless that is saved first.` : ''
+}
+const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
+
+/** What "Leave it as it is" does, by the pull request read. `files` are the uncommitted files his answer covers. */
+export const leaveBranchSaid = (s: BranchState, files: readonly string[]): string => {
+  const pr = isUnread(s.pr) ? null : s.pr
+  const kept = `The branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
+  const covered = files.length ? ` It also stops waiting for ${filesSaid(files)} to be committed, and a change to any other file asks again.` : ''
+  if (pr?.state === 'MERGED') return `Leave it as it is: ${kept}. The branch on GitHub is still deleted, as pull request #${pr.number} is merged.${covered}`
+  if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #${pr.number}.${covered}`
+  return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.${covered}`
+}
+
+/** What "Clean it up" does, by the pull request read. */
+export const cleanBranchSaid = (s: BranchState): string => {
+  const local = s.here === false ? 'Nothing of it is on this Mac to delete.' : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
+  const github = isUnread(s.pr)
+    ? ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'
+    : s.pr === null
+      ? ' It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.'
+      : s.pr.state === 'MERGED'
+        ? ` The branch on GitHub is deleted too. Pull request #${s.pr.number} is merged, so its work is kept.`
+        : s.pr.state === 'OPEN'
+          ? ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
+          : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.`
+  return `Clean it up: ${local}${github}${lost(s)}`
+}
+
+export const branchQuestion = (q: { branch: string; repo: string; state: BranchState; files: readonly string[] } & Recommended): Drawn => {
+  const text = (names: boolean) =>
+    [
+      `Leave the branch ${q.branch} in ${q.repo} as it is, or clean it up?`,
+      READ_NOW,
+      ...stateLines(q.state, names),
+      recommends(q.recommend, q.reason),
+      leaveBranchSaid(q.state, q.files),
+      cleanBranchSaid(q.state),
+    ].join('\n')
+  return drawn([text(true), text(false)], optionsFor(BRANCH_ANSWERS, q.recommend))
+}
+
+/** The question in one line, for the morning report when Dan is asleep. */
+export const shortQuestion = (first: string, r: Recommended): string => `${first} ${recommends(r.recommend, r.reason)}`
+
+// ---- leave_pr_open ----
+
+/** What each answer about a pull request does. Nothing is deleted while it is left; merged, its branch is cleaned up. */
+export const prAnswersSaid = (state: 'OPEN' | 'CLOSED'): [string, string] => {
+  const kept = 'nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it.'
+  const cleaned = 'then deletes its branch on this Mac and on GitHub and removes any worktree on it.'
+  return state === 'OPEN'
+    ? [`Leave it open: ${kept} Winding down stops waiting on it until it is pushed to again.`, `Merge it: Claude merges it, ${cleaned}`]
+    : [`Leave it closed: ${kept} Winding down stops waiting on it unless it is reopened.`, `Reopen it: Claude reopens it and merges it, ${cleaned}`]
+}
+
+export const prQuestion = (q: { pr: string; number: number; state: 'OPEN' | 'CLOSED'; branch: string; branchState: BranchState; closedAs?: string } & Recommended): Drawn => {
+  const first = q.state === 'OPEN' ? `Leave ${q.pr} open, or merge it?` : `Leave ${q.pr} closed without merging, as ${q.closedAs ?? 'it is'}, or reopen it?`
+  const from = q.branch ? `, from the branch ${q.branch}` : ''
+  const text = (names: boolean) =>
+    [
+      first,
+      READ_NOW,
+      prLine({ ...q.branchState, pr: { number: q.number, state: q.state } }, from),
+      hereLine(q.branchState),
+      uncommittedLine(q.branchState, names),
+      unpushedLine(q.branchState),
+      recommends(q.recommend, q.reason),
+      ...prAnswersSaid(q.state),
+    ].join('\n')
+  return drawn([text(true), text(false)], optionsFor(PR_ANSWERS[q.state], q.recommend))
+}
+
+// ---- open_cleanup_branch ----
+
+export type CleanupState = {
+  /** The branch the checkout holding the files is on. */
+  on: string | Unread
+  /** Whether the branch asked about is already on this Mac. */
+  exists: boolean | Unread
+}
+
+export const readCleanupState = async (run: Run, root: string, branch: string): Promise<CleanupState> => {
+  const git = (...args: string[]) => attempt(run, ['git', '-C', root, ...args])
+  const current = await git('branch', '--show-current')
+  const listed = await git('branch', '--list', branch)
+  return {
+    on: current.exitCode === 0 ? current.stdout.trim() || 'no branch' : { unread: why(current) },
+    exists: listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) },
+  }
+}
+
+// Every file is named, never counted: what Dan agrees to is exactly what the branch may carry.
+export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): Drawn => {
+  const these = q.files.length === 1 ? 'this file' : 'these files'
+  const question = [
+    `Open the branch ${q.branch} to commit ${count(q.files.length, 'file', 'files')} this session wrote, or not?`,
+    'Read just now, from this Mac:',
+    `- Not committed in ${q.root}: ${q.files.join(', ')}.`,
+    `- That folder is on the branch: ${isUnread(q.state.on) ? notRead(q.state.on) : q.state.on}.`,
+    `- The branch ${q.branch}: ${isUnread(q.state.exists) ? notRead(q.state.exists) : q.state.exists ? 'already on this Mac' : 'not on this Mac yet'}.`,
+    recommends(q.recommend, q.reason),
+    `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.`,
+    `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and winding down keeps waiting on ${q.files.length === 1 ? 'it' : 'them'}.`,
+  ].join('\n')
+  return drawn([question], optionsFor(CLEANUP_ANSWERS, q.recommend))
+}
