@@ -1503,8 +1503,9 @@ for spans, want, what in (
     if bool(got) is not want:
         wrong.append("%s, so the answer for %r less %r must be %s and was %r" % (what, MIDDLE, spans, want, got))
 # For a local the lookup is handed, in place of every other function's body as a span, the edges
-# of every function body (sh_body_edges), the bodies the local is taken to be in (chain) and
-# where the local is: every body that does not hold that offset is cut out too. Held here to the
+# of every function body (sh_body_edges), the edges of the bodies the local is taken to be in
+# (sh_chain_edges of chain) and where the local is: every body that does not hold that offset
+# is cut out too. Held here to the
 # plain definition, each line tried against each such body, for every one and two bodies that
 # can be laid over a text of four lines, with the local at every offset: never a yes the
 # definition does not give, and the same answer wherever chain is the bodies holding the offset.
@@ -1525,13 +1526,27 @@ def compare(bodies, own):
         for chain, exact in ((tuple(holding), True), (tuple(reversed(holding)), True),
                              (tuple(holding) + ((0, len(TEXT) + 3),), True), ((), not holding),
                              (tuple(bodies), len(holding) == len(bodies))):
-            got = bool(gate.sh_assigned_past(TEXT, "x", list(own), None, edges, chain, at))
+            # What the lookup counts of a chain (sh_chain_edges) is its spans that are bodies, each
+            # once, their opens in order and their closes in order; and built a span at a time
+            # from the answer for the spans before, as sh_locals builds it for each function
+            # block, it is what it is made in one go.
+            kept = gate.sh_chain_edges(edges, chain)
+            built = ([], [])
+            for i in range(len(chain)):
+                built = gate.sh_chain_edges(edges, chain[:i + 1], built)
+            counted = set(chain) & set(bodies)
+            if not [sorted(a for a, _ in counted), sorted(b for _, b in counted)] == [list(x) for x in kept] == [list(x) for x in built] and len(wrong) < 4:
+                wrong.append("with function bodies %r, the bodies counted of the chain %r were %r in one go and %r built a span at a time, and the chain's spans that are bodies are %r"
+                             % (bodies, chain, kept, built, sorted(counted)))
+            got = bool(gate.sh_assigned_past(TEXT, "x", list(own), None, edges, built, at))
             cases[0] += 1
             if (got and not want or sound and exact and got != want) and len(wrong) < 4:
                 wrong.append("with function bodies %r, the local at offset %d taken to be inside %r and its own spans %r, the lookup said %r of %r, where trying each line against each body that does not hold the offset says %r"
                              % (bodies, at, chain, own, got, TEXT, want))
 if not hasattr(gate, "sh_body_edges"):
     wrong.append("the gate has no sh_body_edges, so the lookup is handed every other function's body afresh for each local")
+elif not hasattr(gate, "sh_chain_edges"):
+    wrong.append("the gate has no sh_chain_edges, so the lookup puts the bodies around a local in order afresh for each local")
 elif LINES != ((0, 3), (4, 7), (9, 12)):
     wrong.append("the three lines of the text were read as %r" % (LINES,))
 else:
@@ -1617,7 +1632,15 @@ PY
   # functions. That ordering is done in C (a sort, a zip), which is no trace event, so on these
   # two the names the gate reaches such passes by (sorted, zip, max, min, sum, any, all) count
   # one step for each element they are handed while the lookup runs. A pass made another way (a
-  # list's own sort, a slice, a set built from a list) is not counted.
+  # list's own sort, a slice, a set built from a list, two lists joined) is not counted.
+  # A seventh nests 3 * N functions in one another with a local of one name in each, before the
+  # next opens: a lookup that reads the bodies around a local off the block stack for each
+  # local, or puts them in order for each, does the locals times the nesting. An eighth nests
+  # them the same way and puts each local in a function of its own beside the next level, so
+  # every line of the name is in a body the local is not in and no line answers: a lookup that
+  # goes through every body around a local before it gives up does the locals times the
+  # nesting again. Both are counted as the fifth and sixth are, and the steps of what finds a
+  # local's bodies (sh_chain_edges, and func_chain inside sh_locals) are counted on every fixture.
   cat > "$T/locals-shared.py" <<'PY'
 import builtins, importlib.util, os, sys, types
 gate_path, d, which = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -1663,8 +1686,16 @@ def names():
     text += "echo \"" + " ".join("a%d=1" % i for i in range(M)) + "\" > out/q\n"
     text += "".join("f%d() {\n  local a%d=1\n  echo \"$a%d\" > \"out/p%d\"\n}\n" % (i, i, i, i) for i in range(M))
     return text, 2 * M, 2, 18500, "a0"
+def deep():
+    D = 3 * N
+    text = "".join("f%d() {\n  local out=a%d\n  echo \"$out\" > \"out/p%d\"\n" % (i, i, i) for i in range(D)) + "}\n" * D
+    return text, D, D, 34400
+def beside():
+    D = 3 * N
+    text = "".join("f%d() {\n  s%d() {\n    local out=a%d\n    echo \"$out\" > \"out/p%d\"\n  }\n" % (i, i, i, i) for i in range(D)) + "}\n" * D
+    return text, 2 * D, D, 50000
 text, BODIES, LINES, LIMIT, *NAME = {"shared": shared, "nested": nested, "quoted": quoted, "settled": settled,
-                                     "oneline": oneline, "names": names}[which]()
+                                     "oneline": oneline, "names": names, "deep": deep, "beside": beside}[which]()
 NAME = NAME[0] if NAME else "out"
 LOCALS = text.count("local ")
 path = os.path.join(d, which + ".sh")
@@ -1676,10 +1707,11 @@ def codes(code):
         if isinstance(c, types.CodeType):
             yield from codes(c)
 lookup = set()
-for name in ("sh_assign_lines", "sh_assign_clear", "sh_assigned_past"):
+for name in ("sh_assign_lines", "sh_assign_clear", "sh_assigned_past", "sh_chain_edges"):
     made = getattr(gate, name, None)
     if made is not None:
         lookup.update(codes(getattr(made, "__wrapped__", made).__code__))
+lookup.update(c for c in codes(gate.Judge.sh_locals.__code__) if c.co_name == "func_chain")
 asked_code = gate.sh_assigned_past.__code__
 steps, asked, inside = [0], [0], [0]
 def step(frame, event, arg):
@@ -1701,7 +1733,7 @@ def sized(made):
                 steps[0] += len(x) if hasattr(x, "__len__") else 0
         return made(*args, **more)
     return counted
-if which in ("oneline", "names"):
+if which in ("oneline", "names", "deep", "beside"):
     for word in ("sorted", "zip", "max", "min", "sum", "any", "all"):
         setattr(gate, word, sized(getattr(builtins, word)))
 judge = gate.Judge(sw)
@@ -1735,6 +1767,10 @@ PY
   check "many functions on one line, a local of one name in each, cost the lookup a few steps for each local, not one for each pair of functions (#3406)" "$locals_oneline"
   locals_names="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" names 2>&1)"
   check "many functions, a local of a name of its own in each, cost the lookup a few steps for each local, not one for each pair of functions (#3406)" "$locals_names"
+  locals_deep="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" deep 2>&1)"
+  check "functions nested in one another, a local of one name in each, cost the lookup a few steps for each local, not one for each level around it (#3406)" "$locals_deep"
+  locals_beside="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" beside 2>&1)"
+  check "a local no line answers, however many functions it is nested in, costs the lookup a few steps, not one for each function around it (#3406)" "$locals_beside"
 
   # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
   # lines no function body outside the local's own reaches), for every one and two bodies that can
@@ -1761,9 +1797,29 @@ def compare(bodies, chains):
         if got != want and len(wrong) < 3:
             wrong.append("with function bodies %r and the local inside %r, the lines handed to the lookup were %r, and the lines no other body reaches are %r"
                          % (bodies, chain, got, want))
+        # Told that each body of the chain lies inside the one before it, as sh_locals tells it
+        # of the functions around a local, the same lines where that is so.
+        if all(x in bodies for x in chain) and all(p[0] <= q[0] and q[1] <= p[1] for p, q in zip(chain, chain[1:])):
+            told = sorted(gate.sh_assign_clear(TEXT, "x", chain, bodies, memo, True))
+            if told != want and len(wrong) < 3:
+                wrong.append("with function bodies %r and the local inside %r, told that the bodies nest, the lines handed to the lookup were %r, and the lines no other body reaches are %r"
+                             % (bodies, chain, told, want))
 if not hasattr(gate, "sh_assign_clear"):
     wrong.append("the gate has no sh_assign_clear, so the lookup tries every line of a name against every function body")
+elif not hasattr(gate, "SH_CLEAR_DEPTH"):
+    wrong.append("the gate has no SH_CLEAR_DEPTH, so the lookup goes through every function body around a local, however deep")
 else:
+    # Deeper than SH_CLEAR_DEPTH, only the lines of the innermost SH_CLEAR_DEPTH bodies are
+    # handed over, with the lines no body reaches: the lines of the bodies further out are left
+    # out, which can only cost a yes.
+    deep = gate.SH_CLEAR_DEPTH + 2
+    long = "x=1\n" * (2 * deep + 4)
+    rows = gate.sh_assign_lines(long, "x")
+    nest = [(rows[j + 1][0], rows[len(rows) - 2 - j][1]) for j in range(deep)]
+    got = sorted(gate.sh_assign_clear(long, "x", tuple(nest), nest, {}, True))
+    if got != list(rows[:1] + rows[3:len(rows) - 3] + rows[-1:]):
+        wrong.append("with %d bodies nested, each holding two lines of its own that set the name, the lines handed to the lookup were %d of the %d: %r"
+                     % (deep, len(got), len(rows), got))
     spans = [(a, b) for a in range(len(TEXT) + 1) for b in range(a, len(TEXT) + 1)]
     compare([], [()])
     for p in spans:

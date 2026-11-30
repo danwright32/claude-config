@@ -1635,7 +1635,23 @@ def sh_body_edges(bodies, memo):
     return memo[None]
 
 
-def sh_assigned_past(s, name, spans, lines=None, edges=None, chain=(), at=-1):
+def sh_chain_edges(edges, chain, outer=None):
+    """(where the spans of chain that are spans of edges (sh_body_edges) open, in order; where
+    they close, in order), each such span once: the bodies sh_assigned_past counts for a local
+    inside chain. outer, where given, is this function's answer for chain[:-1]. Where the last
+    span of chain is a span of edges that opens after every span outer holds and closes no later
+    than any of them, as a function inside those functions does, the answer is outer's with that
+    span put on: putting the spans in order afresh for each function is the functions times the
+    nesting where each is inside the one before."""
+    if outer is not None and chain and chain[-1] in edges[2]:
+        a, b = chain[-1]
+        if not outer[0] or outer[0][-1] < a and b <= outer[1][0]:
+            return outer[0] + [a], [b] + outer[1]
+    kept = edges[2].intersection(chain)
+    return tuple(map(sorted, zip(*kept))) if kept else ([], [])
+
+
+def sh_assigned_past(s, name, spans, lines=None, edges=None, kept=((), ()), at=-1):
     """Whether s with every span of spans cut out certainly still assigns name where Judge.sh_binds
     counts it: an assignment on a line of s that no span reaches, the line break before it and the
     one after it included. The cut text then holds that line whole, between the same line breaks,
@@ -1651,16 +1667,16 @@ def sh_assigned_past(s, name, spans, lines=None, edges=None, chain=(), at=-1):
     the offset at (a <= at < b) is cut out too: for a local, every function body but the ones the
     local is in. They are counted, never put in order here, since they are a different list for
     each local and putting them in order for each is the locals times the bodies. A line is clear
-    of them where the bodies reaching it are no more than those of chain reaching it. chain is
-    the spans the caller takes to hold at: one that is no span of edges is passed by, and unless
-    every other one holds at none is counted, so a wrong chain can only turn a True into a False."""
+    of them where the bodies reaching it are no more than those of kept reaching it. kept is
+    sh_chain_edges of the spans the caller takes to hold at, which passes by one that is no span
+    of edges, and unless every span it kept holds at none is counted, so a wrong chain can only
+    turn a True into a False."""
     opens, shuts = zip(*sorted(spans)) if spans else ((), ())
     reach = []
     for shut in shuts:
         reach.append(max(shut, reach[-1]) if reach else shut)
-    kept = edges[2].intersection(chain) if edges else ()
-    kept_opens, kept_closes = map(sorted, zip(*kept)) if kept else ((), ())
-    if kept and not kept_opens[-1] <= at < kept_closes[0]:
+    kept_opens, kept_closes = kept
+    if kept_opens and not kept_opens[-1] <= at < kept_closes[0]:
         kept_opens, kept_closes = (), ()
     for start, end in (sh_assign_lines(s, name) if lines is None else lines):
         k = bisect.bisect_right(opens, end)
@@ -1672,7 +1688,14 @@ def sh_assigned_past(s, name, spans, lines=None, edges=None, chain=(), at=-1):
     return False
 
 
-def sh_assign_clear(s, name, chain, bodies, memo):
+# How many of the function bodies around a local sh_assign_clear goes through for it, counted
+# from the innermost. Functions are seldom defined more than two or three deep. Where a name is
+# set only in a function further out than this, the lookup stays silent and the text is cut and
+# read as it is without the lookup.
+SH_CLEAR_DEPTH = 8
+
+
+def sh_assign_clear(s, name, chain, bodies, memo, nested=False):
     """The lines of sh_assign_lines(s, name) that no span of bodies outside chain reaches, for
     sh_assigned_past to try: first the lines no body reaches, then for each body of chain the lines
     it reaches that no body but it and those before it in chain does, each line once. For a
@@ -1681,7 +1704,10 @@ def sh_assign_clear(s, name, chain, bodies, memo):
     the locals where many functions hold a local of one name. A body (a, b) reaches a line
     (start, end) where b >= start and a <= end, which is the line sh_assigned_past finds cut into.
     bodies are every function body of s, (a, b, ...) with a <= b; memo is a dict the caller keeps
-    for the one s and bodies."""
+    for the one s and bodies. nested is the caller's word that each body of chain lies inside
+    the one before it: then only the last SH_CLEAR_DEPTH bodies of chain are gone through, the
+    innermost first, since going through every body around each local is the locals times the
+    nesting where no line answers. A line left out can only turn a True into a False."""
     if name not in memo:
         opens, closes, _ = sh_body_edges(bodies, memo)
         lines = sh_assign_lines(s, name)
@@ -1695,6 +1721,13 @@ def sh_assign_clear(s, name, chain, bodies, memo):
     lines, starts, ends, reached, ranked = memo[name]
     for i in ranked.get(0, ()):
         yield lines[i]
+    if nested:
+        for depth in range(len(chain), max(len(chain) - SH_CLEAR_DEPTH, 0), -1):
+            rows = ranked.get(depth, ())
+            for i in rows[bisect.bisect_left(rows, bisect.bisect_left(ends, chain[depth - 1][0])):
+                          bisect.bisect_left(rows, bisect.bisect_right(starts, chain[depth - 1][1]))]:
+                yield lines[i]
+        return
     nested = True
     for depth, (a, b) in enumerate(chain, 1):
         # Where each body of chain so far lies inside the one before it, all of them reach every
@@ -5245,15 +5278,37 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # claude-sync's 449 locals every body was cut and asked afresh (claude-config#2918).
         bodies, binders = [], {}
         clear = {}  # sh_assign_clear's, for this s and its function bodies
+        chains = {}  # func_chain's answer for each block
 
         def func_bodies():
+            # The one list, never a copy: a copy for each local is the locals times the bodies.
             if not bodies:
+                bodies.append([])
                 for x in blocks:
                     if x["kind"] == "func":
                         a0, b0 = items[x["open"]][1]["start"], items[x["close"]][1]["end"]
-                        bodies.append((a0, b0, sh_words_in(s[a0:b0])))
-                bodies.append(None)
-            return bodies[:-1]
+                        bodies[0].append((a0, b0, sh_words_in(s[a0:b0])))
+            return bodies[0]
+
+        def func_chain(stack):
+            # (the bodies of the functions around a command with this block stack, outermost
+            # first; their sh_chain_edges; whether each lies inside the one before), kept for
+            # each block and made from the answer for the block around it: read off the stack
+            # afresh for each local it is the locals times the nesting.
+            todo, got = [], ((), ([], []), True)
+            for x in reversed(stack):
+                if x in chains:
+                    got = chains[x]
+                    break
+                todo.append(x)
+            for x in reversed(todo):
+                if blocks[x]["kind"] == "func":
+                    a0, b0 = items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"]
+                    chain = got[0] + ((a0, b0),)
+                    got = (chain, sh_chain_edges(sh_body_edges(func_bodies(), clear), chain, got[1]),
+                           got[2] and (not got[0] or got[0][-1][0] <= a0 and b0 <= got[0][-1][1]))
+                chains[x] = got
+            return got
 
         for idx, ((d, t), p) in enumerate(items):
             if rows[idx] is None:
@@ -5304,23 +5359,26 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     # changes it only when called from here, so where one does, below, any call ends
                     # the value as though the text were not sealed (check-free-space.sh keeps a local
                     # `here` in two functions; claude-config#2538).
-                    others = [(a0, b0) for a0, b0, _ in func_bodies() if not a0 <= p["start"] < b0]
+                    every = func_bodies()
                     if n not in binders:
-                        binders[n] = [(a0, b0) for a0, b0, words in func_bodies()
+                        binders[n] = [(a0, b0) for a0, b0, words in every
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
-                    chain = tuple((items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"])
-                                  for x in stack if blocks[x]["kind"] == "func")
+                    chain, kept, nested = func_chain(stack)
                     # Only the lines no other function's body reaches can be clear of others.
-                    every = func_bodies()
-                    tried = sh_assign_clear(s, n, chain, every, clear)
+                    tried = sh_assign_clear(s, n, chain, every, clear, nested)
                     # The lookup counts the bodies reaching a line from the edges kept for s:
                     # handed others, it would put them in order afresh for every local.
-                    bodies_cut = sh_body_edges(every, clear), chain, p["start"]
+                    bodies_cut = sh_body_edges(every, clear), kept, p["start"]
                 # An assignment of n on a line no span reaches is in the cut text as it is in s, and
                 # sh_binds would say yes of it there, so the text is not cut or searched for it.
                 if sh_assigned_past(s, n, spans, tried, *bodies_cut):
                     continue
+                if bodies_cut:
+                    # A local: every function body it is not in is cut out too. Listed only
+                    # here, since listing them for a local the lookup answers is the locals
+                    # times the bodies.
+                    others = [(a0, b0) for a0, b0, _ in func_bodies() if not a0 <= p["start"] < b0]
                 cut, upto = [], 0
                 for a0, b0 in sorted(spans + others):
                     if a0 > upto:
