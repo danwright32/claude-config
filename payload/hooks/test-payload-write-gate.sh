@@ -1138,6 +1138,23 @@ read -r arg_big env_big py_starts <<< "$(awk '{ if ($2 > a) a = $2; if ($3 > e) 
 small_files_only(){ # small_files_only <folder the hook is started in> <tool call JSON>: as ask_in, able to write no file over 1 KB
   OUT="$(printf '%s' "$2" | ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97; cd "$1" && env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
 }
+# A REFUSAL WITH NO ROOM FOR ITS WORDS STILL SAYS WHAT IT REFUSED. Each message of the gate is a
+# here document, which bash writes to a temporary file before the cat that prints it starts, and
+# the words of a refusal are over 1 KB: with no room for that file the refusal said nothing but
+# bash's own line about the file. Every message must carry the words said in its place, so the
+# count of messages is held against the count that do.
+UNWRITTEN="The rest of what payload-write-gate.sh had to say could not be written"
+msgs="$(grep -c 'cat >&2 <<' "$HOOK_SAVED")"
+msgs_backed="$(grep -c 'cat >&2 <<MSG || unwritten "' "$HOOK_SAVED")"
+[ "$msgs" -ge 11 ] && [ "$msgs" = "$msgs_backed" ] \
+  && check "#3872 every message payload-write-gate.sh writes through a here document has its first line said when the here document cannot be made" ok \
+  || check "#3872 every message payload-write-gate.sh writes through a here document has its first line said when the here document cannot be made" "$msgs messages are written through a here document and $msgs_backed of them go on to unwritten when it fails, where there were 11 of each: one without it says nothing on a disk with no room"
+ask_in "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
+refused "#3872 control: with room for its words, a write under the config folder is refused"
+case "$OUT" in
+  *"$UNWRITTEN"*) check "#3872 control: and the refusal does not say its words could not be written" "it said so with room for them" ;;
+  *) check "#3872 control: and the refusal does not say its words could not be written" ok ;;
+esac
 STAGED="$( ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97
   bash -c 'sized="$(printf "%*s" 140000 "")"; cat <<<"$sized" >/dev/null 2>&1 && echo whole; cat <<<small 2>/dev/null' ) 2>/dev/null )"
 if [ "$STAGED" = small ]; then
@@ -1152,6 +1169,13 @@ if [ "$STAGED" = small ]; then
   refused "$_w a removal of the config folder typed in the checkout is refused as ever"
   small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
   refused "$_w a write under the config folder is refused as ever"
+  # The words of that refusal are near 1 KB and their size moves with the fixture's path, so the
+  # file asked about next has a name long enough to put them well past it wherever this runs.
+  long_name="$(printf '%*s' 200 '' | tr ' ' x)"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/$long_name/$long_name.sh" "$FIX/dev")"
+  refused "$_w a write under the config folder whose refusal is over 1 KB of words is refused"
+  says "$_w and the refusal still names the file, with no room for the file bash writes its words through" "REFUSED a write to $FIX/dev/payload/hooks/$long_name/$long_name.sh"
+  says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
 else
   echo "SUITE-PART-UNMEASURED #3872 the hook able to write no file over 1 KB: under a 1 KB limit on a file's size this bash did not fail to feed a here string of 140,000 bytes while still feeding a small one (it gave '$STAGED'), so a folder with room for small files only cannot be staged here, and whether the reading program reaches python3 through no temporary file was not measured"
 fi
@@ -1188,6 +1212,15 @@ fed_by ":" "never fed to python3"
 fed_by "printf '%s' \"\${READ_COMMAND_PY:0:60000}\"" "fed as its first 60,000 characters"
 fed_by "printf '%s' \"\${READ_COMMAND_PY%print(*}\"" "fed whole but for its last line"
 fed_by "{ printf '%s' \"\${READ_COMMAND_PY:0:60000}\"; sh -c 'kill -9 \"\$PPID\"'; }" "fed by a process ended from outside part way"
+if [ "$STAGED" = small ]; then
+  _w="#3872 with the reading program fed in part and no file over 1 KB writable,"
+  HOOK="$FEED_HOOK"
+  small_files_only "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  refused "$_w a command that writes nothing is refused"
+  says "$_w and the refusal still says the reading did not finish" "$NO_VERDICT"
+  says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  HOOK="$HOOK_SAVED"
+fi
 # WHAT PYTHON3 LOADS IS NOT THE SESSION'S TO CHANGE (claude-config#3872). Started plainly, python3
 # looks for a module first in the folder it is started in, which is the session's, and then in
 # the folders PYTHONPATH names. An empty file there named for a module the gate loads was loaded

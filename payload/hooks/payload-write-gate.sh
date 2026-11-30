@@ -104,6 +104,15 @@ case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(cat 2>/dev/null || true)"
 
+# WORDS THIS GATE COULD NOT WRITE. Each message below is a here document, which bash writes to a
+# temporary file before the cat that prints it starts. With no room for that file the cat never
+# runs, and all that is said is bash's own line about the file. printf is part of the shell and
+# writes to the stream itself, so the first line of the message is still said, with why the rest
+# is not.
+unwritten(){ # unwritten <the first line of the message that could not be written>
+  printf '%s\n' "$1" "" "The rest of what payload-write-gate.sh had to say could not be written: bash writes it through a temporary file and could not make one, for the reason in its own line above (a disk with no room left does this). What this gate decided stands all the same. Make room on the disk, then run the command again to read the whole of it." >&2
+}
+
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).
 #
 # Both libraries below answer every question this gate asks: whether a watcher could revert the
@@ -128,7 +137,7 @@ unloaded(){   # $1 = the library file that could not be loaded
   case "$payload" in *SKIP_PAYLOAD_WRITE_CHECK=1*) exit 0 ;; esac
   after_call && exit 0
   case "$payload" in *payload/*) ;; *) exit 0 ;; esac
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write that may be under a development checkout's payload/."
 claude-sync: REFUSED a write that may be under a development checkout's payload/.
 
 payload-write-gate.sh could not load lib/$1 from $HOOK_DIR/lib, and that library is how it tells whether a watch daemon could revert this write and whether a hold covers it. A library this gate cannot load is not a sign there is nothing to check, so a call naming payload/ is refused until it is back. Reinstall the hooks with: claude-sync pull
@@ -200,7 +209,7 @@ refuse_watcher_unread(){   # $1 = what is refused, as the first line names it; $
 
 "
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $1: this gate could not read whether a watch daemon is live on this Mac."
 claude-sync: REFUSED $1: this gate could not read whether a watch daemon is live on this Mac.
 
 ${about}$(sc_watcher_unread_sentence) A watcher this gate cannot read is not one it can rule out, so the write is refused rather than allowed (claude-config#3547). A live one mirrors ~/.claude up over payload/ and pushes, so an edit made to payload/ in a development checkout is not merged with the config, it is overwritten by it, silently and with no conflict to notice. On 2026-09-03 that reverted 84 files of a day's work in one commit. Which clone a watcher runs from is read the same way, so the clone it runs from is refused with every other until this can be read.
@@ -259,7 +268,7 @@ refuse_unread(){
   sc_hold_covers "$sid" && exit 0
   watcher_seen || refuse_watcher_unread "a write that may be under a development checkout's payload/" "${1//@WATCHER@/$WATCHER_UNREAD_CLAUSE}"
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write that may be under a development checkout's payload/."
 claude-sync: REFUSED a write that may be under a development checkout's payload/.
 
 ${1//@WATCHER@/$WATCHER_SEEN_CLAUSE}
@@ -413,7 +422,7 @@ if [ "$event" = "PostToolUse" ] || [ "$event" = "PostToolUseFailure" ]; then
       { for (i = 1; i <= n; i++) if (g[i] != "" && index($0, g[i] "/payload/") == 1 && !(g[i] in seen)) { seen[g[i]] = 1; o = o (o == "" ? "" : ", ") g[i] } }
       END { print o }')"
     [ "$1" -eq 0 ] || printf '\n' >&2
-    cat >&2 <<MSG
+    cat >&2 <<MSG || unwritten "claude-sync: $ln file(s) under payload/ had uncommitted changes when this command started, in a worktree whose folder is no longer there ($where)."
 claude-sync: $ln file(s) under payload/ had uncommitted changes when this command started, in a worktree whose folder is no longer there ($where):
 
 $shown_lost
@@ -480,7 +489,7 @@ LOOP_INPUT
 
   $matched more already matched the installed config at $installed, so the daemon has nothing to revert there, and are left out."
   others_note "the command below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: $n file(s) changed under a development checkout's payload/ while that command ran, $post_state."
 claude-sync: $n file(s) changed under a development checkout's payload/ while that command ran, $post_state. What was measured is what changed while it ran, so another session or a parallel command writing there at the same moment would show here too:
 
 $shown
@@ -522,7 +531,7 @@ refuse_no_verdict(){
   local what="a command payload-write-gate.sh could not finish reading" about="The program this gate reads a shell command with did not finish: it never started, it ended in an error, or something ended it, before its last line or with an exit code other than 0. What it had found about this command is not taken, and a reading that did not finish is not one that found nothing, so the command is refused wherever it is typed and whatever it names, never allowed (claude-config#3872). This is not a finding about what the command does. The fault may be in the gate, in its reader, or in whatever stopped the program on this Mac."
   watcher_seen || refuse_watcher_unread "$what" "$about"
   others_note "the way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $what."
 claude-sync: REFUSED $what.
 
 $about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
@@ -2983,7 +2992,7 @@ refuse_real_step(){
   local what="a write whose destination this gate could not read" about="payload-write-gate.sh could not read where this call's destinations really are: the step that asks the system for the real path of each one failed before it answered, so whether one of them is a file under a development checkout's payload/ by another name is unknown. A reading that failed is not one that found nothing, so the call is refused rather than allowed (claude-config#3537)."
   watcher_seen || refuse_watcher_unread "$what" "$about"
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $what."
 claude-sync: REFUSED $what.
 
 $about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
@@ -3355,7 +3364,7 @@ if [ -n "$refuse_real" ]; then
   esac
   watcher_seen || refuse_watcher_unread "$real_what" "$real_about"
   others_note "the second way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $real_what."
 claude-sync: REFUSED $real_what.
 
 $real_about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently.
@@ -3377,7 +3386,7 @@ if [ -n "$refuse_untold" ]; then
   untold_way="Run the command directly, where this gate can read it: the copy, move, redirect, remove or link itself as a shell command, with its paths written out in full."
   watcher_seen || refuse_watcher_unread "$untold_what" "$untold_about What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689). $untold_way"
   others_note "the third way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED $untold_what."
 claude-sync: REFUSED $untold_what.
 
 $untold_about A watch daemon is live on this Mac running from another clone. It mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently. What this gate cannot tell is judged as the payload write it may be, never let through (claude-config#3689).
@@ -3396,7 +3405,7 @@ fi
 if [ -n "$refuse_unplaced" ]; then
   watcher_seen || refuse_watcher_unread "a write to $refuse_unplaced, a path only the shell can work out" "Its words name payload/, but they hold a value this gate cannot read (a variable, a command's output, or a cd to one of those), so which checkout it lands in is unknown. A path that cannot be placed is judged as the payload write it may be, never let through (claude-config#2128). Writing the path out in full lets it be judged where it really lands."
   others_note "the third way below"
-  cat >&2 <<MSG
+  cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write to $refuse_unplaced, a path only the shell can work out."
 claude-sync: REFUSED a write to $refuse_unplaced, a path only the shell can work out.
 
 Its words name payload/, but they hold a value this gate cannot read (a variable, a command's output, or a cd to one of those), so which checkout it lands in is unknown, and a watch daemon is live on this Mac running from another clone. That daemon mirrors ~/.claude up over payload/ and pushes, so an edit made to a development checkout's payload/ is overwritten by it, silently. A path that cannot be placed is judged as the payload write it may be, never let through (claude-config#2128).
@@ -3419,7 +3428,7 @@ fi
 
 watcher_seen || refuse_watcher_unread "a write to $refuse_path" "This is a development checkout at $refuse_root."
 others_note "the second way below"
-cat >&2 <<MSG
+cat >&2 <<MSG || unwritten "claude-sync: REFUSED a write to $refuse_path."
 claude-sync: REFUSED a write to $refuse_path.
 
 This is a development checkout at $refuse_root, and a watch daemon is live on this Mac running from another clone. That daemon mirrors ~/.claude up over payload/ and pushes, so an edit made to payload/ here is not merged with the config, it is overwritten by it, silently and with no conflict to notice. On 2026-09-03 it reverted 84 files of a day's work in one commit and deleted a file that existed only in the repo.
