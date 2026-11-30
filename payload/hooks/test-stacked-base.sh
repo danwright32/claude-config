@@ -532,6 +532,8 @@ run_tests_gate "git push -u origin child/two"
 check_eq "T10 a stacked branch with source and no test of its own: refused" "2" "$TG_RC"
 check "T10 by the floor, which the base's test does not satisfy" "adds or modifies no tests" "$TG_ERR"
 check "T10 and the refusal says the branch was judged from its base" "stacked on origin/base/one" "$TG_ERR"
+# The base is named as a person writes it, as the default branch is on the other route.
+check "T10 and names the base the branch left by its short name" "since it left origin/base/one." "$TG_ERR"
 
 # ===========================================================================================
 # L. The lessons review before a push, and the review a commit starts.
