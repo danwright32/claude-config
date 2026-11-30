@@ -2972,12 +2972,43 @@ everything it could. Two readings of "everything" were weighed.
   `git rev-list HEAD --not --remotes` lists and starts the range at the commit they were built on
   (the common ancestor of their boundary, where there is more than one), or at the empty tree when
   no remote tracking reference shares any history with the checked out commit. It also takes the
-  start the base alone gave and never answers later than it, so no push is read as holding less
-  than it was before the change.
+  start the base alone gave and never answers later than it. An earlier start alone does not make
+  a push read as holding no less than before, which is taken up below.
 
 What it costs: the first push of a repository nothing has been fetched into is judged over its
-whole history, and a wider range is a net difference, so a line added and removed again inside it
-does not show. What it still trusts: the remote tracking references themselves, as above.
+whole history. What it still trusts: the remote tracking references themselves, as above, less a
+symbolic reference under `refs/remotes`, which one command points at a local branch and which
+`ps__unplaced_start` therefore leaves out.
+
+The first review measured both changes against main's gates and found two ways the new reading
+judged less than the old one. A wider range is a net difference, so a line the remote already
+holds, taken out in one unpushed commit and put back in the newest, was in the newest commit alone
+(which main read) and in no diff from the remote. And an `origin/HEAD` main could not use was
+passed over for `refs/remotes/origin/main`, which set apart a merge of main that main had judged
+whole. Neither lets a branch's own new line through, but the bar for a security gate here is that
+no push main refuses is allowed. Three ways to hold it were weighed.
+
+- Run every gate twice, once per reading, and refuse when either refuses. Rejected: each gate would
+  have to opt in, the judge would be asked twice, and a gate added later that did not opt in would
+  be looser with nothing saying so.
+- When the readings differ, start at the empty tree. Rejected: it holds the bar, and refuses nearly
+  every push from such a checkout for lines it never touched.
+- Keep the old reading and answer one start that shows what both show. Taken. The start is already
+  allowed to be a tree, so no gate changes. `ps__never_less` compares the start by full names with
+  the start by short names (`ps__short_start`, main's code kept for this alone), and where they
+  differ `ps__both_tree` takes the first start's tree and, for each file the second shows changed,
+  keeps whichever copy shows every line the other does as added, measured by line number from the
+  two diffs, or an empty file where neither does. A file a reading adds is made an empty file too
+  when the range deletes any file, since git would otherwise read it as a rename and show only the
+  lines that differ. The short reading can only add to what is judged, so a local branch or tag
+  can make a gate read more through it and never less. For the default branch, `ps_merged_apart`
+  sets nothing apart when the two readings name different commits and the short one set nothing
+  apart.
+
+What that costs: in a checkout where the readings differ, a file neither reading shows the whole
+change to is judged in full, and when a tree is answered a merge of main in the range is not set
+apart. A checkout whose `origin/HEAD` names no branch of origin it holds is judged with main's
+lines until `git remote set-head origin --auto` repairs it, which the refusal says.
 
 ## What native path scoped rules do at user level
 
