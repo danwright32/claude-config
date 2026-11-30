@@ -2917,9 +2917,15 @@ for t in targets:
 # answer only with this line at its end.
 print("\n".join(seen + ["\x06"]))
 '
-    # Standard input carries the command. A descriptor that could not be given the program is a
-    # program that never started, which the check for the last line below refuses.
-    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -I -B -c 'exec(compile(open(3, "rb").read(), "payload-write-gate.sh", "exec"))' 3<<<"$READ_COMMAND_PY" 2>/dev/null)" || targets=""
+    # The program reaches python3 on descriptor 3 through a pipe, and standard input carries the
+    # command. A pipe, because an argument is held to a size on Linux that the program is over,
+    # and a here string or here document is written by bash to a temporary file before python3
+    # starts, so with no room for that file every command would be refused, the rm that frees
+    # the room among them. The printf that feeds the pipe is part of the shell, so the program
+    # is no argument of anything. The braces take the pipe as their standard input and give it
+    # to all they start as descriptor 3, where the second pipe leaves it for python3. A program
+    # that arrives cut short or not at all gives no last line, which the check below refuses.
+    targets="$(printf '%s' "$READ_COMMAND_PY" | { printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -I -B -c 'exec(compile(open(3, "rb").read(), "payload-write-gate.sh", "exec"))' 2>/dev/null; } 3<&0)" || targets=""
     case "$targets" in
       $'\x06'|*$'\n\x06') targets="${targets%$'\x06'}" ;;
       *) refuse_no_verdict ;;

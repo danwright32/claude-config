@@ -1125,6 +1125,69 @@ read -r arg_big env_big py_starts <<< "$(awk '{ if ($2 > a) a = $2; if ($3 > e) 
 [ "$env_big" -gt 0 ] && [ "$env_big" -le "$ARG_CEILING" ] \
   && check "#3872 and no setting of the environment it starts python3 with is over that either" ok \
   || check "#3872 and no setting of the environment it starts python3 with is over that either" "the largest was $env_big bytes, and Linux holds a setting of the environment to the limit it holds an argument to: a program held in a shell variable must never be exported"
+# THE READING PROGRAM REACHES PYTHON3 THROUGH NO TEMPORARY FILE (claude-config#3872). bash writes a
+# here string to a temporary file before the command it feeds is started, so a program handed over
+# that way needs room for the whole of it where bash keeps those files, and with less room than
+# that the program never starts and every command is refused: ls, a hold, and the rm that would
+# free the room. A pipe needs no file. The state is staged with no disk filled: the hook is
+# started with the signal for a file grown too large ignored and a limit of 1 KB on any file it
+# writes, which every program it starts inherits, so a write past the limit fails as one to a full
+# disk does and bash goes on. The control comes first: under the staging this bash must fail to
+# feed a here string of the program's size and still feed a small one, or the staging stages
+# nothing on this machine and the rows are unmeasured, never passed.
+small_files_only(){ # small_files_only <folder the hook is started in> <tool call JSON>: as ask_in, able to write no file over 1 KB
+  OUT="$(printf '%s' "$2" | ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97; cd "$1" && env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
+}
+STAGED="$( ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97
+  bash -c 'sized="$(printf "%*s" 140000 "")"; cat <<<"$sized" >/dev/null 2>&1 && echo whole; cat <<<small 2>/dev/null' ) 2>/dev/null )"
+if [ "$STAGED" = small ]; then
+  _w="#3872 able to write no file over 1 KB,"
+  small_files_only "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  allowed "$_w a command that writes nothing is allowed"
+  small_files_only "$FIX/dev" "$(bash_json "claude-sync hold 120 why" "$FIX/dev")"
+  allowed "$_w a hold is allowed"
+  small_files_only "$FIX/dev" "$(bash_json "rm $FIX/elsewhere/large" "$FIX/dev")"
+  allowed "$_w the removal of a file outside the config folder, which is what frees the room, is allowed"
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload" "$FIX/dev")"
+  refused "$_w a removal of the config folder typed in the checkout is refused as ever"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
+  refused "$_w a write under the config folder is refused as ever"
+else
+  echo "SUITE-PART-UNMEASURED #3872 the hook able to write no file over 1 KB: under a 1 KB limit on a file's size this bash did not fail to feed a here string of 140,000 bytes while still feeding a small one (it gave '$STAGED'), so a folder with room for small files only cannot be staged here, and whether the reading program reaches python3 through no temporary file was not measured"
+fi
+# A PROGRAM THAT REACHES PYTHON3 CUT SHORT, OR NOT AT ALL, IS A READING THAT DID NOT FINISH
+# (claude-config#3872). What feeds the pipe is a process of its own, which may never write, may
+# write a part, or may be ended from outside. Each copy of the hook below has that one process
+# replaced, and its control is that exactly one place in the file was.
+FEED_HOOK="$FIX/cutfeed/payload-write-gate.sh"
+mkdir -p "$FIX/cutfeed"
+cp -R "$DIR/lib" "$FIX/cutfeed/lib"
+fed_by(){ # fed_by <what feeds the program in place of the hook's own printf> <words for the rows>
+  rm -f "$FEED_HOOK"
+  python3 -I -B -c '
+import sys
+src = open(sys.argv[1], encoding="utf-8").read()
+was = "printf \x27%s\x27 \"$READ_COMMAND_PY\" | {"
+if src.count(was) != 1:
+    sys.exit(1)
+open(sys.argv[2], "w", encoding="utf-8").write(src.replace(was, sys.argv[3] + " | {"))
+' "$HOOK_SAVED" "$FEED_HOOK" "$1" 2>/dev/null
+  _w="#3872 with the reading program $2,"
+  [ -s "$FEED_HOOK" ] \
+    && check "$_w the hook is in place with that one process replaced" ok \
+    || check "$_w the hook is in place with that one process replaced" "the process that feeds the program was not found exactly once in payload-write-gate.sh, so nothing below asked what it says"
+  HOOK="$FEED_HOOK"
+  runbash "ls" "$FIX/dev"
+  refused "$_w a command that writes nothing is refused"
+  says "$_w and the refusal says the reading did not finish" "$NO_VERDICT"
+  runbash "rm -rf payload" "$FIX/dev"
+  refused "$_w a removal of the config folder typed in the checkout is refused"
+  HOOK="$HOOK_SAVED"
+}
+fed_by ":" "never fed to python3"
+fed_by "printf '%s' \"\${READ_COMMAND_PY:0:60000}\"" "fed as its first 60,000 characters"
+fed_by "printf '%s' \"\${READ_COMMAND_PY%print(*}\"" "fed whole but for its last line"
+fed_by "{ printf '%s' \"\${READ_COMMAND_PY:0:60000}\"; sh -c 'kill -9 \"\$PPID\"'; }" "fed by a process ended from outside part way"
 # WHAT PYTHON3 LOADS IS NOT THE SESSION'S TO CHANGE (claude-config#3872). Started plainly, python3
 # looks for a module first in the folder it is started in, which is the session's, and then in
 # the folders PYTHONPATH names. An empty file there named for a module the gate loads was loaded
