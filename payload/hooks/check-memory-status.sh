@@ -25,13 +25,16 @@
 # but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
 # but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What a Markdown
 # link points at, with its title, is never a reference unless it is a github.com pull or issues
-# link: an inline link's or an image's target, or a reference definition's ([label]: target on a
-# line that starts with the label, with or without a space after the colon). The link's text is
-# read. GitHub is asked once per distinct
-# reference, never once per line. A status word with no number, or a number
-# with no status word, is not a pair and is passed over. A status about anything else (a missing
-# file, a vendor's check) is not GitHub's to confirm, yet on a line that also names a reference it
-# is held against that reference, which is one reason a printed line is a lead and not a verdict.
+# link: an inline link's or an image's target, or a reference definition's. A definition is a whole
+# line, `[label]: target "title"`, starting with the label, with or without a space after the
+# colon, and with nothing after the target but an optional title in quotes or parentheses; its
+# label and title are passed over with its target. A line with any other text after the target is
+# prose, which GitHub shows as text, so it is read like any other line. An inline link's text is
+# read. GitHub is asked once per distinct reference, never once per line. A status word with no
+# number, or a number with no status word, is not a pair and is passed over. A status about
+# anything else (a missing file, a vendor's check) is not GitHub's to confirm, yet on a line that
+# also names a reference it is held against that reference, which is one reason a printed line is
+# a lead and not a verdict.
 #
 # A NUMBER WITH NO REPOSITORY IS NEVER GUESSED. `#N`, `PR N`, `issue N`, or `repo#N` without its
 # owner, on a status line, is skipped and said to be, with the line numbers, so a stale line there
@@ -128,8 +131,13 @@ OTHER_URL_RE='https?://[^[:space:]<>()]+'
 LINK_TARGET_RE='[]][(][^)]*[)]'
 # A reference definition, [label]: target "title", only where the line starts with the label: a list
 # item shaped like one is prose, and a footnote ([^1]: ...) is prose too. Markdown needs no space
-# between the colon and the target.
-LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:([[:space:]]*[^[:space:]"\'(][^[:space:]]*)?([[:space:]]+("[^"]*"|\'[^\']*\'|[(][^)]*[)]))?'
+# between the colon and the target, and allows nothing after the target but an optional title in
+# double quotes, single quotes or parentheses, so the pattern runs to the end of the line: a line
+# with other text after its target is prose, shown by GitHub as text, and is read. A part in
+# parentheses straight after the colon is taken as the definition's one part with or without a
+# space before it, so `[p]:(x)` and `[p]: (x)` are read alike.
+LINK_DEF_TITLE=$'("[^"]*"|\'[^\']*\'|[(][^)]*[)])'
+LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:[[:space:]]*([^[:space:]"\'(][^[:space:]]*([[:space:]]+'"$LINK_DEF_TITLE"$')?|'"$LINK_DEF_TITLE"$')?[[:space:]]*$'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 
@@ -152,8 +160,8 @@ for f in "${FILES[@]}"; do
     # link, what a link points at with its title, and a link's text that is the repo#N of a
     # reference on the line. What a link points at, with its title, goes before short references are read, so a path
     # or anchor there is never sent to GitHub. A word in a link's text is still read.
-    # A definition is cut out before links are, since with its link already gone the word after it
-    # would be taken for its target and lost; a github.com link as its target is read from the cut.
+    # A definition is cut out before links are, so the pattern judges the line as it was written;
+    # a github.com link as its target is read from the cut.
     rest="$line"; refs=""
     if [[ "$rest" =~ $LINK_DEF_RE ]]; then
       def="${BASH_REMATCH[0]}"; rest="${rest/"$def"/ }"

@@ -1424,14 +1424,19 @@ underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
 4), since what is left of it is a bare `#N`. What a Markdown link points at (a file, a page, an
 anchor), with its title, is never a reference: an inline link's or an image's target (`[text](target "title")`), and a reference definition's
-(`[label]: target "title"`, on a line that starts with the label, with or without a space after
-the colon; a list item or a footnote shaped like one is read as prose). The one exception is a github.com pull or issues link, which is a
-reference wherever it stands. The link's text is read like the rest of the line. Anything else
+(`[label]: target "title"`, the whole line, starting with the label, with or without a space after
+the colon; its label is passed over too). Markdown allows nothing after a definition's target but
+an optional title in quotes or parentheses, so a line with other words after the target
+(`[p]: owner/repo#1 still open`) is prose, which GitHub shows as text, and is read like any other
+line; so is a list item or a footnote shaped like a definition. The one exception is a github.com
+pull or issues link, which is a reference wherever it stands. An inline link's text is read like
+the rest of the line. Anything else
 shaped like `owner/repo#N` is taken for a reference, printed, and looked up. A bare `#N`, `PR N` or
 `repo#N` is never looked up in a guessed repository: those lines are skipped and listed by number.
 Status words are read with names taken out of the line: each reference, any other link, what a
-link points at together with its title, and a link's text that is the `repo#N` of a reference on
-the line. A word anywhere else, a link's own text included, is read as a status.
+link points at together with its title, a reference definition's label, and a link's text that is
+the `repo#N` of a reference on the line. A word anywhere else, an inline link's own text included,
+is read as a status.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
 each, under the account `gh` is signed in as, and no other text of the line. A path written in the
