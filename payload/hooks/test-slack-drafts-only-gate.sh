@@ -1510,6 +1510,9 @@ PY
   # quotes of its own on another, in a subshell after a line that settles the question: a lookup
   # that reads a line's quotes from the line's start for each mention does the square of the
   # mentions, on lines the reading it stands in front of never comes to.
+  # A fourth follows a local with 80 lines `[ -n x ] || out=..`, each of which settles the local
+  # and so is a span of its own that reaches one line of the name: a lookup that tries each line
+  # against each span does the square of those lines.
   cat > "$T/locals-shared.py" <<'PY'
 import importlib.util, os, sys, types
 gate_path, d, which = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -1536,7 +1539,10 @@ def nested():
 def quoted():
     text = "out=0\nf() {\n  local out=1\n" + USE + "}\n(\n  echo \"" + "out=1 " * (5 * N) + "\" > out/q\n  echo " + "\"out=1\" " * (5 * N) + "> out/r\n)\n"
     return text, 1, 2, 5800
-text, BODIES, LINES, LIMIT = {"shared": shared, "nested": nested, "quoted": quoted}[which]()
+def settled():
+    text = "f() {\n  local out=a\n" + "".join("  [ -n x ] || out=b%d\n" % i for i in range(2 * N)) + USE + "}\n"
+    return text, 1, 2 * N + 1, 4800
+text, BODIES, LINES, LIMIT = {"shared": shared, "nested": nested, "quoted": quoted, "settled": settled}[which]()
 LOCALS = text.count("local out=")
 path = os.path.join(d, which + ".sh")
 with open(path, "w") as f:
@@ -1590,6 +1596,8 @@ PY
   check "functions nested in one another cost the lookup no more for each line of a name than one function does (#3406)" "$locals_nested"
   locals_quoted="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" quoted 2>&1)"
   check "a line holding a name many times inside quoted strings is read once by the lookup, not once for each mention (#3406)" "$locals_quoted"
+  locals_settled="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" settled 2>&1)"
+  check "a local followed by many lines that each settle it costs the lookup one step for each such line, not one for each pair of them (#3406)" "$locals_settled"
 
   # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
   # lines no function body outside the local's own reaches), for every one and two bodies that can

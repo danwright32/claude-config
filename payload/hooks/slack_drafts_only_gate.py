@@ -86,6 +86,7 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -1629,9 +1630,18 @@ def sh_assigned_past(s, name, spans, lines=None):
     and sh_binds reads it there as sh_assign_lines read it here. False settles nothing: the name may
     be bound another way, or on a line a span cuts into, which only reading the cut text tells.
     lines, where given, are the only lines tried, each one of sh_assign_lines(s, name): every one
-    is still tried against every span, so leaving a line out can only turn a True into a False."""
-    return any(all(b <= start - 1 or a > end for a, b in spans)
-               for start, end in (sh_assign_lines(s, name) if lines is None else lines))
+    is still tried against every span, so leaving a line out can only turn a True into a False.
+    A span (a, b) reaches a line (start, end) where a <= end and b >= start. With the spans in
+    order of a, those with a <= end are a run from the front, and the furthest any span of each
+    such run goes is kept beside it, so a line is one lookup: trying each line against each span
+    is the lines times the spans where many lines of the name are each reached by one span."""
+    opens, shuts = zip(*sorted(spans)) if spans else ((), ())
+    reach = list(itertools.accumulate(shuts, max))
+    for start, end in (sh_assign_lines(s, name) if lines is None else lines):
+        k = bisect.bisect_right(opens, end)
+        if not k or reach[k - 1] < start:
+            return True
+    return False
 
 
 def sh_assign_clear(s, name, chain, bodies, memo):
