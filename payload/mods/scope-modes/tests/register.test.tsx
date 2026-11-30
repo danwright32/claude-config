@@ -931,7 +931,28 @@ test('the winding down note, its command context and the Stop reason all say to 
 // recorded against the PR and its head, settles it; nothing else does, and a new push asks again.
 const LEAVE = 'mcp__scope-modes__leave_pr_open'
 const WHY = "awaiting Denys's review"
-const leave = (pr: number, extra: Record<string, unknown> = {}, id = 'l1') => ({ tool: LEAVE, pr, why: WHY, tool_use_id: id, ...extra }) as never
+// Asked with the answer the session recommends and why (#3966): leaving it open for that reason, unless a test says otherwise.
+const leave = (pr: number, extra: Record<string, unknown> = {}, id = 'l1') => ({ tool: LEAVE, pr, recommend: 'Leave it open', reason: WHY, tool_use_id: id, ...extra }) as never
+// What Dan reads about a PR whose branch is not on this Mac: each answer's line, then the whole question.
+const OPEN_ANSWERS_SAID = [
+  'Leave it open: nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it. Winding down stops waiting on it until it is pushed to again.',
+  'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it.',
+]
+const CLOSED_ANSWERS_SAID = [
+  'Leave it closed: nothing is merged and nothing is deleted. Its branch stays on this Mac and on GitHub, with any worktree on it. Winding down stops waiting on it unless it is reopened.',
+  'Reopen it: Claude reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it.',
+]
+const prAsked = (first: string, n: number, state: string, recommends: string, answers: string[]) =>
+  [
+    first,
+    'Read just now, from this Mac and GitHub:',
+    `- Pull request: #${n}, ${state}, from the branch fix-${n}.`,
+    '- On this Mac: the branch is not here.',
+    '- Not committed: nothing.',
+    '- Not pushed: nothing to compare, as the branch is not on this Mac.',
+    `Claude recommends ${recommends}.`,
+    ...answers,
+  ].join('\n')
 const openPr = (number: number, head: string) => ({ number, state: 'OPEN', url: `https://github.com/o/r/pull/${number}`, headRefName: `fix-${number}`, headRefOid: head, closingIssuesReferences: [] })
 
 test('a PR Dan chose to leave open settles winding down and is listed as left open by his choice; a new push asks again (#917)', withDeps, async ($, on) => {
@@ -944,10 +965,10 @@ test('a PR Dan chose to leave open settles winding down and is listed as left op
   // Nobody decided yet: #856's default holds.
   expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: PR #31 is not merged yet\./)
   const r = await call($ as never, leave(31, { repo: 'o/r' }))
-  expect(w.asked).toEqual(["Leave PR #31 in o/r open (awaiting Denys's review)? Winding down stops waiting on it until it is pushed to again."])
-  expect(w.askedOptions).toEqual([['Leave it open', 'Merge it']])
+  expect(w.asked).toEqual([prAsked('Leave PR #31 in o/r open, or merge it?', 31, 'open', `"Leave it open": ${WHY}`, OPEN_ANSWERS_SAID)])
+  expect(w.askedOptions).toEqual([['Leave it open (Recommended)', 'Merge it']])
   expect(r).toBe('Dan chose to leave PR #31 in o/r open at aaa1111: winding down counts it settled until it is pushed to again.')
-  expect(w.runs.some(a => a.join(' ') === 'gh pr view 31 --repo o/r --json number,state,url,headRefOid,closedAt,comments')).toBe(true)
+  expect(w.runs.some(a => a.join(' ') === 'gh pr view 31 --repo o/r --json number,state,url,headRefOid,headRefName,closedAt,comments')).toBe(true)
   // Pushed to since he chose: not carried over to commits he never saw.
   w.o.gh = { ...merged(), others: [openPr(31, 'bbb2222')] }
   expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: PR #31 has new commits since Dan chose to leave it open: merge it, or ask him again \(mcp__scope-modes__leave_pr_open\)\./)
@@ -974,7 +995,7 @@ test("a PR left open by Dan's choice is listed apart from what is outstanding, a
   expect(block).toMatch(/^Winding down is not finished: PR #12 is not merged yet\. Left open by Dan's choice: PR #31 in o\/r \(awaiting Denys's review\)\. /)
   expect(block).not.toMatch(/PR #31 is not merged/)
   // The branch's own PR, its repository the session's own when none is named.
-  const r = await call($ as never, leave(12, { why: 'the client signs off next week' }, 'l2'))
+  const r = await call($ as never, leave(12, { reason: 'the client signs off next week' }, 'l2'))
   expect(r).toMatch(/^Dan chose to leave PR #12 in o\/r open at ccc3333/)
   expect((await stop($ as never)).block).toBeUndefined()
   expect(w.toasts).toEqual([
@@ -998,7 +1019,9 @@ test('only his answer to leave_pr_open leaves a PR open: a picker of Claude\'s o
   expect((await stop($ as never)).block).toMatch(/PR #31 is not merged yet/)
   // Anything typed is not a choice to leave it open either.
   w.o.ask = 'hold on, ask Denys first'
-  expect(await call($ as never, leave(31, { repo: 'o/r' }, 'l2'))).toBe('Dan did not choose to leave PR #31 in o/r open, so winding down still waits on it. He wrote: hold on, ask Denys first')
+  expect(await call($ as never, leave(31, { repo: 'o/r' }, 'l2'))).toBe(
+    'Dan has not answered: he wrote "hold on, ask Denys first". That is not a choice of either answer, so nothing is recorded as his decision and neither answer may be acted on: winding down still waits on PR #31 in o/r. Answer what he wrote, then ask him again with this tool.',
+  )
   expect((await stop($ as never)).block).toMatch(/PR #31 is not merged yet/)
   // A later merge answer withdraws an earlier choice to leave it open.
   w.o.ask = 'Leave it open'
@@ -1109,9 +1132,11 @@ test('leave_pr_open asks nothing about a PR it cannot read or that is not open, 
   expect(await call($ as never, leave(77, { repo: 'o/r' }))).toBe('PR #77 in o/r could not be read (no pull requests found), so Dan was not asked and nothing was recorded: winding down still waits on it.')
   expect(await call($ as never, leave(31, { repo: 'not a repo' }))).toBe('"not a repo" is not a repository (owner/name), so Dan was not asked and nothing was recorded.')
   expect(await call($ as never, leave(0, { repo: 'o/r' }))).toBe('"0" is not a PR number, so Dan was not asked and nothing was recorded.')
-  // Dan is never asked to leave a PR open for no stated reason.
-  // A closed PR is asked about by its recorded reason instead (#1767), so only an open one needs a why.
-  expect(await call($ as never, leave(32, { repo: 'o/r', why: '  ' }))).toBe('Say why PR #32 would be left open (for a reviewer outside this session, say), so Dan can decide. He was not asked and nothing was recorded.')
+  // Dan is never asked about a PR with no reason given for the answer recommended, nor with no answer recommended (#3966).
+  const pass =
+    'Pass recommend, the answer you recommend to Dan, as exactly "Leave it open" or "Merge it", and reason, one or two plain sentences (at most 160 characters) saying why you recommend it. Dan was not asked and nothing was recorded.'
+  expect(await call($ as never, leave(32, { repo: 'o/r', reason: '  ' }))).toBe(`PR #32 in o/r is open. This question is asked only with the reason for the recommendation. ${pass}`)
+  expect(await call($ as never, leave(32, { repo: 'o/r', recommend: undefined, why: WHY }))).toBe(`PR #32 in o/r is open. This question is asked only with a recommendation. ${pass}`)
   expect(w.asked).toEqual([])
 })
 
@@ -1127,6 +1152,10 @@ const replacedBy = (n: number) => [{ body: `Replaced by #${n}.`, createdAt: CLOS
 const closedPr = (number: number, head: string, comments: { body: string; createdAt: string }[] = replacedBy(716)) => ({ ...openPr(number, head), state: 'CLOSED', closedAt: CLOSED_AT, comments })
 const pr716 = { ...openPr(716, 'ddd4444'), state: 'MERGED' }
 const WHY_CLOSED = 'its work merged as #716'
+// A closed PR is asked about with an answer of its own question recommended (#3966).
+const CLOSED_REC = { recommend: 'Leave it closed', reason: WHY_CLOSED }
+const closedAsked = (n: number, as: string, recommends = `"Leave it closed": ${WHY_CLOSED}`) =>
+  prAsked(`Leave PR #${n} in o/r closed without merging, as ${as}, or reopen it?`, n, 'closed without merging', recommends, CLOSED_ANSWERS_SAID)
 const CLOSED_LEFT = (n: number) =>
   new RegExp(`PR #${n} was closed without merging, and its closing comment names PR #716 \\("Replaced by #716\\."\\): ask Dan whether to leave it closed \\(mcp__scope-modes__leave_pr_open\\)`)
 
@@ -1142,9 +1171,9 @@ test('a PR closed without merging that Dan chose to leave closed settles winding
   const before = (await stop($ as never)).block ?? ''
   expect(before).toMatch(CLOSED_LEFT(711))
   expect(before).toMatch(CLOSED_LEFT(712))
-  const r = await call($ as never, leave(711, { repo: 'o/r', why: WHY_CLOSED }))
-  expect(w.asked).toEqual(['Leave PR #711 in o/r closed without merging, as its closing comment names PR #716 ("Replaced by #716.")? Winding down stops waiting on it unless it is reopened.'])
-  expect(w.askedOptions).toEqual([['Leave it closed', 'Reopen it']])
+  const r = await call($ as never, leave(711, { repo: 'o/r', ...CLOSED_REC }))
+  expect(w.asked).toEqual([closedAsked(711, 'its closing comment names PR #716 ("Replaced by #716.")')])
+  expect(w.askedOptions).toEqual([['Leave it closed (Recommended)', 'Reopen it']])
   expect(r).toBe('Dan chose to leave PR #711 in o/r closed: winding down counts it settled unless it is reopened.')
   // From the next turn #711 is settled and listed apart; #712, the same repository, still waits.
   const after = (await stop($ as never)).block ?? ''
@@ -1157,7 +1186,7 @@ test('a PR closed without merging that Dan chose to leave closed settles winding
   expect(w.asked.length).toBe(1)
   expect(w.toasts).toEqual([])
   // With #712 settled too, winding down finishes, saying what was left closed.
-  await call($ as never, leave(712, { repo: 'o/r', why: 'superseded by #716' }, 'l2'))
+  await call($ as never, leave(712, { repo: 'o/r', recommend: 'Leave it closed', reason: 'superseded by #716' }, 'l2'))
   expect((await stop($ as never)).block).toBeUndefined()
   expect(w.toasts).toEqual(['Wind down finished: safe to close this session. Left closed by your choice: PR #711 in o/r (its closing comment names PR #716); PR #712 in o/r (its closing comment names PR #716).'])
 })
@@ -1180,21 +1209,23 @@ test('only his "Leave it closed" settles a closed PR: Reopen it or anything type
   // The same words through Claude's own picker are never read as his choice.
   await call($ as never, { tool: 'AskUserQuestion', questions: [{ question: 'Leave PR #711 closed?', options: [{ label: 'Leave it closed' }, { label: 'Reopen it' }] }], tool_use_id: 'q1' } as never)
   expect(await held()).toMatch(CLOSED_LEFT(711))
-  expect(await call($ as never, leave(711, { repo: 'o/r', why: WHY_CLOSED }))).toBe('Dan said reopen it: winding down waits on PR #711 in o/r until it is reopened and merged.')
+  expect(await call($ as never, leave(711, { repo: 'o/r', ...CLOSED_REC }))).toBe('Dan said reopen it: winding down waits on PR #711 in o/r until it is reopened and merged.')
   expect(await held()).toMatch(CLOSED_LEFT(711))
   w.o.ask = 'not sure yet'
-  expect(await call($ as never, leave(711, { repo: 'o/r', why: WHY_CLOSED }, 'l2'))).toBe('Dan did not choose to leave PR #711 in o/r closed, so winding down still waits on it. He wrote: not sure yet')
+  expect(await call($ as never, leave(711, { repo: 'o/r', ...CLOSED_REC }, 'l2'))).toBe(
+    'Dan has not answered: he wrote "not sure yet". That is not a choice of either answer, so nothing is recorded as his decision and neither answer may be acted on: winding down still waits on PR #711 in o/r. Answer what he wrote, then ask him again with this tool.',
+  )
   expect(await held()).toMatch(CLOSED_LEFT(711))
   // Left closed, then withdrawn by a later Reopen it.
   w.o.ask = 'Leave it closed'
-  await call($ as never, leave(711, { repo: 'o/r', why: WHY_CLOSED }, 'l3'))
+  await call($ as never, leave(711, { repo: 'o/r', ...CLOSED_REC }, 'l3'))
   expect(await held()).not.toMatch(/PR #711 was closed/)
   w.o.ask = 'Reopen it'
-  await call($ as never, leave(711, { repo: 'o/r', why: WHY_CLOSED }, 'l4'))
+  await call($ as never, leave(711, { repo: 'o/r', ...CLOSED_REC }, 'l4'))
   expect(await held()).toMatch(CLOSED_LEFT(711))
   // Left closed, then reopened on GitHub: his answer was about a closed PR, never an open one.
   w.o.ask = 'Leave it closed'
-  await call($ as never, leave(711, { repo: 'o/r', why: WHY_CLOSED }, 'l5'))
+  await call($ as never, leave(711, { repo: 'o/r', ...CLOSED_REC }, 'l5'))
   w.o.gh = withOwn(openPr(711, 'aaa1111'))
   const reopened = await held()
   expect(reopened).toMatch(/PR #711 is not merged yet/)
@@ -1242,8 +1273,8 @@ test('a PR closed without merging with no recorded reason it will never merge is
   expect(await call($ as never, leave(1716, { repo: 'o/r', dan_said: 'that one fixed #1702 another way' }, 'l2'))).toBe(NO_REASON(1716, "Dan's words given as dan_said name no PR"))
   expect(w.asked).toEqual([])
   // His own earlier words naming the PR that superseded it are a recorded reason, quoted to him.
-  expect(await call($ as never, leave(1717, { repo: 'o/r', dan_said: 'leave 1717 closed, #716 replaced it' }, 'l3'))).toBe('Dan chose to leave PR #1717 in o/r closed: winding down counts it settled unless it is reopened.')
-  expect(w.asked).toEqual(['Leave PR #1717 in o/r closed without merging, as you named PR #716 earlier ("leave 1717 closed, #716 replaced it")? Winding down stops waiting on it unless it is reopened.'])
+  expect(await call($ as never, leave(1717, { repo: 'o/r', ...CLOSED_REC, dan_said: 'leave 1717 closed, #716 replaced it' }, 'l3'))).toBe('Dan chose to leave PR #1717 in o/r closed: winding down counts it settled unless it is reopened.')
+  expect(w.asked).toEqual([closedAsked(1717, 'you named PR #716 earlier ("leave 1717 closed, #716 replaced it")')])
   const after = (await stop($ as never)).block ?? ''
   expect(after).toContain(REOPEN(1716))
   expect(after).not.toContain('PR #1717 was closed')
@@ -1289,12 +1320,9 @@ test("a closing comment, or Dan's words, naming the PR that superseded it only b
   expect((await stop($ as never)).block ?? '').toContain(`PR #1719 was closed without merging, and ${said}: ask Dan whether to leave it closed`)
   // GitHub is asked whether #716 is a PR in the repository the link names.
   expect(w.runs.some(r => r.join(' ').startsWith('gh pr view 716 --repo o/r '))).toBe(true)
-  await call($ as never, leave(1719, { repo: 'o/r' }))
-  await call($ as never, leave(1720, { repo: 'o/r', dan_said: 'leave it closed, https://github.com/o/r/pull/716 replaced it' }, 'l2'))
-  expect(w.asked).toEqual([
-    `Leave PR #1719 in o/r closed without merging, as ${said}? Winding down stops waiting on it unless it is reopened.`,
-    'Leave PR #1720 in o/r closed without merging, as you named PR o/r#716 earlier ("leave it closed, https://github.com/o/r/pull/716 replaced it")? Winding down stops waiting on it unless it is reopened.',
-  ])
+  await call($ as never, leave(1719, { repo: 'o/r', ...CLOSED_REC }))
+  await call($ as never, leave(1720, { repo: 'o/r', ...CLOSED_REC, dan_said: 'leave it closed, https://github.com/o/r/pull/716 replaced it' }, 'l2'))
+  expect(w.asked).toEqual([closedAsked(1719, said), closedAsked(1720, 'you named PR o/r#716 earlier ("leave it closed, https://github.com/o/r/pull/716 replaced it")')])
 })
 
 test('a link whose repository mod-kit cannot read is said as unread, never read as no reason (#1777)', withDeps, async ($, on) => {
@@ -4414,7 +4442,7 @@ test('while asleep no PR is left open by asking Dan: the question waits for his 
   const r = await call($ as never, leave(31, { repo: 'o/r' }))
   expect(r).toBe('Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on PR #31 in o/r. The question is noted for his morning report.')
   expect(w.asked).toEqual([])
-  expect(JSON.parse(w.appended[0]?.line as string)).toMatchObject({ kind: 'question', questions: ["Leave PR #31 in o/r open (awaiting Denys's review)? Winding down stops waiting on it until it is pushed to again."] })
+  expect(JSON.parse(w.appended[0]?.line as string)).toMatchObject({ kind: 'question', questions: ['Leave PR #31 in o/r open, or merge it? Claude recommends "Leave it open": awaiting Denys\'s review.'] })
 })
 
 // Another mod (the goal tracker, ask before saving) asking the noun whether the Mac is asleep, and
@@ -6596,7 +6624,20 @@ test('a /sleep that throws after the questions leaves no unanswered list behind,
 // one branch start while nothing else is uncommitted.
 const CLEANUP = 'mcp__scope-modes__open_cleanup_branch'
 const READINGS = 'tests/section-time-readings.tsv'
-const cleanupAsk = (branch: string, id = 'k1') => ({ tool: CLEANUP, branch, why: 'commit the monthly section time reading', tool_use_id: id }) as never
+// Asked with the answer the session recommends and why (#3966): opening it, for the reading.
+const cleanupAsk = (branch: string, id = 'k1') => ({ tool: CLEANUP, branch, recommend: 'Open it', reason: 'commit the monthly section time reading', tool_use_id: id }) as never
+// The whole question about a branch to commit one file on, as Dan reads it.
+const cleanupAsked = (branch: string, file: string) =>
+  [
+    `Open the branch ${branch} to commit 1 file this session wrote, or not?`,
+    'Read just now, from this Mac:',
+    `- Not committed in /repo: ${file}.`,
+    '- That folder is on the branch: main.',
+    `- The branch ${branch}: not on this Mac yet.`,
+    'Claude recommends "Open it": commit the monthly section time reading.',
+    `Open it: Claude makes the branch ${branch} on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.`,
+    'Do not: no branch is made, on this Mac or on GitHub. The file stays uncommitted, and winding down keeps waiting on it.',
+  ].join('\n')
 const onMainDirty = (extra: Opts = {}): Opts => ({ branch: 'main', dirty: ['/repo'], dirtyFiles: [READINGS], ...extra })
 // The session wrote the reading itself, so it is this session's work to finish (#1108: a file a job
 // wrote, as on 2026-10-09, is no longer the session's and no longer holds it).
@@ -6615,8 +6656,8 @@ test('winding down with uncommitted work refuses a new branch until Dan agrees t
   // Refused before he answers, and the refusal names the way through.
   expect(await call($ as never, bash('git switch -c chore/readings'))).toMatch(/^Blocked: winding down, so this did not start a new branch\..*mcp__scope-modes__open_cleanup_branch/)
   const r = await call($ as never, cleanupAsk('chore/readings'))
-  expect(w.asked).toEqual([`Open the branch chore/readings to commit ${READINGS} (commit the monthly section time reading)? Winding down lets it start for these files only, and finishes it like any other PR.`])
-  expect(w.askedOptions).toEqual([['Open it', 'Do not']])
+  expect(w.asked).toEqual([cleanupAsked('chore/readings', READINGS)])
+  expect(w.askedOptions).toEqual([['Open it (Recommended)', 'Do not']])
   expect(r).toMatch(/^Dan agreed: make the branch chore\/readings now/)
   // A feature branch is still refused.
   expect(await call($ as never, bash('git checkout -b feature-x', 'c2'))).toMatch(/did not start a new branch/)
@@ -6745,11 +6786,14 @@ test('while Dan is asleep neither branch question is asked: each is noted for hi
   expect(await call($ as never, cleanupAsk('chore/readings'))).toBe(
     'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still refuses the branch chore/readings. The question is noted for his morning report.',
   )
-  expect(await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'main', why: 'the reading is a job of its own', tool_use_id: 'b1' } as never)).toBe(
+  expect(await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'main', recommend: 'Leave it as it is', reason: 'the reading is a job of its own', tool_use_id: 'b1' } as never)).toBe(
     'Dan is asleep (sleep mode), so he was not asked and nothing was recorded: winding down still waits on the branch main. The question is noted for his morning report.',
   )
   expect(w.asked).toEqual([])
-  expect(w.appended.map(a => (JSON.parse(a.line) as { kind: string }).kind)).toEqual(['question', 'question'])
+  expect(w.appended.map(a => JSON.parse(a.line) as { kind: string; questions: string[] })).toMatchObject([
+    { kind: 'question', questions: ['Open the branch chore/readings to commit 1 file this session wrote, or not? Claude recommends "Open it": commit the monthly section time reading.'] },
+    { kind: 'question', questions: ['Leave the branch main in o/r as it is, or clean it up? Claude recommends "Leave it as it is": the reading is a job of its own.'] },
+  ])
   delete w.files[CURRENT]
   expect(await call($ as never, bash('git switch -c chore/readings', 'c2'))).toMatch(/did not start a new branch/)
 })
@@ -6922,9 +6966,21 @@ test("uncommitted work this session wrote in the checkout of a branch that is no
   expect(w.tools).toContain('leave_branch')
   await command($ as never, 'winddown')
   expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: there are uncommitted changes \(notes\.md\)/)
-  const r = await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: SLATE, why: "another session's work", tool_use_id: 'b1' } as never)
-  expect(w.asked).toEqual([`Leave the branch ${SLATE} in o/r as it is (another session's work)? Winding down stops waiting for it to be deleted here or for a worktree on it to go, and for notes.md to be committed. A change to any other file asks again.`])
-  expect(w.askedOptions).toEqual([['Leave it as it is', 'Clean it up']])
+  const r = await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: SLATE, recommend: 'Leave it as it is', reason: "another session's work", tool_use_id: 'b1' } as never)
+  expect(w.asked).toEqual([
+    [
+      `Leave the branch ${SLATE} in o/r as it is, or clean it up?`,
+      'Read just now, from this Mac and GitHub:',
+      "- On this Mac: the branch is here, checked out in the repository's main folder, /repo.",
+      '- Not committed: 1 file (notes.md).',
+      '- Not pushed: nothing, GitHub has every commit.',
+      '- Pull request: #2212, merged.',
+      'Claude recommends "Leave it as it is": another session\'s work.',
+      'Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #2212 is merged. Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+      'Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #2212 is merged, so its work is kept.',
+    ].join('\n'),
+  ])
+  expect(w.askedOptions).toEqual([['Leave it as it is (Recommended)', 'Clean it up']])
   expect(r).toBe(`Dan chose to leave the branch ${SLATE} in o/r as it is: winding down counts it settled, with notes.md uncommitted.`)
   expect((await stop($ as never)).block).toBeUndefined()
   expect(w.toasts).toEqual([`Wind down finished: safe to close this session. Left as it is by your choice: the branch ${SLATE} in o/r (another session's work).`])
@@ -6936,13 +6992,25 @@ test("Dan's answer to leave the session's own merged branch as it is settles the
   await madeOwn($ as never)
   await command($ as never, 'winddown')
   expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: the branch scope-modes-616 still exists here; a worktree is still on scope-modes-616\./)
-  await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'scope-modes-616', why: 'another session stands on it', tool_use_id: 'b1' } as never)
-  expect(w.asked).toEqual(['Leave the branch scope-modes-616 in o/r as it is (another session stands on it)? Winding down stops waiting for it to be deleted here or for a worktree on it to go.'])
+  await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'scope-modes-616', recommend: 'Leave it as it is', reason: 'another session stands on it', tool_use_id: 'b1' } as never)
+  expect(w.asked).toEqual([
+    [
+      'Leave the branch scope-modes-616 in o/r as it is, or clean it up?',
+      'Read just now, from this Mac and GitHub:',
+      "- On this Mac: the branch is here, checked out in the repository's main folder, /repo.",
+      '- Not committed: nothing.',
+      '- Not pushed: not compared, as the branch is no longer on GitHub (pull request #12 is merged).',
+      '- Pull request: #12, merged.',
+      'Claude recommends "Leave it as it is": another session stands on it.',
+      'Leave it as it is: the branch stays on this Mac, and /repo stays on it.',
+      'Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. Pull request #12 is merged, so its work is kept.',
+    ].join('\n'),
+  ])
   expect((await stop($ as never)).block).toBeUndefined()
   // Clean it up withdraws it.
   w.o.ask = 'Clean it up'
   await command($ as never, 'winddown')
-  await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'scope-modes-616', why: 'another session stands on it', tool_use_id: 'b2' } as never)
+  await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'scope-modes-616', recommend: 'Leave it as it is', reason: 'another session stands on it', tool_use_id: 'b2' } as never)
   expect((await stop($ as never)).block).toMatch(/the branch scope-modes-616 still exists here/)
 })
 
@@ -7004,7 +7072,7 @@ test("Dan's answer to leave a branch with no PR as it is settles the question of
   expect(await call($ as never, bash('git commit -m wip'))).toBe('ran')
   await command($ as never, 'winddown')
   expect((await stop($ as never)).block).toMatch(/there is no PR for fix-700 yet/)
-  await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'fix-700', why: 'its commit shipped in PR #40', tool_use_id: 'b1' } as never)
+  await call($ as never, { tool: 'mcp__scope-modes__leave_branch', branch: 'fix-700', recommend: 'Leave it as it is', reason: 'its commit shipped in PR #40', tool_use_id: 'b1' } as never)
   expect((await stop($ as never)).block).toBeUndefined()
   expect(w.toasts).toEqual(['Wind down finished: safe to close this session. Left as it is by your choice: the branch fix-700 in o/r (its commit shipped in PR #40).'])
 })
@@ -7341,7 +7409,7 @@ test("the cleanup branch question names only this session's files, and another s
   await call($ as never, edit('/repo/app.ts', 'w1'))
   await command($ as never, 'winddown')
   await call($ as never, cleanupAsk('chore/app'))
-  expect(w.asked).toEqual(['Open the branch chore/app to commit app.ts (commit the monthly section time reading)? Winding down lets it start for these files only, and finishes it like any other PR.'])
+  expect(w.asked).toEqual([cleanupAsked('chore/app', 'app.ts')])
   w.o.dirtyFiles = ['app.ts', 'other/plan.md', 'other/more.md']
   expect(await call($ as never, bash('git switch -c chore/app', 'c2'))).toBe('ran')
 })
@@ -7487,7 +7555,7 @@ const foldedTrain = async ($: $T, on: On, o: { unreadable?: number } = {}) => {
     await $.tool.call({ tool: 'Bash', command: `gh pr create --title fold-${n}`, tool_use_id: `g${n}` } as never)
   }
   await command($ as never, 'winddown')
-  for (const n of FOLDED) await call($ as never, leave(n, { repo: 'o/r', why: WHY_CLOSED }, `l${n}`))
+  for (const n of FOLDED) await call($ as never, leave(n, { repo: 'o/r', ...CLOSED_REC }, `l${n}`))
   // Fewer looks a minute than the PRs to read.
   w.o.poll = { budget: 5 }
   return { w, clock }
@@ -7615,7 +7683,7 @@ test("the branch's own PR left open on Dan's choice keeps its settled reading pa
   await madeOwn($ as never)
   await $.tool.call({ tool: 'Bash', command: 'gh pr create --title other', tool_use_id: 'g1' } as never)
   await command($ as never, 'winddown')
-  await call($ as never, leave(12, { why: 'the client signs off next week' }))
+  await call($ as never, leave(12, { reason: 'the client signs off next week' }))
   // #40, merged, has no is it live card yet, which needs no look; #12 is read by its number from the second stop.
   const card = /^Winding down is not finished: PR #40 has no is it live card yet/
   expect((await stop($ as never)).block).toMatch(card)
