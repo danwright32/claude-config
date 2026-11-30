@@ -23,14 +23,22 @@
 # holds BOTH a status word from STATUS_WORDS (matched as a whole word, any case) AND a pull request
 # or issue that names its repository: `owner/repo#N` (at the start of the line or after anything
 # but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
-# but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What a Markdown
-# link points at, with its title, is never a reference unless it is a github.com pull or issues
-# link: an inline link's or an image's target, or a reference definition's. A definition is a whole
-# line, `[label]: target "title"`, starting with the label, with or without a space after the
-# colon, and with nothing after the target but an optional title in quotes or parentheses; its
-# label and title are passed over with its target. A line with any other text after the target is
-# prose, which GitHub shows as text, so it is read like any other line. An inline link's text is
-# read. GitHub is asked once per distinct reference, never once per line. A status word with no
+# but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What an inline
+# link or an image points at, with its title, is never a reference unless it is a github.com pull
+# or issues link; the link's text is read. GitHub is asked once per distinct reference, never once
+# per line.
+#
+# A LINE STARTING LIKE A DEFINITION IS NOT READ. A line whose first thing, after up to three spaces,
+# is `[label]:` may be a reference definition, which GitHub does not show, or prose that only starts
+# that way, which it shows as text; telling them apart takes Markdown's whole grammar, so whatever
+# follows the colon nothing on it is sent or printed as a lead. Each such line holding a reference
+# or bare number and a status word (one that would have been checked or skipped had it been read)
+# is counted and listed by line number for a person to read. A list item or a footnote shaped like
+# one is prose, and is read. A line indented four spaces or inside a fenced code block is code in
+# Markdown; the check keeps no fence state, so the first is read as prose and the second, when it
+# starts like a definition, is not read.
+#
+# A status word with no
 # number, or a number with no status word, is not a pair and is passed over. A status about
 # anything else (a missing file, a vendor's check) is not GitHub's to confirm, yet on a line that
 # also names a reference it is held against that reference, which is one reason a printed line is
@@ -60,7 +68,8 @@
 #   2  nothing could be read: no folder named, not a folder, no memory file in it, an argument it
 #      does not know, or a time limit (Environment, below) that is not a number above zero
 #   3  no disagreement found, but at least one reference or file could not be checked
-#   4  everything checked agrees, but at least one status line named a number with no repository
+#   4  everything checked agrees, but at least one status line named a number with no repository,
+#      or started like a link definition and was not read
 #
 # Environment:
 #   MEMORY_STATUS_CALL_SECONDS   the limit on each gh call (default 15)

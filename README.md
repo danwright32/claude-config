@@ -1422,21 +1422,25 @@ parenthesis, comma or colon all count), so the tail of a longer path (`payload/h
 `notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
 underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
-4), since what is left of it is a bare `#N`. What a Markdown link points at (a file, a page, an
-anchor), with its title, is never a reference: an inline link's or an image's target (`[text](target "title")`), and a reference definition's
-(`[label]: target "title"`, the whole line, starting with the label, with or without a space after
-the colon; its label is passed over too). Markdown allows nothing after a definition's target but
-an optional title in quotes or parentheses, so a line with other words after the target
-(`[p]: owner/repo#1 still open`) is prose, which GitHub shows as text, and is read like any other
-line; so is a list item or a footnote shaped like a definition. The one exception is a github.com
-pull or issues link, which is a reference wherever it stands. An inline link's text is read like
-the rest of the line. Anything else
-shaped like `owner/repo#N` is taken for a reference, printed, and looked up. A bare `#N`, `PR N` or
-`repo#N` is never looked up in a guessed repository: those lines are skipped and listed by number.
-Status words are read with names taken out of the line: each reference, any other link, what a
-link points at together with its title, a reference definition's label, and a link's text that is
-the `repo#N` of a reference on the line. A word anywhere else, an inline link's own text included,
-is read as a status.
+4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
+page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
+github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
+read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
+printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
+those lines are skipped and listed by number. Status words are read with names taken out of the
+line: each reference, any other link, what an inline link points at together with its title, and
+a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
+link's own text included, is read as a status.
+
+A line whose first thing, after up to three spaces, is `[label]:` is not read, whatever follows the
+colon. It may be a reference definition (`[label]: target "title"`), which GitHub does not show,
+or prose that only starts that way (`[p]: owner/repo#1 still open`), which it shows as text, and
+telling the two apart takes Markdown's whole grammar for targets and titles, which a print only
+check has no need to carry. So nothing on such a line is sent to GitHub or printed as a
+lead. It is not passed over in silence either: each one that holds a reference or a bare number
+and a status word, the lines that would have been checked or skipped had they been read, is counted
+and listed by file and line number for a person to read, and the closing line gives that count,
+zero included. A list item or a footnote (`[^1]:`) shaped like a definition is prose, and is read.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
 each, under the account `gh` is signed in as, and no other text of the line. A path written in the
@@ -1448,7 +1452,7 @@ reference agrees (or no line pairs one with a status word, which it says), 1 at 
 printed as a lead, 2 nothing could be read (or a time limit is not a number above zero), 3
 something could not be checked (gh missing, not signed in, no network, a repository this account
 cannot see, an organization requiring single sign on, a rate limit, a timeout), 4 everything
-checked agrees but some lines were skipped. A reference that could not be checked is never counted
+checked agrees but some lines were skipped or, starting like a definition, not read. A reference that could not be checked is never counted
 as agreeing.
 
 Its output names repositories and memory file names, which for a work memory folder are private.
