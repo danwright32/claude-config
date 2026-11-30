@@ -282,7 +282,13 @@ UNREAD="payload-write-gate.sh could not read this tool call: the hook payload co
 
 # Read as jq reads it: a byte that is not UTF-8 becomes U+FFFD rather than raising, on the way in
 # and on the way out (claude-config#1900).
-fields="$(printf '%s' "$payload" | python3 -c '
+#
+# Every python3 this gate starts is started with -I (claude-config#3872). Without it python3 looks
+# for a module first in the folder it is started in, which is the session's, and then in the
+# folders PYTHONPATH names, so a file there named for a module loaded here (json.py, shlex.py) is
+# loaded in its stead: the reading fails, and what a failed reading is taken for is then decided
+# by a file the session wrote.
+fields="$(printf '%s' "$payload" | python3 -I -c '
 import json, re, sys
 sys.stdout.reconfigure(errors="replace")
 d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -534,7 +540,7 @@ case "$tool" in
   Edit|Write|MultiEdit|NotebookEdit)
     # A reader that fails here is refused rather than taken for a call that writes nothing
     # (claude-config#1900, L1033).
-    targets="$(printf '%s' "$payload" | python3 -c '
+    targets="$(printf '%s' "$payload" | python3 -I -c '
 import json, sys
 sys.stdout.reconfigure(errors="replace")
 d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -2908,7 +2914,7 @@ print("\n".join(seen + ["\x06"]))
 '
     # Standard input carries the command. A descriptor that could not be given the program is a
     # program that never started, which the check for the last line below refuses.
-    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -B -c 'exec(compile(open(3, "rb").read(), "payload-write-gate.sh", "exec"))' 3<<<"$READ_COMMAND_PY" 2>/dev/null)" || targets=""
+    targets="$(printf '%s' "$cmd" | GATE_CWD="$cwd" PS_SHELL_WORDS="$PS_SHELL_WORDS" python3 -I -B -c 'exec(compile(open(3, "rb").read(), "payload-write-gate.sh", "exec"))' 3<<<"$READ_COMMAND_PY" 2>/dev/null)" || targets=""
     case "$targets" in
       $'\x06'|*$'\n\x06') targets="${targets%$'\x06'}" ;;
       *) refuse_no_verdict ;;
@@ -2979,7 +2985,7 @@ MSG
   exit 2
 }
 if real_path_wanted && sc_watcher_possible; then
-  targets="$(printf '%s\n' "$targets" | GATE_CWD="$cwd" python3 -B -S -c '
+  targets="$(printf '%s\n' "$targets" | GATE_CWD="$cwd" python3 -I -B -S -c '
 import errno, fcntl, glob, os, re, stat, sys
 
 sys.stdout.reconfigure(errors="replace")

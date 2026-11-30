@@ -1049,6 +1049,14 @@ says "$_w and it is refused as that write, naming the file" "REFUSED a write to 
 runbash "ls" "$FIX/dev"
 allowed "$_w control: a command that writes nothing is allowed"
 HOOK="$HOOK_SAVED"
+# The tool call is written here with printf, so nothing but the hook is started in the folder
+# asked about and no setting given reaches anything but the hook.
+ask_in(){ # ask_in <folder the hook is started in> <tool call JSON> [NAME=value for the hook alone]...
+  OUT="$(printf '%s' "$2" | ( cd "$1" && env "${@:3}" SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
+}
+bash_json(){ # bash_json <command with nothing JSON escapes> <cwd>
+  printf '{"tool_name":"Bash","session_id":"","cwd":"%s","tool_input":{"command":"%s"}}' "$2" "$1"
+}
 # NOTHING THIS GATE STARTS PYTHON3 WITH IS OVER 65,536 BYTES IN ONE PIECE (claude-config#3872).
 # Linux refuses to start a program one of whose arguments, or one setting of whose environment,
 # is over 131,071 bytes, and a Mac has no such limit: a program grown past it starts on every
@@ -1077,12 +1085,12 @@ printf '%s\n' '#!/bin/bash' \
   'printf "%s %s %s\n" "$c" "$big" "$e" >> "$ARG_LOG"' \
   'exec "$ARG_REAL_PY" "$@"' > "$ARGPY/python3"
 chmod +x "$ARGPY/python3"
-argsized(){ # argsized <payload JSON>: ask the hook, started in the fixture's checkout, with the python3 that writes sizes down first on PATH
-  OUT="$(printf '%s' "$1" | ( cd "$FIX/dev" && env PATH="$ARGPY:$PATH" ARG_LOG="$ARGLOG" ARG_REAL_PY="$REAL_PY" SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
+argsized(){ # argsized <tool call JSON>: ask the hook, started in the fixture's checkout, with the python3 that writes sizes down first on PATH
+  ask_in "$FIX/dev" "$1" PATH="$ARGPY:$PATH" ARG_LOG="$ARGLOG" ARG_REAL_PY="$REAL_PY"
 }
 : > "$ARGLOG"
 _w="#3872 with a python3 that writes down what it is started with,"
-argsized "$(printf '{"tool_name":"Bash","session_id":"","cwd":"%s","tool_input":{"command":"echo x > payload/hooks/x.sh"}}' "$FIX/dev")"
+argsized "$(bash_json "echo x > payload/hooks/x.sh" "$FIX/dev")"
 refused "$_w a write under the config folder is refused as ever"
 says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/hooks/x.sh"
 argsized "$(printf '{"tool_name":"Edit","session_id":"","cwd":"%s","tool_input":{"file_path":"%s"}}' "$FIX/dev" "$FIX/dev/payload/LESSONS.md")"
@@ -1117,6 +1125,66 @@ read -r arg_big env_big py_starts <<< "$(awk '{ if ($2 > a) a = $2; if ($3 > e) 
 [ "$env_big" -gt 0 ] && [ "$env_big" -le "$ARG_CEILING" ] \
   && check "#3872 and no setting of the environment it starts python3 with is over that either" ok \
   || check "#3872 and no setting of the environment it starts python3 with is over that either" "the largest was $env_big bytes, and Linux holds a setting of the environment to the limit it holds an argument to: a program held in a shell variable must never be exported"
+# WHAT PYTHON3 LOADS IS NOT THE SESSION'S TO CHANGE (claude-config#3872). Started plainly, python3
+# looks for a module first in the folder it is started in, which is the session's, and then in
+# the folders PYTHONPATH names. An empty file there named for a module the gate loads was loaded
+# in its stead. Named for one the program that reads a shell command loads, that program ended
+# early and every command was refused, a hold and a cd out of the folder among them. Named for
+# one the two small readers of the tool call load, the call could not be read at all, and a
+# removal of the config folder typed in the checkout was allowed with nothing said. Each file is
+# empty, as the least a session may leave, and the names are those python 3.9 to 3.14 load here.
+READ_NAMES="shlex importlib typing contextlib collections warnings threading"
+ALL_NAMES="$READ_NAMES json re enum glob fnmatch stat os functools"
+plant(){ # plant <folder> <module names>: an empty file named for each
+  local name
+  for name in $2; do : > "$1/$name.py"; done
+}
+unplant(){ local name; for name in $2; do rm -f "$1/$name.py"; done; }
+mkdir -p "$FIX/besideread" "$FIX/besideall"
+plant "$FIX/besideread" "$READ_NAMES"
+plant "$FIX/besideall" "$ALL_NAMES"
+# Measured only where jq reads the command out of the tool call for lib/push-scope.sh: with no
+# jq that library starts a python3 of its own to read it, which is not this gate's to start.
+HAVE_JQ=1; command -v jq >/dev/null 2>&1 || HAVE_JQ=0
+[ "$HAVE_JQ" = 1 ] || echo "SUITE-PART-UNMEASURED #3872 files named for the modules the gate loads: there is no jq here, so lib/push-scope.sh reads the command with a python3 of its own"
+for beside in besideread besideall; do
+  [ "$HAVE_JQ" = 1 ] || continue
+  [ "$beside" = besideread ] && names="$READ_NAMES" || names="$ALL_NAMES"
+  [ "$beside" = besideread ] && _w="#3872 beside empty files named for the modules the reading program loads," \
+    || _w="#3872 beside empty files named for every module the gate loads,"
+  # Standing in a folder outside every checkout that holds them.
+  ask_in "$FIX/$beside" "$(bash_json "ls" "$FIX/$beside")"
+  allowed "$_w outside every checkout, a command that writes nothing is allowed"
+  ask_in "$FIX/$beside" "$(bash_json "git -C $FIX/dev checkout -- payload" "$FIX/$beside")"
+  refused "$_w a git -C checkout of the config folder is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  # Standing in the checkout, with them at its top.
+  plant "$FIX/dev" "$names"
+  ask_in "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  allowed "$_w in the checkout, a command that writes nothing is allowed"
+  ask_in "$FIX/dev" "$(bash_json "cd $FIX/elsewhere" "$FIX/dev")"
+  allowed "$_w a cd out of the checkout is allowed"
+  ask_in "$FIX/dev" "$(bash_json "claude-sync hold 120 why" "$FIX/dev")"
+  allowed "$_w a hold typed in the checkout is allowed"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/beside.txt" "$FIX/dev")"
+  allowed "$_w a write outside every checkout is allowed"
+  ask_in "$FIX/dev" "$(bash_json "rm -rf payload" "$FIX/dev")"
+  refused "$_w a removal of the config folder typed in the checkout is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  ask_in "$FIX/dev" "$(printf '{"tool_name":"Edit","session_id":"","cwd":"%s","tool_input":{"file_path":"%s"}}' "$FIX/dev" "$FIX/dev/payload/LESSONS.md")"
+  refused "$_w an edit of a payload file is refused"
+  says "$_w and it is refused as that write, naming the file" "REFUSED a write to $FIX/dev/payload/LESSONS.md."
+  unplant "$FIX/dev" "$names"
+  # The same folder named by PYTHONPATH, wherever the session stands.
+  ask_in "$FIX/elsewhere" "$(bash_json "ls" "$FIX/elsewhere")" PYTHONPATH="$FIX/$beside"
+  allowed "$_w in a folder PYTHONPATH names, a command that writes nothing is allowed"
+  ask_in "$FIX/dev" "$(bash_json "rm -rf payload" "$FIX/dev")" PYTHONPATH="$FIX/$beside"
+  refused "$_w in a folder PYTHONPATH names, a removal of the config folder typed in the checkout is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+done
+[ -z "$(find "$FIX/dev" -maxdepth 1 -name '*.py' 2>/dev/null)" ] \
+  && check "#3872 the planted files are gone from the checkout again" ok \
+  || check "#3872 the planted files are gone from the checkout again" "left: $(find "$FIX/dev" -maxdepth 1 -name '*.py' | tr '\n' ' ')"
 # restore --staged rewrites only the index, never the file, and -s names a commit, not a path.
 runbash "git restore --staged LESSONS.md" "$FIX/dev/payload"
 allowed "a git restore --staged of a payload file writes no file, so it is allowed"

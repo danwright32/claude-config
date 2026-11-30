@@ -2819,6 +2819,14 @@ one setting of whose environment, is over 131,071 bytes, and a Mac has no such l
 program past that size started on every Mac and on no Linux machine, where every command was
 then refused as one whose reading ended early. The gate's suite measures what python3 is really
 started with and fails, on a Mac too, when one argument or one setting is over 65,536 bytes.
+Every python3 the gate starts is started with `-I`, so python3 looks for modules neither in the
+folder the session stands in nor in the folders `PYTHONPATH` names. Without it an empty file
+there named for a module the gate loads was loaded in its stead: named `shlex.py`, the reading
+program ended early and every command was refused, a hold and a `cd` out of the folder among
+them; named `json.py`, the tool call could not be read and `rm -rf payload` typed in the
+checkout was allowed with nothing said, as on main. `lib/push-scope.sh` still starts its own
+python3 without `-I`, which the gate reaches for an ordinary tool call only on a machine with
+no jq.
 A reader with no such setting
 (none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
 ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
