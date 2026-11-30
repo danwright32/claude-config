@@ -206,8 +206,8 @@ mmf_index_hook_forget() {  # <work>
 MMF_UNASKED_STATES="notmp alonefail nomt-alone nomt-all"
 mmf_unasked_bin() {  # <state> <folder>
   local dir="$2/$1" real_git real_mktemp
-  real_git="$(command -v git)" || return 1
-  real_mktemp="$(command -v mktemp)" || return 1
+  real_git="$(command -v git 2>/dev/null)" || return 1
+  real_mktemp="$(command -v mktemp 2>/dev/null)" || return 1
   mkdir -p "$dir" || return 1
   case "$1" in
     notmp)
