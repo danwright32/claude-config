@@ -4753,6 +4753,14 @@ const finish = async ($: EngineInterface, c: Checked) => {
 const stateRun = ($: EngineInterface): Run => argv => $.process.run(argv, { timeoutMs: RUN_MS })
 /** The recommendation of a call recommendFault has passed. */
 const recommended = (input: Record<string, unknown>) => ({ recommend: String(input.recommend).trim(), reason: reasonOf(input) })
+/** This session's checkout, for a question that reads it: a read that throws is a fact not read, as one that answers unreadable is. */
+const sessionCheckout = async ($: EngineInterface) => {
+  try {
+    return await $.modkit.branch({ path: await $.session.cwd() })
+  } catch (err) {
+    return { unreadable: msg(err) }
+  }
+}
 /** Where this Mac's side of a branch is read from: this session's checkout, and only for a branch of its own repository. */
 const readFrom = (own: boolean, at: { root: string } | { unreadable: string } | null | undefined): { root: string } | Unread =>
   !own ? { unread: 'it is in another repository than this checkout' } : !at ? { unread: 'this session is in no repository' } : 'unreadable' in at ? { unread: at.unreadable } : { root: at.root }
@@ -4881,7 +4889,7 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   let from: { root: string } | Unread = { unread: 'GitHub named no branch for it' }
   if (headBranch) {
     const own = repo.toLowerCase() === (await sessionSlug($))?.toLowerCase()
-    from = readFrom(own, own ? await $.modkit.branch({ path: await $.session.cwd() }).catch((err: unknown) => ({ unreadable: msg(err) })) : null)
+    from = readFrom(own, own ? await sessionCheckout($) : null)
   }
   const branchState = await readBranchState(stateRun($), from, repo, headBranch, { pr: { number, state: prState } })
   const still = `winding down still waits on ${pr}`
@@ -4952,12 +4960,7 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
   const fault = recommendFault(input, BRANCH_ANSWERS)
   if (fault) return `${fault} Dan was not asked and nothing was recorded.`
   const rec = recommended(input)
-  let at
-  try {
-    at = await $.modkit.branch({ path: await $.session.cwd() })
-  } catch (err) {
-    return `Where this session's checkout stands could not be read (${msg(err)}), so Dan was not asked and nothing was recorded.`
-  }
+  const at = await sessionCheckout($)
   const own = !named || named.toLowerCase() === (await sessionSlug($))?.toLowerCase()
   const state = await readBranchState(stateRun($), readFrom(own, at), repo, branch)
   // The files his answer may cover: this session's checkout's, when it is on that branch, and only

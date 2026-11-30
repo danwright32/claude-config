@@ -338,6 +338,31 @@ test('leave_pr_open says the branch of a PR in another repository could not be r
   expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open, from the branch fix-31.', `- On this Mac: ${other}`, `- Not committed: ${other}`, `- Not pushed: ${other}`])
 })
 
+// Where this session stands is read the same way by both questions that read it: a read that
+// throws is a fact not read, shown as that, and the answer covers nothing it could not see.
+// The reason is the thrown read's own message, which under this harness is the engine's for a session.cwd that throws.
+const FOLDER_UNREAD = 'could not be read (no implementation for session.cwd).'
+
+test("leave_pr_open shows this Mac's side as not read when this session's folder cannot be read (#3966)", withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { alsoHere: ['fix-31'], ask: 'Merge it' })
+  w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
+  await start($ as never, clock)
+  w.o.cwdThrows = true
+  expect(await call($ as never, prAsk(31))).toBe('Dan said merge it: winding down waits on PR #31 in o/r until it is merged.')
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open, from the branch fix-31.', `- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${FOLDER_UNREAD}`, `- Not pushed: ${FOLDER_UNREAD}`])
+})
+
+test("leave_branch shows this Mac's side as not read when this session's folder cannot be read, and its answer covers no file (#3966)", withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: ['notes.md'], ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  await wroteFiles($ as never, ['notes.md'])
+  w.o.cwdThrows = true
+  expect(await call($ as never, leaveAsk())).toBe('Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled.')
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual([`- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${FOLDER_UNREAD}`, `- Not pushed: ${FOLDER_UNREAD}`, '- Pull request: none.'])
+  expect(w.asked[0]).not.toContain('notes.md')
+  expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'the notes are not finished' }])
+})
+
 test("leave_pr_open takes an answer in Dan's own words as no choice: nothing is recorded, an earlier answer no longer stands, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
   const { w, clock } = watched(on,{ ask: HIS_WORDS })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
