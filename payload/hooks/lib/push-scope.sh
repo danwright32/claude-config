@@ -2415,7 +2415,8 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # the repository's directory) and before it reads a base. Returns 0 to carry on as one run: in a run
 # that is already one of the two readings, where the two agree, outside a work tree, handed an
 # empty directory by a gate that found no repository, and in a hook that runs after the command,
-# which has nothing left to refuse and reads by full names alone.
+# which has nothing left to refuse and reads by full names, except in a question that answers for
+# both readings in a run that is neither (ps_on_default_branch).
 # Otherwise it runs the hook's own file once under each reading, by short names and then by full
 # names, and never returns. The two share the hook's time limit, each stopped at what is left of
 # it and told that number (ps_reading_seconds), and a run that could not be started or did not

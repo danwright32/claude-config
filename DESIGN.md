@@ -3066,8 +3066,9 @@ is named with the command that renames or deletes it; `git remote set-head origi
 only where `origin/HEAD` is what differs). Three questions that are yes or no are answered inside
 the library with no second run: `ps_on_default_branch` is yes only when both readings say so, since
 yes there means less is reviewed, and `ps_pending_merge_of_default` and `ps_push_to_held_branch`
-refuse when either reading does. A hook that runs after the command cannot refuse, and reads by
-full names alone.
+refuse when either reading does. A hook that runs after the command cannot refuse and makes no
+second run. It reads by full names, except where it asks one of those questions: the review started
+at a commit asks `ps_on_default_branch`, which answers for both readings there too.
 
 The third of those questions was found by the third review, on a hook the earlier comparisons with
 main had left out. The push notice hook makes no two runs, and its check of a push onto a branch
