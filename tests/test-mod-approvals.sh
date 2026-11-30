@@ -709,6 +709,42 @@ run "$M5" "$L2F"
 [ "$code" -eq 1 ] && [ "$(found)" -eq 3 ] && has "3 found, 0 allowed by name" && has "LISTED BUT GONE two hooks/helper.ts [answers-allow]" \
   && check "a row naming another file of the same mod allows nothing in the file that holds the statement, and is named as gone" ok \
   || check "a row naming another file of the same mod allows nothing in the file that holds the statement, and is named as gone" "exit $code: $out"
+# The row's text is the whole line or nothing. Each line below holds the row's text with more
+# words beside it, so the row would match if a part of the line were enough.
+PART="$TMP/part"
+mkmod "$PART" lead <<'TS'
+export const register = (on: any) => {
+  on('classic.PermissionRequest', async (e: any) => {
+    if (e.ok) return { decision: { behavior: 'allow' } }
+    return undefined
+  })
+}
+TS
+mkmod "$PART" trail <<'TS'
+export const register = (on: any) => {
+  on('classic.PermissionRequest', async () => {
+    return { decision: { behavior: 'allow' } } as never
+  })
+}
+TS
+LP1="$TMP/list-part-lead.tsv"
+{ cat "$EMPTY"; row lead hooks/register.ts answers-allow "return { decision: { behavior: 'allow' } }" '#3681' 'part of a line'; } > "$LP1"
+run "$PART" "$LP1"
+[ "$code" -eq 1 ] && has "FOUND lead hooks/register.ts:3 [answers-allow]" && has "2 found, 0 allowed by name" && has "LISTED BUT GONE lead hooks/register.ts [answers-allow]" \
+  && check "a row whose text is the end of a longer line allows nothing, and is named as gone" ok \
+  || check "a row whose text is the end of a longer line allows nothing, and is named as gone" "exit $code: $out"
+LP2="$TMP/list-part-trail.tsv"
+{ cat "$EMPTY"; row trail hooks/register.ts answers-allow "return { decision: { behavior: 'allow' } }" '#3681' 'part of a line'; } > "$LP2"
+run "$PART" "$LP2"
+[ "$code" -eq 1 ] && has "FOUND trail hooks/register.ts:3 [answers-allow]" && has "2 found, 0 allowed by name" && has "LISTED BUT GONE trail hooks/register.ts [answers-allow]" \
+  && check "a row whose text is the start of a longer line allows nothing, and is named as gone" ok \
+  || check "a row whose text is the start of a longer line allows nothing, and is named as gone" "exit $code: $out"
+L2C="$TMP/list-wrong-case.tsv"
+{ cat "$EMPTY"; row two hooks/register.ts answers-allow "on('classic.permissionrequest', async () => ({ decision: { behavior: 'allow' } }))" '#3681' 'wrong letter case'; } > "$L2C"
+run "$M" "$L2C"
+[ "$code" -eq 1 ] && [ "$(found)" -eq 3 ] && has "3 found, 0 allowed by name" && has "LISTED BUT GONE two hooks/register.ts [answers-allow]" \
+  && check "a row that differs from the line only in letter case allows nothing, and is named as gone" ok \
+  || check "a row that differs from the line only in letter case allows nothing, and is named as gone" "exit $code: $out"
 # A row with no reason or no issue is refused whole.
 L3="$TMP/list-noreason.tsv"
 { cat "$EMPTY"; row two hooks/register.ts answers-allow "on('classic.PermissionRequest', async () => ({ decision: { behavior: 'allow' } }))" '#3681' ''; } > "$L3"
