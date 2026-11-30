@@ -200,11 +200,16 @@ test('#3932: asked to, a detached head is said in git\'s own words, with the ref
 })
 
 test('#3932: a detached head is not said, nor a reference handed on, where git answers anything but a head on no branch and one reference', async () => {
-  const none = ['', 'HEAD\n', 'HEAD\n\n', `refs/heads/x\nrefs/remotes/origin/main\n`, 'HEAD\nrefs/remotes/origin/main', 'HEAD\nrefs/remotes/origin/main\nmore\n', 'HEAD\nrefs/remotes/origin/main\n\n', 'head\nrefs/remotes/origin/main\n', ' HEAD\nrefs/remotes/origin/main\n', 'HEAD \nrefs/remotes/origin/main\n', 'refs/remotes/origin/main\nHEAD\n']
+  const none = ['', 'HEAD\n', 'HEAD\n\n', `refs/heads/x\nrefs/remotes/origin/main\n`, 'HEAD\nrefs/remotes/origin/main', 'HEAD\nrefs/remotes/origin/main\nmore\n', 'HEAD\nrefs/remotes/origin/main\nmore', 'HEAD\nrefs/remotes/origin/main\n\n', 'head\nrefs/remotes/origin/main\n', ' HEAD\nrefs/remotes/origin/main\n', 'HEAD \nrefs/remotes/origin/main\n', 'refs/remotes/origin/main\nHEAD\n']
   for (const out of none) expect([out, await readBranch('/r', gitSays({ branch: ok('\n'), stands: ok(out) }).run, { detached: true })]).toEqual([out, DETACHED])
   // git fails where the checkout records no default branch, and a git that cannot be started says nothing.
   expect(await readBranch('/r', gitSays({ branch: ok('\n'), stands: failed("fatal: ambiguous argument 'refs/remotes/origin/HEAD'") }).run, { detached: true })).toEqual(DETACHED)
   expect(await readBranch('/r', gitSays({ branch: ok('\n'), stands: 'throws' }).run, { detached: true })).toEqual(DETACHED)
+  // What git prints as it fails there: the head, then the name it was given back as it was typed. A
+  // failing git's words are no answer, a whole second line included.
+  const echoed = { exitCode: 128, stdout: 'HEAD\nrefs/remotes/origin/HEAD\n', stderr: "fatal: ambiguous argument 'refs/remotes/origin/HEAD': unknown revision or path not in the working tree.\n" }
+  expect(await readBranch('/r', gitSays({ branch: ok('\n'), stands: echoed }).run, { detached: true })).toEqual(DETACHED)
+  expect(await readBranch('/r', gitSays({ branch: ok('\n'), stands: { ...echoed, stdout: 'HEAD\nrefs/remotes/origin/main\n' } }).run, { detached: true })).toEqual(DETACHED)
 })
 
 test('#3932: the question about a detached head is put only where the caller asks and the head names no branch, so every other answer is as it was', async () => {
