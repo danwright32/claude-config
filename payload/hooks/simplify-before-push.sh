@@ -110,7 +110,8 @@ ps_base_readings "$payload" 250
 
 # ---------------------------------------------------------------------------
 # 3. The files the push carries, from the shared contract (lib/push-changes.sh). Nothing, with an
-#    upstream, means the push adds nothing: stay quiet. Without one the gate may be blind (#736).
+#    upstream, means the push adds nothing: stay quiet. Nothing, without one, is said in a line:
+#    the push is allowed, and the allow recorded as a push the gate did not judge (#736).
 # ---------------------------------------------------------------------------
 pc_resolve "$cmd"
 resolved=$?
