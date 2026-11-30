@@ -374,6 +374,10 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
   // path alone, so the call's own text must show every such program typed with no slash.
   const byPath = ['./nice git merge origin/main', '/usr/bin/nice git merge origin/main', 'bin/rtk git merge origin/main', '~/bin/time git merge origin/main', 'nice ./rtk git merge origin/main', 'cd /w/slate && ./nohup git merge origin/main', 'true;./timeout 5 git merge origin/main', '(/opt/gtimeout 5 git merge origin/main)']
   expect(byPath.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
+  // A tab or a new line ends a word as a space does, in front of a program typed by a path and
+  // behind it, and so do two spaces.
+  const blanks = ['./nice\tgit merge origin/main', 'echo a\n\t./nice\tgit merge origin/main', 'nice\t./nohup\tgit merge origin/main', 'nice\t-n\t5\tbin/nohup\tgit\tmerge\torigin/main', './nice\nnice git merge origin/main', 'true\n./nice\ngit merge origin/main', './nice  git merge origin/main', 'nice  ./nohup  git merge origin/main']
+  expect(blanks.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
   // Text a shell rewrites before it runs (a quote, a backslash, a `$`, a backquote) does not show
   // how a program was typed, so behind a program such a call is not plain, wherever the mark is.
   const rewritten = ['"./nice" git merge origin/main', "./ni''ce git merge origin/main", './n\\ice git merge origin/main', '$D/nice git merge origin/main', '`pwd`/nice git merge origin/main', 'nice git merge origin/main && echo "done"', "nice git merge origin/main; echo 'done'"]
@@ -520,6 +524,11 @@ test('#3932: on a detached head a merge behind a program that runs it is plain o
     "./ni''ce git merge origin/main",
     '"./nice" git merge origin/main',
     './n\\ice git merge origin/main',
+    // The same with a tab where a space would be: the call opens with a bare `nice`, so nothing
+    // but the reading of the program typed by a path holds these two.
+    'nice\t./nohup\tgit merge origin/main',
+    'nice\t-n\t5\tbin/nohup\tgit\tmerge\torigin/main',
+    'echo a\n\t./nice\tgit merge origin/main',
     // A `$` or a backquote anywhere in the call, with no path in front of the program.
     'PATH=$PWD/bin:$PATH; nice git merge origin/main',
     'nice git merge origin/main; echo `date`',
