@@ -149,7 +149,8 @@ W="$(mk_repo)"
 if [ "$(tail -1 "$TMPROOT/rc")" = 1 ]; then ok; else no "a push carrying nothing with an upstream should return 1, got $(tail -1 "$TMPROOT/rc")"; fi
 
 # No upstream and a local base that is the current commit: the base cannot be placed, so the push is
-# read as the most it could hold, here every file, where it once read as nothing (#736, #3906).
+# read as the most it could hold. Nothing on a remote holds any of it here, so that is every file,
+# and a push read as nothing would pass unjudged (#736).
 B="$(mktemp -d "$TMPROOT/noup.XXXXXX")"
 ( cd "$B" && git init -q -b main && git config user.email t@e && git config user.name t \
     && git config commit.gpgsign false && echo x > a.txt && git add a.txt && git commit -qm x ) >/dev/null 2>&1
@@ -158,9 +159,10 @@ if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=a.txt" "$TMPROOT/rc"; t
 else no "a push with no upstream and the base at HEAD should carry every file (0, a.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 
 # The same repository under the reading by short names (ps_base_readings in lib/push-scope.sh),
-# with a second commit and a file staged. A command that commits before it pushes is read as it
-# was before #3906: no range, the commit it makes alone. A command that only pushes read as
-# "carries nothing" then, which every caller let through, so the newest commit is read instead.
+# with a second commit and a file staged. That reading places the base at the current commit, so
+# it has no range to read. A command that commits before it pushes carries the commit it makes
+# alone. A command that only pushes carries the newest commit, because a push read as carrying
+# nothing would be judged by no gate.
 ( cd "$B" && echo y > b.txt && git add b.txt && git commit -qm y && echo z > c.txt && git add c.txt ) >/dev/null 2>&1
 ( cd "$B" && PS__BASE_READING=short && pc_resolve "git commit -m z && git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[c.txt\] start=\[\]" "$TMPROOT/rc"; then ok
