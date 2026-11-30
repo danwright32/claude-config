@@ -1157,6 +1157,34 @@ case "$OUT" in
 esac
 STAGED="$( ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97
   bash -c 'sized="$(printf "%*s" 140000 "")"; cat <<<"$sized" >/dev/null 2>&1 && echo whole; cat <<<small 2>/dev/null' ) 2>/dev/null )"
+# THE WORDS SAID IN A MESSAGE'S PLACE ARE REACHED ONLY WHERE THE MESSAGE CANNOT BE WRITTEN. The
+# control above asks about a here string of the reading program's size. A refusal is a hundredth
+# of that, and a bash that hands a here document over through a pipe when it fits the pipe's
+# buffer writes a refusal whole under the same limit, with nothing left to say in its place. So
+# the rows that look for those words have a control of their own: under the staging, a here
+# document of that refusal's own size, written as the gate writes its messages, cannot be made
+# while a small one still is. Where it can be made those rows are unmeasured, never passed, and
+# the rows that hold either way (refused, and naming what was refused) are still counted.
+here_doc_unmade(){ # here_doc_unmade <bytes>: under the staging this bash cannot make a here document of that many bytes, and still makes a small one
+  [ "$( ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97
+    HERE_BYTES="$1" bash -c 'sized="$(printf "%*s" "$HERE_BYTES" "")"
+cat >/dev/null 2>&1 <<MSG && echo whole
+$sized
+MSG
+cat 2>/dev/null <<MSG
+small
+MSG' ) 2>/dev/null )" = small ]
+}
+said_bytes(){ printf '%s' "$OUT" | LC_ALL=C wc -c | tr -d ' '; }
+whole_or_said(){ # whole_or_said <description> <the same refusal as it is written with room for it>
+  local last="${2##*$'\n'}"
+  case "$OUT" in
+    *"$UNWRITTEN"*) check "$1" ok ;;
+    *) if [ -n "$last" ] && [ "${OUT%"$last"*}" != "$OUT" ]; then check "$1" ok
+       else check "$1" "it ended before its last line and did not say that the rest could not be written"; fi ;;
+  esac
+}
+words_unreached=""
 if [ "$STAGED" = small ]; then
   _w="#3872 able to write no file over 1 KB,"
   small_files_only "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
@@ -1172,10 +1200,21 @@ if [ "$STAGED" = small ]; then
   # The words of that refusal are near 1 KB and their size moves with the fixture's path, so the
   # file asked about next has a name long enough to put them well past it wherever this runs.
   long_name="$(printf '%*s' 200 '' | tr ' ' x)"
-  small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/$long_name/$long_name.sh" "$FIX/dev")"
+  long_json="$(bash_json "echo x > payload/hooks/$long_name/$long_name.sh" "$FIX/dev")"
+  ask_in "$FIX/dev" "$long_json"
+  write_whole="$OUT"; write_bytes="$(said_bytes)"
+  [ "$write_bytes" -gt 1024 ] \
+    && check "#3872 control: with room for its words, the refusal of a write to a file with a long name is over 1 KB of them" ok \
+    || check "#3872 control: with room for its words, the refusal of a write to a file with a long name is over 1 KB of them" "it was $write_bytes bytes, so the 1 KB limit below does not stand in the way of it"
+  small_files_only "$FIX/dev" "$long_json"
   refused "$_w a write under the config folder whose refusal is over 1 KB of words is refused"
   says "$_w and the refusal still names the file, with no room for the file bash writes its words through" "REFUSED a write to $FIX/dev/payload/hooks/$long_name/$long_name.sh"
-  says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  whole_or_said "$_w and the refusal is written whole, or says that the rest of its words could not be written" "$write_whole"
+  if here_doc_unmade "$write_bytes"; then
+    says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  else
+    words_unreached="$words_unreached the refusal of a write;"
+  fi
 else
   echo "SUITE-PART-UNMEASURED #3872 the hook able to write no file over 1 KB: under a 1 KB limit on a file's size this bash did not fail to feed a here string of 140,000 bytes while still feeding a small one (it gave '$STAGED'), so a folder with room for small files only cannot be staged here, and whether the reading program reaches python3 through no temporary file was not measured"
 fi
@@ -1215,11 +1254,22 @@ fed_by "{ printf '%s' \"\${READ_COMMAND_PY:0:60000}\"; sh -c 'kill -9 \"\$PPID\"
 if [ "$STAGED" = small ]; then
   _w="#3872 with the reading program fed in part and no file over 1 KB writable,"
   HOOK="$FEED_HOOK"
+  ask_in "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
+  unread_whole="$OUT"; unread_bytes="$(said_bytes)"
+  [ "$unread_bytes" -gt 1024 ] \
+    && check "#3872 control: with room for its words, the refusal of a command whose reading did not finish is over 1 KB of them" ok \
+    || check "#3872 control: with room for its words, the refusal of a command whose reading did not finish is over 1 KB of them" "it was $unread_bytes bytes, so the 1 KB limit below does not stand in the way of it"
   small_files_only "$FIX/dev" "$(bash_json "ls" "$FIX/dev")"
   refused "$_w a command that writes nothing is refused"
   says "$_w and the refusal still says the reading did not finish" "$NO_VERDICT"
-  says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  whole_or_said "$_w and the refusal is written whole, or says that the rest of its words could not be written" "$unread_whole"
+  if here_doc_unmade "$unread_bytes"; then
+    says "$_w and it says the rest of its words could not be written" "$UNWRITTEN"
+  else
+    words_unreached="$words_unreached the refusal of a command whose reading did not finish;"
+  fi
   HOOK="$HOOK_SAVED"
+  [ -z "$words_unreached" ] || echo "SUITE-PART-UNMEASURED #3872 the words payload-write-gate.sh says in place of a refusal it cannot write (unwritten): under a 1 KB limit on a file's size this bash still made a here document of the refusal's own size, so the refusal was written whole and unwritten was never reached, for:$words_unreached a bash that hands a here document over through a pipe when it fits the pipe's buffer writes no temporary file for one this small, so a limit on a file's size cannot stage the state here, and the rows that expect those words were not counted"
 fi
 # WHAT PYTHON3 LOADS IS NOT THE SESSION'S TO CHANGE (claude-config#3872). Started plainly, python3
 # looks for a module first in the folder it is started in, which is the session's, and then in
