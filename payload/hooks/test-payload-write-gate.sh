@@ -1382,8 +1382,9 @@ prepost(){ # prepost <event> <command> <cwd> <tool use id> [pid file] [tool name
 import json, sys
 print(json.dumps({"hook_event_name": sys.argv[1], "tool_name": sys.argv[6], "cwd": sys.argv[3],
                   "tool_use_id": sys.argv[4], "session_id": sys.argv[5], "tool_input": {"command": sys.argv[2]}}))
-' "$1" "$2" "$3" "$4" "$SID" "${6:-Bash}" | env SYNC_WATCH_PID_FILE="$pidf" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$STATE" bash "$HOOK" 2>&1)"; RC=$?
+' "$1" "$2" "$3" "$4" "$SID" "${6:-Bash}" | ${PREPOST_UNDER:-} env SYNC_WATCH_PID_FILE="$pidf" SYNC_HOLD_FILE="$HOLD" PAYLOAD_WRITE_STATE_DIR="$STATE" bash "$HOOK" 2>&1)"; RC=$?
 }
+small_room(){ ( trap '' XFSZ; ulimit -f 1 2>/dev/null || exit 97; "$@" ); } # PREPOST_UNDER=small_room prepost ...: the hook able to write no file over 1 KB
 # The installed config the report compares against, empty until a case fills it, so every case
 # above the next section is judged as it was before a file could match (claude-config#1211).
 INST="$FIX/installed"
@@ -1454,6 +1455,76 @@ prepost PreToolUse "python3 $FIX/w.py" "$FIX/elsewhere" t8
 printf 'far\n' > "$FIX/elsewhere/notes.md"
 prepost PostToolUse "python3 $FIX/w.py" "$FIX/elsewhere" t8
 allowed "a call outside any checkout, writing outside one, is silent"
+echo "payload write gate: no list is walked through a here document, which a folder with room for small files only cannot make (claude-config#3872)"
+# NO LIST THIS GATE WALKS IS FED TO ITS LOOP THROUGH A HERE DOCUMENT (claude-config#3872). bash
+# writes a here document to a temporary file before the loop it feeds starts, and with no room
+# for that file the loop is skipped whole: nothing in the list is judged, and the call is allowed
+# with bash's own line the only word of it. A find's folders are read as destinations, so a find
+# over a few long paths beside a write under the config folder made the list too large for a
+# folder with room for small files only, and the write went through. The staging is the one
+# above, no file over 1 KB writable. The control is that under it this bash cannot make a here
+# document the size of the five long paths: where it can, a loop fed that way is fed, the state
+# is not reached, and the rows are unmeasured, never passed.
+long_dir="$(printf '%*s' 250 '' | tr ' ' a)"; wide_dir="$(printf '%*s' 150 '' | tr ' ' b)"
+LONGS="$FIX/l/$long_dir/1 $FIX/l/$long_dir/2 $FIX/l/$long_dir/3 $FIX/l/$long_dir/4 $FIX/l/$long_dir/5"
+L24=""; n24=0
+while [ "$n24" -lt 24 ]; do n24=$((n24 + 1)); L24="$L24 $FIX/w/$wide_dir/$n24"; done
+L24="${L24# }"
+if [ "$STAGED" = small ] && here_doc_unmade "${#LONGS}"; then
+  _w="#3872 able to write no file over 1 KB, beside a find over five long paths,"
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a removal of the config folder is refused"
+  says "$_w and it is refused as that removal, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload && find $LONGS -name x.pyc -delete" "$FIX/dev")"
+  refused "$_w a removal of the config folder joined to it by && is refused"
+  small_files_only "$FIX/dev" "$(bash_json "rm payload/hooks/a.sh; find $LONGS -type f -exec rm {} +" "$FIX/dev")"
+  refused "$_w a removal of a file under the config folder is refused, the find running rm"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > payload/hooks/x.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a redirect to a file under the config folder is refused"
+  small_files_only "$FIX/dev" "$(bash_json "find $LONGS -delete; rm -rf payload" "$FIX/dev")"
+  refused "$_w a removal of the config folder written after the find is refused"
+  small_files_only "$FIX/dev" "$(bash_json "cp tests/a.sh payload/hooks/b.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a copy to a file under the config folder is refused"
+  small_files_only "$FIX/dev" "$(bash_json "git rm payload/hooks/a.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a git rm of a file under the config folder is refused"
+  _w="#3872 able to write no file over 1 KB, beside a find over twenty four long paths,"
+  small_files_only "$FIX/dev" "$(bash_json "rm -rf payload; find $L24 -name x.pyc -delete" "$FIX/dev")"
+  refused "$_w a removal of the config folder is refused"
+  small_files_only "$FIX/dev" "$(bash_json "rm payload/hooks/a.sh && find $L24 -type d -name __pycache__ -exec rm -rf {} +" "$FIX/dev")"
+  refused "$_w a removal of a file under the config folder is refused"
+  # The list that asks whether any destination's real path is wanted: a write through a link that
+  # lives outside the config folder is refused only by its real path.
+  _w="#3872 able to write no file over 1 KB, beside a find over five long paths,"
+  mkdir -p "$FIX/elsewhere" "$FIX/dev/payload/hooks"
+  ln -s "$FIX/dev/payload/hooks" "$FIX/elsewhere/hooks-by-link"
+  ask_in "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/hooks-by-link/x.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "#3872 control: with room for every file, a write through a link into the config folder beside that find is refused"
+  small_files_only "$FIX/dev" "$(bash_json "echo x > $FIX/elsewhere/hooks-by-link/x.sh; find $LONGS -delete" "$FIX/dev")"
+  refused "$_w a write through a link into the config folder is refused"
+  rm -f "$FIX/elsewhere/hooks-by-link"
+  # The list of folders the note before a call is taken for.
+  PREPOST_UNDER=small_room prepost PreToolUse "python3 $FIX/w.py; find $LONGS -delete" "$FIX/dev" big1
+  allowed "$_w a script file run from the checkout is not refused before it runs"
+  [ -f "$STATE/big1.roots" ] \
+    && check "$_w and the note of what the config folder holds is still taken for the check after the call" ok \
+    || check "$_w and the note of what the config folder holds is still taken for the check after the call" "no note was written, so nothing the call changes under the config folder is reported after it"
+  printf 'big\n' > "$FIX/dev/payload/LESSONS.md"
+  prepost PostToolUse "python3 $FIX/w.py; find $LONGS -delete" "$FIX/dev" big1
+  if [ "$RC" -eq 2 ]; then check "$_w and a payload file changed while it ran is reported afterwards" ok
+  else check "$_w and a payload file changed while it ran is reported afterwards" "exit $RC, said: ${OUT:0:160}"; fi
+  says "$_w and the report names the file" "$FIX/dev/payload/LESSONS.md"
+  # The list of files that changed while a call ran, walked by the check after it.
+  _w="#3872 able to write no file over 1 KB after a call that changed five files with long names,"
+  prepost PreToolUse "python3 $FIX/w.py" "$FIX/dev" big2
+  for n24 in 1 2 3 4 5; do printf 'x\n' > "$FIX/dev/payload/$long_dir$n24"; done
+  PREPOST_UNDER=small_room prepost PostToolUse "python3 $FIX/w.py" "$FIX/dev" big2
+  if [ "$RC" -eq 2 ]; then check "$_w the change is reported" ok
+  else check "$_w the change is reported" "exit $RC, said: ${OUT:0:160}"; fi
+  says "$_w and the report says how many files changed" "5 file(s) changed under a development checkout's payload/ while that command ran"
+  for n24 in 1 2 3 4 5; do rm -f "$FIX/dev/payload/$long_dir$n24"; done
+else
+  echo "SUITE-PART-UNMEASURED #3872 the lists payload-write-gate.sh walks, in a folder with room for small files only: under a 1 KB limit on a file's size this bash still made a here document the size of five long paths, or the limit could not be set, so a loop fed through a here document would be fed here and is never skipped, the state is not reached, and the rows that ask what the gate decides in it were not counted"
+fi
 echo "payload write gate: files that already match the installed config are left out of the report (claude-config#1211)"
 # On 2026-10-15 a fast forward pull of the checkout, right after the same commit was installed,
 # listed 27 files that all matched ~/.claude byte for byte: the daemon had nothing to revert. A

@@ -113,6 +113,15 @@ unwritten(){ # unwritten <the first line of the message that could not be writte
   printf '%s\n' "$1" "" "The rest of what payload-write-gate.sh had to say could not be written: bash writes it through a temporary file and could not make one, for the reason in its own line above (a disk with no room left does this). What this gate decided stands all the same. Make room on the disk, then run the command again to read the whole of it." >&2
 }
 
+# A LIST THIS GATE WALKS IS CUT LINE BY LINE OFF A VARIABLE, NEVER FED THROUGH A HERE DOCUMENT
+# (claude-config#3872). With no room for a here document's temporary file bash skips the loop it
+# feeds, whole, and goes on: nothing in the list is judged, and the hook ends by allowing the call
+# with bash's own line the only word of it. So each loop below over a list held in a variable
+# takes the first line off a copy of the list and ends when nothing is left of it. That needs no
+# file and no other process, and it runs in this shell, so what a loop sets is still set after
+# it. An empty line is walked as it was; only the empty line a here document added after a list's
+# last one is not, and every loop passed over that one.
+
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).
 #
 # Both libraries below answer every question this gate asks: whether a watcher could revert the
@@ -461,13 +470,15 @@ To see why the watcher could not be read, run this in a terminal and fix what it
   # an installed copy merged with local settings included, since a match cannot be shown there.
   installed="${PAYLOAD_WRITE_INSTALLED_DIR:-$HOME/.claude}"
   differ=""; matched=0
-  while IFS= read -r f; do
+  changed_left="$changed"
+  while [ -n "$changed_left" ]; do
+    f="${changed_left%%$'\n'*}"; changed_left="${changed_left:$((${#f} + 1))}"
     rel=""
-    while IFS= read -r root; do
+    roots_left="$roots_list"
+    while [ -n "$roots_left" ]; do
+      root="${roots_left%%$'\n'*}"; roots_left="${roots_left:$((${#root} + 1))}"
       case "$f" in "$root/payload/"*) rel="${f#"$root/payload/"}"; break ;; esac
-    done <<LOOP_INPUT
-$roots_list
-LOOP_INPUT
+    done
     inst="$installed/$rel"
     if [ -n "$rel" ] && {
       { [ ! -e "$f" ] && [ ! -e "$inst" ]; } ||
@@ -476,9 +487,7 @@ LOOP_INPUT
           home_detok "$installed" < "$f" | cmp -s - "$inst"; }; }; }
     }; then matched=$((matched + 1)); else differ="$differ$f
 "; fi
-  done <<LOOP_INPUT
-$changed
-LOOP_INPUT
+  done
   changed="$(printf '%s' "$differ" | sed '/^$/d')"
   [ -n "$changed" ] || say_lost 0
   n="$(printf '%s\n' "$changed" | grep -c .)"
@@ -2976,15 +2985,14 @@ esac
 # one whose only destinations are the devices every command writes to, and never once it is
 # settled that no watcher is live.
 real_path_wanted(){
-  local line
-  while IFS= read -r line; do
+  local line left="$targets"
+  while [ -n "$left" ]; do
+    line="${left%%$'\n'*}"; left="${left:$((${#line} + 1))}"
     case "$line" in
       ""|"?"*|$'\x04'*|/dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) ;;
       *) return 0 ;;
     esac
-  done <<WANTED
-$targets
-WANTED
+  done
   return 1
 }
 refuse_real_step(){
@@ -3199,7 +3207,9 @@ refuse_path=""
 refuse_unplaced=""
 refuse_real=""
 refuse_untold=""
-while IFS= read -r t; do
+targets_left="$targets"
+while [ -n "$targets_left" ]; do
+  t="${targets_left%%$'\n'*}"; targets_left="${targets_left:$((${#t} + 1))}"
   [ -n "$t" ] || continue
   case "$t" in
     # A part of the command this gate could not tell the writes of (claude-config#3689): a command
@@ -3260,9 +3270,7 @@ while IFS= read -r t; do
   sc_is_plain_copy "$root" && continue            # a copy with no repository around it (#2705)
   sc_hold_covers "$sid" && continue                # held off by THIS session, or a terminal (#1886)
   refuse_root="$root"; refuse_path="$t"; break
-done <<TARGETS
-$targets
-TARGETS
+done
 
 # BEFORE a Bash call it let through: a note of what each at risk payload/ holds, for the check after
 # it to compare against (claude-config#647). Taken only in the state that loses work, a live watcher
@@ -3272,13 +3280,17 @@ TARGETS
 # the checkouts this command could reach: the one it runs in, and any its words name. Two finds
 # over a few hundred files, never one process per file.
 note_payload_before(){
-  local roots="" dir root
+  local roots="" dir root dirs_left
   [ "$tool" = "Bash" ] && [ "$use_id" != "-" ] || return 0
   # Taken for a watcher that could not be read as for a live one, with no clone passed as its
   # source, so the check after the call still has its note (claude-config#3547).
   sc_watcher_possible || return 0
   sc_hold_covers "$sid" && return 0
-  while IFS= read -r dir; do
+  dirs_left="$cwd
+$(printf '%s\n' "$targets" | sed -n 's#/[^/]*$##p')
+$(printf '%s' "$cmd" | grep -oE "/[^[:space:]\"']*/payload/" | sed 's#/payload/$##' | LC_ALL=C sort -u)"
+  while [ -n "$dirs_left" ]; do
+    dir="${dirs_left%%$'\n'*}"; dirs_left="${dirs_left:$((${#dir} + 1))}"
     [ -n "$dir" ] || continue
     root="$(sc_clone_root_of "$dir" 2>/dev/null)" || continue
     [ -n "$root" ] || continue
@@ -3292,11 +3304,7 @@ $root
 "*) continue ;; esac
     roots="${roots:+$roots
 }$root"
-  done <<DIRS
-$cwd
-$(printf '%s\n' "$targets" | sed -n 's#/[^/]*$##p')
-$(printf '%s' "$cmd" | grep -oE "/[^[:space:]\"']*/payload/" | sed 's#/payload/$##' | LC_ALL=C sort -u)
-DIRS
+  done
   [ -n "$roots" ] || return 0
   mkdir -p "$STATE_DIR" 2>/dev/null || return 0
   # A call another gate refused never reaches the check after it, so its note is left behind. One
