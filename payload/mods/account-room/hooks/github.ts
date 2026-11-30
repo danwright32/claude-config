@@ -75,10 +75,16 @@ export const unseenWhy = (repo: string, user: Answer<unknown>): string => {
   return `${repo} was not found, or ${typeof login === 'string' && login ? `gh's account ${login}` : 'the account gh is logged in to'} cannot see it`
 }
 
+/** One entry of a folder, with the sha of what it holds when GitHub named one. */
+export type Entry = { name: string; type: string; sha?: string }
+
 /** A folder's entries as the contents API lists them. */
-export const entriesOf = (value: unknown): Answer<{ name: string; type: string }[]> => {
+export const entriesOf = (value: unknown): Answer<Entry[]> => {
   if (!Array.isArray(value)) return { ok: false, kind: 'not-a-folder', why: 'GitHub answered the readings folder with something that is not a folder' }
-  return { ok: true, value: value.flatMap(e => (e && typeof e.name === 'string' && typeof e.type === 'string' ? [{ name: e.name as string, type: e.type as string }] : [])) }
+  return {
+    ok: true,
+    value: value.flatMap(e => (e && typeof e.name === 'string' && typeof e.type === 'string' ? [{ name: e.name as string, type: e.type as string, ...(typeof e.sha === 'string' ? { sha: e.sha as string } : {}) }] : [])),
+  }
 }
 
 export type RepoFile = { text: string; sha: string }
@@ -92,6 +98,18 @@ export const fileOf = (value: unknown, path: string): Answer<RepoFile> => {
   } catch (err) {
     return { ok: false, kind: 'not-a-file', why: `GitHub's copy of ${path} could not be decoded: ${String((err as Error)?.message ?? err)}` }
   }
+}
+
+/**
+ * A `gh api --include` answer read apart: its HTTP status, its ETag and the body after the headers.
+ * Undefined when the output opens with no status line, so a body is never read as one.
+ */
+export const headedOf = (stdout: string): { status: number; etag: string | undefined; body: string } | undefined => {
+  const status = /^HTTP\/[\d.]+ (\d{3})\b/.exec(stdout)?.[1]
+  if (!status) return undefined
+  const end = /\r?\n\r?\n/.exec(stdout)
+  const head = end ? stdout.slice(0, end.index) : stdout
+  return { status: Number(status), etag: /^etag:[ \t]*(.*?)[ \t]*\r?$/im.exec(head)?.[1] || undefined, body: end ? stdout.slice(end.index + end[0].length) : '' }
 }
 
 /** A write's body: the whole file, over the sha it was read at, or none for a new file. */
