@@ -1355,40 +1355,40 @@ PY
   {
     printf '%s\n' '# top of the fixture' 'mode=plain'
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-      printf 'if [ -n "$A%s" ]; then\n  mode=m%s\n  echo "$mode" > "/tmp/o%s"\nfi\n' "$i" "$i" "$i"
+      printf 'if [ -n "$A%s" ]; then\n  mode=m%s\n  echo "$mode" > "out/o%s"\nfi\n' "$i" "$i" "$i"
     done
     for i in 1 2 3 4 5 6 7 8 9 10; do
-      printf 'f%s() {\n  local out=a%s\n  out=b%s\n  echo "$out" > "/tmp/p%s"\n}\n' "$i" "$i" "$i" "$i"
+      printf 'f%s() {\n  local out=a%s\n  out=b%s\n  echo "$out" > "out/p%s"\n}\n' "$i" "$i" "$i" "$i"
     done
-    printf '%s\n' 'if [ -n "$B" ]; then' '  solo=1' '  echo "$solo" > "/tmp/q"' 'fi'
+    printf '%s\n' 'if [ -n "$B" ]; then' '  solo=1' '  echo "$solo" > "out/q"' 'fi'
   } > "$T/locals/blocks.sh"
   cat > "$T/locals/edges.sh" <<'SH'
 # top of the fixture
-same_line() { local x=1; x=2; echo "$x" > /tmp/e1; }
+same_line() { local x=1; x=2; echo "$x" > out/e1; }
 own() {
   local y=1
-  echo "$y" > /tmp/e2
+  echo "$y" > out/e2
 }
 other() { y=2; }
 unseen() {
   local z=1
   # z=2
-  echo "z=3" 'z=4' > /tmp/e3
-  echo "$z" > /tmp/e4
+  echo "z=3" 'z=4' > out/e3
+  echo "$z" > out/e4
 }
 if [ -n "$A" ]; then
   w=1
-  echo "$w" > /tmp/e5
+  echo "$w" > out/e5
 fi
 export 'w=5'
 if [ -n "$B" ]; then
-  v=1; echo "$v" > /tmp/e6
+  v=1; echo "$v" > out/e6
 fi
-printf '%s\n' "v=2" > /tmp/e7
+printf '%s\n' "v=2" > out/e7
 if [ -n "$C" ]; then
   u=1
 u=2
-  echo "$u" > /tmp/e8
+  echo "$u" > out/e8
 fi
 SH
   cat > "$T/locals.py" <<'PY'
