@@ -163,6 +163,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
+import { HEAD_AND_DEFAULT, MERGE_SETTINGS, detachedDefaultRef, fetchedAt, mainsOwnSaid, mergeAttrs, newestLogLine, noMergeDriver, plainMerge } from './mains-own.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -607,16 +608,17 @@ const namedApart = async ($: EngineInterface, g: { gitDir?: string; workTree?: s
 
 // #3279 (Dan, 2026-11-19, "Ask only if a look file arrives"): one read only question to git about a
 // move, in the checkout it runs in. Never a command that changes anything: rev-parse, diff
-// --name-status, log --no-walk, rev-list --no-walk, for-each-ref, ls-tree and merge-base only. Why
-// not, in words, where git cannot say: it fails, cannot run, runs past its time, or prints more than
-// can be read whole. `at` is where the question is put (GitAt, #3337). Where git fails, `asked` and
-// `stderr` carry the question and git's whole message, for a caller that must tell one failure from
-// another (#3333, picksUnread).
+// --name-status, log --no-walk, rev-list --no-walk, for-each-ref, ls-tree and merge-base, and for a
+// merge into a detached head (#3932) log -g of one reference, config --get-regexp and check-attr,
+// only. Why not, in words, where git cannot say: it fails, cannot run, runs past its time, or prints
+// more than can be read whole. `at` is where the question is put (GitAt, #3337). Where git fails,
+// `asked` and `stderr` carry the question and git's whole message, for a caller that must tell one
+// failure from another (#3333, picksUnread). `env` is the settings the question is run with.
 type GitFailed = { why: string; code?: number; asked?: string; stderr?: string }
-const askGit = async ($: EngineInterface, at: GitAt, args: string[]): Promise<{ out: string } | GitFailed> => {
+const askGit = async ($: EngineInterface, at: GitAt, args: string[], env?: Record<string, string>): Promise<{ out: string } | GitFailed> => {
   const said = `git ${args.join(' ')}`
   try {
-    const r = await $.process.run(['git', ...(typeof at === 'string' ? ['-C', at] : at), ...args], { timeoutMs: 5000 })
+    const r = await $.process.run(['git', ...(typeof at === 'string' ? ['-C', at] : at), ...args], { timeoutMs: 5000, ...(env === undefined ? {} : { env }) })
     if (r.exitCode !== 0) return { why: `${said} exited ${r.exitCode}: ${r.stderr.trim().split('\n')[0] || 'with no message'}`, code: r.exitCode, asked: said, stderr: r.stderr }
     if (r.isStdoutTruncated) return { why: `${said} printed more than could be read whole` }
     return { out: r.stdout }
@@ -634,6 +636,34 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
   return { why: 'why' in r ? r.why : `git rev-parse gave no commit for ${name}` }
 }
 
+// #3932: whether every commit a merge of `commit` brings into the detached head of `tree` is the
+// remote's default branch's own, so that `looks`, the look changing files it brings, have shipped:
+// the default branch's ref and the commit it was last fetched at where so, undefined where the
+// guard cannot be sure, which holds the merge as before. Sure means all of: git says the head is
+// detached and names the remote's default branch; that branch's reference was left at the commit
+// it holds by a fetch or a pull, by its own log, so one moved by hand is not taken for it; the
+// commit is that one or an ancestor of it, asked with replace refs switched off and no graft file,
+// either of which can place any commit under another; the checkout sets no default merge driver
+// and no merge strategy of its own; and no merge driver is named for any of the files, since a
+// driver writes what lands.
+const mainsOwnDetached = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | undefined> => {
+  const stands = await askGit($, tree, [...HEAD_AND_DEFAULT])
+  const ref = 'out' in stands ? detachedDefaultRef(stands.out) : undefined
+  if (ref === undefined) return undefined
+  const tip = await commitOf($, tree, ref)
+  if ('why' in tip) return undefined
+  const log = await askGit($, tree, newestLogLine(ref))
+  if (!('out' in log) || !fetchedAt(log.out, tip.sha)) return undefined
+  const base = await askGit($, ['-C', tree, '--no-replace-objects'], ['merge-base', commit, tip.sha], { GIT_GRAFT_FILE: '/dev/null' })
+  if (!('out' in base) || base.out !== `${commit}\n`) return undefined
+  // git config --get-regexp says nothing and exits 1 where no setting matches.
+  const set = await askGit($, tree, [...MERGE_SETTINGS])
+  if ('out' in set || set.code !== 1 || (set.stderr ?? '').trim() !== '') return undefined
+  const attrs = await askGit($, tree, mergeAttrs(looks))
+  if (!('out' in attrs) || !noMergeDriver(attrs.out, looks)) return undefined
+  return { ref, sha: tip.sha }
+}
+
 // #3279 (Dan, 2026-11-20, "Skip what is on main"): of the files a merge of `commit`, or a rebase onto
 // it, brings into `tree`, the ones still to ask about: every one but a look changing file (`look`)
 // the commit holds exactly as the default branch does (rules.ts beyondDefault), which has shipped.
@@ -643,14 +673,24 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 // default branch's commit (rev-parse), the newest commit the two share (merge-base), and, where
 // that is not the commit itself, what the commit holds beyond it (diff --name-status). Each skip
 // is written to the guard's log before the files are left out. Every file is returned, so asked
-// about as before, where the checkout's branch cannot be read (a detached head too), it records no
-// default branch, that branch was never fetched, or git fails, shares no commit or prints what
-// cannot be read. A reader or a log that throws stops the whole check, which holds the call.
-const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string): Promise<MovedFile[]> => {
+// about as before, where the checkout's branch cannot be read, it records no default branch, that
+// branch was never fetched, or git fails, shares no commit or prints what cannot be read. A reader
+// or a log that throws stops the whole check, which holds the call.
+// Where the branch cannot be read, a plain merge (`plain`, mains-own.ts plainMerge) is put to
+// mainsOwnDetached, which leaves out every look changing file only where the head is detached and
+// every commit the merge brings in is the default branch's own (#3932).
+const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, plain: boolean): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
   const b = await kitBranch($, asks, { path: tree })
-  const ref = b === null || 'unreadable' in b ? undefined : defaultBranchRef(b.defaultBranch)
+  if (b !== null && 'unreadable' in b) {
+    const own = plain ? await mainsOwnDetached($, tree, commit, looks.map(f => f.rel)) : undefined
+    if (own === undefined) return files
+    await $.ui.log(mainsOwnSaid(said, looks.map(f => f.rel), own.ref, own.sha), { to: 'debug' })
+    const skip = new Set(looks.map(f => f.rel))
+    return files.filter(f => !skip.has(f.rel))
+  }
+  const ref = b === null ? undefined : defaultBranchRef(b.defaultBranch)
   if (ref === undefined) return files
   const tip = await commitOf($, tree, ref)
   if ('why' in tip) return files
@@ -864,7 +904,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     // What is on the default branch is skipped only for a move read in the checkout it runs in
     // (#3337): the default branch is mod-kit's reading of the checkout on disk, which is not asked
     // of a repository named apart, so every file such a move brings in is asked about.
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said))
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, c.env)))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue

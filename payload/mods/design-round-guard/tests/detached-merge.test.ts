@@ -1,5 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { detachedDefaultRef, fetchedAt, noMergeDriver, plainMerge } from '../hooks/mains-own.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
 // #3932: a reviewer checking a pull request's merge with main works in a throwaway worktree on a
@@ -36,7 +37,7 @@ const detached = (w: World, shares: Record<string, string>) => {
   w.gitSays[`/w/slate ${ATTRS} ${LOOK_FILE}`] = `${LOOK_FILE}\0merge\0unspecified\0`
 }
 // The guard's log lines saying a merge into a detached head was not asked about the stylesheet.
-const mainsOwn = (w: World) => w.logged.filter(l => l.text.includes('into a detached head') && l.text.includes(LOOK_FILE) && l.text.includes(`(${MAIN_REF} at ${TIP.slice(0, 12)})`))
+const mainsOwn = (w: World) => w.logged.filter(l => l.text.includes('into a detached head') && l.text.includes(LOOK_FILE) && l.text.includes(`(${MAIN_REF} at ${TIP.slice(0, 12)}, as last fetched)`))
 
 test('#3932: on a detached head, a plain merge of a commit already on the default branch runs unasked for a look changing file', withKit, async ($, on) => {
   const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
@@ -44,6 +45,7 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
   knows(w, 'origin/main~3', C1)
   knows(w, 'v1', C1)
   knows(w, 'FETCH_HEAD', TIP)
+  knows(w, TIP, TIP)
   detached(w, { [TIP]: TIP, [C1]: C1 })
   w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = LOOK_DIFF
@@ -51,7 +53,8 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
   expect(w.ran.length).toBe(1)
   // Every question changes nothing and none reaches the network. The history question is put with
   // replace refs switched off and no graft file, so neither can place a commit on the default branch.
-  expect(w.gitRuns.filter(g => !/ (branch|worktree|symbolic-ref) /.test(g))).toEqual([
+  // Left out: the four questions mod-kit's branch reader asks of a detached head, the last for a rebase under way.
+  expect(w.gitRuns.filter(g => !/ (branch|worktree|symbolic-ref) /.test(g) && !g.includes(' --git-path '))).toEqual([
     `git -C /w/slate rev-parse --verify --quiet origin/main^{commit}`,
     `git -C /w/slate ${DIFF} HEAD...${TIP}`,
     `git -C /w/slate ${HEAD_AT}`,
@@ -172,12 +175,16 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
     await held(`the merge attribute: ${JSON.stringify(said)}`)
   }
   w.gitSays[attrs] = `${LOOK_FILE}\0merge\0unspecified\0`
-  // Where the checkout stands cannot be read at all, the call is held as before, whatever git says of the head.
+  // Where the branch reader itself fails, the call is held as before, whatever git says of the head.
   w.ctl.branchFails = true
   expect(await merge()).not.toBe('')
   w.ctl.branchFails = false
+  // Where git cannot read the branch, as in a folder that is no repository, it cannot say the head
+  // is detached either. The guard takes git's own word for that, never the branch reader's sentence.
   w.branches['/w/slate'] = 'UNREADABLE'
+  w.gitSays[head] = { fails: 'fatal: not a git repository' }
   await held('git could not read the branch')
+  w.gitSays[head] = `HEAD\n${MAIN_REF}\n`
   w.branches['/w/slate'] = ''
   expect(ran).toEqual([])
   expect(w.ran).toEqual([])
@@ -188,4 +195,69 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   w.gitSays[log] = `${TIP}\0pull origin main: fast-forward\n`
   expect(await merge()).toBe('')
   expect(w.ran.length).toBe(3)
+})
+
+test('#3932: a plain merge is git, the folder it runs in, recording options and one name, and nothing else', () => {
+  const words = (command: string) => command.split(' ')
+  const plain = ['git merge origin/main', 'git merge --no-ff --no-commit origin/main', 'git -C /w/slate merge -q --ff-only origin/main', 'git -C /w -C slate merge --no-edit --no-stat abc1234', 'git merge FETCH_HEAD --no-commit']
+  expect(plain.filter(c => !plainMerge(words(c)))).toEqual([])
+  const not = [
+    'git merge',
+    'git merge --no-ff',
+    'git merge origin/main other',
+    'git merge -s ours origin/main',
+    'git merge -sours origin/main',
+    'git merge -X theirs origin/main',
+    'git merge --strategy-option=theirs origin/main',
+    'git merge --squash origin/main',
+    'git merge --no-com origin/main',
+    'git merge -qn origin/main',
+    'git merge -- origin/main',
+    'git merge - ',
+    'git -c merge.default=mine merge origin/main',
+    'git --no-replace-objects merge origin/main',
+    'git --git-dir=/w/other/.git merge origin/main',
+    'git -C merge',
+    'git rebase origin/main',
+    'git pull origin main',
+    '/usr/bin/git merge origin/main',
+    'gitx merge origin/main',
+    'merge origin/main',
+  ]
+  expect(not.filter(c => plainMerge(words(c)))).toEqual([])
+  // A setting on the command can hand git a merge driver or a strategy, whatever its words are.
+  expect(plainMerge(words('git merge origin/main'), ['GIT_CONFIG_COUNT=1'])).toBe(false)
+  expect(plainMerge(words('git merge origin/main'), [])).toBe(true)
+})
+
+test("#3932: git's answers are read whole, and anything else is no answer", () => {
+  expect(detachedDefaultRef(`HEAD\n${MAIN_REF}\n`)).toBe(MAIN_REF)
+  expect(detachedDefaultRef('HEAD\nrefs/remotes/origin/release/2.x\n')).toBe('refs/remotes/origin/release/2.x')
+  const none = ['', 'HEAD\n', `HEAD\n${MAIN_REF}`, `refs/heads/x\n${MAIN_REF}\n`, `${MAIN_REF}\nHEAD\n`, 'HEAD\nrefs/remotes/origin/HEAD\n', 'HEAD\nrefs/heads/main\n', 'HEAD\nrefs/remotes/upstream/main\n', 'HEAD\nrefs/remotes/origin/\n', 'HEAD\nrefs/remotes/origin/a..b\n', `HEAD\n${MAIN_REF}\n\n`, `HEAD\n${MAIN_REF}\nmore\n`, `HEAD \n${MAIN_REF}\n`]
+  expect(none.filter(out => detachedDefaultRef(out) !== undefined)).toEqual([])
+  // The reference's own log: what git 2.51.1 wrote for each fetch on this Mac, and for a pull.
+  const fetched = ['fetch --quiet --no-tags origin main: fast-forward', 'fetch -q origin +refs/heads/main:refs/remotes/origin/main: fast-forward', 'fetch origin main: fast-forward', 'fetch: fast-forward', 'pull: fast-forward', 'pull origin main: fast-forward', 'fetch origin: forced-update']
+  expect(fetched.filter(subject => !fetchedAt(`${TIP}\0${subject}\n`, TIP))).toEqual([])
+  const notFetched = ['', 'update by push', 'fetched by hand', 'fetching', 'pulled', ' fetch origin: fast-forward', 'branch: Created from HEAD', 'clone: from x']
+  expect(notFetched.filter(subject => fetchedAt(`${TIP}\0${subject}\n`, TIP))).toEqual([])
+  const line = `${TIP}\0fetch origin main: fast-forward\n`
+  expect(fetchedAt(line, TIP)).toBe(true)
+  expect([fetchedAt(line, C1), fetchedAt('', TIP), fetchedAt(line + line, TIP), fetchedAt(line.slice(0, -1), TIP), fetchedAt(`x${line}`, TIP), fetchedAt(`${TIP.slice(1)}\0fetch: x\n`, TIP)]).toEqual([false, false, false, false, false, false])
+  // The merge attribute: every file asked about, once, in order, with no driver named.
+  const attr = (file: string, value = 'unspecified') => `${file}\0merge\0${value}\0`
+  expect(noMergeDriver(attr('a.css') + attr('b/c.tsx'), ['a.css', 'b/c.tsx'])).toBe(true)
+  const named = [
+    noMergeDriver('', ['a.css']),
+    noMergeDriver('', []),
+    noMergeDriver(attr('a.css', 'mine'), ['a.css']),
+    noMergeDriver(attr('a.css', 'unset'), ['a.css']),
+    noMergeDriver(attr('a.css', 'union'), ['a.css']),
+    noMergeDriver(attr('a.css'), ['a.css', 'b.css']),
+    noMergeDriver(attr('a.css') + attr('b.css', 'mine'), ['a.css', 'b.css']),
+    noMergeDriver(attr('b.css') + attr('a.css'), ['a.css', 'b.css']),
+    noMergeDriver(attr('a.css') + attr('a.css'), ['a.css']),
+    noMergeDriver('a.css\0text\0unspecified\0', ['a.css']),
+    noMergeDriver(attr('a.css').slice(0, -1), ['a.css']),
+  ]
+  expect(named).toEqual(named.map(() => false))
 })
