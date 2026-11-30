@@ -110,6 +110,15 @@ for op in ops:
         sections[1][1].append(entry(int(arg)))
     elif kind == "addlink":
         sections[1][1].append(entry(int(arg), rule="Rule with a [link](x) in it that a picker would draw as less than its text."))
+    elif kind in ("addwide", "addwidehalf"):
+        # A rule and a SHORT line in letters outside ASCII, 400 characters each or 200: one
+        # character each by a count of characters, two columns each as the picker counts a row.
+        text = " ".join([chr(233) * 4] * (80 if kind == "addwide" else 40)) + "."
+        sections[1][1].append(entry(int(arg), rule=text, short=text))
+    elif kind == "addlong":
+        # About 280 characters of rule and 200 of SHORT line, in plain ASCII.
+        sections[1][1].append(entry(int(arg), rule="Rule %d " % int(arg) + " ".join(["guard"] * 45) + ".",
+                                    short="Rule %d " % int(arg) + " ".join(["index"] * 32) + "."))
     elif kind == "change":
         s, i = find(int(arg)); s[1][i][0] = s[1][i][0].replace("must be seen", "has to be seen")
     elif kind == "short":
@@ -139,7 +148,7 @@ for title, es in sections:
     lines += [title, ""]
     for e in es:
         lines += e + [""] * blank
-open(out, "w").write("\n".join(lines) + "\n")
+open(out, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 PY
 }
 
@@ -218,6 +227,33 @@ with open(path, "a") as f:
     f.write(json.dumps({"type": "user", "sessionId": "sess-1", "message": {"role": "user", "content": [
         {"type": "tool_result", "tool_use_id": uid, "content": "answered"}]},
         "toolUseResult": {"questions": ask["questions"], "answers": {question: chosen}}}) + "\n")
+PY
+}
+# answer_count <a line about the change>: appends to the transcript the count and summary picker
+# for pull request seven as staged, answered with the merge answer: the facts line, the given line
+# and a closing line, under the sha256 the rule itself gives the change. The gate names no such
+# picker for a change it will not take a count for, so there is no refusal to build this one from.
+answer_count() {
+  python3 - "$TRANSCRIPT" "$HOOK_DIR/lib/lesson-merge.py" "$WORK/gh/blob-$MB_SHA" "$WORK/gh/blob-$HEAD_SHA" "$1" <<'PY'
+import importlib.util, json, sys, time
+path, rule_file, base, head, about = sys.argv[1:6]
+sys.dont_write_bytecode = True   # the rule sits in a folder the sync carries
+spec = importlib.util.spec_from_file_location("lesson_merge_rule", rule_file)
+rule = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rule)
+c = rule.change(open(base, encoding="utf-8").read(), open(head, encoding="utf-8").read())
+question = rule.facts("acme/widget", 7, c) + "\n" + about + "\nMay it merge?"
+ask = {"questions": [{"question": question, "header": "Lessons", "multiSelect": False,
+                      "options": [{"label": "Merge these lessons", "description": "The pull request may merge."},
+                                  {"label": "Do not merge", "description": "The pull request stays open."}]}],
+       "metadata": {"source": "lesson-merge", "repo": "acme/widget", "pr": 7, "sha256": rule.digest("acme/widget", 7, c)}}
+uid = "toolu_%d" % time.time_ns()
+with open(path, "a") as f:
+    f.write(json.dumps({"type": "assistant", "sessionId": "sess-1", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": uid, "name": "AskUserQuestion", "input": ask}]}}) + "\n")
+    f.write(json.dumps({"type": "user", "sessionId": "sess-1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": uid, "content": "answered"}]},
+        "toolUseResult": {"questions": ask["questions"], "answers": {question: "Merge these lessons"}}}) + "\n")
 PY
 }
 fresh() { rm -rf "$RECORD"; : > "$TRANSCRIPT"; }
@@ -833,6 +869,58 @@ fresh; pull changeall:30
 run_hook "$MERGE 7 --squash" PATH="$WORK/no-check:$WORK/bin:$PATH"
 expect_deny "#3583 with the shared picker check failing, a sweep names no picker either" "could not be checked"
 if says "AskUserQuestion"; then fail "#3583 no sweep picker is named while the check cannot run: $reason"; else pass; fi
+
+# --- an entry too tall to show whole is never asked about as a count (Dan, 2026-11-29: "Refuse, as main does") ------
+# One entry of 400 letters outside ASCII in its rule and in its SHORT line: fourteen rows by #3343's
+# count of characters, so no sweep, and twenty five in the picker, where a question may take twenty.
+fresh; pull addwide:901
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 one entry too tall to show whole is refused, naming the count" "1 entry added (L901)."
+expect_deny "#3583 saying that its text would not reach him as written" "would not reach Dan as written"
+expect_deny "#3583 that no count and summary stands in for it" "No count and summary is asked in its place"
+expect_deny "#3583 and what to do: reword the entry so it can be shown" "Reword that entry on the branch so it can be shown"
+if says "AskUserQuestion"; then fail "#3583 an entry too tall to show whole names no picker: $reason"; else pass; fi
+if says 'a line starting "The change: "'; then fail "#3583 and asks for no line about the change: $reason"; else pass; fi
+said too-tall-to-show
+# His answer to a count and summary question for it, already in the session's record, covers nothing.
+answer_count "The change: adds one entry about guards, in letters outside ASCII."
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 an answer to a count and a summary for an entry too tall to show does not merge it" "Refusing to merge PR #7"
+expect_deny "#3583 the refusal says he answered and what the question he read lacked" "Dan answered Merge these lessons for these lesson entries, but the question he read did not hold"
+if says "AskUserQuestion"; then fail "#3583 and still no picker is named: $reason"; else pass; fi
+if [ "$(wc -l < "$RECORD/answers.jsonl" 2>/dev/null | tr -d ' ')" = 1 ]; then pass; else fail "#3583 that answer is his and is kept on the record, one line, so the helper's ask meets it too: $(ls "$RECORD" 2>&1)"; fi
+PAYLOAD_EXTRA='"session_id":"me''rge-when-ready"' run_hook "$MERGE 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA"
+expect_deny "#3583 nor does the merge helper's ask, which finds that answer through the record" "the question he read did not hold"
+# Two entries of 200 such letters: each could be shown alone (fifteen rows), both together take
+# twenty seven in the picker, and #3343's count of characters is fourteen, under a sweep. No picker
+# either: #3343's gate named none for them, for the same reason.
+fresh; pull addwidehalf:901 addwidehalf:902
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 two entries too tall together and too few for a sweep are refused" "2 entries added (L901, L902)."
+expect_deny "#3583 with no count and summary in their place" "No count and summary is asked in its place"
+if says "AskUserQuestion"; then fail "#3583 two entries too tall together and too few for a sweep name no picker: $reason"; else pass; fi
+answer_count "The change: adds two entries about guards, in letters outside ASCII."
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 and an answer to a count and a summary does not merge them" "the question he read did not hold"
+
+# --- two entries with long rules: asked in full where #3343 asked a count (Dan, 2026-11-29: "Accept, it is the point") -
+# Sixteen rows by #3343's count of characters, one past where its sweep starts, and seventeen in the
+# picker, which fits. He is shown every rule and SHORT line and his answer to that question merges,
+# where #3343's gate refused the same answer for lacking a line about the change. Kept on purpose:
+# he reads more, not less. It is the one case where that gate refused and this one allows.
+fresh; pull addlong:901 addlong:902
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 two entries with long rules are asked about with every rule, the first" "L901: Rule 901 guard guard"
+expect_deny "#3583 the second" "L902: Rule 902 guard guard"
+expect_deny "#3583 and every SHORT line" "SHORT: Rule 902 index index"
+if says 'a line starting "The change: "'; then fail "#3583 two entries with long rules that fit the picker are not asked about as a count: $reason"; else pass; fi
+two_long="$reason"; said two-long-entries-shown
+answer_count "The change: adds two entries with long rules about guards."
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 an answer to a count and a summary does not merge two entries he could have been shown" "the question he read did not hold"
+fresh; answer "$two_long"
+run_hook "$MERGE 7 --squash"
+expect_allow "#3583 his answer to the question that showed both entries in full merges them, by design"
 
 # --- item 4: the API routes, a SHORT line alone ------------------------------------------------------------------------
 fresh; pull add:900

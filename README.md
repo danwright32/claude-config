@@ -2701,10 +2701,21 @@ question must hold: a line saying how many entries are added, changed, removed a
 their numbers, then each added or changed entry's rule and SHORT line word for word, whenever the
 question those lines make reaches him as written (claude-config#3583). Whether it does is the
 shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked
-with a closing line of the session's own counted in), and no row is counted in the gate. Only a
-question past the dialog's size is a sweep: it holds the count line and a line starting "The
-change: " in the session's words. Where that check cannot be run the form is unknown, so no picker
-is named. His "Merge these lessons" is read from the session's transcript as his Apply is for a
+with a closing line of the session's own counted in), and no row of the dialog is counted in the
+gate. The count and summary question (the count line and a line starting "The change: " in the
+session's words) is asked only for a sweep whose full question is past the dialog's size, a sweep
+being what #3343 counted as one: more than 15 rows of 72 characters of count line, rules and SHORT
+lines. A question past the dialog's size for fewer lines than that, one entry in letters two
+columns wide, say, names no picker, and an answer to a count and a summary for it covers nothing
+(Dan, 2026-11-29, by picker: "Refuse, as main does"): he never approves text he did not read, so
+the entry is reworded until it can be shown. So a count is asked only where #3343's gate asked one
+too. Two entries with long rules, which that gate asked about as a count, fit one question and are
+asked in full, and his answer to the full question merges them where that gate refused the same
+answer for lacking the line about the change. That is the one case where it refused and this gate
+allows, and it is the point of the change (Dan, 2026-11-29, by picker: "Accept, it is the point").
+Still asked as a count, as #3343 built it: a sweep past the dialog's size, many entries or one
+entry long enough to be a sweep by itself, whose text he is not shown. Where that check cannot be
+run the form is unknown, so no picker is named. His "Merge these lessons" is read from the session's transcript as his Apply is for a
 database push (`lib/db-apply-approval.py`), and kept in
 `~/.claude/state/lesson-merges/answers.jsonl` on that Mac with the question he read and the
 transcript and session it was read in, because `merge-when-ready.sh` asks the gate with no
