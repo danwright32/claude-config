@@ -885,6 +885,45 @@ refused "$_w a command in a checkout at risk is refused"
 says "$_w and the refusal says what the reader was left doing" "REFUSED a command payload-write-gate.sh read with its reader left following pushd, popd and chdir"
 runbash "ls" "$FIX/elsewhere"
 allowed "$_w control: a command outside every checkout is allowed"
+# A reader that cannot be asked cannot be asked about any command, so that refusal is of every
+# command typed in the checkout and says which of the ways on it lists still is one: a hold typed
+# there is refused as the command was, and one typed outside every checkout is not.
+HOOK="$FIX/badfollowreader/payload-write-gate.sh"; _w="#3872 beside a reader whose pushd setting fails when asked,"
+runbash "claude-sync hold 120 why" "$FIX/dev"
+refused "$_w a hold typed in the checkout is refused as every command there is"
+says "$_w and the refusal says a hold typed there is not a way on" "a hold among them"
+runbash "claude-sync hold 120 why" "$FIX/elsewhere"
+allowed "$_w a hold typed outside every checkout is allowed"
+# However the reader fails when told what to follow, the gate still judges what it found and
+# refuses the rest as unknown: a name whose lookup raises, and a setting that ends the program
+# when asked (an exit with either code, an interrupt), which no except for an Exception catches.
+# Ended with code 0 the program hands back no writes at all and every command is allowed; ended
+# with any other it hands the call to the refusal for a reading that failed (claude-config#3872).
+# Each reader is the real one with the text given added at its end.
+unanswering_reader(){ # unanswering_reader <name> <python added to the real reader> <what telling it does> <words for the rows>
+  mkdir -p "$FIX/$1"
+  cp "$HOOK_SAVED" "$FIX/$1/payload-write-gate.sh"
+  cp -R "$DIR/lib" "$FIX/$1/lib"
+  printf '\n%b' "$2" >> "$FIX/$1/lib/shell-words.py"
+  reader_asks "$FIX/$1/lib/shell-words.py" "$3" \
+    && check "#3872 the reader $4 is in place" ok \
+    || check "#3872 the reader $4 is in place" "it does not load whole, or telling it what to follow does not do that"
+  HOOK="$FIX/$1/payload-write-gate.sh"; _w="#3872 beside a reader $4,"
+  runbash "git -C $FIX/dev checkout -- payload" "$FIX/elsewhere"
+  refused "$_w a git -C checkout of the config folder typed outside every checkout is refused"
+  says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+  runbash "ls" "$FIX/dev"
+  refused "$_w a command in a checkout at risk is refused, since no reading of it can be trusted"
+  says "$_w and the refusal says the reader could not be asked" "REFUSED a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir"
+}
+unanswering_reader lookupraisesreader 'globals().pop("follow_stack", None)\ndef __getattr__(name):\n    if name == "follow_stack":\n        raise RuntimeError("broken for the test")\n    raise AttributeError(name)\n' \
+  "raises:RuntimeError" "whose pushd setting raises when looked up"
+unanswering_reader exitzeroreader 'def follow_stack(on):\n    raise SystemExit(0)\n' \
+  "raises:SystemExit" "whose pushd setting ends the program with code 0 when asked"
+unanswering_reader exitonereader 'def follow_stack(on):\n    raise SystemExit(1)\n' \
+  "raises:SystemExit" "whose pushd setting ends the program with code 1 when asked"
+unanswering_reader interruptreader 'def follow_stack(on):\n    raise KeyboardInterrupt()\n' \
+  "raises:KeyboardInterrupt" "whose pushd setting interrupts the program when asked"
 # With no path to the reader at all there is no reader to ask, which is not a failure to answer:
 # the gate finishes on its own readings, as it does with the reader missing.
 mkdir -p "$FIX/nopathreader"

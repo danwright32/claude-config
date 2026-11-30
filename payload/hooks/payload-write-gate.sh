@@ -564,8 +564,19 @@ except Exception:
 # is asked, and its reading of git is still the one that keeps the folder git -C names. An
 # answer that is an error is not judged here. The same question is asked again at the end,
 # where what it left unsettled is.
+def follow(on):
+    """Tell the reader whether to follow pushd, popd and chdir as it follows cd, and give back
+    what it was set to. However the reader fails at that, the caller gets an Exception: a
+    reader that ends the program when told (an exit, an interrupt) would otherwise end this
+    one with nothing judged, and an end with code 0 is every command allowed."""
+    try:
+        return _sw.follow_stack(on)
+    except Exception:
+        raise
+    except BaseException as e:
+        raise RuntimeError("the reader ended the program when told what to follow: %r" % (e,))
 try:
-    _sw.follow_stack(False)
+    follow(False)
 except Exception:
     pass
 cwd = os.environ.get("GATE_CWD") or os.getcwd()
@@ -1640,12 +1651,12 @@ def every_way(text, start, shown, unread, ran=None):
     for may_fail in (False, True):
         typed, many = [] if may_fail else None, False
         try:
-            _sw.follow_stack(may_fail)
+            follow(may_fail)
             runs = shell_runs(text, start, shown, 0, may_fail, typed)
         except Exception as e:
             runs, many = None, str(e) == TOO_MANY_WAYS
         try:
-            _sw.follow_stack(False)
+            follow(False)
         except Exception:
             pass
         if may_fail and ran is not None:
@@ -2650,14 +2661,14 @@ try:
             # The same records again with pushd, popd and chdir followed, after the ones above
             # (claude-config#3872): a script file run after one of those words is also read from
             # the folder the word leaves the shell in. Those above are read as they always were.
-            _sw.follow_stack(True)
+            follow(True)
             try:
                 own_too = _sw.every_command(cmd, cwd_abs)
                 every_too = own_too
                 if any(w and _sw.script_file(why) for _, _, w, why, _ in own_too):
                     every_too = _sw.every_command(cmd, cwd_abs, read_by_reader)
             finally:
-                _sw.follow_stack(False)
+                follow(False)
             if own_too != own:
                 own, every, typed_here = own + own_too, every + every_too, typed_here + typed_marks(own_too, every_too)
         # Both readings above take every cd they follow for made. A script file run after a move
@@ -2801,27 +2812,37 @@ if XARGS_UNREAD:
 # found above are still to be judged. That is told by the name alone, apart from the asking, so
 # that a setting that is there and fails when asked is never taken for one that is not there:
 # what it was left as is then unknown, which is refused as left following is, in words of its
-# own, and never by ending in an error either.
+# own, and never by ending in an error either. That holds however the name or the asking fails:
+# a lookup that raises anything else, and an asking that ends the program in place of raising
+# an Exception, are both a setting that could not be asked.
+left_following = could_not_ask = False
 try:
     ask_following = _sw.follow_stack
 except (NameError, AttributeError):
     ask_following = None
-left_following = could_not_ask = False
+except BaseException:
+    ask_following, could_not_ask = None, True
 if ask_following is not None:
     try:
         left_following = ask_following(False)
-    except Exception:
+    except BaseException:
         could_not_ask = True
 if left_following:
     untold_everywhere("a command payload-write-gate.sh read with its reader left following pushd, popd and chdir",
                       "A reading that did not ask for them may have followed them, and placed a command in a folder "
                       "the shell never entered, so no answer about this command can be trusted. This is a fault in "
                       "the gate, not in the command.")
+# A reader that cannot be asked cannot be asked about any command, so this refusal is of every
+# command typed in the checkout, a hold among them, and the ways on printed under it are not all
+# ways on: the words say which still is.
 if could_not_ask:
     untold_everywhere("a command payload-write-gate.sh read with a reader that could not say whether it was left following pushd, popd and chdir",
                       "Asking the reader failed, so a reading that did not ask for them may have followed them, and "
                       "placed a command in a folder the shell never entered, and no answer about this command can be "
-                      "trusted. This is a fault in the gate or its reader, not in the command.")
+                      "trusted. This is a fault in the gate or its reader, not in the command. Every command typed "
+                      "in this checkout is refused as this one is while the reader is like that, a hold among them, "
+                      "so writing the command another way changes nothing, and a hold is a way on only when it is "
+                      "taken outside the checkout or by hand in a terminal.")
 
 seen = []
 for t in targets:

@@ -2803,7 +2803,9 @@ payload/x` from the primary checkout and a script file run after `pushd` are sti
 session folder as on main. Giving the other gates both readings is a change of its own.
 
 The gate also tells the reader to follow `cd` alone before its first reading and asks it once
-more at the end, and neither can cost it a reading it already has. A reader with no such setting
+more at the end, and however the reader fails at being told or asked, by ending the program
+too, that costs the gate no reading it already has (`follow`). A reader that ends the program
+as it loads still ends this one, as it does on main. A reader with no such setting
 (none loaded, or one written before `follow_stack`, which an install holds when the gate arrives
 ahead of its reader) follows `cd` alone whatever it is asked, so there is nothing to find: its
 reading of git is kept, with the folder `git -C` names. Every pass that asks the reader what to
@@ -2812,9 +2814,14 @@ of folder changes is one of them, since it asks too (`every_way`). So beside suc
 gate has that reader's reading of git and the crude cut, and neither of its two readings of
 folder changes. Of 182 commands measured there it allows none that main refuses, and it refuses
 one harmless one that main allows, `cd payload && cd .. && rm tests/a.sh`, because the crude cut
-takes the first `cd` for where the delete lands. A setting that is there and found left on, or that fails when asked, means some reading may
-have placed a command in a folder the shell never entered: the whole command is refused in every
-checkout at risk, each in words of its own, beside whatever was found.
+takes the first `cd` for where the delete lands. A setting that is there and found left on, or that cannot be asked (the asking raises or ends
+the program, or looking the name up raises anything but that it is missing), means some reading
+may have placed a command in a folder the shell never entered: the whole command is refused in
+every checkout at risk, each in words of its own, beside whatever was found. A reader that
+cannot be asked cannot be asked about any command, so that refusal is of every command typed in
+the checkout, a hold and a pull among them, and its words say the way on is a hold taken outside
+the checkout or by hand. Two answers are not taken for a setting that cannot be asked: a setting
+that answers nothing is read as not left following, and a name that holds nothing as no setting.
 
 The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
 php, deno or bun script, a file run by its path whose first line names no shell, and a shell
