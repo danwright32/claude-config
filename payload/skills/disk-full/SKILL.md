@@ -236,7 +236,7 @@ on a large home directory; let it finish rather than narrowing too early.
 the size of every file it reaches. On APFS a file can be a clone, a copy that shares every block
 with its original until one of them is written, and `du` counts each clone at its full size although
 it costs the disk almost nothing. A hard linked file is counted once inside one `du` run, but in
-full again by every separate run that reaches it, so two `du` commands over neighbouring folders
+full again by every separate run that reaches it, so two `du` commands over neighboring folders
 can each claim the same bytes. Deleting a clone or one link of a file frees almost nothing.
 
 So a folder growing between two `du` readings is real growth only when `df`'s free space (step 1)
