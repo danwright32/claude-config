@@ -1,7 +1,6 @@
 {
  "scenarios": {
   "normal": {
-   "mediumMore": "4 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
@@ -73,7 +72,6 @@
    "accounts": []
   },
   "opening": {
-   "mediumMore": "4 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
@@ -128,7 +126,6 @@
    ]
   },
   "openfailed": {
-   "mediumMore": "4 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
@@ -183,7 +180,6 @@
    ]
   },
   "gaps": {
-   "mediumMore": "2 more",
    "accounts": [
     {
      "name": "Work",
@@ -230,7 +226,6 @@
    ]
   },
   "signin": {
-   "mediumMore": "3 more",
    "accounts": [
     {
      "name": "Work",
@@ -290,7 +285,6 @@
     "Lookups stopped at 2:10 PM.",
     "One read could not be shown to have sent no message, so none run now. Accounts are read only while in use. Ask a Claude Code session to check the lookups."
    ],
-   "mediumMore": "3 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
@@ -348,7 +342,6 @@
     "Cannot read limits since 1:20 PM.",
     "The reader did not start: node was not found. Ask a Claude Code session to run the account limits install again."
    ],
-   "mediumMore": "3 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
@@ -403,7 +396,6 @@
   },
   "behind": {
    "footNote": "This app is older than its code. Ask a Claude Code session to rebuild it.",
-   "mediumMore": "4 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
@@ -531,8 +523,6 @@
    ]
   },
   "many": {
-   "mediumMore": "9 more, 2 at a limit",
-   "largeMore": "3 more, 1 at a limit",
    "accounts": [
     {
      "name": "Work",
