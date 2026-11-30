@@ -954,6 +954,13 @@ HOOK="$FIX/exitzeroreader/payload-write-gate.sh"; _w="#3872 beside a reader whos
 runbash_there "pushd tests && bash a.sh && rm -rf ../payload" "$FIX/dev"
 refused "$_w a command that runs a file after pushd and then removes the config folder is refused"
 says "$_w and it is refused as that write, naming the folder" "REFUSED a write to $FIX/dev/payload."
+# The answer can fail where the asking does not: a reader that sets what it is told and answers
+# with a value whose truth cannot be taken, by raising or by ending the program with code 0.
+# Whether the reader was left following is then as unknown as when the asking fails.
+unanswering_reader notruthreader 'class _NoTruth:\n    def __repr__(self):\n        return "notruth"\n    def __bool__(self):\n        raise RuntimeError("broken for the test")\n_real_fs = follow_stack\ndef follow_stack(on):\n    _real_fs(on)\n    return _NoTruth()\n' \
+  "answers:notruth" "whose answer about pushd raises when its truth is taken"
+unanswering_reader truthexitreader 'class _NoTruth:\n    def __repr__(self):\n        return "notruth"\n    def __bool__(self):\n        raise SystemExit(0)\n_real_fs = follow_stack\ndef follow_stack(on):\n    _real_fs(on)\n    return _NoTruth()\n' \
+  "answers:notruth" "whose answer about pushd ends the program with code 0 when its truth is taken"
 # With no path to the reader at all there is no reader to ask, which is not a failure to answer:
 # the gate finishes on its own readings, as it does with the reader missing.
 mkdir -p "$FIX/nopathreader"

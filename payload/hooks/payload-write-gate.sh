@@ -2824,7 +2824,9 @@ except BaseException:
     ask_following, could_not_ask = None, True
 if ask_following is not None:
     try:
-        left_following = ask_following(False)
+        # The answer is made a plain value here, inside the guard: one whose truth raises, or
+        # ends the program, when it is taken is a setting that could not be asked as well.
+        left_following = bool(ask_following(False))
     except BaseException:
         could_not_ask = True
 if left_following:
