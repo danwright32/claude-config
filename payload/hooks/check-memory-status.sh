@@ -215,7 +215,8 @@ shopt -u nocasematch
 # either. Every failure is put in words here, once (L35), and none of them reads as agreeing.
 JQ='(if .pull_request then "pull-request" else "issue" end) + " " + .state + " " + (.pull_request.merged_at // "none")'
 ask_github() { # <owner/repo> <number> <seconds>  -> BOUNDED_OUT, BOUNDED_RC
-  bounded_run "$3" gh api "repos/$1/issues/$2" --jq "$JQ"
+  local slug="$1"
+  bounded_run "$3" gh api "repos/$slug/issues/$2" --jq "$JQ"
 }
 why_not() { # <exit code> <what gh printed> <seconds>  -> the reason, in words
   local rc="$1" out="$2"
