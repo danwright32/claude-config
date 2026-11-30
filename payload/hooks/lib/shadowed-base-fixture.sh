@@ -56,7 +56,7 @@
 #     elsewhere   it points at another remote's branch, on the repository's first commit
 #   Returns 0 only when origin/HEAD reads so and the remote's main (or master) still names a commit.
 #
-# Three more, each ending with the upstream made a local branch on HEAD, so the reading by short
+# Four more, each ending with the upstream made a local branch on HEAD, so the reading by short
 # names starts at the commit before HEAD and the reading by full names at what the remote holds.
 # In each the newest commit alone is what a gate that read short names judged:
 #

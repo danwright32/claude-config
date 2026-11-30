@@ -228,8 +228,11 @@ ps_base_readings "$payload" 250
 #
 # Without one, the base falls back through origin/HEAD, origin/main, origin/master,
 # main, master, under either reading of it. Read by short names, on an unpushed
-# branch that can land on the CURRENT branch, so merge-base is HEAD, the diff is
-# empty, and the hook sees nothing to gate while real commits are about to ship.
+# branch that can land on the CURRENT branch, where merge-base is HEAD. The start
+# then falls back to the commit before HEAD, so the push is read as its newest
+# commit alone, and the list is empty only where the branch holds one commit, or
+# where the command commits before it pushes and that commit takes nothing. There
+# the hook sees nothing to gate while real commits are about to ship.
 # "I saw nothing" is not "there is nothing to see" (#736). Read by full names, a
 # base the remote does not hold starts the push at the most it could carry
 # (ps__unplaced_start), so the list is not emptied that way and the gate judges it.
