@@ -115,6 +115,16 @@ for op in ops:
         # character each by a count of characters, two columns each as the picker counts a row.
         text = " ".join([chr(233) * 4] * (80 if kind == "addwide" else 40)) + "."
         sections[1][1].append(entry(int(arg), rule=text, short=text))
+    elif kind in ("addwide15", "addwide16"):
+        # The same letters at the edge of #3343's count: a rule line of seven whole rows of 72
+        # characters and a SHORT line of six, fifteen rows with the two of the count line. The
+        # second has one character more in its rule line, which makes a sixteenth row.
+        def exact(length):
+            text = " ".join([chr(233) * 4] * 200)[:length - 1]
+            return (text[:-1] + chr(233) if text.endswith(" ") else text) + "."
+        n = int(arg)
+        sections[1][1].append(entry(n, rule=exact(7 * 72 - len("L%d: " % n) + (kind == "addwide16")),
+                                    short=exact(6 * 72 - len("SHORT: "))))
     elif kind == "addlong":
         # About 280 characters of rule and 200 of SHORT line, in plain ASCII.
         sections[1][1].append(entry(int(arg), rule="Rule %d " % int(arg) + " ".join(["guard"] * 45) + ".",
@@ -902,6 +912,26 @@ if says "AskUserQuestion"; then fail "#3583 two entries too tall together and to
 answer_count "The change: adds two entries about guards, in letters outside ASCII."
 run_hook "$MERGE 7 --squash"
 expect_deny "#3583 and an answer to a count and a summary does not merge them" "the question he read did not hold"
+# The edge of the sweep, held from both sides. One entry in the same letters whose count line, rule
+# line and SHORT line come to exactly fifteen rows of 72 characters, every line a whole number of
+# rows: the most that is not a sweep, and past the picker's size. No picker, and no count merges it.
+fresh; pull addwide15:901
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 an entry too tall at exactly fifteen rows of 72 characters is no sweep: no count stands in for it" "No count and summary is asked in its place"
+if says "AskUserQuestion"; then fail "#3583 an entry too tall at exactly fifteen rows of 72 characters names no picker: $reason"; else pass; fi
+answer_count "The change: adds one entry about guards, in letters outside ASCII."
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 an answer to a count for it, already in the session's record, does not merge it" "Dan answered Merge these lessons for these lesson entries, but the question he read did not hold"
+if says "AskUserQuestion"; then fail "#3583 and still no picker is named at fifteen rows: $reason"; else pass; fi
+PAYLOAD_EXTRA='"session_id":"me''rge-when-ready"' run_hook "$MERGE 7 --repo acme/widget --squash --match-head-commit $HEAD_SHA"
+expect_deny "#3583 nor through the merge helper's ask, at fifteen rows" "the question he read did not hold"
+# One character more in its rule line is a sixteenth row, a sweep as #3343 counted one, so the
+# count is asked, as #3343's gate asked it.
+fresh; pull addwide16:901
+run_hook "$MERGE 7 --squash"
+expect_deny "#3583 the same entry one character longer, sixteen rows, is asked about as a count" 'a line starting "The change: "'
+case "$nl$reason" in *"${nl}L901: "*) fail "#3583 and at sixteen rows the count question lists no rule: $reason" ;; *) pass ;; esac
+if says "No count and summary is asked in its place"; then fail "#3583 and at sixteen rows the refusal does not say no count is asked: $reason"; else pass; fi
 
 # --- two entries with long rules: asked in full where #3343 asked a count (Dan, 2026-11-29: "Accept, it is the point") -
 # Sixteen rows by #3343's count of characters, one past where its sweep starts, and seventeen in the
