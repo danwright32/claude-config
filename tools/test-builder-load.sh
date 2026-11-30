@@ -325,6 +325,25 @@ check "and the second prints the very same row" "$r0" "$r1"
 check "the hand check takes the run whose first line reads lower, whatever the listing" \
   $'HAND_CHECK\tbuilder\tfirst run 2026-10-20T10:00\traw_first_line=1000\tscript=10000\tDIFFERENT' "$out"
 
+# Three runs at one instant whose rows sort 1000, 2000, 3000, the first and the last in one session
+# folder and the middle one in another. A listing keeps one folder's files together, so no listing
+# gives that order: only ordering by the row does, on every machine.
+TT="$WORK/threetie/-Users-someone-Apps-claude-config"; mkdir -p "$TT/sessnnnn1515/subagents" "$TT/sessoooo1616/subagents"
+for n in 1000 3000; do
+  a "msg_tt$n" 2026-10-20T11:00:00Z 0 0 "$n" > "$TT/sessnnnn1515/subagents/agent-tt$n.jsonl"
+  meta "$TT/sessnnnn1515/subagents/agent-tt$n.jsonl" '{"agentType":"builder","finished":true}'
+done
+a msg_tt2000 2026-10-20T11:00:00Z 0 0 2000 > "$TT/sessoooo1616/subagents/agent-tt2000.jsonl"
+meta "$TT/sessoooo1616/subagents/agent-tt2000.jsonl" '{"agentType":"builder","finished":true}'
+out="$(python3 -I "$TOOL" --root "$WORK/threetie" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs 2>&1)"; rc=$?
+exits "three runs at one instant exit 0" 0 "$rc" "$out"
+check "of three runs at one instant, the one whose row sorts first is listed first" \
+  $'RUN\tbuilder\t0\t2026-10-20T11:00\tclaude-config\tm-one\tfirst=1000\t' "$out"
+check "the one in the other session folder, whose row sorts second, is listed second" \
+  $'RUN\tbuilder\t1\t2026-10-20T11:00\tclaude-config\tm-one\tfirst=2000\t' "$out"
+check "and the one whose row sorts last is listed last" \
+  $'RUN\tbuilder\t2\t2026-10-20T11:00\tclaude-config\tm-one\tfirst=3000\t' "$out"
+
 # A run belongs to the window by its FIRST timestamped line, whatever its later lines say: sp1 starts
 # inside and runs past --until, sp2 starts before --since and runs into the window. sp1's first line
 # carries input tokens, which the hand check must count as the script does.
