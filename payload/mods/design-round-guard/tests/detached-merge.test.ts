@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { fetchedAt, noMergeDriver, plainMerge, remoteDefaultRef } from '../hooks/mains-own.ts'
+import { RECORDING_ONLY, fetchedAt, noMergeDriver, plainMerge, remoteDefaultRef } from '../hooks/mains-own.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
 // #3932: a reviewer checking a pull request's merge with main works in a throwaway worktree on a
@@ -334,6 +334,84 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
   const other = [['xargs'], ['env'], ['sudo'], ['doas'], ['command'], ['exec'], ['stdbuf'], ['caffeinate'], ['setsid'], ['flock'], ['ionice'], ['arch'], ['bash'], ['sh'], ['zsh'], ['find'], ['rtk', 'env'], ['nice', 'xargs'], ['constructor'], ['']]
   expect(other.filter(behind => plainMerge(merge, { behind }))).toEqual([])
   expect([plainMerge(merge, { xargs: true }), plainMerge(merge, { behind: ['rtk'], proxied: true }), plainMerge(merge, { found: ['.'] }), plainMerge(merge, { found: [] })]).toEqual([false, false, false, false])
+})
+
+test('#3932: the options a plain merge may carry are the ones written here and no other, and every other option of git merge holds it', withKit, async ($, on) => {
+  // The list itself: an option added to it, or dropped from it, fails here.
+  const recording = ['--ff', '--no-ff', '--ff-only', '--commit', '--no-commit', '--edit', '-e', '--no-edit', '--stat', '-n', '--no-stat', '-q', '--quiet', '-v', '--verbose', '--progress', '--no-progress']
+  expect([...RECORDING_ONLY].sort()).toEqual([...recording].sort())
+  // Every other option `git merge -h` lists (git 2.51.1), with a value where it takes one.
+  const others = [
+    '--summary',
+    '--no-summary',
+    '--compact-summary',
+    '--no-compact-summary',
+    '--log',
+    '--log=3',
+    '--no-log',
+    '--squash',
+    '--no-squash',
+    '--cleanup=strip',
+    '--cleanup strip',
+    '--no-cleanup',
+    '--rerere-autoupdate',
+    '--no-rerere-autoupdate',
+    '--verify-signatures',
+    '--no-verify-signatures',
+    '-s ours',
+    '--strategy=ours',
+    '--strategy ours',
+    '--no-strategy',
+    '-X theirs',
+    '--strategy-option=theirs',
+    '--strategy-option theirs',
+    '--no-strategy-option',
+    '-m joined',
+    '--message=joined',
+    '--no-message',
+    '-F notes.txt',
+    '--file=notes.txt',
+    '--into-name=main',
+    '--into-name main',
+    '--no-into-name',
+    '--no-verbose',
+    '--no-quiet',
+    '--allow-unrelated-histories',
+    '--no-allow-unrelated-histories',
+    '-S',
+    '-Skey',
+    '--gpg-sign',
+    '--gpg-sign=key',
+    '--no-gpg-sign',
+    '--autostash',
+    '--no-autostash',
+    '--overwrite-ignore',
+    '--no-overwrite-ignore',
+    '--signoff',
+    '--no-signoff',
+    '--no-verify',
+    '--verify',
+  ]
+  // The options that run no merge at all are no plain merge either.
+  const noMerge = ['--abort', '--no-abort', '--quit', '--no-quit', '--continue', '--no-continue']
+  expect([...others, ...noMerge].filter(option => plainMerge(['git', 'merge', ...option.split(' '), 'origin/main']))).toEqual([])
+  expect([...others, ...noMerge].filter(option => plainMerge(['git', 'merge', 'origin/main', ...option.split(' ')]))).toEqual([])
+  // And each is held by the guard itself, on a detached head where the same merge without it runs.
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  for (const name of ['origin/main', 'strip', 'ours', 'theirs', 'joined', 'notes.txt', 'main']) knows(w, name, TIP)
+  detached(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
+  const ran: string[] = []
+  for (const option of others) {
+    const command = `git merge ${option} origin/main`
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!why.includes(NO_BRANCH)) ran.push(`${command}: ${why.slice(0, 200) || 'it ran'}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(mainsOwn(w)).toEqual([])
+  for (const option of recording) expect([option, refusalOf(await call($, { tool: 'Bash', command: `git merge ${option} origin/main` }))]).toEqual([option, ''])
+  expect(w.ran.length).toBe(recording.length)
 })
 
 test('#3932: on a detached head a merge behind a program that runs it is plain only where that program can add nothing to it', withKit, async ($, on) => {

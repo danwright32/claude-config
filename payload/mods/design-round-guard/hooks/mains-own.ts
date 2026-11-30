@@ -11,7 +11,7 @@ import { defaultBranchRef } from './rules.ts'
 
 // The options of `git merge` that only choose whether and how the merge is recorded, or how much
 // git prints. Any other option holds the merge: a strategy or a strategy option changes what lands.
-const RECORDING_ONLY: ReadonlySet<string> = new Set(['--ff', '--no-ff', '--ff-only', '--commit', '--no-commit', '--edit', '-e', '--no-edit', '--stat', '-n', '--no-stat', '-q', '--quiet', '-v', '--verbose', '--progress', '--no-progress'])
+export const RECORDING_ONLY: ReadonlySet<string> = new Set(['--ff', '--no-ff', '--ff-only', '--commit', '--no-commit', '--edit', '-e', '--no-edit', '--stat', '-n', '--no-stat', '-q', '--quiet', '-v', '--verbose', '--progress', '--no-progress'])
 
 // FETCH_HEAD is not one commit: it is every commit the last fetch marked for merging, and git
 // merges them all, where a question about the name reads the first alone. Any spelling that starts
