@@ -2709,10 +2709,11 @@ lines. A question past the dialog's size for fewer lines than that, one entry in
 columns wide, say, names no picker, and an answer to a count and a summary for it covers nothing
 (Dan, 2026-11-29, by picker: "Refuse, as main does"): he never approves text he did not read, so
 the entry is reworded until it can be shown. So a count is asked only where #3343's gate asked one
-too. Two entries with long rules, which that gate asked about as a count, fit one question and are
-asked in full, and his answer to the full question merges them where that gate refused the same
-answer for lacking the line about the change. That is the one case where it refused and this gate
-allows, and it is the point of the change (Dan, 2026-11-29, by picker: "Accept, it is the point").
+too. A change that gate asked about as a count and that fits one question, two entries with long
+rules, say, is asked in full, and his answer to the full question merges it where that gate refused
+the same answer for lacking the line about the change. This gate allows where that one refused only
+on an answer to a question that showed every line, and that is the point of the change (Dan,
+2026-11-29, by picker: "Accept, it is the point").
 Still asked as a count, as #3343 built it: a sweep past the dialog's size, many entries or one
 entry long enough to be a sweep by itself, whose text he is not shown. Where that check cannot be
 run the form is unknown, so no picker is named. His "Merge these lessons" is read from the session's transcript as his Apply is for a

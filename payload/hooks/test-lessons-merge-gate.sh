@@ -937,7 +937,7 @@ if says "No count and summary is asked in its place"; then fail "#3583 and at si
 # Sixteen rows by #3343's count of characters, one past where its sweep starts, and seventeen in the
 # picker, which fits. He is shown every rule and SHORT line and his answer to that question merges,
 # where #3343's gate refused the same answer for lacking a line about the change. Kept on purpose:
-# he reads more, not less. It is the one case where that gate refused and this one allows.
+# he reads more, not less. So does any change past #3343's fifteen rows that fits one question.
 fresh; pull addlong:901 addlong:902
 run_hook "$MERGE 7 --squash"
 expect_deny "#3583 two entries with long rules are asked about with every rule, the first" "L901: Rule 901 guard guard"
