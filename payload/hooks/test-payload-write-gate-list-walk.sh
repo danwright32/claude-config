@@ -222,12 +222,13 @@ echo "payload write gate: a walk handles each character of a list a few times, h
 # (set -x) prints while the list is walked. Every word a command of the walk expands and every
 # value it assigns is printed there once, so a walk that cuts each line off a block prints the
 # block again for every line, and one that cuts its blocks off the whole list prints what is left
-# of the list again for every block. Read on bash 3.2.57 for lines of 250 characters: a split
-# prints 2.4 characters for each character of the list at 1,000 lines and at 8,000; the cut off a
-# block printed 43 at 1,000 lines and 71 at 8,000. The limits stand between the two, with room
-# for a bash whose trace says a little more of the same commands. The third list is the first with
-# an empty line and one line more after it, so it is cut off a block: that prints 47, where a cut
-# of each line off the whole list printed 509, and its limit stands between those.
+# of the list again for every block. Read on bash 3.2.57 on 2026-11-30, for lines of 250
+# characters: a split prints 2.4 characters for each character of the list at 1,000 lines
+# and at 8,000; the cut off a block printed 43 at 1,000 lines and 71 at 8,000. The limits stand
+# between the two, with room for a bash whose trace says a little more of the same commands.
+# The third list is the first with an empty line and one line more after it, so it is cut off a
+# block: that prints 47, where a cut of each line off the whole list printed 509, and its limit
+# stands between those.
 WALK_HANDLED="$(BASH_ENV="$FIX/list-fns.sh" bash -c '
 nl="$(printf "\nx")"; nl="${nl%x}"
 line="$(printf "%*s" 249 "" | tr " " x)"; small=""; n=0
