@@ -10,12 +10,17 @@ import { defaultBranchRef } from './rules.ts'
 // git prints. Any other option holds the merge: a strategy or a strategy option changes what lands.
 const RECORDING_ONLY: ReadonlySet<string> = new Set(['--ff', '--no-ff', '--ff-only', '--commit', '--no-commit', '--edit', '-e', '--no-edit', '--stat', '-n', '--no-stat', '-q', '--quiet', '-v', '--verbose', '--progress', '--no-progress'])
 
+// FETCH_HEAD is not one commit: it is every commit the last fetch marked for merging, and git
+// merges them all, where a question about the name reads the first alone. Any spelling that starts
+// with it is taken the same way, in either case, since a disk that ignores case opens the same file.
+const MANY_COMMITS = /^fetch_head/i
+
 /**
  * Whether a command's words are a plain merge of one commit: `git`, then nothing before `merge` but
  * the folder it runs in (`-C <folder>`), then recording options and one name. Not so with a setting
  * on the command (`env`, which can hand git a merge driver), any other option before `merge` (`-c`
- * can too), a git named by a path, a second name (each further name is another side merged in), or
- * a `--`.
+ * can too), a git named by a path, a second name (each further name is another side merged in), a
+ * name that stands for more than one commit (`FETCH_HEAD`), or a `--`.
  */
 export const plainMerge = (words: readonly string[], env: readonly string[] = []): boolean => {
   if (env.length || words[0] !== 'git') return false
@@ -23,7 +28,8 @@ export const plainMerge = (words: readonly string[], env: readonly string[] = []
   while (words[i] === '-C' && words[i + 1] !== undefined) i += 2
   if (words[i] !== 'merge') return false
   const rest = words.slice(i + 1)
-  return rest.filter(w => !w.startsWith('-')).length === 1 && rest.every(w => !w.startsWith('-') || RECORDING_ONLY.has(w))
+  const names = rest.filter(w => !w.startsWith('-'))
+  return names.length === 1 && !MANY_COMMITS.test(names[0] as string) && rest.every(w => !w.startsWith('-') || RECORDING_ONLY.has(w))
 }
 
 /** What to ask git to learn where the head stands and which branch is the remote's default, in one question. */

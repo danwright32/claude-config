@@ -44,7 +44,6 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
   knows(w, 'origin/main', TIP)
   knows(w, 'origin/main~3', C1)
   knows(w, 'v1', C1)
-  knows(w, 'FETCH_HEAD', TIP)
   knows(w, TIP, TIP)
   detached(w, { [TIP]: TIP, [C1]: C1 })
   w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
@@ -66,8 +65,8 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
   ])
   expect(w.gitRuns.map(g => String(g.split(' -C /w/slate ')[1]).replace('--no-replace-objects ', '').split(' ')[0]).filter(sub => ['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub))).toEqual([])
   // The commit is judged, whatever names it: an older commit of the default branch, a tag on one,
-  // its whole id, what the last fetch brought, and the same merge with its folder written out.
-  const commands = ['git merge origin/main~3', 'git merge --no-edit v1', `git merge ${TIP}`, 'git merge -q --no-commit FETCH_HEAD', 'git -C /w/slate merge --no-ff --no-commit origin/main', 'git status && git merge --ff-only origin/main']
+  // its whole id, and the same merge with its folder written out.
+  const commands = ['git merge origin/main~3', 'git merge --no-edit v1', `git merge ${TIP}`, 'git -C /w/slate merge --no-ff --no-commit origin/main', 'git status && git merge --ff-only origin/main']
   const asked: string[] = []
   for (const command of commands) {
     const why = refusalOf(await call($, { tool: 'Bash', command }))
@@ -106,6 +105,12 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   await held('a branch that merged the default branch', 'git merge --no-ff --no-commit merged-main')
   await held('the default branch beside a branch', 'git merge origin/main pr-branch')
   await held('a branch beside the default branch', 'git merge pr-branch origin/main')
+  // FETCH_HEAD is every commit the last fetch marked for merging, and git merges them all, where
+  // the guard's own question reads the first alone: here the default branch's commit.
+  for (const name of ['FETCH_HEAD', 'fetch_head', 'FETCH_HEAD^0', 'FETCH_HEAD@{0}']) {
+    knows(w, name, TIP)
+    await held(`what the last fetch brought, named ${name}`, `git merge -q --no-commit ${name}`)
+  }
   // The merge is told how to combine the two sides, or given settings of its own, or is no merge.
   for (const command of [
     'git merge -s ours origin/main',
@@ -199,10 +204,16 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
 
 test('#3932: a plain merge is git, the folder it runs in, recording options and one name, and nothing else', () => {
   const words = (command: string) => command.split(' ')
-  const plain = ['git merge origin/main', 'git merge --no-ff --no-commit origin/main', 'git -C /w/slate merge -q --ff-only origin/main', 'git -C /w -C slate merge --no-edit --no-stat abc1234', 'git merge FETCH_HEAD --no-commit']
+  const plain = ['git merge origin/main', 'git merge --no-ff --no-commit origin/main', 'git -C /w/slate merge -q --ff-only origin/main', 'git -C /w -C slate merge --no-edit --no-stat abc1234', 'git merge ORIG_HEAD --no-commit']
   expect(plain.filter(c => !plainMerge(words(c)))).toEqual([])
   const not = [
     'git merge',
+    'git merge FETCH_HEAD',
+    'git merge FETCH_HEAD --no-commit',
+    'git merge fetch_head',
+    'git merge FETCH_HEAD^0',
+    'git merge FETCH_HEAD~0',
+    'git merge FETCH_HEAD@{0}',
     'git merge --no-ff',
     'git merge origin/main other',
     'git merge -s ours origin/main',
