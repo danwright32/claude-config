@@ -5091,7 +5091,7 @@ commit cannot move the start past the branch's own commits. Its other reads stil
 refs (#3942): on a branch rebased since its last push, one replace ref on main's newest commit
 moves the start past the branch's own commit, on main's hooks and here alike.
 
-The checkout is then asked for the same merge once, only to compare (#3939, Dan's choice on
+The checkout is then asked for the same merge once, only to compare (#3939, Dan's choices on
 2026-11-29). A local merge driver can also make the checkout's merge lack a line, by dropping it
 or by failing, and a gate that judges from that merge, as the gates did before #3908, then refuses
 the branch for a line it did not write. A gate that asked git alone and nothing else allowed those
@@ -5103,17 +5103,30 @@ drivers and filters the checkout names. Its answer is never the tree a gate judg
 
 - the same tree as the one asked alone, which is every push where nothing local changes the
   merge: the answer is the tree asked alone, as if the checkout had not been asked;
-- another tree: git asked alone, in a second throwaway folder, lists the files the two trees give
-  differently and builds the tree asked alone without them, so each of those files is read whole,
-  as if the push added it. A common setting does this too: with `merge.conflictStyle` set to
-  `diff3` or `zdiff3`, a file the merge leaves in conflict is written with other markers in the
-  checkout, and is read whole;
+- another tree: the push is refused outright. Every gate that reads the range says that a local
+  git setting changes how this checkout merges, names what it found there that can do that (merge
+  drivers, filters, merge and diff settings, attributes files, replace refs, a graft, a shallow
+  file), lists the files the two merges give differently, and says to remove or disable the
+  setting for the push, with the commands to look with. A common setting does this too: with
+  `merge.conflictStyle` set to `diff3` or `zdiff3`, a file the merge leaves in conflict is
+  written with other markers in the checkout, so a push whose merge of main has a conflict is
+  refused until the setting is off;
 - no tree (git fails there, prints something else first, or names a tree the objects lack):
-  nothing says the two merges agree, so the push is judged as where git cannot be asked alone,
-  below, from the answers git gave alone, and a file both sides changed is read whole as well.
+  nothing says the two merges agree, so the push is refused in the same way, saying the two
+  could not be compared. Never read as no difference.
 
-What is set in the checkout can therefore add files to read whole and can take nothing away. The
-reason, and the files, are printed on standard error ahead of a refusing gate's own words.
+No tree is built for a refusal. Leaving the differing files out of the tree was tried first and
+taken back out: for a gate that reads added lines a file left out is a file read whole, but
+`check-public-assets.sh` takes the tree as the state before the push, reads a file left out as a
+file that held nothing, and allowed a push it refused before.
+
+The refusal comes from one function, `ps_set_apart` in `lib/push-scope.sh`. Every gate that reads
+the range calls it at its top level and reads the start from three variables; where the answer is
+the refusal, the function prints it and ends the hook with exit 2 itself, so no gate has a branch
+of its own to leave out. `test-merged-apart.sh` scans `payload/` and fails on a file that reads
+the shared answer any other way. `lessons-advisory.sh` ends the same way in that one case. The
+test and simplify gates read the range before they read their override, so an override typed on
+the command does not lift this refusal there.
 
 Where git cannot be asked alone (no throwaway folder, git failing when asked there, or a commit
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
@@ -5145,11 +5158,11 @@ is still not seen, on main's hooks as here.
 
 No attribute is read for the merge asked alone, a committed `.gitattributes`
 included, so a file a repository merges with git's own union driver is merged the ordinary way
-there. The checkout's merge does read it, so the two differ in that file whenever both sides
-changed it, and it is read whole. In this repository the sync tool sets a `merge=ours` rule for
-the lesson index files in the clone it syncs from (`ensure_derived_file_merge_rule`), so in that
-clone a push that merges main after both sides changed one of those files has the file read
-whole.
+there. The checkout's merge does read it, so the two can differ in that file when both sides
+changed it, and the push is then refused. In this repository the sync tool sets a `merge=ours`
+rule for the lesson index files in the clone it syncs from (`ensure_derived_file_merge_rule`), so
+in that clone a push made through these gates that merges main after both sides changed one of
+those files is refused until the rule is taken out of `.git/info/attributes`.
 Only the merge is asked alone: each
 gate's own `git diff` from that tree still runs in the checkout (#3925). `test-merged-apart.sh`
 holds one case per local thing, and each gate's suite holds the driver case.

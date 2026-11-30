@@ -93,15 +93,13 @@ fi
 # A line is this push's only when the branch itself adds it (claude-config#3015): what a merge of
 # the default branch brought in is set apart by the shared answer every push gate reads, and a line
 # the conflict resolution adds is still judged. When it cannot be set apart the whole range is read
-# as before, and the refusal says why.
+# as before, and the refusal says why. Where a local git setting changes how this checkout merges,
+# ps_set_apart refuses the push itself.
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 diff=""
 [ -n "$from" ] && diff="$(git diff "$from" HEAD 2>/dev/null)"

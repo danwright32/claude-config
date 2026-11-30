@@ -105,15 +105,14 @@ mb="$(ps_merge_base "$base")"
 # branches for files already on main that they never added. So the base is what merging that main
 # commit into the start gives, the shared answer the other push gates read (ps_merged_apart,
 # #3015), a tree id the detector takes as its base. When it cannot be set apart the start is the
-# base as before, and the refusal says why.
+# base as before, and the refusal says why. Where a local git setting changes how this checkout
+# merges, ps_set_apart refuses the push itself: this gate reads its start as the state before the
+# push, so no start is better than one with files left out (claude-config#3939).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 
 out="$(python3 "$SCANNER" --repo "$repo_dir" --head HEAD --base "$from" 2>&1)"

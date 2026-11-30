@@ -2675,9 +2675,16 @@ mmf_driver_answers "$RD" tests/test-shared.sh \
   && check "#3908 fixture: the merge driver makes git's plain merge hold the pushed file" ok \
   || check "#3908 fixture: the merge driver makes git's plain merge hold the pushed file" "it does not"
 out="$(wn_fire "$RD" "git push")"; rc=$?
-[ "$rc" -eq 2 ] && grep -q -F "tests/test-shared.sh" <<< "$out" && grep -q -F "$DL_WHY" <<< "$out" \
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+[ "$rc" -eq 2 ] && grep -q -F "PUSH BLOCKED: A local git setting changes how this checkout merges" <<< "$out" \
+  && grep -q -F "a merge driver (merge.pushedfile.driver)" <<< "$out" \
+  && grep -q -F "Files the two merges give differently: tests/test-shared.sh" <<< "$out" \
   && check "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" ok \
   || check "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" "exit=$rc out=$out"
+grep -q -F "$DL_WHY" <<< "$out" \
+  && check "#3939 and no suite is judged from either merge" "out=$out" \
+  || check "#3939 and no suite is judged from either merge" ok
 git -C "$RD" config --unset merge.pushedfile.driver >/dev/null 2>&1; rm -f "$RD/.git/info/attributes"
 git -C "$RD" checkout -q main
 # A listing of the push that git FAILED refuses it (claude-config#2349). lib/push-changes.sh once

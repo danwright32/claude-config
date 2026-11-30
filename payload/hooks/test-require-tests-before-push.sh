@@ -1479,9 +1479,15 @@ else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git
 JUDGE_LOG="$TMPROOT/judge-log-3908b"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
-want_stderr "lib/nine\.js line 3 has no test" "#3908 and the refusal still names the branch's change"
-if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was not shown the branch's own line (or never called)"; fi
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting, and the judge is never called (claude-config#3939).
+want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 and names the merge driver"
+want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 and the file the two merges give differently"
+want_stderr "then push again" "#3939 and what to do"
+not_in_stderr "has no test" "#3939 with the merge driver set the gate judges nothing from either merge"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the judge was called, though the gate has no start to judge from"; fi
 # Main's line is read from the repository the gate reads, so the absence below and the control
 # after it search for one text, and a fixture reworded later moves both.
 MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
@@ -1491,12 +1497,19 @@ else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be 
 # With nothing set, main's line is set apart: the judge of the first run above was not shown it.
 if [ -f "$TMPROOT/judge-log-3908a/call.1" ] && ! grep -qF "$MAIN_LINE" "$TMPROOT/judge-log-3908a/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 with nothing set the judge was shown main's line, which should be set apart (or the judge was never called)"; fi
-# With the driver set, the checkout's merge and the one asked alone give lib/nine.js differently,
-# so the file is read whole (claude-config#3939): the judge is shown main's line in it as well.
-# What is set locally adds to what is judged.
-if [ -f "$JUDGE_LOG/call.1" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set, the file the two merges give differently was meant to be read whole, main's line in it included (or the judge was never called)"; fi
-want_stderr "read whole" "#3939 with the merge driver set the refusal says the file is read whole, and why"
+# With the driver set, no line of main's is blamed on the branch: the refusal names the setting
+# and the file, and quotes no line (claude-config#3939).
+if [ -n "$MAIN_LINE" ] && ! grep -qF "$MAIN_LINE" <<< "$ERR"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the refusal quoted main's line: [$ERR]"; fi
+# The refusal is the setting's doing: with the driver gone the same push is judged again.
+git -C "$W" config --unset merge.pushedfile.driver
+JUDGE_LOG="$TMPROOT/judge-log-3939u"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 control: with the driver gone the push is judged again, and refused for the branch's change"
+want_stderr "lib/nine\.js line 3 has no test" "#3939 control: the refusal names the branch's change"
+not_in_stderr "A local git setting" "#3939 control: and says nothing of a local setting"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1" && ! grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 control: with the driver gone the judge was meant to be shown the branch's own line and not main's (or was never called)"; fi
 # The control for that absence: the same history with no default branch known, where main's
 # changes cannot be set apart, so the judge is shown main's line and the same search finds it.
 JUDGE_LOG="$TMPROOT/judge-log-3908c"; mkdir -p "$JUDGE_LOG"
@@ -1518,7 +1531,7 @@ else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the
 # A local merge driver that drops a line from the checkout's merge (claude-config#3939). Main's
 # hooks judge from that merge, so they show the judge a line the first commit already held as if
 # this push added it. A gate that asked git alone and nothing else showed the judge nothing and
-# allowed a push main's hooks refuse. The file the two merges give differently is read whole.
+# allowed a push main's hooks refuse. The push is refused outright, with the setting named.
 DROP_RULES="$TMPROOT/judge-rules-3939d"
 printf 'shared line 5\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 5 has no test\"]}"}' > "$DROP_RULES"
 W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "shared line 3" tests/nine.test.js
@@ -1536,17 +1549,26 @@ esac
 JUDGE_LOG="$TMPROOT/judge-log-3939d2"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#3939 a merge driver that drops a line from the checkout's merge: the push is refused, as main's hooks refuse it"
-want_stderr "read whole" "#3939 with the dropping driver the refusal says the file is read whole, and why"
-if [ -f "$JUDGE_LOG/call.1" ] && grep -q "shared line 5" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver the judge was not shown the line main's hooks show it (or never called)"; fi
+want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the dropping driver the refusal says a local git setting changes the merge"
+want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the dropping driver the refusal names the merge driver"
+want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 with the dropping driver the refusal names the file"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver the judge was called, though the gate has no start to judge from"; fi
 mmf_index_hook "$W"
 if mmf_index_hook_answers "$W"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
 JUDGE_LOG="$TMPROOT/judge-log-3939d3"; mkdir -p "$JUDGE_LOG"
 STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
 want_code 2 "#3939 the dropping driver and a hook that rewrites every index: the push is refused all the same"
-if [ -f "$JUDGE_LOG/call.1" ] && grep -q "shared line 5" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver and the hook file the judge was not shown the same line (or never called)"; fi
+want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the dropping driver and the hook file the refusal is the same one"
+if [ ! -e "$JUDGE_LOG/call.1" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver and the hook file the judge was called, though the gate has no start to judge from"; fi
+# An override typed on the command does not lift this refusal: the gate reads the range before it
+# reads the override, and the range is where the refusal is.
+JUDGE_LOG="$TMPROOT/judge-log-3939d4"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "SKIP_TEST_CHECK=1 git push"
+want_code 2 "#3939 the dropping driver, and the gate's override on the command: the push is refused all the same"
+want_stderr "a merge driver \(merge\.dropping\.driver\)" "#3939 with the override on the command the refusal is the same one"
 
 # A post-index-change hook the checkout holds, which makes every index git writes there hold
 # HEAD's tree. Where git cannot be asked alone, the tree the push is judged from was built through

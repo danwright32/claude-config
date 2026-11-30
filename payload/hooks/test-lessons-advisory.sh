@@ -1195,10 +1195,21 @@ if mmf_driver_answers "$M" scripts/shared.sh; then PASS=$((PASS+1)); else FAIL=$
 # The control just raised this finding and the hook stays quiet on a repeat of the same one, so
 # its stamps go first, or silence here would be the cooldown's.
 rm -f "$WORK/tmp"/.claude-lessons-advisory-*
-out=$(run_hook "git push" "$M")
-assert_contains "#3908 the same push raises its lesson with a merge driver set that writes the pushed file into the merge" 'L5' "$out"
-assert_contains "#3908 and still names the branch's file" 'scripts/shared.sh' "$out"
+# The checkout's merge is then not the one worked out alone, so nothing is read from either: the
+# shared refusal ends this hook as it ends every gate that reads the range (claude-config#3939).
+p3939="$(payload "git push" "$M")"
+out="$(printf '%s' "$p3939" | env -u CLAUDE_DETACHED_RUN TMPDIR="$WORK/tmp" "$HOOK" 2>&1)"; rc3939=$?
+if [ "$rc3939" = 2 ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 with a merge driver set that writes the pushed file into the merge, the hook ends with the shared refusal (exit $rc3939)"; fi
+assert_contains "#3939 and the refusal says a local git setting changes the merge" 'PUSH BLOCKED: A local git setting changes how this checkout merges' "$out"
+assert_contains "#3939 and names the merge driver" 'a merge driver (merge.pushedfile.driver)' "$out"
+assert_absent "#3939 and raises no lesson from either merge" 'L5' "$out"
 assert_absent "#3908 and main's file is still set apart" 'scripts/clean.sh' "$out"
+# With the driver gone the lesson is raised again, so the refusal was the setting's doing.
+git -C "$M" config --unset merge.pushedfile.driver; git -C "$M" config --unset merge.default
+rm -f "$WORK/tmp"/.claude-lessons-advisory-*
+out=$(run_hook "git push" "$M")
+assert_contains "#3939 control: with the driver gone the same push raises its lesson" 'L5' "$out"
+assert_contains "#3939 control: and names the branch's file" 'scripts/shared.sh' "$out"
 
 # When the merge cannot be set apart (no default branch known), the range is scanned whole as
 # before, never not at all, and the advice says part of it came in through the merge (L93).

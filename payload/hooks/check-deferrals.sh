@@ -180,15 +180,13 @@ EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
 # this gate refused branches for lines already on main that they never wrote and must not edit. So
 # what that merge brought in is set apart by the shared answer the other push gates read
 # (ps_merged_apart); a line the conflict resolution adds is still the branch's and still judged.
-# When it cannot be set apart the whole range is judged as before, and the refusal says why.
+# When it cannot be set apart the whole range is judged as before, and the refusal says why. Where
+# a local git setting changes how this checkout merges, ps_set_apart refuses the push itself.
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 committed_diff=""
 [ -n "$from" ] && committed_diff="$(git diff "${CTX[@]}" "$from" HEAD -- . "${EXCLUDES[@]}" 2>/dev/null)"

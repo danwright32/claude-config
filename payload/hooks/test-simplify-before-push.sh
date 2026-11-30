@@ -438,22 +438,38 @@ STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git pu
 want_code 2 "#3908 control: a finding in the branch's own unpushed commit, in a file both sides changed, is refused"
 if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 control: the judge was not shown the branch's own line (or never asked)"; fi
+cp "$JUDGE_IN" "$JUDGE_IN.plain" 2>/dev/null
 mmf_pushed_file_driver "$W" lib/nine.js
 if mmf_driver_answers "$W" lib/nine.js; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
 rm -f "$JUDGE_IN"
 STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
-if [ -f "$JUDGE_IN" ] && grep -q "OWN_SOURCE_MARK" "$JUDGE_IN"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was not shown the branch's own line (or never asked)"; fi
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting, and the judge is never asked (claude-config#3939).
+want_stderr "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 and names the merge driver"
+want_stderr "Files the two merges give differently: lib/nine\.js" "#3939 and the file the two merges give differently"
+want_stderr "then push again" "#3939 and what to do"
+if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the judge was asked, though the gate has no start to judge from"; fi
+# An override typed on the command does not lift this refusal: the gate reads the range before it
+# reads the override, and the range is where the refusal is.
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "SKIP_SIMPLIFY_CHECK=1 git push"
+want_code 2 "#3939 the merge driver, and the gate's override on the command: the push is refused all the same"
+want_stderr "a merge driver \(merge\.pushedfile\.driver\)" "#3939 with the override on the command the refusal is the same one"
 # Main's line is read from the repository the gate reads, so the absence below and the control
 # after it search for one text, and a fixture reworded later moves both.
 MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
 PUSHED_NINE="$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null)"
 if [ -n "$MAIN_LINE" ] && [ -n "$PUSHED_NINE" ] && [ "$MAIN_LINE" != "$(sed -n 9p <<< "$PUSHED_NINE")" ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be a line the merge of main brought, which the pushed commit does not hold"; fi
-if [ -f "$JUDGE_IN" ] && ! grep -qF "$MAIN_LINE" "$JUDGE_IN"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was shown main's line, which should be set apart (or the judge was never asked)"; fi
+# With nothing set, main's line is set apart: the judge of the first run above was not shown it.
+if [ -f "$JUDGE_IN.plain" ] && ! grep -qF "$MAIN_LINE" "$JUDGE_IN.plain"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with nothing set the judge was shown main's line, which should be set apart (or the judge was never asked)"; fi
+# With the driver set the refusal quotes no line of main's as the branch's.
+if [ -n "$MAIN_LINE" ] && ! grep -qF "$MAIN_LINE" <<< "$ERR"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set the refusal quoted main's line: [$ERR]"; fi
 # The control for that absence: the same history with no default branch known, where main's
 # changes cannot be set apart, so the judge is shown main's line and the same search finds it.
 W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_SOURCE"

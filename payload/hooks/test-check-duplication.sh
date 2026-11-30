@@ -529,7 +529,11 @@ mmf_pushed_file_driver "$W" src/shared.py
 if mmf_driver_answers "$W" src/shared.py; then ok; else bad "#3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
 run_hook "$W" "git push"
 want_eq "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge" 2 "$HOOK_RC"
-want_has "#3908 and the refusal still names the branch's file" "src/shared.py" "$HOOK_ERR"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+want_has "#3939 and the refusal says a local git setting changes the merge" "PUSH BLOCKED: A local git setting changes how this checkout merges" "$HOOK_ERR"
+want_has "#3939 and names the merge driver" "a merge driver (merge.pushedfile.driver)" "$HOOK_ERR"
+want_has "#3939 and the file the two merges give differently" "Files the two merges give differently: src/shared.py" "$HOOK_ERR"
 
 # When the merge cannot be set apart (no default branch known), the range is judged whole as
 # before, never not at all, and the refusal says part of it came in through the merge (L93).

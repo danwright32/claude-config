@@ -263,7 +263,12 @@ mmf_pushed_file_driver "$M" scripts/shared.sh
 if mmf_driver_answers "$M" scripts/shared.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
 hook_run "$M" "git push"
 want_hook 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
-hook_says "scripts/shared.sh" "#3908 and the refusal still names the branch's own line"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+hook_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+hook_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+hook_says "Files the two merges give differently: scripts/shared.sh" "#3939 and the file the two merges give differently"
+hook_not_says "scripts/shared.sh:" "#3939 and judges no line from either merge"
 hook_not_says "scripts/old.sh" "#3908 and main's line is still set apart"
 
 M="$(mk_merged mm4 clean)"

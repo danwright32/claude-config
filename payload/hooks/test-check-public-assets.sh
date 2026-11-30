@@ -442,8 +442,26 @@ mmf_pushed_file_driver "$W" src/shared.ts
 if mmf_driver_answers "$W" src/shared.ts; then ok; else bad "#3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
 run_hook "$W" "git push"
 want_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
-want_says "public/logo.svg: nothing references it now" "#3908 and the refusal still names the asset"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939). No start with files left out is
+# built, which this gate would read as the state before the push and find nothing taken away in.
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 and the file the two merges give differently"
+want_says "then push again" "#3939 and what to do"
+want_silent_on "nothing references it now" "#3939 and judges nothing from either merge"
 want_silent_on "public/unused.svg" "#3908 and main's asset is still set apart"
+# The same refusal where the checkout's merge cannot be asked: never read as no difference.
+mkdir -p "$WORK/here-fails"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "$@"; do [ "$a" = merge-tree ] && exit 128; done ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/here-fails/git"; chmod +x "$WORK/here-fails/git"
+git -C "$W" config --unset merge.pushedfile.driver
+run_hook "$W" "git push"
+want_code 2 "#3939 control: with the driver gone the branch's own edit is judged again"
+want_says "public/logo.svg: nothing references it now" "#3939 control: and the refusal names the asset"
+PATH="$WORK/here-fails:$PATH" run_hook "$W" "git push"
+want_code 2 "#3939 the push is refused where the checkout's merge cannot be asked"
+want_says "could not be compared" "#3939 and the refusal says the two merges could not be compared"
+want_silent_on "nothing references it now" "#3939 and judges nothing there either"
 
 # When the merge cannot be set apart (no default branch known), the range is judged whole as
 # before, never not at all, and the refusal says part of it came in through the merge (L93).

@@ -739,14 +739,20 @@ if mmf_driver_answers "$W" src/shared.ts; then check "#3908 the merge driver ans
 else check "#3908 the merge driver answers git's plain merge" "the driver did not make the plain merge hold the pushed file"; fi
 run_push "$W" "git push"
 want_rc 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
-want_says "src/shared.ts:3: for now:" "#3908 and the refusal still names the branch's own line"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 and the file the two merges give differently"
+want_says "then push again" "#3939 and what to do"
+case "$MSG" in *"for now:"*) check "#3939 and judges no line from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 and judges no line from either merge" ok ;; esac
 case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
 
 # The checkout is asked for its merge too, only to compare (claude-config#3939). Main's hooks judge
 # from the checkout's merge, so a local merge driver that drops lines, or fails, makes them blame
 # the branch for a line it did not write: one the first commit already held, or one of main's own.
-# A gate that asked git alone and nothing else allowed those pushes. Each file the two merges give
-# differently is read whole, so what is set locally adds to what is judged and takes nothing away.
+# A gate that asked git alone and nothing else allowed those pushes. Where the two merges differ
+# the push is refused outright, with the setting named, and no line is judged from either.
 BASE_DEFERRAL="// the old lock is good enough for now"
 W="$(mmf_repo "$WORK/m3939d" both guide/new.md $'# New guide\n' src/shared.ts "$BASE_DEFERRAL" "$BASE_DEFERRAL")"
 if mmf_built "$W" guide/new.md && [ "$(sed -n 3p "$W/src/shared.ts" 2>/dev/null)" = "$BASE_DEFERRAL" ] \
@@ -762,14 +768,16 @@ case "$DROPPED" in
 esac
 run_push "$W" "git push"
 want_rc 2 "#3939 a merge driver that drops the line from the checkout's merge: the push is refused, as main's hooks refuse it"
-want_says "src/shared.ts:3: for now:" "#3939 with the dropping driver the refusal names the line main's hooks name"
-want_says "read whole" "#3939 with the dropping driver the refusal says the file is read whole, and why"
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the dropping driver the refusal says a local git setting changes the merge"
+want_says "a merge driver (merge.dropping.driver)" "#3939 with the dropping driver the refusal names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 with the dropping driver the refusal names the file"
+case "$MSG" in *"for now:"*) check "#3939 with the dropping driver no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the dropping driver no line is judged from either merge" ok ;; esac
 mmf_index_hook "$W"; mmf_index_watcher "$W"
 if mmf_index_hook_answers "$W"; then check "#3939 dropping driver and index hook fixture builds" ok
 else check "#3939 dropping driver and index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
 run_push "$W" "git push"
 want_rc 2 "#3939 the dropping driver, a hook that rewrites every index and a watcher: the push is refused all the same"
-want_says "src/shared.ts:3: for now:" "#3939 with the hook file there too the refusal names the same line"
+want_says "a merge driver (merge.dropping.driver)" "#3939 with the hook file there too the refusal is the same one"
 
 MAIN_NINE="// good enough for now, a line of main's own"
 W="$(mmf_repo "$WORK/m3939f" both guide/new.md $'# New guide\n' src/shared.ts "shared line 3" "shared line 3" "" "" "$MAIN_NINE")"
@@ -786,17 +794,19 @@ case "$KEPT" in
 esac
 run_push "$W" "git push"
 want_rc 2 "#3939 a merge driver that fails: the push is refused, as main's hooks refuse it"
-want_says "src/shared.ts:9: for now:" "#3939 with the failing driver the refusal names the line main's hooks name"
-want_says "read whole" "#3939 with the failing driver the refusal says the file is read whole, and why"
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 with the failing driver the refusal says a local git setting changes the merge"
+want_says "a merge driver (merge.failing.driver)" "#3939 with the failing driver the refusal names the merge driver"
+want_says "Files the two merges give differently: src/shared.ts" "#3939 with the failing driver the refusal names the file"
+case "$MSG" in *"for now:"*) check "#3939 with the failing driver no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the failing driver no line is judged from either merge" ok ;; esac
 mmf_index_hook "$W"; mmf_index_watcher "$W"
 if mmf_index_hook_answers "$W"; then check "#3939 failing driver and index hook fixture builds" ok
 else check "#3939 failing driver and index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
 run_push "$W" "git push"
 want_rc 2 "#3939 the failing driver, a hook that rewrites every index and a watcher: the push is refused all the same"
-want_says "src/shared.ts:9: for now:" "#3939 with the hook file there too the refusal names the same line"
+want_says "a merge driver (merge.failing.driver)" "#3939 with the hook file there too the refusal is the same one"
 
 # The merge asked alone answers and the checkout's cannot be asked. Nothing says the two agree, so
-# the push is judged as where git cannot be asked alone: main's lines are read as the branch's.
+# the push is refused in the same words, saying the two could not be compared.
 W="$(mk_merged_main m3939x clean)"
 mkdir -p "$WORK/here-fails"
 printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "$@"; do [ "$a" = merge-tree ] && exit 128; done ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/here-fails/git"; chmod +x "$WORK/here-fails/git"
@@ -806,8 +816,10 @@ run_push "$W" "git push"
 want_rc 0 "#3939 control: the push that only merged main is allowed where both merges can be asked"
 run_push "$W" "git push" "PATH=$WORK/here-fails:$PATH"
 want_rc 2 "#3939 the same push is refused where the checkout's merge cannot be asked, never read as no difference"
-want_says "guide/old.md:2: for now:" "#3939 with the checkout's merge failing main's line is read as the branch's"
-want_says "asked in this checkout" "#3939 with the checkout's merge failing the refusal says why the push is judged more strictly"
+want_says "could not be compared" "#3939 with the checkout's merge failing the refusal says the two merges could not be compared"
+want_says "asked in this checkout" "#3939 with the checkout's merge failing the refusal says which merge gave no tree"
+want_says "then push again" "#3939 with the checkout's merge failing the refusal says what to do"
+case "$MSG" in *"for now:"*) check "#3939 with the checkout's merge failing no line is judged" "said: ${MSG:0:300}" ;; *) check "#3939 with the checkout's merge failing no line is judged" ok ;; esac
 
 # Where git cannot be asked alone for that merge, judging the range whole is not enough. Main
 # takes a deferral out of old/keep.ts and the branch's merge commit puts
@@ -883,12 +895,17 @@ if mmf_built "$W" guide/old.md && [ -n "$(git -C "$W" for-each-ref refs/replace/
 else check "#3939 replace ref fixture builds" "the replace ref was meant to make git, asked plainly, start the range somewhere other than the pushed commit"; fi
 run_push "$W" "git push"
 want_rc 2 "#3939 a replace ref putting HEAD in place of the pushed commit: the push is refused"
-want_says "src/shared.ts:3: for now:" "#3939 and the refusal names the branch's own line"
+# The replace ref also makes the checkout's merge another one than the merge worked out alone, so
+# the push is refused outright with the replace ref named, and no line is judged from either.
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "a replace ref (git replace -l)" "#3939 and the refusal names the replace ref"
+case "$MSG" in *"for now:"*) check "#3939 with the replace ref no line is judged from either merge" "said: ${MSG:0:300}" ;; *) check "#3939 with the replace ref no line is judged from either merge" ok ;; esac
 W="$(mk_merged_main m3939s both "// the retry is good enough for now")"
 git -C "$W" update-ref "refs/alt/$(git -C "$W" rev-parse '@{u}')" "$(git -C "$W" rev-parse HEAD)" >/dev/null 2>&1
 run_push "$W" "git push" "GIT_REPLACE_REF_BASE=refs/alt/"
 want_rc 2 "#3939 the same replace ref under the namespace GIT_REPLACE_REF_BASE names: the push is refused"
-want_says "src/shared.ts:3: for now:" "#3939 and that refusal names the branch's own line"
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and that refusal says a local git setting changes the merge"
+want_says "a replace ref (git replace -l)" "#3939 and that refusal names the replace ref"
 
 # A repository whose objects are SHA-256. Git asked alone reads no object there and builds no
 # tree, so every file the branch holds is judged: main's line is read as the branch's and the

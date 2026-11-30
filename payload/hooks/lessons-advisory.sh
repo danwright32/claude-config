@@ -151,15 +151,14 @@ diff_opts=(--unified=0 --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR)
 # this advice was about lines the branch never wrote. So what that merge brought in is set apart by
 # the shared answer the push gates read (ps_merged_apart, #3015); a line the conflict resolution
 # adds is still the branch's and still scanned. When it cannot be set apart the whole range is
-# scanned as before, and the advice says why.
+# scanned as before, and the advice says why. Where a local git setting changes how this checkout
+# merges, ps_set_apart refuses the push itself, here as in every gate that reads the range: it is
+# the one case where this hook ends a push, and every gate on the same push ends it too.
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  apart="$(ps_merged_apart "$mb")"
-  case "$apart" in
-    "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-    "whole "*) merge_unsplit="${apart#whole }" ;;
-  esac
+  ps_set_apart "$mb"
+  from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 
 raw=""

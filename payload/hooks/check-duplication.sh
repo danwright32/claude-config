@@ -174,13 +174,9 @@ fi
 # merging that main commit into the start gives, the shared answer the other push gates read
 # (ps_merged_apart, #3015): a copy the conflict resolution adds is still the branch's and still
 # judged. When it cannot be set apart the start is the base as before, and the refusal says why.
-from="$mb"
-merge_unsplit=""
-apart="$(ps_merged_apart "$mb")"
-case "$apart" in
-  "apart "*) apart="${apart#apart }"; from="${apart%% *}" ;;
-  "whole "*) merge_unsplit="${apart#whole }" ;;
-esac
+# Where a local git setting changes how this checkout merges, ps_set_apart refuses the push itself.
+ps_set_apart "$mb"
+from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/claude-sync-work.dupcheck.XXXXXXXX")" || WORK=""
 case "${WORK%/}" in

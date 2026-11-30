@@ -900,8 +900,20 @@ if mmf_driver_answers "$W" app/shared.ts; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 fixture: the merge driver must make git's plain merge hold the pushed file"; fi
 run_style_hook "$E2E" "cd $W && git push"
 want_style_code 2 "#3908 the same push is refused with a merge driver set that writes the pushed file into the merge"
-want_says "app/shared.ts" "#3908 and the refusal still names the branch's own line"
+# The checkout's merge is then not the one worked out alone, so the gate judges from neither: it
+# refuses outright and names the setting (claude-config#3939).
+want_says "PUSH BLOCKED: A local git setting changes how this checkout merges" "#3939 and the refusal says a local git setting changes the merge"
+want_says "a merge driver (merge.pushedfile.driver)" "#3939 and names the merge driver"
+want_says "Files the two merges give differently: app/shared.ts" "#3939 and the file the two merges give differently"
+want_says "then push again" "#3939 and what to do"
+want_silent_on "app/shared.ts:" "#3939 and judges no line from either merge"
 want_silent_on "guide/old.md" "#3908 and main's line is still set apart"
+# With the driver gone the gate judges again, so the refusal above was the setting's doing.
+git -C "$W" config --unset merge.pushedfile.driver
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3939 control: with the driver gone the branch's own line is judged again"
+want_says "app/shared.ts:" "#3939 control: and the refusal names the branch's own line"
+want_silent_on "A local git setting" "#3939 control: and says nothing of a local setting"
 
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
