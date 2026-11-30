@@ -505,7 +505,7 @@ const mountPane = async ($: { ui: { mount: (t: never) => Promise<unknown> } }, s
 // Work, read 2 hours ago on the other Mac, with plenty of room.
 const otherMac = async (fiveUsed = 12, weekUsed = 30) =>
   JSON.stringify({
-    v: 1,
+    v: 2,
     mac: 'Dans-MacBook-Pro',
     accounts: {
       [await accountKey('acct-work', 'org-1')]: {
