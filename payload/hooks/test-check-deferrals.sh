@@ -731,6 +731,35 @@ for shape in $SBF_SHAPES; do
   want_says "src/shared.ts:2: for now:" "#3906 $shape: the refusal names the branch's own line"
 done
 
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds a deferral; one unpushed commit takes it out and the newest
+# puts it back. Against the remote's own upstream the line is not the push's. Where the base cannot
+# be placed on the remote, the newest commit alone adds it, and the push is refused for it.
+for state in $SBF_PUT_BACK; do
+  W="$(sbf_held_repo "$WORK/pb-$state" src/held.ts $'// the retry is good enough for now\n')"
+  if sbf_put_back "$W" src/held.ts "$state"; then check "#3906 put back, $state: fixture holds" ok
+  else check "#3906 put back, $state: fixture holds" "the newest commit alone must add the line the remote holds"; fi
+  run_push "$W" "git push"
+  if [ "$state" = control ]; then
+    want_rc 0 "#3906 put back, control: a line the remote's upstream holds is not this push's"
+  else
+    want_rc 2 "#3906 put back, $state: the line the newest commit adds is refused"
+    want_says "src/held.ts:1: for now:" "#3906 put back, $state: the refusal names the line"
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# lines are judged with the branch's, as they were when the name was read short, and the refusal
+# says how to give origin a default branch again.
+for state in $SBF_DEFAULT_LOST; do
+  W="$(mk_merged_main "dl-$state" clean)"
+  if mmf_built "$W" guide/old.md && sbf_default_lost "$W" "$state"; then check "#3906 default lost, $state: fixture holds" ok
+  else check "#3906 default lost, $state: fixture holds" "origin/HEAD must read as $state with origin/main still there"; fi
+  run_push "$W" "git push"
+  want_rc 2 "#3906 default lost, $state: main's deferral is judged with the branch's"
+  want_says "git remote set-head origin --auto" "#3906 default lost, $state: the refusal says how to give origin a default branch"
+done
+
 W="$(mk_merged_main m2 conflict "// the retry is good enough for now")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/src/shared.ts" 2>/dev/null; then check "#3015 conflict fixture builds" ok
 else check "#3015 conflict fixture builds" "the conflict was not resolved into one merge commit"; fi

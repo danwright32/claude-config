@@ -33,9 +33,33 @@
 #
 #   SBF_NAMED  : control and the shapes that put a name in the way, for a suite that asserts names.
 #   SBF_SHAPES : every shape, control first, for a suite to loop over.
+#
+# Two more states, where reading the push from further back, or finding the default branch another
+# way, would judge LESS than reading it by the short names did. A gate must refuse in each:
+#
+#   sbf_held_repo <root> <path> <content> : builds <root>/origin.git and <root>/work and prints
+#                              <root>/work. main holds <path> with <content>, the line under test,
+#                              and is pushed; branch feat is cut from it and pushed, so the remote
+#                              already holds the line on both.
+#   sbf_put_back <work> <path> <state> : one commit empties <path> and the next puts its content
+#                              back, so the newest commit alone adds the line and the range from the
+#                              remote does not. Then makes the state (SBF_PUT_BACK):
+#     control            nothing more: the upstream is the remote's, and the line is not the push's
+#     upstream-on-head   the upstream is a local branch on HEAD
+#     upstream-one-back  the upstream is a local branch on the commit that emptied the file
+#     no-default         no upstream, the remote's branches are develop and feat, a local main on HEAD
+#   Returns 0 only when the state holds and the two readings differ as described.
+#
+#   sbf_default_lost <work> <state> : refs/remotes/origin/HEAD is made a name no default branch can
+#                              be read from (SBF_DEFAULT_LOST), origin/main left as it was:
+#     gone        it points at a reference that does not exist
+#     elsewhere   it points at another remote's branch, on the repository's first commit
+#   Returns 0 only when origin/HEAD reads so and the remote's main (or master) still names a commit.
 
 SBF_NAMED="control master-branch default-branch default-tag upstream-branch upstream-loose"
 SBF_SHAPES="$SBF_NAMED no-remote-names no-base local-upstream"
+SBF_PUT_BACK="control upstream-on-head upstream-one-back no-default"
+SBF_DEFAULT_LOST="gone elsewhere"
 
 sbf__git() {  # <work> <git args...>
   local w="$1"; shift
@@ -133,4 +157,95 @@ sbf_holds() {  # <work> <shape>
   short="$(git -C "$1" rev-parse --verify --quiet "$SBF_SHORT" 2>/dev/null)" || return 1
   full="$(git -C "$1" rev-parse --verify --quiet "$SBF_FULL" 2>/dev/null)" || return 1
   [ "$short" = "$head" ] && [ "$full" != "$head" ]
+}
+
+sbf_held_repo() {  # <root> <path> <content>
+  local root="$1" path="$2" w="$1/work"
+  {
+    mkdir -p "$root"
+    git init -q --bare "$root/origin.git"
+    git init -q -b main "$w"
+    case "$path" in */*) mkdir -p "$w/${path%/*}" ;; esac
+    printf 'baseline\n' > "$w/README.md"
+    printf '%s' "$3" > "$w/$path"
+    sbf__git "$w" add README.md "$path"
+    sbf__git "$w" commit -qm init
+    sbf__git "$w" remote add origin "$root/origin.git"
+    sbf__git "$w" push -qu origin main
+    sbf__git "$w" checkout -qb feat
+    mkdir -p "$w/notes"
+    printf 'Feature notes.\n' > "$w/notes/feat.txt"
+    sbf__git "$w" add notes/feat.txt
+    sbf__git "$w" commit -qm feat
+    sbf__git "$w" push -qu origin feat
+  } >/dev/null 2>&1
+  printf '%s' "$w"
+}
+
+sbf_put_back() {  # <work> <path> <state>
+  local w="$1" path="$2" state="$3" held head up
+  held="$(cat "$w/$path" 2>/dev/null)" || return 1
+  [ -n "$held" ] || return 1
+  {
+    : > "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "take the line out"
+    printf '%s\n' "$held" > "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "put the line back"
+    case "$state" in
+      control) ;;
+      upstream-on-head)
+        sbf__git "$w" branch -f sbf-local HEAD
+        sbf__git "$w" branch --set-upstream-to=sbf-local ;;
+      upstream-one-back)
+        sbf__git "$w" branch -f sbf-local HEAD~1
+        sbf__git "$w" branch --set-upstream-to=sbf-local ;;
+      no-default)
+        sbf__git "$w" branch --unset-upstream
+        sbf__git "$w" update-ref refs/remotes/origin/develop refs/remotes/origin/main
+        sbf__git "$w" update-ref -d refs/remotes/origin/main
+        sbf__git "$w" symbolic-ref -d refs/remotes/origin/HEAD
+        sbf__git "$w" branch -f main HEAD ;;
+      *) return 1 ;;
+    esac
+  } >/dev/null 2>&1
+  head="$(git -C "$w" rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
+  # The remote holds the file as HEAD has it, and the newest commit alone changes it.
+  git -C "$w" diff --quiet refs/remotes/origin/feat HEAD -- "$path" 2>/dev/null || return 1
+  git -C "$w" diff --quiet HEAD~1 HEAD -- "$path" 2>/dev/null && return 1
+  up="$(git -C "$w" rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
+  case "$state" in
+    control) [ "$up" = refs/remotes/origin/feat ] ;;
+    upstream-on-head)
+      [ "$up" = refs/heads/sbf-local ] && [ "$(git -C "$w" rev-parse --verify --quiet refs/heads/sbf-local 2>/dev/null)" = "$head" ] ;;
+    upstream-one-back)
+      [ "$up" = refs/heads/sbf-local ] && [ "$(git -C "$w" rev-parse --verify --quiet refs/heads/sbf-local 2>/dev/null)" = "$(git -C "$w" rev-parse --verify --quiet HEAD~1 2>/dev/null)" ] ;;
+    no-default)
+      case "$up" in refs/?*) return 1 ;; esac
+      git -C "$w" rev-parse --verify --quiet refs/remotes/origin/main >/dev/null 2>&1 && return 1
+      git -C "$w" symbolic-ref --quiet refs/remotes/origin/HEAD >/dev/null 2>&1 && return 1
+      git -C "$w" rev-parse --verify --quiet refs/remotes/origin/develop >/dev/null 2>&1 || return 1
+      [ "$(git -C "$w" rev-parse --verify --quiet refs/heads/main 2>/dev/null)" = "$head" ] ;;
+  esac
+}
+
+sbf_default_lost() {  # <work> <state>
+  local w="$1" state="$2" first target
+  {
+    case "$state" in
+      gone) sbf__git "$w" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone ;;
+      elsewhere)
+        first="$(git -C "$w" rev-list --max-parents=0 HEAD | tail -n 1)"
+        sbf__git "$w" update-ref refs/remotes/fork/main "$first"
+        sbf__git "$w" symbolic-ref refs/remotes/origin/HEAD refs/remotes/fork/main ;;
+      *) return 1 ;;
+    esac
+  } >/dev/null 2>&1
+  git -C "$w" rev-parse --verify --quiet "refs/remotes/origin/$(sbf__default "$w")^{commit}" >/dev/null 2>&1 || return 1
+  target="$(git -C "$w" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
+  case "$state" in
+    gone) [ "$target" = refs/remotes/origin/gone ] && ! git -C "$w" rev-parse --verify --quiet "$target" >/dev/null 2>&1 ;;
+    elsewhere) [ "$target" = refs/remotes/fork/main ] && git -C "$w" rev-parse --verify --quiet "$target^{commit}" >/dev/null 2>&1 ;;
+  esac
 }

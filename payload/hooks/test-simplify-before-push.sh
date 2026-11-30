@@ -136,6 +136,40 @@ for shape in $SBF_SHAPES; do
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: the judge was not shown the branch's own line (or never asked)"; fi
 done
 
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds a source line; one unpushed commit takes it out and the
+# newest puts it back. Against the remote's own upstream the push carries nothing and the judge is
+# never asked. Where the base cannot be placed on the remote, the judge is shown the line.
+for state in $SBF_PUT_BACK; do
+  W="$(sbf_held_repo "$TMPROOT/pb3906-$state" lib/held.py $'import sys  # HELD_LINE_3906\n')"
+  if sbf_put_back "$W" lib/held.py "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $state: fixture: the newest commit alone must add the line the remote holds"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-pb3906-$state"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  if [ "$state" = control ]; then
+    want_code 0 "#3906 put back, control: a line the remote's upstream holds is not this push's"
+    if [ ! -f "$JUDGE_IN" ]; then pass=$((pass+1))
+    else fail=$((fail+1)); echo "FAIL: #3906 put back, control: the judge was asked about a push that carries nothing"; fi
+  else
+    want_code 2 "#3906 put back, $state: the line the newest commit adds is refused"
+    if [ -f "$JUDGE_IN" ] && grep -q "HELD_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+    else fail=$((fail+1)); echo "FAIL: #3906 put back, $state: the judge was not shown the line (or never asked)"; fi
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# lines are shown to the judge with the branch's, as they were when the name was read short.
+for state in $SBF_DEFAULT_LOST; do
+  W="$(mmf_repo "$TMPROOT/dl3906-$state" clean lib/main_side.py $'def main_side():\n    return 1  # MAIN_LINE_3906\n')"
+  if mmf_built "$W" lib/main_side.py && sbf_default_lost "$W" "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: fixture: origin/HEAD must read as $state with origin/main still there"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-dl3906-$state"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  want_code 2 "#3906 default lost, $state: main's source change is judged with the branch's"
+  if [ -f "$JUDGE_IN" ] && grep -q "MAIN_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: the judge was not shown main's line (or never asked)"; fi
+done
+
 # --- judge PASS allows, silently ------------------------------------------
 W="$(mk_repo)"; seed_source "$W"
 STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"

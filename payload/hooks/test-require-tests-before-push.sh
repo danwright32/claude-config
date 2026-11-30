@@ -1153,6 +1153,14 @@ run_hook "$W" "git push"
 want_code 2 "no upstream and nothing on a remote: every commit is the push's, and untested source is refused"
 want_stderr "lib/calc\.js" "no upstream and nothing on a remote: the refusal names the source no test covers"
 
+# The notice still stands where a push carries nothing and has no upstream to say so against
+# (#736): a new branch standing on a commit the remote's default branch already holds.
+W="$(mk_repo)"
+( cd "$W" && git checkout -qb fresh ) >/dev/null 2>&1
+run_hook "$W" "git push"
+want_allowed_notice "no upstream and nothing to carry: gate is blind and must say so"
+want_stderr "no upstream branch" "no upstream and nothing to carry: the notice names the missing upstream"
+
 # Nothing new to push, WITH an upstream, is a legitimate empty diff. The gate
 # saw everything and there was nothing to gate, so it must stay silent.
 W="$(mk_repo)"
@@ -1436,6 +1444,38 @@ for shape in $SBF_SHAPES; do
   if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
 done
+
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds an untested source file; one unpushed commit empties it and
+# the newest puts it back. Against the remote's own upstream the push carries nothing. Where the
+# base cannot be placed on the remote, the newest commit alone adds it, and the push is refused.
+merge_block_rules lib/held.js
+for state in $SBF_PUT_BACK; do
+  JUDGE_LOG="$TMPROOT/judge-log-pb3906-$state"; mkdir -p "$JUDGE_LOG"
+  W="$(sbf_held_repo "$TMPROOT/pb3906-$state" lib/held.js $'export function held() { return 5; }\n')"
+  if sbf_put_back "$W" lib/held.js "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $state: fixture: the newest commit alone must add the line the remote holds"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  if [ "$state" = control ]; then
+    want_code 0 "#3906 put back, control: a file the remote's upstream holds is not this push's"
+  else
+    want_code 2 "#3906 put back, $state: the file the newest commit adds is refused"
+    want_stderr "lib/held\.js" "#3906 put back, $state: the refusal names the file"
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# change is judged with the branch's, as it was when the name was read short.
+for state in $SBF_DEFAULT_LOST; do
+  JUDGE_LOG="$TMPROOT/judge-log-dl3906-$state"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" own
+  if sbf_default_lost "$W" "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: fixture: origin/HEAD must read as $state with origin/main still there"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 default lost, $state: main's change is judged with the branch's"
+  want_stderr "so it judged both" "#3906 default lost, $state: the refusal says main's change was judged with the branch's"
+done
+merge_block_rules lib/own.js
 
 # A conflict resolution is a change in the merge result in neither parent: it is still judged.
 JUDGE_LOG="$TMPROOT/judge-log-2028c"; mkdir -p "$JUDGE_LOG"

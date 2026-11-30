@@ -1966,7 +1966,9 @@ LOOP_INPUT
 #                   work. HEAD~1 there blamed the push for the last commit already on the remote,
 #                   and in a one commit repository did not exist, so the gate skipped. Against a
 #                   LOCAL base a merge base at HEAD says nothing about what the remote holds, so it
-#                   gives the plain push answer and reads one commit more, the safe side for a gate.
+#                   gives the plain push answer, which for a base that is not placed on the remote
+#                   is ps__unplaced_start's: every commit no remote tracking reference holds, and
+#                   every file where there is none.
 #   ps_pushed_base  AFTER the push (PostToolUse). The upstream now IS HEAD, so the merge base is HEAD
 #                   and the plain push answer read one commit however many the push carried. It
 #                   takes the upstream's previous tip from its reflog when that is an ancestor of
@@ -1978,15 +1980,16 @@ LOOP_INPUT
 # pre rebase upstream tip (claude-config#456). ps_pushed_base already reaches the same answer: after
 # a force push the reflog's previous tip is not an ancestor, so it falls to the default branch.
 #
-# Each prints a commit and returns 0, or prints nothing and returns 1 when there is no range at all
+# Each prints a start (a commit, or a tree, below) and returns 0, or prints nothing and returns 1 when there is no range at all
 # (no commits, or nothing earlier than HEAD to start from). A caller getting nothing decides for
 # itself what that means, and must say so rather than read it as a clean result (L98).
 #
 # A base that cannot be placed on the remote (none at all, a local branch, or one sharing no history
 # with HEAD) gives the widest start instead, from ps__unplaced_start: the commit everything no remote
 # tracking reference holds was built on, or the id of the EMPTY TREE when there is no such commit.
-# So an answer is a commit or a tree: a caller diffs from it, and asks git for commits only after
-# checking it names one.
+# And where the reading by short names started somewhere else, the answer is a start that shows
+# what both show, which can be a tree made for it (ps__never_less, below). So an answer is a commit
+# or a tree: a caller diffs from it, and asks git for commits only after checking it names one.
 
 # The merge base of the base ref with HEAD, corrected for a REWRITTEN branch (claude-config#456).
 # After a rebase onto a newer main, the upstream still names the pre rebase tip, which is no longer
@@ -2069,6 +2072,15 @@ ps_on_default_branch() {   # $1 = a directory inside the repository
 }
 
 ps_merge_base() {   # $1 = the base ref, usually from ps_base_ref
+  ps__never_less "$(ps__full_merge_base "${1:-}")" "$(ps__short_start plain "${1:-}")"
+}
+
+ps_pending_base() {   # $1 = the base ref, usually from ps_base_ref
+  ps__never_less "$(ps__full_pending_base "${1:-}")" "$(ps__short_start pending "${1:-}")"
+}
+
+# The two entry points read by full names alone. ps__never_less has the last word on each.
+ps__full_merge_base() {   # $1 = the base ref
   local base="${1:-}" mb="" head start
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
   mb="$(ps__base_merge_base "$base")"
@@ -2084,7 +2096,7 @@ ps_merge_base() {   # $1 = the base ref, usually from ps_base_ref
   printf '%s' "$start"
 }
 
-ps_pending_base() {   # $1 = the base ref, usually from ps_base_ref
+ps__full_pending_base() {   # $1 = the base ref
   local base="${1:-}" head mb
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
   [ -n "$head" ] || return 1
@@ -2092,7 +2104,182 @@ ps_pending_base() {   # $1 = the base ref, usually from ps_base_ref
     mb="$(ps__base_merge_base "$base")"
     if [ "$mb" = "$head" ]; then printf '%s' "$head"; return 0; fi
   fi
-  ps_merge_base "$base"
+  ps__full_merge_base "$base"
+}
+
+# ---- never less than the reading by short names (claude-config#3906) ----
+# The base of a push was once read by short names (origin/main), which a local branch or tag can
+# answer for. Reading it by full names, and from further back when it cannot be placed, is right,
+# but a later start is not the only way to judge less. A range read from further back shows the NET
+# change: a line the remote holds, taken out in one unpushed commit and put back in the newest, is
+# in the newest commit alone and in no diff from the remote. And a default branch found where the
+# short reading found none sets a merge apart that it judged whole. So the short reading is still
+# made, by the three functions below, and only ever ADDS to what is judged: a start is answered
+# through ps__never_less, and ps_merged_apart sets nothing apart that the short reading judged.
+# A local branch or tag can therefore make a gate read more through it, and never less.
+#
+# What it costs, only in a checkout where the two readings differ: a file neither reading shows the
+# whole change to is judged in full, every line of it as added, and a tree is then answered in place
+# of a commit, so a merge of the default branch in that range is not set apart.
+
+# The default branch and the base as the short reading named them. Never handed to a gate.
+ps__short_default_ref() {
+  local def c
+  def="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
+  def="${def#refs/remotes/}"
+  if [ -n "$def" ]; then printf '%s' "$def"; return 0; fi
+  for c in origin/main origin/master; do
+    if git rev-parse --verify --quiet "$c" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+  done
+  return 1
+}
+
+ps__short_base_ref() {
+  local up c
+  up="$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"
+  if [ -n "$up" ]; then printf '%s' "$up"; return 0; fi
+  if ps__short_default_ref; then return 0; fi
+  for c in main master; do
+    if git rev-parse --verify --quiet "$c" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+  done
+  return 1
+}
+
+# Where the short reading started the range. A base that is ps_base_ref's answer is read as the
+# short reading named it; any other base a caller gives is read as it stands.
+ps__short_start() {   # $1 = plain | pending  $2 = the base ref the caller gave
+  local kind="$1" base="${2:-}" head mb="" def cand
+  head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
+  [ -n "$head" ] || return 1
+  if [ "$base" = "$(ps_base_ref)" ]; then base="$(ps__short_base_ref)"; fi
+  if [ -n "$base" ] && git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
+    mb="$(git merge-base "$base" HEAD 2>/dev/null)"
+    if [ -n "$mb" ] && ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
+      def="$(ps__short_default_ref)"
+      if [ -n "$def" ]; then
+        cand="$(git merge-base "$def" HEAD 2>/dev/null)"
+        if [ -n "$cand" ] && [ "$cand" != "$mb" ] && git merge-base --is-ancestor "$mb" "$cand" 2>/dev/null; then
+          mb="$cand"
+        fi
+      fi
+    fi
+    if [ "$kind" = pending ] && [ "$mb" = "$head" ]; then
+      case "$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)" in
+        refs/remotes/*) printf '%s' "$head"; return 0 ;;
+      esac
+    fi
+  fi
+  if [ -z "$mb" ] || [ "$mb" = "$head" ]; then
+    mb="$(git rev-parse --verify --quiet HEAD~1 2>/dev/null)"
+  fi
+  [ -n "$mb" ] || return 1
+  printf '%s' "$mb"
+}
+
+# The start to answer, from the one by full names and the one by short names, either of which may
+# be empty: nothing when both are, and otherwise a start whose diff to HEAD shows at least what
+# each of them shows.
+ps__never_less() {   # $1 = the start by full names  $2 = the start by short names
+  local new="${1:-}" old="${2:-}"
+  [ -n "$new" ] || new="$old"
+  [ -n "$new" ] || return 1
+  if [ -z "$old" ] || [ "$old" = "$new" ]; then printf '%s' "$new"; return 0; fi
+  ps__both_tree "$new" "$old"
+}
+
+# Which of two starts shows more of one file as added, by the lines of HEAD's copy each diff marks:
+# prints a when $1 shows every line $2 does, b when only $2 shows every line $1 does, and nothing
+# when each shows a line the other does not, or a diff could not be made.
+ps__shows_more() {   # $1, $2 = two starts  $3 = a path from the repository root
+  local da db spec=":(top,literal)$3"
+  local lines='/^@@ / { s = $3; sub(/^\+/, "", s); n = split(s, r, ","); d = (n > 1) ? r[2] + 0 : 1
+    for (i = 0; i < d; i++) print tag, r[1] + i }'
+  da="$(git diff --no-renames --no-ext-diff -U0 "$1" HEAD -- "$spec" 2>/dev/null)" || return 0
+  db="$(git diff --no-renames --no-ext-diff -U0 "$2" HEAD -- "$spec" 2>/dev/null)" || return 0
+  { printf '%s\n' "$da" | awk -v tag=a "$lines"; printf '%s\n' "$db" | awk -v tag=b "$lines"; } | awk '
+    $1 == "a" { A[$2] = 1; next } { B[$2] = 1 }
+    END { for (n in B) if (!(n in A)) bx = 1
+          for (n in A) if (!(n in B)) ax = 1
+          if (!bx) print "a"; else if (!ax) print "b" }'
+}
+
+# A start whose diff to HEAD shows at least what the diffs from $1 and from $2 both show: $1 itself
+# when $2 shows nothing more, and otherwise a TREE, $1's with some files replaced. For each file $2
+# shows changed and holds differently from $1, the copy that shows every line the other does stays
+# (ps__shows_more), and where neither does the file is left EMPTY, so the whole of it reads as
+# added. A file that is not a plain file on all three sides is left empty too. git reads a file a
+# range adds as a rename of one it deletes and then shows only the lines that differ, so in a range
+# that deletes anything, no file either start shows as added is left for it to pair. A file gone
+# from HEAD is left as $1 has it: only what a start shows as added is kept here.
+#
+# The fallback (L93): a path git has to quote, or a tree that cannot be written, answers the empty
+# tree, which reads every file as the push's. What that gets wrong is a refusal for lines the push
+# never wrote, never a pass.
+ps__both_tree() {   # $1, $2 = two starts, each a commit or a tree
+  local a="$1" b="$2" empty blank l1 l2 rows kind ea eb mh p ops="" adds="" work="" tree=""
+  local tab=$'\t' nl=$'\n'
+  empty="$(git hash-object -t tree /dev/null 2>/dev/null)"
+  if [ "$a" = "$empty" ] || [ "$b" = "$empty" ]; then printf '%s' "$empty"; return 0; fi
+  l2="$(git -c core.quotePath=false diff --raw --no-abbrev --no-renames "$b" HEAD 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
+  [ -n "$l2" ] || { printf '%s' "$a"; return 0; }
+  l1="$(git -c core.quotePath=false diff --raw --no-abbrev --no-renames "$a" "$b" 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
+  case "$l1$nl$l2" in *"$tab\""*) printf '%s' "$empty"; return 0 ;; esac
+  # j: held differently by the two starts. n: in neither start, so both show it as added.
+  rows="$(printf '%s\n=\n%s\n' "$l1" "$l2" | awk -F'\t' '
+    $0 == "=" { second = 1; next }
+    $0 == "" { next }
+    { split($1, f, " ") }
+    !second { A[$2] = substr(f[1], 2) " " f[3]; next }
+    { mb = substr(f[1], 2); mh = f[2]; if (mh == "000000") next
+      if ($2 in A) print "j" FS A[$2] FS mb " " f[3] FS mh FS $2
+      else if (mb == "000000") print "n" FS "- -" FS mb " " f[3] FS mh FS $2 }')"
+  while IFS="$tab" read -r kind ea eb mh p; do
+    [ -n "$p" ] || continue
+    if [ "$kind" = n ]; then adds="$adds$p$nl"; continue; fi
+    case "${ea%% *}/${eb%% *}/$mh" in
+      100[67][45][45]/100[67][45][45]/100[67][45][45])
+        case "$(ps__shows_more "$a" "$b" "$p")" in
+          a) ;;
+          b) ops="$ops$eb$tab$p$nl" ;;
+          *) ops="$ops@$tab$p$nl" ;;
+        esac ;;
+      *) ops="$ops@$tab$p$nl" ;;
+    esac
+  done <<PS_ROWS
+$rows
+PS_ROWS
+  if [ -n "$(git diff --name-only --no-renames --diff-filter=D "$a" HEAD 2>/dev/null)" ]; then
+    while IFS= read -r p; do
+      [ -z "$p" ] || ops="$ops@$tab$p$nl"
+    done <<PS_ADDS
+$adds
+PS_ADDS
+    if [ -n "$ops" ]; then
+      l1="$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=A "$a" HEAD 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
+      case "$nl$l1" in *"$nl\""*) printf '%s' "$empty"; return 0 ;; esac
+      while IFS= read -r p; do
+        [ -z "$p" ] || ops="$ops@$tab$p$nl"
+      done <<PS_ADDS
+$l1
+PS_ADDS
+    fi
+  fi
+  [ -n "$ops" ] || { printf '%s' "$a"; return 0; }
+  blank="$(git hash-object -w -t blob /dev/null 2>/dev/null)" || blank=""
+  [ -z "$blank" ] || work="$(mktemp -d "${TMPDIR:-/tmp}/ps-both.XXXXXX" 2>/dev/null)" || work=""
+  if [ -n "$work" ] && [ -d "$work" ]; then
+    if GIT_INDEX_FILE="$work/index" git read-tree "$a" 2>/dev/null \
+       && printf '%s' "$ops" | sed "s/^@/100644 $blank/" \
+          | GIT_INDEX_FILE="$work/index" git update-index --add --replace --index-info 2>/dev/null; then
+      tree="$(GIT_INDEX_FILE="$work/index" git write-tree 2>/dev/null)" || tree=""
+    fi
+    rm -rf "$work"
+  fi
+  [ -n "$tree" ] || { printf '%s' "$empty"; return 0; }
+  # A tree that is one of the two starts' own is answered as that start, which may be a commit.
+  if [ "$tree" = "$(git rev-parse --verify --quiet "$a^{tree}" 2>/dev/null)" ]; then printf '%s' "$a"
+  elif [ "$tree" = "$(git rev-parse --verify --quiet "$b^{tree}" 2>/dev/null)" ]; then printf '%s' "$b"
+  else printf '%s' "$tree"; fi
 }
 
 # Is the base $1 placed on the remote: a remote tracking reference that names a commit? A local
@@ -2112,13 +2299,16 @@ ps__placed() {   # $1 = a base ref
 # answer is never later than it, so a push is never read as holding less than it was before. With
 # HEAD already on a remote there is nothing more to hold, and $1 stands.
 ps__unplaced_start() {   # $1 = the start the base gave
-  local given="${1:-}" empty out line wide=""
+  local given="${1:-}" empty out line wide="" held
   local -a bounds=()
   empty="$(git hash-object -t tree /dev/null 2>/dev/null)"
-  if [ -z "$(git for-each-ref --count=1 --format='%(refname)' refs/remotes 2>/dev/null)" ]; then
+  # A symbolic reference is left out: one command points refs/remotes/origin/HEAD at a local
+  # branch, and what it names on the remote is in the list under its own name anyway.
+  held="$(git for-each-ref --format='%(refname) %(symref)' refs/remotes 2>/dev/null | awk 'NF == 1 { print "^" $1 }')"
+  if [ -z "$held" ]; then
     printf '%s' "$empty"; return 0
   fi
-  out="$(git rev-list --boundary HEAD --not --remotes 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
+  out="$(printf '%s\n' "$held" | git rev-list --boundary HEAD --stdin 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
   [ -n "$out" ] || { printf '%s' "$given"; return 0; }
   while IFS= read -r line; do
     case "$line" in -?*) bounds+=("${line#-}") ;; esac
@@ -2174,13 +2364,40 @@ ps_pushed_base() {
 # Prints one line, and nothing when there is nothing to set apart:
 #   apart <tree> <commit>   diff the range from <tree>; <commit> is the default branch commit merged
 #   whole <reason>          the range merges main but is judged whole, for <reason>
+#
+# Nothing is set apart that the reading by short names judged (claude-config#3906, ps__never_less).
+# When the two readings name different commits as origin's default branch, the short one is asked
+# too: where it set nothing apart the range is judged whole and the answer says why, and where it
+# set a tree of its own apart, the tree to diff from shows what both show (ps__both_tree).
 ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
-  local start="${1:-}" head def m out rc tree
+  local start="${1:-}" head def sdef new old rest
   [ -n "$start" ] || return 0
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 0
   [ -n "$head" ] && [ "$start" != "$head" ] || return 0
   [ -n "$(git rev-list --merges -n 1 "$start..HEAD" 2>/dev/null)" ] || return 0
   def="$(ps__default_ref)" || def=""
+  new="$(ps__apart_by "$start" "$def")"
+  sdef="$(ps__short_default_ref)" || sdef=""
+  case "$new" in
+    "apart "*)
+      if [ "$(git rev-parse --verify --quiet "$sdef^{commit}" 2>/dev/null)" != "$(git rev-parse --verify --quiet "$def^{commit}" 2>/dev/null)" ]; then
+        old="$(ps__apart_by "$start" "$sdef")"
+        case "$old" in
+          "apart "*)
+            rest="${new#apart }"; old="${old#apart }"
+            new="apart $(ps__both_tree "${rest%% *}" "${old%% *}") ${rest#* }" ;;
+          *)
+            new="whole this checkout reads origin's default branch two ways that do not agree (by its short name it is ${sdef:-not known}, and by its full name $(ps_ref_label "$def")), so main's commits were not set apart from the branch's; git remote set-head origin --auto makes origin/HEAD name the remote's default branch again, and a local branch or tag named $(ps_ref_label "$def") has to be renamed" ;;
+        esac
+      fi ;;
+  esac
+  [ -z "$new" ] || printf '%s\n' "$new"
+}
+
+# ps_merged_apart's answer for one reading of the default branch. $2 is handed to git as it stands,
+# so it is a full name from ps__default_ref or the short reading's name, and may be empty.
+ps__apart_by() {   # $1 = where the committed range starts  $2 = the default branch
+  local start="$1" def="${2:-}" m out rc tree
   if [ -z "$def" ]; then
     printf 'whole %s\n' "this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master), so main's commits could not be told from the branch's; git fetch origin, then git remote set-head origin --auto, gives it one"
     return 0
@@ -2225,8 +2442,9 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
 # ps_merged_apart says; this answers no there rather than refusing a push the separated form would
 # judge no differently.
 #
-# Every commit MERGE_HEAD names is read (an octopus merge names several). Prints the default branch
-# ref and returns 0 when the command concludes such a merge; returns PS_NO otherwise.
+# Every commit MERGE_HEAD names is read (an octopus merge names several). Prints the default
+# branch's short name, for a message, and returns 0 when the command concludes such a merge; returns
+# PS_NO otherwise.
 ps_pending_merge_of_default() {   # $1 = the command  $2 = the repository directory (default .)
   local cmd="$1" d="${2:-.}" mh def sha rest m
   ps_commit_in_chain "$cmd" || return "$PS_NO"

@@ -883,6 +883,36 @@ for shape in $SBF_SHAPES; do
   want_says "app/shared.ts" "#3906 $shape: the refusal names the branch's own line"
 done
 
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds a forbidden character; one unpushed commit takes it out and
+# the newest puts it back. Against the remote's own upstream the line is not the push's. Where the
+# base cannot be placed on the remote, the newest commit alone adds it, and the push is refused.
+for state in $SBF_PUT_BACK; do
+  W="$(sbf_held_repo "$WORKDIR/putback.$state.$RANDOM$RANDOM" guide/held.md "# Held script
+$BAD
+")"
+  if sbf_put_back "$W" guide/held.md "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $state: fixture: the newest commit alone must add the line the remote holds"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  if [ "$state" = control ]; then
+    want_style_code 0 "#3906 put back, control: a line the remote's upstream holds is not this push's"
+  else
+    want_style_code 2 "#3906 put back, $state: the line the newest commit adds is refused"
+    want_says "guide/held.md" "#3906 put back, $state: the refusal names the file"
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# lines are judged with the branch's, as they were when the name was read short.
+for state in $SBF_DEFAULT_LOST; do
+  W="$(mk_merged_main_repo clean)"
+  if mmf_built "$W" guide/old.md && sbf_default_lost "$W" "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: fixture: origin/HEAD must read as $state with origin/main still there"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 default lost, $state: main's forbidden character is judged with the branch's"
+  want_says "guide/old.md" "#3906 default lost, $state: the refusal names main's line"
+done
+
 W="$(mk_merged_main_repo conflict "$BAD")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/app/shared.ts"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3015 fixture: the conflict was not resolved into one merge commit"; fi
