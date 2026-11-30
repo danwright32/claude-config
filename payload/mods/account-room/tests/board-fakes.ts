@@ -10,7 +10,7 @@ import type { MacFile } from '../hooks/store.ts'
 
 export const REPO = 'test-owner/readings'
 export const LIST = `repos/${REPO}/contents/readings`
-export const HOME = '/home/tester'
+export const HOME = '/test-home'
 export const OUT = '/boards/board.json'
 export const MIN = 60_000
 export const HOUR = 60 * MIN

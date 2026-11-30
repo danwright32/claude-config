@@ -13,6 +13,11 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite has no ceiling for its one wait. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MOD="$ROOT/payload/mods/account-room"
@@ -188,7 +193,7 @@ before="$(cat "$OUT")"
 echo hang > "$FAKE_GH_MODE"
 HOME="$WORK/home" PATH="$WORK/bin:$PATH" node "$ENTRY" --out "$OUT" --board-version 1 --repo test-owner/readings >/dev/null 2>&1 &
 victim=$!
-for _ in $(seq 1 200); do [ -s "$FAKE_GH_MODE.pid" ] && break; perl -e 'select(undef, undef, undef, 0.05)'; done
+hang_wait '[ -s "$FAKE_GH_MODE.pid" ]' || { fail=$((fail + 1)); echo "FAIL: the helper never reached gh, so the kill below proves nothing"; }
 kill -9 "$victim" 2>/dev/null; wait "$victim" 2>/dev/null
 [ -s "$FAKE_GH_MODE.pid" ] && kill -9 "$(cat "$FAKE_GH_MODE.pid")" 2>/dev/null
 rm -f "$FAKE_GH_MODE.pid"
