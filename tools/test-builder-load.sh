@@ -57,7 +57,9 @@ meta "$B1" '{"agentType":"builder","finished":true}'
 # Builder b2, in a worktree folder of the same project. A synthetic line comes first and must not be
 # a request. Its first request is written as two lines with one id, and the second line's usage
 # wins. A malformed line is skipped. A git object path naming payload/ is not a touch; the shell
-# command after it is, and the next request jumps 20,000. Its work then passes the line.
+# command after it is, and the next request jumps 20,000. Its work then passes the line, and the
+# context line notice reaches it.
+notice(){ printf '{"type":"attachment","timestamp":"%s","attachment":{"type":"hook_additional_context","content":"%s"}}\n' "$1" "$2"; }
 B2="$WT/sessbbbb2222/subagents/agent-b2.jsonl"
 {
   printf '{"type":"assistant","timestamp":"2026-10-20T10:00:00Z","message":{"id":"msg_syn","role":"assistant","model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":777000,"cache_creation_input_tokens":777,"output_tokens":0},"content":[]}}\n'
@@ -67,31 +69,41 @@ B2="$WT/sessbbbb2222/subagents/agent-b2.jsonl"
   a msg_b2b 2026-10-20T10:00:03Z 0 50500 12000 "$(tool Bash '{"command":"git -C /r show origin/main:payload/CLAUDE.md"}')"
   a msg_b2c 2026-10-20T10:00:04Z 0 51000 12000 "$(tool Bash '{"command":"sed -n 1,20p payload/hooks/x.sh"}')"
   a msg_b2d 2026-10-20T10:00:05Z 0 71000 12000
+  notice 2026-10-20T10:00:05Z "Context line (claude-config#1960): invented notice text."
   a msg_b2e 2026-10-20T10:00:06Z 0 $((LINE + 51000)) 12000 '[{"type":"text","text":"All done."}]'
 } > "$B2"
 meta "$B2" '{"agentType":"builder","finished":true}'
 
-# Builder b3, in a project whose name looks private, still running. Its input counts in its load.
+# Builder b3, in a project whose name looks private, still running. Its input counts in its load. A
+# request with no tokens at all comes first and is not its starting load.
 B3="$PRIV/sesscccc3333/subagents/agent-b3.jsonl"
-a msg_b3a 2026-10-20T11:00:00Z 100 55000 14900 "$(tool Edit '{"file_path":"/Users/someone/Apps/zanzibar-secret-plans/a.ts"}')" > "$B3"
+{
+  a msg_b3z 2026-10-20T10:59:59Z 0 0 0
+  a msg_b3a 2026-10-20T11:00:00Z 100 55000 14900 "$(tool Edit '{"file_path":"/Users/someone/Apps/zanzibar-secret-plans/a.ts"}')"
+} > "$B3"
 meta "$B3" '{"agentType":"builder"}'
 
-# General purpose g1: a Grep whose pattern names payload/ is not a touch; the Edit after it is.
+# General purpose g1: its brief is a list of text blocks. A Grep whose pattern names payload/ is not
+# a touch; the NotebookEdit of a notebook under payload/ after it is. Its last text, not a hand
+# back, names the context line without saying it stopped there.
 G1="$CC/sessaaaa1111/subagents/agent-g1.jsonl"
 {
+  printf '{"type":"user","timestamp":"2026-10-20T09:29:59Z","message":{"role":"user","content":[{"type":"text","text":"abc"},{"type":"text","text":"de"},{"type":"image"}]}}\n'
   a msg_g1a 2026-10-20T09:30:00Z 0 30000 60000 "$(tool Grep '{"pattern":"payload/","path":"/Users/someone/Apps/claude-config/src"}')"
-  a msg_g1b 2026-10-20T09:30:01Z 0 31000 60000 "$(tool Edit '{"file_path":"/Users/someone/Apps/claude-config/payload/hooks/y.sh"}')"
-  a msg_g1c 2026-10-20T09:30:02Z 0 39000 60000
+  a msg_g1b 2026-10-20T09:30:01Z 0 31000 60000 "$(tool NotebookEdit '{"notebook_path":"/Users/someone/Apps/claude-config/payload/hooks/y.ipynb"}')"
+  a msg_g1c 2026-10-20T09:30:02Z 0 39000 60000 '[{"type":"text","text":"Working near the context line now."}]'
 } > "$G1"
 meta "$G1" '{"agentType":"general-purpose","finished":true}'
 
 # General purpose g2: an instructions attachment before its first request is not a reload. A Glob
-# whose pattern names payload/ is a touch.
+# whose pattern names payload/ is a touch. The other form of the context line notice reaches it, and
+# its last text says it is handing back at the line.
 G2="$CC/sessaaaa1111/subagents/agent-g2.jsonl"
 {
   instructions 2026-10-20T09:40:00Z
   a msg_g2a 2026-10-20T09:40:01Z 0 20000 60000 "$(tool Glob '{"pattern":"payload/**/*.sh"}')"
-  a msg_g2b 2026-10-20T09:40:02Z 0 24000 60000
+  notice 2026-10-20T09:40:01Z "Invented: this run is past the context line."
+  a msg_g2b 2026-10-20T09:40:02Z 0 24000 60000 '[{"type":"text","text":"Handing back near the context line."}]'
 } > "$G2"
 meta "$G2" '{"agentType":"general-purpose","finished":true}'
 
@@ -125,6 +137,25 @@ check "the builder starting load: median, least and most of input plus cache rea
   $'START\tmedian=62000\tleast=60000\tmost=70000\tmedian_cache_write=12000\tmedian_cache_read=50000\tmedian_uncached=0' "$out"
 check "the general purpose starting load" \
   $'START\tmedian=85000\tleast=80000\tmost=90000\tmedian_cache_write=60000\tmedian_cache_read=25000\tmedian_uncached=0' "$out"
+check "a request with no tokens is not the starting load" $'START\tmedian=62000\tleast=60000\tmost=70000' "$out"
+check "the builder brief lengths: one written as text, two with no brief" \
+  $'brief_chars_median=0\tbrief_chars_least=0\tbrief_chars_most=9' "$out"
+check "the general purpose brief lengths: text blocks summed, an image block not counted" \
+  $'brief_chars_median=2\tbrief_chars_least=0\tbrief_chars_most=5' "$out"
+# Starting loads 60000, 62000 and 70000 against brief lengths 9, 0 and 0.
+check "the starting load fitted against the brief length" \
+  $'START_FIT\tstart = 66000 + -666.667 x brief_chars\t(least squares over 3 runs;' "$out"
+check "the starting load by model" $'START_BY_MODEL\tm-one\truns=3\tmedian=62000\tleast=60000\tmost=70000' "$out"
+# b1 makes 3 requests from 60000 and b2 5 from 62000, so the starting load is read again 490000
+# times out of the 874500 their requests carry.
+check "the finished builder runs: requests, peaks, input total and the share that is the starting load read again" \
+  $'FINISHED_RUNS\trequests_median=4\tpeak_median='"$(( (88000 + LINE + 63000) / 2 ))"$'\tpeak_most='"$((LINE + 63000))"$'\tinput_total='"$((211000 + 270500 + LINE + 63000))"$'\tstart_reread=490000\tstart_share='"$(awk -v t="$((211000 + 270500 + LINE + 63000))" 'BEGIN { printf "%.0f%%", 100 * 490000 / t }')" "$out"
+# Steps between requests: b1 3000 and 25000, median 14000; b2 500, 500, 20000 and the rest,
+# median 10250; b3 has one request, so 0.
+check "the median of each builder run's median step from one request to the next" \
+  $'runs_median_step=10250\tinstructions_reloaded_runs=1' "$out"
+check "general purpose outcome: the context line named in the last text, the hand back form of stopping at it, and the notice" \
+  $'OUTCOME\thanded_back=0\tcontext_line_in_report=2\tstopped_at_line_in_report=1\tcontext_notice_seen=1\twork_over_'"$LINE"$'=0\tnot_finished=0' "$out"
 absent "a synthetic line is not a request" "777" "$out"
 check "two lines with one id are one request, the last line's usage winning, and a malformed line is skipped" \
   $'\tclaude-config\tm-one\tfirst=62000\twrite=12000\tread=50000\treqs=5\tpeak='"$((LINE + 63000))" "$out"
@@ -133,13 +164,13 @@ check "builder growth: payload touches by Read and by shell, not by a git object
   $'GROWTH\tpayload_touch_runs=2\tpayload_jump_median=11500\tpayload_jump_most=20000\tpayload_jump_ge_20000=1\tclaude_md_read_runs=1\tclaude_md_jump_median=25000\tclaude_md_jump_most=25000\tclaude_md_jump_ge_20000=1' "$out"
 check "builder reload: an instructions attachment after the first request" \
   $'instructions_reloaded_runs=1\tedit_runs=1\tedit_runs_without_claude_md_read=1\ttotal_requests_finished=8' "$out"
-check "general purpose growth: an Edit and a Glob pattern touch payload/, a Grep pattern does not" \
+check "general purpose growth: a NotebookEdit and a Glob pattern touch payload/, a Grep pattern does not" \
   $'GROWTH\tpayload_touch_runs=2\tpayload_jump_median=6000\tpayload_jump_most=8000\tpayload_jump_ge_20000=0\tclaude_md_read_runs=0' "$out"
 check "general purpose: an instructions attachment before the first request is not a reload" \
   $'instructions_reloaded_runs=0\tedit_runs=1\tedit_runs_without_claude_md_read=1\ttotal_requests_finished=5' "$out"
 
 check "builder outcome: a hand back, the context line in its report, and the work over the line" \
-  $'OUTCOME\thanded_back=1\tcontext_line_in_report=1\tstopped_at_line_in_report=1\tcontext_notice_seen=0\twork_over_'"$LINE"$'=1\tnot_finished=1' "$out"
+  $'OUTCOME\thanded_back=1\tcontext_line_in_report=1\tstopped_at_line_in_report=1\tcontext_notice_seen=1\twork_over_'"$LINE"$'=1\tnot_finished=1' "$out"
 check "a run read by hand agrees with the script" $'HAND_CHECK\tbuilder\tfirst run 2026-10-20T09:00\traw_first_line=60000\tscript=60000\tsame' "$out"
 check "the report ends" $'\nEND' "$out"
 
