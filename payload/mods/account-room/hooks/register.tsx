@@ -2,12 +2,13 @@ import { read } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import type { AccountRoomAsking, AccountRoomPhase, AccountRoomSession, AccountRoomStop } from '../types/index.d.ts'
 import type { ModKitAccount } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { answerOf, contentsPath, entriesOf, fileOf, isRepoName, notRepoName, putBody, shaAfterPut, unseenWhy } from './github.ts'
-import type { Answer, RepoFile } from './github.ts'
+import { isRepoName, notRepoName } from './github.ts'
 import { planOf, planText } from './plan.ts'
+import { readEveryMac, writeMacFile } from './readings-io.ts'
+import type { ReadingsIo } from './readings-io.ts'
 import { card, fromRateLimits, nameOf, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
-import { accountKey, combine, isWorthWriting, macFiles, merge, mergeNicknames, nicknameRefusal, parseMacFile, parseNicknames, serialize, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
+import { accountKey, combine, isWorthWriting, merge, mergeNicknames, nicknameRefusal, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
 import type { MacFile, Nicknames } from './store.ts'
 
 // The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
@@ -81,8 +82,6 @@ let unsaved: Unsaved | undefined
 // stretch, and a press on it, does not wait on GitHub each time (#750).
 let readCache: { at: number; repo: string; value: Readings } | undefined
 const READ_FRESH_MS = 60_000
-// How many times a write GitHub refuses as stale is read again and tried.
-const WRITE_TRIES = 3
 // The readings repository, owner/name, from the readingsRepo setting (its manifest default names
 // danwright32/account-room-readings), so it can move without a code change (#750).
 let readingsRepo = ''
@@ -265,49 +264,8 @@ const settleNicknames = async ($: EngineInterface, home: string) => {
   await updateNicknames($, home).catch(err => once($, 'nicknames-settle', `Account room: the nickname conflict copies could not be merged back: ${message(err)}`))
 }
 
-// The readings repository through `gh api` (#750): requests and answers are built and read in
-// github.ts; the calls are here because $ cannot be passed across an import.
-const GH_TIMEOUT_MS = 20_000
-
-const ghApi = async ($: EngineInterface, args: string[], stdin?: string): Promise<Answer<unknown>> => {
-  try {
-    return answerOf(await $.process.run(['gh', 'api', ...args], { timeoutMs: GH_TIMEOUT_MS, ...(stdin === undefined ? {} : { stdin }) }))
-  } catch (err) {
-    return answerOf({ thrown: message(err) })
-  }
-}
-
-/** Why a 404 came back for the repository, naming the account gh used. */
-const unseen = async ($: EngineInterface, repo: string) => unseenWhy(repo, await ghApi($, ['user']))
-
-/** Every entry in the readings folder: none when the repository holds no readings yet. */
-const listReadings = async ($: EngineInterface, repo: string): Promise<Answer<{ name: string; type: string }[]>> => {
-  const r = await ghApi($, [contentsPath(repo, 'readings')])
-  if (r.ok) return entriesOf(r.value)
-  if (r.status !== 404) return r
-  // No readings folder yet, and no repository this account can see, are both 404: the repository
-  // itself tells them apart, so an empty one is never reported as a fault, nor a fault as empty (L215).
-  const there = await ghApi($, [`repos/${repo}`])
-  if (there.ok) return { ok: true, value: [] }
-  return there.status === 404 ? { ok: false, status: 404, why: await unseen($, repo) } : there
-}
-
-/** One file's text and sha; undefined when GitHub has no such file (404). */
-const readFile = async ($: EngineInterface, repo: string, path: string): Promise<Answer<RepoFile | undefined>> => {
-  const r = await ghApi($, [contentsPath(repo, path)])
-  if (!r.ok) return r.status === 404 ? { ok: true, value: undefined } : r
-  return fileOf(r.value, path)
-}
-
-/**
- * A file written whole over the sha it was read at (none for a new file), so a write made since is
- * refused (409, or 422 for a file that appeared) rather than overwritten. The file's new sha.
- */
-const putFile = async ($: EngineInterface, repo: string, path: string, text: string, sha: string | undefined, commit: string): Promise<Answer<string | undefined>> => {
-  const r = await ghApi($, ['-X', 'PUT', contentsPath(repo, path), '--input', '-'], putBody(text, sha, commit))
-  if (r.ok) return { ok: true, value: shaAfterPut(r.value) }
-  return r.status === 404 ? { ok: false, status: 404, why: await unseen($, repo) } : r
-}
+// The readings repository through `gh api` (#750), in readings-io.ts, run by the engine.
+const ioOf = ($: EngineInterface): ReadingsIo => ({ run: (argv, init) => $.process.run(argv, init), sleep: ms => $.clock.sleep(ms), now: () => $.clock.now() })
 
 /** Every Mac's readings merged, and those GitHub could not give, with why. */
 type Readings = { accounts: Map<string, Account>; unavailable: Unavailable[] }
@@ -316,17 +274,9 @@ const fetchReadings = async ($: EngineInterface): Promise<Readings> => {
   if (!isRepoName(readingsRepo)) return { accounts: new Map(), unavailable: [{ mac: null, why: notRepoName(readingsRepo) }] }
   // A folder GitHub cannot list is said for every other Mac on the card, never read as no readings
   // (L215). This Mac's own file is read too: it holds the other accounts used here.
-  const listed = await listReadings($, readingsRepo)
-  if (!listed.ok) return { accounts: new Map(), unavailable: [{ mac: null, why: listed.why }] }
-  const read = await Promise.all(macFiles(listed.value).map(async m => ({ m, f: await readFile($, readingsRepo, `readings/${m.file}`) })))
-  const files: MacFile[] = []
-  const unavailable: Unavailable[] = []
-  for (const { m, f } of read) {
-    const parsed = !f.ok ? f.why : f.value === undefined ? 'gone from the repository' : parseMacFile(f.value.text)
-    if (typeof parsed === 'string') unavailable.push({ mac: m.mac, why: parsed })
-    else files.push(parsed)
-  }
-  return { accounts: merge(files), unavailable }
+  const read = await readEveryMac(ioOf($), readingsRepo)
+  if (!read.ok) return { accounts: new Map(), unavailable: [{ mac: null, why: read.why }] }
+  return { accounts: merge(read.value.files), unavailable: read.value.unavailable.map(({ mac, why }) => ({ mac, why })) }
 }
 
 /**
@@ -345,10 +295,8 @@ const loadReadings = async ($: EngineInterface): Promise<Readings> => {
 /**
  * One sighting of this session's account, with its reading when there is one, in this Mac's file
  * on GitHub (#750). Written only when the file is worth rewriting (isWorthWriting), over the sha it
- * was read at, so GitHub refuses a write made over a newer file; a refused write reads the file
- * again and merges, up to WRITE_TRIES times, never forcing. A file that cannot be read is never
- * written over (L105). Any failure is said on the card for this Mac and once per spell in the
- * transcript, never dropped (L215).
+ * was read at, retried as writeMacFile says. Any failure is said on the card for this Mac and once
+ * per spell in the transcript, never dropped (L215).
  */
 const record = ($: EngineInterface, s: AccountRoomSession, reading: Reading | undefined) =>
   serialWrites(async () => {
@@ -362,39 +310,23 @@ const record = ($: EngineInterface, s: AccountRoomSession, reading: Reading | un
       once($, 'record-failed', `Account room: readings could not be saved to GitHub (${readingsRepo}): ${why}`)
     }
     if (!isRepoName(readingsRepo)) return fail(notRepoName(readingsRepo))
-    const path = `readings/${mac}.json`
-    let refused = ''
-    for (let i = 0; i < WRITE_TRIES; i++) {
-      let held = ownFile && ownFile.repo === readingsRepo && ownFile.mac === mac ? ownFile : undefined
-      if (!held) {
-        const got = await readFile($, readingsRepo, path)
-        if (!got.ok) return fail(got.why)
-        const parsed = got.value === undefined ? undefined : parseMacFile(got.value.text)
-        // Never rewritten from one sighting: that would erase every other account's readings it
-        // holds (L105). It is left for repair, and the card names it as unavailable.
-        if (typeof parsed === 'string') return fail(`this Mac's readings file on GitHub could not be read (${parsed}), so nothing is written over it until it is repaired or removed`)
-        held = ownFile = { repo: readingsRepo, mac, file: parsed, sha: got.value?.sha }
-      }
-      const now = await $.clock.now()
-      const next = withSighting(held.file, mac, s, reading, now)
-      // GitHub holds what was last read or written there, so with nothing new to send nothing is
-      // unsaved either: the card stops saying a save failed.
-      const saved = () => {
-        unsaved = undefined
-        noted.delete('record-failed')
-      }
-      if (!isWorthWriting(held.file, next, now)) return saved()
-      const put = await putFile($, readingsRepo, path, serialize(next), held.sha, `Readings from ${mac}`)
-      if (put.ok) {
-        ownFile = put.value === undefined ? undefined : { repo: readingsRepo, mac, file: next, sha: put.value }
-        // A write landed: the card stops saying otherwise, and the next failure is news again.
-        return saved()
-      }
-      ownFile = undefined
-      if (put.status !== 409 && put.status !== 422) return fail(put.why)
-      refused = put.why
+    const held = ownFile && ownFile.repo === readingsRepo && ownFile.mac === mac ? ownFile : undefined
+    const next = (file: MacFile | undefined, now: number) => {
+      const n = withSighting(file, mac, s, reading, now)
+      return isWorthWriting(file, n, now) ? n : undefined
     }
-    fail(`GitHub refused the write ${WRITE_TRIES} times as stale, the last time with: ${refused}`)
+    const wrote = await writeMacFile(ioOf($), readingsRepo, { path: `readings/${mac}.json`, held, next, commit: `Readings from ${mac}`, pauseMs: 0 })
+    if (!wrote.ok) {
+      ownFile = undefined
+      return fail(wrote.why)
+    }
+    const kept = wrote.value.held
+    ownFile = kept === undefined ? undefined : { repo: readingsRepo, mac, ...kept }
+    // A write landed, or GitHub holds what was last read or written there, so with nothing new to
+    // send nothing is unsaved either: the card stops saying a save failed, and the next failure is
+    // news again.
+    unsaved = undefined
+    noted.delete('record-failed')
   })
 
 /**
