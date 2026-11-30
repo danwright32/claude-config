@@ -81,6 +81,12 @@ export const fetchedAt = (out: string, sha: string): boolean => {
   return line !== null && line[1] === sha
 }
 
+/**
+ * What to ask git for one replace ref, in the place git keeps them unless the GIT_REPLACE_REF_BASE
+ * setting names another, which this does not read: nothing printed is none.
+ */
+export const ANY_REPLACE_REF = ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/replace'] as const
+
 /** What to ask git for the settings that change how any merge combines files: a default merge driver, or a strategy of the checkout's own. */
 export const MERGE_SETTINGS = ['config', '--get-regexp', '^(merge\\.default|pull\\.twohead|pull\\.octopus)$'] as const
 

@@ -17,6 +17,7 @@ const DIFF = 'diff --name-status -z --no-renames'
 const HEAD_AT = 'rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD'
 const MAIN_LOG = `log -g -n 1 --format=%H%x00%gs ${MAIN_REF} --`
 const TRUE_BASE = '--no-replace-objects merge-base'
+const REPLACE_REFS = 'for-each-ref --count=1 --format=%(refname) refs/replace'
 const MERGE_SETTINGS = 'config --get-regexp ^(merge\\.default|pull\\.twohead|pull\\.octopus)$'
 const ATTRS = 'check-attr -z merge --'
 const LOOK_FILE = 'app/globals.css'
@@ -59,6 +60,7 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
     `git -C /w/slate ${HEAD_AT}`,
     `git -C /w/slate rev-parse --verify --quiet ${MAIN_REF}^{commit}`,
     `git -C /w/slate ${MAIN_LOG}`,
+    `git -C /w/slate ${REPLACE_REFS}`,
     `GIT_GRAFT_FILE=/dev/null git -C /w/slate ${TRUE_BASE} ${TIP} ${TIP}`,
     `git -C /w/slate ${MERGE_SETTINGS}`,
     `git -C /w/slate ${ATTRS} ${LOOK_FILE}`,
@@ -84,7 +86,8 @@ test('#3932: on a detached head, a plain merge of a commit already on the defaul
 })
 
 test("#3932: on a detached head a merge is still held wherever the guard cannot be sure every look change it brings is the default branch's own", withKit, async ($, on) => {
-  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  const env: Record<string, string> = {}
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' }, env })
   knows(w, 'origin/main', TIP)
   // pr-branch left the default branch at C2 and changed the stylesheet since; merged-main is a branch that
   // took the default branch's tip in and holds a change of its own on top.
@@ -165,6 +168,26 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
   // What replace refs and grafts would say is never taken: the same question asked with them on.
   w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C1}\n`
   await held('a commit only replace refs place on the default branch', 'git merge --no-ff --no-commit pr-branch')
+  // The checkout holds a replace ref, which swaps what any commit holds as the merge reads it, the
+  // default branch's own included, or git cannot say whether it holds one.
+  const replaced = `/w/slate ${REPLACE_REFS}`
+  for (const said of [`refs/replace/${TIP}\n`, `refs/replace/${C2}\n`, '\n', 'throws', 'truncated', { fails: 'fatal: bad ref' }] as const) {
+    w.gitSays[replaced] = said
+    await held(`replace refs: ${JSON.stringify(said)}`)
+  }
+  delete w.gitSays[replaced]
+  // The session's settings move where git keeps replace refs, to a place that question did not read.
+  for (const base of ['refs/elsewhere/', '']) {
+    env.GIT_REPLACE_REF_BASE = base
+    await held(`replace refs kept under ${JSON.stringify(base)}`)
+  }
+  delete env.GIT_REPLACE_REF_BASE
+  // With replace refs switched off for the session a replace ref still holds the merge.
+  env.GIT_NO_REPLACE_OBJECTS = '1'
+  w.gitSays[replaced] = `refs/replace/${TIP}\n`
+  await held('a replace ref, with replace refs switched off in the session')
+  delete w.gitSays[replaced]
+  delete env.GIT_NO_REPLACE_OBJECTS
   // The checkout sets how a merge combines files, or names a merge driver for the file.
   const settings = `/w/slate ${MERGE_SETTINGS}`
   for (const said of ['merge.default mine\n', 'pull.twohead ours\n', '', 'throws', 'truncated', { fails: 'fatal: bad config line 3' }] as const) {

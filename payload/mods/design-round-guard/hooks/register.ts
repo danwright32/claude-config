@@ -163,7 +163,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
-import { HEAD_AND_DEFAULT, MERGE_SETTINGS, detachedDefaultRef, fetchedAt, mainsOwnSaid, mergeAttrs, newestLogLine, noMergeDriver, plainMerge } from './mains-own.ts'
+import { ANY_REPLACE_REF, HEAD_AND_DEFAULT, MERGE_SETTINGS, detachedDefaultRef, fetchedAt, mainsOwnSaid, mergeAttrs, newestLogLine, noMergeDriver, plainMerge } from './mains-own.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -638,14 +638,17 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 
 // #3932: whether every commit a merge of `commit` brings into the detached head of `tree` is the
 // remote's default branch's own, so that `looks`, the look changing files it brings, have shipped:
-// the default branch's ref and the commit it was last fetched at where so, undefined where the
-// guard cannot be sure, which holds the merge as before. Sure means all of: git says the head is
-// detached and names the remote's default branch; that branch's reference was left at the commit
-// it holds by a fetch or a pull, by its own log, so one moved by hand is not taken for it; the
-// commit is that one or an ancestor of it, asked with replace refs switched off and no graft file,
-// either of which can place any commit under another; the checkout sets no default merge driver
-// and no merge strategy of its own; and no merge driver is named for any of the files, since a
-// driver writes what lands.
+// the default branch's ref and the commit it was last fetched at where every check below passes,
+// undefined where one does not, which holds the merge as before. The checks: git says the head is
+// detached and names the remote's default branch; the newest line of that branch's own log says a
+// fetch or a pull left it at the commit it holds; the checkout holds no replace ref, which swaps
+// what any object holds as the merge reads it, the default branch's own commits included, and the
+// session's settings do not move replace refs to a place that question does not read; the commit
+// is that one or an ancestor of it, asked with replace refs switched off and no graft file, either
+// of which can place any commit under another; the checkout sets no default merge driver and no
+// merge strategy of its own; and no merge driver is named for any of the files, since a driver
+// writes what lands. The checks read what the checkout records about its remote, and a record
+// changed in the checkout is read as it stands.
 const mainsOwnDetached = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | undefined> => {
   const stands = await askGit($, tree, [...HEAD_AND_DEFAULT])
   const ref = 'out' in stands ? detachedDefaultRef(stands.out) : undefined
@@ -654,6 +657,11 @@ const mainsOwnDetached = async ($: EngineInterface, tree: string, commit: string
   if ('why' in tip) return undefined
   const log = await askGit($, tree, newestLogLine(ref))
   if (!('out' in log) || !fetchedAt(log.out, tip.sha)) return undefined
+  // Set to anything, an empty value included, GIT_REPLACE_REF_BASE has git keep replace refs in
+  // another place, which the question after it does not read.
+  if ((await $.env.get('GIT_REPLACE_REF_BASE')) !== undefined) return undefined
+  const replaced = await askGit($, tree, [...ANY_REPLACE_REF])
+  if (!('out' in replaced) || replaced.out !== '') return undefined
   const base = await askGit($, ['-C', tree, '--no-replace-objects'], ['merge-base', commit, tip.sha], { GIT_GRAFT_FILE: '/dev/null' })
   if (!('out' in base) || base.out !== `${commit}\n`) return undefined
   // git config --get-regexp says nothing and exits 1 where no setting matches.
