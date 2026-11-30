@@ -211,7 +211,8 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   // What git answers the questions the guard asks before a move (#3279), by the checkout and the
   // words after it (`/w/slate rev-parse --verify --quiet main^{commit}`): what it prints, or `fails`
   // with what it says. A question a test did not answer is a name git does not know: silent, exit 1,
-  // for rev-parse --verify --quiet, nothing listed for for-each-ref, and exit 128 for the rest.
+  // for rev-parse --verify --quiet, nothing listed for for-each-ref, no setting found (silent, exit 1)
+  // for config, and exit 128 for the rest.
   const gitSays: Record<string, string | { fails: string } | 'throws' | 'truncated'> = {}
   const ran: { tool: string; input: Record<string, unknown> }[] = []
   const asked: Asked[] = []
@@ -267,16 +268,21 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     // #3337: asked with a repository or working folder named apart, those options stand between the
     // folder and the question (`git -C <folder> --git-dir=<repository> --work-tree=<folder> <question>`),
     // and the answer is kept under the same words.
-    const question = cmd === 'git' && args[0] === '-C' ? String(args.slice(2).find(a => !/^--(?:git-dir|work-tree)=/.test(a))) : ''
-    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list'].includes(question)) {
-      gitRuns.push(e.argv.join(' '))
+    // #3932: a question about history may be put with replace refs switched off, an option that
+    // stands there too, and with settings of its own, which lead the record of what was run.
+    const question = cmd === 'git' && args[0] === '-C' ? String(args.slice(2).find(a => !/^--(?:git-dir|work-tree)=/.test(a) && a !== '--no-replace-objects')) : ''
+    if (['rev-parse', 'diff', 'log', 'for-each-ref', 'ls-tree', 'merge-base', 'rev-list', 'config', 'check-attr'].includes(question)) {
+      const env = Object.entries((e as { init?: { env?: Record<string, string> } }).init?.env ?? {}).map(([k, v]) => `${k}=${v} `)
+      gitRuns.push(`${env.join('')}${e.argv.join(' ')}`)
       const said = gitSays[`${args[1]} ${args.slice(2).join(' ')}`]
       if (said === 'throws') throw new Error('spawn git ENOENT')
       if (said === 'truncated') return { value: { exitCode: 0, stdout: 'M\0', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
       if (typeof said === 'string') return ok(said)
       if (said !== undefined) return { value: { exitCode: 128, stdout: '', stderr: `${said.fails}\n`, isStdoutTruncated: false, isStderrTruncated: false } } as never
       if (question === 'for-each-ref') return ok('')
-      return { value: { exitCode: question === 'rev-parse' ? 1 : 128, stdout: '', stderr: question === 'rev-parse' ? '' : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+      // `git config --get-regexp` with no setting matching says nothing and exits 1 (git 2.51.1, measured for #3932).
+      const silent = question === 'rev-parse' || question === 'config'
+      return { value: { exitCode: silent ? 1 : 128, stdout: '', stderr: silent ? '' : 'fatal: bad revision\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
     if (cmd === '__modkit' && args[0] === 'asked') {
       kitAsks.push(String(args[1]))

@@ -1,0 +1,191 @@
+import { expect } from 'claude-code/testing'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { call, refusalOf, withKit, world } from './world.ts'
+
+// #3932: a reviewer checking a pull request's merge with main works in a throwaway worktree on a
+// detached head, which names no branch, so the default branch was never looked for there and every
+// look changing file main's own commits had changed was held. On a detached head a plain merge of
+// one commit is read by which side the change comes from: where every commit it brings in is
+// already on the remote's default branch, as the checkout last fetched it, nothing is asked. Each
+// answer git gives below is what git 2.51.1 printed in a throwaway repository.
+const TIP = 'd'.repeat(40)
+const C1 = '1'.repeat(40)
+const C2 = '2'.repeat(40)
+const MAIN_REF = 'refs/remotes/origin/main'
+const DIFF = 'diff --name-status -z --no-renames'
+const HEAD_AT = 'rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD'
+const MAIN_LOG = `log -g -n 1 --format=%H%x00%gs ${MAIN_REF} --`
+const TRUE_BASE = '--no-replace-objects merge-base'
+const MERGE_SETTINGS = 'config --get-regexp ^(merge\\.default|pull\\.twohead|pull\\.octopus)$'
+const ATTRS = 'check-attr -z merge --'
+const LOOK_FILE = 'app/globals.css'
+const LOOK_DIFF = `M\0${LOOK_FILE}\0M\0docs/notes.md\0`
+const NO_BRANCH = 'could not tell which issue or branch'
+type World = ReturnType<typeof world>
+const knows = (w: World, name: string, sha: string) => {
+  w.gitSays[`/w/slate rev-parse --verify --quiet ${name}^{commit}`] = `${sha}\n`
+}
+// A detached head in /w/slate whose remote's default branch was last fetched at TIP, and for each
+// commit named the newest commit it shares with that one, asked with replace refs and grafts off.
+const detached = (w: World, shares: Record<string, string>) => {
+  w.branches['/w/slate'] = ''
+  knows(w, MAIN_REF, TIP)
+  w.gitSays[`/w/slate ${HEAD_AT}`] = `HEAD\n${MAIN_REF}\n`
+  w.gitSays[`/w/slate ${MAIN_LOG}`] = `${TIP}\0fetch --quiet --no-tags origin main: fast-forward\n`
+  for (const [commit, base] of Object.entries(shares)) w.gitSays[`/w/slate ${TRUE_BASE} ${commit} ${TIP}`] = `${base}\n`
+  w.gitSays[`/w/slate ${ATTRS} ${LOOK_FILE}`] = `${LOOK_FILE}\0merge\0unspecified\0`
+}
+// The guard's log lines saying a merge into a detached head was not asked about the stylesheet.
+const mainsOwn = (w: World) => w.logged.filter(l => l.text.includes('into a detached head') && l.text.includes(LOOK_FILE) && l.text.includes(`(${MAIN_REF} at ${TIP.slice(0, 12)})`))
+
+test('#3932: on a detached head, a plain merge of a commit already on the default branch runs unasked for a look changing file', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  knows(w, 'origin/main~3', C1)
+  knows(w, 'v1', C1)
+  knows(w, 'FETCH_HEAD', TIP)
+  detached(w, { [TIP]: TIP, [C1]: C1 })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = LOOK_DIFF
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git merge --no-ff --no-commit origin/main' }))).toBe('')
+  expect(w.ran.length).toBe(1)
+  // Every question changes nothing and none reaches the network. The history question is put with
+  // replace refs switched off and no graft file, so neither can place a commit on the default branch.
+  expect(w.gitRuns.filter(g => !/ (branch|worktree|symbolic-ref) /.test(g))).toEqual([
+    `git -C /w/slate rev-parse --verify --quiet origin/main^{commit}`,
+    `git -C /w/slate ${DIFF} HEAD...${TIP}`,
+    `git -C /w/slate ${HEAD_AT}`,
+    `git -C /w/slate rev-parse --verify --quiet ${MAIN_REF}^{commit}`,
+    `git -C /w/slate ${MAIN_LOG}`,
+    `GIT_GRAFT_FILE=/dev/null git -C /w/slate ${TRUE_BASE} ${TIP} ${TIP}`,
+    `git -C /w/slate ${MERGE_SETTINGS}`,
+    `git -C /w/slate ${ATTRS} ${LOOK_FILE}`,
+  ])
+  expect(w.gitRuns.map(g => String(g.split(' -C /w/slate ')[1]).replace('--no-replace-objects ', '').split(' ')[0]).filter(sub => ['fetch', 'pull', 'push', 'ls-remote', 'remote'].includes(sub))).toEqual([])
+  // The commit is judged, whatever names it: an older commit of the default branch, a tag on one,
+  // its whole id, what the last fetch brought, and the same merge with its folder written out.
+  const commands = ['git merge origin/main~3', 'git merge --no-edit v1', `git merge ${TIP}`, 'git merge -q --no-commit FETCH_HEAD', 'git -C /w/slate merge --no-ff --no-commit origin/main', 'git status && git merge --ff-only origin/main']
+  const asked: string[] = []
+  for (const command of commands) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (why) asked.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  expect(asked).toEqual([])
+  expect(w.ran.length).toBe(1 + commands.length)
+  expect(w.cards).toEqual([])
+  // Nothing of Dan's is recorded for it, and each skip is in the guard's log, naming the file, the
+  // command and the commit of the default branch it was read against.
+  expect(Object.keys(w.store).filter(k => k.startsWith('auto:') || k.includes('issue:'))).toEqual([])
+  expect(mainsOwn(w).length).toBe(1 + commands.length)
+  expect(mainsOwn(w)[0]?.text).toContain('`git merge --no-ff --no-commit origin/main`')
+  expect(w.logged.some(l => l.text.includes('docs/notes.md'))).toBe(false)
+})
+
+test("#3932: on a detached head a merge is still held wherever the guard cannot be sure every look change it brings is the default branch's own", withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  // pr-branch left the default branch at C2 and changed the stylesheet since; merged-main is a branch that
+  // took the default branch's tip in and holds a change of its own on top.
+  knows(w, 'pr-branch', C1)
+  knows(w, 'merged-main', C2)
+  detached(w, { [TIP]: TIP, [C1]: C2, [C2]: TIP })
+  for (const commit of [TIP, C1, C2]) w.gitSays[`/w/slate ${DIFF} HEAD...${commit}`] = LOOK_DIFF
+  const merge = async (command = 'git merge --no-ff --no-commit origin/main') => refusalOf(await call($, { tool: 'Bash', command }))
+  const ran: string[] = []
+  // Held for the reason a detached head is held today, or, for a pull, because it fetches first.
+  const held = async (what: string, command?: string) => {
+    const why = await merge(command)
+    if (!why.includes(NO_BRANCH) && !why.includes('fetches before it merges')) ran.push(`${what}: ${why.slice(0, 200) || 'it ran'}`)
+  }
+  // What it brings is not the default branch's own: a branch's own change, a branch that merged the
+  // default branch, and the default branch named beside another commit.
+  await held('a branch of its own', 'git merge --no-ff --no-commit pr-branch')
+  await held('a branch that merged the default branch', 'git merge --no-ff --no-commit merged-main')
+  await held('the default branch beside a branch', 'git merge origin/main pr-branch')
+  await held('a branch beside the default branch', 'git merge pr-branch origin/main')
+  // The merge is told how to combine the two sides, or given settings of its own, or is no merge.
+  for (const command of [
+    'git merge -s ours origin/main',
+    'git merge --strategy=ours origin/main',
+    'git merge -X theirs origin/main',
+    'git merge --strategy-option=theirs origin/main',
+    'git merge -Xours origin/main',
+    'git merge --squash origin/main',
+    'git merge --allow-unrelated-histories origin/main',
+    'git merge -m joined origin/main',
+    'git merge --no-ff --no-commit -- origin/main',
+    'git -c merge.default=mine merge origin/main',
+    'git --no-replace-objects merge origin/main',
+    'git --attr-source=pr-branch merge origin/main',
+    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=mine git merge origin/main',
+    '/usr/bin/git merge origin/main',
+    'git rebase origin/main',
+    'git pull',
+    'git pull origin main',
+  ])
+    await held(command, command)
+  // git does not say the head is detached with the remote's default branch recorded as a branch.
+  const head = `/w/slate ${HEAD_AT}`
+  for (const said of [undefined, 'throws', 'truncated', `refs/heads/x\n${MAIN_REF}\n`, 'HEAD\nrefs/remotes/origin/HEAD\n', 'HEAD\nrefs/heads/main\n', `HEAD\n${MAIN_REF}\nmore\n`, 'HEAD\n', { fails: "fatal: ambiguous argument 'refs/remotes/origin/HEAD'" }] as const) {
+    if (said === undefined) delete w.gitSays[head]
+    else w.gitSays[head] = said
+    await held(`where the head stands: ${JSON.stringify(said)}`)
+  }
+  w.gitSays[head] = `HEAD\n${MAIN_REF}\n`
+  // The default branch's commit was never fetched.
+  delete w.gitSays[`/w/slate rev-parse --verify --quiet ${MAIN_REF}^{commit}`]
+  await held('the default branch was never fetched')
+  knows(w, MAIN_REF, TIP)
+  // The newest line of the reference's own log is not a fetch that left it at the commit it holds:
+  // no log, a reference set by hand, one a push moved, a log that stops at another commit.
+  const log = `/w/slate ${MAIN_LOG}`
+  const logs = [undefined, '', 'throws', 'truncated', `${TIP}\0\n`, `${TIP}\0update by push\n`, `${TIP}\0fetched by hand\n`, `${C1}\0fetch origin main: fast-forward\n`, `${TIP}\0fetch origin main: fast-forward\n${C1}\0fetch origin main: fast-forward\n`, { fails: 'fatal: bad object' }] as const
+  for (const said of logs) {
+    if (said === undefined) delete w.gitSays[log]
+    else w.gitSays[log] = said
+    await held(`the reference's own log: ${JSON.stringify(said)}`)
+  }
+  w.gitSays[log] = `${TIP}\0fetch --quiet --no-tags origin main: fast-forward\n`
+  // git, asked without replace refs or grafts, does not place the commit on the default branch.
+  const base = `/w/slate ${TRUE_BASE} ${TIP} ${TIP}`
+  for (const said of [undefined, '', 'throws', 'truncated', `${C1}\n`, `${TIP}\n${C1}\n`, { fails: 'fatal: Not a valid object name' }] as const) {
+    if (said === undefined) delete w.gitSays[base]
+    else w.gitSays[base] = said
+    await held(`the shared commit: ${JSON.stringify(said)}`)
+  }
+  w.gitSays[base] = `${TIP}\n`
+  // What replace refs and grafts would say is never taken: the same question asked with them on.
+  w.gitSays[`/w/slate merge-base ${C1} ${TIP}`] = `${C1}\n`
+  await held('a commit only replace refs place on the default branch', 'git merge --no-ff --no-commit pr-branch')
+  // The checkout sets how a merge combines files, or names a merge driver for the file.
+  const settings = `/w/slate ${MERGE_SETTINGS}`
+  for (const said of ['merge.default mine\n', 'pull.twohead ours\n', '', 'throws', 'truncated', { fails: 'fatal: bad config line 3' }] as const) {
+    w.gitSays[settings] = said
+    await held(`merge settings: ${JSON.stringify(said)}`)
+  }
+  delete w.gitSays[settings]
+  const attrs = `/w/slate ${ATTRS} ${LOOK_FILE}`
+  const named = [undefined, '', 'throws', 'truncated', `${LOOK_FILE}\0merge\0mine\0`, `${LOOK_FILE}\0merge\0unset\0`, 'other.ts\0merge\0unspecified\0', `${LOOK_FILE}\0merge\0unspecified\0${LOOK_FILE}\0merge\0mine\0`, { fails: 'fatal: not a git repository' }] as const
+  for (const said of named) {
+    if (said === undefined) delete w.gitSays[attrs]
+    else w.gitSays[attrs] = said
+    await held(`the merge attribute: ${JSON.stringify(said)}`)
+  }
+  w.gitSays[attrs] = `${LOOK_FILE}\0merge\0unspecified\0`
+  // Where the checkout stands cannot be read at all, the call is held as before, whatever git says of the head.
+  w.ctl.branchFails = true
+  expect(await merge()).not.toBe('')
+  w.ctl.branchFails = false
+  w.branches['/w/slate'] = 'UNREADABLE'
+  await held('git could not read the branch')
+  w.branches['/w/slate'] = ''
+  expect(ran).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(mainsOwn(w)).toEqual([])
+  // With every answer in place the merge runs, so each case above was held for the one thing it changed.
+  expect(await merge()).toBe('')
+  expect(await merge('git merge --no-edit origin/main')).toBe('')
+  w.gitSays[log] = `${TIP}\0pull origin main: fast-forward\n`
+  expect(await merge()).toBe('')
+  expect(w.ran.length).toBe(3)
+})
