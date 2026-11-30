@@ -155,12 +155,12 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch, by the pull request read: merged, open, closed and unread each say what happens on GitHub', () => {
     const merged: BranchState = { ...STATE, pr: { number: 40, state: 'MERGED' } }
-    expect(leaveBranchSaid(merged, [])).toBe('Leave it as it is: The branch and its worktree stay on this Mac. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
+    expect(leaveBranchSaid(merged, [])).toBe('Leave it as it is: the branch and its worktree stay on this Mac. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
     expect(cleanBranchSaid(merged)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
     // A merged pull request's branch is usually gone from GitHub already: nothing there is left to delete, and nothing reads as never pushed.
     const gone: BranchState = { ...merged, unpushed: 'not on GitHub' }
     expect(stateLines(gone)[2]).toBe('- Not pushed: not compared, as the branch is no longer on GitHub (pull request #40 is merged).')
-    expect(leaveBranchSaid(gone, [])).toBe('Leave it as it is: The branch and its worktree stay on this Mac.')
+    expect(leaveBranchSaid(gone, [])).toBe('Leave it as it is: the branch and its worktree stay on this Mac.')
     expect(cleanBranchSaid(gone)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged, so its work is kept.')
     const unknown: BranchState = { ...STATE, unpushed: 'not on GitHub', pr: { unread: 'no network' } }
     expect(stateLines(unknown)[2]).toBe('- Not pushed: the branch is not on GitHub, and whether a pull request merged it could not be read.')
@@ -184,7 +184,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)
     expect(stateLines(s)[0]).toBe("- On this Mac: the branch is here, checked out in the repository's main folder, /repo.")
-    expect(leaveBranchSaid(s, [])).toBe('Leave it as it is: The branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
+    expect(leaveBranchSaid(s, [])).toBe('Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.')
     // The files not committed move with the folder, so none is said to be lost.
     expect(cleanBranchSaid(s)).toBe('Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
     expect((await read()).mainFolder).toBeUndefined()

@@ -218,7 +218,7 @@ const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 /** What "Leave it as it is" does, by the pull request read. `files` are the uncommitted files his answer covers. */
 export const leaveBranchSaid = (s: BranchState, files: readonly string[]): string => {
   const pr = isUnread(s.pr) ? null : s.pr
-  const kept = s.mainFolder ? `The branch stays on this Mac, and ${String(s.worktree)} stays on it` : `The branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
+  const kept = s.mainFolder ? `the branch stays on this Mac, and ${String(s.worktree)} stays on it` : `the branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
   const covered = files.length ? ` Winding down also stops waiting for ${filesSaid(files)} to be committed, and a change to any other file asks again.` : ''
   if (pr?.state === 'MERGED')
     return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub, as pull request #${pr.number} is merged.`}${covered}`

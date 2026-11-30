@@ -1,5 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import type { On } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, edit, type Opts, start, stop, type $T, withDeps, world } from './engine-harness.tsx'
 
@@ -23,9 +24,20 @@ const NO_REASON = 'This question is asked only with the reason for the recommend
 const HIS_WORDS = 'can you commit it without merging to main?'
 const notAnsweredSaid = (still: string) =>
   `Dan has not answered: he wrote "${HIS_WORDS}". That is not a choice of either answer, so nothing is recorded as his decision and neither answer may be acted on: ${still}. Answer what he wrote, then ask him again with this tool.`
-// What the mod holds as Dan's recorded answers, read from its own state.
-type Kept = { state: { get: (ref: { plugin: string; key: string }) => Promise<{ value?: unknown[] | null }> } }
-const kept = async ($: Kept, key: 'leftBranch' | 'leftOpen' | 'cleanup') => (await $.state.get({ plugin: 'scope-modes', key })).value ?? []
+// What the mod holds as Dan's recorded answers: the last value it wrote under each key of its own
+// state, which a test sees only as it is written. Each test's world starts with nothing written.
+let written: Record<string, unknown> = {}
+const watched = (on: On, o: Opts = {}) => {
+  written = {}
+  on('state.set', async ($, e, next) => {
+    const { key, value } = e as { key: string; value: unknown }
+    const done = await next(e)
+    written[key] = value
+    return done
+  })
+  return world(on, o)
+}
+const kept = (key: 'leftBranch' | 'leftOpen' | 'cleanup') => (written[key] as unknown[] | undefined) ?? []
 
 // ---- leave_branch ----
 
@@ -34,7 +46,7 @@ const LINKED = 'worktree /main\nbranch refs/heads/main\n\nworktree /repo\nbranch
 const branchAsk = (extra: Record<string, unknown> = {}, id = 'b1') => ({ tool: BRANCH_TOOL, branch: 'fix-700', recommend: 'Clean it up', reason: 'nothing is left to do on it', tool_use_id: id, ...extra }) as never
 
 test('leave_branch asks nothing without a recommendation that is one of its own answers and a reason, and says what to pass (#3966 R1)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { branch: 'fix-700', worktrees: LINKED, ask: 'Leave it as it is' })
+  const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: 'Leave it as it is' })
   await start($ as never, clock)
   const pass = `${PASS('"Leave it as it is" or "Clean it up"')} Dan was not asked and nothing was recorded.`
   expect(await call($ as never, { tool: BRANCH_TOOL, branch: 'fix-700', tool_use_id: 'b1' } as never)).toBe(`${NO_RECOMMEND} ${pass}`)
@@ -44,11 +56,11 @@ test('leave_branch asks nothing without a recommendation that is one of its own 
   expect(await call($ as never, branchAsk({ reason: ' ' }, 'b4'))).toBe(`${NO_REASON} ${pass}`)
   expect(await call($ as never, branchAsk({ reason: 'x'.repeat(161) }, 'b5'))).toBe(`The reason is 161 characters, and at most 160 are shown beside the answers. ${pass}`)
   expect(w.asked).toEqual([])
-  expect(await kept($ as never, 'leftBranch')).toEqual([])
+  expect(kept('leftBranch')).toEqual([])
 })
 
 test('leave_branch draws the recommended answer first and marked, its reason, the state read and what each answer does, whichever answer is recommended (#3966 R1, R2)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up (Recommended)' })
+  const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up (Recommended)' })
   await start($ as never, clock)
   expect(await call($ as never, branchAsk())).toBe('Dan said clean it up: winding down waits for the branch fix-700 to be deleted here and any worktree on it to go.')
   expect(w.asked).toEqual([
@@ -65,17 +77,17 @@ test('leave_branch draws the recommended answer first and marked, its reason, th
     ].join('\n'),
   ])
   expect(w.askedOptions).toEqual([['Clean it up (Recommended)', 'Leave it as it is']])
-  expect(await kept($ as never, 'leftBranch')).toEqual([])
+  expect(kept('leftBranch')).toEqual([])
   // Leaving is recommended as easily, and his pick of the marked answer is recorded with its reason.
   w.o.ask = 'Leave it as it is (Recommended)'
   expect(await call($ as never, branchAsk({ recommend: 'Leave it as it is', reason: 'Another session stands on it.' }, 'b2'))).toBe('Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled.')
   expect(w.askedOptions[1]).toEqual(['Leave it as it is (Recommended)', 'Clean it up'])
   expect(w.asked[1]).toContain('\nClaude recommends "Leave it as it is": Another session stands on it.\nLeave it as it is: ')
-  expect(await kept($ as never, 'leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'Another session stands on it' }])
+  expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'Another session stands on it' }])
   // Picked against the recommendation, the record says so, never the reason given for cleaning up.
   w.o.ask = 'Leave it as it is'
   await call($ as never, branchAsk({}, 'b3'))
-  expect(await kept($ as never, 'leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'chosen over the recommendation to clean it up' }])
+  expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'chosen over the recommendation to clean it up' }])
 })
 
 const pr40 = (state: string) => ({ pr: { number: 40, state, url: 'https://github.com/o/r/pull/40', headRefName: 'fix-700', closingIssuesReferences: [] }, issues: {} })
@@ -103,7 +115,7 @@ for (const [state, opts, lines] of [
   ],
 ] as [string, Opts, string[]][])
   test(`leave_branch shows the state it read of a branch ${state}, whatever the reason passed says (#3966 R3)`, withDeps, async ($, on) => {
-    const { w, clock } = world(on, { branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up' })
+    const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up' })
     await start($ as never, clock)
     Object.assign(w.o, opts)
     await call($ as never, branchAsk({ reason: 'every file is committed, every commit is pushed and its pull request is merged' }))
@@ -112,28 +124,40 @@ for (const [state, opts, lines] of [
   })
 
 test('leave_branch says a branch in another repository could not be read on this Mac, never that nothing is uncommitted or unpushed (#3966 R3)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up' })
+  const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up' })
   await start($ as never, clock)
   await call($ as never, branchAsk({ repo: 'o/other' }))
   const other = 'could not be read (it is in another repository than this checkout).'
   expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual([`- On this Mac: ${other}`, `- Not committed: ${other}`, `- Not pushed: ${other}`, '- Pull request: none.'])
 })
 
+test('leave_branch asks nothing when the question would not reach Dan whole, and says so with what still holds (#3966)', withDeps, async ($, on) => {
+  // The folder is named three times in the question, so one this long passes what the dialog shows whole.
+  const folder = `/${'x'.repeat(600)}`
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: `worktree ${folder}\nbranch refs/heads/fix-700\n`, ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  expect(await call($ as never, branchAsk())).toMatch(
+    /^The question would not reach Dan whole \(The question: it is \d+ UTF-16 code units, and the dialog shows text whole only up to 1500\), so he was not asked and nothing was recorded: winding down still waits on the branch fix-700\. A shorter reason may make it fit; if it does not, tell Dan that this question cannot be drawn, and why\.$/,
+  )
+  expect(w.asked).toEqual([])
+  expect(kept('leftBranch')).toEqual([])
+})
+
 test("leave_branch takes an answer in Dan's own words as no choice: nothing is recorded, an earlier answer no longer stands, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
-  const { w, clock } = world(on, { branch: 'fix-700', worktrees: LINKED, ask: HIS_WORDS })
+  const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: HIS_WORDS })
   await start($ as never, clock)
   expect(await call($ as never, bash('git commit -m wip'))).toBe('ran')
   await command($ as never, 'winddown')
   expect(await call($ as never, branchAsk())).toBe(notAnsweredSaid('winding down still waits on the branch fix-700'))
-  expect(await kept($ as never, 'leftBranch')).toEqual([])
+  expect(kept('leftBranch')).toEqual([])
   expect((await stop($ as never)).block).toMatch(/there is no PR for fix-700 yet/)
   // After a recorded answer to leave it, his own words withdraw it, and that is said.
   w.o.ask = 'Leave it as it is'
   await call($ as never, branchAsk({}, 'b2'))
-  expect((await kept($ as never, 'leftBranch')).length).toBe(1)
+  expect((kept('leftBranch')).length).toBe(1)
   w.o.ask = HIS_WORDS
   expect(await call($ as never, branchAsk({}, 'b3'))).toBe(notAnsweredSaid('winding down still waits on the branch fix-700, and his earlier answer to leave it as it is no longer stands'))
-  expect(await kept($ as never, 'leftBranch')).toEqual([])
+  expect(kept('leftBranch')).toEqual([])
   expect((await stop($ as never)).block).toMatch(/there is no PR for fix-700 yet/)
 })
 
@@ -148,7 +172,7 @@ const pr716 = { ...openPr(716, 'ddd4444'), state: 'MERGED' }
 const prAsk = (pr: number, extra: Record<string, unknown> = {}, id = 'l1') => ({ tool: PR_TOOL, pr, repo: 'o/r', recommend: 'Merge it', reason: 'its checks pass and nothing waits on a reviewer', tool_use_id: id, ...extra }) as never
 
 test("leave_pr_open asks nothing without a recommendation that is an answer to the question the PR's state calls for, and says what to pass (#3966 R1)", withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ask: 'Leave it open' })
+  const { w, clock } = watched(on,{ ask: 'Leave it open' })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111'), closedPr(711, 'bbb2222'), pr716] }
   await start($ as never, clock)
   const open = `${PASS('"Leave it open" or "Merge it"')} Dan was not asked and nothing was recorded.`
@@ -162,11 +186,11 @@ test("leave_pr_open asks nothing without a recommendation that is an answer to t
   expect(await call($ as never, prAsk(711, {}, 'l5'))).toBe(`PR #711 in o/r is closed without merging. "Merge it" is not an answer this question offers. ${closed}`)
   expect(await call($ as never, { tool: PR_TOOL, pr: 711, repo: 'o/r', tool_use_id: 'l6' } as never)).toBe(`PR #711 in o/r is closed without merging. ${NO_RECOMMEND} ${closed}`)
   expect(w.asked).toEqual([])
-  expect(await kept($ as never, 'leftOpen')).toEqual([])
+  expect(kept('leftOpen')).toEqual([])
 })
 
 test('leave_pr_open draws the recommended answer first and marked, its reason, the state read and what each answer does, whichever answer is recommended (#3966 R1, R2)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { alsoHere: ['fix-31'], ask: 'Merge it (Recommended)' })
+  const { w, clock } = watched(on,{ alsoHere: ['fix-31'], ask: 'Merge it (Recommended)' })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
   await start($ as never, clock)
   expect(await call($ as never, prAsk(31))).toBe('Dan said merge it: winding down waits on PR #31 in o/r until it is merged.')
@@ -184,19 +208,19 @@ test('leave_pr_open draws the recommended answer first and marked, its reason, t
     ].join('\n'),
   ])
   expect(w.askedOptions).toEqual([['Merge it (Recommended)', 'Leave it open']])
-  expect(await kept($ as never, 'leftOpen')).toEqual([])
+  expect(kept('leftOpen')).toEqual([])
   w.o.ask = 'Leave it open (Recommended)'
   expect(await call($ as never, prAsk(31, { recommend: 'Leave it open', reason: "awaiting Denys's review" }, 'l2'))).toBe('Dan chose to leave PR #31 in o/r open at aaa1111: winding down counts it settled until it is pushed to again.')
   expect(w.askedOptions[1]).toEqual(['Leave it open (Recommended)', 'Merge it'])
   expect(w.asked[1]).toContain('\nClaude recommends "Leave it open": awaiting Denys\'s review.\nLeave it open: ')
-  expect(await kept($ as never, 'leftOpen')).toEqual([{ repo: 'o/r', number: 31, head: 'aaa1111', why: "awaiting Denys's review" }])
+  expect(kept('leftOpen')).toEqual([{ repo: 'o/r', number: 31, head: 'aaa1111', why: "awaiting Denys's review" }])
   w.o.ask = 'Leave it open'
   await call($ as never, prAsk(31, {}, 'l3'))
-  expect(await kept($ as never, 'leftOpen')).toEqual([{ repo: 'o/r', number: 31, head: 'aaa1111', why: 'chosen over the recommendation to merge it' }])
+  expect(kept('leftOpen')).toEqual([{ repo: 'o/r', number: 31, head: 'aaa1111', why: 'chosen over the recommendation to merge it' }])
 })
 
 test('leave_pr_open asks about a closed PR with the answers of that question, and what leaving it closed or reopening it does (#3966 R1, R2)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ask: 'Reopen it (Recommended)' })
+  const { w, clock } = watched(on,{ ask: 'Reopen it (Recommended)' })
   w.o.gh = { ...merged(), others: [closedPr(711, 'aaa1111'), pr716] }
   await start($ as never, clock)
   expect(await call($ as never, prAsk(711, { recommend: 'Reopen it', reason: 'two of its commits never reached #716' }))).toBe('Dan said reopen it: winding down waits on PR #711 in o/r until it is reopened and merged.')
@@ -232,7 +256,7 @@ for (const [state, opts, lines] of [
   ],
 ] as [string, Opts, string[]][])
   test(`leave_pr_open shows the state it read of a PR whose branch ${state}, whatever the reason passed says (#3966 R3)`, withDeps, async ($, on) => {
-    const { w, clock } = world(on, { ask: 'Merge it' })
+    const { w, clock } = watched(on,{ ask: 'Merge it' })
     w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
     await start($ as never, clock)
     Object.assign(w.o, opts)
@@ -242,7 +266,7 @@ for (const [state, opts, lines] of [
   })
 
 test('leave_pr_open says the branch of a PR in another repository could not be read on this Mac (#3966 R3)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, { alsoHere: ['fix-31'], ask: 'Merge it' })
+  const { w, clock } = watched(on,{ alsoHere: ['fix-31'], ask: 'Merge it' })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
   await start($ as never, clock)
   await call($ as never, prAsk(31, { repo: 'o/other' }))
@@ -251,17 +275,17 @@ test('leave_pr_open says the branch of a PR in another repository could not be r
 })
 
 test("leave_pr_open takes an answer in Dan's own words as no choice: nothing is recorded, an earlier answer no longer stands, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
-  const { w, clock } = world(on, { ask: HIS_WORDS })
+  const { w, clock } = watched(on,{ ask: HIS_WORDS })
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
   await start($ as never, clock)
   expect(await call($ as never, prAsk(31))).toBe(notAnsweredSaid('winding down still waits on PR #31 in o/r'))
-  expect(await kept($ as never, 'leftOpen')).toEqual([])
+  expect(kept('leftOpen')).toEqual([])
   w.o.ask = 'Leave it open'
   await call($ as never, prAsk(31, {}, 'l2'))
-  expect((await kept($ as never, 'leftOpen')).length).toBe(1)
+  expect((kept('leftOpen')).length).toBe(1)
   w.o.ask = HIS_WORDS
   expect(await call($ as never, prAsk(31, {}, 'l3'))).toBe(notAnsweredSaid('winding down still waits on PR #31 in o/r, and his earlier answer to leave it open no longer stands'))
-  expect(await kept($ as never, 'leftOpen')).toEqual([])
+  expect(kept('leftOpen')).toEqual([])
 })
 
 // ---- open_cleanup_branch ----
@@ -276,7 +300,7 @@ const startWrote = async ($: $T, clock: { settle: () => Promise<void> }) => {
 const cleanAsk = (extra: Record<string, unknown> = {}, id = 'k1') => ({ tool: CLEANUP_TOOL, branch: 'chore/readings', recommend: 'Open it', reason: 'the reading belongs in the committed record', tool_use_id: id, ...extra }) as never
 
 test('open_cleanup_branch asks nothing without a recommendation that is one of its own answers and a reason, and says what to pass (#3966 R1)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, onMainDirty({ ask: 'Open it' }))
+  const { w, clock } = watched(on,onMainDirty({ ask: 'Open it' }))
   await startWrote($ as never, clock)
   await command($ as never, 'winddown')
   const pass = `${PASS('"Open it" or "Do not"')} Dan was not asked.`
@@ -286,12 +310,12 @@ test('open_cleanup_branch asks nothing without a recommendation that is one of i
   expect(await call($ as never, cleanAsk({ recommend: 'Yes' }, 'k3'))).toBe(`"Yes" is not an answer this question offers. ${pass}`)
   expect(await call($ as never, cleanAsk({ reason: undefined }, 'k4'))).toBe(`${NO_REASON} ${pass}`)
   expect(w.asked).toEqual([])
-  expect(await kept($ as never, 'cleanup')).toEqual([])
+  expect(kept('cleanup')).toEqual([])
   expect(await call($ as never, bash('git switch -c chore/readings', 'c1'))).toMatch(/did not start a new branch/)
 })
 
 test('open_cleanup_branch draws the recommended answer first and marked, its reason, the state read and what each answer does, whichever answer is recommended (#3966 R1, R2)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, onMainDirty({ ask: 'Do not (Recommended)' }))
+  const { w, clock } = watched(on,onMainDirty({ ask: 'Do not (Recommended)' }))
   await startWrote($ as never, clock)
   await command($ as never, 'winddown')
   expect(await call($ as never, cleanAsk({ recommend: 'Do not', reason: 'the reading is a job of its own, due on the first' }))).toBe('Dan did not agree to the branch chore/readings, so winding down still refuses it.')
@@ -308,19 +332,19 @@ test('open_cleanup_branch draws the recommended answer first and marked, its rea
     ].join('\n'),
   ])
   expect(w.askedOptions).toEqual([['Do not (Recommended)', 'Open it']])
-  expect(await kept($ as never, 'cleanup')).toEqual([])
+  expect(kept('cleanup')).toEqual([])
   w.o.ask = 'Open it (Recommended)'
   expect(await call($ as never, cleanAsk({}, 'k2'))).toMatch(/^Dan agreed: make the branch chore\/readings now/)
   expect(w.askedOptions[1]).toEqual(['Open it (Recommended)', 'Do not'])
   expect(w.asked[1]).toContain('\nClaude recommends "Open it": the reading belongs in the committed record.\nOpen it: ')
-  expect(await kept($ as never, 'cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: [READINGS], why: 'the reading belongs in the committed record' }])
+  expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: [READINGS], why: 'the reading belongs in the committed record' }])
   w.o.ask = 'Open it'
   await call($ as never, cleanAsk({ recommend: 'Do not', reason: 'the reading is a job of its own' }, 'k3'))
-  expect(await kept($ as never, 'cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: [READINGS], why: 'chosen over the recommendation not to open it' }])
+  expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: [READINGS], why: 'chosen over the recommendation not to open it' }])
 })
 
 test('open_cleanup_branch shows the files, the branch they are on and whether the new branch exists as it read them, whatever the reason passed says (#3966 R3)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, onMainDirty({ ask: 'Do not', dirtyFiles: [READINGS, 'notes.md'] }))
+  const { w, clock } = watched(on,onMainDirty({ ask: 'Do not', dirtyFiles: [READINGS, 'notes.md'] }))
   await startWrote($ as never, clock)
   expect(await call($ as never, edit('/repo/notes.md', 'w1'))).toBe('ran')
   await command($ as never, 'winddown')
@@ -340,23 +364,23 @@ test('open_cleanup_branch shows the files, the branch they are on and whether th
 })
 
 test("open_cleanup_branch takes an answer in Dan's own words as no choice: no branch may start, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
-  const { w, clock } = world(on, onMainDirty({ ask: HIS_WORDS }))
+  const { w, clock } = watched(on,onMainDirty({ ask: HIS_WORDS }))
   await startWrote($ as never, clock)
   await command($ as never, 'winddown')
   expect(await call($ as never, cleanAsk())).toBe(notAnsweredSaid('winding down still refuses the branch chore/readings'))
-  expect(await kept($ as never, 'cleanup')).toEqual([])
+  expect(kept('cleanup')).toEqual([])
   expect(await call($ as never, bash('git switch -c chore/readings', 'c1'))).toMatch(/did not start a new branch/)
   w.o.ask = 'Open it'
   await call($ as never, cleanAsk({}, 'k2'))
-  expect((await kept($ as never, 'cleanup')).length).toBe(1)
+  expect((kept('cleanup')).length).toBe(1)
   w.o.ask = HIS_WORDS
   expect(await call($ as never, cleanAsk({}, 'k3'))).toBe(notAnsweredSaid('winding down still refuses the branch chore/readings, and his earlier answer to open it no longer stands'))
-  expect(await kept($ as never, 'cleanup')).toEqual([])
+  expect(kept('cleanup')).toEqual([])
   expect(await call($ as never, bash('git switch -c chore/readings', 'c2'))).toMatch(/did not start a new branch/)
 })
 
 test('asleep, each of the three questions is noted in one line with the recommendation, never asked (#3966)', withDeps, async ($, on) => {
-  const { w, clock } = world(on, onMainDirty({ ask: 'Open it' }))
+  const { w, clock } = watched(on,onMainDirty({ ask: 'Open it' }))
   w.o.gh = { ...merged(), others: [openPr(31, 'aaa1111')] }
   await startWrote($ as never, clock)
   await command($ as never, 'winddown')

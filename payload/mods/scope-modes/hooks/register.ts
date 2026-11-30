@@ -117,6 +117,25 @@ import { claimEntry, closeMatchIn, declinedEntry, declinedIn, filedEntry, issueL
 import { answeredIn, distinctQuestions, judgeNamed, linkNumber, linksIn as questionLinks, namedItems, settledKey, type ItemState, type Named } from './settled.ts'
 import { ENDED_SAID, MORNING_HEADING, morningStep, pickerAnswered, reviewsIn, stalePending, withDone, withPending, type MorningReview } from './morning.ts'
 import { changeLeft, notedSaid, notePicked, picksSaid, placePicked, type PickedIo, type PlaceIo } from './closedecision.ts'
+import {
+  BRANCH_ANSWERS,
+  CLEANUP_ANSWERS,
+  PR_ANSWERS,
+  branchQuestion,
+  chosen,
+  cleanupQuestion,
+  notAnswered,
+  optionsFor,
+  prQuestion,
+  readBranchState,
+  readCleanupState,
+  reasonOf,
+  recommendFault,
+  shortQuestion,
+  type Drawn,
+  type Run,
+  type Unread,
+} from './branchasked.ts'
 import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldUntilWake, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
@@ -4723,6 +4742,21 @@ const finish = async ($: EngineInterface, c: Checked) => {
   $.ui.toast(`Wind down finished: safe to close this session.${keptSaid(c.kept, 'your')}${keptBranchesSaid(c.keptBranches, 'your')}${notMine}`)
 }
 
+// What the three questions winding down asks Dan about a branch or a pull request share (#3966).
+// Their rules are branchasked.ts's: each is asked only with the answer the session recommends and
+// why, shows the state read from git and GitHub when it is asked, never the call's account of it,
+// and says what each answer does. An answer in Dan's own words is a choice of neither answer.
+const stateRun = ($: EngineInterface): Run => argv => $.process.run(argv, { timeoutMs: RUN_MS })
+/** The recommendation of a call recommendFault has passed. */
+const recommended = (input: Record<string, unknown>) => ({ recommend: String(input.recommend).trim(), reason: reasonOf(input) })
+/** Where this Mac's side of a branch is read from: this session's checkout, and only for a branch of its own repository. */
+const readFrom = (own: boolean, at: { root: string } | { unreadable: string } | null | undefined): { root: string } | Unread =>
+  !own ? { unread: 'it is in another repository than this checkout' } : !at ? { unread: 'this session is in no repository' } : 'unreadable' in at ? { unread: at.unreadable } : { root: at.root }
+// A question the dialog would cut is never asked in part: Dan would be answering what he could not read.
+const notWhole = (drawn: Extract<Drawn, { fault: string }>, still: string) =>
+  `The question would not reach Dan whole (${drawn.fault}), so he was not asked and nothing was recorded: ${still}. A shorter reason may make it fit; if it does not, tell Dan that this question cannot be drawn, and why.`
+const firstLine = (question: string) => question.split('\n')[0] ?? question
+
 // leave_pr_open (#917, #1033): asks Dan whether a PR stays as it is rather than being merged, in the
 // state GitHub gives for it when asked: an open PR left open, or a PR closed without merging left
 // closed. Only his own "Leave it open" or "Leave it closed" is recorded, one answer per PR by its
@@ -4738,13 +4772,16 @@ const finish = async ($: EngineInterface, c: Checked) => {
 // comment, or Dan's own earlier words handed in as dan_said, naming a PR GitHub confirms is one. The
 // question quotes that reason, and it is what is recorded and listed. With none, nothing is asked and
 // Claude is told to reopen and finish it, as Dan would rather merge it.
+//
+// The answers are those of the question the PR's state calls for, so the recommendation is checked
+// once GitHub has given that state. What is recorded as the reason an open PR was left is the
+// session's reason only when leaving was what it recommended.
 type AsIs = {
   /** His answer that leaves the PR as it is: the only one recorded. */
   keep: string
   /** The other choice offered, and what Claude is told it means. */
   other: string
   otherSaid: (pr: string) => string
-  question: (pr: string, why: string) => string
   /** What is recorded from his keep answer, given the head commit read before he was asked. */
   record: (repo: string, number: number, why: string, head: string) => ScopeModesLeftAsIs
   keptSaid: (pr: string, head: string) => string
@@ -4755,20 +4792,18 @@ type AsIs = {
 }
 const AS_IS: Record<'OPEN' | 'CLOSED', AsIs> = {
   OPEN: {
-    keep: 'Leave it open',
-    other: 'Merge it',
+    keep: PR_ANSWERS.OPEN[0],
+    other: PR_ANSWERS.OPEN[1],
     otherSaid: pr => `Dan said merge it: winding down waits on ${pr} until it is merged.`,
-    question: (pr, why) => `Leave ${pr} open (${why})? Winding down stops waiting on it until it is pushed to again.`,
     record: (repo, number, why, head) => ({ repo, number, head, why }),
     keptSaid: (pr, head) => `Dan chose to leave ${pr} open at ${head.slice(0, 7)}: winding down counts it settled until it is pushed to again.`,
     as: 'open',
     needsHead: true,
   },
   CLOSED: {
-    keep: 'Leave it closed',
-    other: 'Reopen it',
+    keep: PR_ANSWERS.CLOSED[0],
+    other: PR_ANSWERS.CLOSED[1],
     otherSaid: pr => `Dan said reopen it: winding down waits on ${pr} until it is reopened and merged.`,
-    question: (pr, why) => `Leave ${pr} closed without merging, as ${why}? Winding down stops waiting on it unless it is reopened.`,
     record: (repo, number, why) => ({ repo, number, closed: true, why }),
     keptSaid: pr => `Dan chose to leave ${pr} closed: winding down counts it settled unless it is reopened.`,
     as: 'closed',
@@ -4785,7 +4820,7 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
   const pr = `PR #${number} in ${repo}`
   const unread = (reason: string) => `${pr} could not be read (${reason}), so Dan was not asked and nothing was recorded: winding down still waits on it.`
   const gh: GhRead = args => $.process.run(['gh', ...args], { timeoutMs: RUN_MS }).catch(err => ({ exitCode: -1, stdout: '', stderr: msg(err) }))
-  const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', 'number,state,url,headRefOid,closedAt,comments'])
+  const res = await gh(['pr', 'view', String(number), '--repo', repo, '--json', 'number,state,url,headRefOid,headRefName,closedAt,comments'])
   if (res.exitCode !== 0) return unread(res.stderr.trim() || `gh exited ${res.exitCode}`)
   let read: PrJson
   try {
@@ -4794,15 +4829,15 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
     return unread('GitHub answered something that is not JSON')
   }
   // Asked about the PR as GitHub has it now: a merged PR, or a state it does not know, has nothing to leave.
-  const asIs = read.state === 'OPEN' || read.state === 'CLOSED' ? AS_IS[read.state] : undefined
-  if (!asIs) return `${pr} is ${String(read.state ?? 'in a state GitHub did not give')}, so there is nothing to leave as it is. Nothing was asked.`
+  const prState = read.state === 'OPEN' || read.state === 'CLOSED' ? read.state : undefined
+  if (!prState) return `${pr} is ${String(read.state ?? 'in a state GitHub did not give')}, so there is nothing to leave as it is. Nothing was asked.`
+  const asIs = AS_IS[prState]
   const head = typeof read.headRefOid === 'string' ? read.headRefOid : ''
   if (asIs.needsHead && !head) return unread('GitHub gave no head commit')
-  // What Dan is asked about it and what is recorded: an open PR by the reason Claude gives, a closed
-  // one only by a recorded reason it will never merge (#1767).
-  let asked: string
-  let why: string
-  if (read.state === 'CLOSED') {
+  // A closed PR is asked about, and recorded, only by a recorded reason it will never merge (#1767).
+  let closedAs: string | undefined
+  let closedWhy: string | undefined
+  if (prState === 'CLOSED') {
     // His own pick to close it unmerged, in a picker that named it (#3779), already settles it, so
     // nothing more is asked; a number of that picker's GitHub could not place is asked about again now.
     const placed = await placePicked(pickedIo($, { retry: true }), d => d.number === number && d.repo.toLowerCase() === repo.toLowerCase())
@@ -4829,34 +4864,54 @@ const leavePrOpen = async ($: EngineInterface, input: Record<string, unknown>): 
       const dan = danSaid ? "Dan's words given as dan_said name no PR" : "no words of Dan's naming one were given as dan_said"
       return `${pr} has no recorded reason it will never merge (no closing comment names the PR that superseded it, and ${dan}), so Dan was not asked and nothing was recorded: reopen it (gh pr reopen ${number} --repo ${repo}) and finish it, as he would rather merge it.${notKept}`
     }
-    asked = neverMergeSaid(reason, true)
-    why = neverMergeWhy(reason)
-  } else {
-    // Dan decides from the reason, so a PR is never put to him without one.
-    why = String(input.why ?? '').trim().replace(/[.?]+$/, '')
-    if (!why) return `Say why PR #${number} would be left open (for a reviewer outside this session, say), so Dan can decide. He was not asked and nothing was recorded.`
-    asked = why
+    closedAs = neverMergeSaid(reason, true)
+    closedWhy = neverMergeWhy(reason)
   }
-  const question = asIs.question(pr, asked)
-  const asleep = await askedWhileAsleep($, await sleepNow($), question, `winding down still waits on ${pr}`)
+  // Checked once it is known a question will be asked, so a PR that is asked nothing about says so first.
+  const answers = PR_ANSWERS[prState]
+  const fault = recommendFault(input, answers)
+  if (fault) return `${pr} is ${prState === 'OPEN' ? 'open' : 'closed without merging'}. ${fault} Dan was not asked and nothing was recorded.`
+  const rec = recommended(input)
+  // The PR's branch, read on this Mac only where this session's checkout is of the PR's repository.
+  const headBranch = typeof read.headRefName === 'string' ? read.headRefName : ''
+  let from: { root: string } | Unread = { unread: 'GitHub named no branch for it' }
+  if (headBranch) {
+    const own = repo.toLowerCase() === (await sessionSlug($))?.toLowerCase()
+    from = readFrom(own, own ? await $.modkit.branch({ path: await $.session.cwd() }).catch((err: unknown) => ({ unreadable: msg(err) })) : null)
+  }
+  const branchState = await readBranchState(stateRun($), from, repo, headBranch, { pr: { number, state: prState } })
+  const still = `winding down still waits on ${pr}`
+  const drawn = prQuestion({ pr, number, state: prState, branch: headBranch, branchState, ...(closedAs ? { closedAs } : {}), ...rec })
+  if ('fault' in drawn) return notWhole(drawn, still)
+  const question = drawn.question
+  const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
   if (asleep) return asleep
   let answer: string
   try {
-    answer = await whileHeld(heldBy($, 'left open', "Dan's answer about leaving a PR open"), () => askDan($, 'left open', question, [asIs.keep, asIs.other], { ask: (question, options) => $.ui.ask(question, options) }))
+    answer = await whileHeld(heldBy($, 'left open', "Dan's answer about leaving a PR open"), () =>
+      askDan($, 'left open', question, optionsFor(answers, rec.recommend), { ask: (question, options) => $.ui.ask(question, options) }),
+    )
   } catch (err) {
-    return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still waits on ${pr}.`
+    return `Dan was not asked (${msg(err)}), so nothing was recorded: ${still}.`
   }
   // One answer per PR: a new one, open or closed, replaces whatever he said about it before, on the
   // record as it stands when written, so an answer of his recorded since is never written over (#3779).
   const others = (all: readonly ScopeModesLeftAsIs[]) => all.filter(d => !(d.number === number && d.repo.toLowerCase() === repo.toLowerCase()))
-  if (answer === asIs.keep) {
+  const picked = chosen(answer, answers)
+  if (picked === asIs.keep) {
+    const why = closedWhy ?? (rec.recommend === asIs.keep ? rec.reason : 'chosen over the recommendation to merge it')
     await changeLeft(pickedIo($), all => [...others(all), asIs.record(repo, number, why, head)])
     return asIs.keptSaid(pr, head)
   }
   // Only his keep answer leaves it as it is: the other choice or anything typed withdraws an earlier one.
-  await changeLeft(pickedIo($), others)
-  if (answer === asIs.other) return asIs.otherSaid(pr)
-  return `Dan did not choose to leave ${pr} ${asIs.as}, so winding down still waits on it. He wrote: ${answer}`
+  let had = false
+  await changeLeft(pickedIo($), all => {
+    const rest = others(all)
+    had = rest.length < all.length
+    return rest
+  })
+  if (picked === asIs.other) return asIs.otherSaid(pr)
+  return notAnswered(answer, `${still}${had ? `, and his earlier answer to leave it ${asIs.as} no longer stands` : ''}`)
 }
 
 // A name git takes for a branch, as far as these tools need: never an option, nor a path climbing out.
@@ -4887,8 +4942,9 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
   if (named && !/^[\w.-]+\/[\w.-]+$/.test(named)) return `"${named}" is not a repository (owner/name), so Dan was not asked and nothing was recorded.`
   const repo = named || (await sessionSlug($))
   if (!repo) return "This session's repository could not be read, so name the branch's repository (owner/name). Dan was not asked and nothing was recorded."
-  const why = String(input.why ?? '').trim().replace(/[.?]+$/, '')
-  if (!why) return `Say why the branch ${branch} would be left as it is (another session stands on it, say), so Dan can decide. He was not asked and nothing was recorded.`
+  const fault = recommendFault(input, BRANCH_ANSWERS)
+  if (fault) return `${fault} Dan was not asked and nothing was recorded.`
+  const rec = recommended(input)
   // The files his answer leaves uncommitted: this session's checkout's, when it is on that branch, and
   // only the ones this session wrote, which alone wind down waits on (#1108).
   let files: string[] = []
@@ -4898,31 +4954,40 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
   } catch (err) {
     return `Where this session's checkout stands could not be read (${msg(err)}), so Dan was not asked and nothing was recorded.`
   }
-  if (at && !('unreadable' in at) && at.branch === branch && (!named || named.toLowerCase() === (await sessionSlug($))?.toLowerCase())) {
+  const own = !named || named.toLowerCase() === (await sessionSlug($))?.toLowerCase()
+  if (at && !('unreadable' in at) && at.branch === branch && own) {
     const now = await uncommittedOwn($, at.root)
     if ('unreadable' in now) return `Whether anything is uncommitted in ${at.root} could not be read (${now.unreadable}), so Dan was not asked and nothing was recorded.`
     files = now.own
   }
-  const question = `Leave the branch ${branch} in ${repo} as it is (${why})? Winding down stops waiting for it to be deleted here or for a worktree on it to go${
-    files.length ? `, and for ${files.join(', ')} to be committed. A change to any other file asks again.` : '.'
-  }`
-  const asleep = await askedWhileAsleep($, await sleepNow($), question, `winding down still waits on the branch ${branch}`)
+  const state = await readBranchState(stateRun($), readFrom(own, at), repo, branch)
+  const still = `winding down still waits on the branch ${branch}`
+  const drawn = branchQuestion({ branch, repo, state, files, ...rec })
+  if ('fault' in drawn) return notWhole(drawn, still)
+  const question = drawn.question
+  const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
   if (asleep) return asleep
   let answer: string
   try {
-    answer = await whileHeld(heldBy($, 'left branch', "Dan's answer about leaving a branch as it is"), () => askDan($, 'left branch', question, ['Leave it as it is', 'Clean it up'], { ask: (question, options) => $.ui.ask(question, options) }))
+    answer = await whileHeld(heldBy($, 'left branch', "Dan's answer about leaving a branch as it is"), () =>
+      askDan($, 'left branch', question, optionsFor(BRANCH_ANSWERS, rec.recommend), { ask: (question, options) => $.ui.ask(question, options) }),
+    )
   } catch (err) {
-    return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still waits on the branch ${branch}.`
+    return `Dan was not asked (${msg(err)}), so nothing was recorded: ${still}.`
   }
   // One answer per branch: a new one replaces whatever he said about it before.
-  const others = (await leftBranchOf($)).filter(d => !(d.branch === branch && d.repo.toLowerCase() === repo.toLowerCase()))
-  if (answer === 'Leave it as it is') {
+  const all = await leftBranchOf($)
+  const others = all.filter(d => !(d.branch === branch && d.repo.toLowerCase() === repo.toLowerCase()))
+  const [leave, clean] = BRANCH_ANSWERS
+  const picked = chosen(answer, BRANCH_ANSWERS)
+  if (picked === leave) {
+    const why = rec.recommend === leave ? rec.reason : 'chosen over the recommendation to clean it up'
     await $.state.set(leftBranchRef, [...others, { repo, branch, files, why }])
     return `Dan chose to leave the branch ${branch} in ${repo} as it is: winding down counts it settled${files.length ? `, with ${filesSaid(files)} uncommitted` : ''}.`
   }
   await $.state.set(leftBranchRef, others)
-  if (answer === 'Clean it up') return `Dan said clean it up: winding down waits for the branch ${branch} to be deleted here and any worktree on it to go.`
-  return `Dan did not choose to leave the branch ${branch} as it is, so winding down still waits on it. He wrote: ${answer}`
+  if (picked === clean) return `Dan said clean it up: winding down waits for the branch ${branch} to be deleted here and any worktree on it to go.`
+  return notAnswered(answer, `${still}${others.length < all.length ? ', and his earlier answer to leave it as it is no longer stands' : ''}`)
 }
 
 // open_cleanup_branch (#1051): while winding down, a new branch is new work, yet uncommitted changes
@@ -4936,8 +5001,9 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   if ((await scopeOf($)) !== 'WINDING DOWN') return "Winding down is not on, so no branch needs Dan's answer: make it as usual. He was not asked."
   const branch = String(input.branch ?? '').trim()
   if (!isBranchName(branch)) return `"${branch}" is not a branch name git takes, so Dan was not asked.`
-  const why = String(input.why ?? '').trim().replace(/[.?]+$/, '')
-  if (!why) return `Say why the branch ${branch} is needed (what the uncommitted change is), so Dan can decide. He was not asked.`
+  const fault = recommendFault(input, CLEANUP_ANSWERS)
+  if (fault) return `${fault} Dan was not asked.`
+  const rec = recommended(input)
   const t = (await $.state.get(targetRef)).value ?? null
   if (!t) return 'This session is in no repository, so there is no branch to open. Dan was not asked.'
   if ('unreadable' in t) return `What this session is working on could not be read (${t.unreadable}), so Dan was not asked.`
@@ -4949,23 +5015,33 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   if (!files.length && split.others.length)
     return `Nothing this session wrote is uncommitted in ${t.root} (${filesSaid(split.others)} ${split.others.length === 1 ? 'is' : 'are'} not its own), so there is no cleanup for a branch to commit. Dan was not asked.`
   if (!files.length) return `Nothing is uncommitted in ${t.root}, so there is no cleanup for a branch to commit. Dan was not asked.`
-  // Every file is named: what Dan agrees to is exactly what the branch may carry (L64).
-  const question = `Open the branch ${branch} to commit ${files.join(', ')} (${why})? Winding down lets it start for these files only, and finishes it like any other PR.`
-  const asleep = await askedWhileAsleep($, await sleepNow($), question, `winding down still refuses the branch ${branch}`)
+  const state = await readCleanupState(stateRun($), t.root, branch)
+  const still = `winding down still refuses the branch ${branch}`
+  const drawn = cleanupQuestion({ branch, root: t.root, files, state, ...rec })
+  if ('fault' in drawn) return notWhole(drawn, still)
+  const question = drawn.question
+  const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
   if (asleep) return asleep
   let answer: string
   try {
-    answer = await whileHeld(heldBy($, 'cleanup branch', "Dan's answer about opening a cleanup branch"), () => askDan($, 'cleanup branch', question, ['Open it', 'Do not'], { ask: (question, options) => $.ui.ask(question, options) }))
+    answer = await whileHeld(heldBy($, 'cleanup branch', "Dan's answer about opening a cleanup branch"), () =>
+      askDan($, 'cleanup branch', question, optionsFor(CLEANUP_ANSWERS, rec.recommend), { ask: (question, options) => $.ui.ask(question, options) }),
+    )
   } catch (err) {
-    return `Dan was not asked (${msg(err)}), so nothing was recorded: winding down still refuses the branch ${branch}.`
+    return `Dan was not asked (${msg(err)}), so nothing was recorded: ${still}.`
   }
-  const others = (await cleanupOf($)).filter(c => c.branch !== branch)
-  if (answer === 'Open it') {
+  const all = await cleanupOf($)
+  const others = all.filter(c => c.branch !== branch)
+  const [open, not] = CLEANUP_ANSWERS
+  const picked = chosen(answer, CLEANUP_ANSWERS)
+  if (picked === open) {
+    const why = rec.recommend === open ? rec.reason : 'chosen over the recommendation not to open it'
     await $.state.set(cleanupRef, [...others, { root: t.root, branch, files, why }])
     return `Dan agreed: make the branch ${branch} now, with git switch -c ${branch} in ${t.root}, commit only ${filesSaid(files)} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`
   }
   await $.state.set(cleanupRef, others)
-  return `Dan did not agree to the branch ${branch}, so winding down still refuses it.${answer === 'Do not' ? '' : ` He wrote: ${answer}`}`
+  if (picked === not) return `Dan did not agree to the branch ${branch}, so winding down still refuses it.`
+  return notAnswered(answer, `${still}${others.length < all.length ? ', and his earlier answer to open it no longer stands' : ''}`)
 }
 
 // Answers the scope mode that was on, which the acknowledgement of the switch names (#1055).
