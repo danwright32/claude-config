@@ -21,7 +21,7 @@ absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 
 exits(){ if [ "$2" -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: exit $3, expected $2"; echo "  output: ${4:0:3000}"; fi; }
 
 # The context line the tool judges work against, read from the same constant it reads.
-LINE="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import context_size; print(context_size.DEFAULT_LINE)' "$DIR/../payload/hooks/lib" 2>&1)"
+LINE="$(python3 -I -B -c'import sys; sys.path.insert(0, sys.argv[1]); import context_size; print(context_size.DEFAULT_LINE)' "$DIR/../payload/hooks/lib" 2>&1)"
 if ! [[ "$LINE" =~ ^[0-9]+$ ]]; then
   echo "FAIL: could not read context_size.DEFAULT_LINE: ${LINE:0:500}"
   printf 'SUITE-RESULT passed=0 failed=1\n'

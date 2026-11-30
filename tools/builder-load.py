@@ -42,6 +42,7 @@ import statistics
 import sys
 from collections import Counter, defaultdict
 
+sys.dont_write_bytecode = True   # no cache left in the hooks lib (#2600)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
 import context_size  # noqa: E402
 
