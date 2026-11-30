@@ -10,7 +10,7 @@ import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, reques
 import type { Loops } from './replies.ts'
 import { card, fromRateLimits, nameOf, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
-import { accountKey, combine, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
+import { accountKey, combine, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
 import type { MacFile, Nicknames } from './store.ts'
 
 // The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
@@ -100,7 +100,6 @@ const READ_FRESH_MS = 60_000
 // danwright32/account-room-readings), so it can move without a code change (#750).
 let readingsRepo = ''
 
-const nicknamesPath = (home: string) => `${home}/.claude/mods/account-room-nicknames.json`
 const lockDir = (home: string) => `${home}/.claude/state/account-room`
 const message = (err: unknown) => String((err as Error)?.message ?? err)
 

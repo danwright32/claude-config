@@ -89,8 +89,8 @@ KA="$(key uuid-a:org-uuid-a)"; KB="$(key uuid-b:org-uuid-b)"; KC="$(key uuid-c:)
 NOW_MS="$(node -p 'Date.now()')"
 TAKEN=$((NOW_MS - 300000)); FIVE_RESET=$((NOW_MS + 3 * 3600000)); WEEK_RESET=$((NOW_MS + 4 * 86400000))
 reading(){ printf '{"takenAt":%s,"five":{"used":%s,"resetsAt":%s},"week":{"used":%s,"resetsAt":%s}}' "$TAKEN" "$1" "$FIVE_RESET" "$2" "$WEEK_RESET"; }
-printf '{"v":1,"mac":"mac-one","accounts":{"%s":{"email":"user1@example.com","org":"Org A","seenAt":%s,"reading":%s}}}\n' "$KA" "$NOW_MS" "$(reading 20 40)" > "$WORK/repo/mac-one.json"
-printf '{"v":1,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" > "$WORK/repo/mac-two.json"
+printf '{"v":2,"mac":"mac-one","accounts":{"%s":{"email":"user1@example.com","org":"Org A","seenAt":%s,"reading":%s}}}\n' "$KA" "$NOW_MS" "$(reading 20 40)" > "$WORK/repo/mac-one.json"
+printf '{"v":2,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" > "$WORK/repo/mac-two.json"
 # The login file holds the account in use, and a token-shaped field the helper must never carry.
 TOKEN="sk-""ant-oat01-$(printf 'Q%.0s' $(seq 1 40))"
 LOGIN_FILE='{"oauthAccount":{"accountUuid":"uuid-a","organizationUuid":"org-uuid-a","emailAddress":"user1@example.com","organizationName":"Org A","accessToken":"'"$TOKEN"'"}}'
@@ -151,7 +151,7 @@ same "the figures are kept" '[[20,40],[10,30],[null,null]]' "$(board '[.entries[
 
 # 5. R17: a reading written to one Mac file is on the board after the next run, and only it is read.
 : > "$FAKE_GH_LOG"
-printf '{"v":1,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s,"reading":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" "$(reading 55 66)" > "$WORK/repo/mac-two.json"
+printf '{"v":2,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s,"reading":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" "$(reading 55 66)" > "$WORK/repo/mac-two.json"
 out="$(figures)"; rc=$?
 exits "a run after a new reading writes the board" 0 "$rc" "$out"
 same "the new reading is on the board" '[55,66]' "$(board "[.entries[0].rows[] | select(.key == \"$KC\") | .cells[].used]")"

@@ -1,9 +1,9 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BOARD_VERSIONS, figuresRun, NICKNAMES_FILE, signInIn } from '../bin/board-core.ts'
+import { BOARD_VERSIONS, figuresRun, signInIn } from '../bin/board-core.ts'
 import type { BoardFileV1, Helper } from '../bin/board-core.ts'
 import { FRESH_MS, OTHER_MAC_RUN_MAX_MS } from '../hooks/board.ts'
-import { accountKey } from '../hooks/store.ts'
+import { accountKey, nicknamesPath } from '../hooks/store.ts'
 import type { MacFile } from '../hooks/store.ts'
 import { HOME, HOUR, LIST, LOGGED_OUT, LOGIN, makeWorld, MIN, OFFLINE, OUT, REPO, T0 } from './board-fakes.ts'
 import type { World } from './board-fakes.ts'
@@ -14,6 +14,7 @@ import type { Run } from '../hooks/readings-io.ts'
 // file. Every account is invented.
 
 const ask = { out: OUT, version: 1, repo: REPO }
+const NICKNAMES = nicknamesPath(HOME)
 const boardOf = (w: World): BoardFileV1 => JSON.parse(w.d.files[OUT] as string) as BoardFileV1
 const rowsOf = (w: World) => boardOf(w).entries[0]?.rows ?? []
 
@@ -28,9 +29,9 @@ const keys = async () => {
 
 const reading = (five: number, week: number, takenAt = T0 - 5 * MIN) => ({ takenAt, five: { used: five, resetsAt: T0 + 3 * HOUR }, week: { used: week, resetsAt: T0 + 4 * 24 * HOUR } })
 const macs = (): Record<string, MacFile> => ({
-  'mac-one': { v: 1, mac: 'mac-one', accounts: { [keyA]: { email: 'user1@example.com', org: 'Org A', seenAt: T0 - MIN, reading: reading(20, 40) } } },
+  'mac-one': { v: 2, mac: 'mac-one', accounts: { [keyA]: { email: 'user1@example.com', org: 'Org A', seenAt: T0 - MIN, reading: reading(20, 40) } } },
   'mac-two': {
-    v: 1,
+    v: 2,
     mac: 'mac-two',
     accounts: {
       [keyB]: { email: 'user2@example.com', org: 'Org B', seenAt: T0 - MIN, reading: reading(10, 30) },
@@ -60,6 +61,16 @@ test('the account in use is on the board even before any Mac has recorded it', a
   const newKey = await accountKey('uuid-new', 'org-uuid-a')
   expect(rowsOf(w)).toHaveLength(1)
   expect(rowsOf(w)[0]).toMatchObject({ key: newKey, inUse: true, neverRead: true, name: 'user4@example.com (Org A)' })
+})
+
+test('a Mac file still at version 1 puts its accounts on the board with none of its figures, beside another Mac figures (#3979)', async () => {
+  await keys()
+  const w = makeWorld(macs())
+  w.r.state.files['mac-two.json'] = JSON.stringify({ ...macs()['mac-two'], v: 1 })
+  expect(await figuresRun(w.helper(), ask)).toEqual({ wrote: true, problems: [] })
+  expect(rowsOf(w).map(r => r.key)).toEqual([keyA, keyB, keyC])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [null, null], [null, null]])
+  expect(rowsOf(w)[1]).toMatchObject({ neverRead: true })
 })
 
 test('a run whose listing is unchanged reads no file, keeps every figure, and vouches for them anew', async () => {
@@ -205,7 +216,7 @@ test('R10: a board that would carry a sign in is never written; the last board s
   const w = makeWorld(macs())
   await figuresRun(w.helper(), ask)
   const token = `${'sk-'}ant-oat01-${'Q'.repeat(40)}`
-  w.d.files[`${HOME}/${NICKNAMES_FILE}`] = JSON.stringify({ v: 2, names: { [keyB]: { name: token, at: T0 } } })
+  w.d.files[`${NICKNAMES}`] = JSON.stringify({ v: 2, names: { [keyB]: { name: token, at: T0 } } })
   w.advance(MIN)
   const out = await figuresRun(w.helper(), ask)
   expect(out.problems.map(p => p.kind)).toEqual(['would-write-a-sign-in'])
@@ -246,10 +257,10 @@ test('a last board that cannot be read is recorded as a problem and the readings
 test('the nicknames file names the rows, and one that cannot be read keeps the names last read', async () => {
   await keys()
   const w = makeWorld(macs())
-  w.d.files[`${HOME}/${NICKNAMES_FILE}`] = JSON.stringify({ v: 2, names: { [keyB]: { name: 'account B', at: T0 } } })
+  w.d.files[`${NICKNAMES}`] = JSON.stringify({ v: 2, names: { [keyB]: { name: 'account B', at: T0 } } })
   await figuresRun(w.helper(), ask)
   expect(rowsOf(w).find(r => r.key === keyB)?.name).toBe('account B')
-  w.d.files[`${HOME}/${NICKNAMES_FILE}`] = '{ half'
+  w.d.files[`${NICKNAMES}`] = '{ half'
   w.advance(MIN)
   expect((await figuresRun(w.helper(), ask)).problems.map(p => p.kind)).toEqual(['nicknames-unreadable'])
   expect(rowsOf(w).find(r => r.key === keyB)?.name).toBe('account B')

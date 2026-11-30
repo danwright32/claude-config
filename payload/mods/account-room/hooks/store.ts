@@ -32,6 +32,9 @@ export type NickEntry = { name: string | null; at?: number }
 /** The nicknames, whichever version of the file they were read from. */
 export type Nicknames = { names: Record<string, NickEntry> }
 
+/** Where the nicknames file is kept, from a home folder: every reader and writer takes it from here. */
+export const nicknamesPath = (home: string) => `${home}/.claude/mods/account-room-nicknames.json`
+
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
 /** The account's key: the first 16 hex digits of SHA-256 over "<account id>:<org id>". */

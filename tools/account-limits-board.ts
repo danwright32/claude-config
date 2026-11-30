@@ -29,7 +29,7 @@ const both = (five: number, week: number, takenAt: number, weekResetsIn = 4 * DA
 const entry = (n: number, org: string, reading?: Reading): MacEntry => ({ email: `user${n}@example.com`, org, seenAt: T0 - MIN, ...(reading ? { reading } : {}) })
 const key = (n: number) => accountKey(`uuid-${n}`, n % 2 ? `org-uuid-${n}` : '')
 const ORGS = ['Org A', 'Org B', '']
-const mac = (name: string, accounts: Record<string, MacEntry>): MacFile => ({ v: 1, mac: name, accounts })
+const mac = (name: string, accounts: Record<string, MacEntry>): MacFile => ({ v: 2, mac: name, accounts })
 const login = (n: number) => ({ accountUuid: `uuid-${n}`, organizationUuid: n % 2 ? `org-uuid-${n}` : '', emailAddress: `user${n}@example.com`, organizationName: ORGS[n % 3] as string })
 
 const accounts = async (readings: (Reading | undefined)[]) => {
