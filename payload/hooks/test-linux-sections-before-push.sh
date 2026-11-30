@@ -742,6 +742,7 @@ two_check "with time for both: the run by short names, whose base shows nothing 
 two_check "with time for both: and the run by full names, whose base shows the branch's change" "$(has_text "$(cat "$TWO_LOG")" 'started changed')"
 # 230 of the 300 seconds spent, and the Linux run by full names never finishes: it is cut at what
 # is left and UNMEASURED, where a budget of its own would outlast the limit and refuse the push.
+# Both numbers are set, the first by this row and the second by the hook's registration, not measured.
 printf 'changed' > "$TWO_NEVER"
 two_state late-full; runwith "$R41" 'git push' SECONDS=230
 two_check "a Linux run by full names that cannot finish in what is left: the push is let through" "$([ "$RC" -eq 0 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"

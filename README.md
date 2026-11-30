@@ -4897,7 +4897,8 @@ on Linux. The price is paid only when the run by short names is slow: the run by
 has less than a single run's budget, and a section slower than what is left is not judged here
 under that reading. Two full budgets would need a registered timeout of 600 seconds, and the
 timeout stays at 300. `test-linux-sections-before-push.sh` fails unless the budget and what is kept
-after it add up to the declared timeout.
+after it add up to the declared timeout. Every number in this paragraph is one the hook or its
+registration sets, not measured.
 
 The readings are of the INSTALLED hooks, which is what a push waits on. A gate edited in this
 checkout costs nothing until it is installed (L423).

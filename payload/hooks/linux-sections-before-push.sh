@@ -399,7 +399,8 @@ _ls_budget="$(whole_above_zero "$_ls_budget")" || _ls_budget=$_ls_budget_default
 # given that less what the default budget leaves of the limit for stopping a run and saying so,
 # and never more than the budget: left to the shared limit to stop, it would be a reading that was
 # not judged, which refuses the push though nothing failed on Linux. With no room no Linux run is
-# started (below). Cut short or not started, the run stands down UNMEASURED and says so.
+# started (below). Cut short or not started, the run stands down UNMEASURED and says so. The 300
+# seconds are the limit this hook is registered with, a number that is set, not measured.
 _ls_after_run=60
 _ls_second=""
 if ! ps_reading_short && _ls_told="$(ps_reading_seconds)"; then
