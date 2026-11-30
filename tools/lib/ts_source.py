@@ -44,6 +44,10 @@ As a command:
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
+  ts_source.py uncounted-patterns <mod dir>
+      Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
+      file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
+      files under the rule. Exit 1 when a file cannot be read.
 """
 import os
 import re
@@ -983,7 +987,120 @@ def guard_catches(mod, kit_hold=None):
     return found, read
 
 
+# A file that imports counted() hands every pattern it runs through it, where it runs it, so a test
+# can count the steps each one takes (#3924). Read by use, not by spelling of the pattern: every
+# test or exec call must be made on counted(...), and every string method that takes a pattern must
+# be handed a string or counted(...). A method is read written after a dot or as a string in
+# brackets (X['test']), called directly or as an optional call (?.(), and the pattern's own
+# Symbol.replace, Symbol.split, Symbol.match, Symbol.matchAll and Symbol.search run on it as test
+# does. test or exec run through call, apply or bind must be handed counted(...) as the pattern they
+# run on, and test or exec taken off a pattern without being called (handed to some(), or
+# RegExp.prototype.exec handed to Reflect.apply) is named, since nothing can tell where it runs.
+# What it cannot see (L400): a method taken off by destructuring (const { exec } = X), a method
+# named by a value held in a name (X[name](s)), a string method run through call or apply
+# (String.prototype.replace.call(s, X, '')), or String.prototype.match handed a string, which builds
+# a pattern of its own. It cannot tell a string held in a name from a pattern, so split or
+# replace handed a name, or nothing, is named too: in such a file, write the string where it is
+# handed over.
+COUNTED_IMPORT = re.compile(r"""\bimport\s*\{[^}]*\bcounted\b[^}]*\}\s*from\s*['"][^'"]*\bcounted(?:\.ts)?['"]""")
+_CALLED = r"\s*(?:\?\.\s*)?\("
+RUNS_ON_RECEIVER = re.compile(r"\.\s*(test|exec)" + _CALLED)
+TAKES_A_PATTERN = re.compile(r"\.\s*(match|matchAll|search|replace|replaceAll|split)" + _CALLED)
+# In the view strings stand as underscores, so X['test'] reads X[______]; the name is read from the text.
+NAMED_IN_BRACKETS = re.compile(r"(?:\?\.\s*)?\[\s*(_+)\s*\]" + _CALLED)
+SYMBOL_ON_RECEIVER = re.compile(r"(?:\?\.\s*)?\[\s*Symbol\s*\.\s*(match|matchAll|replace|search|split)\s*\]" + _CALLED)
+RUN_ON_ANOTHER = re.compile(r"\.\s*(test|exec)\s*\.\s*(call|apply|bind)" + _CALLED)
+TAKEN_OFF = re.compile(r"\.\s*(test|exec)\b(?!\s*(?:\?\.\s*)?\()(?!\s*\.\s*(?:call|apply|bind)\b)")
+
+
+def _counted_call(view, a, b):
+    """Whether view[a:b], stripped, is one whole counted(...) call."""
+    text = view[a:b]
+    lead = len(text) - len(text.lstrip())
+    a, b = a + lead, a + len(text.rstrip())
+    m = re.compile(r"counted\s*\(").match(view, a)
+    return bool(m) and (a == 0 or not re.match(r"[\w$.]", view[a - 1])) and closing(view, m.end() - 1) == b
+
+
+def uncounted_patterns(mod):
+    """Each pattern run without counted() in a file of the mod that imports it, as <file>:<line><TAB>
+    <what>, the files under the rule, and 1 when a file could not be read, else 0."""
+    found, under, bad = [], [], 0
+    for path in _sources(mod):
+        rel = os.path.relpath(path, mod)
+        if path.endswith(".d.ts") or "node_modules" in rel.split(os.sep):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            found.append(f"{rel}:1\tcannot be read: {e}")
+            bad = 1
+            continue
+        jsx = is_jsx(path)
+        if not COUNTED_IMPORT.search(strip_comments(text, jsx)):
+            continue
+        under.append(rel)
+        k = kinds(text, jsx)
+        # Strings and patterns stand as a name, comments as blanks, so brackets and receivers still read.
+        view = "".join(c if k[i] == CODE or c == "\n" else (" " if k[i] == COMMENT else "_") for i, c in enumerate(text))
+        line = lambda i: text.count("\n", 0, i) + 1
+        on_receiver = [(m.start(), m.group(1)) for m in RUNS_ON_RECEIVER.finditer(view)]
+        on_receiver += [(m.start(), m.group(1)) for m in SYMBOL_ON_RECEIVER.finditer(view)]
+        given = [(m.start(), m.end() - 1, m.group(1)) for m in TAKES_A_PATTERN.finditer(view)]
+        for m in NAMED_IN_BRACKETS.finditer(view):
+            name = text[m.start(1):m.end(1)].strip("'\"`")
+            if name in ("test", "exec"):
+                on_receiver.append((m.start(), name))
+            elif name in ("match", "matchAll", "search", "replace", "replaceAll", "split"):
+                given.append((m.start(), m.end() - 1, name))
+        for m in RUN_ON_ANOTHER.finditer(view):
+            span = _first_argument(view, m.end() - 1)
+            if span is None or not _counted_call(view, *span):
+                found.append(f"{rel}:{line(m.start())}\t{m.group(1)} is run by {m.group(2)} on a pattern not passed through counted(...)")
+        for m in TAKEN_OFF.finditer(view):
+            found.append(f"{rel}:{line(m.start())}\t{m.group(1)} is taken off a pattern to run elsewhere: run it where it is taken, on counted(...)")
+        for at, name in on_receiver:
+            end = at
+            while end > 0 and view[end - 1].isspace():
+                end -= 1
+            if end > 0 and view[end - 1] == "?":
+                end -= 1
+            opened = None
+            if end > 0 and view[end - 1] == ")":
+                depth = 0
+                for j in range(end - 1, -1, -1):
+                    depth += view[j] == ")"
+                    depth -= view[j] == "("
+                    if depth == 0:
+                        opened = j
+                        break
+            start = opened
+            if start is not None:
+                while start > 0 and re.match(r"[\w$]", view[start - 1]):
+                    start -= 1
+            if start is None or not _counted_call(view, start, end):
+                found.append(f"{rel}:{line(at)}\t{name} runs a pattern not made on counted(...)")
+        for at, paren, name in given:
+            span = _first_argument(view, paren)
+            if span is None:
+                found.append(f"{rel}:{line(at)}\t{name} cannot be read to its end")
+                continue
+            a, b = span
+            if all(k[i] == STRING or text[i].isspace() for i in range(a, b)) and text[a:b].strip():
+                continue
+            if not _counted_call(view, a, b):
+                found.append(f"{rel}:{line(at)}\t{name} is handed a pattern not passed through counted(...)")
+    found.sort(key=lambda s: (s.split(":")[0], int(s.split(":")[1].split("\t")[0])))
+    return found, under, bad
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "uncounted-patterns":
+        lines, under, bad = uncounted_patterns(sys.argv[2])
+        # The last line always lists the files under the rule, so one that drops the import is seen.
+        print("\n".join(lines + ["counted\t" + " ".join(under)]))
+        sys.exit(bad)
     if len(sys.argv) in (3, 4) and sys.argv[1] == "guard-catches":
         lines, read = guard_catches(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
         # The last line is always the count of tool hooks read, so a caller can tell a mod with none
@@ -1010,5 +1127,5 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts]", file=sys.stderr)
+    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
     sys.exit(2)
