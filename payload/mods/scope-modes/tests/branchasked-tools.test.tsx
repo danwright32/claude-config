@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On } from 'claude-code'
 import type {} from '../types/index.d.ts'
-import { asleepRecord, bash, call, closingChecks, command, CURRENT, edit, type Opts, start, stop, type $T, withDeps, world } from './engine-harness.tsx'
+import { asleepRecord, bash, call, closingChecks, command, CURRENT, edit, type Opts, start, stop, T0, type $T, withDeps, world } from './engine-harness.tsx'
 
 // Winding down's three questions about a branch or a pull request, asked through the tools (#3966).
 // Each of the three tools asks only with the answer the session recommends and why (R1), says what
@@ -391,6 +391,38 @@ test('asleep, each of the three questions is noted in one line with the recommen
     ['Leave the branch main in o/r as it is, or clean it up? Claude recommends "Clean it up": nothing is left to do on it.'],
     ['Leave PR #31 in o/r open, or merge it? Claude recommends "Merge it": its checks pass and nothing waits on a reviewer.'],
   ])
+})
+
+// ---- the finish check asks GitHub for a branch through the reader the questions use ----
+
+// git matches a bare branch name against the tail of every reference, so feature/<name> answers for <name>.
+const windDown = async ($: $T, clock: { settle: () => Promise<void> }) => {
+  await start($, clock)
+  expect(await call($, bash('git commit -m wip'))).toBe('ran')
+  await command($, 'winddown')
+  return (await stop($)).block
+}
+
+test('a branch of the session with no PR, gone here, is gone from GitHub too when GitHub holds only feature/<its name> (#3966)', withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { branch: 'fix-a', branchHere: false, githubRefs: ['refs/heads/main', 'refs/heads/feature/fix-a'] })
+  expect(await windDown($ as never, clock)).toBeUndefined()
+  expect(w.toasts).toEqual(['Wind down finished: safe to close this session.'])
+})
+
+test('a branch of the session with no PR, gone here and on GitHub under its own name, still holds winding down (#3966)', withDeps, async ($, on) => {
+  const { clock } = watched(on, { branch: 'fix-a', branchHere: false, githubRefs: ['refs/heads/main', 'refs/heads/fix-a'] })
+  expect(await windDown($ as never, clock)).toMatch(/^Winding down is not finished: there is no PR for fix-a yet\./)
+})
+
+test("a merged PR's branch is gone from GitHub when GitHub holds only feature/<its name> (#3966)", withDeps, async ($, on) => {
+  const { w, clock } = watched(on, { gh: merged(), branchHere: false, githubRefs: ['refs/heads/main', 'refs/heads/feature/scope-modes-616'], verdict: { state: 'live', at: T0 } })
+  expect(await windDown($ as never, clock)).toBeUndefined()
+  expect(w.toasts).toEqual(['Wind down finished: safe to close this session.'])
+})
+
+test("a merged PR's branch on GitHub under its own name still holds winding down (#3966)", withDeps, async ($, on) => {
+  const { clock } = watched(on, { gh: merged(), branchHere: false, githubRefs: ['refs/heads/main', 'refs/heads/scope-modes-616'], verdict: { state: 'live', at: T0 } })
+  expect(await windDown($ as never, clock)).toMatch(/the branch scope-modes-616 still exists on GitHub/)
 })
 
 // ---- what a session reads before it calls a tool ----

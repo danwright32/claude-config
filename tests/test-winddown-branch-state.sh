@@ -20,6 +20,7 @@ pass=0; fail=0
 check(){ if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
 has(){ case "$2" in *"$3"*) check "$1" ok ;; *) check "$1" "wanted: $3 / got: $2" ;; esac; }
 lacks(){ case "$2" in *"$3"*) check "$1" "did not want: $3 / got: $2" ;; *) check "$1" ok ;; esac; }
+is(){ if [ "$2" = "$3" ]; then check "$1" ok; else check "$1" "wanted exactly: $3 / got: $2"; fi; }
 PROBE="$DIR/winddown-branch-state-probe.ts"
 W="$(mktemp -d "${TMPDIR:-/tmp}/winddown-branch-state.XXXXXX")" || exit 1
 trap 'rm -rf "$W"' EXIT
@@ -122,6 +123,12 @@ git -C "$ROOT" branch fix-a
 draw "GitHub holds only feature/fix-a, and the branch asked about is fix-a" fix-a none "Leave it as it is" "it was never pushed"
 has "a branch never pushed under its own name is not on GitHub, whatever other branch ends with its name" "$q" "- Not pushed: the whole branch, which is not on GitHub."
 lacks "and is never given that other branch's commit" "$q" "nothing, GitHub has every commit"
+# The finish check asks GitHub through the same reader, by origin or by the repository's address.
+on_github(){ node "$PROBE" --on-github "$ROOT" "$1" "$2" 2>&1; }
+is "asked of origin, fix-a is not on GitHub where only feature/fix-a is" "$(on_github origin fix-a)" "not on GitHub"
+is "asked by the repository's address, the same" "$(on_github "$W/tail-origin.git" fix-a)" "not on GitHub"
+has "feature/fix-a itself is found there, with its commit" "$(on_github origin feature/fix-a)" "commit $(git -C "$ROOT" rev-parse HEAD)"
+has "a repository that cannot be reached is not read, never not on GitHub" "$(on_github "$W/no-such.git" fix-a)" "not read: "
 ROOT="$MAIN_ROOT"
 
 # GitHub's fix-a gains a commit this Mac never fetched, so the commits only here cannot be counted.

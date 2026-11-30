@@ -125,6 +125,8 @@ import {
   branchQuestion,
   chosen,
   cleanupQuestion,
+  githubBranch,
+  isUnread,
   notAnswered,
   optionsFor,
   prQuestion,
@@ -4492,8 +4494,7 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
   if (readsPr && !t.pr && r.pr === null && r.branch && !(gone && !main)) {
     const here = await git(['branch', '--list', r.branch])
     if (here.exitCode === 0 && here.stdout.trim() === '') {
-      const remote = await git(['ls-remote', '--exit-code', '--heads', 'origin', r.branch])
-      if (remote.exitCode === 2) r.branchGone = true
+      if ((await githubBranch(git, 'origin', r.branch)) === 'not on GitHub') r.branchGone = true
     }
   }
   // The deploy and the cleanup are read only once the PR is merged, so an open PR costs one gh call a check.
@@ -4504,11 +4505,10 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
       const none = { unreadable: `GitHub named no branch for PR #${r.pr.number}` }
       return { reading: { ...r, branchHere: none, branchOnGitHub: none, worktreeOnBranch: none }, found }
     }
-    // ls-remote --exit-code answers 2 when no such branch, and anything else nonzero is a failed read.
     // Gone with no checkout left to name origin, GitHub is asked by the repository's name.
     const url = (elsewhere || (gone && !main)) && slug ? `https://github.com/${slug}.git` : 'origin'
-    const remote = await git(['ls-remote', '--exit-code', '--heads', url, r.branch])
-    r.branchOnGitHub = remote.exitCode === 0 ? true : remote.exitCode === 2 ? false : { unreadable: remote.stderr.trim() || 'could not reach origin' }
+    const onGitHub = await githubBranch(git, url, r.branch)
+    r.branchOnGitHub = isUnread(onGitHub) ? { unreadable: onGitHub.unread } : onGitHub !== 'not on GitHub'
     if (elsewhere) {
       const unseen = { unreadable: `PR #${r.pr.number} is in ${repo ?? 'another repository'}, whose checkout this session cannot see` }
       return { reading: { ...r, branchHere: unseen, worktreeOnBranch: unseen }, found }

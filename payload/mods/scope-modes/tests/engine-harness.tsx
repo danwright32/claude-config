@@ -300,6 +300,8 @@ export type Opts = {
   alsoHere?: string[]
   /** GitHub cannot be asked about a branch: git's own words (#3966). */
   lsRemoteFails?: string
+  /** Every reference GitHub holds. With it, a name asked for is matched as git matches it (#3966). */
+  githubRefs?: string[]
   worktrees?: string
   ask?: string
   /** The Mac's files beneath the sleep record (#840), by path; mv, ln and rm act on them. */
@@ -993,6 +995,12 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'git' && a.includes('--list') && o.alsoHere?.includes(a[a.length - 1] as string)) return ok(`  ${a[a.length - 1]}\n`)
     if (cmd === 'git' && a.includes('--list')) return ok(o.branchHere === false ? '' : `  ${o.branch ?? 'scope-modes-616'}\n`)
     if (cmd === 'git' && a.includes('ls-remote') && o.lsRemoteFails) return fail(128, o.lsRemoteFails)
+    if (cmd === 'git' && a.includes('ls-remote') && o.githubRefs) {
+      // git matches the name asked against the tail of each reference: the whole of it, or from a slash.
+      const asked = a[a.length - 1] as string
+      const found = o.githubRefs.filter(ref => (!a.includes('--heads') || ref.startsWith('refs/heads/')) && (ref === asked || ref.endsWith(`/${asked}`)))
+      return found.length ? ok(found.map(ref => `abc\t${ref}\n`).join('')) : fail(2)
+    }
     // Answered under the name asked for, as git does: a bare branch name, or its whole reference.
     if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${String(a[a.length - 1]).replace(/^refs\/heads\//, '')}\n`)
     if (cmd === 'git' && a.includes('rev-parse') && a.includes('--verify')) return ok(`${o.branchTip ?? 'abc'}\n`)

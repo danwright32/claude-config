@@ -36,8 +36,28 @@ export type BranchState = {
 // A failed read's reason is another program's words: one line of it, short enough to sit in a list.
 const MAX_WHY = 80
 const why = (r: { exitCode: number; stderr: string }): string => (r.stderr.trim().split('\n')[0] ?? '').slice(0, MAX_WHY) || `exit ${r.exitCode}`
-const attempt = (run: Run, argv: string[]) =>
-  run(argv).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }))
+type Ran = Awaited<ReturnType<Run>>
+const thrown = (err: unknown): Ran => ({ exitCode: -1, stdout: '', stderr: err instanceof Error ? err.message : String(err) })
+const attempt = (run: Run, argv: string[]) => run(argv).catch(thrown)
+
+/**
+ * The commit GitHub holds for a branch, asked of GitHub itself (`remote` is origin or the
+ * repository's address), since the copy of its branch kept on this Mac is as old as the last fetch.
+ * Every read of a branch on GitHub goes through here. `git` runs git with the arguments given.
+ */
+export const githubBranch = async (git: (args: string[]) => Promise<Ran>, remote: string, branch: string): Promise<{ commit: string } | 'not on GitHub' | Unread> => {
+  // Asked for by its whole reference and read by that name: git matches a name against the tail of
+  // every reference, so a bare branch name is also answered by feature/<that name>.
+  const ref = `refs/heads/${branch}`
+  const res = await git(['ls-remote', '--exit-code', remote, ref]).catch(thrown)
+  if (res.exitCode === 2) return 'not on GitHub'
+  if (res.exitCode !== 0) return { unread: why(res) }
+  const answered = res.stdout.split('\n').filter(l => l.trim() !== '').map(l => /^([0-9a-f]+)\t(\S+)$/.exec(l))
+  // Only a whole answer of commits and references can say the branch is not among them.
+  if (!answered.length || answered.includes(null)) return { unread: 'git listed the branch on GitHub in a form this tool does not know' }
+  const commit = answered.find(m => m?.[2] === ref)?.[1]
+  return commit ? { commit } : 'not on GitHub'
+}
 
 const PR_STATES = ['OPEN', 'MERGED', 'CLOSED'] as const
 const PR_LIMIT = 30
@@ -104,19 +124,11 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
   let unpushed: BranchState['unpushed'] = null
   if (isUnread(here)) unpushed = here
   else if (here) {
-    // Asked of GitHub itself: the copy of its branch kept on this Mac is as old as the last fetch.
-    // Asked for by its whole reference and read by that name: git matches a name against the tail of
-    // every reference, so a bare branch name is also answered by feature/<that name>.
     const ref = `refs/heads/${branch}`
-    const remote = await git('ls-remote', '--exit-code', 'origin', ref)
-    const answered = remote.stdout.split('\n').filter(l => l.trim() !== '').map(l => /^([0-9a-f]+)\t(\S+)$/.exec(l))
-    const there = answered.find(m => m?.[2] === ref)?.[1]
-    if (remote.exitCode === 2) unpushed = 'not on GitHub'
-    else if (remote.exitCode !== 0) unpushed = { unread: why(remote) }
-    // Only a whole answer of commits and references can say the branch is not among them.
-    else if (!answered.length || answered.includes(null)) unpushed = { unread: 'git listed the branch on GitHub in a form this tool does not know' }
-    else if (!there) unpushed = 'not on GitHub'
+    const remote = await githubBranch(args => git(...args), 'origin', branch)
+    if (remote === 'not on GitHub' || isUnread(remote)) unpushed = remote
     else {
+      const there = remote.commit
       const tip = await git('rev-parse', '--verify', '--quiet', ref)
       const mine = tip.stdout.trim()
       if (tip.exitCode !== 0) unpushed = { unread: why(tip) }
