@@ -292,6 +292,14 @@ export type Opts = {
   gh?: Gh
   branchHere?: boolean
   branchOnGitHub?: boolean
+  /** The commit a branch is at here. GitHub answers 'abc' for it, so left out the two agree (#3966). */
+  branchTip?: string
+  /** How many commits a branch here holds that GitHub lacks, asked only when the two differ (#3966). */
+  ahead?: number
+  /** Branches on this Mac beside the session's own, each listed when asked for by name (#3966). */
+  alsoHere?: string[]
+  /** GitHub cannot be asked about a branch: git's own words (#3966). */
+  lsRemoteFails?: string
   worktrees?: string
   ask?: string
   /** The Mac's files beneath the sleep record (#840), by path; mv, ln and rm act on them. */
@@ -980,8 +988,12 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'git' && a.includes('--show-current') && o.branches?.[a[1] as string] !== undefined) return ok(`${o.branches[a[1] as string]}\n`)
     if (cmd === 'git' && a.includes('--show-current')) return ok(`${o.branch ?? 'scope-modes-616'}\n`)
     if (cmd === 'git' && a.includes('symbolic-ref')) return ok(`origin/${o.defaultBranch ?? 'main'}\n`)
+    if (cmd === 'git' && a.includes('--list') && o.alsoHere?.includes(a[a.length - 1] as string)) return ok(`  ${a[a.length - 1]}\n`)
     if (cmd === 'git' && a.includes('--list')) return ok(o.branchHere === false ? '' : `  ${o.branch ?? 'scope-modes-616'}\n`)
+    if (cmd === 'git' && a.includes('ls-remote') && o.lsRemoteFails) return fail(128, o.lsRemoteFails)
     if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${o.branch ?? 'scope-modes-616'}\n`)
+    if (cmd === 'git' && a.includes('rev-parse') && a.includes('--verify')) return ok(`${o.branchTip ?? 'abc'}\n`)
+    if (cmd === 'git' && a.includes('rev-list') && a.includes('--count')) return ok(`${o.ahead ?? 0}\n`)
     if (cmd === 'git' && a.includes('worktree')) return ok(o.worktrees ?? `worktree /repo\nbranch refs/heads/main\n`)
     if (cmd === 'git' && a.includes('stash') && a.includes('show')) {
       const s = o.stash ?? []
