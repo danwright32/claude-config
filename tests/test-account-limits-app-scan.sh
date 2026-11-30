@@ -29,8 +29,7 @@ fresh(){
   local dir="$WORK/$1"
   mkdir -p "$dir"
   git -C "$dir" init -q
-  # tracked-only: the copy is the folder as committed, so each test plants exactly one finding in it.
-  git -C "$ROOT" ls-files -z -- "$APP" | (cd "$ROOT" && xargs -0 tar -cf - 2>/dev/null) | tar -xf - -C "$dir"
+  git -C "$ROOT" ls-files -z -- "$APP" | (cd "$ROOT" && xargs -0 tar -cf - 2>/dev/null) | tar -xf - -C "$dir" # tracked-only: the copy is the folder as committed, so each test plants one finding in it
   git -C "$dir" add -A >/dev/null 2>&1
   printf '%s\n' "$dir"
 }

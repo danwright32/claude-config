@@ -192,8 +192,13 @@ al_main(){
     mv "$AL_INSTALLED" "$previous" || { al_refuse "could not move the installed copy aside; it is untouched, and the new one is at $staged"; return 1; }
   fi
   if ! mv "$staged" "$AL_INSTALLED"; then
-    [ -e "$previous" ] && mv "$previous" "$AL_INSTALLED"
-    al_refuse "could not put the new copy in place; the previous one was put back"
+    if [ ! -e "$previous" ]; then
+      al_refuse "could not put the new copy in place, and there was no earlier copy; the new one is at $staged"
+    elif mv "$previous" "$AL_INSTALLED"; then
+      al_refuse "could not put the new copy in place; the previous one is back at $AL_INSTALLED"
+    else
+      al_refuse "could not put the new copy in place, nor the previous one back; it is at $previous and the new one at $staged"
+    fi
     return 1
   fi
   rm -rf "$previous"

@@ -18,7 +18,9 @@ public struct ProcessSpec: Equatable, Sendable {
 
 public enum RunOutcome: Equatable, Sendable {
   case couldNotStart(String)
-  /// A child ended by a signal it was not sent by the runner reports 128 plus the signal.
+  /// A child ended by a signal it was not sent by the runner reports 128 plus the signal; one whose
+  /// status could not be read reports -1, with why at the end of `stderr`. Both are recorded in
+  /// runs.log and `lastRun`, and neither counts as a board written.
   case exited(code: Int32, stdout: String, stderr: String)
   /// It passed its time limit and its whole process group was killed.
   case timedOut
