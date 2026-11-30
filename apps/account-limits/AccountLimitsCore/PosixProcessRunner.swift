@@ -120,13 +120,19 @@ public struct PosixProcessRunner: ProcessRunning {
     // Whatever the child left running in its group goes with it, on every path.
     killpg(pid, SIGKILL)
     var status: Int32 = 0
-    while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+    var reaped: pid_t
+    repeat { reaped = waitpid(pid, &status, 0) } while reaped < 0 && errno == EINTR
+    let reapError = reaped < 0 ? String(cString: strerror(errno)) : nil
 
     // A process that left the group can hold the pipes open; its output is not waited for.
     _ = out.done.wait(timeout: .now() + seconds(grace))
     _ = err.done.wait(timeout: .now() + seconds(grace))
 
     if timedOut { return .timedOut }
+    // Without its status the run is not known to have succeeded, so it is never reported as exit 0.
+    if let reapError {
+      return .exited(code: -1, stdout: out.text, stderr: err.text + "\nits exit status could not be read: \(reapError)")
+    }
     let signal = status & 0x7f
     let code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
     return .exited(code: code, stdout: out.text, stderr: err.text)

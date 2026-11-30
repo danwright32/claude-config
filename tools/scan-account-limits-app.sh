@@ -22,8 +22,12 @@ ROOT="${1:-}"
 APP="apps/account-limits"
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "usage: scan-account-limits-app.sh <repository root>" >&2; exit 2; }
 
+list="$(mktemp)" || { echo "scan-account-limits-app: no temporary file for the list of files" >&2; exit 2; }
+trap 'rm -f "$list"' EXIT
+git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- "$APP" > "$list" 2>/dev/null
 files=()
-while IFS= read -r -d '' f; do files+=("$f"); done < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- "$APP" 2>/dev/null | sort -z -u)
+# Tracked and untracked files are disjoint, so no file is listed twice.
+while IFS= read -r -d '' f; do files+=("$f"); done < "$list"
 if [ "${#files[@]}" -eq 0 ]; then
   echo "scan-account-limits-app: no file under $APP in $ROOT to read, so nothing was checked" >&2
   exit 2
@@ -39,19 +43,23 @@ for f in "${files[@]}"; do
   p="$ROOT/$f"
   [ -f "$p" ] || continue
   # -a reads a file with a stray binary byte as text, so its lines are still printed (L329).
+  hits="$(LC_ALL=C grep -a -n -E 'DEVELOPMENT_TEAM[[:space:]]*(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?[^";[:space:]]' "$p")"
   while IFS= read -r line; do
-    say "$f:${line%%:*}: DEVELOPMENT_TEAM has a value; the team id belongs only in the untracked Config/Local.xcconfig"
-  done < <(LC_ALL=C grep -a -n -E 'DEVELOPMENT_TEAM[[:space:]]*(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?[^";[:space:]]' "$p")
+    [ -n "$line" ] && say "$f:${line%%:*}: DEVELOPMENT_TEAM has a value; the team id belongs only in the untracked Config/Local.xcconfig"
+  done <<< "$hits"
   case "$f" in
     *.entitlements|*.plist)
+      hits="$(LC_ALL=C grep -a -n -E '(^|[^A-Za-z0-9$(])[A-Z0-9]{10}\.[A-Za-z0-9]' "$p")"
       while IFS= read -r line; do
-        say "$f:${line%%:*}: a team prefix (a team id and a dot); use \$(AppIdentifierPrefix) or \$(TeamIdentifierPrefix) instead"
-      done < <(LC_ALL=C grep -a -n -E '(^|[^A-Za-z0-9$(])[A-Z0-9]{10}\.[A-Za-z0-9]' "$p")
+        [ -n "$line" ] && say "$f:${line%%:*}: a team prefix (a team id and a dot); use \$(AppIdentifierPrefix) or \$(TeamIdentifierPrefix) instead"
+      done <<< "$hits"
       ;;
   esac
+  hits="$(LC_ALL=C grep -a -n -E '/Users/[A-Za-z0-9._-]+' "$p")"
   while IFS= read -r line; do
+    case "$line" in ""|*/Users/Shared*) continue ;; esac
     say "$f:${line%%:*}: a home folder path, which names a Mac user; write ~ or \$HOME instead"
-  done < <(LC_ALL=C grep -a -n -E '/Users/[A-Za-z0-9._-]+' "$p" | LC_ALL=C grep -a -v -E '/Users/Shared')
+  done <<< "$hits"
 done
 
 if [ "$findings" -gt 0 ]; then

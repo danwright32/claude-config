@@ -162,7 +162,7 @@ al_main(){
   if ! xcodebuild -project "$root/apps/account-limits/AccountLimits.xcodeproj" -scheme AccountLimits \
       -configuration Release -destination 'generic/platform=macOS' -derivedDataPath "$AL_SCRATCH/dd" \
       -allowProvisioningUpdates DEVELOPMENT_TEAM="$team" ACCOUNT_LIMITS_COMMIT="$commit" build > "$log" 2>&1; then
-    grep -E 'error:' "$log" | sed "s/$team/<team>/g" | sort -u | head -20 >&2
+    grep -E 'error:' "$log" | sed "s/$team/<team>/g" | sort -u | sed -n 1,20p >&2
     al_refuse "xcodebuild failed; the whole log is $log"
     return 1
   fi
@@ -204,7 +204,7 @@ al_main(){
 
   open "$AL_INSTALLED" || { al_refuse "open $AL_INSTALLED failed"; return 1; }
   waited=0; pid=""
-  while [ -z "$pid" ] && [ "$waited" -lt 40 ]; do pid="$(al_pids_at "$AL_EXE" | head -1)"; [ -n "$pid" ] || { sleep 0.5; waited=$((waited + 1)); }; done
+  while [ -z "$pid" ] && [ "$waited" -lt 40 ]; do pid="$(al_pids_at "$AL_EXE" | sed -n 1p)"; [ -n "$pid" ] || { sleep 0.5; waited=$((waited + 1)); }; done
   [ -n "$pid" ] || { al_refuse "$AL_INSTALLED did not start within 20 seconds"; return 1; }
   waited=0
   while [ ! -s "$folder/running.json" ] && [ "$waited" -lt 40 ]; do sleep 0.5; waited=$((waited + 1)); done

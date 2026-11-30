@@ -47,9 +47,11 @@ final class AppModel {
     let files = self.files, runner = self.runner, paths = self.paths, commit = info.commit
     tasks.append(Task { [weak self] in
       while !Task.isCancelled {
-        let install: InstallRecord?
-        if case .record(let record) = InstallRecord.load(files: files, path: paths.install) { install = record } else { install = nil }
-        let check = await CodeCheck.check(builtCommit: commit, install: install, runner: runner)
+        let check: CodeCheck
+        switch InstallRecord.load(files: files, path: paths.install) {
+        case .record(let install): check = await CodeCheck.check(builtCommit: commit, install: install, runner: runner)
+        case .refused(let why): check = .unknown(why)
+        }
         self?.apply(.codeChecked(check))
         try? await Task.sleep(for: Self.codeCheckEvery)
       }

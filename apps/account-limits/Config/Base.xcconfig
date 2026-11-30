@@ -18,8 +18,10 @@ MARKETING_VERSION = 1.0
 // A neutral prefix, so the bundle id names no person or organisation. Local.xcconfig may change it.
 ACCOUNT_LIMITS_BUNDLE_PREFIX = local.accountlimits
 
-// A Debug build is a different app to macOS: its own bundle id, so its own data folder, and it never
-// runs lookups, so trying something in Xcode can never sign in or spend a lookup.
+// A Debug build is a different app to macOS: its own bundle id, so its own data folder and no
+// install record. ACCOUNT_LIMITS_RUNS_LOOKUPS reaches the app as AccountLimitsRunsLookups
+// (BuildInfo.runsLookups). Nothing in the app runs a lookup yet; the lookups, when they come, must
+// start only where it is YES, so a Debug build never signs in or spends one.
 ACCOUNT_LIMITS_BUNDLE_SUFFIX =
 ACCOUNT_LIMITS_BUNDLE_SUFFIX[config=Debug] = .debug
 ACCOUNT_LIMITS_BUNDLE_ID = $(ACCOUNT_LIMITS_BUNDLE_PREFIX).AccountLimits$(ACCOUNT_LIMITS_BUNDLE_SUFFIX)

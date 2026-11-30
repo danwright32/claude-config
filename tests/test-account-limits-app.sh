@@ -36,7 +36,7 @@ if [ "$(uname -s)" != Darwin ]; then
   [ "$fail" -eq 0 ]; exit
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-if ! version="$(xcodebuild -version 2>/dev/null | head -1)" || [ -z "$version" ]; then
+if ! version="$(xcodebuild -version 2>/dev/null)" || [ -z "$version" ]; then
   echo "SUITE-PART-UNMEASURED the app's Swift tests and its build settings: there is no working Xcode at $DEVELOPER_DIR"
   printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
   [ "$fail" -eq 0 ]; exit
@@ -48,7 +48,7 @@ trap 'rm -rf "$WORK"' EXIT
 DD="${ACCOUNT_LIMITS_DERIVED_DATA:-${TMPDIR:-/tmp}/account-limits-tests-dd-$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)}"
 
 # --- Debug and Release, from the project's own settings.
-setting(){ xcodebuild -project "$PROJECT" -target AccountLimits -configuration "$1" -showBuildSettings 2>/dev/null | sed -n "s/^[[:space:]]*$2 = //p" | head -1; }
+setting(){ xcodebuild -project "$PROJECT" -target AccountLimits -configuration "$1" -showBuildSettings 2>/dev/null | sed -n "s/^[[:space:]]*$2 = //p" | sed -n 1p; }
 debug_id="$(setting Debug PRODUCT_BUNDLE_IDENTIFIER)"
 release_id="$(setting Release PRODUCT_BUNDLE_IDENTIFIER)"
 differ "a Debug build has its own bundle id, so its own data folder" "$debug_id" "$release_id"
@@ -69,7 +69,7 @@ failed="$(printf '%s' "$summary" | sed -n 's/.*"failedTests":\([0-9][0-9]*\),"fi
 if [ -z "$passed" ] || [ -z "$failed" ]; then
   fail=$((fail + 1))
   echo "FAIL: the result bundle gave no test counts (xcodebuild exit $rc); the build's errors:"
-  grep -E 'error:' "$log" | sort -u | head -20
+  grep -E 'error:' "$log" | sort -u | sed -n 1,20p
   tail -20 "$log"
 else
   same "xcodebuild test exits 0" "0" "$rc"
@@ -77,7 +77,7 @@ else
   [ $((passed + failed)) -ge "$MIN_TESTS" ] && pass=$((pass + 1)) \
     || { fail=$((fail + 1)); echo "FAIL: only $((passed + failed)) Swift tests ran, fewer than $MIN_TESTS"; }
   echo "Swift tests: $passed passed, $failed failed"
-  if [ "$failed" != 0 ]; then grep -E 'Test .* recorded an issue' "$log" | head -40; fi
+  if [ "$failed" != 0 ]; then grep -E 'Test .* recorded an issue' "$log" | sed -n 1,40p; fi
 fi
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"

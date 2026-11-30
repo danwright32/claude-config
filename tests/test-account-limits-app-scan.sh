@@ -29,6 +29,7 @@ fresh(){
   local dir="$WORK/$1"
   mkdir -p "$dir"
   git -C "$dir" init -q
+  # tracked-only: the copy is the folder as committed, so each test plants exactly one finding in it.
   git -C "$ROOT" ls-files -z -- "$APP" | (cd "$ROOT" && xargs -0 tar -cf - 2>/dev/null) | tar -xf - -C "$dir"
   git -C "$dir" add -A >/dev/null 2>&1
   printf '%s\n' "$dir"
@@ -39,7 +40,7 @@ scan(){ out="$(bash "$SCAN" "$1" 2>&1)"; rc=$?; }
 scan "$ROOT"
 exits "the committed app folder passes the scan" 0 "$rc" "$out"
 check "the scan says how many files it read" "files read" "$out"
-n="$(printf '%s\n' "$out" | sed -n 's/.* \([0-9][0-9]*\) files read.*/\1/p' | head -1)"
+n="$(printf '%s\n' "$out" | sed -n 's/.* \([0-9][0-9]*\) files read.*/\1/p')"
 [ "${n:-0}" -ge 5 ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo "FAIL: the scan read the app's files (read ${n:-none}, expected at least 5)"; }
 
 # --- A folder with nothing in it is not a clean folder (L98).
@@ -61,7 +62,7 @@ check "the finding names the file" "Config/Local.xcconfig" "$out"
 
 # --- A team id in the project file.
 d="$(fresh pbx)"
-pbx="$(find "$d/$APP" -name project.pbxproj | head -1)"
+pbx="$d/$APP/AccountLimits.xcodeproj/project.pbxproj"
 printf '/* planted */ DEVELOPMENT_TEAM = ABCDE12345;\n' >> "$pbx"
 scan "$d"
 exits "a DEVELOPMENT_TEAM in project.pbxproj fails, untracked change or not" 1 "$rc" "$out"
@@ -76,7 +77,7 @@ exits "a conditional DEVELOPMENT_TEAM in Base.xcconfig fails" 1 "$rc" "$out"
 # --- An empty DEVELOPMENT_TEAM is not a team id.
 d="$(fresh emptyteam)"
 printf 'DEVELOPMENT_TEAM = \n' >> "$d/$APP/Config/Base.xcconfig"
-printf '/* planted */ DEVELOPMENT_TEAM = "";\n' >> "$(find "$d/$APP" -name project.pbxproj | head -1)"
+printf '/* planted */ DEVELOPMENT_TEAM = "";\n' >> "$d/$APP/AccountLimits.xcodeproj/project.pbxproj"
 scan "$d"
 exits "an empty DEVELOPMENT_TEAM passes" 0 "$rc" "$out"
 
@@ -129,8 +130,10 @@ check "the finding says home folder" "home folder" "$out"
 # --- Every email address and organisation in the folder is an invented one (R20), by the board
 # tool's own check. It is TypeScript run by node; a node that cannot run it measures nothing (L411).
 if [ "$(node -p 'Boolean(process.features && process.features.typescript)' 2>/dev/null)" = true ]; then
+  # The files the scan reads: tracked, and untracked that git would add.
+  git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- "$APP" > "$WORK/app-files"
   files=()
-  while IFS= read -r -d '' f; do files+=("$ROOT/$f"); done < <(git -C "$ROOT" ls-files -z -- "$APP")
+  while IFS= read -r -d '' f; do files+=("$ROOT/$f"); done < "$WORK/app-files"
   out="$(node "$ROOT/tools/account-limits-board.ts" invented "$ROOT/tests/account-limits-invented.tsv" "${files[@]}" 2>&1)"; rc=$?
   exits "every email address and organisation in the app folder is invented" 0 "$rc" "$out"
   d="$(fresh email)"

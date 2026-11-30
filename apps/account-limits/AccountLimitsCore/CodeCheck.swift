@@ -37,7 +37,8 @@ public enum CodeCheck: Equatable, Sendable {
 public struct BuildInfo: Equatable, Sendable {
   /// The full commit the app was built from, or nil for a build that carries none.
   public let commit: String?
-  /// Only a Release build runs lookups; a Debug build never does.
+  /// YES only in a Release build. The app runs no lookup yet; the code that adds lookups must start
+  /// them only when this is true.
   public let runsLookups: Bool
   public let bundleID: String?
 
