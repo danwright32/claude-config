@@ -207,6 +207,49 @@ check "an untyped run with no requests is counted as having none, not as untyped
   $'FILES\ttranscripts=2\toutside_window=0\tunreadable=0\tin_window_no_requests=1\tin_window_measured=1\tuntyped=0' "$out"
 absent "and no untyped TYPE row is printed" $'TYPE\t(untyped)' "$out"
 
+# The window edges are compared as instants, so a Z, an offset or fractional seconds on either side
+# never moves a run across an edge: a run exactly at --since is inside and one exactly at --until is
+# outside. Each run's starting load names it.
+ED="$WORK/edges/-Users-someone-Apps-claude-config/sesshhhh8888/subagents"; mkdir -p "$ED"
+edge(){ a "msg_$2" "$1" 0 0 "$2" > "$ED/agent-$2.jsonl"; meta "$ED/agent-$2.jsonl" '{"agentType":"builder","finished":true}'; }
+edge 2026-10-20T00:00:00Z 1101
+edge 2026-10-19T23:59:59Z 1102
+edge 2026-10-20T00:00:01Z 1103
+edge 2026-10-21T00:00:00Z 1104
+edge 2026-10-20T23:59:59Z 1105
+edge 2026-10-21T00:00:01Z 1106
+edge 2026-10-19T20:00:00-04:00 1107
+edge 2026-10-20T20:00:00-04:00 1108
+edge 2026-10-20T23:59:59.500Z 1109
+edge 2026-10-21T00:00:00.000Z 1110
+edge 2026-10-19T23:59:59.999Z 1111
+edge_rows(){
+  exits "$1: exits 0" 0 "$rc" "$out"
+  check "$1: five runs inside, six outside" $'outside_window=6\tunreadable=0\tin_window_no_requests=0\tin_window_measured=5' "$out"
+  check "$1: a run exactly at --since is inside" $'first=1101\t' "$out"
+  absent "$1: a run a second before --since is outside" $'first=1102\t' "$out"
+  check "$1: a run a second after --since is inside" $'first=1103\t' "$out"
+  absent "$1: a run exactly at --until is outside" $'first=1104\t' "$out"
+  check "$1: a run a second before --until is inside" $'first=1105\t' "$out"
+  absent "$1: a run a second after --until is outside" $'first=1106\t' "$out"
+  check "$1: a run at --since written with an offset is inside" $'first=1107\t' "$out"
+  absent "$1: a run at --until written with an offset is outside" $'first=1108\t' "$out"
+  check "$1: a run half a second before --until is inside" $'first=1109\t' "$out"
+  absent "$1: a run at --until written with fractional seconds is outside" $'first=1110\t' "$out"
+  absent "$1: a run a thousandth of a second before --since is outside" $'first=1111\t' "$out"
+}
+out="$(python3 -I "$TOOL" --root "$WORK/edges" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs 2>&1)"; rc=$?
+edge_rows "edges given bare, read as UTC"
+out="$(python3 -I "$TOOL" --root "$WORK/edges" --since 2026-10-19T20:00:00-04:00 --until 2026-10-21T00:00:00.000Z --runs 2>&1)"; rc=$?
+edge_rows "edges given with an offset and with Z"
+check "the runs are listed in the order they started, an offset read as its instant" \
+  $'RUN\tbuilder\t0\t2026-10-19T20:00\tclaude-config\tm-one\tfirst=1107\t' "$out"
+
+out="$(python3 -I "$TOOL" --root "$WORK/edges" --since garbage 2>&1)"; rc=$?
+exits "a --since that is not a time exits 2" 2 "$rc" "$out"
+check "and says what it takes" "take a date and time" "$out"
+absent "and measures nothing" "WINDOW" "$out"
+
 # Lines and files of a shape the tool does not expect are skipped or counted, the report goes on,
 # and nothing printed, on either stream, names a path, a project folder or a session id.
 SH_PROJ="-Users-someone-Apps-zanzibar-secret-plans"

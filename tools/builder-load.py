@@ -21,8 +21,8 @@ Exits 1 when no run in the window was measured, so an empty report is never read
 of a kind not foreseen ends the run with one line naming only its kind, and exit 2.
 
 A run belongs to the window when its first timestamped line falls in it, from --since inclusive to
---until exclusive, compared as text in UTC. Requests are counted once
-per message.id, the last line's usage winning; '<synthetic>' lines are not requests. A request's
+--until exclusive, compared as instants: a Z or an offset on either side is honored, and a time
+with neither is read as UTC. Requests are counted once per message.id, the last line's usage winning; '<synthetic>' lines are not requests. A request's
 tokens are input + cache read + cache write. The starting load is the first request's tokens.
 
 Growth checks, per run:
@@ -73,6 +73,12 @@ def count(v):
         return int(v or 0)
     except (ValueError, OverflowError):
         raise Malformed
+
+
+def instant(text):
+    """A time as an instant: a Z or an offset is honored, and a time with neither is read as UTC."""
+    t = datetime.datetime.fromisoformat(text)
+    return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
 
 
 def text_of(v):
@@ -266,6 +272,11 @@ def main(argv):
             a.until = written.strftime("%Y-%m-%dT%H:%M:%S")
             written -= datetime.timedelta(days=a.before_days)
         a.since = written.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        since_at = instant(a.since)
+        until_at = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc) if a.until == "9999" else instant(a.until)
+    except ValueError:
+        ap.error("--since and --until take a date and time, such as 2026-11-30T12:00:00 (read as UTC), or one ending in Z or an offset")
 
     paths = glob.glob(os.path.join(a.root, "*", "*", "subagents", "agent-*.jsonl"))
     rows, untyped, empty, before, unreadable = [], 0, 0, 0, 0
@@ -276,9 +287,14 @@ def main(argv):
             # ValueError covers bytes that are not UTF-8, whose traceback would print the path.
             unreadable += 1
             continue
-        if not r["first_ts"] or not (a.since <= r["first_ts"] < a.until):
+        try:
+            started = instant(r["first_ts"]) if r["first_ts"] else None
+        except ValueError:
+            started = None
+        if started is None or not (since_at <= started < until_at):
             before += 1
             continue
+        r["started"] = started
         if not r["reqs"]:
             empty += 1
             continue
@@ -359,7 +375,7 @@ def main(argv):
                  sum(1 for r in fin if r["stopped_at_line"]), sum(1 for r in rs if r["notice"]),
                  LINE, sum(1 for r in rs if max(r["totals"]) - r["totals"][0] > LINE), len(rs) - len(fin)))
         if a.runs:
-            for i, r in enumerate(sorted(rs, key=lambda r: r["first_ts"])):
+            for i, r in enumerate(sorted(rs, key=lambda r: r["started"])):
                 print("RUN\t%s\t%d\t%s\t%s\t%s\tfirst=%d\twrite=%d\tread=%d\treqs=%d\tpeak=%d\tpayload_jump=%s\tclaude_jump=%s\tstep=%d\thandback=%s\tfinished=%s"
                       % (t, i, r["first_ts"][:16], alias[r["project"]], r["model"], r["totals"][0], r["reqs"][0][2],
                          r["reqs"][0][1], len(r["totals"]), max(r["totals"]), r["payload_jump"], r["claude_jump"],
@@ -367,7 +383,7 @@ def main(argv):
     # Hand control: for the first run of each type, the first assistant line of the file as written
     # (no message id grouping, no filtering) against the figure above.
     for t, rs in sorted(by.items()):
-        r = min(rs, key=lambda r: r["first_ts"])
+        r = min(rs, key=lambda r: r["started"])
         raw = r["raw_first"]
         print("HAND_CHECK\t%s\tfirst run %s\traw_first_line=%d\tscript=%d\t%s"
               % (t, r["first_ts"][:16], raw, r["totals"][0], "same" if raw == r["totals"][0] else "DIFFERENT"))
