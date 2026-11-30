@@ -211,6 +211,34 @@ test('an account is read as of its newest window, so one fresh window keeps it f
   expect(rowOf(rows, 'a').stale).toBe(false)
 })
 
+test('an account read yesterday whose limits have since reset is ranked as having room, above one at a limit', () => {
+  const rows = board(
+    input([
+      account('a', 'Alpha', reading(NOW, limit(100, NOW + HOUR), limit(20, NOW + 3 * DAY))),
+      account('y', 'Yesterday', reading(NOW - DAY, limit(100, NOW - 20 * HOUR), limit(100, NOW - HOUR))),
+    ]),
+    NOW,
+  ).rows
+  expect(keys(rows)).toEqual(['y', 'a'])
+  expect(rowOf(rows, 'y').room).toBe(100)
+  expect(rowOf(rows, 'y').stale).toBe(false)
+})
+
+test('a row moves when its room changes', () => {
+  const at = (used: number) =>
+    keys(
+      board(
+        input([
+          account('a', 'Alpha', reading(NOW, limit(used, NOW + HOUR), limit(used, NOW + 3 * DAY))),
+          account('b', 'Beta', reading(NOW, limit(40, NOW + HOUR), limit(40, NOW + 3 * DAY))),
+        ]),
+        NOW,
+      ).rows,
+    )
+  expect(at(10)).toEqual(['a', 'b'])
+  expect(at(70)).toEqual(['b', 'a'])
+})
+
 test('rows with the same room keep name order whichever was read more recently', () => {
   const rows = board(
     input([
