@@ -3320,6 +3320,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L875. Never mark a call cacheable or memoize it when the caller wants its SIDE EFFECT rather than its return value, because the platform serves a repeat call from the cache without running it, and since the value is ignored anyway the skipped run is indistinguishable from a successful one.** (sfdc-logic#1, 2026-11-30)
+  NO CHECK: the marking and the side effect sit in different files and languages in each project, and the Apex here lives in no repository to scan.
+  SHORT: Never cache or memoize a call wanted for its SIDE EFFECT: a repeat call is served from cache without running, and the skip looks exactly like success.
+
 - **L857. An error or refusal that quotes the input it rejects must cap how much it quotes and
   how many items it lists, because an answer that grows with the input can be far larger than
   the input, and the error path then fails with no reason shown.**
