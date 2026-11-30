@@ -157,6 +157,14 @@ B="$(mktemp -d "$TMPROOT/noup.XXXXXX")"
 if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=a.txt" "$TMPROOT/rc"; then ok
 else no "a push with no upstream and the base at HEAD should carry every file (0, a.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 
+# A new branch with no upstream, standing on a commit the remote's default branch already holds:
+# the push carries nothing and there is no upstream to say so against, which is 2, for the caller
+# to say rather than pass quietly (#736).
+W="$(mk_repo)"
+( cd "$W" && git checkout -qb fresh >/dev/null 2>&1 && pc_resolve "git push"; rc=$?; echo "files=[$PC_FILES] upstream=[$PC_UPSTREAM]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 2 ] && grep -q "^files=\[\] upstream=\[\]" "$TMPROOT/rc"; then ok
+else no "a new branch with no upstream on a commit the remote holds should return 2 with no files, got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+
 # A listing git FAILED is not a push carrying nothing (claude-config#2349): it returned 1 or 2 like
 # one, and the suite deadline check in scanners-before-push.sh judged nothing and let an unarmed
 # suite through. It is 3, with PC_LIST_FAILED naming the listing, whatever else was read: files the
