@@ -3030,7 +3030,13 @@ The three objections, answered. Opting in: the call is one line per gate, and th
 every hook for a base reader with no such line before it, with that hook's own time limit, so a
 gate added without it fails a test. The judge asked twice: accepted, since it happens only where
 the readings differ. The time limit: the two runs share the gate's one limit, each stopped at what
-is left, and a run that is stopped is a refusal that says so. A run by short names that ends on an
+is left, and a run that is stopped is a refusal that says so. Each run is told what is left when it
+starts. The Linux sections gate has a budget of its own for its Linux run, and a budget longer than
+what is left ends in the stop, which refuses a push on which nothing failed, so its run by full
+names takes its budget from that number. Its run by short names keeps the single run's budget: a
+shorter one would let through, as not judged, what a single run has time to see fail. So when the
+run by short names is slow, the run by full names is the one that goes short, and says so. A run
+by short names that ends on an
 error which is not a refusal (any exit but 0 and 2, which Claude Code lets past) does not end the
 judging: the run by full names is still made, and its refusal stands over that error.
 

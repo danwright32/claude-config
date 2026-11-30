@@ -4885,6 +4885,20 @@ either, and is said the same way, UNMEASURED with its exit code, rather than let
 long a Linux run takes is not measured on this Mac, whose docker daemon was not running on
 2026-10-29, so 240 is a setting.
 
+Where the base of a push reads two ways the gate runs once under each reading inside those same
+300 seconds (#3906, described further down). The run by short names is the gate as a single run
+and keeps the 240 second budget, so whatever a single run has time to see fail on Linux is still
+refused. The run by full names comes second and is told what is left
+(`ps_reading_seconds`): its Linux run gets that less the 60 seconds kept for stopping a run and
+saying so (`_ls_after_run`), never more than the budget, and with no room none is started. A run
+cut short or never started stands down UNMEASURED and says so, as a single run past its budget
+does. It is not left to the shared limit to stop, which would refuse a push on which nothing failed
+on Linux. The price is paid only when the run by short names is slow: the run by full names then
+has less than a single run's budget, and a section slower than what is left is not judged here
+under that reading. Two full budgets would need a registered timeout of 600 seconds, and the
+timeout stays at 300. `test-linux-sections-before-push.sh` fails unless the budget and what is kept
+after it add up to the declared timeout.
+
 The readings are of the INSTALLED hooks, which is what a push waits on. A gate edited in this
 checkout costs nothing until it is installed (L423).
 
@@ -5176,7 +5190,10 @@ Whatever a gate keeps of a push (the Linux gate's count, the test and simplify g
 push gate ledger) is written through `ps_keep`, which sets a reading's writes aside so that only
 the answering reading's are written: one push, one record. Both runs share the gate's one time
 limit, and a run that cannot be started or does not finish is a refusal that says so, never a pass,
-unless the other reading had already refused. `test-base-readings.sh` fails a hook that reads
+unless the other reading had already refused. Each run is told what is left of the limit when it
+starts (`ps_reading_seconds`), so a gate with a long wait of its own can end that wait itself
+instead of being stopped in it; the Linux sections gate does. `test-base-readings.sh` fails a hook
+that reads
 a base without that call. What it costs, only in a checkout where the readings differ: the gate's
 work is done twice, a model judge asked twice included, and that covers the first push of a
 repository nothing has been fetched into. `ps_on_default_branch` answers yes only when both readings

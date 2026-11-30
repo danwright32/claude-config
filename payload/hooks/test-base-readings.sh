@@ -165,6 +165,16 @@ is "$(asked PS_BASE_READING="short:1" bash "$T/ask.sh")" "not short" "a reading 
 is "$(asked bash "$T/tell.sh" "$T/ask.sh")" "short" "a reading named by the parent is believed"
 is "$(asked bash "$T/tell.sh" "$T/pass.sh")" "not short" "a process the run starts that does not load the library hands the reading no further"
 is "$(asked bash "$T/tell.sh" "$T/load.sh")" "not short" "a process the short run starts is not told it is a reading, even when it loads the library"
+# How long a run has is told beside which reading it is, and believed only with it: ask-seconds.sh
+# says the number its process was told, and tell-seconds.sh starts it as tell.sh does, with a number.
+printf '%s\n' '. "$BR_LIB"' 'ps_reading_seconds || echo nothing' > "$T/ask-seconds.sh"
+printf '%s\n' 'PS_BASE_READING="full:$$" PS_BASE_SECONDS="$2" bash "$1"' 'true' > "$T/tell-seconds.sh"
+is "$(asked bash "$T/tell-seconds.sh" "$T/ask-seconds.sh" 44 2>&1)" 44 "the seconds a run has are believed from the parent that names its reading"
+is "$(asked bash "$T/tell-seconds.sh" "$T/ask-seconds.sh" 0 2>&1)" 0 "no seconds left is a number too, and is told"
+is "$(asked bash "$T/tell-seconds.sh" "$T/ask-seconds.sh" soon 2>&1)" nothing "seconds that are not a whole number are no number"
+is "$(asked bash "$T/tell-seconds.sh" "$T/ask-seconds.sh" "" 2>&1)" nothing "a reading told no number has none"
+is "$(asked PS_BASE_READING="full:1" PS_BASE_SECONDS=44 bash "$T/ask-seconds.sh" 2>&1)" nothing "seconds named beside a reading that is not believed are not believed"
+is "$(asked PS_BASE_SECONDS=44 bash "$T/ask-seconds.sh" 2>&1)" nothing "seconds named with no reading are not believed"
 
 # ---- 5. the two runs ----
 cat > "$T/hook.sh" <<'HOOK'
@@ -176,6 +186,9 @@ cd "$BR_REPO" || exit 9
 ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
+[ -z "${BR_TOLD-}" ] || echo "$mode $(ps_reading_seconds || echo nothing)" >> "$BR_TOLD"
+# A pause goes on until the clock has moved two whole seconds, however long that takes.
+case " ${BR_PAUSE:-} " in *" $mode "*) p=$SECONDS; while [ $(( SECONDS - p )) -lt 2 ]; do sleep 1; done ;; esac
 if [ -n "${BR_KEEP-}" ]; then
   echo "kept $mode" | ps_keep append "$BR_KEEP" || echo "not kept $mode" >> "$BR_LOG"
   echo "count $mode" | ps_keep replace "$BR_KEEP.count" || echo "count not kept $mode" >> "$BR_LOG"
@@ -329,6 +342,20 @@ is "$RC" 2 "a reading stopped at the time limit refuses"
 is "$(kept late)" "" "and nothing is kept of a push that no reading answered for"
 run_hook "$LOCAL" BR_KEEP="$K/nowhere/deep/file"
 is "$LOG" "ran short,not kept short,count not kept short,ran full,not kept full,count not kept full," "a record with nowhere to be written fails in the run that keeps it, so the gate can say so"
+
+# ---- 5d. each run is told how long it has ----
+# What is left of the limit when the run starts, which is where its stop is set, so a gate with a
+# wait of its own can size that wait instead of being stopped in it. The limit is far past anything
+# the two runs take, so the bounds hold however slowly a run starts, and the run by short names
+# waits until the clock has moved two seconds.
+told() { awk -v m="$1" '$1 == m { print $2 }' "$T/told" 2>/dev/null; }
+whole() { case "$1" in ''|*[!0-9]*) printf '%s' -1 ;; *) printf '%s' "$1" ;; esac; }
+rm -f "$T/told"; run_hook "$CONTROL" BR_TOLD="$T/told"
+is "$(told one)" nothing "a run that is not a reading is told no number of seconds"
+rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told" BR_PAUSE=short
+ts="$(whole "$(told short)")"; tf="$(whole "$(told full)")"
+if [ "$ts" -ge 600 ] && [ "$ts" -le 997 ]; then ok; else no "of a limit of 1000 seconds the run by short names is told what is left when it starts: got [$(told short)]"; fi
+if [ "$tf" -ge 600 ] && [ "$tf" -le $(( ts - 2 )) ]; then ok; else no "the run by full names is told what the run by short names left, two seconds or more under its [$(told short)]: got [$(told full)]"; fi
 
 # ---- 6. what a refusal says ----
 run_hook "$LOCAL" BR_REFUSE=short

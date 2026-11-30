@@ -458,8 +458,9 @@ ps__run_reading() {   # $1 = first | second, a reading of the command, or short 
   local rc
   case "$1" in
     # A run under one reading of the base is told which reading of the command its parent is
-    # judging, so it does not start those two again, and which hook's reading it is.
-    short|full) PS_BASE_READING="$1:$$" PS_BASE_KEPT="$3/kept.$1" PS_BASE_SPLIT_OF="$2" PS_READING="${PS__READING:+$PS__READING:$$}" \
+    # judging, so it does not start those two again, which hook's reading it is, and the seconds
+    # it has before its stop.
+    short|full) PS_BASE_READING="$1:$$" PS_BASE_KEPT="$3/kept.$1" PS_BASE_SECONDS="${4-}" PS_BASE_SPLIT_OF="$2" PS_READING="${PS__READING:+$PS__READING:$$}" \
       "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" & ;;
     *) PS_READING="$1:$$" "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" & ;;
   esac
@@ -2153,17 +2154,30 @@ ps__full_pending_base() {   # $1 = the base ref
 # names this process's parent, so the same words in any other process's environment change nothing,
 # and it is taken out of the environment once read, so nothing this run starts is told it is a
 # reading. Every place the two readings differ asks ps_reading_short.
+#
+# A run that is a reading is also told how many seconds it has, which is what was left of the
+# hook's time limit when it started and where its stop is set (PS_BASE_SECONDS, believed only with
+# the reading). ps_reading_seconds prints the number, and returns 1 in a run that was told none. A
+# gate with a long wait of its own asks it, so that it can end the wait itself and say what it did
+# not judge: stopped in the wait, the run is a reading that was not judged, which refuses the push.
 if [ "${PS__BASE_READING_OF-}" != "$$" ]; then
-  PS__BASE_READING=""; PS__KEPT=""
+  PS__BASE_READING=""; PS__KEPT=""; PS__BASE_TOLD=""
   case "${PS_BASE_READING-}" in
     "short:$PPID") PS__BASE_READING=short ;;
     "full:$PPID") PS__BASE_READING=full ;;
   esac
-  [ -z "$PS__BASE_READING" ] || PS__KEPT="${PS_BASE_KEPT-}"
-  unset PS_BASE_READING PS_BASE_KEPT PS_BASE_BOTH
+  if [ -n "$PS__BASE_READING" ]; then
+    PS__KEPT="${PS_BASE_KEPT-}"
+    case "${PS_BASE_SECONDS-}" in
+      ''|*[!0-9]*|0?*) ;;
+      *) PS__BASE_TOLD="$PS_BASE_SECONDS" ;;
+    esac
+  fi
+  unset PS_BASE_READING PS_BASE_KEPT PS_BASE_BOTH PS_BASE_SECONDS
   PS__BASE_READING_OF=$$
 fi
 ps_reading_short() { [ "${PS__BASE_READING-}" = short ]; }
+ps_reading_seconds() { [ -n "${PS__BASE_TOLD-}" ] || return 1; printf '%s' "$PS__BASE_TOLD"; }
 
 # ps_keep append|replace <file>, with what to write on standard input.
 # How a gate writes anything it keeps of a push: a count, a line in a record, a stamp. A push that
@@ -2373,8 +2387,9 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # that runs after the command, which has nothing left to refuse and reads by full names alone.
 # Otherwise it runs the hook's own file once under each reading, by short names and then by full
 # names, and never returns. The two share the hook's time limit, each stopped at what is left of
-# it, and a run that could not be started or did not finish is a refusal (ps__readings_blocked)
-# unless the other reading had refused already, whose refusal then stands.
+# it and told that number (ps_reading_seconds), and a run that could not be started or did not
+# finish is a refusal (ps__readings_blocked) unless the other reading had refused already, whose
+# refusal then stands.
 #
 # One reading is the answer, and three things are always that one reading's: the words reported,
 # the note under a refusal naming the reading and saying what the other answered, and whatever the

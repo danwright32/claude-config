@@ -592,24 +592,31 @@ fi
 #     origin/feature; for the shapes on the default branch's name it has no upstream, so the base
 #     is the remote's default branch.
 . "$DIR/lib/shadowed-base-fixture.sh"
+# Puts a mkrepo repository one commit ahead of what its remote holds: the remote tracking references
+# stay on the seed, the branch tracks origin/feature, and whatever the caller wrote since the seed
+# (its audit stand-in) is the branch's one change.
+s3906_ahead(){   # $1 = the repository
+  local seed
+  seed="$(git -C "$1" rev-parse HEAD)"
+  {
+    git -C "$1" branch -D origin/main
+    git -C "$1" remote add origin "$1-origin.git"
+    git -C "$1" update-ref refs/remotes/origin/main "$seed"
+    git -C "$1" update-ref refs/remotes/origin/feature "$seed"
+    git -C "$1" branch --set-upstream-to=origin/feature
+    git -C "$1" add -A
+    git -C "$1" -c user.email=p@l -c user.name=p commit -qm "the branch's change"
+  } >/dev/null 2>&1
+}
 for shape in $SBF_SHAPES; do
   R39="$(mkrepo "s3906-$shape" 0)"
-  s39_seed="$(git -C "$R39" rev-parse HEAD)"
-  {
-    git -C "$R39" branch -D origin/main
-    git -C "$R39" remote add origin "$TMPROOT/s3906-$shape-origin.git"
-    git -C "$R39" update-ref refs/remotes/origin/main "$s39_seed"
-    git -C "$R39" update-ref refs/remotes/origin/feature "$s39_seed"
-    git -C "$R39" branch --set-upstream-to=origin/feature
-    cat > "$R39/tests/audit-changed-sections.sh" <<'AUDIT'
+  cat > "$R39/tests/audit-changed-sections.sh" <<'AUDIT'
 #!/usr/bin/env bash
 echo "stub audit: against its base these changed: $(git diff --name-only "${1:-}" 2>/dev/null | tr '\n' ' ')"
 echo "  == LISTED alpha =="
 exit 1
 AUDIT
-    git -C "$R39" add -A
-    git -C "$R39" -c user.email=p@l -c user.name=p commit -qm "the branch's change"
-  } >/dev/null 2>&1
+  s3906_ahead "$R39"
   if sbf_apply "$R39" "$shape"; then check "#3906 $shape: fixture holds" ok
   else check "#3906 $shape: fixture holds" "the shape does not hold on this repository"; fi
   case "$shape" in master-branch|default-branch|default-tag) git -C "$R39" branch -q --unset-upstream >/dev/null 2>&1 ;; esac
@@ -617,6 +624,173 @@ AUDIT
   case "$OUT" in *"these changed:"*"tests/audit-changed-sections.sh"*) check "#3906 $shape: the audit is handed a base the branch's change shows against" ok ;;
                  *) check "#3906 $shape: the audit is handed a base the branch's change shows against" "rc=$RC out=$OUT" ;; esac
 done
+
+# --- a push judged under two readings of its base has two Linux runs in the one time limit
+#     (claude-config#3906). The run by short names keeps a single run's budget, so what a single
+#     run has time to see fail is still refused. The run by full names sizes its budget from the
+#     seconds it was told are left, less what the gate keeps for stopping a run and saying so. A
+#     run with no room, or cut short, is UNMEASURED and says so; it is never stopped by the limit
+#     into a refusal, and never a pass.
+#
+#     The stand-in is told which Linux runs never finish and which fail: those whose base shows
+#     nothing as changed (the run by short names here, whose base is the pushed commit), those
+#     whose base shows the branch's change (the run by full names), or both. A run that never
+#     finishes waits for a file nothing writes, so only a stop ends it; the ceiling and the folder
+#     check end one that a broken stop left behind.
+TWO_LOG="$TMPROOT/two.log"; TWO_NEVER="$TMPROOT/two.never"; TWO_FAIL="$TMPROOT/two.fail"
+two_audit(){   # $1 = the repository
+  cat > "$1/tests/audit-changed-sections.sh" <<AUDIT
+#!/usr/bin/env bash
+kind=unchanged
+[ -z "\$(git diff --name-only "\${1:-}" 2>/dev/null)" ] || kind=changed
+echo "started \$kind" >> "$TWO_LOG"
+case " \$(cat "$TWO_NEVER" 2>/dev/null) " in
+  *" \$kind "*)
+    n=0; while [ -d "$TMPROOT" ] && [ ! -e "$TWO_LOG.release" ] && [ "\$n" -lt 60 ]; do sleep 1; n=\$((n + 1)); done
+    echo "never stopped \$kind" >> "$TWO_LOG" ;;
+esac
+case " \$(cat "$TWO_FAIL" 2>/dev/null) " in
+  *" \$kind "*) echo "  == LISTED alpha == failed under \$kind"; exit 1 ;;
+esac
+echo "  == LISTED alpha == ran on its own and passed"
+exit 0
+AUDIT
+}
+# The hook with variables set for its process alone, its clock among them: bash starts SECONDS from
+# the environment, so SECONDS=230 is a hook that has spent 230 of its seconds, with no waiting.
+runwith(){   # $1 = repo   $2 = the command   then VAR=value for the hook   -> fills $OUT and $RC
+  local repo="$1" command="$2"; shift 2
+  : > "$TWO_LOG"
+  printf '{"tool_name":"Bash","tool_input":{"command":%s},"cwd":%s}' \
+    "$(printf '%s' "$command" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+    "$(printf '%s' "$repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+    | env SYNC_DOCKER="$TMPROOT/docker-stub" "$@" bash "$HOOK" > "$OUTFILE" 2>&1
+  RC=$?
+  OUT="$(cat "$OUTFILE" 2>/dev/null || true)"
+}
+# One run of the hook as ps_base_readings starts it: this script names its own process as the
+# parent of a run under a reading, with the seconds that run has and the folder its writes are set
+# aside in.
+cat > "$TMPROOT/as-reading.sh" <<'TELL'
+#!/usr/bin/env bash
+PS_BASE_READING="$1:$$" PS_BASE_SECONDS="$2" PS_BASE_KEPT="$3" bash "$4"
+exit $?
+TELL
+as_reading(){   # $1 = repo   $2 = short | full   $3 = the seconds it is told   then VAR=value   -> $OUT, $RC, $KEPT
+  local repo="$1" reading="$2" told="$3"; shift 3
+  : > "$TWO_LOG"; : > "$DOCKLOG"
+  KEPT="$TMPROOT/kept-$reading-$told"; rm -rf "$KEPT"; mkdir -p "$KEPT"
+  printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":%s}' \
+    "$(printf '%s' "$repo" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" \
+    | env SYNC_DOCKER="$TMPROOT/docker-stub" "$@" bash "$TMPROOT/as-reading.sh" "$reading" "$told" "$KEPT" "$HOOK" > "$OUTFILE" 2>&1
+  RC=$?
+  OUT="$(cat "$OUTFILE" 2>/dev/null || true)"
+}
+two_check(){   # $1 = the row   $2 = ok, or what was wrong
+  check "#3906 two readings, $1" "$2"
+}
+has_text(){ case "$1" in *"$2"*) printf ok ;; *) printf 'no [%s] in: %s' "$2" "${1:0:900}" ;; esac; }
+no_text(){ case "$1" in *"$2"*) printf '[%s] is in: %s' "$2" "${1:0:900}" ;; *) printf ok ;; esac; }
+two_state(){ export LINUX_SECTIONS_STATE_DIR="$TMPROOT/linux-state-$1"; rm -rf "$LINUX_SECTIONS_STATE_DIR"; }
+_old_state="$LINUX_SECTIONS_STATE_DIR"
+
+# One run by full names, told how long it has.
+R40="$(mkrepo two-one 0)"; two_audit "$R40"; s3906_ahead "$R40"
+printf '' > "$TWO_FAIL"
+printf 'unchanged changed' > "$TWO_NEVER"
+two_state told62; as_reading "$R40" full 62
+two_check "a run by full names told 62 seconds lets the push through" "$([ "$RC" -eq 0 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "told 62 seconds: its Linux run is given the 2 left after what the gate keeps" "$(has_text "$OUT" 'did not finish in 2 seconds')"
+two_check "told 62 seconds: and a run cut short there is UNMEASURED" "$(has_text "$OUT" 'UNMEASURED')"
+two_check "told 62 seconds: and it says the seconds were what the other run left" "$(has_text "$OUT" 'gives the base of the push two readings')"
+two_check "told 62 seconds: and the run was ended by the gate's own stop" "$(no_text "$(cat "$TWO_LOG")" 'never stopped')"
+two_check "told 62 seconds: and what it sets aside to keep says Linux did not judge the push" "$(grep -r -l 'stood-down' "$KEPT" >/dev/null 2>&1 && printf ok || printf 'kept: %s' "$(ls "$KEPT" | tr '\n' ' ')")"
+two_state told60; as_reading "$R40" full 60
+two_check "a run by full names told 60 seconds, all of which the gate keeps, lets the push through" "$([ "$RC" -eq 0 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "told 60 seconds: it says no Linux run was started" "$(has_text "$OUT" 'no Linux run was started')"
+two_check "told 60 seconds: and that this is UNMEASURED" "$(has_text "$OUT" 'UNMEASURED')"
+two_check "told 60 seconds: and no Linux run was started" "$(no_text "$(cat "$TWO_LOG")" 'started')"
+two_check "told 60 seconds: and what it sets aside to keep says Linux did not judge the push" "$(grep -r -l 'stood-down' "$KEPT" >/dev/null 2>&1 && printf ok || printf 'kept: %s' "$(ls "$KEPT" | tr '\n' ' ')")"
+_sm40="$(printf '%s\n' "$OUT" | awk '/^\{/' | python3 -c 'import json, sys
+for l in sys.stdin:
+    print(json.loads(l).get("systemMessage", ""))' 2>/dev/null)"
+two_check "told 60 seconds: and says it where a person sees it, a systemMessage" "$(has_text "$_sm40" 'UNMEASURED')"
+two_state told0; as_reading "$R40" full 0
+two_check "a run by full names told it has no seconds starts no Linux run and says UNMEASURED" "$([ "$RC" -eq 0 ] && has_text "$OUT" 'no Linux run was started' || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_state told300; as_reading "$R40" full 300 LINUX_SECTIONS_BUDGET_SECONDS=2
+two_check "a run by full names told more than the budget it was set keeps the budget it was set" "$(has_text "$OUT" 'did not finish in 2 seconds')"
+two_check "and does not say the other run left it short" "$(no_text "$OUT" 'gives the base of the push two readings')"
+# The run by short names is the gate as a single run: told a number that leaves a run by full
+# names no room, it still makes its Linux run, with the budget it was set.
+two_state short30; as_reading "$R40" short 30 LINUX_SECTIONS_BUDGET_SECONDS=2
+two_check "a run by short names told 30 seconds still starts its Linux run" "$(has_text "$(cat "$TWO_LOG")" 'started')"
+two_check "short names, told 30 seconds: and keeps the budget it was set" "$(has_text "$OUT" 'did not finish in 2 seconds')"
+two_check "short names, told 30 seconds: and does not say the other run left it short" "$(no_text "$OUT" 'gives the base of the push two readings')"
+printf '' > "$TWO_NEVER"
+two_state told200; as_reading "$R40" full 200
+two_check "a run by full names told 200 seconds whose Linux run passes says nothing and lets the push through" "$([ "$RC" -eq 0 ] && [ -z "$OUT" ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "told 200 seconds: and what it sets aside to keep says Linux judged the push" "$(grep -r -l 'judged$' "$KEPT" >/dev/null 2>&1 && printf ok || printf 'kept: %s' "$(ls "$KEPT" | tr '\n' ' ')")"
+
+# The two runs together, on a checkout whose base reads two ways, the hook's clock set.
+R41="$(mkrepo two-both 0)"; two_audit "$R41"; s3906_ahead "$R41"
+if sbf_apply "$R41" default-branch; then two_check "fixture holds" ok; else two_check "fixture holds" "the shape does not hold on this repository"; fi
+git -C "$R41" branch -q --unset-upstream >/dev/null 2>&1
+printf '' > "$TWO_NEVER"
+two_state both-pass; runwith "$R41" 'git push'
+two_check "with time for both, each reading has its Linux run and the push is let through with nothing to say" "$([ "$RC" -eq 0 ] && [ -z "$OUT" ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "with time for both: the run by short names, whose base shows nothing as changed, was made" "$(has_text "$(cat "$TWO_LOG")" 'started unchanged')"
+two_check "with time for both: and the run by full names, whose base shows the branch's change" "$(has_text "$(cat "$TWO_LOG")" 'started changed')"
+# 230 of the 300 seconds spent, and the Linux run by full names never finishes: it is cut at what
+# is left and UNMEASURED, where a budget of its own would outlast the limit and refuse the push.
+printf 'changed' > "$TWO_NEVER"
+two_state late-full; runwith "$R41" 'git push' SECONDS=230
+two_check "a Linux run by full names that cannot finish in what is left: the push is let through" "$([ "$RC" -eq 0 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "what is left, full names: and it is said to be UNMEASURED" "$(has_text "$OUT" 'UNMEASURED')"
+two_check "what is left, full names: and the limit did not stop a reading into a refusal" "$(no_text "$OUT" 'BLOCKED')"
+two_check "what is left, full names: and the run was ended by the gate's own stop" "$(no_text "$(cat "$TWO_LOG")" 'never stopped')"
+two_check "what is left, full names: and the record says Linux did not judge the push" "$(grep -q 'stood-down' "$LINUX_SECTIONS_STATE_DIR"/* 2>/dev/null && printf ok || printf 'record: %s' "$(cat "$LINUX_SECTIONS_STATE_DIR"/* 2>/dev/null | tr '\n' ' ')")"
+two_check "what is left, full names: and counts one push, not two" "$(grep -q -x 'with_sections: 1' "$LINUX_SECTIONS_STATE_DIR"/* 2>/dev/null && printf ok || printf 'record: %s' "$(cat "$LINUX_SECTIONS_STATE_DIR"/* 2>/dev/null | tr '\n' ' ')")"
+# 270 spent: the run by full names has no room for a Linux run after what the gate keeps.
+two_state late-none; runwith "$R41" 'git push' SECONDS=270
+two_check "no room for the run by full names: the push is let through" "$([ "$RC" -eq 0 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "no room, full names: and it says no Linux run was started" "$(has_text "$OUT" 'no Linux run was started')"
+two_check "no room, full names: and that this is UNMEASURED" "$(has_text "$OUT" 'UNMEASURED')"
+two_check "no room, full names: the run by short names made its Linux run" "$(has_text "$(cat "$TWO_LOG")" 'started unchanged')"
+two_check "no room, full names: and the run by full names made none" "$(no_text "$(cat "$TWO_LOG")" 'started changed')"
+# What a single run refuses is still refused: a section that fails on Linux under the reading by
+# short names, with the run by full names left no room to judge anything.
+printf '' > "$TWO_NEVER"; printf 'unchanged changed' > "$TWO_FAIL"
+two_state late-fail; runwith "$R41" 'git push' SECONDS=270
+two_check "a section failing by short names, no room by full names: the push is refused" "$([ "$RC" -eq 2 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "failing by short names: and the refusal is the gate's own, of a section that fails on Linux" "$(has_text "$OUT" 'FAILS on Linux')"
+printf '' > "$TWO_FAIL"
+# A run that judged nothing is never the push judged clean: the Linux run by short names is cut at
+# its budget, the run by full names passes with nothing to say, and the notice and the record are
+# still those of a push Linux did not judge under one of its readings.
+printf 'unchanged' > "$TWO_NEVER"
+two_state short-unmeasured; runwith "$R41" 'git push' LINUX_SECTIONS_BUDGET_SECONDS=2
+two_check "short names UNMEASURED, full names passed: the push is let through" "$([ "$RC" -eq 0 ] && printf ok || printf 'rc=%s out=%s' "$RC" "$OUT")"
+two_check "short names UNMEASURED, full names passed: the Linux run by full names was made" "$(has_text "$(cat "$TWO_LOG")" 'started changed')"
+two_check "short names UNMEASURED, full names passed: the notice still says UNMEASURED" "$(has_text "$OUT" 'UNMEASURED')"
+two_check "short names UNMEASURED, full names passed: and the record does not count the push as judged" "$(grep -q -x 'judged: 0' "$LINUX_SECTIONS_STATE_DIR"/* 2>/dev/null && printf ok || printf 'record: %s' "$(cat "$LINUX_SECTIONS_STATE_DIR"/* 2>/dev/null | tr '\n' ' ')")"
+export LINUX_SECTIONS_STATE_DIR="$_old_state"
+: > "$TWO_LOG.release"
+
+# The pair of runs against the declared timeout. What the run by full names keeps after its Linux
+# run is what a single run's default budget leaves of the timeout, so the second of two runs ends
+# as far inside the limit as a single run does. Read from the hook and the registration, so moving
+# the budget, what is kept or the timeout without the others fails here. The rows above hold the
+# other half: the run by full names gives its Linux run what it was told is left, less that number.
+if [ -n "$_reg" ]; then
+  _kept="$(sed -n 's/^_ls_after_run=\([0-9][0-9]*\)$/\1/p' "$HOOK")"
+  if [ -n "$_declared" ] && [ -n "$_default" ] && [ -n "$_kept" ] && [ $(( _default + _kept )) -eq "$_declared" ]; then
+    two_check "the default budget and what is kept after a Linux run add up to the declared hook timeout" ok
+  else
+    two_check "the default budget and what is kept after a Linux run add up to the declared hook timeout" "budget=${_default:-unread} kept=${_kept:-unread} timeout=${_declared:-unread}"
+  fi
+else
+  echo "SUITE-PART-UNMEASURED the linux gate's pair of runs against its declared timeout: no hooks block beside this copy of the hooks"
+fi
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
