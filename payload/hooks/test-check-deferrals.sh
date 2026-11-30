@@ -742,6 +742,73 @@ want_rc 2 "#3908 the same push is refused with a merge driver set that writes th
 want_says "src/shared.ts:3: for now:" "#3908 and the refusal still names the branch's own line"
 case "$MSG" in *guide/old.md*) check "#3908 main's line is still set apart" "said: ${MSG:0:300}" ;; *) check "#3908 main's line is still set apart" ok ;; esac
 
+# The checkout is asked for its merge too, only to compare (claude-config#3939). Main's hooks judge
+# from the checkout's merge, so a local merge driver that drops lines, or fails, makes them blame
+# the branch for a line it did not write: one the first commit already held, or one of main's own.
+# A gate that asked git alone and nothing else allowed those pushes. Each file the two merges give
+# differently is read whole, so what is set locally adds to what is judged and takes nothing away.
+BASE_DEFERRAL="// the old lock is good enough for now"
+W="$(mmf_repo "$WORK/m3939d" both guide/new.md $'# New guide\n' src/shared.ts "$BASE_DEFERRAL" "$BASE_DEFERRAL")"
+if mmf_built "$W" guide/new.md && [ "$(sed -n 3p "$W/src/shared.ts" 2>/dev/null)" = "$BASE_DEFERRAL" ] \
+   && [ "$(git -C "$W" show '@{u}:src/shared.ts' 2>/dev/null | sed -n 3p)" = "$BASE_DEFERRAL" ]; then check "#3939 dropping driver fixture builds" ok
+else check "#3939 dropping driver fixture builds" "the pushed commit and HEAD must both hold the first commit's deferral in src/shared.ts, which both sides changed"; fi
+run_push "$W" "git push"
+want_rc 0 "#3939 control: a deferral the first commit already held, in a file both sides changed, is not this push's"
+mmf_dropping_driver "$W" src/shared.ts "good enough for now"
+DROPPED="$(mmf_checkout_merge_file "$W" src/shared.ts)"
+case "$DROPPED" in
+  *"good enough for now"*|"") check "#3939 the dropping driver answers git's plain merge" "the checkout's merge was meant to lack the deferral" ;;
+  *) check "#3939 the dropping driver answers git's plain merge" ok ;;
+esac
+run_push "$W" "git push"
+want_rc 2 "#3939 a merge driver that drops the line from the checkout's merge: the push is refused, as main's hooks refuse it"
+want_says "src/shared.ts:3: for now:" "#3939 with the dropping driver the refusal names the line main's hooks name"
+want_says "read whole" "#3939 with the dropping driver the refusal says the file is read whole, and why"
+mmf_index_hook "$W"; mmf_index_watcher "$W"
+if mmf_index_hook_answers "$W"; then check "#3939 dropping driver and index hook fixture builds" ok
+else check "#3939 dropping driver and index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 the dropping driver, a hook that rewrites every index and a watcher: the push is refused all the same"
+want_says "src/shared.ts:3: for now:" "#3939 with the hook file there too the refusal names the same line"
+
+MAIN_NINE="// good enough for now, a line of main's own"
+W="$(mmf_repo "$WORK/m3939f" both guide/new.md $'# New guide\n' src/shared.ts "shared line 3" "shared line 3" "" "" "$MAIN_NINE")"
+if mmf_built "$W" guide/new.md && [ "$(sed -n 9p "$W/src/shared.ts" 2>/dev/null)" = "$MAIN_NINE" ] \
+   && [ "$(git -C "$W" show '@{u}:src/shared.ts' 2>/dev/null | sed -n 9p)" = "shared line 9" ]; then check "#3939 failing driver fixture builds" ok
+else check "#3939 failing driver fixture builds" "main's own edit of src/shared.ts, which both sides changed, must hold the deferral, and the pushed commit must not"; fi
+run_push "$W" "git push"
+want_rc 0 "#3939 control: a deferral in main's own edit of a file both sides changed is set apart"
+mmf_failing_driver "$W" src/shared.ts
+KEPT="$(mmf_checkout_merge_file "$W" src/shared.ts)"
+case "$KEPT" in
+  *"good enough for now"*|"") check "#3939 the failing driver answers git's plain merge" "the checkout's merge was meant to keep the pushed file, without main's line" ;;
+  *) check "#3939 the failing driver answers git's plain merge" ok ;;
+esac
+run_push "$W" "git push"
+want_rc 2 "#3939 a merge driver that fails: the push is refused, as main's hooks refuse it"
+want_says "src/shared.ts:9: for now:" "#3939 with the failing driver the refusal names the line main's hooks name"
+want_says "read whole" "#3939 with the failing driver the refusal says the file is read whole, and why"
+mmf_index_hook "$W"; mmf_index_watcher "$W"
+if mmf_index_hook_answers "$W"; then check "#3939 failing driver and index hook fixture builds" ok
+else check "#3939 failing driver and index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 the failing driver, a hook that rewrites every index and a watcher: the push is refused all the same"
+want_says "src/shared.ts:9: for now:" "#3939 with the hook file there too the refusal names the same line"
+
+# The merge asked alone answers and the checkout's cannot be asked. Nothing says the two agree, so
+# the push is judged as where git cannot be asked alone: main's lines are read as the branch's.
+W="$(mk_merged_main m3939x clean)"
+mkdir -p "$WORK/here-fails"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "$@"; do [ "$a" = merge-tree ] && exit 128; done ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/here-fails/git"; chmod +x "$WORK/here-fails/git"
+if mmf_built "$W" guide/old.md; then check "#3939 checkout merge fails fixture builds" ok
+else check "#3939 checkout merge fails fixture builds" "the branch must hold main's guide through one merge"; fi
+run_push "$W" "git push"
+want_rc 0 "#3939 control: the push that only merged main is allowed where both merges can be asked"
+run_push "$W" "git push" "PATH=$WORK/here-fails:$PATH"
+want_rc 2 "#3939 the same push is refused where the checkout's merge cannot be asked, never read as no difference"
+want_says "guide/old.md:2: for now:" "#3939 with the checkout's merge failing main's line is read as the branch's"
+want_says "asked in this checkout" "#3939 with the checkout's merge failing the refusal says why the push is judged more strictly"
+
 # Where git cannot be asked alone for that merge, judging the range whole is not enough. Main
 # takes a deferral out of old/keep.ts and the branch's merge commit puts
 # it back: the pushed commit held the line and so does HEAD, so no diff between those two has it,

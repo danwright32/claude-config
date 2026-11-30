@@ -1488,8 +1488,15 @@ MAIN_LINE="$(sed -n 9p "$W/lib/nine.js" 2>/dev/null)"
 PUSHED_NINE="$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null)"
 if [ -n "$MAIN_LINE" ] && [ -n "$PUSHED_NINE" ] && [ "$MAIN_LINE" != "$(sed -n 9p <<< "$PUSHED_NINE")" ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 fixture: line 9 of lib/nine.js must be a line the merge of main brought, which the pushed commit does not hold"; fi
-if [ -f "$JUDGE_LOG/call.1" ] && ! grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
-else fail=$((fail+1)); echo "FAIL: #3908 with the merge driver set the judge was shown main's line, which should be set apart (or the judge was never called)"; fi
+# With nothing set, main's line is set apart: the judge of the first run above was not shown it.
+if [ -f "$TMPROOT/judge-log-3908a/call.1" ] && ! grep -qF "$MAIN_LINE" "$TMPROOT/judge-log-3908a/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3908 with nothing set the judge was shown main's line, which should be set apart (or the judge was never called)"; fi
+# With the driver set, the checkout's merge and the one asked alone give lib/nine.js differently,
+# so the file is read whole (claude-config#3939): the judge is shown main's line in it as well.
+# What is set locally adds to what is judged.
+if [ -f "$JUDGE_LOG/call.1" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the merge driver set, the file the two merges give differently was meant to be read whole, main's line in it included (or the judge was never called)"; fi
+want_stderr "read whole" "#3939 with the merge driver set the refusal says the file is read whole, and why"
 # The control for that absence: the same history with no default branch known, where main's
 # changes cannot be set apart, so the judge is shown main's line and the same search finds it.
 JUDGE_LOG="$TMPROOT/judge-log-3908c"; mkdir -p "$JUDGE_LOG"
@@ -1507,6 +1514,39 @@ if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"
 else fail=$((fail+1)); echo "FAIL: #3908 control: with no default branch known the judge was not shown the branch's own line (or never called): [$ERR]"; fi
 if [ -f "$JUDGE_LOG/call.1" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
+
+# A local merge driver that drops a line from the checkout's merge (claude-config#3939). Main's
+# hooks judge from that merge, so they show the judge a line the first commit already held as if
+# this push added it. A gate that asked git alone and nothing else showed the judge nothing and
+# allowed a push main's hooks refuse. The file the two merges give differently is read whole.
+DROP_RULES="$TMPROOT/judge-rules-3939d"
+printf 'shared line 5\t%s\n' '{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"lib/nine.js line 5 has no test\"]}"}' > "$DROP_RULES"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "shared line 3" tests/nine.test.js
+if mmf_both_built "$W" lib/nine.js "shared line 3" && [ "$(git -C "$W" show '@{u}:lib/nine.js' 2>/dev/null | sed -n 5p)" = "shared line 5" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the pushed commit and HEAD must both hold line 5 of lib/nine.js, which both sides changed, through one clean merge"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939d1"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#3939 control: a push that only merged main, with nothing set, is allowed"
+mmf_dropping_driver "$W" lib/nine.js "shared line 5"
+DROPPED_NINE="$(mmf_checkout_merge_file "$W" lib/nine.js)"
+case "$DROPPED_NINE" in
+  *"shared line 5"*|"") fail=$((fail+1)); echo "FAIL: #3939 fixture: the merge driver was meant to make the checkout's merge lack line 5 of lib/nine.js" ;;
+  *) pass=$((pass+1)) ;;
+esac
+JUDGE_LOG="$TMPROOT/judge-log-3939d2"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 a merge driver that drops a line from the checkout's merge: the push is refused, as main's hooks refuse it"
+want_stderr "read whole" "#3939 with the dropping driver the refusal says the file is read whole, and why"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "shared line 5" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver the judge was not shown the line main's hooks show it (or never called)"; fi
+mmf_index_hook "$W"
+if mmf_index_hook_answers "$W"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939d3"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$DROP_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3939 the dropping driver and a hook that rewrites every index: the push is refused all the same"
+if [ -f "$JUDGE_LOG/call.1" ] && grep -q "shared line 5" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 with the dropping driver and the hook file the judge was not shown the same line (or never called)"; fi
 
 # A post-index-change hook the checkout holds, which makes every index git writes there hold
 # HEAD's tree. Where git cannot be asked alone, the tree the push is judged from was built through

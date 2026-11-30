@@ -9,8 +9,10 @@
 # edit to lib/shared.js, and the line its resolution of the conflict added to lib/conf.js.
 #
 # Each case sets one local thing, shows that git asked plainly in that repository no longer gives
-# the plain answer (so the case is about something, L1), and then wants the shared answer to be
-# the plain one all the same.
+# the plain answer (so the case is about something, L1), and then wants the tree the gates judge
+# from to be the plain merge, built by git asked alone, less each file the checkout's own merge
+# gives differently (claude-config#3939): the checkout is asked only to compare, so what is set
+# there can add a file to read whole and can take nothing away.
 set -uo pipefail
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
@@ -123,6 +125,27 @@ HEADC="$(git -C "$T/work" rev-parse --verify --quiet HEAD 2>/dev/null)"
 PLAIN_OUT="$(git -C "$T/work" merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"
 PLAIN="${PLAIN_OUT%%$'\n'*}"
 blob() { git -C "$1" --no-replace-objects rev-parse --verify --quiet "$2:$3" 2>/dev/null; }
+# The lines a gate reads as added when it diffs HEAD from a tree.
+added() { git -C "$1" --no-replace-objects diff --no-ext-diff --no-textconv --no-renames "$2" "$3" 2>/dev/null | grep '^+[^+]'; }
+# The first tree without each file that differs between it and the second: what the gates judge
+# from where the checkout's own merge is not the plain one. Built with an index of the suite's
+# own, by a route the library does not take.
+without_differing() {   # $1 = a repository  $2 = a tree  $3 = another tree
+  local idx="$TMPROOT/without.$RANDOM$RANDOM.index" t
+  GIT_INDEX_FILE="$idx" git -C "$1" --no-replace-objects read-tree "$2" 2>/dev/null || return 1
+  git -C "$1" --no-replace-objects diff-tree -r --no-renames --name-only -z "$2" "$3" 2>/dev/null \
+    | GIT_INDEX_FILE="$idx" git -C "$1" --no-replace-objects update-index --force-remove -z --stdin 2>/dev/null || return 1
+  t="$(GIT_INDEX_FILE="$idx" git -C "$1" --no-replace-objects write-tree 2>/dev/null)"
+  rm -f "$idx"
+  printf '%s' "$t"
+}
+missing_from() {   # $1 = lines  $2 = more lines: prints each line of the first that the second lacks
+  local l
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    case $'\n'"$2"$'\n' in *$'\n'"$l"$'\n'*) ;; *) printf '%s\n' "$l" ;; esac
+  done <<< "$1"
+}
 
 if [ -n "$START" ] && [ -n "$M" ] && [ -n "$PLAIN" ] \
    && [ "$(git -C "$T/work" rev-list --merges --count "$START..HEAD" 2>/dev/null)" = 1 ] \
@@ -145,7 +168,7 @@ EVIL='git show HEAD:lib/shared.js > %A'
 EVIL_CONF='git show HEAD:lib/conf.js > %A'
 envfile() { printf '%s\n' "$@" > ../env; }
 case_of() {
-  local id="$1" what="$2" kind="$3" setup="$4" root="$TMPROOT/case.$1" w out rc tree ans line
+  local id="$1" what="$2" kind="$3" setup="$4" root="$TMPROOT/case.$1" w out rc tree ans line err t want missing
   local -a vars=()
   w="$root/work"
   mkdir -p "$root/home"
@@ -170,11 +193,47 @@ case_of() {
     fails)
       if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then ok
       else no "#3908 $id fixture: $what was meant to make git's plain merge fail (exit $rc)"; fi ;;
+    garbled)
+      if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && ! git -C "$w" rev-parse --verify --quiet "$tree^{tree}" >/dev/null 2>&1; then ok
+      else no "#3939 $id fixture: $what was meant to make the first line git's plain merge prints something other than a tree (exit $rc, first line: ${tree:-none})"; fi ;;
   esac
 
-  ans="$(cd "$w" && env "${vars[@]}" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
-  if [ "$ans" = "apart $PLAIN $M" ]; then ok
-  else no "#3908 $id: with $what, the merge the gates read was not the plain one (wanted: apart ${PLAIN:0:12} ${M:0:12}; got: ${ans:-nothing})"; fi
+  ans="$(cd "$w" && env "${vars[@]}" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>"$root/err")"
+  err="$(cat "$root/err" 2>/dev/null)"
+  t="${ans#apart }"; t="${t%% *}"
+  CASE_ADD="$(added "$w" "$t" HEAD)"
+  # Whatever is set, the branch's own edit and its resolution are judged.
+  case "$ans" in
+    "apart "*" $M") ok ;;
+    *) no "#3908 $id: with $what, the answer names a tree to judge from and main's commit (got: ${ans:-nothing})" ;;
+  esac
+  case "$CASE_ADD" in *"OWN_EDIT"*"OWN_RES"*|*"OWN_RES"*"OWN_EDIT"*) ok ;; *) no "#3908 $id: with $what, the branch's own edit and its resolution are judged (the answer: ${ans:-nothing})" ;; esac
+  case "$kind" in
+    fails|garbled)
+      # The checkout's merge gave no tree to compare with, so nothing says the two agree: the push
+      # is judged as where git cannot be asked alone, and a file both sides changed is read whole.
+      case "$CASE_ADD" in *"+UNDO_LINE"*) ok ;; *) no "#3939 $id: with $what, the line the branch put back is judged (the answer: ${ans:-nothing})" ;; esac
+      case "$CASE_ADD" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 $id: with $what, a line the merge of main brought in is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+      case "$CASE_ADD" in *"+notes"*) ok ;; *) no "#3939 $id: with $what, a file only main added is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+      case "$CASE_ADD" in *"+export const s1 = 11;"*) ok ;; *) no "#3939 $id: with $what, a file both sides changed is read whole (the answer: ${ans:-nothing})" ;; esac
+      case "$err" in *"asked in this checkout"*"judged more strictly"*) ok ;; *) no "#3939 $id: with $what, the reason is given on standard error (got: ${err:-nothing})" ;; esac
+      return 0 ;;
+  esac
+  # The checkout's merge is asked only to compare: the tree is the plain merge, built by git asked
+  # alone, less each file the checkout's own merge gives differently, which is then read whole.
+  want="$(without_differing "$w" "$PLAIN" "$tree")"
+  if [ -n "$want" ] && [ "$want" != "$PLAIN" ] && [ "$ans" = "apart $want $M" ]; then ok
+  else no "#3939 $id: with $what, the gates read the plain merge less each file the checkout's own merge gives differently (wanted: apart ${want:0:12} ${M:0:12}; got: ${ans:-nothing})"; fi
+  # Main's hooks judge from the checkout's merge. Every line they read as added is read here too.
+  CASE_MAINS="$(added "$w" "$tree" HEAD)"
+  missing="$(missing_from "$CASE_MAINS" "$CASE_ADD")"
+  if [ -z "$missing" ]; then ok
+  else no "#3939 $id: with $what, a line the checkout's own merge shows as added is not judged: $missing"; fi
+  # And every line the plain merge shows: the checkout can add to what is judged, never take away.
+  missing="$(missing_from "$(added "$w" "$PLAIN" HEAD)" "$CASE_ADD")"
+  if [ -z "$missing" ]; then ok
+  else no "#3939 $id: with $what, a line the plain merge shows as added is not judged: $missing"; fi
+  case "$err" in *"read whole"*) ok ;; *) no "#3939 $id: with $what, standard error says which files are read whole and why (got: ${err:-nothing})" ;; esac
 }
 
 s_a01() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; }
@@ -213,6 +272,9 @@ s_f02() { printf '%s\n' "$M" > .git/info/grafts; }
 s_f03() { printf '%s %s\n' "$START" "$M" > ../grafts; envfile "GIT_GRAFT_FILE=$PWD/../grafts"; }
 s_f04() { printf '%s\n' "$M" > .git/shallow; }
 s_g04() { git config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil\n' > .git/info/attributes; envfile "GIT_DIR=$PWD/.git" "GIT_WORK_TREE=$PWD"; }
+s_k12() { mmf_dropping_driver . lib/shared.js 's5 = 5'; }
+s_k13() { mmf_failing_driver . lib/shared.js; }
+s_k14() { git config merge.loud.driver 'echo a line on standard output'; printf 'lib/shared.js merge=loud\n' > .git/info/attributes; }
 
 # The control: with nothing set, the shared answer is the plain merge. Without it every case below
 # could pass on an answer that was never the plain one.
@@ -246,7 +308,7 @@ case_of e02 "a replace ref putting HEAD in place of main's commit" hides s_e02
 case_of e03 "a replace ref under the namespace GIT_REPLACE_REF_BASE names" hides s_e03
 case_of e04 "a replace ref putting HEAD's file in place of the pushed one" hides s_e04
 # What git's own drivers and settings do to the merge: none hides the branch's change, each gives
-# a different tree, and the shared answer is the same on every Mac only if none is read.
+# a different tree, and each file it gives differently is read whole.
 case_of b01 "the union driver named in .git/info/attributes" differs s_b01
 case_of b02 "the merge attribute unset in .git/info/attributes" differs s_b02
 case_of b03 "the binary driver named in a .gitattributes in the working tree" differs s_b03
@@ -262,6 +324,20 @@ case_of f03 "the same graft in the file GIT_GRAFT_FILE names" differs s_f03
 # History cut by a local file though every commit is there: git asked plainly gives up.
 case_of f02 "a graft making main's commit a root" fails s_f02
 case_of f04 "a shallow file naming main's commit" fails s_f04
+# A local merge driver that makes main's hooks, which judge from the checkout's merge, blame the
+# branch for a line it did not write (claude-config#3939). Git asked alone runs no driver, so a
+# gate that asked nothing else allowed a push main's hooks refuse. The file is read whole instead.
+case_of k12 "a merge driver that drops a line both sides hold" differs s_k12
+case "$CASE_MAINS" in *"+export const s5 = 5;"*) ok ;; *) no "#3939 k12 fixture: the checkout's merge was meant to lack a line both sides hold, so main's hooks read it as added" ;; esac
+case "$(added "$T/work" "$PLAIN" HEAD)" in *"+export const s5 = 5;"*) no "#3939 k12 fixture: the plain merge was meant to hold that line already" ;; *) ok ;; esac
+case "$CASE_ADD" in *"+export const s5 = 5;"*) ok ;; *) no "#3939 k12: the line a dropping merge driver makes main's hooks blame the branch for is judged here too" ;; esac
+case_of k13 "a merge driver that fails" differs s_k13
+case "$CASE_MAINS" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 k13 fixture: the checkout's merge was meant to keep the pushed file, so main's hooks read main's own line as added" ;; esac
+case "$(added "$T/work" "$PLAIN" HEAD)" in *"+export const s8 = 80;"*) no "#3939 k13 fixture: the plain merge was meant to hold main's line already" ;; *) ok ;; esac
+case "$CASE_ADD" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 k13: the line of main's own a failing merge driver makes main's hooks blame the branch for is judged here too" ;; esac
+# A driver that prints on standard output puts its words where git prints the tree, so the
+# checkout's merge names no tree and there is nothing to compare with.
+case_of k14 "a merge driver that prints on standard output" garbled s_k14
 
 # ---- the question as it is put to git ----------------------------------------------------------------
 # A stand in for git, first on PATH, writes down how merge-tree was asked and then asks the real
@@ -272,26 +348,31 @@ cat > "$REC/bin/git" <<FAKE
 #!/bin/bash
 for a in "\$@"; do
   if [ "\$a" = merge-tree ]; then
-    env | sed 's/=.*//' | grep -v -x -e PWD -e SHLVL -e _ -e OLDPWD | LC_ALL=C sort > "$REC/names"
-    env > "$REC/env"
-    pwd -P > "$REC/cwd"
-    ( cd "\$GIT_DIR" && find . | LC_ALL=C sort ) > "$REC/listing" 2>&1
-    cat "\$GIT_DIR/config" > "$REC/config" 2>&1
-    ( ls -A "\$HOME" ) > "$REC/homelisting" 2>&1
-    printf '%s\n' "\$@" > "$REC/args"
+    n=1; while [ -e "$REC/args.\$n" ]; do n=\$((n+1)); done
+    env | sed 's/=.*//' | grep -v -x -e PWD -e SHLVL -e _ -e OLDPWD | LC_ALL=C sort > "$REC/names.\$n"
+    env > "$REC/env.\$n"
+    pwd -P > "$REC/cwd.\$n"
+    ( ls -d "$REC/tmp"/ps-merge.* ) > "$REC/folders.\$n" 2>/dev/null
+    if [ -n "\${GIT_DIR:-}" ]; then
+      ( cd "\$GIT_DIR" && find . | LC_ALL=C sort ) > "$REC/listing.\$n" 2>&1
+      cat "\$GIT_DIR/config" > "$REC/config.\$n" 2>&1
+    fi
+    ( ls -A "\$HOME" ) > "$REC/homelisting.\$n" 2>&1
+    printf '%s\n' "\$@" > "$REC/args.\$n"
     break
   fi
 done
 exec "$REAL_GIT" "\$@"
 FAKE
 chmod +x "$REC/bin/git"
-RW="$TMPROOT/rec.work"; cp -R "$T/work" "$RW"
-ans="$(cd "$RW" && env "HOME=$REC/home" "PATH=$REC/bin:$PATH_BASE" "TMPDIR=$TMPROOT" "GIT_TRACE=0" "SOME_CALLER_VARIABLE=1" \
+RW="$TMPROOT/rec.work"; cp -R "$T/work" "$RW"; mkdir -p "$REC/tmp"
+ans="$(cd "$RW" && env "HOME=$REC/home" "PATH=$REC/bin:$PATH_BASE" "TMPDIR=$REC/tmp" "GIT_TRACE=0" "SOME_CALLER_VARIABLE=1" \
   bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
-if [ "$ans" = "apart $PLAIN $M" ] && [ -s "$REC/names" ]; then ok
+if [ "$ans" = "apart $PLAIN $M" ] && [ -s "$REC/names.1" ]; then ok
 else no "#3908 the recording stand in for git was not asked for the merge, or the answer changed (got: ${ans:-nothing})"; fi
-rec() { cat "$REC/$1" 2>/dev/null; }
-recvar() { sed -n "s/^$1=//p" "$REC/env" 2>/dev/null; }
+# The first time the merge is asked, it is asked alone.
+rec() { cat "$REC/$1.1" 2>/dev/null; }
+recvar() { sed -n "s/^$1=//p" "$REC/env.1" 2>/dev/null; }
 want_names="GIT_ATTR_NOSYSTEM
 GIT_CONFIG_GLOBAL
 GIT_CONFIG_NOSYSTEM
@@ -310,7 +391,7 @@ real_objects="$(cd "$RW" && git rev-parse --path-format=absolute --git-path obje
 if [ -n "$real_objects" ] && [ "$(recvar GIT_OBJECT_DIRECTORY)" = "$real_objects" ]; then ok
 else no "#3908 the merge reads and writes the repository's own objects (GIT_OBJECT_DIRECTORY=$(recvar GIT_OBJECT_DIRECTORY), wanted $real_objects)"; fi
 rec_dir="$(recvar GIT_DIR)"
-case "$rec_dir" in "$TMPROOT"/ps-merge.*/git) ok ;; *) no "#3908 the merge is asked in a throwaway git folder under TMPDIR (GIT_DIR=$rec_dir)" ;; esac
+case "$rec_dir" in "$REC/tmp"/ps-merge.*/git) ok ;; *) no "#3908 the merge is asked in a throwaway git folder under TMPDIR (GIT_DIR=$rec_dir)" ;; esac
 if [ "$(rec cwd)" = "$rec_dir" ]; then ok; else no "#3908 the merge is asked from inside the throwaway folder, not from the working tree (cwd $(rec cwd))"; fi
 if [ "$(recvar HOME)" = "${rec_dir%/git}/home" ] && [ -z "$(rec homelisting)" ]; then ok
 else no "#3908 the merge is given an empty home folder of its own (HOME=$(recvar HOME), holding: $(rec homelisting | tr '\n' ' '))"; fi
@@ -328,6 +409,25 @@ if [ "$(rec args | tr '\n' ' ')" = "merge-tree --write-tree --no-messages $START
 else no "#3908 the merge is asked for by commit id, with no other option (got: $(rec args | tr '\n' ' '))"; fi
 if [ -n "$rec_dir" ] && [ ! -e "${rec_dir%/git}" ]; then ok
 else no "#3908 the throwaway folder is removed once the merge is answered (${rec_dir%/git} is still there)"; fi
+# The second time, the checkout is asked the same question as main's hooks ask it, to compare
+# (claude-config#3939). No throwaway folder exists while it is asked, so no program the checkout's
+# merge runs can find the place the tree the gates judge from is built in.
+if [ -e "$REC/args.2" ] && [ ! -e "$REC/args.3" ]; then ok
+else no "#3939 the merge is asked twice, once alone and once in the checkout, and no third time (calls recorded: $(ls "$REC" | grep -c '^args\.'))"; fi
+if [ "$(cat "$REC/args.2" 2>/dev/null | tr '\n' ' ')" = "merge-tree --write-tree --no-messages $START $M " ]; then ok
+else no "#3939 the checkout is asked for the same merge, by commit id, with no other option (got: $(cat "$REC/args.2" 2>/dev/null | tr '\n' ' '))"; fi
+if [ "$(cat "$REC/cwd.2" 2>/dev/null)" = "$RW" ]; then ok
+else no "#3939 the second merge is asked from the working tree (cwd $(cat "$REC/cwd.2" 2>/dev/null))"; fi
+names2=$'\n'"$(cat "$REC/names.2" 2>/dev/null)"$'\n'
+case "$names2" in
+  *$'\n'GIT_DIR$'\n'*|*$'\n'GIT_OBJECT_DIRECTORY$'\n'*) no "#3939 the second merge is asked in the checkout, not in a throwaway folder (variables: $(tr '\n' ' ' <<< "$names2"))" ;;
+  *$'\n'SOME_CALLER_VARIABLE$'\n'*) ok ;;
+  *) no "#3939 the second merge is asked with the caller's own variables, as main's hooks ask it (variables: $(tr '\n' ' ' <<< "$names2"))" ;;
+esac
+if [ -s "$REC/folders.1" ] && [ -e "$REC/folders.2" ] && [ ! -s "$REC/folders.2" ]; then ok
+else no "#3939 no throwaway folder exists while the checkout is asked (there during the first call: $(cat "$REC/folders.1" 2>/dev/null | tr '\n' ' '); during the second: $(cat "$REC/folders.2" 2>/dev/null | tr '\n' ' '))"; fi
+if [ -z "$(ls -A "$REC/tmp" 2>/dev/null)" ]; then ok
+else no "#3939 nothing is left in the temporary folder once both merges are answered (left: $(ls -A "$REC/tmp" | tr '\n' ' '))"; fi
 
 # ---- where the merge cannot be asked alone: judged from a stricter tree, or whole ---------------------
 whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables for the gate's process
@@ -349,7 +449,6 @@ whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables
 # that makes every index written there hold HEAD's tree (hook, or hookspath for the same hook
 # under core.hooksPath), or a program core.fsmonitor names (watcher). The answer must be the same
 # with it there, and it must not run for the answer.
-added() { git -C "$1" --no-replace-objects diff --no-ext-diff --no-textconv --no-renames "$2" "$3" 2>/dev/null | grep '^+[^+]'; }
 strict_case() {   # $1 = what  $2 = words the reason must hold  $3 = the repository to copy  $4... = variables for the gate's process
   local what="$1" words="$2" src="$3" w="$TMPROOT/strict.$RANDOM$RANDOM" ans err t add left; shift 3
   cp -R "$src" "$w"; mkdir -p "$w.tmp"
@@ -574,6 +673,104 @@ SC_LOCAL=hook strict_case "a git with no merge-tree, and that hook" "git merge-t
 SC_LOCAL=hook strict_case "a shallow clone cut at the merge base, and that hook" "git merge-tree could not work out the merge" "$SH/work"
 SC_LOCAL=watcher strict_case "a git with no merge-tree, and a program core.fsmonitor names" "git merge-tree could not work out the merge" "$T/work" "PATH=$NOMT:$PATH_BASE"
 SC_LOCAL=watcher SC_EMPTY=1 strict_case "TMPDIR names no folder, and a program core.fsmonitor names" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
+
+# ---- the checkout is asked only to compare (claude-config#3939) ---------------------------------------
+# The merge asked in the checkout writes no index, so neither program above runs for it, and the
+# checkout's index is the same file afterwards. With nothing else set the answer is the plain
+# merge, byte for byte; with a merge driver set too, it is the plain merge less the driver's file.
+index_sum() { shasum "$1/.git/index" 2>/dev/null; }
+HK="$TMPROOT/compare-hook.work"; cp -R "$T/work" "$HK"
+mmf_index_hook "$HK"
+if mmf_index_hook_answers "$HK" "$START"; then ok
+else no "#3939 compare fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+mmf_index_watcher "$HK"; git -C "$HK" status >/dev/null 2>&1
+if [ "$(mmf_index_hook_runs "$HK")" -gt 0 ]; then ok
+else no "#3939 compare fixture: the hook and the program core.fsmonitor names were meant to run when git reads and writes the index in the checkout"; fi
+mmf_index_hook_forget "$HK"; hk_sum="$(index_sum "$HK")"
+ans="$(cd "$HK" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+if [ "$ans" = "apart $PLAIN $M" ]; then ok
+else no "#3939 a hook file and a watcher in the checkout, nothing else set: the answer is the plain merge (got: ${ans:-nothing})"; fi
+if [ "$(mmf_index_hook_runs "$HK")" = 0 ] && [ -n "$hk_sum" ] && [ "$(index_sum "$HK")" = "$hk_sum" ]; then ok
+else no "#3939 a hook file and a watcher in the checkout: neither runs for the answer, and the checkout's index is untouched (ran $(mmf_index_hook_runs "$HK") times)"; fi
+# The same with a merge driver set too, one that runs no git of its own, so a program counted is
+# one the gate's own calls ran. What the answer should be is worked out before the hook is there,
+# since the suite's own index calls would run it.
+HK2="$TMPROOT/compare-hook-driver.work"; cp -R "$T/work" "$HK2"
+mmf_failing_driver "$HK2" lib/shared.js
+HK_OUT="$(cd "$HK2" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"
+hk_want="$(without_differing "$HK2" "$PLAIN" "${HK_OUT%%$'\n'*}")"
+mmf_index_hook "$HK2"
+if mmf_index_hook_answers "$HK2" "$START"; then ok
+else no "#3939 compare fixture: with the driver set too, the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+mmf_index_watcher "$HK2"; git -C "$HK2" status >/dev/null 2>&1
+mmf_index_hook_forget "$HK2"; hk_sum="$(index_sum "$HK2")"
+ans="$(cd "$HK2" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
+if [ -n "$hk_want" ] && [ "$hk_want" != "$PLAIN" ] && [ "$ans" = "apart $hk_want $M" ]; then ok
+else no "#3939 that hook file, the watcher and a merge driver: the answer is the plain merge less the driver's file (wanted: apart ${hk_want:0:12}; got: ${ans:-nothing})"; fi
+if [ "$(mmf_index_hook_runs "$HK2")" = 0 ] && [ -n "$hk_sum" ] && [ "$(index_sum "$HK2")" = "$hk_sum" ]; then ok
+else no "#3939 that hook file, the watcher and a merge driver: neither program runs while the tree is built, and the checkout's index is untouched (ran $(mmf_index_hook_runs "$HK2") times)"; fi
+hk_t="${ans#apart }"; hk_t="${hk_t%% *}"
+case "$(added "$HK2" "$hk_t" HEAD)" in
+  *"OWN_EDIT"*"+export const s8 = 80;"*|*"+export const s8 = 80;"*"OWN_EDIT"*) ok ;;
+  *) no "#3939 that hook file, the watcher and a merge driver: the branch's own edit is judged, and the driver's file is read whole (the answer: ${ans:-nothing})" ;;
+esac
+
+# The merge asked alone answers and the checkout's cannot be asked: nothing says the two agree, so
+# the push is judged as where git cannot be asked alone, never as if there were no difference.
+HERENO="$TMPROOT/hereno"; mkdir -p "$HERENO"
+cat > "$HERENO/git" <<FAKE
+#!/bin/bash
+case "\${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "\$@"; do [ "\$a" = merge-tree ] && exit 128; done ;; esac
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$HERENO/git"
+strict_case "the merge asked in the checkout fails" "asked in this checkout" "$T/work" "PATH=$HERENO:$PATH_BASE"
+SC_LOCAL=hook strict_case "the merge asked in the checkout fails, and a hook that rewrites every index" "asked in this checkout" "$T/work" "PATH=$HERENO:$PATH_BASE"
+# The checkout names a tree no object holds: the comparison cannot be made, and the answer is the same.
+HEREODD="$TMPROOT/hereodd"; mkdir -p "$HEREODD"
+cat > "$HEREODD/git" <<FAKE
+#!/bin/bash
+case "\${GIT_DIR:-}" in */ps-merge.*) ;; *) for a in "\$@"; do [ "\$a" = merge-tree ] && { echo 1234567890123456789012345678901234567890; exit 0; }; done ;; esac
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$HEREODD/git"
+strict_case "the checkout's merge names a tree no object holds" "asked in this checkout" "$T/work" "PATH=$HEREODD:$PATH_BASE"
+# The two merges differ and no second throwaway folder can be made to compare them in: every file
+# HEAD holds is judged.
+MKONCE="$TMPROOT/mkonce"; mkdir -p "$MKONCE"
+printf '#!/bin/sh\nif [ -e "%s/used" ]; then exit 1; fi\n: > "%s/used"\nexec /usr/bin/mktemp "$@"\n' "$MKONCE" "$MKONCE" > "$MKONCE/mktemp"; chmod +x "$MKONCE/mktemp"
+ans="$(cd "$DRV" && env "HOME=$HOME" "PATH=$MKONCE:$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>"$TMPROOT/mkonce.err")"
+if [ -e "$MKONCE/used" ] && [ "$ans" = "apart $(git hash-object -t tree /dev/null) $M" ]; then ok
+else no "#3939 the merges differ and no second throwaway folder can be made: the range is judged from the empty tree, every file HEAD holds (got: ${ans:-nothing})"; fi
+case "$(cat "$TMPROOT/mkonce.err" 2>/dev/null)" in *"every file"*) ok ;; *) no "#3939 the merges differ and no second throwaway folder can be made: the reason says every file is read whole (got: $(cat "$TMPROOT/mkonce.err" 2>/dev/null))" ;; esac
+
+# Where the checkout's merge cannot be asked, a file both sides changed is read whole even where
+# HEAD holds it exactly as main has it. Where git cannot be asked alone the same file is judged
+# from the pushed commit's, as before, which is the control: a line all three hold is not judged.
+FU="$TMPROOT/full"; mkdir -p "$FU"
+(
+  g init -q --bare -b main "$FU/origin.git" && g init -q -b main "$FU/work" && cd "$FU/work" || exit 1
+  shared "" "" "" > f.js; printf 'FU_ALL_THREE\n' >> f.js; g add . && g commit -qm init
+  g remote add origin "$FU/origin.git" && g push -qu origin main && g remote set-head origin main
+  g checkout -qb feat; shared "export const s1 = 11;" "" "" > f.js; printf 'FU_ALL_THREE\n' >> f.js; g add . && g commit -qm "feat" && g push -qu origin feat
+  g checkout -q main; shared "" "" "export const s8 = 80;" > f.js; printf 'FU_ALL_THREE\n' >> f.js; g add . && g commit -qm "main" && g push -q origin main
+  g checkout -q feat; g merge -q --no-commit origin/main; g checkout -q origin/main -- f.js; g commit -q --no-edit
+) >"$FU/build.log" 2>&1
+FU_START="$(git -C "$FU/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
+if [ -n "$FU_START" ] && [ "$(blob "$FU/work" HEAD f.js)" = "$(blob "$FU/work" origin/main f.js)" ] \
+   && [ "$(git -C "$FU/work" rev-list --merges --count "$FU_START..HEAD" 2>/dev/null)" = 1 ]; then ok
+else no "#3939 fixture: the merge commit was meant to hold a file both sides changed exactly as main has it (see $FU/build.log)"; fi
+ans="$(cd "$FU/work" && env "HOME=$HOME" "PATH=$HERENO:$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$FU_START" 2>/dev/null)"
+fu_t="${ans#apart }"; fu_t="${fu_t%% *}"
+case "$(added "$FU/work" "$fu_t" HEAD)" in *"+FU_ALL_THREE"*) ok ;; *) no "#3939 the checkout's merge cannot be asked: a file both sides changed is read whole, a line all three hold included (the answer: ${ans:-nothing})" ;; esac
+ans="$(cd "$FU/work" && env "HOME=$HOME" "PATH=$LONEMT:$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$FU_START" 2>/dev/null)"
+fu_t="${ans#apart }"; fu_t="${fu_t%% *}"
+fu_add="$(added "$FU/work" "$fu_t" HEAD)"
+case "$fu_add" in
+  *"+FU_ALL_THREE"*) no "#3939 control: where git cannot be asked alone, a line all three hold is not judged (the answer: ${ans:-nothing})" ;;
+  *"+export const s8 = 80;"*) ok ;;
+  *) no "#3939 control: where git cannot be asked alone, main's line in a file HEAD holds as main has it is judged (the answer: ${ans:-nothing})" ;;
+esac
 
 # ---- more than one commit both sides come from --------------------------------------------------------
 # The branch merged a commit of main's and main merged a commit of the branch's, so the pushed

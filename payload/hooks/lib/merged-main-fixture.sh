@@ -30,7 +30,8 @@
 #      must be judged. The merge of main is then clean. <line 3 at first> is what that line held
 #      until then ("shared line 3" when not given), and <one more first file> is committed with
 #      the first commit, for a gate whose finding is something the own line took away, a reference
-#      to that file.
+#      to that file. A tenth argument is line 9 as main has it, for a case whose finding is a line
+#      of main's own in the file both sides changed.
 # <conflict path> defaults to src/shared.ts. Contents are written with printf '%s', so a caller
 # that wants a trailing newline puts one in.
 #
@@ -59,23 +60,20 @@ mmf__write() {  # <file> <content>
 
 # The nine lines of the shared file in mode both: line 1 as the branch has it when $1 is set,
 # line 3 as $2, line 9 as main has it when $3 is set.
-mmf__nine() {  # <branch?> <line 3> <main?>
+mmf__nine() {  # <branch?> <line 3> <line 9 as main has it, or empty>
   local i line
   for i in 1 2 3 4 5 6 7 8 9; do
     line="shared line $i"
     [ "$i" = 1 ] && [ -n "$1" ] && line="shared line 1, as the branch has it"
     [ "$i" = 3 ] && line="$2"
-    [ "$i" = 9 ] && [ -n "$3" ] && line="shared line 9, as main has it"
+    [ "$i" = 9 ] && [ -n "$3" ] && line="$3"
     printf '%s\n' "$line"
   done
 }
+MMF_MAIN_NINE="shared line 9, as main has it"
 
 mmf_pushed_file_driver() {  # <work> <path>
-  local info
-  git -C "$1" config merge.pushedfile.driver "git show HEAD:$2 > %A" || return 1
-  info="$(git -C "$1" rev-parse --path-format=absolute --git-path info 2>/dev/null)" || return 1
-  mkdir -p "$info" || return 1
-  printf '%s merge=pushedfile\n' "$2" >> "$info/attributes"
+  mmf__driver "$1" "$2" pushedfile "git show HEAD:$2 > %A"
 }
 
 #   mmf_driver_answers <work> <path> : 0 when git, asked plainly in <work> for the merge of the
@@ -90,6 +88,43 @@ mmf_driver_answers() {  # <work> <path>
   tree="${out%%$'\n'*}"
   [ -n "$tree" ] || return 1
   [ "$(git -C "$1" rev-parse --verify --quiet "$tree:$2" 2>/dev/null)" = "$(git -C "$1" rev-parse --verify --quiet "HEAD:$2" 2>/dev/null)" ]
+}
+
+#   mmf_dropping_driver <work> <path> <words>
+#
+# sets a merge driver for <path> that merges as git does and then drops every line holding
+# <words>. The merge git works out in <work> then lacks a line both sides hold, so a gate reading
+# that merge blames the branch for a line it never wrote, and a gate that never asks the checkout
+# does not see what the other refuses (claude-config#3939).
+#
+#   mmf_failing_driver <work> <path> : sets one that fails, so the checkout's merge keeps the
+#                                      pushed commit's file and main's own lines there read as added.
+#   mmf_checkout_merge_file <work> <path> : prints <path> as git, asked plainly in <work> for the
+#                                      merge of the pushed commit with main, gives it back. Each
+#                                      suite reads it after setting a driver (L1).
+mmf__driver() {  # <work> <path> <name> <command>
+  local info
+  git -C "$1" config "merge.$3.driver" "$4" || return 1
+  info="$(git -C "$1" rev-parse --path-format=absolute --git-path info 2>/dev/null)" || return 1
+  mkdir -p "$info" || return 1
+  printf '%s merge=%s\n' "$2" "$3" >> "$info/attributes"
+}
+
+mmf_dropping_driver() {  # <work> <path> <words>
+  mmf__driver "$1" "$2" dropping "git merge-file %A %O %B; grep -v '$3' %A > %A.kept; mv %A.kept %A"
+}
+
+mmf_failing_driver() {  # <work> <path>
+  mmf__driver "$1" "$2" failing "false"
+}
+
+mmf_checkout_merge_file() {  # <work> <path>
+  local out tree def
+  def="$(mmf__default "$1")" || return 1
+  out="$(git -C "$1" merge-tree --write-tree --no-messages '@{u}' "$def" 2>/dev/null)"
+  tree="${out%%$'\n'*}"
+  [ -n "$tree" ] || return 1
+  git -C "$1" show "$tree:$2" 2>/dev/null
 }
 
 #   mmf_index_hook <work> [<hooks folder>]
@@ -195,7 +230,7 @@ mmf_both_in() {  # <work> <path> <own line> [<test path>]
     mmf__git "$w" commit -qm "feature edits line 1"
     mmf__git "$w" push -qu origin feature
     mmf__git "$w" checkout -q "$main"
-    mmf__write "$w/$path" "$(mmf__nine "" "shared line 3" main)"$'\n'
+    mmf__write "$w/$path" "$(mmf__nine "" "shared line 3" "$MMF_MAIN_NINE")"$'\n'
     mmf__git "$w" add "$path"
     mmf__git "$w" commit -qm "the default branch edits line 9"
     mmf__git "$w" push -q origin "$main"
@@ -213,13 +248,13 @@ mmf_both_built() {  # <work> <path> <own line>
   git -C "$1" diff --quiet HEAD 2>/dev/null || return 1
   [ "$(sed -n 3p "$1/$2" 2>/dev/null)" = "$3" ] || return 1
   [ "$(sed -n 1p "$1/$2" 2>/dev/null)" = "shared line 1, as the branch has it" ] || return 1
-  [ "$(sed -n 9p "$1/$2" 2>/dev/null)" = "shared line 9, as main has it" ]
+  [ "$(sed -n 9p "$1/$2" 2>/dev/null)" = "$MMF_MAIN_NINE" ]
 }
 
 mmf_repo() {
   local root="$1" mode="$2" main_path="$3" main_content="$4"
   local conflict_path="${5:-src/shared.ts}" extra="${6:-}" w
-  local first3="${7:-shared line 3}" also_path="${8:-}" also_content="${9:-}"
+  local first3="${7:-shared line 3}" also_path="${8:-}" also_content="${9:-}" main9="${10:-$MMF_MAIN_NINE}"
   w="$root/work"
   # In mode both the own line is one line of nine, so a newline a caller ended it with is dropped.
   [ "$mode" = both ] && extra="${extra%$'\n'}"
@@ -270,7 +305,7 @@ mmf_repo() {
       mmf__git "$w" add "$conflict_path"
     fi
     if [ "$mode" = both ]; then
-      mmf__write "$w/$conflict_path" "$(mmf__nine "" "$first3" main)"$'\n'
+      mmf__write "$w/$conflict_path" "$(mmf__nine "" "$first3" "$main9")"$'\n'
       mmf__git "$w" add "$conflict_path"
     fi
     mmf__git "$w" commit -qm "main gains a file"
