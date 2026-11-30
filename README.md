@@ -5115,10 +5115,13 @@ deferral, style, duplication, grep quiet invert, simplify, scanners, test, publi
 issue reference gates each let through a push they refuse without that branch, the Linux sections
 gate handed its audit the pushed commit as the base, and the lessons advisory said nothing. An
 `origin/HEAD` that names no commit, or that was pointed at a local branch, is passed over for
-`refs/remotes/origin/main` and then `refs/remotes/origin/master` when the start of the range is
-worked out, but such a checkout sets no merge of main apart (below). A message still shows the name as a
-person writes it, through `ps_ref_label`. Each suite proves it with the same five shapes, made by
-`lib/shadowed-base-fixture.sh`. What this does not cover: a remote tracking reference is itself a
+`refs/remotes/origin/main` and then `refs/remotes/origin/master` by the reading by full names; such
+a checkout is one where the two readings differ, so its pushes are judged under each (below). A
+message still shows the name as a person writes it, through `ps_ref_label`. Each gate's suite proves
+it with the shapes that put a name in the way (`SBF_NAMED` in `lib/shadowed-base-fixture.sh`: a
+local branch or a tag named like the default branch reference, the same where the default branch is
+master, and a local branch named like the upstream, with and without git's warning about ambiguous
+names). What this does not cover: a remote tracking reference is itself a
 file in the checkout, so `git update-ref refs/remotes/origin/main HEAD` still moves it, and the
 lessons review engine (`lib/pr-review.sh`) still takes its base as a short name from its callers.
 
@@ -5144,24 +5147,39 @@ base. The same fixture makes three such shapes for every gate's suite: no remote
 with the local `main` on the pushed commit, the same with no local `main` or `master`, and an
 upstream that is a local branch.
 
-No push is judged over less than it was when the base was read by short names (#3906). A range read
-from further back shows the net change, so a line the remote already holds, taken out in one
+Where the two readings of the base differ, a push is judged under each, and refused when either
+refuses (#3906). Reading by full names and from further back is not always reading more: a range
+read from further back shows the net change, so a line the remote already holds, taken out in one
 unpushed commit and put back in the newest, is in the newest commit alone and in no diff from the
-remote. And a default branch found where the short reading found none sets a merge of main apart
-that the short reading judged whole. So `lib/push-scope.sh` still makes the short reading
-(`ps__short_base_ref`, `ps__short_default_ref`, `ps__short_start`, the code as it was), and uses it
-only to add to what is judged. Where the two readings start the range in different places,
-`ps__both_tree` builds a tree to diff from: the start by full names, with each file the short
-reading shows changed taken from whichever start shows every line the other does as added, and
-left empty where neither does, so the whole file reads as added. Where the two readings name
-different commits as origin's default branch and the short one set nothing apart,
-`ps_merged_apart` sets nothing apart either and the refusal says why. `ps__unplaced_start` also
-leaves out a symbolic reference under `refs/remotes`, which can be pointed at a local branch. What
-it costs, in a checkout where the readings differ: a file neither reading shows the whole change to
-is judged in full, a tree is answered in place of a commit so a merge of main in that range is not
-set apart, and a checkout whose `origin/HEAD` names no branch of origin it holds is judged with
-main's lines until `git remote set-head origin --auto` repairs it. `lib/shadowed-base-fixture.sh`
-makes both for the style, deferral, test and simplify suites (`sbf_put_back`, `sbf_default_lost`).
+remote; a file the newest commit changes with no added line is in one reading's list and not the
+other's; and a default branch found where the short reading found none sets a merge of main apart
+that the short reading judged whole. Two rounds built one start meant to show what both readings
+show, and each time a review found pushes where it showed less, so nothing is built from the two
+any more. `lib/push-scope.sh` keeps the reading by short names as the code stood before
+(`ps__short_default_ref`, `ps__short_base_ref`, `ps__short_merge_base`, `ps__short_pending_base`),
+handing each short name on as the full name git resolves it to, and `ps_base_readings`, which every
+gate that reads a base calls once it stands in the repository, decides how many runs a push gets.
+One case of the run by short names is narrowed (`pc_resolve`): with no upstream and a base that is a
+local branch on the pushed commit, a command that only pushes has its newest commit read, where the
+code before read no range and let the push through with a notice.
+When both readings name the same default branch, the same base and the same two starts, and the
+base is a branch on the remote, the gate goes on by itself, exactly as before. Otherwise it runs
+its own file twice, as two child processes, each with one reading throughout: by short names, then
+by full names. The first refusal is the answer, with a note under it saying which reading refused,
+how the two differ in this checkout, and the repair where there is one to name (the local branch or
+tag that answers for the short name, or `git remote set-head origin --auto` where `origin/HEAD` is
+what differs). Both runs share the gate's one time limit, and a run that cannot be started or does
+not finish is a refusal that says so, never a pass. `test-base-readings.sh` fails a hook that reads
+a base without that call. What it costs, only in a checkout where the readings differ: the gate's
+work is done twice, a model judge asked twice included, and that covers the first push of a
+repository nothing has been fetched into. `ps_on_default_branch` answers yes only when both readings
+do, and `ps_pending_merge_of_default` when either does. A hook that runs after the command (the
+push review) cannot refuse and reads by full names alone. `ps__unplaced_start` also leaves out a
+symbolic reference under `refs/remotes`, which can be pointed at a local branch.
+`lib/shadowed-base-fixture.sh` makes the shapes for the style, deferral, test and simplify suites
+(`sbf_put_back`, `sbf_default_lost`, `sbf_merged_put_back`, `sbf_no_added_line`,
+`sbf_put_back_between`, `sbf_touched_twice`, and `sbf_setting` for a setting in the checkout's own
+git config that changes what `git diff` prints).
 
 What changed for a person, all of it stricter. In a repository with no remote tracking reference:
 the test gate refuses untested source on a branch with no upstream where it let it through with a

@@ -2952,13 +2952,14 @@ Three ways out were weighed.
   without it. It stays open as a second layer (open question 3 on the issue).
 - Name the reference in full. Taken. `refs/remotes/origin/main` is resolved before any tag or
   branch is looked at, so nothing made under `refs/heads` or `refs/tags` can answer for it.
-  `ps_base_ref` and `ps__default_ref` now print full names, checked to name a commit, and
-  `ps_ref_label` turns one back into the short form for a message only.
+  `ps_base_ref` and `ps__default_ref` now print full names, and `ps_ref_label` turns one back
+  into the short form for a message only. The default branch and the last local fallback are
+  checked to name a commit; the upstream is handed on as git records it, unchecked.
 
 What naming in full cannot do: a remote tracking reference is a file in the checkout too, and
 `git update-ref refs/remotes/origin/main HEAD` moves it. Only the remote can say what it holds, and
 asking it is a network call in every push gate. That is left as a decision on the issue. The
-lessons review engine still takes its base as a short name from its four callers.
+lessons review engine (`lib/pr-review.sh`) still takes its base as a short name from its callers.
 
 A base that cannot be placed on the remote was the same hole one step further on: with no upstream
 and no remote tracking reference, the base fell back to the local `main`, which any local command
@@ -2988,27 +2989,67 @@ passed over for `refs/remotes/origin/main`, which set apart a merge of main that
 whole. Neither lets a branch's own new line through, but the bar for a security gate here is that
 no push main refuses is allowed. Three ways to hold it were weighed.
 
-- Run every gate twice, once per reading, and refuse when either refuses. Rejected: each gate would
-  have to opt in, the judge would be asked twice, and a gate added later that did not opt in would
-  be looser with nothing saying so.
-- When the readings differ, start at the empty tree. Rejected: it holds the bar, and refuses nearly
-  every push from such a checkout for lines it never touched.
-- Keep the old reading and answer one start that shows what both show. Taken. The start is already
-  allowed to be a tree, so no gate changes. `ps__never_less` compares the start by full names with
-  the start by short names (`ps__short_start`, main's code kept for this alone), and where they
-  differ `ps__both_tree` takes the first start's tree and, for each file the second shows changed,
-  keeps whichever copy shows every line the other does as added, measured by line number from the
-  two diffs, or an empty file where neither does. A file a reading adds is made an empty file too
-  when the range deletes any file, since git would otherwise read it as a rename and show only the
-  lines that differ. The short reading can only add to what is judged, so a local branch or tag
-  can make a gate read more through it and never less. For the default branch, `ps_merged_apart`
-  sets nothing apart when the two readings name different commits and the short one set nothing
-  apart.
+- Run every gate twice, once per reading, and refuse when either refuses. Rejected at first: each
+  gate would have to opt in, the judge would be asked twice, and a gate added later that did not
+  opt in would be looser with nothing saying so.
+- When the readings differ, start at the empty tree. Rejected: it refuses nearly every push from
+  such a checkout for lines it never touched, and showing a gate more is not always the stricter
+  side (a gate that fails open on a diff too large to judge passes on it).
+- Keep the old reading and answer one start that shows what both show. Taken first, and then taken
+  out. It was a tree built from the two starts, file by file, by which start's diff marked more
+  lines as added.
 
-What that costs: in a checkout where the readings differ, a file neither reading shows the whole
-change to is judged in full, and when a tree is answered a merge of main in the range is not set
-apart. A checkout whose `origin/HEAD` names no branch of origin it holds is judged with main's
-lines until `git remote set-head origin --auto` repairs it, which the refusal says.
+The second review put 24 more pushes to that tree and found 7 that main refuses and it allowed:
+a merge of main set apart after the two starts had been combined; a file with no added line (a
+deletion only, a binary file, a mode change, a symbolic link), which the short reading lists and
+the tree did not; and two settings in the checkout's own git config that changed what the two
+compared diffs printed. Each has a patch, and that was true of the first review's findings too.
+What a gate takes from a reading is not one thing: the list of files by kind of change, the added
+lines, the hunks, what a merge sets apart, the commits. One start that shows no less of every one
+of those than two other starts do does not exist in general, so "never less" was true only of the
+pushes somebody had thought to try.
+
+So the first way is the one taken. `ps_base_readings` runs the gate's own file once per reading
+and refuses when either run refuses. That the result refuses whenever main's reading refuses now
+follows from the shape and not from a list of pushes: the run by short names is a whole gate in
+which the library answers as it did before (`ps__short_*`, the code as it stood, each short name
+handed on as the full name git resolves it to, so that git is asked about the same reference main
+asked about), and its refusal is the answer. One case of that run is narrowed on purpose
+(`pc_resolve` in `lib/push-changes.sh`): with no upstream and a base that is a local branch on the
+pushed commit, the code before read no range at all and its callers let the push through with a
+notice. The run by short names keeps that only where the command commits before it pushes, where
+the commit it makes was judged alone, and otherwise reads the newest commit, which can add a
+refusal and cannot take one away. Nothing is compared between the readings except
+whether to make two runs at all, and that question reads no diff: the default branch, the base and
+the two starts under each reading, as names and commit ids, and whether the base is a branch on the
+remote. If all of those are the same, the two runs would be the same run, and one is made. The
+places where the code differs by reading all ask one question, `ps_reading_short`, and
+`test-base-readings.sh` holds which files ask it.
+
+The three objections, answered. Opting in: the call is one line per gate, and the same suite scans
+every hook for a base reader with no such line before it, with that hook's own time limit, so a
+gate added without it fails a test. The judge asked twice: accepted, since it happens only where
+the readings differ. The time limit: the two runs share the gate's one limit, each stopped at what
+is left, and a run that is stopped is a refusal that says so. A run by short names that ends on an
+error which is not a refusal (any exit but 0 and 2, which Claude Code lets past) does not end the
+judging: the run by full names is still made, and its refusal stands over that error.
+
+What it costs, only in a checkout where the readings differ: every gate's work twice. That
+includes the first push of a repository nothing has been fetched into, where the reading by short
+names is the newest commit and the reading by full names is the whole history. What a person sees:
+the refusal of whichever run refused, and under it which reading that was, what differs in this
+checkout, and the repair where one applies (a local branch or tag that answers for a short name
+is named with the command that renames or deletes it; `git remote set-head origin --auto` is named
+only where `origin/HEAD` is what differs). Two questions that are yes or no are answered inside
+the library with no second run: `ps_on_default_branch` is yes only when both readings say so, since
+yes there means less is reviewed, and `ps_pending_merge_of_default` is yes when either does. A hook
+that runs after the command cannot refuse, and reads by full names alone.
+
+What the config settings showed is also gone with the tree: the new code compares names and commit
+ids and never text a diff printed. The git calls it makes are `symbolic-ref`, `rev-parse`,
+`merge-base`, `for-each-ref` and `rev-list`, none of which reads a diff setting, colour or an
+attribute. A gate's own diff of a range is as it was on main in both runs, so under any setting
+the run by short names prints what main's gate prints.
 
 ## What native path scoped rules do at user level
 
