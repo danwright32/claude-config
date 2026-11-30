@@ -378,6 +378,9 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
   // how a program was typed, so behind a program such a call is not plain, wherever the mark is.
   const rewritten = ['"./nice" git merge origin/main', "./ni''ce git merge origin/main", './n\\ice git merge origin/main', '$D/nice git merge origin/main', '`pwd`/nice git merge origin/main', 'nice git merge origin/main && echo "done"', "nice git merge origin/main; echo 'done'"]
   expect(rewritten.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
+  // Each of the two marks holds by itself, in a call with no word that has a slash and ends in such a name.
+  const marked = ['nice git merge origin/main; echo $HOME', 'X=$HOME; nice git merge origin/main', '${N}ice git merge origin/main', 'nice git merge origin/main; echo `date`', '`echo nice` git merge origin/main']
+  expect(marked.filter(typed => plainMerge(merge, { behind: ['nice'], typed }))).toEqual([])
   expect([plainMerge(merge, { behind: ['nice'] }), plainMerge(merge, { behind: ['rtk'], typed: '' })]).toEqual([false, false])
   // Typed as it runs, behind nothing, the text is not read: a quote elsewhere in the call changes nothing.
   expect([plainMerge(merge, { typed: 'cd "/w/slate" && git merge origin/main' }), plainMerge(merge, { behind: [], typed: 'echo "$HOME"; git merge origin/main' }), plainMerge(merge)]).toEqual([true, true, true])
@@ -517,6 +520,9 @@ test('#3932: on a detached head a merge behind a program that runs it is plain o
     "./ni''ce git merge origin/main",
     '"./nice" git merge origin/main',
     './n\\ice git merge origin/main',
+    // A `$` or a backquote anywhere in the call, with no path in front of the program.
+    'PATH=$PWD/bin:$PATH; nice git merge origin/main',
+    'nice git merge origin/main; echo `date`',
   ]
   const ran: string[] = []
   for (const command of adds) {
