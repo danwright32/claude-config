@@ -539,9 +539,9 @@ type Send = true | { refused: string } | 'throws'
 type Ran = 'ok' | 'error' | { deny: string } | { moved: string; taskId: string }
 // #3606: the files on the disk, for a test that says: `has` before the call runs, then `makes` added
 // and `removes` taken away once it has run. With `blindAfter` the disk cannot be asked once the call
-// has run. A test that names no disk leaves fs.exists with nothing to answer it, as every test
-// before #3606 did, so the guard cannot tell what is on the disk.
-type Disk = { has?: string[]; makes?: string[]; removes?: string[]; blindAfter?: true }
+// has run, and with `blindBefore` not until it has. A test that names no disk leaves fs.exists with
+// nothing to answer it, as every test before #3606 did, so the guard cannot tell what is on the disk.
+type Disk = { has?: string[]; makes?: string[]; removes?: string[]; blindAfter?: true; blindBefore?: true }
 // `unanswered` (#3673): how many of the first asks of a read get no answer in time, by the read: the
 // session list ('list'), or one of mod-kit's readers by its name ('git', 'writes'). Each such ask
 // fails in Claude Code's own words for a noun it cut at 10 seconds, copied from the 12 refusals in
@@ -649,7 +649,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     })
   }
   const disk = o.disk ? new Set(o.disk.has ?? []) : undefined
-  let diskBlind = false
+  let diskBlind = o.disk?.blindBefore === true
   if (disk) {
     on('fs.exists', ($, e) => {
       if (diskBlind) throw new Error('the disk cannot be read')
@@ -657,7 +657,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     })
   }
   const tmpdir = o.tmpdir
-  if (tmpdir) on('env.get',($, e) => ({ value: (e as unknown as { name: string }).name === 'TMPDIR' ? tmpdir : undefined }) as never)
+  if (tmpdir) on('env.get', ($, e) => ({ value: (e as unknown as { name: string }).name === 'TMPDIR' ? tmpdir : undefined }) as never)
   on('ui.toast', ($, e) => {
     w.toasts.push(e.text)
     return { value: undefined }
@@ -678,7 +678,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     w.reached.push(e.tool)
     for (const p of o.disk?.makes ?? []) disk?.add(p)
     for (const p of o.disk?.removes ?? []) disk?.delete(p)
-    if (o.disk?.blindAfter) diskBlind = true
+    diskBlind = o.disk?.blindAfter === true
     if (typeof o.ran === 'object') return { result: { backgroundTaskId: o.ran.taskId }, text: o.ran.moved } as never
     if (o.ran === 'error') return { result: 'exit status 1', text: 'exit status 1', isError: true } as never
     return { result: 'ran', text: 'ran' } as never
@@ -1535,6 +1535,13 @@ test('a script Claude Code moved to the background while it ran has its words no
 test('a disk that cannot be asked once the call has run leaves the word noted (#3606)', withDeps, async ($, on) => {
   const w = world($, on, { disk: { blindAfter: true } })
   await $.tool.call(bash(SIGNS))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a disk that cannot be asked before the call leaves the word noted, though it is not there after: it may have been removed (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { blindBefore: true } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
   expect(w.edits).toEqual(['/repo/check'])
 })
 

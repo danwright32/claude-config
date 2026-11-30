@@ -5050,6 +5050,34 @@ past the collision guard, because each read `files`, `changes`, `unnamed` and `b
   now asked about, and one that only reads LESSONS.md is refused overnight. No documented routine in
   the config hands one to a script, measured by a search of the skills, commands and agents.
 
+### What #3606 changed, 2026-11-30
+
+A word a script is handed is not always a file. `bash signs-copy.sh check` run from a folder was
+noted by the collision guard as an edit of `<folder>/check`, though no file of that name was ever
+on the disk, and every other session in that folder that ran a script with the same word was then
+stopped. In a shared checkout that made four stops in one day.
+
+- **What changed is only what is noted, never what is judged.** A word a script file, a module
+  (`python3 -m`) or a tool (`npx`, a test runner) is handed, which no write of the call's own names
+  (`collide.ts` `handedOnly`), is looked for on the disk when the call is judged and again once it
+  has run. Not there both times, nothing wrote it, and it is not noted as the session's edit. The
+  word is still put to the judge before the call when another session's record lists it.
+- **Still noted.** A file that was on the disk before the call, whether the script changed it, only
+  read it or removed it; a file that is there after the call; a path a redirect, a removal or git
+  in the same call also names, whatever the disk says; and every word of a call that leaves its
+  command running, since that command may write after the guard has looked: a call asked to run
+  in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude Code
+  moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the answer).
+- **It fails toward noting.** A disk that cannot be asked, before or after, and a pipeline reader
+  that does not answer leave the word noted, and none of them refuses the call.
+- **Not built: never noting a script's arguments at all.** That would also drop a real write such
+  as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
+- **Known limits.** A folder or file a script was handed and only read is still noted, because it
+  was on the disk. A file a script makes and removes again within the same call is not noted. A
+  script that returns while a child it started is still running, with no `&` in the call's own
+  words, is taken as finished, so a word that child writes later is not noted. A record that
+  already lists such a word keeps stopping other sessions until its session ends.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder

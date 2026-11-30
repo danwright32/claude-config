@@ -10536,7 +10536,9 @@ that names the file, read by mod-kit's one write reader since #712: a redirect, 
 a folder holding it, inside a subshell or a shell's heredoc too, and since #1136 what git itself
 changes (a checkout of a path, `git restore`, `git rm`, `git mv`); a script's writes are not seen,
 docs/mods-design.md, but since #1592 a file handed to a script file as its argument, `python3
-tool.py notes.txt`, is judged and noted as an edit of it), or a checkout wide git command (checkout,
+tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a word is not noted when
+it was not on the disk before the call and is not there after it, as the `check` of `bash x.sh
+check` is not), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,

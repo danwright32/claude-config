@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCheck, watchesOnly } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
-import { editedUnder, foldWrite, followedFolders, insideRoot, isScratch, judgedWrites, latestRequest, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
+import { editedUnder, foldWrite, followedFolders, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
 
 // Collision guard (claude-config#605): two sessions in one checkout must not edit the same file or
 // move the tree under each other. Who is open comes from the shared session registry; the verdict
@@ -237,8 +237,31 @@ const unreadableRefusal =($: EngineInterface, toolUseId: string, names: string[]
 
 // What a call the guard let through notes as this session's edits once it has run: the registry as
 // it was judged against, and the paths. `strict` notes them only when the call ran without error
-// (an Edit that failed wrote nothing); a shell command that failed may have written first.
-type ToNote = { list: { open: Rec[]; selfId: string | null }; paths: string[]; strict: boolean }
+// (an Edit that failed wrote nothing); a shell command that failed may have written first. `absent`
+// are the paths among them that are only a word a run was handed and were not on the disk when the
+// call was judged (#3606): each is noted only if it is there once the call has run.
+type ToNote = { list: { open: Rec[]; selfId: string | null }; paths: string[]; strict: boolean; absent: string[] }
+
+// #3606: which of the words a run was only handed (collide.ts handedOnly) are not on the disk now,
+// before the call runs. None where the call leaves its command running, which may write one after
+// the guard has looked: a call asked to run in the background, or a command a lone & ends, as
+// mod-kit's pipeline reader marks it. Nothing here is part of judging the call, so a disk or a
+// reader that does not answer refuses nothing: the word is left to be noted, the side that hides
+// no real edit from another session.
+const absentNow = async ($: EngineInterface, input: Record<string, unknown>, command: string, handed: string[]): Promise<string[]> => {
+  if (!handed.length || input.run_in_background === true) return []
+  const absent: string[] = []
+  for (const path of handed) if (await $.fs.exists(path).then(there => !there, () => false)) absent.push(path)
+  if (!absent.length) return []
+  try {
+    const cwd = await $.session.cwd()
+    const home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
+    const cmds = await $.modkit.pipeline({ command, cwd, home })
+    return cmds.some(c => c.background) ? [] : absent
+  } catch {
+    return []
+  }
+}
 
 const watches = (tool: string) => WRITERS.has(tool) || tool === 'Bash'
 
@@ -259,7 +282,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
       const blocked = await decide($, toolUseId, { action: `edit ${path}`, shortName: base(path), messageWhat: quoteNames([relTo(path, root)]), doing: 'edit', root, others })
       if (blocked) return blocked
     }
-    return { list, paths: [path], strict: true }
+    return { list, paths: [path], strict: true, absent: [] }
   }
 
   const command = String(input.command ?? '')
@@ -420,7 +443,9 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   }
   // What a program the reader does not know was handed is judged above and never noted as this
   // session's edit (#3323, collide.ts ShellWrite says why).
-  return { list, paths: written.filter(w => !w.unknown).map(w => w.path), strict: false }
+  const paths = written.filter(w => !w.unknown).map(w => w.path)
+  const handed = handedOnly(read)
+  return { list, paths, strict: false, absent: await absentNow($, input, command, paths.filter(p => handed.includes(p))) }
 }
 
 // Handed from the tool.check hook that let a call through to the tool.call hook around it,
@@ -490,7 +515,12 @@ export const register: Register = on => {
     let unnoted: string | undefined
     try {
       const recorded = await recorder($, plan.list)
+      // #3606: a word a run was handed that was not on the disk before the call and is not there
+      // now was written by nothing, so it is no edit. One whose command may still be running is
+      // noted, and so is one the disk cannot answer for.
+      const settled = plan.absent.length > 0 && !mayStillRun(result)
       for (const path of plan.paths) {
+        if (settled && plan.absent.includes(path) && (await $.fs.exists(path).then(there => !there, () => false))) continue
         if (!(await recorded(path))) continue
         try {
           await $.sessions.noteEdit({ path })
