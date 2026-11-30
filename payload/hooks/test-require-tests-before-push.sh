@@ -319,13 +319,13 @@ mk_repo() {
 CODE=0
 ERR=""
 OUT=""
-# run_hook <cwd> <command> [PATH to use]
+# run_hook <cwd> <command> [PATH to use] [one VARIABLE=value for the hook's process alone]
 run_hook() {
   local cwd="$1" cmd="$2" usepath="${3:-$PATH_STUB}" payload errf
   errf="$(mktemp)"
   payload="$(HK_CMD="$cmd" HK_CWD="$cwd" python3 -c 'import json,os,sys
 sys.stdout.write(json.dumps({"tool_input":{"command":os.environ["HK_CMD"]},"cwd":os.environ["HK_CWD"],"tool_use_id":os.environ.get("HK_ID","toolu_test")}))')"
-  OUT="$(printf '%s' "$payload" | env PATH="$usepath" bash "$HOOK" 2>"$errf")"
+  OUT="$(printf '%s' "$payload" | env PATH="$usepath" ${4:+"$4"} bash "$HOOK" 2>"$errf")"
   CODE=$?
   ERR="$(cat "$errf")"
   rm -f "$errf"
@@ -1507,6 +1507,43 @@ if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"
 else fail=$((fail+1)); echo "FAIL: #3908 control: with no default branch known the judge was not shown the branch's own line (or never called): [$ERR]"; fi
 if [ -f "$JUDGE_LOG/call.1" ] && [ -n "$MAIN_LINE" ] && grep -qF "$MAIN_LINE" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3908 control: main's line is not in what the judge is shown when main's changes are not set apart, so its absence above proves nothing"; fi
+
+# A post-index-change hook the checkout holds, which makes every index git writes there hold
+# HEAD's tree. Where git cannot be asked alone, the tree the push is judged from was built through
+# an index with git asked in the checkout, so with this hook it came out as HEAD's own: the judge
+# was shown none of the branch's own untested change. Main's hooks refuse each of these pushes.
+own_refused_3939() {  # <what> : the last run_hook refused, named the change, and showed the judge the own line
+  want_code 2 "#3939 $1: the push is refused"
+  want_stderr "lib/nine\.js line 3 has no test" "#3939 $1: the refusal names the branch's change"
+  if [ -f "$JUDGE_LOG/call.1" ] && grep -q "OWN_UNTESTED_MARK" "$JUDGE_LOG/call.1"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3939 $1: the judge was not shown the branch's own line (or never called)"; fi
+}
+LONE_3939="$TMPROOT/lone-git-3939"; mkdir -p "$LONE_3939"
+printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$LONE_3939/git"; chmod +x "$LONE_3939/git"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+mmf_index_hook "$W"
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939k1"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$PATH_STUB" "TMPDIR=$TMPROOT/names-no-folder"
+own_refused_3939 "a hook that rewrites every index, TMPDIR naming no folder"
+JUDGE_LOG="$TMPROOT/judge-log-3939k2"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$LONE_3939:$PATH_STUB"
+own_refused_3939 "a hook that rewrites every index, git failing when asked alone"
+W="$(mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+mmf_index_hook "$W" "$TMPROOT/hooks-elsewhere-3939"
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W" && [ ! -e "$W/.git/hooks/post-index-change" ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: the hook was meant to be found through core.hooksPath alone"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939k3"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push" "$PATH_STUB" "TMPDIR=$TMPROOT/names-no-folder"
+own_refused_3939 "the same hook under core.hooksPath, TMPDIR naming no folder"
+W="$(GIT_DEFAULT_HASH=sha256 mk_repo)"; mmf_both_in "$W" lib/nine.js "$OWN_UNTESTED" tests/nine.test.js
+mmf_index_hook "$W"
+if mmf_both_built "$W" lib/nine.js "$OWN_UNTESTED" && mmf_index_hook_answers "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3939 fixture: a SHA-256 repository holding the hook"; fi
+JUDGE_LOG="$TMPROOT/judge-log-3939k4"; mkdir -p "$JUDGE_LOG"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$BOTH_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+own_refused_3939 "a hook that rewrites every index, in a SHA-256 repository"
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate

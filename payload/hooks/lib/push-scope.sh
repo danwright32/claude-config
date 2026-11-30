@@ -2135,13 +2135,13 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
   alone="$(ps__alone_open)" || alone=""
   if [ -z "$alone" ] || [ -z "$objs" ]; then
     [ -n "$alone" ] && ps__alone_close "$alone"
-    ps__merged_unsure "$start" "$head" "" "a folder to ask git in could not be made (mktemp, or the repository's objects folder), so main's changes could not be told from the branch's"
+    ps__merged_unsure "$start" "$head" "" "" "a folder to ask git in could not be made (mktemp, or the repository's objects folder), so main's changes could not be told from the branch's"
     return 0
   fi
   # A git that could not answer has not said the range merges nothing, so its exit status is read.
   out="$(ps__alone "$alone" "$objs" rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
-    ps__merged_unsure "$start" "$head" "$alone" "git could not list the commits being pushed from this repository's objects alone (exit $rc), as in a shallow clone cut at the last pushed commit, or a repository whose objects are not SHA-1"
+    ps__merged_unsure "$start" "$head" "$alone" "$objs" "git could not list the commits being pushed from this repository's objects alone (exit $rc), as in a shallow clone cut at the last pushed commit, or a repository whose objects are not SHA-1"
     ps__alone_close "$alone"; return 0
   fi
   if [ -z "$out" ]; then ps__alone_close "$alone"; return 0; fi
@@ -2161,7 +2161,7 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
     ps__alone_close "$alone"; return 0
   fi
   if [ "$rc" -ne 1 ]; then
-    ps__merged_unsure "$start" "$head" "$alone" "git merge-tree could not work out the merge of $def into the last pushed commit: the history between them could not be read from this repository's objects alone (exit $rc), as in a shallow clone"
+    ps__merged_unsure "$start" "$head" "$alone" "$objs" "git merge-tree could not work out the merge of $def into the last pushed commit: the history between them could not be read from this repository's objects alone (exit $rc), as in a shallow clone"
     ps__alone_close "$alone"; return 0
   fi
   out="$(ps__alone "$alone" "$objs" merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
@@ -2172,7 +2172,7 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
     printf 'apart %s %s\n' "$tree" "$m"
     return 0
   fi
-  ps__merged_unsure "$start" "$head" "$alone" "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later, and every commit and file the merge reads in this repository's objects)"
+  ps__merged_unsure "$start" "$head" "$alone" "$objs" "git merge-tree could not work out the merge of $def into the last pushed commit (exit $rc; it needs git 2.38 or later, and every commit and file the merge reads in this repository's objects)"
   ps__alone_close "$alone"
 }
 
@@ -2194,8 +2194,8 @@ ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answe
 #
 # Where the checkout cannot say which commit of main was merged, the range is judged whole with
 # the reason. Where it sees no merge to set apart it prints nothing, as ps_merged_apart does.
-ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, or empty  $4 = why git could not be asked alone
-  local start="$1" head="$2" alone="$3" why="$4" def defc m out rc base strict
+ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, or empty  $4 = the repository's objects folder, or empty  $5 = why git could not be asked alone
+  local start="$1" head="$2" alone="$3" objs="$4" why="$5" def defc m out rc base strict note
   out="$(git rev-list --merges -n 1 "$start..$head" 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     printf 'whole %s\n' "$why; asked in the checkout, git could not list them either (exit $rc)"
@@ -2219,59 +2219,62 @@ ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, 
   # every file that differs between the pushed commit and main's counts as changed by main.
   base="$(git merge-base --all "$start" "$m" 2>/dev/null)" || base=""
   case "$base" in *$'\n'*) base="" ;; esac
-  # With no tree to judge more from, every file HEAD holds is judged, from the empty tree, which
-  # git knows without it being written. Never whole here: main's commit shows a diff that a range
-  # judged whole would leave out.
-  strict="$(ps__stricter_tree "$start" "$m" "$head" "$base" "$alone")" \
-    || strict="$(git hash-object -t tree /dev/null 2>/dev/null)"
+  note="The push gates could not set apart what the merge of main brought in from what this branch changed: $why."
+  if strict="$(ps__stricter_tree "$start" "$m" "$head" "$base" "$alone" "$objs")" && [ -n "$strict" ]; then
+    printf 'apart %s %s\n' "$strict" "$m"
+    printf '%s\n' "$note So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, a file both sides changed is read whole, and so is anything the branch put back that main took out." >&2
+    return 0
+  fi
+  # No tree could be built by git asked alone, and none is built any other way. Every file HEAD
+  # holds is judged, from the empty tree, which git knows without it being written. Hashing nothing
+  # writes no index and reads no object, so no hook runs for it. Never whole here: main's commit
+  # shows a diff that a range judged whole would leave out.
+  strict="$(git hash-object -t tree /dev/null 2>/dev/null)"
   if [ -n "$strict" ]; then
     printf 'apart %s %s\n' "$strict" "$m"
-    printf '%s\n' "The push gates could not set apart what the merge of main brought in from what this branch changed: $why. So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, a file both sides changed is read whole, and so is anything the branch put back that main took out." >&2
+    printf '%s\n' "$note No tree to judge it from could be built from this repository's objects alone either, so every file the branch holds is read whole, as if this push added it." >&2
     return 0
   fi
   printf 'whole %s\n' "$why"
 }
 
-# The tree ps__merged_unsure prints, built in an index of its own that is removed afterwards: in
-# the throwaway folder when there is one, else beside the repository's own index. Nonzero, and
-# nothing printed, when it could not be built.
-ps__stricter_tree() {   # $1 = the start  $2 = main's commit  $3 = HEAD  $4 = the commit both come from, or empty  $5 = the throwaway folder, or empty
-  local start="$1" mains="$2" head="$3" base="$4" dir="$5" idx d0="" d1 d2 d3 t rc
-  if [ -n "$dir" ]; then
-    idx="$dir/index"
-  else
-    idx="$(git rev-parse --path-format=absolute --git-path "ps-merge-index.$$" 2>/dev/null)" || return 1
-    [ -n "$idx" ] || return 1
-  fi
+# The tree ps__merged_unsure prints. Every git call that reads or writes for it is asked alone, in
+# the throwaway folder, whose index it is built in: git asked in the checkout runs the checkout's
+# post-index-change hook on each index it writes, the one GIT_INDEX_FILE names included, and the
+# program core.fsmonitor names on each it reads, so a tree built there is whatever those leave in
+# the index. The throwaway folder holds no hooks and names no such program. Nonzero, and nothing
+# printed, when there is no folder or git could not build the tree there.
+ps__stricter_tree() {   # $1 = the start  $2 = main's commit  $3 = HEAD  $4 = the commit both come from, or empty  $5 = the throwaway folder, or empty  $6 = the repository's objects folder, or empty
+  local start="$1" mains="$2" head="$3" base="$4" dir="$5" objs="$6" d0="" d1 d2 d3 t
+  [ -n "$dir" ] && [ -n "$objs" ] || return 1
   if [ -n "$base" ]; then
-    d0="$(git diff-tree -r --no-renames --name-only "$base" "$mains" 2>/dev/null)" || return 1
+    d0="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --name-only "$base" "$mains" 2>/dev/null)" || return 1
   fi
-  d1="$(git diff-tree -r --no-renames --raw --no-abbrev "$start" "$mains" 2>/dev/null)" || return 1
-  d2="$(git diff-tree -r --no-renames --name-only "$mains" "$head" 2>/dev/null)" || return 1
-  d3="$(git diff-tree -r --no-renames --name-only "$start" "$head" 2>/dev/null)" || return 1
+  d1="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --raw --no-abbrev "$start" "$mains" 2>/dev/null)" || return 1
+  d2="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --name-only "$mains" "$head" 2>/dev/null)" || return 1
+  d3="$(ps__alone "$dir" "$objs" diff-tree -r --no-renames --name-only "$start" "$head" 2>/dev/null)" || return 1
+  ps__alone "$dir" "$objs" read-tree "$start" 2>/dev/null || return 1
   # A path holding a tab is printed quoted, so a line that is one tab is no path, and it parts the
   # four lists. Each path goes to update-index as git printed it, quoting and all.
-  t="$(
-    export GIT_INDEX_FILE="$idx"
-    git -c core.splitIndex=false read-tree "$start" 2>/dev/null || exit 1
-    printf '%s\n\t\n%s\n\t\n%s\n\t\n%s\n' "$d0" "$d2" "$d3" "$d1" | awk -F'\t' -v based="${base:+1}" '
-      $0 == "\t" { part++; next }
-      $0 == "" { next }
-      part == 0 { main_changed[$0] = 1; next }
-      part == 1 { not_mains[$0] = 1; next }
-      part == 2 { not_start[$0] = 1; next }
-      {
-        split($1, f, " "); path = $2
-        if (based && !(path in main_changed)) next
-        if (!(path in not_mains)) next
-        zero = f[4]; gsub(/./, "0", zero)
-        if (!(path in not_start) && f[2] != "000000") printf "%s %s\t%s\n", f[2], f[4], path
-        else printf "0 %s\t%s\n", zero, path
-      }' | git -c core.splitIndex=false update-index --index-info 2>/dev/null || exit 1
-    git write-tree 2>/dev/null
-  )"; rc=$?
-  rm -f "$idx" "$idx.lock"
-  [ "$rc" -eq 0 ] && [ -n "$t" ] || return 1
+  #
+  # Where HEAD's file is neither side's and HEAD has no such file, the tree has no file either, so
+  # the diff from it shows no deletion. No gate reads a deletion from this answer.
+  printf '%s\n\t\n%s\n\t\n%s\n\t\n%s\n' "$d0" "$d2" "$d3" "$d1" | awk -F'\t' -v based="${base:+1}" '
+    $0 == "\t" { part++; next }
+    $0 == "" { next }
+    part == 0 { main_changed[$0] = 1; next }
+    part == 1 { not_mains[$0] = 1; next }
+    part == 2 { not_start[$0] = 1; next }
+    {
+      split($1, f, " "); path = $2
+      if (based && !(path in main_changed)) next
+      if (!(path in not_mains)) next
+      zero = f[4]; gsub(/./, "0", zero)
+      if (!(path in not_start) && f[2] != "000000") printf "%s %s\t%s\n", f[2], f[4], path
+      else printf "0 %s\t%s\n", zero, path
+    }' | ps__alone "$dir" "$objs" update-index --index-info 2>/dev/null || return 1
+  t="$(ps__alone "$dir" "$objs" write-tree 2>/dev/null)" || return 1
+  [ -n "$t" ] || return 1
   printf '%s' "$t"
 }
 

@@ -92,6 +92,71 @@ mmf_driver_answers() {  # <work> <path>
   [ "$(git -C "$1" rev-parse --verify --quiet "$tree:$2" 2>/dev/null)" = "$(git -C "$1" rev-parse --verify --quiet "HEAD:$2" 2>/dev/null)" ]
 }
 
+#   mmf_index_hook <work> [<hooks folder>]
+#
+# gives <work> a post-index-change hook, a program git runs each time it writes an index, the one
+# GIT_INDEX_FILE names included. This one reads HEAD's tree into that index. A tree a gate builds
+# through an index of its own, with git asked in the checkout, then comes out as HEAD's, and the
+# diff from it is empty: the branch's own line is in nothing the gate reads. With <hooks folder>
+# the hook is put there and core.hooksPath names the folder. Each run adds a line to a file in
+# <work>'s git folder, which mmf_index_hook_runs counts.
+#
+#   mmf_index_watcher <work> : names a program in core.fsmonitor, which git runs when it reads an
+#                              index in the checkout. It changes nothing and is counted the same way.
+#   mmf_index_hook_answers <work> [<the pushed commit>] :
+#                                   0 when git, asked plainly in <work> to read the pushed commit
+#                                   (the upstream's, when none is given) into an index of its own,
+#                                   now writes HEAD's tree from it. Each suite asserts it after
+#                                   setting the hook (L1).
+#   mmf_index_hook_runs <work> : prints how many times either program has run.
+#   mmf_index_hook_forget <work> : starts that count again from nothing.
+mmf__ran_file() {  # <work>
+  local gd
+  gd="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  printf '%s/mmf-local-program.ran' "$gd"
+}
+
+mmf_index_hook() {  # <work> [<hooks folder>]
+  local w="$1" dir="${2:-}" ran
+  ran="$(mmf__ran_file "$w")" || return 1
+  if [ -n "$dir" ]; then git -C "$w" config core.hooksPath "$dir" || return 1; else dir="${ran%/*}/hooks"; fi
+  mkdir -p "$dir" || return 1
+  printf '%s\n' '#!/bin/sh' "printf 'hook\\n' >> '$ran'" '[ -n "${MMF_INDEX_HOOK:-}" ] && exit 0' \
+    'MMF_INDEX_HOOK=1 git read-tree HEAD' > "$dir/post-index-change" || return 1
+  chmod +x "$dir/post-index-change"
+}
+
+mmf_index_watcher() {  # <work>
+  local ran
+  ran="$(mmf__ran_file "$1")" || return 1
+  printf '%s\n' '#!/bin/sh' "printf 'watcher\\n' >> '$ran'" > "${ran%/*}/mmf-watcher" || return 1
+  chmod +x "${ran%/*}/mmf-watcher" && git -C "$1" config core.fsmonitor "${ran%/*}/mmf-watcher"
+}
+
+mmf_index_hook_answers() {  # <work> [<the pushed commit>]
+  local ran idx t from="${2:-}"
+  [ -n "$from" ] || from='@{u}'
+  ran="$(mmf__ran_file "$1")" || return 1
+  idx="${ran%/*}/mmf-probe-index"
+  t="$(cd "$1" && GIT_INDEX_FILE="$idx" git read-tree "$from" 2>/dev/null && GIT_INDEX_FILE="$idx" git write-tree 2>/dev/null)"
+  rm -f "$idx" "$idx.lock"
+  [ -n "$t" ] || return 1
+  [ "$t" = "$(git -C "$1" rev-parse --verify --quiet 'HEAD^{tree}' 2>/dev/null)" ] || return 1
+  [ "$t" != "$(git -C "$1" rev-parse --verify --quiet "$from^{tree}" 2>/dev/null)" ]
+}
+
+mmf_index_hook_runs() {  # <work>
+  local ran
+  ran="$(mmf__ran_file "$1")" || return 1
+  if [ -f "$ran" ]; then awk 'END { print NR }' "$ran"; else printf '0\n'; fi
+}
+
+mmf_index_hook_forget() {  # <work>
+  local ran
+  ran="$(mmf__ran_file "$1")" || return 1
+  rm -f "$ran"
+}
+
 # The remote tracking ref of the default branch in <work>, whatever a suite's repository named it.
 mmf__default() {  # <work>
   local c

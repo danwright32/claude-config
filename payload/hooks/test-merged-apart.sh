@@ -22,6 +22,7 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$DIR/lib/push-scope.sh"
+. "$DIR/lib/merged-main-fixture.sh"
 
 pass=0
 fail=0
@@ -71,6 +72,8 @@ mkdir -p "$T"
   # A line main takes out and the branch's merge commit puts back: the pushed commit holds it and
   # so does HEAD, so it is in no diff between those two and only the merge shows it.
   printf 'kept\nUNDO_LINE\n' > lib/undo.js
+  # A file only main edits, which HEAD then holds as main has it: its first line was there before.
+  printf 'MAIN_ONLY_KEPT\nmain only, first\n' > lib/mainonly.js
   lines "ren one" "" "" > lib/ren1.js
   lines "ren two" "" "" > lib/ren2.js
   printf 'keep\n' > d/keep.js
@@ -97,6 +100,7 @@ mkdir -p "$T"
   shared "" "" "export const s8 = 80;" > lib/shared.js
   printf 'shared line, as main has it\n' > lib/conf.js
   printf 'kept\n' > lib/undo.js
+  printf 'MAIN_ONLY_KEPT\nmain only, as main has it\n' > lib/mainonly.js
   mkdir -p lib/moved && g mv lib/ren1.js lib/moved/ren1.js && g mv lib/ren2.js lib/moved/ren2.js
   lines "ren one" "" "ren one line 20, main" > lib/moved/ren1.js
   lines "ren two" "" "ren two line 20, main" > lib/moved/ren2.js
@@ -335,25 +339,66 @@ whole_case() {   # $1 = what  $2 = words the reason must hold  $3... = variables
     *) no "#3908 $what: the range is judged whole, and the reason says so with \"$words\" (got: ${ans:-nothing})" ;;
   esac
 }
-# Where the checkout can still work out the merge, the range is judged from a tree that shows more
-# than either diff alone (pull request 3939, first review): what a range judged whole shows, and
-# what the branch put back that main took out, which is in no diff from the pushed commit.
+# Where the checkout can say which commit of main was merged, the range is judged from a tree that
+# shows more than either diff alone: what a range judged whole shows, and what the branch put back
+# that main took out, which is in no diff from the pushed commit. No merge is asked for. The tree
+# is built by git asked alone; where it cannot be (SC_EMPTY), it is the empty tree, and every file
+# HEAD holds is judged.
+#
+# SC_LOCAL puts in the copy a program git runs by itself in a checkout: a post-index-change hook
+# that makes every index written there hold HEAD's tree (hook, or hookspath for the same hook
+# under core.hooksPath), or a program core.fsmonitor names (watcher). The answer must be the same
+# with it there, and it must not run for the answer.
 added() { git -C "$1" --no-replace-objects diff --no-ext-diff --no-textconv --no-renames "$2" "$3" 2>/dev/null | grep '^+[^+]'; }
 strict_case() {   # $1 = what  $2 = words the reason must hold  $3 = the repository to copy  $4... = variables for the gate's process
-  local what="$1" words="$2" src="$3" w="$TMPROOT/strict.$RANDOM$RANDOM" ans err t add; shift 3
-  cp -R "$src" "$w"
-  ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "${SC_START:-$START}" 2>"$w.err")"
+  local what="$1" words="$2" src="$3" w="$TMPROOT/strict.$RANDOM$RANDOM" ans err t add left; shift 3
+  cp -R "$src" "$w"; mkdir -p "$w.tmp"
+  case "${SC_LOCAL:-}" in
+    hook|hookspath)
+      if [ "$SC_LOCAL" = hook ]; then mmf_index_hook "$w"; else mmf_index_hook "$w" "$w.hooks"; fi
+      if mmf_index_hook_answers "$w" "${SC_START:-$START}"; then ok
+      else no "#3939 $what fixture: the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+      mmf_index_hook_forget "$w" ;;
+    watcher)
+      mmf_index_watcher "$w"; git -C "$w" status >/dev/null 2>&1
+      if [ "$(mmf_index_hook_runs "$w")" -gt 0 ]; then ok
+      else no "#3939 $what fixture: the program core.fsmonitor names was meant to run when git reads the index in the checkout"; fi
+      mmf_index_hook_forget "$w" ;;
+  esac
+  ans="$(cd "$w" && env "HOME=$HOME" "PATH=$PATH_BASE" "TMPDIR=$w.tmp" "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "${SC_START:-$START}" 2>"$w.err")"
   err="$(cat "$w.err" 2>/dev/null)"
   t="${ans#apart }"; t="${t%% *}"
   case "$ans" in
     "apart "*" ${SC_M:-$M}") ok ;;
     *) no "#3939 $what: the answer names a tree to judge from and main's commit (got: ${ans:-nothing})" ;;
   esac
+  if [ -n "${SC_LOCAL:-}" ]; then
+    if [ "$(mmf_index_hook_runs "$w")" = 0 ]; then ok
+    else no "#3939 $what: no program the checkout holds is run for the answer (ran $(mmf_index_hook_runs "$w") times)"; fi
+  fi
+  left="$(ls -A "$w.tmp" 2>/dev/null)"
+  if [ -z "$left" ] && [ -z "$(find "$w/.git" -name 'ps-merge*' 2>/dev/null)" ]; then ok
+  else no "#3939 $what: nothing is left behind in the temporary folder or the git folder (left: ${left:-in the git folder})"; fi
   add="$(added "$w" "$t" HEAD)"
   case "$add" in *"+UNDO_LINE"*) ok ;; *) no "#3939 $what: the line the branch put back, which main took out, is judged (the answer: ${ans:-nothing})" ;; esac
   case "$add" in *"OWN_EDIT"*"OWN_RES"*|*"OWN_RES"*"OWN_EDIT"*) ok ;; *) no "#3939 $what: the branch's own edit and its resolution are judged (the answer: ${ans:-nothing})" ;; esac
   case "$add" in *"+export const s8 = 80;"*) ok ;; *) no "#3939 $what: a line the merge of main brought in is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
   case "$add" in *"+notes"*) ok ;; *) no "#3939 $what: a file only main added is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+  if [ -n "${SC_EMPTY:-}" ]; then
+    # No tree could be built with git asked alone: the answer is the empty tree, nothing narrower.
+    if [ -n "$t" ] && [ "$t" = "$(git -C "$w" hash-object -t tree /dev/null 2>/dev/null)" ]; then ok
+    else no "#3939 $what: with no tree built by git asked alone, the range is judged from the empty tree, every file HEAD holds (the answer: ${ans:-nothing})"; fi
+    case "$err" in *"every file"*) ok ;; *) no "#3939 $what: the reason says every file is read whole (got: ${err:-nothing})" ;; esac
+    case "$err" in *"$words"*) ok ;; *) no "#3939 $what: the reason is given on standard error with \"$words\" (got: ${err:-nothing})" ;; esac
+    return 0
+  fi
+  # In a file only main edited, which HEAD holds as main has it, the pushed commit's file stays in
+  # the tree: main's line is judged, and a line that was there before is not.
+  case "$add" in
+    *"+MAIN_ONLY_KEPT"*) no "#3939 $what: a line the pushed commit already held, in a file only main edited, is not judged again" ;;
+    *"+main only, as main has it"*) ok ;;
+    *) no "#3939 $what: main's line in a file only main edited is judged as in a range judged whole (the answer: ${ans:-nothing})" ;;
+  esac
   # What the branch pushed before, in a file main never changed, is not judged a second time. Not
   # asked where the checkout knows no commit both sides come from (SC_NO_BASE): there it is.
   if [ -z "${SC_NO_BASE:-}" ]; then
@@ -367,8 +412,8 @@ strict_case() {   # $1 = what  $2 = words the reason must hold  $3 = the reposit
 }
 NOMK="$TMPROOT/nomk"; mkdir -p "$NOMK"
 printf '#!/bin/sh\nexit 1\n' > "$NOMK/mktemp"; chmod +x "$NOMK/mktemp"
-strict_case "no throwaway folder can be made" "a folder to ask git in could not be made" "$T/work" "PATH=$NOMK:$PATH_BASE"
-strict_case "TMPDIR names no folder" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
+SC_EMPTY=1 strict_case "no throwaway folder can be made" "a folder to ask git in could not be made" "$T/work" "PATH=$NOMK:$PATH_BASE"
+SC_EMPTY=1 strict_case "TMPDIR names no folder" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
 # The same with a merge driver set that writes the pushed file into the checkout's merge: the
 # checkout's merge then holds the branch's own edit, and the edit is judged all the same.
 DRV="$TMPROOT/driver.work"; cp -R "$T/work" "$DRV"
@@ -376,7 +421,7 @@ git -C "$DRV" config merge.evil.driver "$EVIL"; printf 'lib/shared.js merge=evil
 DRV_OUT="$(cd "$DRV" && git merge-tree --write-tree --no-messages "$START" "$M" 2>/dev/null)"
 if [ "$(blob "$DRV" "${DRV_OUT%%$'\n'*}" lib/shared.js)" = "$(blob "$DRV" "$HEADC" lib/shared.js)" ]; then ok
 else no "#3939 fixture: the merge driver was meant to make the checkout's merge hold the branch's own edit"; fi
-strict_case "no throwaway folder, and a merge driver hiding the own edit" "a folder to ask git in could not be made" "$DRV" "PATH=$NOMK:$PATH_BASE"
+SC_EMPTY=1 strict_case "no throwaway folder, and a merge driver hiding the own edit" "a folder to ask git in could not be made" "$DRV" "PATH=$NOMK:$PATH_BASE"
 # The merge asked alone fails and the checkout's does not.
 LONEMT="$TMPROOT/lonemt"; mkdir -p "$LONEMT"
 cat > "$LONEMT/git" <<FAKE
@@ -386,12 +431,12 @@ exec "$REAL_GIT" "\$@"
 FAKE
 chmod +x "$LONEMT/git"
 strict_case "the merge asked alone fails" "git merge-tree could not work out the merge" "$T/work" "PATH=$LONEMT:$PATH_BASE"
-# No folder, and no place for an index either: every file HEAD holds is judged.
+# No folder, and a git folder nothing can be written in: the same answer, and nothing was tried there.
 NOIDX="$TMPROOT/noindex.work"; cp -R "$T/work" "$NOIDX"; chmod a-w "$NOIDX/.git"
 ans="$(cd "$NOIDX" && env "HOME=$HOME" "PATH=$NOMK:$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null)"
 chmod u+w "$NOIDX/.git"
 if [ "$ans" = "apart $(git hash-object -t tree /dev/null) $M" ]; then ok
-else no "#3939 no throwaway folder and no place for an index: the range is judged from the empty tree, every file HEAD holds (got: ${ans:-nothing})"; fi
+else no "#3939 no throwaway folder and a git folder that cannot be written: the range is judged from the empty tree, every file HEAD holds (got: ${ans:-nothing})"; fi
 NOMT="$TMPROOT/nomt"; mkdir -p "$NOMT"
 cat > "$NOMT/git" <<FAKE
 #!/bin/bash
@@ -477,7 +522,7 @@ start_case "the same replace ref under the namespace GIT_REPLACE_REF_BASE names"
 # read as "no merge": the range was judged whole and no reason was given.
 LONEALL="$TMPROOT/loneall"; mkdir -p "$LONEALL"
 printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$LONEALL/git"; chmod +x "$LONEALL/git"
-strict_case "git asked alone fails at every call" "git could not list the commits being pushed" "$T/work" "PATH=$LONEALL:$PATH_BASE"
+SC_EMPTY=1 strict_case "git asked alone fails at every call" "git could not list the commits being pushed" "$T/work" "PATH=$LONEALL:$PATH_BASE"
 LONERL="$TMPROOT/lonerl"; mkdir -p "$LONERL"
 cat > "$LONERL/git" <<FAKE
 #!/bin/bash
@@ -501,8 +546,8 @@ else
   no "#3939 fixture: the clone three commits deep was meant to hold the pushed commit and lack its parent"
 fi
 # A repository whose objects are SHA-256. The throwaway folder says nothing of the object format, so
-# git asked alone reads no object there. Main's hooks set main apart in such a repository; this
-# records the stricter answer given today, main's lines judged as the branch's, with the reason.
+# git asked alone reads no object there and builds no tree. Main's hooks set main apart in such a
+# repository; this records the answer given today, every file HEAD holds judged, with the reason.
 T256="$TMPROOT/template256"
 build_template "$T256" sha256
 START256="$(git -C "$T256/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
@@ -510,10 +555,62 @@ M256="$(git -C "$T256/work" merge-base origin/main HEAD 2>/dev/null)"
 if [ "${#START256}" = 64 ] && [ -n "$M256" ] \
    && [ "$(git -C "$T256/work" rev-list --merges --count "$START256..HEAD" 2>/dev/null)" = 1 ]; then
   ok
-  SC_START="$START256" SC_M="$M256" strict_case "a SHA-256 repository" "git could not list the commits being pushed" "$T256/work"
+  SC_EMPTY=1 SC_START="$START256" SC_M="$M256" strict_case "a SHA-256 repository" "git could not list the commits being pushed" "$T256/work"
 else
   no "#3939 fixture: the SHA-256 repository did not build (see $T256/build.log)"
 fi
+
+# ---- no program the checkout holds is run where git cannot be asked alone ----------------------------
+# Git runs a post-index-change hook each time it writes an index, the one GIT_INDEX_FILE names
+# included, and the program core.fsmonitor names when it reads one. A tree built through an index
+# by git asked in the checkout is whatever such a hook leaves there: HEAD's own, with this one, so
+# the diff the gates read is empty and the branch's own edit is judged by nothing. The tree is
+# built by git asked alone, in the throwaway folder, or not at all.
+SC_LOCAL=hook SC_EMPTY=1 strict_case "TMPDIR names no folder, and a hook that rewrites every index" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
+SC_LOCAL=hookspath SC_EMPTY=1 strict_case "TMPDIR names no folder, and that hook under core.hooksPath" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
+SC_LOCAL=hook SC_EMPTY=1 strict_case "git asked alone fails at every call, and that hook" "git could not list the commits being pushed" "$T/work" "PATH=$LONEALL:$PATH_BASE"
+SC_LOCAL=hook SC_EMPTY=1 SC_START="$START256" SC_M="$M256" strict_case "a SHA-256 repository, and that hook" "git could not list the commits being pushed" "$T256/work"
+SC_LOCAL=hook strict_case "a git with no merge-tree, and that hook" "git merge-tree could not work out the merge" "$T/work" "PATH=$NOMT:$PATH_BASE"
+SC_LOCAL=hook strict_case "a shallow clone cut at the merge base, and that hook" "git merge-tree could not work out the merge" "$SH/work"
+SC_LOCAL=watcher strict_case "a git with no merge-tree, and a program core.fsmonitor names" "git merge-tree could not work out the merge" "$T/work" "PATH=$NOMT:$PATH_BASE"
+SC_LOCAL=watcher SC_EMPTY=1 strict_case "TMPDIR names no folder, and a program core.fsmonitor names" "a folder to ask git in could not be made" "$T/work" "TMPDIR=$TMPROOT/nowhere"
+
+# ---- more than one commit both sides come from --------------------------------------------------------
+# The branch merged a commit of main's and main merged a commit of the branch's, so the pushed
+# commit and main's newest have two commits in common and neither is the other's ancestor. None of
+# them is taken as the one both come from: every file that differs between the pushed commit and
+# main's counts as changed by main, and the tree is still built.
+CC="$TMPROOT/crisscross"; mkdir -p "$CC"
+(
+  g init -q --bare -b main "$CC/origin.git" && g init -q -b main "$CC/work" && cd "$CC/work" || exit 1
+  printf 'one\n' > a.txt; printf 'CC_UNTOUCHED\n' > untouched.txt; g add . && g commit -qm init
+  g remote add origin "$CC/origin.git" && g push -qu origin main && g remote set-head origin main
+  g checkout -qb feat; printf 'feat\n' > f.txt; g add . && g commit -qm "feat one"
+  g checkout -q main; printf 'main\n' > m.txt; g add . && g commit -qm "main one"
+  g checkout -q feat; g merge -q --no-edit main; g push -qu origin feat
+  g checkout -q main; g merge -q --no-edit 'feat^1'
+  printf 'CC_MAIN_TWO\n' > m2.txt; g add . && g commit -qm "main two" && g push -q origin main
+  g checkout -q feat; printf 'CC_OWN\n' > own.txt; g add . && g commit -qm "feat own, not pushed"
+  g merge -q --no-edit origin/main
+) >"$CC/build.log" 2>&1
+CC_START="$(git -C "$CC/work" rev-parse --verify --quiet '@{u}' 2>/dev/null)"
+CC_M="$(git -C "$CC/work" merge-base origin/main HEAD 2>/dev/null)"
+CC_BASES="$(git -C "$CC/work" merge-base --all "$CC_START" "$CC_M" 2>/dev/null)"
+if [ -n "$CC_START" ] && [ -n "$CC_M" ] && [ "$(awk 'END { print NR }' <<< "$CC_BASES")" = 2 ]; then ok
+else no "#3939 fixture: the pushed commit and main's were meant to have two commits in common, neither the other's ancestor (see $CC/build.log)"; fi
+ans="$(cd "$CC/work" && env "HOME=$HOME" "PATH=$NOMT:$PATH_BASE" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$CC_START" 2>/dev/null)"
+cc_t="${ans#apart }"; cc_t="${cc_t%% *}"
+cc_add="$(added "$CC/work" "$cc_t" HEAD)"
+case "$ans" in
+  "apart "*" $CC_M") ok ;;
+  *) no "#3939 two commits in common: the answer names a tree to judge from and main's commit (got: ${ans:-nothing})" ;;
+esac
+case "$cc_add" in *"+CC_OWN"*) ok ;; *) no "#3939 two commits in common: the branch's own file is judged (the answer: ${ans:-nothing})" ;; esac
+case "$cc_add" in *"+CC_MAIN_TWO"*) ok ;; *) no "#3939 two commits in common: a file main added is judged as in a range judged whole (the answer: ${ans:-nothing})" ;; esac
+case "$cc_add" in
+  *"+CC_UNTOUCHED"*) no "#3939 two commits in common: a tree is still built, so a file nobody changed is not judged (the answer: ${ans:-nothing})" ;;
+  *) if [ -n "$cc_add" ]; then ok; else no "#3939 two commits in common: the diff from the tree was meant to hold lines"; fi ;;
+esac
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -835,6 +835,36 @@ want_rc 2 "#3939 SHA-256: a push that only merged main is refused today, the str
 want_says "guide/old.md:2: for now:" "#3939 SHA-256: main's line is read as the branch's"
 want_says "could not set apart what the merge of main brought in from what this branch changed: git could not list the commits being pushed" "#3939 SHA-256: the refusal says why"
 
+# A post-index-change hook the checkout holds, which makes every index git writes there hold
+# HEAD's tree. Where git cannot be asked alone the tree the push is judged from was built through
+# an index with git asked in the checkout, so with this hook it came out as HEAD's own, the diff
+# was empty, and a deferral in the branch's own unpushed commit was read by nothing. Main's hooks
+# refuse each of these pushes.
+W="$(mk_merged_main m3939k both "// the retry is good enough for now")"
+mmf_index_hook "$W"
+if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W"; then check "#3939 index hook fixture builds" ok
+else check "#3939 index hook fixture builds" "the hook was meant to make an index git writes in the checkout hold HEAD's tree"; fi
+run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
+want_rc 2 "#3939 a hook that rewrites every index, TMPDIR naming no folder: the push is refused"
+want_says "src/shared.ts:3: for now:" "#3939 with that hook and no folder the refusal names the branch's own line"
+run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
+want_rc 2 "#3939 a hook that rewrites every index, git failing when asked alone: the push is refused"
+want_says "src/shared.ts:3: for now:" "#3939 with that hook and git failing alone the refusal names the branch's own line"
+W="$(mk_merged_main m3939kp both "// the retry is good enough for now")"
+mmf_index_hook "$W" "$WORK/m3939kp/hooks-elsewhere"
+if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W" && [ ! -e "$W/.git/hooks/post-index-change" ]; then check "#3939 index hook under core.hooksPath fixture builds" ok
+else check "#3939 index hook under core.hooksPath fixture builds" "the hook was meant to be found through core.hooksPath alone"; fi
+run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
+want_rc 2 "#3939 the same hook under core.hooksPath, TMPDIR naming no folder: the push is refused"
+want_says "src/shared.ts:3: for now:" "#3939 with the hook under core.hooksPath the refusal names the branch's own line"
+W="$(GIT_DEFAULT_HASH=sha256 mk_merged_main m3939k256 both "// the retry is good enough for now")"
+mmf_index_hook "$W"
+if mmf_built "$W" guide/old.md && mmf_index_hook_answers "$W" && [ "$(git -C "$W" rev-parse --show-object-format 2>/dev/null)" = sha256 ]; then check "#3939 SHA-256 index hook fixture builds" ok
+else check "#3939 SHA-256 index hook fixture builds" "a SHA-256 repository holding the hook"; fi
+run_push "$W" "git push"
+want_rc 2 "#3939 a hook that rewrites every index, in a SHA-256 repository: the push is refused"
+want_says "src/shared.ts:3: for now:" "#3939 with that hook in a SHA-256 repository the refusal names the branch's own line"
+
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
 W="$(mk_merged_main m4 clean)"
