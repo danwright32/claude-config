@@ -2890,8 +2890,10 @@ after the fact catch in one booking app session was this review, at about 5 minu
 `ai-review-on-pr.sh` starts the review of a branch's new head when a `git commit` succeeds there,
 so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/pr-review.sh check
 --gate push` before any push of a branch other than the default one. A review still running is
-waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
-second timeout so a slow review can never time the hook out into allowing); past that the push is
+waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the 150 seconds
+one run of the hook may take, so a slow review can never time the hook out into allowing; its
+registered timeout is 310, which holds two runs where the base of a push reads two ways); past
+that the push is
 refused with how long it waited, and the review goes on for the next attempt. Unread findings
 refuse the push with their read key, and `PR_REVIEW_READ=<key> <the push command>` goes through; 0
 findings and an empty diff pass; a review that could not run refuses in its own words with the
@@ -4740,9 +4742,11 @@ Two things the timing showed that no timeout could:
   because docker is installed on this Mac and its daemon is not running. It said nothing at all, so a push nobody had
   checked on Linux read exactly like one that passed. It now repeats the audit's UNMEASURED notice
   (#523), and the audit's closing line no longer claims that sections it never judged passed.
-- `require-tests-before-push.sh` declares 120 seconds, a number the settings set, for a model call
+- `require-tests-before-push.sh` declared 120 seconds, a number the settings set, for a model call
   it did not make on either push of 2026-09-21, because the change carried a test. The gate is cheap when the answer is obvious; the
-  declared ceiling is for the case where it asks.
+  declared ceiling is for the case where it asks. It declares 250 since #3906, which holds two runs
+  of 120 where the base of a push reads two ways ("The two model judged push gates, and their
+  record", below).
 
 A scanner that already passed on exactly this tree and these uncommitted files is not run again
 (#531). The key is the commit's tree plus a digest of every file that differs from it on disk: a
@@ -4762,7 +4766,8 @@ passed on its own tree. The merge is written beside the file and renamed over it
 push writing at the same moment never loses a pass. A tree's file nobody has added to for a day is
 removed by the next write. A pass that could not be written is said, and the next push runs it again.
 
-The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 its registration declares (#1881).
+The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 one run of it may take (#1881).
+Its registration declared those 180 until #3906 and declares 370 since, which holds two runs where the base of a push reads two ways.
 Claude Code lets a tool call through when it kills a PreToolUse hook at its timeout (its hooks
 documentation says so, and a headless probe on Claude Code 2.1.312 confirmed it on 2026-10-28), and
 on that day the gate was killed at 180 seconds on three of three readings at a load average of about
@@ -5034,7 +5039,8 @@ refused as untested only when every part has been read and none tests it, and th
 many parts it was read in. At most 40 further calls are made (it was three until #2153, when a
 436 KB batch needed 15 and four tested issues in it were refused as untested), up to 16 at once in
 waves, no wave started with fewer than 20 seconds left of the 110 the gate allows itself inside the
-120 its registration declares, and no wave started once every change is found tested. The width of
+120 one run of it may take (its registration declares 250, which holds two runs where the base of a
+push reads two ways), and no wave started once every change is found tested. The width of
 16 holds the 15 further readings of that batch in one wave even if each takes 58 seconds, the
 longest judge call in the gate's record on 2026-11-03; the record held calls running up to 6 at
 once (a median of 10 seconds, at most 26) and none at 16, so the time at 16 at once is unmeasured.
@@ -5193,9 +5199,20 @@ the answering reading's are written: one push, one record. Both runs share the g
 limit, and a run that cannot be started or does not finish is a refusal that says so, never a pass,
 unless the other reading had already refused. Each run is told what is left of the limit when it
 starts (`ps_reading_seconds`), so a gate with a long wait of its own can end that wait itself
-instead of being stopped in it; the Linux sections gate does. `test-base-readings.sh` fails a hook
-that reads
-a base without that call. What it costs, only in a checkout where the readings differ: the gate's
+instead of being stopped in it; the Linux sections gate does. Four gates whose one run can take
+most of a limit sized for one are registered with a limit that holds two, by Dan's answer of
+2026-11-30: the test gate and the simplify gate with 250 seconds (two runs of 120), the lessons
+review gate with 310 (two of 150) and the scanners gate with 370 (two of 180), each two runs and 10
+seconds for the gate's own start and what is kept back for stopping a run. Each of those gates says
+how long one run may take (`PS_BASE_RUN`), which is its own budget for one judgement, unchanged,
+and what it keeps past that to say what it found. The run by short names is stopped while that
+much is still left, so the run by full names always starts with a full run's time, and both
+readings are always judged or the push is refused: a refusal for time says which reading was not
+judged and that the limit holds two full runs, so sending the push again when the Mac is less busy
+can help. The cost is that a push in such a checkout can wait up to twice as long, and that a
+single run which hangs is stopped by Claude Code at the new limit, not the old one.
+`test-base-readings.sh` holds each of the four registered limits against the gate's own numbers,
+and fails a hook that reads a base without the call to `ps_base_readings`. What it costs, only in a checkout where the readings differ: the gate's
 work is done twice, a model judge asked twice included, and that covers the first push of a
 repository nothing has been fetched into. Three questions are asked outside the two runs, by the
 push notice hook, which makes none, and by a gate before it makes them, and each answers for both
