@@ -1623,7 +1623,20 @@ def sh_assign_lines(s, name):
     return tuple(lines)
 
 
-def sh_assigned_past(s, name, spans, lines=None):
+def sh_body_edges(bodies, memo):
+    """(where each span of bodies opens, in order; where each closes, in order; the spans as a
+    set), made once and kept in memo, a dict the caller keeps for the one bodies. A span (a, b)
+    reaches a line (start, end) where a <= end and b >= start, and a span that closes before the
+    line starts opened before it ends, so the spans reaching a line are those that open by its end
+    less those that close before its start: two lookups, whatever the number of spans. A span
+    with b < a is given a for its close, which reaches every line the span does."""
+    if None not in memo:
+        memo[None] = (sorted(x[0] for x in bodies), sorted(max(x[0], x[1]) for x in bodies),
+                      frozenset((x[0], x[1]) for x in bodies))
+    return memo[None]
+
+
+def sh_assigned_past(s, name, spans, lines=None, edges=None, chain=(), at=-1):
     """Whether s with every span of spans cut out certainly still assigns name where Judge.sh_binds
     counts it: an assignment on a line of s that no span reaches, the line break before it and the
     one after it included. The cut text then holds that line whole, between the same line breaks,
@@ -1634,12 +1647,26 @@ def sh_assigned_past(s, name, spans, lines=None):
     A span (a, b) reaches a line (start, end) where a <= end and b >= start. With the spans in
     order of a, those with a <= end are a run from the front, and the furthest any span of each
     such run goes is kept beside it, so a line is one lookup: trying each line against each span
-    is the lines times the spans where many lines of the name are each reached by one span."""
+    is the lines times the spans where many lines of the name are each reached by one span.
+    edges, where given, is sh_body_edges of more spans, of which every one that does not hold
+    the offset at (a <= at < b) is cut out too: for a local, every function body but the ones the
+    local is in. They are counted, never put in order here, since they are a different list for
+    each local and putting them in order for each is the locals times the bodies. A line is clear
+    of them where the bodies reaching it are no more than those of chain reaching it. chain is
+    the spans the caller takes to hold at: one that is no span of edges is passed by, and unless
+    every other one holds at none is counted, so a wrong chain can only turn a True into a False."""
     opens, shuts = zip(*sorted(spans)) if spans else ((), ())
     reach = list(itertools.accumulate(shuts, max))
+    kept = edges[2].intersection(chain) if edges else ()
+    kept_opens, kept_closes = map(sorted, zip(*kept)) if kept else ((), ())
+    if kept and not kept_opens[-1] <= at < kept_closes[0]:
+        kept_opens, kept_closes = (), ()
     for start, end in (sh_assign_lines(s, name) if lines is None else lines):
         k = bisect.bisect_right(opens, end)
-        if not k or reach[k - 1] < start:
+        if k and reach[k - 1] >= start:
+            continue
+        if not edges or bisect.bisect_right(edges[0], end) - bisect.bisect_left(edges[1], start) == \
+                bisect.bisect_right(kept_opens, end) - bisect.bisect_left(kept_closes, start):
             return True
     return False
 
@@ -1654,10 +1681,8 @@ def sh_assign_clear(s, name, chain, bodies, memo):
     (start, end) where b >= start and a <= end, which is the line sh_assigned_past finds cut into.
     bodies are every function body of s, (a, b, ...) with a <= b; memo is a dict the caller keeps
     for the one s and bodies."""
-    if None not in memo:
-        memo[None] = sorted(x[0] for x in bodies), sorted(x[1] for x in bodies)
     if name not in memo:
-        opens, closes = memo[None]
+        opens, closes, _ = sh_body_edges(bodies, memo)
         lines = sh_assign_lines(s, name)
         # The bodies reaching a line are those that open at or before its end, less those that
         # close before its start: two lookups a line, whatever the number of bodies.
@@ -5272,7 +5297,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                                            script, here, shopt[0])
                 if v is None or sum(1 for x in words if re.match(re.escape(n) + r"(?:=|$)", x)) > 1:
                     continue  # before the text without it is cut and read, which these do not need
-                is_local, tried = False, None
+                is_local, tried, others, bodies_cut = False, None, [], ()
                 if toks[:1] == [("word", "local")]:
                     # A local is this function's own: what another function binds by that name
                     # changes it only when called from here, so where one does, below, any call ends
@@ -5283,17 +5308,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                         binders[n] = [(a0, b0) for a0, b0, words in func_bodies()
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
-                    spans += others
-                    # Only the lines no other function's body reaches can be clear of spans.
-                    tried = sh_assign_clear(s, n, tuple(
-                        (items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"])
-                        for x in stack if blocks[x]["kind"] == "func"), func_bodies(), clear)
+                    chain = tuple((items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"])
+                                  for x in stack if blocks[x]["kind"] == "func")
+                    # Only the lines no other function's body reaches can be clear of others.
+                    every = func_bodies()
+                    tried = sh_assign_clear(s, n, chain, every, clear)
+                    # The lookup counts the bodies reaching a line from the edges kept for s:
+                    # handed others, it would put them in order afresh for every local.
+                    bodies_cut = sh_body_edges(every, clear), chain, p["start"]
                 # An assignment of n on a line no span reaches is in the cut text as it is in s, and
                 # sh_binds would say yes of it there, so the text is not cut or searched for it.
-                if sh_assigned_past(s, n, spans, tried):
+                if sh_assigned_past(s, n, spans, tried, *bodies_cut):
                     continue
                 cut, upto = [], 0
-                for a0, b0 in sorted(spans):
+                for a0, b0 in sorted(spans + others):
                     if a0 > upto:
                         cut.append(s[upto:a0])
                     upto = max(upto, b0)

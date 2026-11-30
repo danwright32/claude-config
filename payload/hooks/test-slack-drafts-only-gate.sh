@@ -1477,7 +1477,7 @@ PY
   # command's span stops at its separator. A span that takes the line break in front of a line
   # joins the line to the one above, here a comment, so the cut text no longer assigns the name.
   cat > "$T/locals-edges.py" <<'PY'
-import importlib.util, sys
+import importlib.util, itertools, sys
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
@@ -1502,6 +1502,48 @@ for spans, want, what in (
     got = gate.sh_assigned_past(MIDDLE, "x", list(spans))
     if bool(got) is not want:
         wrong.append("%s, so the answer for %r less %r must be %s and was %r" % (what, MIDDLE, spans, want, got))
+# For a local the lookup is handed, in place of every other function's body as a span, the edges
+# of every function body (sh_body_edges), the bodies the local is taken to be in (chain) and
+# where the local is: every body that does not hold that offset is cut out too. Held here to the
+# plain definition, each line tried against each such body, for every one and two bodies that
+# can be laid over a text of four lines, with the local at every offset: never a yes the
+# definition does not give, and the same answer wherever chain is the bodies holding the offset.
+# A chain that leaves a holding body out, or names a body that does not hold the offset, may
+# only cost a yes, as may a body that closes before it opens (three are among those laid); a
+# span in the chain that is no body changes nothing.
+TEXT = "x=1\nx=2\n\nx=3"
+LINES = gate.sh_assign_lines(TEXT, "x")
+cases = [0]
+def plain(spans):
+    return any(all(not (a <= end and b >= start) for a, b in spans) for start, end in LINES)
+def compare(bodies, own):
+    edges = gate.sh_body_edges([(a, b, None) for a, b in bodies], {})
+    sound = all(a <= b for a, b in bodies)
+    for at in range(-1, len(TEXT) + 1):
+        holding = [x for x in bodies if x[0] <= at < x[1]]
+        want = plain(own + [x for x in bodies if x not in holding])
+        for chain, exact in ((tuple(holding), True), (tuple(reversed(holding)), True),
+                             (tuple(holding) + ((0, len(TEXT) + 3),), True), ((), not holding),
+                             (tuple(bodies), len(holding) == len(bodies))):
+            got = bool(gate.sh_assigned_past(TEXT, "x", list(own), None, edges, chain, at))
+            cases[0] += 1
+            if (got and not want or sound and exact and got != want) and len(wrong) < 4:
+                wrong.append("with function bodies %r, the local at offset %d taken to be inside %r and its own spans %r, the lookup said %r of %r, where trying each line against each body that does not hold the offset says %r"
+                             % (bodies, at, chain, own, got, TEXT, want))
+if not hasattr(gate, "sh_body_edges"):
+    wrong.append("the gate has no sh_body_edges, so the lookup is handed every other function's body afresh for each local")
+elif LINES != ((0, 3), (4, 7), (9, 12)):
+    wrong.append("the three lines of the text were read as %r" % (LINES,))
+else:
+    laid = [(a, b) for a in range(len(TEXT) + 1) for b in range(a, len(TEXT) + 1)] + [(9, 2), (7, 4), (3, 0)]
+    compare([], [])
+    for p in laid:
+        compare([p], [])
+        compare([p], [(4, 7)])
+    for n, (p, q) in enumerate(itertools.combinations(laid, 2)):
+        compare([p, q], [(9, 12)] if n % 2 else [])
+    if cases[0] < 300000:
+        wrong.append("only %d cases were compared" % cases[0])
 print("; ".join(wrong) or "ok")
 PY
   locals_edges="$(python3 -B "$T/locals-edges.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
@@ -1568,8 +1610,15 @@ PY
   # A fourth follows a local with 80 lines `[ -n x ] || out=..`, each of which settles the local
   # and so is a span of its own that reaches one line of the name: a lookup that tries each line
   # against each span does the square of those lines.
+  # A fifth puts 120 functions on one line, a local of one name in each, and a sixth gives 60
+  # functions a local each of a name of its own, every name also set on a top line that another
+  # function's body reaches: no line of the name is clear, so each question runs to its end, and
+  # a lookup that puts every other function's body in order for each local does the square of the
+  # functions. That ordering is done in C (a sort, a zip, a running maximum), which is no trace
+  # event, so on these two the names the gate reaches such passes by count one step for each
+  # element they are handed while the lookup runs.
   cat > "$T/locals-shared.py" <<'PY'
-import importlib.util, os, sys, types
+import builtins, importlib.util, itertools, os, sys, types
 gate_path, d, which = sys.argv[1], sys.argv[2], sys.argv[3]
 spec = importlib.util.spec_from_file_location("gate", gate_path)
 gate = importlib.util.module_from_spec(spec)
@@ -1601,8 +1650,22 @@ def quoted():
 def settled():
     text = "f() {\n  local out=a\n" + "".join("  [ -n x ] || out=b%d\n" % i for i in range(2 * N)) + USE + "}\n"
     return text, 1, 2 * N + 1, 4800
-text, BODIES, LINES, LIMIT = {"shared": shared, "nested": nested, "quoted": quoted, "settled": settled}[which]()
-LOCALS = text.count("local out=")
+# The two below take 10,233 and 8,949 steps on Python 3.14 (10,362 and 9,549 on 3.9), the
+# passes made in C counted, each limit about twice that. The lookup they were written against
+# took 221,930 and 114,870.
+def oneline():
+    text = "; ".join("f%d() { local out=a%d; echo \"$out\" > \"out/p%d\"; }" % (i, i, i) for i in range(3 * N)) + "\n"
+    return text, 3 * N, 1, 20600
+def names():
+    M = N + N // 2
+    text = "".join("a%d=0; g%d() { :; }\n" % (i, i) for i in range(M))
+    text += "echo \"" + " ".join("a%d=1" % i for i in range(M)) + "\" > out/q\n"
+    text += "".join("f%d() {\n  local a%d=1\n  echo \"$a%d\" > \"out/p%d\"\n}\n" % (i, i, i, i) for i in range(M))
+    return text, 2 * M, 2, 18500, "a0"
+text, BODIES, LINES, LIMIT, *NAME = {"shared": shared, "nested": nested, "quoted": quoted, "settled": settled,
+                                     "oneline": oneline, "names": names}[which]()
+NAME = NAME[0] if NAME else "out"
+LOCALS = text.count("local ")
 path = os.path.join(d, which + ".sh")
 with open(path, "w") as f:
     f.write(text)
@@ -1630,6 +1693,17 @@ def enter(frame, event, arg):
     if inside[0]:
         steps[0] += 1
         return step
+def sized(made):
+    def counted(*args, **more):
+        if inside[0]:
+            for x in args:
+                steps[0] += len(x) if hasattr(x, "__len__") else 0
+        return made(*args, **more)
+    return counted
+if which in ("oneline", "names"):
+    for word in ("sorted", "zip", "max", "min", "sum", "any", "all"):
+        setattr(gate, word, sized(getattr(builtins, word)))
+    gate.itertools = types.SimpleNamespace(**dict(vars(itertools), accumulate=sized(itertools.accumulate)))
 judge = gate.Judge(sw)
 sys.settrace(enter)
 try:
@@ -1639,8 +1713,8 @@ finally:
 wrong = []
 if reason is not None:
     wrong.append("the fixture was refused: %s" % reason[:80])
-if len(gate.sh_assign_lines(text, "out")) != LINES:
-    wrong.append("the fixture sets its name on %d lines, not %d" % (len(gate.sh_assign_lines(text, "out")), LINES))
+if len(gate.sh_assign_lines(text, NAME)) != LINES:
+    wrong.append("the fixture sets its name on %d lines, not %d" % (len(gate.sh_assign_lines(text, NAME)), LINES))
 if asked[0] < LOCALS:
     wrong.append("the lookup was asked %d times, fewer than the fixture has locals (%d), so its work was not counted" % (asked[0], LOCALS))
 limit = LIMIT
@@ -1657,6 +1731,10 @@ PY
   check "a line holding a name many times inside quoted strings is read once by the lookup, not once for each mention (#3406)" "$locals_quoted"
   locals_settled="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" settled 2>&1)"
   check "a local followed by many lines that each settle it costs the lookup one step for each such line, not one for each pair of them (#3406)" "$locals_settled"
+  locals_oneline="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" oneline 2>&1)"
+  check "many functions on one line, a local of one name in each, cost the lookup a few steps for each local, not one for each pair of functions (#3406)" "$locals_oneline"
+  locals_names="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" names 2>&1)"
+  check "many functions, a local of a name of its own in each, cost the lookup a few steps for each local, not one for each pair of functions (#3406)" "$locals_names"
 
   # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
   # lines no function body outside the local's own reaches), for every one and two bodies that can
