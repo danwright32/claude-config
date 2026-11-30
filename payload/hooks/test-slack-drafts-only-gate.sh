@@ -1614,11 +1614,12 @@ PY
   # functions a local each of a name of its own, every name also set on a top line that another
   # function's body reaches: no line of the name is clear, so each question runs to its end, and
   # a lookup that puts every other function's body in order for each local does the square of the
-  # functions. That ordering is done in C (a sort, a zip, a running maximum), which is no trace
-  # event, so on these two the names the gate reaches such passes by count one step for each
-  # element they are handed while the lookup runs.
+  # functions. That ordering is done in C (a sort, a zip), which is no trace event, so on these
+  # two the names the gate reaches such passes by (sorted, zip, max, min, sum, any, all) count
+  # one step for each element they are handed while the lookup runs. A pass made another way (a
+  # list's own sort, a slice, a set built from a list) is not counted.
   cat > "$T/locals-shared.py" <<'PY'
-import builtins, importlib.util, itertools, os, sys, types
+import builtins, importlib.util, os, sys, types
 gate_path, d, which = sys.argv[1], sys.argv[2], sys.argv[3]
 spec = importlib.util.spec_from_file_location("gate", gate_path)
 gate = importlib.util.module_from_spec(spec)
@@ -1703,7 +1704,6 @@ def sized(made):
 if which in ("oneline", "names"):
     for word in ("sorted", "zip", "max", "min", "sum", "any", "all"):
         setattr(gate, word, sized(getattr(builtins, word)))
-    gate.itertools = types.SimpleNamespace(**dict(vars(itertools), accumulate=sized(itertools.accumulate)))
 judge = gate.Judge(sw)
 sys.settrace(enter)
 try:

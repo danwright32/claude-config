@@ -86,7 +86,6 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import io
-import itertools
 import json
 import os
 import re
@@ -1656,7 +1655,9 @@ def sh_assigned_past(s, name, spans, lines=None, edges=None, chain=(), at=-1):
     the spans the caller takes to hold at: one that is no span of edges is passed by, and unless
     every other one holds at none is counted, so a wrong chain can only turn a True into a False."""
     opens, shuts = zip(*sorted(spans)) if spans else ((), ())
-    reach = list(itertools.accumulate(shuts, max))
+    reach = []
+    for shut in shuts:
+        reach.append(max(shut, reach[-1]) if reach else shut)
     kept = edges[2].intersection(chain) if edges else ()
     kept_opens, kept_closes = map(sorted, zip(*kept)) if kept else ((), ())
     if kept and not kept_opens[-1] <= at < kept_closes[0]:
