@@ -129,15 +129,12 @@ URL_RE='https?://(www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+
 SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9]+)([^[:alnum:]_-]|$)'
 OTHER_URL_RE='https?://[^[:space:]<>()]+'
 LINK_TARGET_RE='[]][(][^)]*[)]'
-# A reference definition, [label]: target "title", only where the line starts with the label: a list
-# item shaped like one is prose, and a footnote ([^1]: ...) is prose too. Markdown needs no space
-# between the colon and the target, and allows nothing after the target but an optional title in
-# double quotes, single quotes or parentheses, so the pattern runs to the end of the line: a line
-# with other text after its target is prose, shown by GitHub as text, and is read. A part in
-# parentheses straight after the colon is taken as the definition's one part with or without a
-# space before it, so `[p]:(x)` and `[p]: (x)` are read alike.
-LINK_DEF_TITLE=$'("[^"]*"|\'[^\']*\'|[(][^)]*[)])'
-LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:[[:space:]]*([^[:space:]"\'(][^[:space:]]*([[:space:]]+'"$LINK_DEF_TITLE"$')?|'"$LINK_DEF_TITLE"$')?[[:space:]]*$'
+# A line whose first thing, after up to three spaces, is [label]: may be a reference definition,
+# which GitHub does not show, or prose that only starts that way, which it shows as text. Telling
+# them apart takes Markdown's whole grammar for targets and titles, so whatever follows the colon
+# such a line is not read: nothing on it is sent or printed as a lead, and the line is counted and
+# listed instead. A list item shaped like one is prose, and so is a footnote ([^1]: ...).
+LINK_DEF_RE='^ {0,3}[[][^]^][^]]*[]]:'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 
@@ -145,6 +142,8 @@ PAIRS=""      # "<key>|<file name>|<line number>|<status words>|<references on t
 KEYS=$'\n'    # each distinct reference once, between newlines
 SKIPPED=""    # "<file name> line(s) <numbers>" per file, for lines naming only a bare number
 skipped_n=0
+NOTREAD=""    # "<file name> line(s) <numbers>" per file, for status lines starting like a definition
+notread_n=0
 UNREADABLE=""
 status_lines=0
 
@@ -152,21 +151,16 @@ shopt -s nocasematch
 for f in "${FILES[@]}"; do
   name="${f##*/}"
   if [ ! -r "$f" ]; then UNREADABLE="$UNREADABLE $name"; continue; fi
-  ln=0; file_skips=""
+  ln=0; file_skips=""; file_notread=""
   while IFS= read -r line || [ -n "$line" ]; do
     ln=$((ln + 1))
+    is_def=0; [[ "$line" =~ $LINK_DEF_RE ]] && is_def=1
     # Names come out of the line before status words are read, so a word inside one (an
     # organization called open-something) is never read as a status: each reference, any other
     # link, what a link points at with its title, and a link's text that is the repo#N of a
     # reference on the line. What a link points at, with its title, goes before short references are read, so a path
     # or anchor there is never sent to GitHub. A word in a link's text is still read.
-    # A definition is cut out before links are, so the pattern judges the line as it was written;
-    # a github.com link as its target is read from the cut.
     rest="$line"; refs=""
-    if [[ "$rest" =~ $LINK_DEF_RE ]]; then
-      def="${BASH_REMATCH[0]}"; rest="${rest/"$def"/ }"
-      [[ "$def" =~ $URL_RE ]] && refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
-    fi
     while [[ "$rest" =~ $URL_RE ]]; do
       refs="$refs ${BASH_REMATCH[2]}/${BASH_REMATCH[3]}#${BASH_REMATCH[5]}"
       rest="${rest/"${BASH_REMATCH[0]}"/ }"
@@ -189,6 +183,12 @@ for f in "${FILES[@]}"; do
     [ -n "$words" ] || continue
     bare=0; [[ "$rest" =~ $BARE_RE ]] && bare=1
     [ -n "$refs" ] || [ "$bare" -eq 1 ] || continue
+    # A line starting like a definition was scanned only to know it would have been checked or
+    # skipped had it been read; it adds no pair, so nothing on it is asked or printed as a lead.
+    if [ "$is_def" -eq 1 ]; then
+      notread_n=$((notread_n + 1)); file_notread="${file_notread:+$file_notread, }$ln"
+      continue
+    fi
     status_lines=$((status_lines + 1))
     if [ "$bare" -eq 1 ]; then
       skipped_n=$((skipped_n + 1)); file_skips="${file_skips:+$file_skips, }$ln"
@@ -214,6 +214,9 @@ for f in "${FILES[@]}"; do
   done < "$f"
   if [ -n "$file_skips" ]; then
     case "$file_skips" in *,*) SKIPPED="$SKIPPED; $name lines $file_skips" ;; *) SKIPPED="$SKIPPED; $name line $file_skips" ;; esac
+  fi
+  if [ -n "$file_notread" ]; then
+    case "$file_notread" in *,*) NOTREAD="$NOTREAD; $name lines $file_notread" ;; *) NOTREAD="$NOTREAD; $name line $file_notread" ;; esac
   fi
 done
 shopt -u nocasematch
@@ -323,15 +326,18 @@ for u in $UNREADABLE; do say "could not read $u, so any status in it was not che
 if [ "$skipped_n" -gt 0 ]; then
   say "skipped $skipped_n line(s) naming a number with no repository (${SKIPPED#; }). A repository is never guessed. Where the number is a pull request or issue, write it as owner/repo#N, or keep a pointer with no status word; where it is part of a path or a heading anchor, nothing was sent and the line can stay."
 fi
+if [ "$notread_n" -gt 0 ]; then
+  say "did not read $notread_n line(s) starting like a Markdown link definition, [label]:, that pair a number with a status word (${NOTREAD#; }). Nothing on them was sent to GitHub. A real definition is not shown as text, but prose that starts this way is, so read these lines by hand."
+fi
 
-if [ "$status_lines" -eq 0 ] && [ -z "$UNREADABLE" ]; then
+if [ "$status_lines" -eq 0 ] && [ "$notread_n" -eq 0 ] && [ -z "$UNREADABLE" ]; then
   say "no line in the ${#FILES[@]} file(s) read pairs a pull request or issue number with a status word, so there was nothing to check."
   exit 0
 fi
 # The three counts are per reference and line, so one reference on several lines is counted on each.
-say "$status_lines line(s) pair a number with a status word. Counting each reference once for every line it is named on, $agree agree with GitHub, $disagree do not fit a status word on that line and $unchecked could not be checked; $skipped_n line(s) were skipped."
+say "$status_lines line(s) pair a number with a status word. Counting each reference once for every line it is named on, $agree agree with GitHub, $disagree do not fit a status word on that line and $unchecked could not be checked; $skipped_n line(s) were skipped. $notread_n line(s) starting like a link definition were not read and are in none of these counts."
 
 [ "$disagree" -gt 0 ] && exit 1
 { [ "$unchecked" -gt 0 ] || [ -n "$UNREADABLE" ]; } && exit 3
-[ "$skipped_n" -gt 0 ] && exit 4
+{ [ "$skipped_n" -gt 0 ] || [ "$notread_n" -gt 0 ]; } && exit 4
 exit 0

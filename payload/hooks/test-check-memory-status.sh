@@ -253,6 +253,7 @@ names_case() { # names_case <what> <MEMORY.md line> <table line>
   check "$1: is not read as a status" "$([ "$RC" -eq 0 ] && echo ok || echo "rc $RC: $OUT")"
   check "$1: costs no call" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
   check "$1: and the line is neither a status line nor a skipped one" "$(has "$OUT" "nothing to check")"
+  check "$1: and nothing is said about definitions" "$(lacks "$OUT" "link definition")"
 }
 names_case "a link whose text is repo#N holding open" \
   "- [open-fixture#5](https://github.com/fixture-org/open-fixture/pull/5) merged" \
@@ -343,104 +344,152 @@ run "$d" "repos/fixture-org/anchor/issues/9|0|$MERGED_PR"
 check "a reference written as a link's text is looked up" "$([ "$(calls_to repos/fixture-org/anchor/issues/9)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 check "and printed when it does not fit" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/anchor#9 and holds "still open"; GitHub reports it merged.')"
 
-# A reference definition ([label]: target "title") is where a reference style link points, so its
-# label, its target and its title are taken out like an inline link's. Markdown allows nothing after
-# the target but an optional title, so a definition is the whole line: a status word in the label
-# or the title is passed over, and nothing is sent to GitHub.
-names_case "a status word in the label of a definition with a bare target" \
+# A line whose first thing is [label]: (after up to three spaces) is where a reference style link
+# points when it is a real definition, and is shown as text when it is prose that only starts that
+# way. Telling the two apart needs Markdown's whole grammar for targets and titles, so the check does
+# not try: such a line is NOT READ, whatever follows the colon, and nothing on it is sent to GitHub
+# or printed as a lead. It is never passed over in silence either: a line that holds a reference (or
+# a bare number) and a status word, the lines that would have been checked or skipped had they been
+# read, is counted and listed by number for a person to read, and the run exits 4.
+def_case() { # def_case <what> <MEMORY.md body> <table line> <where, as listed>
+  d="$(mem "def$n" "$2")"
+  run "$d" "$3"
+  check "$1: nothing is sent to GitHub" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+  check "$1: no lead is printed" "$(lacks "$OUT" "GitHub reports")"
+  check "$1: the line is counted as not read" "$(has "$OUT" "did not read 1 line(s) starting like a Markdown link definition")"
+  check "$1: and listed by number" "$(has "$OUT" "($4)")"
+  check "$1: and the closing line counts it" "$(has "$OUT" "1 line(s) starting like a link definition were not read")"
+  check "$1: exit 4" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
+}
+def_case "a status word in the label, a bare target" \
   "[pending]: fixture-org/notes#6" \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-names_case "a status word in the label of a definition with a bare target and no space after its colon" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a status word in the label, a bare target and no space after the colon" \
   "[pending]:fixture-org/notes#6" \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-names_case "a status word in the label of a definition whose target is in angle brackets" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a status word in the label, a target in angle brackets" \
   "[pending]: <fixture-org/notes#2>" \
-  "repos/fixture-org/notes/issues/2|0|$MERGED_PR"
-names_case "a status word in a reference definition's title" \
+  "repos/fixture-org/notes/issues/2|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a status word in a title in double quotes, on the second line" \
   "- [the plan][p] is the doc
 [p]: fixture-org/notes#6 \"pending\"" \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-names_case "a status word in a definition's title in single quotes" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 2"
+def_case "a status word in a title in single quotes" \
   "[p]: fixture-org/notes#6 'pending'" \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-names_case "a status word in a definition's title in parentheses" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a status word in a title in parentheses" \
   "[p]: fixture-org/notes#6 (pending)" \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-names_case "a status word in the title of a definition pointing at a pull request" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a status word in the title, a pull request link as the target" \
   "[pr]: https://github.com/fixture-org/defs/pull/8 \"still open\"" \
-  "repos/fixture-org/defs/issues/8|0|$MERGED_PR"
-names_case "a definition with a title followed by spaces" \
+  "repos/fixture-org/defs/issues/8|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a title followed by spaces" \
   "[p]: fixture-org/notes#6 \"pending\"   " \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-names_case "a definition with a bare target followed by spaces" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a bare target followed by spaces" \
   "[pending]: fixture-org/notes#6   " \
-  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
-# A definition needs no space after its colon, and any space there may be a tab.
-names_case "a status word in the title of a definition with a tab after its colon" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a title, a tab after the colon" \
   "[p]:"$'\t'"fixture-org/notes#1 \"pending\"" \
-  "repos/fixture-org/notes/issues/1|0|$MERGED_PR"
-names_case "a definition in angle brackets with no space after its colon" \
+  "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a target in angle brackets, no space after the colon" \
   "[p]:<fixture-org/notes#2> \"pending\"" \
-  "repos/fixture-org/notes/issues/2|0|$MERGED_PR"
-names_case "a status word in the title of a definition with no space after its colon" \
+  "repos/fixture-org/notes/issues/2|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a title, no space after the colon" \
   "[p]:fixture-org/notes#1 \"pending\"" \
-  "repos/fixture-org/notes/issues/1|0|$MERGED_PR"
-# A parenthesized target with nothing after it is a definition with or without a space after the
-# colon, so the two spellings are passed over alike.
-names_case "a definition whose only part is in parentheses with no space after its colon" \
+  "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a part in parentheses only, no space after the colon" \
   "[pending]:(fixture-org/notes#18)" \
-  "repos/fixture-org/notes/issues/18|0|$MERGED_PR"
-names_case "a definition whose only part is in parentheses after a space" \
+  "repos/fixture-org/notes/issues/18|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a part in parentheses only, after a space" \
   "[pending]: (fixture-org/notes#18)" \
-  "repos/fixture-org/notes/issues/18|0|$MERGED_PR"
-# Text after a definition's target that is not a title makes the line prose, which GitHub shows as
-# text, so a reference on it is looked up and the line printed where its words and GitHub disagree.
-prose_case() { # prose_case <what> <MEMORY.md line> <reference> <api path> <status words as printed>
-  d="$(mem "prose$n" "$2")"
-  run "$d" "$4|0|$MERGED_PR"
-  check "$1: the reference is looked up" "$([ "$CALLS" = "$4" ] && echo ok || echo "calls: $CALLS")"
-  check "$1: the line is printed" "$(has "$OUT" "MEMORY.md line 1 names $3 and holds $5; GitHub reports it merged.")"
-  check "$1: exit 1" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
-}
-prose_case "prose after a definition's target" \
+  "repos/fixture-org/notes/issues/18|0|$MERGED_PR" "MEMORY.md line 1"
+# The three real definitions the sixth review found read as prose under an end of line pattern.
+def_case "an angle bracket target holding a space" \
+  "[p]: <fixture-org/notes#11 pending>" \
+  "repos/fixture-org/notes/issues/11|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a target in parentheses followed by a title" \
+  "[p]: (fixture-org/notes#12) \"pending\"" \
+  "repos/fixture-org/notes/issues/12|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a title holding escaped quotes" \
+  "[p]: fixture-org/notes#13 \"a \\\"pending\\\" b\"" \
+  "repos/fixture-org/notes/issues/13|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "up to three spaces before the label" \
+  "   [p]: fixture-org/notes#1 pending" \
+  "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+# Prose after the target does not make the line read: a prose line that starts like a definition
+# is counted and listed like a real one, never looked up and never dropped.
+def_case "prose after a bare target" \
   "[p]: fixture-org/notes#6 pending" \
-  "fixture-org/notes#6" "repos/fixture-org/notes/issues/6" '"pending"'
-prose_case "prose after a target with no space after the colon" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a bare target, the reference numbered 1" \
+  "[p]: fixture-org/notes#1 pending" \
+  "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a target, no space after the colon" \
   "[p]:fixture-org/notes#1 pending" \
-  "fixture-org/notes#1" "repos/fixture-org/notes/issues/1" '"pending"'
-prose_case "prose after a target with a tab after the colon" \
+  "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a target, a tab after the colon" \
   "[p]:"$'\t'"fixture-org/notes#1 pending" \
-  "fixture-org/notes#1" "repos/fixture-org/notes/issues/1" '"pending"'
-prose_case "prose after a target in angle brackets" \
+  "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a target in angle brackets" \
   "[p]:<fixture-org/notes#2> pending" \
-  "fixture-org/notes#2" "repos/fixture-org/notes/issues/2" '"pending"'
-prose_case "a sentence after a target with no space after the colon" \
+  "repos/fixture-org/notes/issues/2|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a sentence after a target, no space after the colon" \
   "[PR]:fixture-org/notes#11 is still open" \
-  "fixture-org/notes#11" "repos/fixture-org/notes/issues/11" '"still open"'
-# A part in parentheses with prose after it is read alike with or without a space after the colon.
-prose_case "prose after a part in parentheses with no space after the colon" \
+  "repos/fixture-org/notes/issues/11|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a part in parentheses, no space after the colon" \
   "[p]:(fixture-org/notes#18) pending" \
-  "fixture-org/notes#18" "repos/fixture-org/notes/issues/18" '"pending"'
-prose_case "prose after a part in parentheses after a space" \
+  "repos/fixture-org/notes/issues/18|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a part in parentheses, after a space" \
   "[p]: (fixture-org/notes#18) pending" \
-  "fixture-org/notes#18" "repos/fixture-org/notes/issues/18" '"pending"'
-d="$(mem defurltight "[pr]:https://github.com/fixture-org/defs/pull/9 still open")"
-run "$d" "repos/fixture-org/defs/issues/9|0|$MERGED_PR"
-check "prose after a pull request link with no space after the colon: the link is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/9" ] && echo ok || echo "calls: $CALLS")"
-check "and the status word after it is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#9 and holds "still open"; GitHub reports it merged.')"
+  "repos/fixture-org/notes/issues/18|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a pull request link, no space after the colon" \
+  "[pr]:https://github.com/fixture-org/defs/pull/9 still open" \
+  "repos/fixture-org/defs/issues/9|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "prose after a pull request link" \
+  "[pr]: https://github.com/fixture-org/defs/pull/7 still open" \
+  "repos/fixture-org/defs/issues/7|0|$MERGED_PR" "MEMORY.md line 1"
+# A bare number on such a line is not read either, so the line is counted as not read rather than
+# as skipped.
+d="$(mem defbare "[p]: #5 pending")"
+run "$d" ""
+check "a line starting like a definition with a bare number is counted as not read" "$(has "$OUT" "did not read 1 line(s) starting like a Markdown link definition")"
+check "and not as skipped" "$(has "$OUT" "0 line(s) were skipped")"
+check "and exits 4" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
+# Only a line holding a reference or a bare number and a status word is counted: any other line
+# starting like a definition would have been passed over had it been read, so it is passed over
+# here too, and a pointer kept as a definition with no status word costs nothing.
+names_case "a line starting like a definition with a status word and no reference" \
+  "[p]: notes/plan.md \"pending\"" \
+  "repos/notes/plan.md/issues/1|0|$MERGED_PR"
+names_case "a line starting like a definition with a reference and no status word" \
+  "[p]: fixture-org/notes#6" \
+  "repos/fixture-org/notes/issues/6|0|$MERGED_PR"
+# Every line not read is listed under its own file, beside lines that are read and looked up.
+d="$(mem defmix "- fixture-org/mix#1 open
+[a]: fixture-org/mix#2 pending
+[b]: fixture-org/mix#3 still open" notes.md "[c]: fixture-org/mix#4 open")"
+run "$d" "repos/fixture-org/mix/issues/1|0|$OPEN_PR
+repos/fixture-org/mix/issues/2|0|$MERGED_PR
+repos/fixture-org/mix/issues/3|0|$MERGED_PR
+repos/fixture-org/mix/issues/4|0|$MERGED_PR"
+check "beside lines starting like a definition, only the prose line is looked up" "$([ "$CALLS" = "repos/fixture-org/mix/issues/1" ] && echo ok || echo "calls: $CALLS")"
+check "and every line not read is counted" "$(has "$OUT" "did not read 3 line(s) starting like a Markdown link definition")"
+check "and listed by file and number" "$(has "$OUT" "(MEMORY.md lines 2, 3; notes.md line 1)")"
+check "and the closing line counts them apart from the line read" "$(has "$OUT" "1 line(s) pair a number with a status word.")"
+check "and exits 4 though the line read agrees" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
+# A lead on a line read still exits 1 beside a line not read.
+d="$(mem defandlead "- fixture-org/mix#5 still open
+[a]: fixture-org/mix#6 pending")"
+run "$d" "repos/fixture-org/mix/issues/5|0|$MERGED_PR"
+check "a lead beside a line not read exits 1" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
+check "and the line not read is still listed" "$(has "$OUT" "(MEMORY.md line 2)")"
 # A line that starts with a bracketed word but has no colon after it is prose, and is read.
 d="$(mem bracketprose "[2026-11-01] fixture-org/defs#23 still open")"
 run "$d" "repos/fixture-org/defs/issues/23|0|$MERGED_PR"
 check "a line starting with a bracketed word and no colon is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#23 and holds "still open"; GitHub reports it merged.')"
-# A github.com pull or issues link names its repository wherever it stands, a definition's target
-# included, so it is looked up as an inline link's is. Here and in the defurltight row above, the
-# words after the link make the line prose rather than a definition, and the link is read from it.
-d="$(mem defurl "[pr]: https://github.com/fixture-org/defs/pull/7 still open")"
-run "$d" "repos/fixture-org/defs/issues/7|0|$MERGED_PR"
-check "prose after a pull request link: the link is looked up" "$([ "$CALLS" = "repos/fixture-org/defs/issues/7" ] && echo ok || echo "calls: $CALLS")"
-check "and every status word after it is read" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#7 and holds "still open"; GitHub reports it merged.')"
-# Only a line that starts with the label is a definition: a list item or a footnote shaped like one
-# is prose, and a reference in it is read.
+# Only a line that starts with the label is taken for a definition: a list item or a footnote
+# shaped like one is prose, and a reference in it is read.
 d="$(mem deflike "- [the plan]: fixture-org/defs#21 still open
 [^1]: fixture-org/defs#22 still open")"
 run "$d" "repos/fixture-org/defs/issues/21|0|$MERGED_PR
@@ -492,6 +541,8 @@ d="$(mem thrice "- fixture-org/thrice#5 open
 run "$d" "repos/fixture-org/thrice/issues/5|0|$OPEN_PR"
 check "a reference named on three lines is asked about once" "$([ "$CALLS" = "repos/fixture-org/thrice/issues/5" ] && echo ok || echo "calls: $CALLS")"
 check "and the closing line counts it once for each line, saying so" "$(has "$OUT" "3 line(s) pair a number with a status word. Counting each reference once for every line it is named on, 3 agree with GitHub, 0 do not fit a status word on that line and 0 could not be checked; 0 line(s) were skipped.")"
+check "and with no line starting like a definition, says zero of them in the same form" "$(has "$OUT" "0 line(s) starting like a link definition were not read and are in none of these counts.")"
+check "and lists none" "$(lacks "$OUT" "did not read")"
 
 # ---------------------------------------------------------------------------
 # COULD NOT CHECK: every way gh can fail is printed as "could not check" with its own reason, never
