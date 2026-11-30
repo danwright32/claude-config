@@ -1605,12 +1605,13 @@ def sh_assigned_past(s, name, spans, lines=None):
 def sh_assign_clear(s, name, chain, bodies, memo):
     """The lines of sh_assign_lines(s, name) that no span of bodies outside chain reaches, for
     sh_assigned_past to try: first the lines no body reaches, then for each body of chain the lines
-    it reaches that no body but it and those before it in chain does. For a local, sh_locals cuts
-    every function body but the ones the local is in (chain), and trying each line of the name
-    against each of them for each local is the lines times the bodies times the locals where many
-    functions hold a local of one name. A body (a, b) reaches a line (start, end) where b >= start
-    and a <= end, which is the line sh_assigned_past finds cut into. bodies are every function
-    body of s, (a, b, ...) with a <= b; memo is a dict the caller keeps for the one s and bodies."""
+    it reaches that no body but it and those before it in chain does, each line once. For a
+    local, sh_locals cuts every function body but the ones the local is in (chain), and trying
+    each line of the name against each of them for each local is the lines times the bodies times
+    the locals where many functions hold a local of one name. A body (a, b) reaches a line
+    (start, end) where b >= start and a <= end, which is the line sh_assigned_past finds cut into.
+    bodies are every function body of s, (a, b, ...) with a <= b; memo is a dict the caller keeps
+    for the one s and bodies."""
     if None not in memo:
         memo[None] = sorted(x[0] for x in bodies), sorted(x[1] for x in bodies)
     if name not in memo:
@@ -1618,17 +1619,26 @@ def sh_assign_clear(s, name, chain, bodies, memo):
         lines = sh_assign_lines(s, name)
         # The bodies reaching a line are those that open at or before its end, less those that
         # close before its start: two lookups a line, whatever the number of bodies.
-        memo[name] = (lines, [start for start, _ in lines], [end for _, end in lines],
-                      [bisect.bisect_right(opens, end) - bisect.bisect_left(closes, start) for start, end in lines])
-    lines, starts, ends, reached = memo[name]
-    for depth in range(len(chain) + 1):
-        within = chain[:depth]
-        if (name, within) not in memo:
-            first, last = (bisect.bisect_left(ends, within[-1][0]), bisect.bisect_right(starts, within[-1][1])) \
-                if within else (0, len(lines))
-            memo[name, within] = [lines[i] for i in range(first, last)
-                                  if reached[i] == sum(1 for a, b in within if b >= starts[i] and a <= ends[i])]
-        yield from memo[name, within]
+        reached = [bisect.bisect_right(opens, end) - bisect.bisect_left(closes, start) for start, end in lines]
+        ranked = {}
+        for i, count in enumerate(reached):
+            ranked.setdefault(count, []).append(i)
+        memo[name] = lines, [start for start, _ in lines], [end for _, end in lines], reached, ranked
+    lines, starts, ends, reached, ranked = memo[name]
+    for i in ranked.get(0, ()):
+        yield lines[i]
+    nested = True
+    for depth, (a, b) in enumerate(chain, 1):
+        # Where each body of chain so far lies inside the one before it, all of them reach every
+        # line this one reaches, so its lines that no other body reaches are the ones reached by
+        # exactly that many bodies, found by that number. Counting chain's bodies for each line
+        # of each body instead is the lines times the square of the nesting.
+        nested = nested and (depth == 1 or chain[depth - 2][0] <= a and b <= chain[depth - 2][1])
+        rows = ranked.get(depth, ()) if nested else range(len(lines))
+        for i in rows[bisect.bisect_left(rows, bisect.bisect_left(ends, a)):
+                      bisect.bisect_left(rows, bisect.bisect_right(starts, b))]:
+            if nested or reached[i] == sum(1 for x, y in chain[:depth] if y >= starts[i] and x <= ends[i]):
+                yield lines[i]
 
 
 @functools.lru_cache(maxsize=None)

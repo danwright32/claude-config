@@ -1499,12 +1499,16 @@ PY
   # For a local the spans are every other function's body, so a lookup that tries each line of the
   # name against each of them does lines times bodies of work for every local, which no count of
   # whole text readings shows. Counted here as steps of the lookup's own code (trace events in the
-  # functions named below), on a fixture where that product is large: 40 functions with a local of
-  # one name, 40 more that set it again, and 40 nested in one outer function. On the step clock,
-  # since tracing slows the walk and the count is not a time.
+  # functions named below and in whatever they call while they run), on a fixture where that
+  # product is large: 40 functions with a local of one name, 40 more that set it again, and 40
+  # nested in one outer function. On the step clock, since tracing slows the walk and the count
+  # is not a time.
+  # A second fixture nests 40 functions in one another, the innermost alone setting the name: a
+  # lookup that counts the bodies around a local once for each line of the name, at each level,
+  # does the lines times the square of the nesting, which two levels of nesting do not show.
   cat > "$T/locals-shared.py" <<'PY'
 import importlib.util, os, sys, types
-gate_path, d = sys.argv[1], sys.argv[2]
+gate_path, d, which = sys.argv[1], sys.argv[2], sys.argv[3]
 spec = importlib.util.spec_from_file_location("gate", gate_path)
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
@@ -1514,11 +1518,20 @@ spec.loader.exec_module(sw)
 gate.remember_readings(sw)
 N = 40
 ONE = "%s%d() {\n  local out=a%d\n  echo \"$out\" > \"out/%s%d\"\n}\n"
-text = "".join(ONE % ("f", i, i, "f", i) for i in range(N))
-text += "".join("g%d() {\n  local out=a%d\n  out=b%d\n  echo \"$out\" > \"out/g%d\"\n}\n" % (i, i, i, i) for i in range(N))
-text += "outer() {\n  local out=o\n" + "".join(ONE % ("n", i, i, "n", i) for i in range(N)) + "  echo \"$out\" > \"out/o\"\n}\n"
-BODIES, LINES = 3 * N + 1, 4 * N + 1
-path = os.path.join(d, "shared.sh")
+USE = "  echo \"$out\" > \"out/p\"\n"
+# Each fixture: its text, its function bodies, its lines that set the name, and the most steps
+# the lookup may take on it (for the first, a few for each body and line of each question).
+def shared():
+    text = "".join(ONE % ("f", i, i, "f", i) for i in range(N))
+    text += "".join("g%d() {\n  local out=a%d\n  out=b%d\n  echo \"$out\" > \"out/g%d\"\n}\n" % (i, i, i, i) for i in range(N))
+    text += "outer() {\n  local out=o\n" + "".join(ONE % ("n", i, i, "n", i) for i in range(N)) + "  echo \"$out\" > \"out/o\"\n}\n"
+    return text, 3 * N + 1, 4 * N + 1, None
+def nested():
+    text = "".join("f%d() {\n" % i for i in range(N)) + "  local out=a\n" + "".join("  out=b%d\n" % i for i in range(N - 1)) + USE + "}\n" * N
+    return text, N, N, 7200
+text, BODIES, LINES, LIMIT = {"shared": shared, "nested": nested}[which]()
+LOCALS = text.count("local out=")
+path = os.path.join(d, which + ".sh")
 with open(path, "w") as f:
     f.write(text)
 def codes(code):
@@ -1532,14 +1545,18 @@ for name in ("sh_assign_lines", "sh_assign_clear", "sh_assigned_past"):
     if made is not None:
         lookup.update(codes(getattr(made, "__wrapped__", made).__code__))
 asked_code = gate.sh_assigned_past.__code__
-steps, asked = [0], [0]
+steps, asked, inside = [0], [0], [0]
 def step(frame, event, arg):
     steps[0] += 1
+    if event == "return" and frame.f_code in lookup:
+        inside[0] -= 1
     return step
 def enter(frame, event, arg):
     if frame.f_code in lookup:
-        steps[0] += 1
+        inside[0] += 1
         asked[0] += frame.f_code is asked_code
+    if inside[0]:
+        steps[0] += 1
         return step
 judge = gate.Judge(sw)
 sys.settrace(enter)
@@ -1552,16 +1569,18 @@ if reason is not None:
     wrong.append("the fixture was refused: %s" % reason[:80])
 if len(gate.sh_assign_lines(text, "out")) != LINES:
     wrong.append("the fixture sets its name on %d lines, not %d" % (len(gate.sh_assign_lines(text, "out")), LINES))
-if asked[0] < BODIES:
-    wrong.append("the lookup was asked %d times, fewer than the fixture has locals (%d), so its work was not counted" % (asked[0], BODIES))
-limit = 8 * asked[0] * (BODIES + LINES)
+if asked[0] < LOCALS:
+    wrong.append("the lookup was asked %d times, fewer than the fixture has locals (%d), so its work was not counted" % (asked[0], LOCALS))
+limit = LIMIT or 8 * asked[0] * (BODIES + LINES)
 if steps[0] > limit:
-    wrong.append("judging %d functions that hold a local of one name, the lookup ran %d steps of its own code for %d questions, where 8 steps for each of the %d function bodies and %d lines of every question is %d: it is trying the lines against the bodies one by one"
-                 % (BODIES, steps[0], asked[0], BODIES, LINES, limit))
+    wrong.append("judging a text of %d function bodies and %d lines that set the name, the lookup and what it calls ran %d steps for %d questions, where the most it may take is %d: it is doing some of the lines, bodies or mentions once for each of the others"
+                 % (BODIES, LINES, steps[0], asked[0], limit))
 print("; ".join(wrong) or "ok")
 PY
-  locals_shared="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" 2>&1)"
+  locals_shared="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" shared 2>&1)"
   check "many functions holding a local of one name cost the lookup no more than a few steps for each body and line of a question (#3406)" "$locals_shared"
+  locals_nested="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" nested 2>&1)"
+  check "functions nested in one another cost the lookup no more for each line of a name than one function does (#3406)" "$locals_nested"
 
   # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
   # lines no function body outside the local's own reaches), for every one and two bodies that can
