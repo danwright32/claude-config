@@ -20,6 +20,14 @@ check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1
 absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected NOT to contain: $2"; fi; }
 exits(){ if [ "$2" -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: exit $3, expected $2"; echo "  output: ${4:0:3000}"; fi; }
 
+# The context line the tool judges work against, read from the same constant it reads.
+LINE="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import context_size; print(context_size.DEFAULT_LINE)' "$DIR/../payload/hooks/lib" 2>&1)"
+if ! [[ "$LINE" =~ ^[0-9]+$ ]]; then
+  echo "FAIL: could not read context_size.DEFAULT_LINE: ${LINE:0:500}"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+
 P="$WORK/projects"
 CC="$P/-Users-someone-Apps-claude-config"
 WT="$P/-Users-someone-Apps-claude-config--claude-worktrees-fix-1"
@@ -59,7 +67,7 @@ B2="$WT/sessbbbb2222/subagents/agent-b2.jsonl"
   a msg_b2b 2026-10-20T10:00:03Z 0 50500 12000 "$(tool Bash '{"command":"git -C /r show origin/main:payload/CLAUDE.md"}')"
   a msg_b2c 2026-10-20T10:00:04Z 0 51000 12000 "$(tool Bash '{"command":"sed -n 1,20p payload/hooks/x.sh"}')"
   a msg_b2d 2026-10-20T10:00:05Z 0 71000 12000
-  a msg_b2e 2026-10-20T10:00:06Z 0 488000 12000 '[{"type":"text","text":"All done."}]'
+  a msg_b2e 2026-10-20T10:00:06Z 0 $((LINE + 51000)) 12000 '[{"type":"text","text":"All done."}]'
 } > "$B2"
 meta "$B2" '{"agentType":"builder","finished":true}'
 
@@ -119,7 +127,7 @@ check "the general purpose starting load" \
   $'START\tmedian=85000\tleast=80000\tmost=90000\tmedian_cache_write=60000\tmedian_cache_read=25000\tmedian_uncached=0' "$out"
 absent "a synthetic line is not a request" "777" "$out"
 check "two lines with one id are one request, the last line's usage winning, and a malformed line is skipped" \
-  $'\tclaude-config\tm-one\tfirst=62000\twrite=12000\tread=50000\treqs=5\tpeak=500000' "$out"
+  $'\tclaude-config\tm-one\tfirst=62000\twrite=12000\tread=50000\treqs=5\tpeak='"$((LINE + 63000))" "$out"
 
 check "builder growth: payload touches by Read and by shell, not by a git object path, and the project CLAUDE.md read" \
   $'GROWTH\tpayload_touch_runs=2\tpayload_jump_median=11500\tpayload_jump_most=20000\tpayload_jump_ge_20000=1\tclaude_md_read_runs=1\tclaude_md_jump_median=25000\tclaude_md_jump_most=25000\tclaude_md_jump_ge_20000=1' "$out"
@@ -131,7 +139,7 @@ check "general purpose: an instructions attachment before the first request is n
   $'instructions_reloaded_runs=0\tedit_runs=1\tedit_runs_without_claude_md_read=1\ttotal_requests_finished=5' "$out"
 
 check "builder outcome: a hand back, the context line in its report, and the work over the line" \
-  $'OUTCOME\thanded_back=1\tcontext_line_in_report=1\tstopped_at_line_in_report=1\tcontext_notice_seen=0\twork_over_330000=1\tnot_finished=1' "$out"
+  $'OUTCOME\thanded_back=1\tcontext_line_in_report=1\tstopped_at_line_in_report=1\tcontext_notice_seen=0\twork_over_'"$LINE"$'=1\tnot_finished=1' "$out"
 check "a run read by hand agrees with the script" $'HAND_CHECK\tbuilder\tfirst run 2026-10-20T09:00\traw_first_line=60000\tscript=60000\tsame' "$out"
 check "the report ends" $'\nEND' "$out"
 
@@ -173,6 +181,31 @@ out="$(python3 -I "$TOOL" --root "$WORK/elsewhere" --since 2026-10-20T00:00:00 -
 exits "a root not named projects is measured" 0 "$rc" "$out"
 check "and its project is named" $'START_BY_PROJECT\tclaude-config\truns=1\tmedian=4321' "$out"
 absent "with no traceback" "Traceback" "$out"
+
+# A transcript that is not valid UTF-8 is counted as unreadable and the report goes on.
+X="$WORK/badbytes/-Users-someone-Apps-claude-config/sesseeee5555/subagents"; mkdir -p "$X"
+a msg_x1a 2026-10-20T12:00:00Z 0 0 5432 > "$X/agent-x1.jsonl"
+meta "$X/agent-x1.jsonl" '{"agentType":"builder","finished":true}'
+printf '{"type":"user","timestamp":"2026-10-20T12:00:00Z","message":{"role":"user","content":"\377"}}\n' > "$X/agent-x2.jsonl"
+out="$(python3 -I "$TOOL" --root "$WORK/badbytes" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 2>&1)"; rc=$?
+exits "a transcript that is not UTF-8 does not end the report" 0 "$rc" "$out"
+check "it is counted as unreadable and the other run is measured" \
+  $'FILES\ttranscripts=2\toutside_window=0\tunreadable=1\tin_window_no_requests=0\tin_window_measured=1\tuntyped=0' "$out"
+absent "with no traceback for it" "Traceback" "$out"
+absent "and no path" "$WORK" "$out"
+absent "nor the tool's own path" "/Users/" "$out"
+
+# The FILES untyped count covers the measured runs only, so it agrees with the (untyped) TYPE row:
+# a run with no type and no requests is counted once, as having no requests.
+N="$WORK/noreq/-Users-someone-Apps-claude-config/sessffff6666/subagents"; mkdir -p "$N"
+a msg_n1a 2026-10-20T12:00:00Z 0 0 6543 > "$N/agent-n1.jsonl"
+meta "$N/agent-n1.jsonl" '{"agentType":"builder","finished":true}'
+printf '{"type":"user","timestamp":"2026-10-20T12:00:00Z","message":{"role":"user","content":"invented"}}\n' > "$N/agent-n2.jsonl"
+out="$(python3 -I "$TOOL" --root "$WORK/noreq" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 2>&1)"; rc=$?
+exits "a run with no requests leaves the other measured" 0 "$rc" "$out"
+check "an untyped run with no requests is counted as having none, not as untyped" \
+  $'FILES\ttranscripts=2\toutside_window=0\tunreadable=0\tin_window_no_requests=1\tin_window_measured=1\tuntyped=0' "$out"
+absent "and no untyped TYPE row is printed" $'TYPE\t(untyped)' "$out"
 
 # An empty transcripts folder is never a clean measurement of zero.
 mkdir -p "$WORK/empty"

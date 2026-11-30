@@ -10,7 +10,9 @@ when too few general purpose runs came after). No such file prints NO BUILDER TY
 
 Read only. Reads <root>/<project>/<session>/subagents/agent-*.jsonl (root default
 ~/.claude/projects) and the agent-*.meta.json beside each, whose agentType names the run's type; a
-run with no readable type is counted as untyped on the FILES line and reported as "(untyped)".
+measured run with no readable type is counted as untyped on the FILES line and reported as
+"(untyped)", so the two agree. A run in the window with no requests is counted on the FILES line
+as in_window_no_requests only, and a transcript that cannot be read or decoded as unreadable.
 Prints only counts, tokens, types, models and dates: never a path, a project name (claude-config
 excepted, the rest printed as other-1, other-2 and so on), a session id or any transcript text.
 Exits 1 when no run in the window was measured, so an empty report is never read as zero.
@@ -21,8 +23,8 @@ per message.id, the last line's usage winning; '<synthetic>' lines are not reque
 tokens are input + cache read + cache write. The starting load is the first request's tokens.
 
 Growth checks, per run:
-- payload: the first tool call that touches a file under payload/ (Read, Edit, Write, NotebookEdit,
-  Grep or Glob naming such a path, or a shell command naming payload/ other than a git object path
+- payload: the first tool call that touches a file under payload/ (Read, Edit, Write, MultiEdit,
+  NotebookEdit, Grep or Glob naming such a path, or a shell command naming payload/ other than a git object path
   'rev:payload/'). The jump is the next request's tokens minus this request's.
 - claude_md: the first tool call that reads a CLAUDE.md outside payload/ (Read naming it, or a
   shell command naming CLAUDE.md). Same jump.
@@ -81,7 +83,7 @@ def reads_claude_md(name, inp):
 
 
 def read_run(path):
-    order, usage, req_of_line = [], {}, []
+    order, usage = [], {}
     first_ts = last_ts = None
     payload_at = claude_at = None
     edited = False
@@ -205,11 +207,15 @@ def main(argv):
     for p in paths:
         try:
             r = read_run(p)
-        except OSError:
+        except (OSError, ValueError):
+            # ValueError covers bytes that are not UTF-8, whose traceback would print the path.
             unreadable += 1
             continue
         if not r["first_ts"] or not (a.since <= r["first_ts"] < a.until):
             before += 1
+            continue
+        if not r["reqs"]:
+            empty += 1
             continue
         try:
             with open(p[: -len(".jsonl")] + ".meta.json") as fh:
@@ -220,9 +226,6 @@ def main(argv):
         if not isinstance(t, str):
             untyped += 1
             t = "(untyped)"
-        if not r["reqs"]:
-            empty += 1
-            continue
         proj = os.path.relpath(p, a.root).split(os.sep)[0].split("--claude-worktrees")[0]
         r.update(type=t, finished=meta.get("finished") is True, session=p.split(os.sep)[-3],
                  project="claude-config" if proj.endswith("claude-config") else proj, path=p)
