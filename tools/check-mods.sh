@@ -906,13 +906,75 @@ else
   done <<< "$(routes_for_build "$cc_now" "$DOCUMENTED_ROUTES_SINCE")"
 fi
 
-# The engine's verdict lines: the item marks and the failure summary, a few at most. When there is
-# no such line, the exit code and the last lines of output instead, never an empty reason (#740).
+# The engine's verdict lines: the test runner's (fail) rows and its count of failures first, else
+# the lines naming a failure, a few at most. A passing row is never a verdict, since a test's name
+# can hold any of those words and passing rows print before a later file's failure (#3924), and nor
+# is a count of none, which would read as nothing failed. When there is no such line, the exit code
+# and the last lines of output besides passing rows instead, never an empty reason (#740).
 reason(){   # $1 = output  $2 = exit code
-  local r
-  r="$(printf '%s\n' "$1" | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
-  [ -n "$r" ] || r="no verdict line; exit $2, last output: $(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
-  printf '%s' "$r"
+  local r n; local -x LC_ALL=C   # else the Mac's paste stops at a byte that is not UTF-8; -x for LANG
+  r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
+  if [ -n "$r" ]; then
+    n="$(printf '%s\n' "$1" | grep -cE '^\(fail\) ')"
+    [ "$n" -le 3 ] || r="$r; and $((n - 3)) more failing test$([ "$n" -eq 4 ] || printf s)"
+    r="$r$(printf '%s\n' "$1" | grep -E '^ *[0-9]+ fail$' | sed -n '1p' | sed 's/^ */; /')"
+  fi
+  [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) |^ *0 (fail|errors?)$' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
+  [ -n "$r" ] && { printf '%s' "$r"; return; }
+  r="$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | grep -vE '^\((pass|skip|todo)\) ' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
+  printf 'no verdict line; exit %s, %s' "$2" "${r:+last output: $r}"
+  [ -n "$r" ] || { grep -q '[^[:space:]]' <<< "$1" && printf 'and it printed no line but passing rows' || printf 'and it printed nothing'; }
+}
+# What a failed `claude plugin test` printed besides its passing rows, set under the mod's failure
+# line so it reaches the run's own output (#3924): each (fail) row with the message indented under
+# it and the file it is in, the totals, and anything else the runner printed (a test's own console
+# output, an error between tests). The kept file is on the machine that ran the check, which on
+# GitHub's runner is gone with it. At most FAIL_PART_MAX lines, half what run-all-tests.sh prints of
+# a failing suite (HOOK_TESTS_FAIL_DETAIL_MAX), so one failing mod leaves room for the rest of its
+# part. Past it, the (fail) rows, file names and totals come first, in order, up to one line short
+# of it, cutting later rows and totals. Message lines share the rest a level at a time (all first
+# lines before any second) so every failure shown says why; other output and a count come last.
+FAIL_PART_MAX=20
+failing_part(){   # $1 = output -> the lines
+  printf '%s\n' "$1" | LC_ALL=C awk -v max="$FAIL_PART_MAX" '
+    function add(s, c, b) { n++; line[n] = s; cls[n] = c; blk[n] = b }
+    /^\((pass|skip|todo)\) / { inblk = 0; next }
+    /^\(fail\) / {
+      if (file != "") { add(file, "must", 0); file = "" }
+      nb++; add($0, "must", nb); inblk = 1; next
+    }
+    /^$/ { inblk = 0; next }
+    /^[[:space:]]*$/ { next }
+    inblk && /^[[:space:]]/ { add($0, "msg", nb); nmsg[nb]++; next }
+    { inblk = 0 }
+    /^ *[0-9]+ (pass|fail|skip|todo|errors?|snapshots?)$/ || /^Ran [0-9]+ tests? / { add($0, "must", 0); next }
+    /^[^[:space:]].*\.(test|spec)\.[cm]?[jt]sx?:$/ { file = $0; next }
+    { add($0, "other", 0) }
+    END {
+      if (n <= max) { for (i = 1; i <= n; i++) print line[i]; exit }
+      budget = max - 1; must = 0
+      for (i = 1; i <= n; i++) if (cls[i] == "must") must++
+      left = budget - must; if (left < 0) left = 0
+      most = 0; for (b = 1; b <= nb; b++) if (nmsg[b] > most) most = nmsg[b]
+      share = 0
+      while (share < most) {
+        used = 0
+        for (b = 1; b <= nb; b++) used += (nmsg[b] < share + 1) ? nmsg[b] : share + 1
+        if (used > left) break
+        share++
+      }
+      used = 0
+      for (b = 1; b <= nb; b++) { keep[b] = (nmsg[b] < share) ? nmsg[b] : share; used += keep[b] }
+      for (b = 1; b <= nb && used < left; b++) if (keep[b] < nmsg[b]) { keep[b]++; used++ }
+      other = left - used; shown = 0; musts = 0; others = 0
+      for (i = 1; i <= n; i++) {
+        if (cls[i] == "must") show = (++musts <= budget)
+        else if (cls[i] == "msg") show = (++seen[blk[i]] <= keep[blk[i]])
+        else show = (++others <= other)
+        if (show) { print line[i]; shown++ }
+      }
+      printf "...and %d more line(s) of its output not shown here; its line above says where the whole output is, or why it is not kept\n", n - shown
+    }'
 }
 # Claude Code's refusal to run any plugin's code at all (2.1.289: "hooks modules are turned off in
 # this process: ..." or "hooks modules are turned off here (disableAllHooks, ...)"). It says nothing
@@ -966,6 +1028,7 @@ for i in "${!mods[@]}"; do
     fi
     if [ "$rc" -ne 0 ]; then
       echo "check-mods: $name failed claude plugin test: $(reason "$out" "$rc") ($(load_average_note)); $(kept_note "$name" plugin-test "$out")"
+      failing_part "$out" | sed 's/^/check-mods:   /'
       failed=1
       continue
     fi

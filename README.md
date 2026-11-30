@@ -9677,12 +9677,29 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   `--check` exits 1 and names the first line that differs when a written copy is stale. `--decisions`
   prints, for each section of `CLAUDE.md`, whether a builder carries it, how much, and why.
   `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed.
-- **No rendered copy is in the repository, and the sync does not install one yet.** The sources
-  changed in 103 commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull
-  request, so a committed copy would be stale within hours and two Macs would collide over it
-  (L554). The type exists on a Mac only where it has been rendered into an agents folder. Dan
-  chose on 2026-11-25 that the sync writes it on each Mac from that Mac's rules and never carries
-  it ("Each Mac writes its own (Recommended)"); that step is not built yet (#3389).
+- **No rendered copy is in the repository: each Mac writes its own.** The sources changed in 103
+  commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull request, so a
+  committed copy would be stale within hours and two Macs would collide over it (L554). Dan chose
+  on 2026-11-25 that the sync writes it on each Mac from that Mac's rules and never carries it
+  ("Each Mac writes its own (Recommended)"). So at every apply and every send, `claude-sync` runs
+  the renderer installed on that Mac against the rules installed on that Mac and writes
+  `~/.claude/agents/builder.md`, only when the result differs from the copy there
+  (`write_builder_type`). A pull lists the file among what it changed. A Mac with no renderer
+  installed is left alone. A render that fails is said on stderr and in the sync log, fails
+  nothing else, and leaves the earlier copy as it was.
+- **That one file is kept out of the sync, both ways.** `agents/` is mirrored with `--delete` in
+  both directions, so without an exclusion a send would publish one Mac's copy and an apply would
+  delete the copy from a Mac because the payload does not hold it. That copy carries every file
+  the Mac's rules import as a top line of their own and every section the table below does not
+  name, so it can hold text only that Mac has. `WRITTEN_HERE` in `claude-sync`
+  holds the one path, `agents/builder.md`, and every reading of the mirrored trees leaves it out:
+  the send, the apply, the comparisons either makes first, `status`, and the test for whether a
+  tree holds anything to carry, so an agents folder holding only this file still reads as a fresh
+  Mac's empty one. The entry names its tree, so it reaches no other file. It protects the copy in
+  a Mac's config folder. A copy already lying at `payload/agents/builder.md` in a clone is not
+  covered: a send stages the whole payload, so that copy would be published, and
+  `tests/test-builder-type-install.sh` fails while the checkout it runs in holds one. A session
+  lists agent types when it starts, so a newly written type is used from the next session on.
 - **What a builder carries is one table.** `builder-type-rules.tsv` has a row for every section of
   `CLAUDE.md`: `carry`, `leave`, and `drop` or `keep` for one item named by its opening words. A
   section with no row is carried, a `drop` row that matches nothing drops nothing, and a `keep`
@@ -9692,9 +9709,32 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 - **What the type does not load, beyond the rule files.** The project's own `CLAUDE.md` or
   `AGENTS.md` and its memory index go with the rule files, because Claude Code leaves them out
   together. The head tells a builder to read the project's file first, and the orchestrate skill
-  tells the session to name any memory file in the brief. Nothing enforces either yet: Dan chose
-  on 2026-11-25 a check that holds a builder's first edit until it has read the project's file
-  ("Add a guard (Recommended)"), to be built with the install step.
+  tells the session to name any memory file in the brief. Nothing enforces the memory half.
+- **A builder's edit is held until it has read the project's file.** Dan chose this on 2026-11-25
+  ("Add a guard (Recommended)"). `hooks/builder-project-rules-gate.sh` (PreToolUse, Edit, Write,
+  MultiEdit and NotebookEdit) holds an agent of the builder type, read from the hook
+  payload's `agent_type` or, where a subagent's payload has none, from the record Claude Code
+  writes beside the agent's transcript. The file is the `CLAUDE.md` at the root of the checkout
+  the edited file is in (the worktree's own copy in a worktree), or its `AGENTS.md` where it has
+  no `CLAUDE.md`; an edit in a project with neither, or outside any repository, passes. It counts
+  as read once the agent's own transcript holds a Read tool call on that file whose result came
+  back without an error, a read of part of it included. A read through the shell does not count.
+  The refusal names the file. Where the gate cannot tell whether a builder read it (no
+  transcript, a reader that fails) it refuses, naming the file; where the call gives no file
+  path it refuses and says to read the `CLAUDE.md` at the root of the repository being edited.
+  It never holds the main session. An agent of another type passes in silence, except where the
+  gate cannot read the call at all and so cannot know that no builder is calling: a payload it
+  cannot parse whose text names an agent, and a Mac where `python3` is missing or gives no
+  verdict. Those two hold an agent of any type. A subagent whose type neither source gives is
+  let through with a notice. Where the transcript the gate reads is named by a relative path and
+  the gate cannot tell the folder the hook was started in, or is named by a path that starts with
+  `/dev/null/`, it is not found and no other is read in its place: a builder's edit in a project
+  that has the file is held, and a subagent whose payload gives no type is held whatever it edits.
+  The gate does not see a file written by a shell command. Its own Python
+  starts isolated (`python3 -I`), and it leaves the folder the hook is started in, which can be
+  the project being edited, before it calls a library, because the two it calls start Python
+  plainly. So a file in that folder is not loaded in place of a standard module, by the gate or
+  by what it calls, and where the gate cannot leave that folder it holds an agent's edit.
 - **The two UI sections are left out and named instead.** "Progress & Feedback (UI)" and "Building
   UI" are rules only screen work needs, about 5,900 characters every builder read again on each
   request (Dan, 2026-11-25: "Cut the UI sections first"). The head tells a builder whose item
@@ -9712,8 +9752,11 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   before where it does not.
 - Tests: `skills/orchestrate/test-builder-type.sh` (the renderer on a fixture, its failures, the
   stale copy check, the payload's table, tool list and size budget of 92,000 bytes, against 88,281
-  rendered on 2026-11-25 once the UI sections were left out) and
-  `hooks/test-builder-model-gate.sh`.
+  rendered on 2026-11-25 once the UI sections were left out),
+  `hooks/test-builder-model-gate.sh`, `tests/test-builder-type-install.sh` (two fixture Macs and
+  a fixture shared repository: the written file is never sent and never deleted across two sends
+  and two pulls, a fresh Mac holding only it clears nothing, and the write follows each Mac's own
+  rules) and `hooks/test-builder-project-rules-gate.sh`.
 
 ## The context line and the long session nudge
 
@@ -12153,7 +12196,14 @@ marked "an earlier session" by the session that carries it in. Another mod adds
 a step through `$.manualSteps.add`, takes it off as done with `finish` and as withdrawn with
 `withdraw` (#3770: drawn "taken off, not done", the card going when nothing is left); a step it adds
 with `sessionOnly` is never kept for the next session, and one with `noDone` is drawn with no Done
-and leaves the heading without "waiting on you" (the goal box's close this session card). While
+and leaves the heading without "waiting on you" (the goal box's close this session card). When
+Claude's `steps_done` verdict finishes the last open step of a card, the mod keeps in its state
+(`emptied`, #3864) when that was and how many of the card's steps were done in this session and
+were this session's own: checked or taken on Dan's word, never one taken off undone, found done
+when pinned, added by another mod, or pinned by another session (a step that names no session is
+counted, and while this session's id cannot be read so is one that names any session but an
+earlier one). The goal box reads it to ask the session about its box. A step finished or taken off
+through the noun writes none. While
 Dan is
 away, a new card goes to the scope modes mod's held card (`$.scopeModes.hold`) instead of the Mac. A
 card pinned with a step Dan can do now also sends him a macOS notification through the goal
@@ -12755,7 +12805,21 @@ the session is sent one prompt of the mod's own once the turn has ended, asking 
 once per met goal. It reads the transcript from the session's own session registry record. With
 no `/goal` set, the session calls the tool when it
 judges the work Dan asked for finished, reminded by the SESSION REFLECTION's last line after every
-turn that changed something (#1749). Refused, naming what, while a `/goal` is still set or cannot be
+turn that changed something (#1749). What is left for Dan alone is not work still open (#3864).
+The tool's description and that line name what does not hold the box: a step only he can take (a
+draft he sends, a command he types, and in the description a setting he changes), a check
+`/check-later` has put on the To Do list, and work he declined in a picker. The description alone
+adds that a step of his on the steps card holds the box only
+while the session has work of its own waiting behind it. The tool refuses for none of these,
+since only the session can tell whose a step is. So both also say the other side, in one
+sentence: work the session could do itself now is still its own, and holds the box, when it has
+pinned it as a step or put it on the To Do list. That is a rule in words alone: nothing reads
+whether a session kept to it. A session that holds the box back for work of
+its own says in one line what the box waits on, on the turn it first holds it and again only when
+that changes, so Dan can tell a box held on purpose from one forgotten (`NOT_HELD` and `HELD_SAY`
+in `hooks/box.ts`, which the tool's description is built from;
+`tests/test-goal-box-wording.sh` holds the two end of turn review instructions to the same rule).
+Refused, naming what, while a `/goal` is still set or cannot be
 read, an agent the session started is still running, is it live's record shows a merge owed its card
 or a deploy deploying or unconfirmed, or a pull request the session touched (Claude Code's `pr-link`
 transcript records) is still open on GitHub, asked as each account, or cannot be asked. A merge the
@@ -12866,7 +12930,36 @@ refused after the request's message was used has no prompt left in that request,
 left unanswered is said in the same line, and its box is asked for after his next message.
 The record reads the same when he left a picker unanswered, when the session did the review and
 skipped its last step, and when the hand over never reached the session, and the mod cannot tell
-them apart (a question asked in prose leaves no picker either), so it guesses at none. A message
+them apart (a question asked in prose leaves no picker either), so it guesses at none.
+One more prompt at a turn's end asks about a steps card the session has worked through (#3864),
+because the end of turn review asks for the box while the card's steps are still open, and the
+turn a card empties on is often the one the work finishes on. It goes out through `leave` like
+every other prompt for the box. Manual steps keeps, in its state (`emptied`), when the session's
+`steps_done` verdict last finished the last open step of a card, and how many of that card's
+steps were done in this session and were the session's own. With no `/goal` set and no met
+goal's box still to be shown, the mod asks the session once for each such record whether the
+work is finished (`askAfterCard` in `hooks/register.ts`). It sends nothing, for that record for
+good, when no step was done in this session, when the card emptied before Dan had asked the
+session for anything, when a box was already shown for the request, when the card emptied before
+his latest message or before the newest box shown (so a record that waited is never asked about
+under a later request), when a `/goal` is still set, when the later ask, the message or the
+question was sent at that turn end in its place, and after a review of that turn that was handed
+over once the card had emptied, since that review asked for the box already. While a review
+found unanswered is kept, the record is spent unsent like the question about shipped work: the
+request's box is owed, Dan is told in the same one line, and the later ask asks for it after his
+next message. It waits for a later turn end while a met `/goal`'s box is still to be shown, since
+the call the prompt asks for would show that goal's box in its place, while something the box
+refuses for is in flight, while the `/goal` cannot be read, while the later ask, the message or
+the question was tried at that turn end and did not enter, at a turn end that did not end with
+an answer, and while a step is open on the steps card or the card cannot be read: the prompt says
+every step on the card has been recorded, so the card is read when it is sent. A record waiting
+on a met goal's box, on what is in flight or on the card is not weighed against the review until
+that clears, so nothing is spent or said for it meanwhile, and his next typed message passes it
+over. A record the mod cannot read asks nothing and is said in the debug log.
+`tests/test-goal-box-card-prompt-records.sh` runs manual steps' own code and the review's record
+into the mod's readers, so a key or a field renamed on one side fails there. A step another mod
+finishes or takes off through manual steps' noun writes no record, so the close this session
+card asks nothing. A message
 Dan types drops a hold left from the request before, so the message is never sent under a later
 request, and ends what the turn ends before it found of the review. The held box is not
 forgotten: it is asked for once, in words for an earlier
@@ -13041,6 +13134,16 @@ A refused or failed mod's line carries three verdict lines at most, so the engin
 kept too, one file per failure in `~/.cache/claude-config/mod-test-failures` (outside the config, which
 syncs), and the line ends `whole output kept in <file>`, so a failure seen once can still be read
 afterwards (#1788, L297). A copy stays 30 days, or while it is one of the newest 3 of its own mod and check, under 20 MB in all (#2959); a passing run writes nothing.
+For a failed `claude plugin test` those verdict lines are the test runner's `(fail)` rows and its
+count of failures, never a passing row whatever its test is named, and under the line come what each
+failing test printed, the file it is in and the totals, each set after `check-mods:   ` (#3924),
+at most 20 lines. Past that the rows, file names and totals come first, then the messages' first
+lines, then their later lines, so with one test file the later lines are cut from 5 failing tests
+when each message has three lines (from 6 when it has two), whole messages past 7 failing tests
+(past 8 when each is one line), the totals past 15 and the later rows past 18, while the line
+itself still gives the count. That reaches the run's own
+output, the job log on GitHub's runner, where the kept file goes with the runner. A test's name can
+hold any word the reason looks for, so a passing row is never read as one.
 `CHECK_MODS_FAILURE_OUTPUT` moves the folder, or set empty keeps nothing and the line says so.
 `tests/mods-harness.sh` points it at its own throwaway folder for every fixture of the mods suites,
 and leaves only the real tree parts' runs over the real `payload/mods` writing to the real one.
