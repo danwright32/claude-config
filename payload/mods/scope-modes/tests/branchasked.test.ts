@@ -324,6 +324,39 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     )
   })
 
+  test('no answer says the branch on GitHub is deleted or stays where the state shows it is not there, or where GitHub was not asked', () => {
+    const absent: BranchState = { here: false, worktree: null, uncommitted: [], unpushed: null, pr: null }
+    const closed = { number: 40, state: 'CLOSED' } as const
+    // No pull request and never pushed: nothing is on GitHub to delete.
+    expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request and is not on GitHub, so nothing is left there to delete. Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.',
+    )
+    // No pull request, and GitHub was not asked for the branch, as it is not here to compare.
+    expect(cleanBranchSaid(absent)).toBe(
+      'Clean it up: Nothing of it is on this Mac to delete. It has no pull request, so to finish Claude also deletes the branch on GitHub if it is there, or opens a pull request for it and merges that.',
+    )
+    // A closed pull request's branch may be gone from GitHub, which an open one's cannot be.
+    expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: closed })).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40, closed without merging, is reopened and merged first. Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.',
+    )
+    expect(cleanBranchSaid({ ...absent, pr: closed })).toBe(
+      'Clean it up: Nothing of it is on this Mac to delete. Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too, if it is there.',
+    )
+    expect(cleanBranchSaid({ ...absent, pr: { number: 40, state: 'OPEN' } })).toBe('Clean it up: Nothing of it is on this Mac to delete. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
+    expect(prAnswersSaid('CLOSED', { ...STATE, worktree: null, unpushed: 'not on GitHub' })[0]).toBe(
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on this Mac, and is not on GitHub. Winding down stops waiting on it unless it is reopened.',
+    )
+    expect(prAnswersSaid('CLOSED', { ...STATE, unpushed: 'not on GitHub' })[0]).toBe(
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on this Mac, with its worktree, and is not on GitHub. Winding down stops waiting on it unless it is reopened.',
+    )
+    expect(prAnswersSaid('CLOSED', absent)[0]).toBe(
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down stops waiting on it unless it is reopened.',
+    )
+    expect(prAnswersSaid('OPEN', absent)[0]).toBe(
+      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down stops waiting on it until it is pushed to again.',
+    )
+  })
+
   test("leave_branch, on the repository's main folder: cleaning up moves the folder to another branch, and removes nothing", async () => {
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)

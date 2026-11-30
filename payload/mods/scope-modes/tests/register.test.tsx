@@ -941,7 +941,7 @@ const OPEN_ANSWERS_SAID = [
   'Merge it: Claude merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
 ]
 const CLOSED_ANSWERS_SAID = [
-  'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down stops waiting on it unless it is reopened.',
+  'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down stops waiting on it unless it is reopened.',
   'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
 ]
 const prAsked = (first: string, n: number, state: string, recommends: string, answers: string[]) =>

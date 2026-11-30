@@ -323,15 +323,21 @@ export const cleanBranchSaid = (s: BranchState): string => {
     : s.mainFolder ? `Claude moves ${String(s.worktree)} to another branch, then deletes this branch on this Mac.`
     : isUnread(s.worktree) ? 'Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read.'
     : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
+  // The branch on GitHub is named as deleted only where it was read as there; where GitHub was not
+  // asked it is "if it is there". An open pull request's branch is there, or it would not be open.
+  const gone = s.unpushed === 'not on GitHub'
+  const tooIfThere = gone ? '' : `, and the branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}`
   const github = isUnread(s.pr)
     ? ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'
     : s.pr === null
-      ? ' It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.'
+      ? gone
+        ? ' It has no pull request and is not on GitHub, so nothing is left there to delete.'
+        : ` It has no pull request, so to finish Claude also deletes the branch on GitHub${onGitHub(s)}, or opens a pull request for it and merges that.`
       : s.pr.state === 'MERGED'
-        ? `${s.unpushed === 'not on GitHub' ? '' : ` The branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}.`} Pull request #${s.pr.number} is merged, so its work is kept.`
+        ? `${gone ? '' : ` The branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}.`} Pull request #${s.pr.number} is merged, so its work is kept.`
         : s.pr.state === 'OPEN'
           ? ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
-          : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.`
+          : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first${tooIfThere}.`
   return `Clean it up: ${local}${github}${lost(s)}`
 }
 
@@ -366,12 +372,18 @@ export const shortQuestion = (first: string, r: Recommended): string => `${first
 export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string, string] => {
   // Worded from the branch state read: a branch that is not here, or was not read, is not said to stay
   // or to go on this Mac, and the repository's main folder is moved to another branch, never removed.
+  // The branch is said to stay on GitHub only where it is known to be there: an open pull request's
+  // is, a closed one's may be gone, and one read as not there is said so.
+  const github = s.here === true && s.unpushed === 'not on GitHub' ? '' : `on GitHub${state === 'CLOSED' ? onGitHub(s) : ''}`
+  const local =
+    s.mainFolder ? `on this Mac, and ${String(s.worktree)} stays on it`
+    : isUnread(s.worktree) ? 'on this Mac, with any worktree on it'
+    : `on this Mac${hasWorktree(s) ? ', with its worktree' : ''}`
   const stays =
-    isUnread(s.here) ? 'on GitHub, and on this Mac, where it could not be read'
-    : !s.here ? 'on GitHub, and is not on this Mac'
-    : s.mainFolder ? `on GitHub and on this Mac, and ${String(s.worktree)} stays on it`
-    : isUnread(s.worktree) ? 'on GitHub and on this Mac, with any worktree on it'
-    : `on GitHub and on this Mac${hasWorktree(s) ? ', with its worktree' : ''}`
+    isUnread(s.here) ? `${github}, and on this Mac, where it could not be read`
+    : !s.here ? `${github}, and is not on this Mac`
+    : github ? `${github} and ${local}`
+    : `${local}, and is not on GitHub`
   const kept = `nothing is merged and nothing is deleted. Its branch stays as it is ${stays}.`
   const both = `on this Mac${s.unpushed === 'not on GitHub' ? '' : ' and on GitHub'}`
   const cleaned = `${

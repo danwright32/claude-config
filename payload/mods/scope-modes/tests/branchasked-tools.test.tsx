@@ -297,7 +297,7 @@ test('leave_pr_open asks about a closed PR with the answers of that question, an
       '- Not committed: nothing.',
       '- Not pushed: nothing to compare, as the branch is not on this Mac.',
       'Claude recommends "Reopen it": two of its commits never reached #716.',
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down stops waiting on it unless it is reopened.',
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down stops waiting on it unless it is reopened.',
       'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
     ].join('\n'),
   ])
