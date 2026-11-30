@@ -146,12 +146,13 @@ export const mainsOwnDetached = async (asks: Asks, commit: string, looks: readon
   const sha = await asks.commit(ref)
   if (sha === undefined) return { held: `git knows no commit for ${ref}` }
   const log = await asks.git(newestLogLine(ref))
-  if (!('out' in log) || !fetchedAt(log.out, sha)) return { held: `the newest line of the log of ${ref} does not say a fetch or a pull left it at the commit it holds` }
+  if (!('out' in log) || !fetchedAt(log.out, sha))
+    return { held: `the newest line of the log of ${ref} does not say a fetch or a pull left it at the commit it holds, as after a new clone, a push or an expired log; \`git fetch\` writes that line when it brings a new commit of the default branch, and not when it brings none` }
   if (asks.replaceBase !== undefined) return { held: 'GIT_REPLACE_REF_BASE is set, so replace refs may be kept where the guard does not read' }
   const replaced = await asks.git([...ANY_REPLACE_REF])
   if (!('out' in replaced) || replaced.out !== '') return { held: 'the checkout holds a replace ref, or git could not say' }
   const base = await asks.git(['merge-base', commit, sha], { env: { GIT_GRAFT_FILE: '/dev/null' } })
-  if (!('out' in base) || base.out !== `${commit}\n`) return { held: `the commit is not on ${ref}, asked with replace refs and grafts off` }
+  if (!('out' in base) || base.out !== `${commit}\n`) return { held: `git did not place the commit on ${ref}, asked with replace refs and grafts off` }
   // git config --get-regexp says nothing and exits 1 where no setting matches.
   const set = await asks.git([...MERGE_SETTINGS])
   if ('out' in set || set.code !== 1 || (set.stderr ?? '').trim() !== '') return { held: 'the checkout sets a merge driver, strategy or options of its own, or git could not say' }
@@ -159,6 +160,15 @@ export const mainsOwnDetached = async (asks: Asks, commit: string, looks: readon
   if (!('out' in attrs) || !noMergeDriver(attrs.out, looks)) return { held: 'a merge driver is named for one of the files, or git could not say' }
   return { ref, sha }
 }
+
+/** Why a command that is not a plain merge is not put to the checks, in the words a hold gives. */
+export const NOT_PLAIN = 'the command is not a plain `git merge` of one commit, typed as it runs'
+
+/**
+ * What a hold on a detached head adds to its reason where a merge was not passed: `held` is which
+ * check failed (mainsOwnDetached) or NOT_PLAIN, so the reader is not left to guess at a cure.
+ */
+export const notMainsOwnSaid = (held: string): string => `nor was the merge passed as the default branch's own: ${held}`
 
 /** What the guard's log says of look changing files a merge into a detached head was not asked about: the files, the command, and the commit of the default branch it was read against. */
 export const mainsOwnSaid = (said: string, files: readonly string[], ref: string, sha: string): string =>

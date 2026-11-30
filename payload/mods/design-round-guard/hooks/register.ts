@@ -163,7 +163,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
-import { mainsOwnDetached, mainsOwnSaid, plainMerge } from './mains-own.ts'
+import { NOT_PLAIN, mainsOwnDetached, mainsOwnSaid, notMainsOwnSaid, plainMerge } from './mains-own.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -533,10 +533,12 @@ const guessAt = async ($: EngineInterface, found: string, folder: string | undef
 // `moved`, for a file a git move brings into the working tree (#3279), read from git before it runs.
 // `move`, on every target a git move gives (#3279), is the move as written: on a file it brings in,
 // so a refusal can name the command, and on a move the guard could not read (with `unread`), where
-// it also carries what to do instead where there is something.
+// it also carries what to do instead where there is something. On a file a merge brings into a
+// head on no branch, `notOwn` is which check kept the merge from being passed as the default
+// branch's own (#3932), for the hold to say.
 // `unknown`, on a file handed to a program mod-kit's write reader does not know (#3323), is the
 // reader's own words for why it was read as a writer and what to do, which the refusal says.
-type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string }; unknown?: { why: string; remedy: string } }
+type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; notOwn?: string }; unknown?: { why: string; remedy: string } }
 
 // A path without its `.` segments or a trailing slash (`lib/.` and `lib/` are lib), as git lists it.
 const plainPath = (path: string) => path.replace(/\/\.(?=\/|$)/g, '').replace(/(.)\/+$/, '$1')
@@ -639,11 +641,11 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 // #3932: whether every commit a merge of `commit` brings into the detached head of `tree` is the
 // remote's default branch's own, so that `looks`, the look changing files it brings, have shipped:
 // the default branch's ref and the commit it was last fetched at where every check of mains-own.ts
-// mainsOwnDetached passes, undefined where one does not, which holds the merge as before. This puts
-// that rule's questions to git in `tree`: the question about history with replace refs switched
-// off, and the session's own setting for where replace refs are kept.
-const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | undefined> => {
-  const own = await mainsOwnDetached(
+// mainsOwnDetached passes, and which check did not where one fails, which holds the merge as
+// before. This puts that rule's questions to git in `tree`: the question about history with replace
+// refs switched off, and the session's own setting for where replace refs are kept.
+const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks: string[]): Promise<{ ref: string; sha: string } | { held: string }> =>
+  mainsOwnDetached(
     {
       git: (args, apart) => (apart === undefined ? askGit($, tree, args) : askGit($, ['-C', tree, '--no-replace-objects'], args, apart.env)),
       commit: async name => {
@@ -655,8 +657,6 @@ const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks:
     commit,
     looks,
   )
-  return 'held' in own ? undefined : own
-}
 
 // #3279 (Dan, 2026-11-20, "Skip what is on main"): of the files a merge of `commit`, or a rebase onto
 // it, brings into `tree`, the ones still to ask about: every one but a look changing file (`look`)
@@ -672,14 +672,18 @@ const mainsOwn = async ($: EngineInterface, tree: string, commit: string, looks:
 // or a log that throws stops the whole check, which holds the call.
 // Where the branch cannot be read, a plain merge (`plain`, mains-own.ts plainMerge) is put to
 // mainsOwn, which leaves out every look changing file only where the head is detached and every
-// check of that rule passes (#3932).
-const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, plain: boolean): Promise<MovedFile[]> => {
+// check of that rule passes (#3932). Where one does not, or the merge is not plain, `notOwn` is
+// told which, for the hold's words; the files are returned all the same.
+const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, plain: boolean, notOwn: (held: string) => void): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
   const b = await kitBranch($, asks, { path: tree })
   if (b !== null && 'unreadable' in b) {
-    const own = plain ? await mainsOwn($, tree, commit, looks.map(f => f.rel)) : undefined
-    if (own === undefined) return files
+    const own = plain ? await mainsOwn($, tree, commit, looks.map(f => f.rel)) : { held: NOT_PLAIN }
+    if ('held' in own) {
+      notOwn(own.held)
+      return files
+    }
     await $.ui.log(mainsOwnSaid(said, looks.map(f => f.rel), own.ref, own.sha), { to: 'debug' })
     const skip = new Set(looks.map(f => f.rel))
     return files.filter(f => !skip.has(f.rel))
@@ -898,7 +902,13 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     // What is on the default branch is skipped only for a move read in the checkout it runs in
     // (#3337): the default branch is mod-kit's reading of the checkout on disk, which is not asked
     // of a repository named apart, so every file such a move brings in is asked about.
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, c)))
+    // Why a merge was not passed as the default branch's own, kept for the hold. A rebase, which is
+    // asked about as a merge is, is no merge and keeps none.
+    let notOwn: string | undefined
+    const noted = (why: string) => {
+      if (g.sub === 'merge') notOwn ??= why
+    }
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, c), noted))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue
@@ -915,7 +925,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       held(`it brings in ${files.length} files that may change the look, more than the ${MOVE_FILES_MAX} the guard reads one by one`)
       continue
     }
-    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
+    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said, ...(notOwn === undefined ? {} : { notOwn }) }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
   }
   return { targets, restores, ...(misplaced === undefined ? {} : { misplaced }) }
 }
@@ -2557,7 +2567,10 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
     const at = await subjectsIn($, asks, tree)
     if ('why' in at) {
       unsureFiles.push(...shown)
-      why ||= at.why
+      // A file a merge brings into a head on no branch is held here, and the hold says which check
+      // kept the merge from being passed as the default branch's own (#3932).
+      const notOwn = targets.find(t => t.move?.notOwn !== undefined && t.path?.startsWith(`${tree}/`))?.move?.notOwn
+      why ||= notOwn === undefined ? at.why : `${at.why}; ${notMainsOwnSaid(notOwn)}`
       continue
     }
     const { subjects } = at

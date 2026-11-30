@@ -245,6 +245,44 @@ test('#3932: on a detached head every look changing file a merge brings is asked
   expect(w.logged.filter(l => l.text.includes('into a detached head') && l.text.includes(`${LOOK_FILE}, ${SECOND}`)).length).toBe(1)
 })
 
+test('#3932: a merge held on a detached head says which check kept it from passing, and what a fetch does for the reference log', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  knows(w, 'pr-branch', C1)
+  knows(w, 'FETCH_HEAD', TIP)
+  detached(w, { [TIP]: TIP, [C1]: C2 })
+  for (const commit of [TIP, C1]) w.gitSays[`/w/slate ${DIFF} HEAD...${commit}`] = LOOK_DIFF
+  const why = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  const NOT_OWN = "nor was the merge passed as the default branch's own: "
+  // A new clone has no line in the reference's log, and a fetch that brings nothing writes none.
+  const log = `/w/slate ${MAIN_LOG}`
+  w.gitSays[log] = ''
+  const unfetched = await why('git merge --no-ff --no-commit origin/main')
+  expect(unfetched).toContain(NO_BRANCH)
+  expect(unfetched).toContain(`(a detached head names no branch; ${NOT_OWN}the newest line of the log of ${MAIN_REF} does not say a fetch or a pull left it at the commit it holds, as after a new clone, a push or an expired log; \`git fetch\` writes that line when it brings a new commit of the default branch, and not when it brings none)`)
+  w.gitSays[log] = `${TIP}\0update by push\n`
+  expect(await why('git merge origin/main')).toContain('`git fetch` writes that line when it brings a new commit')
+  w.gitSays[log] = `${TIP}\0fetch --quiet --no-tags origin main: fast-forward\n`
+  // The other checks name themselves and promise no cure.
+  const branch = await why('git merge pr-branch')
+  expect(branch).toContain(`${NOT_OWN}git did not place the commit on ${MAIN_REF}, asked with replace refs and grafts off)`)
+  expect(branch).not.toContain('git fetch')
+  expect(await why('git merge FETCH_HEAD')).toContain(`${NOT_OWN}the command is not a plain \`git merge\` of one commit, typed as it runs)`)
+  expect(await why('env git merge origin/main')).toContain(`${NOT_OWN}the command is not a plain \`git merge\` of one commit, typed as it runs)`)
+  w.gitSays[`/w/slate ${REPLACE_REFS}`] = `refs/replace/${TIP}\n`
+  expect(await why('git merge origin/main')).toContain(`${NOT_OWN}the checkout holds a replace ref, or git could not say)`)
+  delete w.gitSays[`/w/slate ${REPLACE_REFS}`]
+  // A rebase is held as before and is no merge, so its hold says nothing of one.
+  const rebase = await why('git rebase origin/main')
+  expect(rebase).toContain('(a detached head names no branch)')
+  expect(rebase).not.toContain('nor was the merge')
+  // An edit of the same file on a detached head is no merge, and says nothing of one.
+  const edit = refusalOf(await call($, { tool: 'Write', file_path: `/w/slate/${LOOK_FILE}`, content: 'a{color:red}\n' }))
+  expect(edit).toContain('(a detached head names no branch)')
+  expect(edit).not.toContain('nor was the merge')
+  expect(w.ran).toEqual([])
+})
+
 test('#3932: a plain merge is git, the folder it runs in, recording options and one name, and nothing else', () => {
   const words = (command: string) => command.split(' ')
   const plain = ['git merge origin/main', 'git merge --no-ff --no-commit origin/main', 'git -C /w/slate merge -q --ff-only origin/main', 'git -C /w -C slate merge --no-edit --no-stat abc1234', 'git merge ORIG_HEAD --no-commit']
