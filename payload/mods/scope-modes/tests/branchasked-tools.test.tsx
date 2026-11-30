@@ -23,7 +23,9 @@ const NO_REASON = 'This question is asked only with the reason for the recommend
 const HIS_WORDS = 'can you commit it without merging to main?'
 const notAnsweredSaid = (still: string) =>
   `Dan has not answered: he wrote "${HIS_WORDS}". That is not a choice of either answer, so nothing is recorded as his decision and neither answer may be acted on: ${still}. Answer what he wrote, then ask him again with this tool.`
-const kept = async ($: $T, key: 'leftBranch' | 'leftOpen' | 'cleanup') => ((await $.state.get({ plugin: 'scope-modes', key } as never)) as { value?: unknown[] | null }).value ?? []
+// What the mod holds as Dan's recorded answers, read from its own state.
+type Kept = { state: { get: (ref: { plugin: string; key: string }) => Promise<{ value?: unknown[] | null }> } }
+const kept = async ($: Kept, key: 'leftBranch' | 'leftOpen' | 'cleanup') => (await $.state.get({ plugin: 'scope-modes', key })).value ?? []
 
 // ---- leave_branch ----
 
