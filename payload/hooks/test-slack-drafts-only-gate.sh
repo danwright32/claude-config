@@ -1491,10 +1491,65 @@ for text, span, want, what in (
     got = gate.sh_assigned_past(text, "x", [span])
     if bool(got) is not want:
         wrong.append("%s, so the answer for %r less %r must be %s and was %r" % (what, text, span, want, got))
+# Several spans, which the lookup puts in order and reads by how far the ones in front reach.
+MIDDLE = "y=1\nx=2\ny=3\n"
+for spans, want, what in (
+        ([], True, "with no span at all the line is whole"),
+        ([(0, 5), (2, 3)], False, "a span that starts first and ends on the line reaches it, though a later one stops short"),
+        ([(2, 3), (0, 5)], False, "the same two spans given in the other order"),
+        ([(9, 10), (0, 2)], True, "a span past the line given before a span in front of it leaves the line whole"),
+        ([(0, 2), (9, 10)], True, "the same two spans given in the other order")):
+    got = gate.sh_assigned_past(MIDDLE, "x", list(spans))
+    if bool(got) is not want:
+        wrong.append("%s, so the answer for %r less %r must be %s and was %r" % (what, MIDDLE, spans, want, got))
 print("; ".join(wrong) or "ok")
 PY
   locals_edges="$(python3 -B "$T/locals-edges.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
   check "the lookup says a name is set elsewhere only where no span reaches that line or the line breaks around it (#3406)" "$locals_edges"
+
+  # Which lines the lookup counts as setting a name: a line that is not a comment, with the name
+  # assigned outside every quoted string. It finds a line's quoted strings in one pass of its
+  # own (sh_quoted_runs) where sh_binds reads them with sh_quote_open, so the two readings are
+  # held to each other at every offset of every line of up to six of the characters that matter
+  # to either, alone and between two other lines. Each line it counts must be one sh_binds counts.
+  cat > "$T/locals-lines.py" <<'PY'
+import bisect, importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+wrong, asked = [], 0
+if not hasattr(gate, "sh_quoted_runs"):
+    wrong.append("the gate has no sh_quoted_runs, so the lookup reads a line's quotes once for each mention")
+else:
+    for n in range(7):
+        for chars in itertools.product("\\'\"a ", repeat=n):
+            for before, after in (("", ""), ("'\"\n", "\n'\"")):
+                s = before + "".join(chars) + after
+                start, end = len(before), len(s) - len(after)
+                opens, shuts = gate.sh_quoted_runs(s, start, end)
+                for at in range(start, end + 1):
+                    asked += 1
+                    k = bisect.bisect_left(opens, at)
+                    if (bool(k) and at < shuts[k - 1]) != (gate.sh_quote_open(s, at) >= 0) and len(wrong) < 3:
+                        wrong.append("offset %d of %r is %s a quoted string by sh_quote_open and not by sh_quoted_runs, which gave %r and %r"
+                                     % (at, s, "inside" if gate.sh_quote_open(s, at) >= 0 else "outside", opens, shuts))
+    if asked < 200000:
+        wrong.append("only %d offsets were compared" % asked)
+ROWS = (("x=1", True), ("  # x=2", False), ("echo \"x=3\" 'x=4'", False), ("echo \"a\" x=5", True), ("echo \"a\"x=6", True),
+        ("echo \\\" x=7", True), ("echo \"\\\" x=8\"", False), ("echo '\\' x=9", True), ("echo \"x=10", False),
+        ("\"x=11\" x=12", True), ("export 'x=13'", False), ("trap 'x=14' EXIT", False), ("x=15\r", True))
+TEXT = "\n".join(row for row, _ in ROWS) + "\n"
+got = [TEXT[a:b] for a, b in gate.sh_assign_lines(TEXT, "x")]
+want = [row for row, counted in ROWS if counted]
+if got != want:
+    wrong.append("the lines counted as setting x were %r, not %r" % (got, want))
+for row in got:
+    if not gate.Judge.sh_binds("x", row):
+        wrong.append("the lookup counts %r, which sh_binds does not" % row)
+print("; ".join(wrong) or "ok")
+PY
+  locals_lines="$(python3 -B "$T/locals-lines.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+  check "the lookup counts a line where a name is assigned outside every quoted string, and reads a line's quotes as sh_quote_open does at every offset (#3406)" "$locals_lines"
 
   # For a local the spans are every other function's body, so a lookup that tries each line of the
   # name against each of them does lines times bodies of work for every local, which no count of
@@ -1527,15 +1582,19 @@ N = 40
 ONE = "%s%d() {\n  local out=a%d\n  echo \"$out\" > \"out/%s%d\"\n}\n"
 USE = "  echo \"$out\" > \"out/p\"\n"
 # Each fixture: its text, its function bodies, its lines that set the name, and the most steps
-# the lookup may take on it (for the first, a few for each body and line of each question).
+# the lookup may take on it. Each limit is twice what the lookup takes: 7,993 to 8,043 steps on
+# the first fixture, 1,678 to 1,687 on the second, 2,906 to 2,915 on the third and 2,393 to
+# 2,403 on the fourth, on Python 3.9, 3.11 and 3.14 (a count of trace events differs a little
+# between versions of Python, which is what the doubling is for). The lookups these fixtures
+# were written against took 60,450, 111,802, 1,728,390 and 25,450.
 def shared():
     text = "".join(ONE % ("f", i, i, "f", i) for i in range(N))
     text += "".join("g%d() {\n  local out=a%d\n  out=b%d\n  echo \"$out\" > \"out/g%d\"\n}\n" % (i, i, i, i) for i in range(N))
     text += "outer() {\n  local out=o\n" + "".join(ONE % ("n", i, i, "n", i) for i in range(N)) + "  echo \"$out\" > \"out/o\"\n}\n"
-    return text, 3 * N + 1, 4 * N + 1, None
+    return text, 3 * N + 1, 4 * N + 1, 16000
 def nested():
     text = "".join("f%d() {\n" % i for i in range(N)) + "  local out=a\n" + "".join("  out=b%d\n" % i for i in range(N - 1)) + USE + "}\n" * N
-    return text, N, N, 7200
+    return text, N, N, 3400
 def quoted():
     text = "out=0\nf() {\n  local out=1\n" + USE + "}\n(\n  echo \"" + "out=1 " * (5 * N) + "\" > out/q\n  echo " + "\"out=1\" " * (5 * N) + "> out/r\n)\n"
     return text, 1, 2, 5800
@@ -1584,7 +1643,7 @@ if len(gate.sh_assign_lines(text, "out")) != LINES:
     wrong.append("the fixture sets its name on %d lines, not %d" % (len(gate.sh_assign_lines(text, "out")), LINES))
 if asked[0] < LOCALS:
     wrong.append("the lookup was asked %d times, fewer than the fixture has locals (%d), so its work was not counted" % (asked[0], LOCALS))
-limit = LIMIT or 8 * asked[0] * (BODIES + LINES)
+limit = LIMIT
 if steps[0] > limit:
     wrong.append("judging a text of %d function bodies and %d lines that set the name, the lookup and what it calls ran %d steps for %d questions, where the most it may take is %d: it is doing some of the lines, bodies or mentions once for each of the others"
                  % (BODIES, LINES, steps[0], asked[0], limit))
@@ -1601,8 +1660,9 @@ PY
 
   # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
   # lines no function body outside the local's own reaches), for every one and two bodies that can
-  # be laid over a text of three lines and a sample of threes. A line wrongly left out is only a
-  # slower answer and one wrongly kept only more work, so neither shows in a verdict.
+  # be laid over a text of four lines, three of which set the name, and a sample of threes. A
+  # line wrongly left out is only a slower answer and one wrongly kept only more work, so neither
+  # shows in a verdict.
   cat > "$T/locals-clear.py" <<'PY'
 import importlib.util, itertools, sys
 spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
