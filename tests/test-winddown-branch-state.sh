@@ -23,6 +23,12 @@ lacks(){ case "$2" in *"$3"*) check "$1" "did not want: $3 / got: $2" ;; *) chec
 PROBE="$DIR/winddown-branch-state-probe.ts"
 W="$(mktemp -d "${TMPDIR:-/tmp}/winddown-branch-state.XXXXXX")" || exit 1
 trap 'rm -rf "$W"' EXIT
+# The probe is a .ts file run as it is, which only a Node that strips types can do.
+printf 'const one: number = 1\nconsole.log(one)\n' > "$W/can-run.ts"
+if [ "$(node "$W/can-run.ts" 2>/dev/null)" != 1 ]; then
+  echo "SUITE-UNMEASURED this Node ($(node --version 2>&1)) cannot run a .ts file as it is, so the question could not be drawn"
+  exit 0
+fi
 OUT="${1:-}"
 [ -n "$OUT" ] && : > "$OUT"
 
