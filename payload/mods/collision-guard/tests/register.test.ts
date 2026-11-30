@@ -517,6 +517,7 @@ const KIT = new Map<string, unknown>([
   ["commands {\"command\":\"./tidy.sh notes.txt >> notes.txt\"}",[["./tidy.sh","notes.txt",">>","notes.txt"]]],
   ["git {\"words\":[\"./tidy.sh\",\"notes.txt\",\">>\",\"notes.txt\"]}",null],
   ["writes {\"command\":\"./tidy.sh notes.txt >> notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[{"word":"notes.txt","path":"/repo/notes.txt"}],"changes":[],"unnamed":[],"runs":[{"what":"a script file run directly","script":"./tidy.sh","path":"/repo/tidy.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],"stdout":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],
+  ["pipeline {\"command\":\"./tidy.sh notes.txt >> notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["./tidy.sh","notes.txt",">>","notes.txt"],"folder":"/repo"}]],
   ["commands {\"command\":\"python3 tools/gen.py --out=result.txt\"}",[["python3","tools/gen.py","--out=result.txt"]]],
   ["git {\"words\":[\"python3\",\"tools/gen.py\",\"--out=result.txt\"]}",null],
   ["writes {\"command\":\"python3 tools/gen.py --out=result.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 script file","script":"tools/gen.py","path":"/repo/tools/gen.py","args":[{"word":"result.txt","path":"/repo/result.txt"}]}]}],
@@ -1504,6 +1505,8 @@ test("a file a redirect of the call's own also names is noted whatever the disk 
   const w = world($, on, { disk: {} })
   await $.tool.call(bash('./tidy.sh notes.txt >> notes.txt'))
   expect(w.edits).toEqual(['/repo/notes.txt'])
+  // Noted because the redirect names it, never because a reader failed: the pipeline is not asked.
+  expect(w.asks).not.toContain('pipeline')
 })
 
 // A script left running may write the file after the guard has looked, so its words stay noted.

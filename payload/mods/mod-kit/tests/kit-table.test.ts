@@ -366,6 +366,7 @@ const ENTRIES: Entry[] = [
   {"method":"commands","input":{"command":"./tidy.sh notes.txt >> notes.txt"},"want":[["./tidy.sh","notes.txt",">>","notes.txt"]]},
   {"method":"git","input":{"words":["./tidy.sh","notes.txt",">>","notes.txt"]},"want":null},
   {"method":"writes","input":{"command":"./tidy.sh notes.txt >> notes.txt","cwd":"/repo","home":""},"want":{"files":[{"word":"notes.txt","path":"/repo/notes.txt"}],"changes":[],"unnamed":[],"runs":[{"what":"a script file run directly","script":"./tidy.sh","path":"/repo/tidy.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],"stdout":[{"word":"notes.txt","path":"/repo/notes.txt"}]}},
+  {"method":"pipeline","input":{"command":"./tidy.sh notes.txt >> notes.txt","cwd":"/repo","home":""},"want":[{"words":["./tidy.sh","notes.txt",">>","notes.txt"],"folder":"/repo"}]},
   {"method":"commands","input":{"command":"python3 tools/gen.py --out=result.txt"},"want":[["python3","tools/gen.py","--out=result.txt"]]},
   {"method":"git","input":{"words":["python3","tools/gen.py","--out=result.txt"]},"want":null},
   {"method":"writes","input":{"command":"python3 tools/gen.py --out=result.txt","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 script file","script":"tools/gen.py","path":"/repo/tools/gen.py","args":[{"word":"result.txt","path":"/repo/result.txt"}]}]}},
@@ -397,8 +398,8 @@ const ask = (e: Entry): unknown => {
 }
 
 describe("the collision guard's table of mod-kit answers", () => {
-  test('holds 366 entries', () => {
-    expect(ENTRIES.length).toBe(366)
+  test('holds 367 entries', () => {
+    expect(ENTRIES.length).toBe(367)
   })
   for (const e of ENTRIES) {
     test(`${e.method} ${JSON.stringify(e.input)}`, () => {
