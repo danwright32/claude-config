@@ -1694,6 +1694,10 @@ text, BODIES, LINES, LIMIT, *NAME = {"shared": shared, "nested": nested, "quoted
                                      "oneline": oneline, "names": names, "deep": deep, "beside": beside}[which]()
 NAME = NAME[0] if NAME else "out"
 LOCALS = text.count("local ")
+if which in ("deep", "beside"):
+    # These two count the lookup's own work at every level of their nesting, so the depth past
+    # which sh_locals does not ask the lookup is lifted for them.
+    gate.SH_LOOKUP_DEPTH = len(text)
 path = os.path.join(d, which + ".sh")
 with open(path, "w") as f:
     f.write(text)
@@ -1767,6 +1771,101 @@ PY
   check "functions nested in one another, a local of one name in each, cost the lookup a few steps for each local, not one for each level around it (#3406)" "$locals_deep"
   locals_beside="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" beside 2>&1)"
   check "a local no line answers, however many functions it is nested in, costs the lookup a few steps, not one for each function around it (#3406)" "$locals_beside"
+
+  # The functions around each block, kept for the lookup, are the blocks times the nesting, and
+  # holding them costs time that is no step of the lookup's own code, so no count of steps shows
+  # it. Counted here instead: how many functions around a local the lookup is handed, and for how
+  # many blocks they are made. Past SH_LOOKUP_DEPTH functions deep sh_locals must not ask the
+  # lookup at all and must keep nothing for the block, and what it knows of each local must be
+  # what it knows with the lookup made silent, which is the text cut and read every time.
+  # "far" nests twice SH_LOOKUP_DEPTH functions, each holding a function of its own with a local
+  # of one name. "edge" puts two locals SH_LOOKUP_DEPTH functions deep, then one function deeper:
+  # one whose name only another function's body sets, which is known only where that body is
+  # cut out, and one whose name a top line sets, which is never known.
+  cat > "$T/locals-far.py" <<'PY'
+import importlib.util, os, sys
+gate_path, d, which = sys.argv[1], sys.argv[2], sys.argv[3]
+spec = importlib.util.spec_from_file_location("gate", gate_path)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+spec = importlib.util.spec_from_file_location("shell_words", os.path.join(os.path.dirname(gate_path), "lib", "shell-words.py"))
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+gate.remember_readings(sw)
+wrong = []
+BOUND = getattr(gate, "SH_LOOKUP_DEPTH", None)
+if BOUND is None:
+    wrong.append("the gate has no SH_LOOKUP_DEPTH, so sh_locals asks the lookup of a local however many functions it is in")
+    BOUND = 64  # only so that the counts below are still made and shown
+def far():
+    D = 2 * BOUND
+    text = "".join("f%d() {\n  s%d() {\n    local out=a%d\n    echo \"$out\" > \"out/p%d\"\n  }\n" % (i, i, i, i) for i in range(D)) + "}\n" * D
+    # The local of s<i> is inside i + 2 functions, f<i> inside i + 1.
+    return text, BOUND - 1, 2 * BOUND - 1, None
+def edge(depth):
+    text = "top=y\ng() {\n  out=z\n}\n" + "".join("f%d() {\n" % i for i in range(depth))
+    text += "  local out=a\n  local top=b\n  echo \"$out\" \"$top\" > \"out/p\"\n" + "}\n" * depth
+    # The lookup is asked of the plain out=z in g too, which is one function deep.
+    return text, 3 if depth <= BOUND else 1, min(depth, BOUND), {"out": ["a"]}
+plain_past, plain_clear, plain_edges, plain_locals = gate.sh_assigned_past, gate.sh_assign_clear, gate.sh_chain_edges, gate.Judge.sh_locals
+asked, handed, made, known = [], [], [], []
+def past(*args, **more):
+    asked.append(1)
+    return plain_past(*args, **more)
+def clear(s, name, chain, *args, **more):
+    handed.append(len(chain))
+    return plain_clear(s, name, chain, *args, **more)
+def edges(found, chain, *args, **more):
+    made.append(len(chain))
+    return plain_edges(found, chain, *args, **more)
+def locals_(self, s, *args, **more):
+    out = plain_locals(self, s, *args, **more)
+    known.append((s, out))
+    return out
+gate.sh_assign_clear, gate.sh_chain_edges, gate.Judge.sh_locals = clear, edges, locals_
+def judged(text, label, silent):
+    del asked[:], handed[:], made[:], known[:]
+    gate.sh_assigned_past = (lambda *args, **more: False) if silent else past
+    path = os.path.join(d, label + ".sh")
+    with open(path, "w") as f:
+        f.write(text)
+    reason = gate.Judge(sw).line("bash " + path, "/", 0, "bash " + path)
+    return reason, [out for s, out in known if s == text]
+def tried(label, text, questions, blocks, values):
+    reason, found = judged(text, label, False)
+    counts = len(asked), max(handed + [0]), len(made), max(made + [0]), sum(made)
+    if reason is not None:
+        wrong.append("%s: the fixture was refused: %s" % (label, reason[:80]))
+    if not found:
+        wrong.append("%s: sh_locals was never handed the fixture's text, so nothing was checked" % label)
+    if counts[0] != questions:
+        wrong.append("%s: the lookup was asked %d times, where the fixture's locals and plain assignments no more than %d functions deep are %d of its %d"
+                     % (label, counts[0], BOUND, questions, text.count("local ") + text.count("  out=z")))
+    if counts[1] > BOUND:
+        wrong.append("%s: the lookup was handed the %d functions around one local, where sh_locals asks it of no local more than %d functions deep"
+                     % (label, counts[1], BOUND))
+    if counts[2] > blocks or counts[3] > BOUND:
+        wrong.append("%s: the functions around a block were kept for %d blocks, %d of them for the deepest and %d in all, where the function blocks no more than %d deep are %d"
+                     % (label, counts[2], counts[3], counts[4], BOUND, blocks))
+    if values is not None and any({n: [v for _, _, v in rows] for n, rows in out.items()} != values for out in found):
+        wrong.append("%s: sh_locals knew %r, where only the local whose name another function alone sets is known: %r"
+                     % (label, [{n: [v for _, _, v in rows] for n, rows in out.items()} for out in found], values))
+    without, bare = judged(text, label + "-silent", True)
+    if not bare:
+        wrong.append("%s: with the lookup made silent sh_locals was never handed the text, so there was nothing to compare with" % label)
+    if (reason, found) != (without, bare):
+        wrong.append("%s: what sh_locals knows, or the verdict, differs from what it is with the lookup made silent" % label)
+if which == "far":
+    tried("far", *far())
+else:
+    tried("at-the-depth", *edge(BOUND))
+    tried("one-deeper", *edge(BOUND + 1))
+print("; ".join(wrong) or "ok")
+PY
+  locals_far="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-far.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" far 2>&1)"
+  check "a local more than SH_LOOKUP_DEPTH functions deep is not asked of the lookup, and the functions around its block are not kept (#3406)" "$locals_far"
+  locals_edge="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-far.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" edge 2>&1)"
+  check "a local SH_LOOKUP_DEPTH functions deep is asked of the lookup and one a function deeper is not, and each is known as it is without the lookup (#3406)" "$locals_edge"
 
   # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
   # lines no function body outside the local's own reaches), for every one and two bodies that can

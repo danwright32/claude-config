@@ -1694,6 +1694,13 @@ def sh_assigned_past(s, name, spans, lines=None, edges=None, kept=((), ()), at=-
 # read as it is without the lookup.
 SH_CLEAR_DEPTH = 8
 
+# How many functions deep a local may be for sh_locals to ask the lookup of it. The lookup needs
+# the functions around each block kept, which is the blocks times the nesting where functions
+# are nested in one another, and holding that costs more than the lookup saves where no line
+# answers. Deeper than this nothing is kept for a block, and the text is cut and read for the
+# local as it is without the lookup. Functions are seldom defined more than two or three deep.
+SH_LOOKUP_DEPTH = 64
+
 
 def sh_assign_clear(s, name, chain, bodies, memo, nested=False):
     """The lines of sh_assign_lines(s, name) that no span of bodies outside chain reaches, for
@@ -5294,7 +5301,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # (the bodies of the functions around a command with this block stack, outermost
             # first; their sh_chain_edges; whether each lies inside the one before), kept for
             # each block and made from the answer for the block around it: read off the stack
-            # afresh for each local it is the locals times the nesting.
+            # afresh for each local it is the locals times the nesting. None, with nothing
+            # made, for a block more than SH_LOOKUP_DEPTH functions deep.
             todo, got = [], ((), ([], []), True)
             for x in reversed(stack):
                 if x in chains:
@@ -5302,11 +5310,14 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     break
                 todo.append(x)
             for x in reversed(todo):
-                if blocks[x]["kind"] == "func":
-                    a0, b0 = items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"]
-                    chain = got[0] + ((a0, b0),)
-                    got = (chain, sh_chain_edges(sh_body_edges(func_bodies(), clear), chain, got[1]),
-                           got[2] and (not got[0] or got[0][-1][0] <= a0 and b0 <= got[0][-1][1]))
+                if got is not None and blocks[x]["kind"] == "func":
+                    if len(got[0]) >= SH_LOOKUP_DEPTH:
+                        got = None
+                    else:
+                        a0, b0 = items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"]
+                        chain = got[0] + ((a0, b0),)
+                        got = (chain, sh_chain_edges(sh_body_edges(func_bodies(), clear), chain, got[1]),
+                               got[2] and (not got[0] or got[0][-1][0] <= a0 and b0 <= got[0][-1][1]))
                 chains[x] = got
             return got
 
@@ -5354,7 +5365,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 if v is None or sum(1 for x in words if re.match(re.escape(n) + r"(?:=|$)", x)) > 1:
                     continue  # before the text without it is cut and read, which these do not need
                 is_local, tried, others, bodies_cut = False, None, [], ()
-                if toks[:1] == [("word", "local")]:
+                own, around = toks[:1] == [("word", "local")], None
+                if own:
                     # A local is this function's own: what another function binds by that name
                     # changes it only when called from here, so where one does, below, any call ends
                     # the value as though the text were not sealed (check-free-space.sh keeps a local
@@ -5364,17 +5376,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                         binders[n] = [(a0, b0) for a0, b0, words in every
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
-                    chain, kept, nested = func_chain(stack)
-                    # Only the lines no other function's body reaches can be clear of others.
-                    tried = sh_assign_clear(s, n, chain, every, clear, nested)
-                    # The lookup counts the bodies reaching a line from the edges kept for s:
-                    # handed others, it would put them in order afresh for every local.
-                    bodies_cut = sh_body_edges(every, clear), kept, p["start"]
+                    around = func_chain(stack)
+                    if around is not None:
+                        chain, kept, nested = around
+                        # Only the lines no other function's body reaches can be clear of others.
+                        tried = sh_assign_clear(s, n, chain, every, clear, nested)
+                        # The lookup counts the bodies reaching a line from the edges kept for s:
+                        # handed others, it would put them in order afresh for every local.
+                        bodies_cut = sh_body_edges(every, clear), kept, p["start"]
                 # An assignment of n on a line no span reaches is in the cut text as it is in s, and
-                # sh_binds would say yes of it there, so the text is not cut or searched for it.
-                if sh_assigned_past(s, n, spans, tried, *bodies_cut):
+                # sh_binds would say yes of it there, so the text is not cut or searched for it. A
+                # local func_chain keeps nothing for is not asked of the lookup.
+                if (around is not None or not own) and sh_assigned_past(s, n, spans, tried, *bodies_cut):
                     continue
-                if bodies_cut:
+                if own:
                     # A local: every function body it is not in is cut out too. Listed only
                     # here, since listing them for a local the lookup answers is the locals
                     # times the bodies.
