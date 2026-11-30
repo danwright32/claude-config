@@ -5,7 +5,7 @@
 #
 # What it holds: every Markdown file under skills/ in a skill this repository wrote. A skill copied
 # whole from someone else's published text keeps its author's spelling (COPIED_SKILLS below).
-# The shared CLAUDE.md is held too (HELD_FILES). LESSONS.md joins it once its conversion lands (#3954).
+# The shared CLAUDE.md and the lessons library LESSONS.md are held too (HELD_FILES).
 # Code files inside skills are not scanned: their British forms are mostly identifiers, keys and
 # strings other code matches, which stay as written.
 #
@@ -44,11 +44,18 @@ mobile-native	names Emil Kowalski as the source of its knowledge
 review-animations	names Emil Kowalski as the source of its standards"
 
 # Files held beyond the skills, relative to the payload, one per line.
-HELD_FILES="CLAUDE.md"
+HELD_FILES="CLAUDE.md
+LESSONS.md"
 
 # A phrase that must keep a British form on a line the scan cannot judge by itself.
 # path relative to the payload <TAB> exact phrase <TAB> reason
-EXEMPT="skills/dan-wright-brand-voice/SKILL.md	Chain Theatre	a client's name, spelled as the company spells it"
+EXEMPT="skills/dan-wright-brand-voice/SKILL.md	Chain Theatre	a client's name, spelled as the company spells it
+LESSONS.md	Underbelly Theatre Company	a company's name, spelled as the company spells it (L194)
+LESSONS.md	Google's status cancelled	Google Calendar's event status value, spelled as Google spells it (L745)
+LESSONS.md	is reported as cancelled	GitHub Actions' status value, spelled as GitHub spells it (L853)
+LESSONS.md	reports as cancelled	the same value in the short form of L853
+LESSONS.md	gated on not cancelled	the same value as the condition an alert tests, in L853 and its short form
+LESSONS.md	the cancelled status	the same value named as a status, in L853"
 
 # Read with `read`, not inside a command substitution: the macOS bash misparses the backticks in
 # the script when they sit inside one.
@@ -196,6 +203,7 @@ held="$(held_files "$ROOT")"
 count="$(printf '%s\n' "$held" | grep -c .)"
 check_eq "the held file list is not empty" "yes" "$([ "${count:-0}" -gt 20 ] && echo yes || echo "only ${count:-0} files")"
 check_eq "the shared rule file CLAUDE.md is held" "yes" "$(printf '%s\n' "$held" | grep -qxF "$ROOT/CLAUDE.md" && echo yes || echo no)"
+check_eq "the lessons library LESSONS.md is held" "yes" "$(printf '%s\n' "$held" | grep -qxF "$ROOT/LESSONS.md" && echo yes || echo no)"
 out="$(printf '%s\n' "$held" | tr '\n' '\0' | AS_ROOT="$ROOT" AS_EXEMPT="$EXEMPT" xargs -0 perl -e "$SCANNER")"
 check_eq "the held files hold no British spelling (write it the American way, or see EXEMPT)" "" "$out"
 
