@@ -230,14 +230,23 @@ const lost = (s: BranchState): string => {
   return `${known}${differs}${unread}`
 }
 const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
+// GitHub is asked for the branch only when it is here to compare: otherwise its presence there was not read.
+const onGitHub = (s: BranchState) => (s.unpushed === null || isUnread(s.unpushed) ? ' if it is there' : '')
 
 /** What "Leave it as it is" does, by the pull request read. `files` are the uncommitted files his answer covers. */
 export const leaveBranchSaid = (s: BranchState, files: readonly string[]): string => {
   const pr = isUnread(s.pr) ? null : s.pr
-  const kept = s.mainFolder ? `the branch stays on this Mac, and ${String(s.worktree)} stays on it` : `the branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
+  // Only what was read is said to stay: a branch that is not here, or was not read, is not named as kept.
+  const kept =
+    isUnread(s.here) ? 'nothing on this Mac is deleted, and whether the branch is here could not be read'
+    : !s.here ? 'nothing on this Mac is deleted, and the branch is not here'
+    : s.mainFolder ? `the branch stays on this Mac, and ${String(s.worktree)} stays on it`
+    : isUnread(s.worktree) ? 'the branch stays on this Mac, with any worktree on it'
+    : `the branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
   const covered = files.length ? ` Winding down also stops waiting for ${filesSaid(files)} to be committed, and a change to any other file asks again.` : ''
+  if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read.${covered}`
   if (pr?.state === 'MERGED')
-    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub, as pull request #${pr.number} is merged.`}${covered}`
+    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
   if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #${pr.number}.${covered}`
   return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.${covered}`
 }
@@ -255,7 +264,7 @@ export const cleanBranchSaid = (s: BranchState): string => {
     : s.pr === null
       ? ' It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.'
       : s.pr.state === 'MERGED'
-        ? `${s.unpushed === 'not on GitHub' ? '' : ' The branch on GitHub is deleted too.'} Pull request #${s.pr.number} is merged, so its work is kept.`
+        ? `${s.unpushed === 'not on GitHub' ? '' : ` The branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}.`} Pull request #${s.pr.number} is merged, so its work is kept.`
         : s.pr.state === 'OPEN'
           ? ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
           : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.`

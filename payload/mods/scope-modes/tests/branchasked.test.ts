@@ -255,6 +255,38 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     ])
   })
 
+  test('leave_branch, where the branch is not on this Mac or could not be read there: leaving names no branch or worktree that stays here', () => {
+    const merged = { number: 40, state: 'MERGED' } as const
+    const absent: BranchState = { here: false, worktree: null, uncommitted: [], unpushed: null, pr: merged }
+    expect(ask(absent)).toBe(
+      [
+        'Leave the branch fix-a in o/r as it is, or clean it up?',
+        'Read just now, from this Mac and GitHub:',
+        '- On this Mac: the branch is not here.',
+        '- Not committed: nothing.',
+        '- Not pushed: nothing to compare, as the branch is not on this Mac.',
+        '- Pull request: #40, merged.',
+        'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
+        'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. Claude still deletes the branch on GitHub if it is there, as pull request #40 is merged.',
+        'Clean it up: Nothing of it is on this Mac to delete. The branch on GitHub is deleted too, if it is there. Pull request #40 is merged, so its work is kept.',
+      ].join('\n'),
+    )
+    const unseen: BranchState = { here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: merged }
+    expect(leaveBranchSaid(unseen, [])).toBe(
+      'Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read. Claude still deletes the branch on GitHub if it is there, as pull request #40 is merged.',
+    )
+    // Here, with a worktree that could not be read: no worktree is said to stay as a fact.
+    expect(leaveBranchSaid({ ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK, pr: merged }, [])).toBe(
+      'Leave it as it is: the branch stays on this Mac, with any worktree on it. Claude still deletes the branch on GitHub, as pull request #40 is merged.',
+    )
+  })
+
+  test('leave_branch, where the pull request could not be read: leaving does not say the branch on GitHub is kept', () => {
+    expect(leaveBranchSaid({ ...STATE, pr: NO_NETWORK }, ['notes.md'])).toBe(
+      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. Winding down also stops waiting for notes.md to be committed, and a change to any other file asks again.',
+    )
+  })
+
   test("leave_branch, on the repository's main folder: cleaning up moves the folder to another branch, and removes nothing", async () => {
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)
