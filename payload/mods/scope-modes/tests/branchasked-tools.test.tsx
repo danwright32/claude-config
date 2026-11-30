@@ -396,5 +396,63 @@ test('asleep, each of the three questions is noted in one line with the recommen
   ])
 })
 
+// ---- what a session reads before it calls a tool ----
+
+// A registration as the mod hands it over: the description and input schema a session is shown.
+type Registered = {
+  name: string
+  description: string
+  inputSchema: { properties: Record<string, { type: string; enum?: string[]; description: string }>; required: string[] }
+}
+const HIS_WORDS_RULE = 'An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.'
+const reasonSaid = (example: string) => `Why you recommend it, in one or two plain sentences of at most 160 characters, shown to Dan beside the answers ("${example}")`
+
+test('each of the three tools tells a session to pass recommend and reason, in its description and in its input schema, and names no why (#3966 R1)', withDeps, async ($, on) => {
+  const { w, clock } = watched(on, {})
+  await start($ as never, clock)
+  const of = (name: string) => {
+    const r = w.registered.find(t => t.name === name) as Registered | undefined
+    if (!r) throw new Error(`${name} was not registered`)
+    return { ...r, fields: Object.keys(r.inputSchema.properties), required: r.inputSchema.required, recommend: r.inputSchema.properties.recommend, reason: r.inputSchema.properties.reason }
+  }
+
+  const pr = of('leave_pr_open')
+  expect(pr.fields).toEqual(['pr', 'repo', 'recommend', 'reason', 'dan_said'])
+  expect(pr.required).toEqual(['pr', 'recommend', 'reason'])
+  expect(pr.recommend).toEqual({
+    type: 'string',
+    enum: ['Leave it open', 'Merge it', 'Leave it closed', 'Reopen it'],
+    description: 'The answer you recommend to Dan: "Leave it open" or "Merge it" for an open PR, "Leave it closed" or "Reopen it" for a closed one',
+  })
+  expect(pr.reason).toEqual({ type: 'string', description: reasonSaid('its checks pass and nothing waits on a reviewer') })
+  expect(
+    pr.description.endsWith(
+      ` Pass recommend, the answer you recommend (for an open PR "Leave it open" or "Merge it", for a closed one "Leave it closed" or "Reopen it"), and reason, why you recommend it: recommend merging or reopening as readily as leaving. The tool reads the PR and its branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. ${HIS_WORDS_RULE}`,
+    ),
+  ).toBe(true)
+
+  const branch = of('leave_branch')
+  expect(branch.fields).toEqual(['branch', 'repo', 'recommend', 'reason'])
+  expect(branch.required).toEqual(['branch', 'recommend', 'reason'])
+  expect(branch.recommend).toEqual({ type: 'string', enum: ['Leave it as it is', 'Clean it up'], description: 'The answer you recommend to Dan: "Leave it as it is" or "Clean it up"' })
+  expect(branch.reason).toEqual({ type: 'string', description: reasonSaid('another session stands on it') })
+  expect(
+    branch.description.endsWith(
+      ` Pass recommend, the answer you recommend ("Leave it as it is" or "Clean it up"), and reason, why you recommend it: recommend cleaning up as readily as leaving. The tool reads the branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. ${HIS_WORDS_RULE}`,
+    ),
+  ).toBe(true)
+
+  const cleanup = of('open_cleanup_branch')
+  expect(cleanup.fields).toEqual(['branch', 'recommend', 'reason'])
+  expect(cleanup.required).toEqual(['branch', 'recommend', 'reason'])
+  expect(cleanup.recommend).toEqual({ type: 'string', enum: ['Open it', 'Do not'], description: 'The answer you recommend to Dan: "Open it" or "Do not"' })
+  expect(cleanup.reason).toEqual({ type: 'string', description: reasonSaid('the reading belongs in the committed record') })
+  expect(
+    cleanup.description.endsWith(
+      ` Pass recommend, the answer you recommend ("Open it" or "Do not"), and reason, why you recommend it: recommend not opening it as readily as opening it. The tool reads the uncommitted files and the branch they are on itself and shows Dan that state with what each answer does, so the reason need not describe the state. ${HIS_WORDS_RULE}`,
+    ),
+  ).toBe(true)
+})
+
 // The last line of the file: its two closing checks read every world above.
 closingChecks({ holds: ['cleanup branch', 'left branch', 'left open'], ownAsksOver: 20 })

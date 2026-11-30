@@ -120,6 +120,7 @@ import { changeLeft, notedSaid, notePicked, picksSaid, placePicked, type PickedI
 import {
   BRANCH_ANSWERS,
   CLEANUP_ANSWERS,
+  MAX_REASON,
   PR_ANSWERS,
   branchQuestion,
   chosen,
@@ -4994,8 +4995,8 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
 // open_cleanup_branch (#1051): while winding down, a new branch is new work, yet uncommitted changes
 // are unfinished, so work that finishing itself needs committed (a reading a monthly job appended to a
 // committed record, on 2026-10-09) had no way through but Dan turning winding down off. He is asked,
-// with the files git status names in this session's checkout that this session wrote (#1108) and the
-// reason; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
+// with the files git status names in this session's checkout that this session wrote (#1108), the
+// answer the session recommends and its reason for it; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
 // carry the changes onto it), once, while nothing else this session wrote is uncommitted. Any other
 // branch is still refused.
 const openCleanupBranch = async ($: EngineInterface, input: Record<string, unknown>): Promise<string> => {
@@ -5752,43 +5753,46 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'leave_pr_open',
       description:
-        "Ask Dan whether a PR stays as it is rather than being merged, the question following the PR's state on GitHub: an open PR left open, for when he may want it left (a reviewer outside this session, say), or a PR closed without merging left closed. Dan would rather merge a closed PR, so it is asked about only on a recorded reason it will never merge: its closing comment, or his own earlier words passed as dan_said, naming the PR that superseded it, quoted to him; with neither, nothing is asked, and you reopen it and finish it. A PR he already chose to close unmerged, by picking that answer in a picker that named it, is settled without this tool, and nothing more is asked. Only his \"Leave it open\" (recorded against the PR's current head, and settled until it is pushed to again) or \"Leave it closed\" (settled unless it is reopened) is recorded. Every other PR is merged; never call this to end a turn sooner.",
+        "Ask Dan whether a PR stays as it is rather than being merged, the question following the PR's state on GitHub: an open PR left open, for when he may want it left (a reviewer outside this session, say), or a PR closed without merging left closed. Dan would rather merge a closed PR, so it is asked about only on a recorded reason it will never merge: its closing comment, or his own earlier words passed as dan_said, naming the PR that superseded it, quoted to him; with neither, nothing is asked, and you reopen it and finish it. A PR he already chose to close unmerged, by picking that answer in a picker that named it, is settled without this tool, and nothing more is asked. Only his \"Leave it open\" (recorded against the PR's current head, and settled until it is pushed to again) or \"Leave it closed\" (settled unless it is reopened) is recorded. Every other PR is merged; never call this to end a turn sooner. Pass recommend, the answer you recommend (for an open PR \"Leave it open\" or \"Merge it\", for a closed one \"Leave it closed\" or \"Reopen it\"), and reason, why you recommend it: recommend merging or reopening as readily as leaving. The tool reads the PR and its branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {
           pr: { type: 'number', description: 'The PR number' },
           repo: { type: 'string', description: "The PR's repository as owner/name; this session's own when left out" },
-          why: { type: 'string', description: 'For an open PR, why it would be left open, as a short phrase ("awaiting Denys\'s review")' },
+          recommend: { type: 'string', enum: [...PR_ANSWERS.OPEN, ...PR_ANSWERS.CLOSED], description: 'The answer you recommend to Dan: "Leave it open" or "Merge it" for an open PR, "Leave it closed" or "Reopen it" for a closed one' },
+          reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("its checks pass and nothing waits on a reviewer")` },
           dan_said: { type: 'string', description: "For a closed PR, Dan's own earlier words naming the PR that superseded it, quoted exactly; used only when no closing comment names one" },
         },
-        required: ['pr'],
+        required: ['pr', 'recommend', 'reason'],
       },
     })
     await $.tool.register({
       name: 'leave_branch',
       description:
-        "Ask Dan whether a branch stays as it is rather than being cleaned up while winding down: kept here, a worktree on it kept, and, when this session's checkout is on it, the files this session wrote that are uncommitted there left uncommitted. For when another session stands on it, or he has said to leave it. Only his \"Leave it as it is\" is recorded; a change to any other uncommitted file asks again, and the branch on GitHub is still deleted once its PR merges. Never call this to end a turn sooner.",
+        "Ask Dan whether a branch stays as it is rather than being cleaned up while winding down: kept here, a worktree on it kept, and, when this session's checkout is on it, the files this session wrote that are uncommitted there left uncommitted. For when another session stands on it, or he has said to leave it. Only his \"Leave it as it is\" is recorded; a change to any other uncommitted file asks again, and the branch on GitHub is still deleted once its PR merges. Never call this to end a turn sooner. Pass recommend, the answer you recommend (\"Leave it as it is\" or \"Clean it up\"), and reason, why you recommend it: recommend cleaning up as readily as leaving. The tool reads the branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {
           branch: { type: 'string', description: 'The branch name' },
           repo: { type: 'string', description: "The branch's repository as owner/name; this session's own when left out" },
-          why: { type: 'string', description: 'Why it would be left as it is, as a short phrase ("another session stands on it")' },
+          recommend: { type: 'string', enum: [...BRANCH_ANSWERS], description: 'The answer you recommend to Dan: "Leave it as it is" or "Clean it up"' },
+          reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("another session stands on it")` },
         },
-        required: ['branch', 'why'],
+        required: ['branch', 'recommend', 'reason'],
       },
     })
     await $.tool.register({
       name: 'open_cleanup_branch',
       description:
-        "While winding down, ask Dan to let one new branch start whose only purpose is to commit the uncommitted changes the finish check lists (a reading a job appended to a committed file, say). The files are the ones git status names that this session wrote, named to him. Only his \"Open it\" is recorded, and it lets that branch start once, by git switch -c or git checkout -b, while nothing else this session wrote is uncommitted. Never for new work.",
+        "While winding down, ask Dan to let one new branch start whose only purpose is to commit the uncommitted changes the finish check lists (a reading a job appended to a committed file, say). The files are the ones git status names that this session wrote, named to him. Only his \"Open it\" is recorded, and it lets that branch start once, by git switch -c or git checkout -b, while nothing else this session wrote is uncommitted. Never for new work. Pass recommend, the answer you recommend (\"Open it\" or \"Do not\"), and reason, why you recommend it: recommend not opening it as readily as opening it. The tool reads the uncommitted files and the branch they are on itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {
           branch: { type: 'string', description: 'The branch to start' },
-          why: { type: 'string', description: 'What the uncommitted change is and why finishing needs it committed, as a short phrase' },
+          recommend: { type: 'string', enum: [...CLEANUP_ANSWERS], description: 'The answer you recommend to Dan: "Open it" or "Do not"' },
+          reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("the reading belongs in the committed record")` },
         },
-        required: ['branch', 'why'],
+        required: ['branch', 'recommend', 'reason'],
       },
     })
     if (!ticking) {

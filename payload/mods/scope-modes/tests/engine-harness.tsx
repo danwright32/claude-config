@@ -556,6 +556,8 @@ export const world = (on: On, o: Opts = {}) => {
     comments: [] as { repo: string; issue: string; body: string }[],
     edits: [] as { repo: string; issue: number; body: string }[],
     tools: [] as string[],
+    /** Each tool as the mod registered it: the description and input schema a session reads before it calls one. */
+    registered: [] as { name: string; description: string; inputSchema: unknown }[],
     logs: [] as string[],
     files: { ...o.files } as Record<string, string>,
     fsWrites: [] as string[],
@@ -1089,6 +1091,7 @@ export const world = (on: On, o: Opts = {}) => {
   })
   on('tool.register', ($, e) => {
     w.tools.push(String((e as { name?: string }).name))
+    w.registered.push(e as unknown as (typeof w.registered)[number])
     return { value: undefined } as never
   })
   let sends = 0
