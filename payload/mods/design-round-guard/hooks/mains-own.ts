@@ -46,7 +46,8 @@ export type RunAs = { env?: readonly string[]; behind?: readonly string[]; xargs
 
 /**
  * Whether a command's words are a plain merge of one commit: `git`, then nothing before `merge` but
- * the folder it runs in (`-C <folder>`), then recording options and one name. Not so with a setting
+ * the folder it runs in (`-C <folder>`, once), then recording options and one name with no brace
+ * in it. Not so with a setting
  * on the command (`env`, which can hand git a merge driver), any other option before `merge` (`-c`
  * can too), a git named by a path, a second name (each further name is another side merged in), a
  * name that stands for more than one commit (`FETCH_HEAD`), or a `--`. Not so either for a command
@@ -58,12 +59,14 @@ export const plainMerge = (words: readonly string[], ran: RunAs = {}): boolean =
   if (ran.env?.length || ran.xargs || ran.proxied || ran.found !== undefined || words[0] !== 'git') return false
   if (ran.behind?.some(name => !SAME_MERGE_BEHIND.has(name))) return false
   if (ran.behind?.length && !bareRunners(ran.typed)) return false
-  let i = 1
-  while (words[i] === '-C' && words[i + 1] !== undefined) i += 2
+  // One folder at most: the guard judges the checkout the last `-C` names alone, and git runs in
+  // the one all of them name together, which a second can make another checkout.
+  const i = words[1] === '-C' && words[2] !== undefined ? 3 : 1
   if (words[i] !== 'merge') return false
   const rest = words.slice(i + 1)
   const names = rest.filter(w => !w.startsWith('-'))
-  return names.length === 1 && !MANY_COMMITS.test(names[0] as string) && rest.every(w => !w.startsWith('-') || RECORDING_ONLY.has(w))
+  // A brace in the name is one name here and can be more than one to the shell that runs it.
+  return names.length === 1 && !MANY_COMMITS.test(names[0] as string) && !/[{}]/.test(names[0] as string) && rest.every(w => !w.startsWith('-') || RECORDING_ONLY.has(w))
 }
 
 /** What mod-kit's branch reader says of a detached head when asked: that git calls the head detached, and the reference the remote's HEAD names, in full as git printed it. */

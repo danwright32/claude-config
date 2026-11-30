@@ -116,8 +116,13 @@ test("#3932: on a detached head a merge is still held wherever the guard cannot 
     knows(w, name, TIP)
     await held(`what the last fetch brought, named ${name}`, `git merge -q --no-commit ${name}`)
   }
-  // The merge is told how to combine the two sides, or given settings of its own, or is no merge.
+  // The merge is told how to combine the two sides, or given settings of its own, or is no merge,
+  // or names more than one folder to run in, or a name a shell may read as more than one.
+  knows(w, 'origin/{main,feat}', TIP)
   for (const command of [
+    'git -C /w/other -C /w/slate merge origin/main',
+    'git -C /w/slate -C . merge origin/main',
+    'git merge origin/{main,feat}',
     'git merge -s ours origin/main',
     'git merge --strategy=ours origin/main',
     'git merge -X theirs origin/main',
@@ -290,12 +295,37 @@ test('#3932: a merge held on a detached head says which check kept it from passi
   expect(w.ran).toEqual([])
 })
 
+test('#3932: with GIT_REPLACE_REF_BASE set the hold names that setting, before the checkout is asked for a replace ref where git would not keep one', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' }, env: { GIT_REPLACE_REF_BASE: 'refs/elsewhere/' } })
+  knows(w, 'origin/main', TIP)
+  detached(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = LOOK_DIFF
+  // Both checks would fail: the setting is the one named, since the question after it reads a place the setting moved.
+  w.gitSays[`/w/slate ${REPLACE_REFS}`] = `refs/replace/${TIP}\n`
+  const why = refusalOf(await call($, { tool: 'Bash', command: 'git merge origin/main' }))
+  expect(why).toContain('GIT_REPLACE_REF_BASE is set, so replace refs may be kept where the guard does not read')
+  expect(why).not.toContain('the checkout holds a replace ref')
+  expect(w.gitRuns.filter(g => g.includes(REPLACE_REFS))).toEqual([])
+  expect(w.gitRuns.some(g => g.includes(MAIN_LOG))).toBe(true)
+  expect(w.ran).toEqual([])
+})
+
 test('#3932: a plain merge is git, the folder it runs in, recording options and one name, and nothing else', () => {
   const words = (command: string) => command.split(' ')
-  const plain = ['git merge origin/main', 'git merge --no-ff --no-commit origin/main', 'git -C /w/slate merge -q --ff-only origin/main', 'git -C /w -C slate merge --no-edit --no-stat abc1234', 'git merge ORIG_HEAD --no-commit']
+  const plain = ['git merge origin/main', 'git merge --no-ff --no-commit origin/main', 'git -C /w/slate merge -q --ff-only origin/main', 'git -C slate merge --no-edit --no-stat abc1234', 'git merge ORIG_HEAD --no-commit']
   expect(plain.filter(c => !plainMerge(words(c)))).toEqual([])
   const not = [
     'git merge',
+    // More than one folder: the checkout the last names alone is not always the one git runs in.
+    'git -C /w -C slate merge --no-edit --no-stat abc1234',
+    'git -C /w/other -C . merge origin/main',
+    'git -C /w/slate -C /w/slate merge origin/main',
+    // A brace: one name as written, and more than one once a shell has read it.
+    'git merge origin/{main,feat}',
+    'git merge {origin/main,feat}',
+    'git merge origin/main{,}',
+    'git merge origin/main}',
+    'git merge origin/main@{1}',
     'git merge FETCH_HEAD',
     'git merge FETCH_HEAD --no-commit',
     'git merge fetch_head',
