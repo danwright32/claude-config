@@ -1441,6 +1441,10 @@ lead. It is not passed over in silence either: each one that holds a reference o
 and a status word, the lines that would have been checked or skipped had they been read, is counted
 and listed by file and line number for a person to read, and the closing line gives that count,
 zero included. A list item or a footnote (`[^1]:`) shaped like a definition is prose, and is read.
+A known limit, not built: Markdown shows a line indented four or more spaces, or a line inside a
+fenced code block, as code. The check reads one line at a time and keeps no fence state, so today
+the indented line is read as prose (looked up, and printed when it does not fit) and a fenced line
+starting like a definition is counted as not read, while any other fenced line is read as prose.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
 each, under the account `gh` is signed in as, and no other text of the line. A path written in the

@@ -484,6 +484,19 @@ d="$(mem defandlead "- fixture-org/mix#5 still open
 run "$d" "repos/fixture-org/mix/issues/5|0|$MERGED_PR"
 check "a lead beside a line not read exits 1" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
 check "and the line not read is still listed" "$(has "$OUT" "(MEMORY.md line 2)")"
+# A known limit, measured here and not built: Markdown shows a line indented four or more spaces,
+# or a line inside a fenced code block, as code. The check reads by line and keeps no fence state,
+# so the indented line is read as prose and looked up, and the fenced one is counted as not read.
+d="$(mem defindent "    [p]: fixture-org/notes#31 pending")"
+run "$d" "repos/fixture-org/notes/issues/31|0|$MERGED_PR"
+check "a line starting like a definition after four spaces is read as prose today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/31" ] && echo ok || echo "calls: $CALLS")"
+check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/notes#31 and holds "pending"; GitHub reports it merged.')"
+d="$(mem deffence '```
+[p]: fixture-org/notes#32 pending
+```')"
+run "$d" "repos/fixture-org/notes/issues/32|0|$MERGED_PR"
+check "a line starting like a definition inside a fence is not read today" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and is counted and listed" "$(has "$OUT" "(MEMORY.md line 2)")"
 # A line that starts with a bracketed word but has no colon after it is prose, and is read.
 d="$(mem bracketprose "[2026-11-01] fixture-org/defs#23 still open")"
 run "$d" "repos/fixture-org/defs/issues/23|0|$MERGED_PR"
