@@ -5,14 +5,11 @@ import type {} from '../types/index.d.ts'
 import { asleepRecord, bash, call, closingChecks, command, CURRENT, edit, type Opts, start, stop, type $T, withDeps, world } from './engine-harness.tsx'
 
 // Winding down's three questions about a branch or a pull request, asked through the tools (#3966).
-// On 2026-11-30 leave_branch asked Dan about a branch that was committed and pushed, with no pull
-// request. The question had no place for a recommendation, did not say what state the branch was in
-// and did not say what either answer does, so it took him three rounds, two of them answered in his
-// own words. Each of the three tools asks only with the answer the session recommends and why (R1),
-// says what each answer does to the branch on this Mac, its worktree and the branch on GitHub (R2),
-// and shows the state it read itself from git and GitHub (R3). An answer in his own words is no
-// choice of either answer. tests/branchasked.test.ts holds the wording of every state; here each
-// tool is called as a session calls it, with git and GitHub answered by the harness.
+// Each of the three tools asks only with the answer the session recommends and why (R1), says what
+// each answer does to the branch on this Mac, its worktree and the branch on GitHub (R2), and shows
+// the state it read itself from git and GitHub (R3). An answer in Dan's own words is no choice of
+// either answer. tests/branchasked.test.ts holds the wording of every state; here each tool is
+// called as a session calls it, with git and GitHub answered by the harness.
 
 const BRANCH_TOOL = 'mcp__scope-modes__leave_branch'
 const PR_TOOL = 'mcp__scope-modes__leave_pr_open'
