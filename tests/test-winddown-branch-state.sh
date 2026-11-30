@@ -64,6 +64,15 @@ has "an uncommitted file is counted and named" "$q" "- Not committed: 1 file (no
 has "and cleaning up says it would be lost" "$q" "Deleting it loses the 1 file not committed, unless that is saved first."
 rm "$WT/notes.md"
 
+# git quotes a name holding a byte past ASCII, and shows a rename as "old -> new".
+ACCENT="caf$(printf '\303\251').md"
+printf 'n\n' > "$WT/$ACCENT"
+git -C "$WT" mv a.txt renamed.txt
+draw "a renamed file, and a file whose name git quotes" fix-a none "Leave it as it is" "the rename is not finished"
+has "a rename is shown by its new name, and a quoted name as the file it is" "$q" "- Not committed: 2 files (renamed.txt, $ACCENT)."
+git -C "$WT" mv renamed.txt a.txt
+rm "$WT/$ACCENT"
+
 for f in b.txt c.txt; do
   printf 'x\n' > "$WT/$f"
   git -C "$WT" add "$f"

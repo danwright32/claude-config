@@ -84,6 +84,12 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     expect(lines(s)).toContain('- Not committed: 2 files (a.txt, notes.md).')
   })
 
+  test('a renamed file is named by its new name, and a name git quoted as the file it is', async () => {
+    const s = await read({ status: 'R  old.txt -> new.txt\n?? "caf\\303\\251.md"\n?? "two words.md"\n' })
+    expect(s.uncommitted).toEqual(['new.txt', 'café.md', 'two words.md'])
+    expect(lines(s)).toContain('- Not committed: 3 files (new.txt, café.md, two words.md).')
+  })
+
   test('commits not pushed are counted against GitHub, and a branch never pushed is said so', async () => {
     expect(lines(await read({ remote: { sha: 'bbb' }, ahead: '2' }))).toContain('- Not pushed: 2 commits.')
     expect(lines(await read({ remote: { sha: 'bbb' }, ahead: '1' }))).toContain('- Not pushed: 1 commit.')

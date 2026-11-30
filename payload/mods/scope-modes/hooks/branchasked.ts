@@ -11,7 +11,7 @@
 // Pure but for the commands the caller's `run` carries out.
 
 import { askFault } from './mod-kit/shown.ts'
-import { filesSaid } from './winddown.ts'
+import { filesSaid, porcelainFiles } from './winddown.ts'
 
 export type Run = (argv: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 export type Unread = { unread: string }
@@ -86,7 +86,7 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
   if (isUnread(worktree)) uncommitted = worktree
   else if (worktree !== null) {
     const status = await attempt(run, ['git', '-C', worktree, 'status', '--porcelain'])
-    uncommitted = status.exitCode === 0 ? status.stdout.split('\n').filter(l => l.trim() !== '').map(l => l.slice(3)) : { unread: why(status) }
+    uncommitted = status.exitCode === 0 ? porcelainFiles(status.stdout) : { unread: why(status) }
   }
   let unpushed: BranchState['unpushed'] = null
   if (isUnread(here)) unpushed = here
