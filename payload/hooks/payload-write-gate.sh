@@ -283,11 +283,13 @@ UNREAD="payload-write-gate.sh could not read this tool call: the hook payload co
 # Read as jq reads it: a byte that is not UTF-8 becomes U+FFFD rather than raising, on the way in
 # and on the way out (claude-config#1900).
 #
-# Every python3 this gate starts is started with -I (claude-config#3872). Without it python3 looks
+# Each python3 this file starts is started with -I (claude-config#3872). Without it python3 looks
 # for a module first in the folder it is started in, which is the session's, and then in the
 # folders PYTHONPATH names, so a file there named for a module loaded here (json.py, shlex.py) is
 # loaded in its stead: the reading fails, and what a failed reading is taken for is then decided
-# by a file the session wrote.
+# by a file the session wrote. That holds for this file only: lib/push-scope.sh, which this gate
+# sources, starts python3 without -I, and on a machine with no jq it reads the command of every
+# Bash call that way.
 fields="$(printf '%s' "$payload" | python3 -I -c '
 import json, re, sys
 sys.stdout.reconfigure(errors="replace")
