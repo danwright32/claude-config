@@ -11271,20 +11271,32 @@ holds the command,
 untracked files, and `git merge-base` for the commit a merged one shares with the default branch
 (below); since #3932 a plain merge of one commit on a detached head, which names no branch and so
 no issue (a reviewer's test merge of main in a throwaway worktree), is not asked about a look
-changing file where every commit it brings in is already on the remote's default branch as last
-fetched, and is held as before wherever the guard cannot be sure of that: the command must be
-`git`, the folder it runs in, options that only choose how the merge is recorded or how much git
-prints, and one name (no strategy, no strategy option, no setting on the command, no second name;
-a rebase and a pull stay held); git must say the head is detached and name the remote's default
-branch (`git rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD`); the newest line of
-that branch's own reference log (`git log -g -n 1`) must be a fetch or a pull that left it at the
-commit it holds, so a reference moved by hand is not taken for main; the commit must be that one
-or an ancestor of it, asked with replace refs switched off and no graft file
-(`git --no-replace-objects merge-base` with `GIT_GRAFT_FILE=/dev/null`); the checkout must set no
-default merge driver and no merge strategy of its own (`git config --get-regexp`), and name no
-merge driver for any of the files (`git check-attr merge`); the rule's readers are in the mod's
-`hooks/mains-own.ts`, and what it does not close (a reference log line written by hand to read
-like a fetch, a smudge filter) is in the pull request for #3932;
+changing file where every check here passes, and is held as before where one does not: the
+command must be `git`, the folder it runs in, options that only choose how the merge is recorded
+or how much git prints, and one name (no strategy, no strategy option, no setting on the command,
+no second name, and not `FETCH_HEAD`, which stands for every commit the last fetch marked for
+merging; a rebase and a pull stay held), typed as it runs or behind `rtk`, `nice`, `nohup`, `time`
+or `timeout` and nothing else (behind `xargs`, which hands git more names, `find`, rtk's proxy, a
+shell, `env`, `sudo`, `doas`, `command`, `exec`, `stdbuf`, `arch` or any other program it is
+held); git must say the head is detached and name the remote's default branch
+(`git rev-parse --symbolic-full-name HEAD refs/remotes/origin/HEAD`); the newest line of that
+branch's own reference log (`git log -g -n 1`) must say a fetch or a pull left it at the commit it
+holds; the checkout must hold no replace ref (`git for-each-ref refs/replace`), and the session
+must not set `GIT_REPLACE_REF_BASE`, which moves replace refs to where that question does not
+read; the commit must be that one or an ancestor of it, asked with replace refs switched off and
+no graft file (`git --no-replace-objects merge-base` with `GIT_GRAFT_FILE=/dev/null`); the
+checkout must set no default merge driver, no merge strategy and no merge options for a head on
+no branch (`git config --get-regexp`, `branch.HEAD.mergeoptions` among the settings asked for),
+and name no merge driver for any of the files (`git check-attr merge`); the rule reads what the
+checkout records about its remote and takes that record as it stands, so where the record itself
+was changed it does not tell main's own commits from another branch's, and each of these passes
+it with a branch's file: a reference log line that reads like a fetch (`git update-ref -m`), a
+real fetch that names where it writes (`git fetch origin feat:refs/remotes/origin/main`), the
+remote's default branch pointed at another branch (`git remote set-head`), the remote's address
+changed before a fetch, and `GIT_REPLACE_REF_BASE` held by the shell and not by the guard's own
+process; a smudge filter is not checked either; main's rule for a named branch passes every one
+of those too; the rule's readers and its checks are in the mod's `hooks/mains-own.ts`, and what
+was run for each is in the pull request for #3932;
 since #3337 a git command that names its repository or its working folder apart from the
 folder it runs in (by `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`) is read from that
 repository: every question is put to git with the command's own naming, first
