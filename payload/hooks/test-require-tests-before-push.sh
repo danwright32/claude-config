@@ -1122,11 +1122,12 @@ STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}
   run_hook "$W" "git add . && git commit -m 'x' && git push"
 want_code 0 "chain: source with a test reaches the judge and passes"
 
-# --- #736: a base that resolves to HEAD itself means the gate is blind ------
-# With no upstream, the base falls back through origin/HEAD, origin/main,
-# origin/master, main, master. On an unpushed branch that lands on the CURRENT
-# branch, so merge-base is HEAD, the diff is empty, and the hook finds nothing
-# to gate. That is the trap that fake-greened the #733 scratch scripts.
+# --- #736: a push with no upstream is never passed in silence ---------------
+# With no upstream, what the push carries is read against what the remote
+# tracking references already hold. Where they hold every commit of the branch
+# the diff is empty, and a gate that said nothing would read as one that had
+# judged the push, so it says it is blind. Where there is no remote tracking
+# reference at all, every commit is the push's and the gate judges them.
 
 # A repo with real commits and NO upstream at all.
 mk_repo_no_upstream() {
