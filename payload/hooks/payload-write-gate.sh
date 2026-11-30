@@ -511,9 +511,13 @@ fi
 # folders the command reaches were in the answer that never came. What is not covered is a reader
 # that writes that last line itself before it ends the process: it runs inside the program and
 # can write whatever the program can.
+#
+# A program the shell could not start, or one killed from outside, gives no last line either,
+# beside a healthy gate and a healthy reader. So the words name every way the program may have
+# stopped and put the fault in no one place.
 refuse_no_verdict(){
   sc_hold_covers "$sid" && { targets=""; return 0; }
-  local what="a command payload-write-gate.sh could not finish reading" about="The program this gate reads a shell command with ended before it wrote its last line: it ended in an error, or something it ran ended it, with whatever exit code. What it had found about this command never reached the gate, and a reading that ended early is not one that found nothing, so the command is refused wherever it is typed and whatever it names, never allowed (claude-config#3872). This is a fault in the gate or its reader, not in the command."
+  local what="a command payload-write-gate.sh could not finish reading" about="The program this gate reads a shell command with did not finish: it never started, it ended in an error, or something ended it, before its last line or with an exit code other than 0. What it had found about this command is not taken, and a reading that did not finish is not one that found nothing, so the command is refused wherever it is typed and whatever it names, never allowed (claude-config#3872). This is not a finding about what the command does. The fault may be in the gate, in its reader, or in whatever stopped the program on this Mac."
   watcher_seen || refuse_watcher_unread "$what" "$about"
   others_note "the way below"
   cat >&2 <<MSG

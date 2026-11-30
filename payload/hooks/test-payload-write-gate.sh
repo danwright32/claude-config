@@ -1052,7 +1052,7 @@ HOOK="$HOOK_SAVED"
 # The tool call is written here with printf, so nothing but the hook is started in the folder
 # asked about and no setting given reaches anything but the hook.
 ask_in(){ # ask_in <folder the hook is started in> <tool call JSON> [NAME=value for the hook alone]...
-  OUT="$(printf '%s' "$2" | ( cd "$1" && env "${@:3}" SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" bash "$HOOK" 2>&1 ))"; RC=$?
+  OUT="$(printf '%s' "$2" | ( cd "$1" && env SYNC_WATCH_PID_FILE="$PIDF" SYNC_HOLD_FILE="$HOLD" "${@:3}" bash "$HOOK" 2>&1 ))"; RC=$?
 }
 bash_json(){ # bash_json <command with nothing JSON escapes> <cwd>
   printf '{"tool_name":"Bash","session_id":"","cwd":"%s","tool_input":{"command":"%s"}}' "$2" "$1"
@@ -1185,6 +1185,28 @@ done
 [ -z "$(find "$FIX/dev" -maxdepth 1 -name '*.py' 2>/dev/null)" ] \
   && check "#3872 the planted files are gone from the checkout again" ok \
   || check "#3872 the planted files are gone from the checkout again" "left: $(find "$FIX/dev" -maxdepth 1 -name '*.py' | tr '\n' ' ')"
+# THE READING PROGRAM STOPPED FROM OUTSIDE (claude-config#3872). A program that is killed, or that
+# the shell could not start, wrote no last line either, with a healthy gate and a healthy reader:
+# the refusal for that must not send its reader to look for a fault in either. Here python3 is
+# killed when it is started for the reading program (the one start with -B and without -S) and
+# is the real one for every other start.
+KILLPY="$FIX/killpy"
+mkdir -p "$KILLPY"
+printf '%s\n' '#!/bin/bash' \
+  'case " $* " in *" -S "*) ;; *" -B "*) kill -9 $$ ;; esac' \
+  'exec "$KILL_REAL_PY" "$@"' > "$KILLPY/python3"
+chmod +x "$KILLPY/python3"
+_w="#3872 with the program that reads a command killed as it starts,"
+ask_in "$FIX/elsewhere" "$(bash_json "ls" "$FIX/elsewhere")" PATH="$KILLPY:$PATH" KILL_REAL_PY="$REAL_PY"
+refused "$_w a command that writes nothing, typed outside every checkout, is refused"
+says "$_w in the words for a reading that ended early" "$NO_VERDICT"
+says "$_w and the refusal says it is no finding about the command" "This is not a finding about what the command does"
+case "$OUT" in
+  *"a fault in the gate or its reader"*) check "$_w and it does not put the fault in the gate or its reader, where it is not" "it said 'a fault in the gate or its reader'" ;;
+  *) check "$_w and it does not put the fault in the gate or its reader, where it is not" ok ;;
+esac
+ask_in "$FIX/elsewhere" "$(bash_json "ls" "$FIX/elsewhere")" PATH="$KILLPY:$PATH" KILL_REAL_PY="$REAL_PY" SYNC_WATCH_PID_FILE="$NOPIDF"
+allowed "$_w control: with no watcher on this Mac the same command is allowed"
 # restore --staged rewrites only the index, never the file, and -s names a commit, not a path.
 runbash "git restore --staged LESSONS.md" "$FIX/dev/payload"
 allowed "a git restore --staged of a payload file writes no file, so it is allowed"
