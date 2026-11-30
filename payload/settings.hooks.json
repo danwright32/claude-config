@@ -180,7 +180,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/scanners-before-push.sh",
-            "timeout": 180,
+            "timeout": 370,
             "onFailure": "block",
             "statusMessage": "Running the scanners that read the whole repository"
           },

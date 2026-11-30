@@ -207,32 +207,38 @@ checkout_parts(){
   printf 'SUITE-PART-UNMEASURED the checks of which real suites the gate selects in this repository: %s is not the payload of a claude-config checkout (lib/checkout-root.sh), so there is no selection to read here; they run where the repository is\n' "$DIR/.."
   fi
 
-  # The default budget must sit below the timeout the registration declares, or Claude Code kills
-  # the gate first and the push goes through unscanned, which is the defect. Both numbers are read
-  # from their files, so moving either one without the other fails here. The registration also asks
-  # Claude Code to BLOCK the call if the gate is killed anyway (onFailure, measured working on
-  # 2.1.312 the same day), so a gate that overruns its own budget still cannot let a push through.
+  # The default budget must sit below what one run of the gate may take, and the timeout the
+  # registration declares must hold two such runs, or Claude Code kills the gate first and the push
+  # goes through unscanned, which is the defect. The declared timeout holds two runs since
+  # claude-config#3906, so the budget and the stop are held against one run's share of it (the
+  # gate's PS_BASE_RUN), never against the whole of it, which would let either grow by a run's
+  # time unseen. All the numbers are read from their files, so moving one without the others fails
+  # here. The registration also asks Claude Code to BLOCK the call if the gate is killed anyway
+  # (onFailure, measured working on 2.1.312 the same day), so a gate that overruns its own budget
+  # still cannot let a push through.
   _reg=""
   . "$DIR/lib/settings-file.sh" 2>/dev/null && _reg="$(hook_settings_file "$DIR/..")"
   if [ -n "$_reg" ] && command -v jq >/dev/null 2>&1; then
     _declared="$(jq -r '[.hooks.PreToolUse[].hooks[] | select(.command | endswith("/scanners-before-push.sh"))][0].timeout // empty' "$_reg")"
     _onfail="$(jq -r '[.hooks.PreToolUse[].hooks[] | select(.command | endswith("/scanners-before-push.sh"))][0].onFailure // empty' "$_reg")"
     _default="$(sed -n 's/^_sc_budget_default=\([0-9][0-9]*\)$/\1/p' "$H")"
-    if [ -n "$_declared" ] && [ -n "$_default" ] && [ "$_default" -lt "$_declared" ]; then
-      check "#1881 the default budget sits below the declared hook timeout" ok
+    _run="$(sed -n 's/^PS_BASE_RUN=\([0-9][0-9]*\)$/\1/p' "$H")"
+    if [ -n "$_declared" ] && [ -n "$_default" ] && [ -n "$_run" ] && [ "$_default" -lt "$_run" ] \
+       && [ $(( 2 * _run )) -le "$_declared" ]; then
+      check "#1881 the default budget sits below what one run may take, and the declared hook timeout holds two runs" ok
     else
-      check "#1881 the default budget sits below the declared hook timeout" "budget=${_default:-unread} timeout=${_declared:-unread}"
+      check "#1881 the default budget sits below what one run may take, and the declared hook timeout holds two runs" "budget=${_default:-unread} one run=${_run:-unread} timeout=${_declared:-unread}"
     fi
-    # The hard stop over the whole run (claude-config#3357) must leave room inside the declared
-    # timeout for the time before the gate's clock starts, which Claude Code's limit counts. The
-    # floor of 15 is a setting, not a measurement: that time under load is not yet measured, and
-    # the stop now prints it so it can be.
+    # The hard stop over the whole run (claude-config#3357) must leave room inside one run's share
+    # of the declared timeout for the time before the gate's clock starts, which Claude Code's
+    # limit counts. The floor of 15 is a setting, not a measurement: that time under load is not
+    # yet measured, and the stop now prints it so it can be.
     _cap="$(sed -n 's/^_sc_stop_cap=\([0-9][0-9]*\)$/\1/p' "$H")"
-    if [ -n "$_declared" ] && [ -n "$_cap" ] && [ -n "$_default" ] && [ "$_default" -lt "$_cap" ] \
-       && [ $(( _cap + 15 )) -le "$_declared" ]; then
-      check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" ok
+    if [ -n "$_declared" ] && [ -n "$_cap" ] && [ -n "$_default" ] && [ -n "$_run" ] && [ "$_default" -lt "$_cap" ] \
+       && [ $(( _cap + 15 )) -le "$_run" ] && [ $(( 2 * _run )) -le "$_declared" ]; then
+      check "#3357 the hard stop sits above the budget and at least 15 seconds below what one run may take of the declared timeout" ok
     else
-      check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} timeout=${_declared:-unread}"
+      check "#3357 the hard stop sits above the budget and at least 15 seconds below what one run may take of the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} one run=${_run:-unread} timeout=${_declared:-unread}"
     fi
     [ "$_onfail" = "block" ] && check "#1881 the registration blocks the push if the gate is killed anyway" ok \
       || check "#1881 the registration blocks the push if the gate is killed anyway" "onFailure=${_onfail:-absent}"
@@ -2653,6 +2659,28 @@ it named acme-hq/widget#4 in the fixture"
     && check "#3906 $shape: a commit the branch adds whose message names a work organisation is still refused" ok \
     || check "#3906 $shape: a commit the branch adds whose message names a work organisation is still refused" "exit=$rc out=${out:0:400}"
 done
+# The gate's time limit holds both runs (claude-config#3906). The seconds the run by short names
+# took are set, never waited for: with 178 of the 180 one run may take, the run by full names is
+# still made and its scan counted. With the limit all but spent, the push is refused, and the
+# refusal says which reading was not judged and that the limit holds two runs.
+WT="$(mkrepo two3906)"; add_scanner "$WT" alpha 0; commit_all "$WT"
+git init -q --bare "$WT.origin.git"
+git -C "$WT" branch -M main; git -C "$WT" remote add origin "$WT.origin.git"
+git -C "$WT" push -q origin main >/dev/null 2>&1; git -C "$WT" fetch -q origin >/dev/null 2>&1
+git -C "$WT" checkout -q -b feat
+wn_commit "$WT" "Add the reader"; git -C "$WT" push -q -u origin feat >/dev/null 2>&1
+wn_commit "$WT" "Say what the reader does"
+sbf_apply "$WT" default-branch && check "#3906 two runs: fixture holds" ok \
+  || check "#3906 two runs: fixture holds" "the shape does not hold on this repository"
+out="$(PS_BASE_FIRST_TOOK=178 wn_fire "$WT" "git push")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "scan(s) passed" <<< "$out" && ! grep -q -F "was not judged" <<< "$out" \
+  && check "#3906 two runs: a run by short names that took 178 seconds leaves time for the run by full names, and the push both allow is allowed" ok \
+  || check "#3906 two runs: a run by short names that took 178 seconds leaves time for the run by full names, and the push both allow is allowed" "exit=$rc out=${out:0:600}"
+out="$(PS_BASE_FIRST_TOOK=368 wn_fire "$WT" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && grep -q -F "The reading by full names was not judged: by the time it could start" <<< "$out" \
+  && grep -q -F "seconds this gate has hold two full runs of 180 each, so send the same push again when the Mac is less busy" <<< "$out" \
+  && check "#3906 two runs: with the limit spent before the run by full names could start, the push is refused, saying which reading was not judged and that the limit holds two" ok \
+  || check "#3906 two runs: with the limit spent before the run by full names could start, the push is refused, saying which reading was not judged and that the limit holds two" "exit=$rc out=${out:0:600}"
 # The same suite, armed, goes through.
 dl_branch add-armed; dl_armed "$RD/tests/test-armed.sh" armed; commit_all "$RD"
 out="$(wn_fire "$RD" "git push -u origin add-armed")"; rc=$?

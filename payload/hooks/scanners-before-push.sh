@@ -165,7 +165,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 180
+ps_both_readings "$payload" 370
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -206,15 +206,16 @@ fi
 # process refuses in its own words, saying what the run was doing, and exits 2. The stop itself is
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
-# WHERE IT STOPS. Claude Code's limit is 180 seconds (the registration), and its clock starts
-# before it has even started this hook's shell (2.1.330: the timeout signal is made before the hook
-# input is prepared and the shell spawned), while this gate's clock starts at its first line. So
-# the stop is at the budget plus 20 seconds for the run to write its own refusal, and never past
-# 160: the 20 seconds left of Claude Code's 180 are for whatever happened before the clock started,
+# WHERE IT STOPS. One run of this gate may take 180 seconds (PS_BASE_RUN below; the registration
+# is 370, which holds two runs where the base of a push reads two ways), and Claude Code's clock
+# starts before it has even started this hook's shell (2.1.330: the timeout signal is made before
+# the hook input is prepared and the shell spawned), while this gate's clock starts at its first
+# line. So the stop is at the budget plus 20 seconds for the run to write its own refusal, and never
+# past 160: the 20 seconds left of the run's 180 are for whatever happened before the clock started,
 # which the stop measures and says (its clock started N seconds after its process did), and for the
 # stop itself: on 2026-11-20, at a load average of about 70, the suite's case for this returned in 4
 # seconds against a stop at 4, and in 7 with its start held 3, so the stop costs under a second. The
-# suite fails if the cap ever reaches the declared timeout.
+# suite fails if the cap ever comes within 15 seconds of what one run may take.
 #
 # A push it could not finish scanning stays refused: the stop exits 2, and passes nothing on.
 _sc_stop_cap=160
@@ -505,10 +506,13 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906). Each
-# of those runs is this gate again, so the marker against a nested push is cleared for them as it is
-# for the supervised run, and each sets it again for what it starts.
-SCANNERS_GATE_RUNNING= ps_base_readings "$payload" 180
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
+# limit holds two runs: one may take 180 seconds, the 160 of the hard stop over the run and 20 for
+# what happened before its clock started, and the run by full names always starts with that much
+# left. Each of those runs is this gate again, so the marker against a nested push is cleared for
+# them as it is for the supervised run, and each sets it again for what it starts.
+PS_BASE_RUN=180
+SCANNERS_GATE_RUNNING= ps_base_readings "$payload" 370
 
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0
@@ -1520,11 +1524,12 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
 # let the guarded command run. So a push under load went out with nothing scanned, and nothing said
 # so. This is a security gate, so it must never pass a push it did not scan.
 #
-# So the gate stops ITSELF first, at a budget below the declared timeout, stops waiting, and refuses
-# the push saying its scanners have not finished. Those still running are left running in the
-# background (above, where runs are started) and counted by the next push of the same input. 140
-# seconds by default (150 until claude-config#3357); the suite fails if this default ever reaches
-# the declared timeout. The registration also carries onFailure "block", so a gate that overruns
+# So the gate stops ITSELF first, at a budget below what one run of it may take of the declared
+# timeout, stops waiting, and refuses the push saying its scanners have not finished. Those still
+# running are left running in the background (above, where runs are started) and counted by the
+# next push of the same input. 140 seconds by default (150 until claude-config#3357); the suite
+# fails if this default ever reaches what one run may take, or if the declared timeout stops
+# holding two runs. The registration also carries onFailure "block", so a gate that overruns
 # even its own budget is a blocked push, never a passed one; but Claude Code then says only "timed
 # out", which on 2026-11-20 is all four refused pushes said. So this budget bounds the WAIT, and the
 # hard stop near the top bounds everything else (claude-config#3357).
