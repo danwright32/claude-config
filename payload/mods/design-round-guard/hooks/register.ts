@@ -904,7 +904,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     // What is on the default branch is skipped only for a move read in the checkout it runs in
     // (#3337): the default branch is mod-kit's reading of the checkout on disk, which is not asked
     // of a repository named apart, so every file such a move brings in is asked about.
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, c.env)))
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, plainMerge(c.words, c)))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue

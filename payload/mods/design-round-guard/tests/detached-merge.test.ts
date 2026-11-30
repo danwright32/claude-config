@@ -237,8 +237,70 @@ test('#3932: a plain merge is git, the folder it runs in, recording options and 
   ]
   expect(not.filter(c => plainMerge(words(c)))).toEqual([])
   // A setting on the command can hand git a merge driver or a strategy, whatever its words are.
-  expect(plainMerge(words('git merge origin/main'), ['GIT_CONFIG_COUNT=1'])).toBe(false)
-  expect(plainMerge(words('git merge origin/main'), [])).toBe(true)
+  const merge = words('git merge origin/main')
+  expect(plainMerge(merge, { env: ['GIT_CONFIG_COUNT=1'] })).toBe(false)
+  expect(plainMerge(merge, { env: [] })).toBe(true)
+  // Behind a program that hands git the same words, settings and folder it is the same merge.
+  const same = [['rtk'], ['nice'], ['nohup'], ['time'], ['timeout'], ['gtimeout'], ['rtk', 'nice'], []]
+  expect(same.filter(behind => !plainMerge(merge, { behind }))).toEqual([])
+  // Behind any other it is not: one that can add names, change the settings, the folder or the git that runs, or a shell.
+  const other = [['xargs'], ['env'], ['sudo'], ['doas'], ['command'], ['exec'], ['stdbuf'], ['caffeinate'], ['setsid'], ['flock'], ['ionice'], ['arch'], ['bash'], ['sh'], ['zsh'], ['find'], ['rtk', 'env'], ['nice', 'xargs'], ['constructor'], ['']]
+  expect(other.filter(behind => plainMerge(merge, { behind }))).toEqual([])
+  expect([plainMerge(merge, { xargs: true }), plainMerge(merge, { behind: ['rtk'], proxied: true }), plainMerge(merge, { found: ['.'] }), plainMerge(merge, { found: [] })]).toEqual([false, false, false, false])
+})
+
+test('#3932: on a detached head a merge behind a program that runs it is plain only where that program can add nothing to it', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`/w/slate/${LOOK_FILE}`]: 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  knows(w, 'pr-branch', C1)
+  detached(w, { [TIP]: TIP, [C1]: C2 })
+  for (const commit of [TIP, C1]) w.gitSays[`/w/slate ${DIFF} HEAD...${commit}`] = LOOK_DIFF
+  // rtk, nice, nohup, time and timeout run the words after them as they are, with the settings and
+  // folder they were given, and none has an option that changes either.
+  const same = ['rtk git merge --no-ff --no-commit origin/main', 'nice git merge origin/main', 'nice -n 5 git merge origin/main', 'nohup git merge origin/main', 'time git merge origin/main', 'timeout 5 git merge origin/main', 'gtimeout -k 1 5 git merge origin/main', 'rtk nice git merge origin/main']
+  const asked: string[] = []
+  for (const command of same) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (why) asked.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  expect(asked).toEqual([])
+  expect(w.ran.length).toBe(same.length)
+  // xargs hands git more names from its input. env, sudo, doas, command, exec, stdbuf and arch can
+  // change the settings, the folder or the git that runs with options the words read here do not
+  // show; a shell reads files of its own first; and the rest are not shown to run the same merge.
+  const adds = [
+    'xargs git merge origin/main',
+    'echo pr-branch | xargs git merge origin/main',
+    'cat /w/slate/heads.txt | xargs git merge origin/main',
+    'nice xargs git merge origin/main',
+    'env git merge origin/main',
+    'env -u GIT_NO_REPLACE_OBJECTS git merge origin/main',
+    'sudo git merge origin/main',
+    'doas git merge origin/main',
+    'command git merge origin/main',
+    'command -p git merge origin/main',
+    'exec git merge origin/main',
+    'exec -a git-reset git merge origin/main',
+    'stdbuf -oL git merge origin/main',
+    'caffeinate git merge origin/main',
+    'setsid git merge origin/main',
+    'flock /w/slate/lock git merge origin/main',
+    'ionice -c 3 git merge origin/main',
+    'arch -e GIT_CONFIG_COUNT=1 git merge origin/main',
+    'bash -c "git merge origin/main"',
+    'sh -c "git merge origin/main"',
+    'rtk proxy git merge origin/main',
+    'rtk proxy "git merge origin/main"',
+    'rtk env git merge origin/main',
+  ]
+  const ran: string[] = []
+  for (const command of adds) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!why.includes(NO_BRANCH)) ran.push(`${command}: ${why.slice(0, 200) || 'it ran'}`)
+  }
+  expect(ran).toEqual([])
+  expect(w.ran.length).toBe(same.length)
+  expect(mainsOwn(w).length).toBe(same.length)
 })
 
 test("#3932: git's answers are read whole, and anything else is no answer", () => {

@@ -15,15 +15,32 @@ const RECORDING_ONLY: ReadonlySet<string> = new Set(['--ff', '--no-ff', '--ff-on
 // with it is taken the same way, in either case, since a disk that ignores case opens the same file.
 const MANY_COMMITS = /^fetch_head/i
 
+// The programs a merge may be run behind and still be the same merge: each runs the words after it
+// as they are, with the settings and the folder it was given, and has no option that changes
+// either. Every other program mod-kit looks past is left out. xargs hands git more names from its
+// input. env, sudo, doas, command, exec, stdbuf and arch can change the settings, the folder or the
+// git that runs, by options mod-kit does not pass on. A shell reads files of its own before it
+// runs anything. The rest are not shown to run the same merge.
+const SAME_MERGE_BEHIND: ReadonlySet<string> = new Set(['rtk', 'nice', 'nohup', 'time', 'timeout', 'gtimeout'])
+
+/**
+ * How a command is run, as mod-kit gives it for each command: the settings written for it, the
+ * programs it is run behind, and whether xargs, find's -exec or rtk's proxy runs it.
+ */
+export type RunAs = { env?: readonly string[]; behind?: readonly string[]; xargs?: boolean; found?: readonly string[]; proxied?: boolean }
+
 /**
  * Whether a command's words are a plain merge of one commit: `git`, then nothing before `merge` but
  * the folder it runs in (`-C <folder>`), then recording options and one name. Not so with a setting
  * on the command (`env`, which can hand git a merge driver), any other option before `merge` (`-c`
  * can too), a git named by a path, a second name (each further name is another side merged in), a
- * name that stands for more than one commit (`FETCH_HEAD`), or a `--`.
+ * name that stands for more than one commit (`FETCH_HEAD`), or a `--`. Not so either for a command
+ * run by xargs, by find or by rtk's proxy, which splits one word into the command itself, or behind
+ * any program but those of SAME_MERGE_BEHIND.
  */
-export const plainMerge = (words: readonly string[], env: readonly string[] = []): boolean => {
-  if (env.length || words[0] !== 'git') return false
+export const plainMerge = (words: readonly string[], ran: RunAs = {}): boolean => {
+  if (ran.env?.length || ran.xargs || ran.proxied || ran.found !== undefined || words[0] !== 'git') return false
+  if (ran.behind?.some(name => !SAME_MERGE_BEHIND.has(name))) return false
   let i = 1
   while (words[i] === '-C' && words[i + 1] !== undefined) i += 2
   if (words[i] !== 'merge') return false
