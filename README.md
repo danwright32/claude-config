@@ -5204,8 +5204,8 @@ readings: `ps_on_default_branch` answers yes only when both readings do, and
 derives from the libraries which functions read a base under one reading, so a hook that names one
 before that call fails it. A hook that runs after the command (the
 push review) cannot refuse, makes no second run and reads by full names, except where it asks
-`ps_on_default_branch` (the review started at a commit does), which answers for both readings
-there too. `ps__unplaced_start` also leaves out a
+`ps_on_default_branch` (the review started at a commit does, and so does the push review, through
+`mt_push_gate_scope` before it reads a base), which answers for both readings there too. `ps__unplaced_start` also leaves out a
 symbolic reference under `refs/remotes`, which can be pointed at a local branch.
 `lib/shadowed-base-fixture.sh` makes the shapes for the style, deferral, test and simplify suites
 (`sbf_put_back`, `sbf_default_lost`, `sbf_merged_put_back`, `sbf_no_added_line`,

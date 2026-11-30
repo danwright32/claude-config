@@ -221,11 +221,13 @@ ps_base_readings "$payload" 120
 # With an upstream, empty means the gate compared against the real remote tip
 # and this push genuinely adds nothing. Correct verdict, stay quiet.
 #
-# Without one, the base fell back through origin/HEAD, origin/main, origin/master,
-# main, master. On an unpushed branch that can land on the CURRENT branch, so
-# merge-base is HEAD, the diff is empty, and the hook sees nothing to gate while
-# real commits are about to ship. That is the trap that fake-greened the #733
-# scratch scripts. "I saw nothing" is not "there is nothing to see". (#736)
+# Without one, the base falls back through origin/HEAD, origin/main, origin/master,
+# main, master, under either reading of it. Read by short names, on an unpushed
+# branch that can land on the CURRENT branch, so merge-base is HEAD, the diff is
+# empty, and the hook sees nothing to gate while real commits are about to ship.
+# "I saw nothing" is not "there is nothing to see" (#736). Read by full names, a
+# base the remote does not hold starts the push at the most it could carry
+# (ps__unplaced_start), so the list is not emptied that way and the gate judges it.
 #
 # The pending files are folded in before that decision: a no-upstream
 # `add && commit && push` chain still has visible staged work, so the gate is

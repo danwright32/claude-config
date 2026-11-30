@@ -220,8 +220,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# This hook runs after the push, so it has nothing left to refuse: it reads the base by full names
-# alone, and says so here where the gates judge a push under each reading (claude-config#3906).
+# This hook runs after the push, so it has nothing left to refuse and makes no second run: it reads
+# the base by full names, and says so here where the gates judge a push under each reading
+# (claude-config#3906). ps_on_default_branch, asked above through mt_push_gate_scope, is the
+# exception: in a run that is neither reading it asks both, and says yes only when both do.
 ps_base_readings "$payload" 15 after
 
 head_sha="$(git rev-parse HEAD 2>/dev/null)"
