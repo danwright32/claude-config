@@ -624,6 +624,30 @@ for way in tag none; do
     is "$NRC" 0 "the same merge with no name in the way is a merge of another branch, and is let through"
   fi
 done
+# The other way about: the merge brings in the remote's default branch as it now stands, and a tag
+# or a local branch of its name sits on the first commit, so by short names the default branch is
+# already in HEAD and only the reading by full names calls this a merge of it.
+for way in tag branch; do
+  W="$(sbf_held_repo "$T/pend-full-$way" src/held.ts $'// a held line\n')"
+  {
+    sbf__git "$W" checkout -q -b ahead refs/remotes/origin/main
+    printf 'ahead\n' > "$W/ahead.txt"
+    sbf__git "$W" add ahead.txt
+    sbf__git "$W" commit -qm ahead
+    sbf__git "$W" push -q origin ahead:main
+    sbf__git "$W" checkout -q feat
+    sbf__git "$W" merge -q --no-commit --no-ff refs/remotes/origin/main
+    sbf__git "$W" "$way" origin/main "$(git -C "$W" rev-list --max-parents=0 HEAD)"
+  } >/dev/null 2>&1
+  if [ -f "$W/.git/MERGE_HEAD" ]; then ok; else no "pending merge by full names, $way: the fixture holds no merge in progress"; fi
+  ns=tags; [ "$way" = branch ] && ns=heads
+  is "$(under "$W" short ps__default_ref) $(git -C "$W" rev-parse --verify --quiet refs/remotes/origin/main 2>/dev/null)" \
+    "refs/$ns/origin/main $(cat "$W/.git/MERGE_HEAD" 2>/dev/null)" \
+    "pending merge by full names, $way: the fixture holds, the short name is the $way and the merge brings in the remote's default branch"
+  notice "git commit --no-edit && git push" "$W"
+  is "$NRC" 2 "a merge in progress of the remote's default branch, with a $way of its name on the first commit, concluded and pushed in one command, is refused where only the reading by full names calls it a merge of the default branch"
+  has "$NERR" "merge of origin/main" "pending merge by full names, $way: the refusal names the default branch the merge brings in"
+done
 
 # The same hook refuses a push of this worktree's commits onto a branch another worktree holds,
 # unless that branch has work of its own, which is asked of the default branch. The other branch
