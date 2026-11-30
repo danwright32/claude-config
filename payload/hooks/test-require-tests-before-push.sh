@@ -2065,6 +2065,22 @@ mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted) "' \
 # A path the range REMOVES whose own name ends in a mark: its line would carry the mark twice.
 mark_more_case 'mkdir -p zz; printf "echo old\n" > "zz/old.sh (deleted)"; git add zz; git commit -qm "an odd name"; git push -q; git rm -q "zz/old.sh (deleted)"; printf "export const p = 1;\n" > lib/own2.js; printf "test(\"p\", () => { expect(p).toBe(1); });\n" > tests/own2.test.js; git add lib tests; git commit -qm "remove the odd name"' \
   "git push" "a removed path whose name ends in the deleted mark"
+# The ends of the same guard: more than one blank after the mark, the never shown mark in a name git
+# prints in quotes, and a removed path whose name is the mark and a blank.
+mark_more_case 'printf "export const z = 1;\n" > "lib/zed.js (deleted)  "; git add lib; git commit -qm "an odd name"' \
+  "git push" "a new file whose name is the deleted mark and two spaces"
+mark_more_case 'mkdir -p zz; printf "echo run\n" > "$(printf "zz/caf\303\251.sh (never shown: a generated, lock or image file)")"; git add zz; git commit -qm "an odd script name"' \
+  "git push" "a new file named like the never shown mark that git prints in quotes"
+mark_more_case 'mkdir -p zz; printf "echo old\n" > "zz/old.sh (deleted) "; git add zz; git commit -qm "an odd name"; git push -q; git rm -q "zz/old.sh (deleted) "; printf "export const p = 1;\n" > lib/own2.js; printf "test(\"p\", () => { expect(p).toBe(1); });\n" > tests/own2.test.js; git add lib tests; git commit -qm "remove the odd name"' \
+  "git push" "a removed path whose name is the deleted mark and a space"
+# The control for the blank each mark opens with: a name that ends in a mark's bracket with no blank
+# before it cannot be read as a marked path, so the note is shown and the name is listed.
+JUDGE_LOG="$TMPROOT/judge-log-3901-markname-noblank"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_net_push "$W" 'printf "export const z = 1;\n" > "lib/zed.js(deleted)"; mkdir -p zz; printf "echo run\n" > "zz/run.sh(never shown: a generated, lock or image file)"; git add lib zz; git commit -qm "names with brackets"'
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$HELD_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+note_shown "(control) the note is shown where a name ends in a mark's bracket with no blank before it"
+listed "lib/zed.js(deleted)" "(control) a name ending in the deleted mark's bracket with no blank before it"
+listed "zz/run.sh(never shown: a generated, lock or image file)" "(control) a name ending in the never shown mark's bracket with no blank before it"
 
 # --- claude-config#2258: a mod's byte identical copy of a mod-kit helper is tested by mod-kit ------
 # Every mod keeps copies of mod-kit's helpers at payload/mods/<mod>/hooks/mod-kit/, and the gate

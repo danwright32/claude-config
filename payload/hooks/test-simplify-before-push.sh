@@ -448,6 +448,23 @@ mark_more_case 'printf "z = 1\n" > "lib/zed.py (deleted) "' \
 # A path the range REMOVES whose own name ends in a mark: its line would carry the mark twice.
 mark_more_case 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted)" && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted)" && printf "y = 2\n" > lib/more.py && git add lib && git commit -qm "remove the odd name"' \
   "git push" "a removed path whose name ends in the deleted mark"
+# The ends of the same guard: more than one blank after the mark, the never shown mark in a name git
+# prints in quotes, and a removed path whose name is the mark and a blank.
+mark_more_case 'printf "z = 1\n" > "lib/zed.py (deleted)  " && git add lib && git commit -qm "an odd name"' \
+  "git push" "a new file whose name is the deleted mark and two spaces"
+mark_more_case 'mkdir -p zz && printf "echo run\n" > "$(printf "zz/caf\303\251.sh (never shown: a generated, lock or image file)")" && git add zz && git commit -qm "an odd script name"' \
+  "git push" "a new file named like the never shown mark that git prints in quotes"
+mark_more_case 'mkdir -p zz && printf "echo old\n" > "zz/old.sh (deleted) " && git add zz && git commit -qm "an odd name" && git push -q origin HEAD && git rm -q "zz/old.sh (deleted) " && printf "y = 2\n" > lib/more.py && git add lib && git commit -qm "remove the odd name"' \
+  "git push" "a removed path whose name is the deleted mark and a space"
+# The control for the blank each mark opens with: a name that ends in a mark's bracket with no blank
+# before it cannot be read as a marked path, so the note is shown and the name is listed.
+W="$(mk_repo)"; seed_source "$W"
+( cd "$W" && printf 'z = 1\n' > "lib/zed.py(deleted)" && mkdir -p zz && printf 'echo run\n' > "zz/run.sh(never shown: a generated, lock or image file)" && git add lib zz && git commit -qm "names with brackets" ) >/dev/null 2>&1
+rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+note_shown "(control) the note is shown where a name ends in a mark's bracket with no blank before it"
+listed "lib/zed.py(deleted)" "(control) a name ending in the deleted mark's bracket with no blank before it"
+listed "zz/run.sh(never shown: a generated, lock or image file)" "(control) a name ending in the never shown mark's bracket with no blank before it"
 # awk failing where the list is checked against the code read is a fault, not a push no list fits:
 # no note, the judge reads what it read before there was a note, and a pass says so.
 FAKE_AWK_3901="$TMPROOT/fake-awk-3901"; mkdir -p "$FAKE_AWK_3901"
