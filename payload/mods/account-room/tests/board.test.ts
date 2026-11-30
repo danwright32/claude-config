@@ -512,7 +512,7 @@ const check = (ok: boolean, what: string) => {
 const USED = [0, 0.5, 1.5, 12, 35, 49, 49.4, 49.5, 50, 50.5, 75, 99, 99.4, 99.5, 100, 100.5, 104] as const
 const NAMES = ['Work', 'Home', 'Side', 'Lab', 'Work'] as const
 
-/** An instant near `now` that lands on the boundaries the rules turn on as often as between them. */
+/** How long ago a figure was read, in ms, landing on the ages the rules turn on as often as between them. */
 const ageOf = (r: Rand) =>
   pick(r, [
     () => int(r, 0, FRESH_MS),
