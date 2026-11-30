@@ -128,6 +128,10 @@ top="$MT_PUSH_GATE_TOP"
 head="$MT_PUSH_GATE_HEAD"
 branch="$MT_PUSH_GATE_BRANCH"
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 150 "$top"
+
 [ -f "$HOOK_DIR/lib/pr-review.sh" ] \
   || refuse "Refusing to push: the lessons review could not run, because $HOOK_DIR/lib/pr-review.sh is missing. $OVERRIDE_HOW"
 

@@ -220,6 +220,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# This hook runs after the push, so it has nothing left to refuse: it reads the base by full names
+# alone, and says so here where the gates judge a push under each reading (claude-config#3906).
+ps_base_readings "$payload" 15 after
+
 head_sha="$(git rev-parse HEAD 2>/dev/null)"
 [ -n "$head_sha" ] || say "skipped: could not read HEAD in $repo_dir."
 

@@ -110,6 +110,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 30
+
 # The ref to judge against comes from the shared helper, not from a copy here (claude-config#339).
 # A second push gate needed the same answer, and two copies of "what is this push being compared
 # with" drift invisibly: a wrong base scopes a gate to the wrong diff while still reporting a clean

@@ -94,6 +94,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 30
+
 [ -f "$SCANNER" ] || did_not_run "detector $SCANNER missing"
 command -v python3 >/dev/null 2>&1 || did_not_run "python3 not found"
 

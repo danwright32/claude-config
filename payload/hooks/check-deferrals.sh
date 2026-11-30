@@ -151,6 +151,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree was named by t
 [ -n "$repo_dir" ] || skip "no git work tree was named by the command or the session directory, so nothing was judged."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was judged."
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 30
+
 base="$(ps_base_ref || true)"
 commit_in_chain=0
 ps_commit_in_chain "$cmd" && commit_in_chain=1

@@ -760,6 +760,46 @@ for state in $SBF_DEFAULT_LOST; do
   want_says "git remote set-head origin --auto" "#3906 default lost, $state: the refusal says how to give origin a default branch"
 done
 
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). Main's own deferral, added to a file the branch has, arrives through
+# a merge of main, one unpushed commit takes it out and the newest puts it back, and the upstream is
+# a local branch on HEAD: read by short names the newest commit alone adds it, and read from the
+# remote the merge is set apart.
+W="$(sbf_held_repo "$WORK/mpb" guide/old.md $'# Old script\n')"
+if sbf_merged_put_back "$W" guide/old.md $'# good enough for now, the lock comes with the outbox\n'; then check "#3906 merged put back: fixture holds" ok
+else check "#3906 merged put back: fixture holds" "the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+run_push "$W" "git push"
+want_rc 2 "#3906 merged put back: main's deferral, which the newest commit alone adds, is refused"
+want_says "guide/old.md" "#3906 merged put back: the refusal names main's line"
+want_says "This refusal is from the reading by short names" "#3906 merged put back: the refusal says which reading refused"
+want_says "the local branch sbf-local" "#3906 merged put back: the refusal says the upstream is a local branch"
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+# The line the remote holds is put back between two new lines, which diff.interHunkContext joins
+# into one hunk with it.
+W="$(sbf_held_repo "$WORK/pbb" src/held.ts $'// the retry is good enough for now\n')"
+if sbf_put_back_between "$W" src/held.ts && sbf_setting "$W" diff.interHunkContext=3; then check "#3906 put back between, diff.interHunkContext: fixture holds" ok
+else check "#3906 put back between, diff.interHunkContext: fixture holds" "the newest commit must add the held line between two new ones, with the setting read back"; fi
+run_push "$W" "git push"
+want_rc 2 "#3906 put back between, diff.interHunkContext: the line the newest commit adds is refused"
+want_says "src/held.ts:2: for now:" "#3906 put back between, diff.interHunkContext: the refusal names the line"
+for setting in $SBF_SETTINGS_LINES; do
+  W="$(sbf_held_repo "$WORK/pbs-${setting%%=*}" src/held.ts $'// the retry is good enough for now\n')"
+  if sbf_put_back "$W" src/held.ts upstream-on-head && sbf_setting "$W" "$setting"; then check "#3906 put back, $setting: fixture holds" ok
+  else check "#3906 put back, $setting: fixture holds" "the newest commit alone must add the line, with the setting read back"; fi
+  run_push "$W" "git push"
+  want_rc 2 "#3906 put back, $setting: the line the newest commit adds is refused"
+  want_says "src/held.ts:1: for now:" "#3906 put back, $setting: the refusal names the line"
+done
+
+# A line the remote holds is never the push's because its file was touched twice: neither reading
+# shows it as added, so neither run refuses it.
+W="$(sbf_held_repo "$WORK/tt" src/held.ts $'// A first line.\n// the retry is good enough for now\n')"
+if sbf_touched_twice "$W" src/held.ts; then check "#3906 touched twice: fixture holds" ok
+else check "#3906 touched twice: fixture holds" "the newest commit must change the first line back, under a local upstream on HEAD"; fi
+run_push "$W" "git push"
+want_rc 0 "#3906 touched twice: a deferral the remote holds, in a file two unpushed commits touch, is not this push's"
+
 W="$(mk_merged_main m2 conflict "// the retry is good enough for now")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/src/shared.ts" 2>/dev/null; then check "#3015 conflict fixture builds" ok
 else check "#3015 conflict fixture builds" "the conflict was not resolved into one merge commit"; fi

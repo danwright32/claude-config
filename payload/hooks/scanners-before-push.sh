@@ -501,6 +501,12 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906). Each
+# of those runs is this gate again, so the marker against a nested push is cleared for them as it is
+# for the supervised run, and each sets it again for what it starts.
+SCANNERS_GATE_RUNNING= ps_base_readings "$payload" 180
+
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0
 
@@ -701,8 +707,19 @@ case "$_wn_rc" in
       echo ""
       printf '%s\n' "$WNM_OUT"
       echo ""
-      echo "Judged: $WNM_JUDGED. None of them has been pushed, so reword them before the push and"
-      echo "nothing published changes. For the last commit alone, git commit --amend in the main"
+      # Whether any judged commit is already on the remote is counted, never assumed: with an
+      # upstream that is a local branch, a commit another branch of the remote holds is judged too.
+      case "${WNM_HELD:-}" in
+        0)
+          echo "Judged: $WNM_JUDGED. None of them has been pushed, so reword them before the push and"
+          echo "nothing published changes. For the last commit alone, git commit --amend in the main" ;;
+        '')
+          echo "Judged: $WNM_JUDGED. Whether a branch of the remote already holds any of them could not"
+          echo "be counted, and rewording here changes no copy the remote holds. For the last commit alone, git commit --amend in the main" ;;
+        *)
+          echo "Judged: $WNM_JUDGED. A branch of the remote already holds $WNM_HELD of them, and rewording"
+          echo "here does not change that copy; the others have not been pushed. For the last commit alone, git commit --amend in the main" ;;
+      esac
       if [ -n "$WNM_BASE" ]; then
         echo "session; for any of them, git reset --soft $WNM_BASE and commit again with a clean message."
       else

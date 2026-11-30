@@ -89,6 +89,10 @@ if [ "$create_interrupted" = "true" ]; then
   say "the pull request creation was interrupted, so no lessons review was started."
 fi
 
+# This hook runs after the command, so it has nothing left to refuse: it reads the base by full
+# names alone, and says so here where the gates judge a push under each reading (claude-config#3906).
+ps_base_readings "$payload" 30 after
+
 if [ "$mode" = commit ]; then
   # Quiet unless it starts something: most commands that commit are not worth a line, and a commit
   # this cannot place leaves the push gate to start the review, so nothing goes unreviewed.

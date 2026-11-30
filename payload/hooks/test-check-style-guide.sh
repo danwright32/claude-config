@@ -913,6 +913,52 @@ for state in $SBF_DEFAULT_LOST; do
   want_says "guide/old.md" "#3906 default lost, $state: the refusal names main's line"
 done
 
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). Main's own forbidden character, added to a file the branch has,
+# arrives through a merge of main, one unpushed commit takes it out and the newest puts it back, and
+# the upstream is a local branch on HEAD: read by short names the newest commit alone adds it, and
+# read from the remote the merge is set apart.
+W="$(sbf_held_repo "$WORKDIR/mergedback.$RANDOM$RANDOM" guide/old.md "# Old script
+")"
+if sbf_merged_put_back "$W" guide/old.md "$BAD
+"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 merged put back: fixture: the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3906 merged put back: main's forbidden character, which the newest commit alone adds, is refused"
+want_says "guide/old.md" "#3906 merged put back: the refusal names main's line"
+want_says "This refusal is from the reading by short names" "#3906 merged put back: the refusal says which reading refused"
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+# The line the remote holds is put back between two new lines, which diff.interHunkContext joins
+# into one hunk with it.
+W="$(sbf_held_repo "$WORKDIR/putbetween.$RANDOM$RANDOM" guide/held.md "$BAD
+")"
+if sbf_put_back_between "$W" guide/held.md && sbf_setting "$W" diff.interHunkContext=3; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 put back between, diff.interHunkContext: fixture: the newest commit must add the held line between two new ones"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3906 put back between, diff.interHunkContext: the line the newest commit adds is refused"
+want_says "guide/held.md" "#3906 put back between, diff.interHunkContext: the refusal names the file"
+for setting in $SBF_SETTINGS_LINES; do
+  W="$(sbf_held_repo "$WORKDIR/putback.${setting%%=*}.$RANDOM$RANDOM" guide/held.md "# Held script
+$BAD
+")"
+  if sbf_put_back "$W" guide/held.md upstream-on-head && sbf_setting "$W" "$setting"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $setting: fixture: the newest commit alone must add the line, with the setting read back"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 put back, $setting: the line the newest commit adds is refused"
+  want_says "guide/held.md" "#3906 put back, $setting: the refusal names the file"
+done
+
+# A line the remote holds is never the push's because its file was touched twice: neither reading
+# shows it as added, so neither run refuses it.
+W="$(sbf_held_repo "$WORKDIR/touched.$RANDOM$RANDOM" guide/held.md "# Held script
+$BAD
+")"
+if sbf_touched_twice "$W" guide/held.md; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 touched twice: fixture: the newest commit must change the first line back, under a local upstream on HEAD"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 0 "#3906 touched twice: a forbidden character the remote holds, in a file two unpushed commits touch, is not this push's"
+
 W="$(mk_merged_main_repo conflict "$BAD")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/app/shared.ts"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3015 fixture: the conflict was not resolved into one merge commit"; fi

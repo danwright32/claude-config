@@ -454,9 +454,15 @@ PS__READING_RESERVE=3
 ps__elapsed() { printf '%s' "$SECONDS"; }   # whole seconds since this hook started
 PS__HIDES='this command runs something a plain reading of it hides (a command after a heredoc opener on the same line, or one written across a backslash and line break inside a string handed to a shell or inside backquotes).'
 PS__WRITE_IT='Write that command on a line of its own, after the heredoc closing line or outside the quoted string, and send the whole command again: a command that hides nothing is judged once, with the whole time limit (claude-config#3739).'
-ps__run_reading() {   # $1 = first | second  $2 = the hook's file  $3 = the working folder  $4 = the seconds it may take, or nothing for no stop
+ps__run_reading() {   # $1 = first | second, a reading of the command, or short | full, a reading of the base (ps_base_readings)  $2 = the hook's file  $3 = the working folder  $4 = the seconds it may take, or nothing for no stop
   local rc
-  PS_READING="$1:$$" "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" &
+  case "$1" in
+    # A run under one reading of the base is told which reading of the command its parent is
+    # judging, so it does not start those two again, and which hook's reading it is.
+    short|full) PS_BASE_READING="$1:$$" PS_BASE_SPLIT_OF="$2" PS_READING="${PS__READING:+$PS__READING:$$}" \
+      "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" & ;;
+    *) PS_READING="$1:$$" "${BASH:-/bin/bash}" "$2" < "$3/in" > "$3/out.$1" 2> "$3/err.$1" & ;;
+  esac
   PS__CHILD=$!
   PS__WATCH=""
   if [ -n "${4-}" ]; then
@@ -1987,9 +1993,9 @@ LOOP_INPUT
 # A base that cannot be placed on the remote (none at all, a local branch, or one sharing no history
 # with HEAD) gives the widest start instead, from ps__unplaced_start: the commit everything no remote
 # tracking reference holds was built on, or the id of the EMPTY TREE when there is no such commit.
-# And where the reading by short names started somewhere else, the answer is a start that shows
-# what both show, which can be a tree made for it (ps__never_less, below). So an answer is a commit
-# or a tree: a caller diffs from it, and asks git for commits only after checking it names one.
+# So an answer is a commit or the empty tree: a caller diffs from it, and asks git for commits only
+# after checking it names one. That is the reading by full names. In a run by short names
+# (ps_base_readings, below) both entry points answer as they did before claude-config#3906.
 
 # The merge base of the base ref with HEAD, corrected for a REWRITTEN branch (claude-config#456).
 # After a rebase onto a newer main, the upstream still names the pre rebase tip, which is no longer
@@ -2027,6 +2033,10 @@ ps__base_merge_base() {   # $1 = the base ref
 # points outside refs/remotes/origin, is passed over for the usual names.
 ps__default_ref() {
   local def c
+  if ps_reading_short; then
+    def="$(ps__short_default_ref)" || return 1
+    ps__short_named "$def"; return 0
+  fi
   def="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
   case "$def" in
     refs/remotes/origin/?*) if ps__names_commit "$def"; then printf '%s' "$def"; return 0; fi ;;
@@ -2045,11 +2055,13 @@ ps__names_commit() {   # $1 = a reference named in full
 }
 
 # A reference named in full as a person writes it (origin/main, main), for a message. Never handed
-# back to git: the short form is the one a local branch or tag can answer for.
+# back to git: the short form is the one a local branch or tag can answer for. A tag is shortened
+# too, since the reading by short names can hold one (ps__short_named).
 ps_ref_label() {   # $1 = a reference named in full
   case "${1:-}" in
     refs/remotes/*) printf '%s' "${1#refs/remotes/}" ;;
     refs/heads/*) printf '%s' "${1#refs/heads/}" ;;
+    refs/tags/*) printf '%s' "${1#refs/tags/}" ;;
     *) printf '%s' "${1:-}" ;;
   esac
 }
@@ -2058,13 +2070,24 @@ ps_ref_label() {   # $1 = a reference named in full
 # not a branch, so the lessons review of a branch is neither started at its commits nor asked at its
 # pushes. With no default branch known at all (the first push of a new repository), main and master
 # count as it. A detached HEAD is not on it.
+#
+# Yes means less is reviewed, so a run that is neither reading (ps_base_readings) answers yes only
+# when both readings do (claude-config#3906).
 ps_on_default_branch() {   # $1 = a directory inside the repository
+  if [ -z "${PS__BASE_READING-}" ]; then
+    ( PS__BASE_READING=full; ps__on_default_branch "$1" ) && ( PS__BASE_READING=short; ps__on_default_branch "$1" )
+    return
+  fi
+  ps__on_default_branch "$1"
+}
+ps__on_default_branch() {   # $1 = a directory inside the repository
   local branch def
   branch="$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 1
   [ -n "$branch" ] || return 1
   def="$(cd "$1" 2>/dev/null && ps__default_ref)"
   if [ -n "$def" ]; then
-    [ "$branch" = "${def#refs/remotes/origin/}" ]
+    def="$(ps_ref_label "$def")"
+    [ "$branch" = "${def#origin/}" ]
     return
   fi
   case "$branch" in main|master) return 0 ;; esac
@@ -2072,14 +2095,16 @@ ps_on_default_branch() {   # $1 = a directory inside the repository
 }
 
 ps_merge_base() {   # $1 = the base ref, usually from ps_base_ref
-  ps__never_less "$(ps__full_merge_base "${1:-}")" "$(ps__short_start plain "${1:-}")"
+  if ps_reading_short; then ps__short_merge_base "${1:-}"; return; fi
+  ps__full_merge_base "${1:-}"
 }
 
 ps_pending_base() {   # $1 = the base ref, usually from ps_base_ref
-  ps__never_less "$(ps__full_pending_base "${1:-}")" "$(ps__short_start pending "${1:-}")"
+  if ps_reading_short; then ps__short_pending_base "${1:-}"; return; fi
+  ps__full_pending_base "${1:-}"
 }
 
-# The two entry points read by full names alone. ps__never_less has the last word on each.
+# The two entry points as the reading by full names answers them.
 ps__full_merge_base() {   # $1 = the base ref
   local base="${1:-}" mb="" head start
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)"
@@ -2107,22 +2132,57 @@ ps__full_pending_base() {   # $1 = the base ref
   ps__full_merge_base "$base"
 }
 
-# ---- never less than the reading by short names (claude-config#3906) ----
+# ---- the base read two ways, and a push judged under each (claude-config#3906) ----
 # The base of a push was once read by short names (origin/main), which a local branch or tag can
-# answer for. Reading it by full names, and from further back when it cannot be placed, is right,
-# but a later start is not the only way to judge less. A range read from further back shows the NET
+# answer for. Reading it by full names, and from further back when it cannot be placed on the
+# remote, is right, but it is not always reading MORE. A range read from further back shows the net
 # change: a line the remote holds, taken out in one unpushed commit and put back in the newest, is
-# in the newest commit alone and in no diff from the remote. And a default branch found where the
-# short reading found none sets a merge apart that it judged whole. So the short reading is still
-# made, by the three functions below, and only ever ADDS to what is judged: a start is answered
-# through ps__never_less, and ps_merged_apart sets nothing apart that the short reading judged.
-# A local branch or tag can therefore make a gate read more through it, and never less.
+# in the newest commit alone and in no diff from the remote. A file the newest commit changes with
+# no added line is in one reading's list of files and not in the other's. And a default branch
+# found where the short reading found none sets a merge apart that it judged whole.
 #
-# What it costs, only in a checkout where the two readings differ: a file neither reading shows the
-# whole change to is judged in full, every line of it as added, and a tree is then answered in place
-# of a commit, so a merge of the default branch in that range is not set apart.
+# A gate takes more than one thing from a reading (the files, the added lines, what a merge sets
+# apart, the commits), and no one start shows no less of each than two others do, so nothing is
+# built from the two. Where they differ the gate is run once under each, each run a whole gate with
+# one reading throughout, and the push is refused when either run refuses (ps_base_readings). The
+# run by short names answers as this library did before #3906, so it refuses whatever a gate that
+# read short names refused.
+#
+# Which reading a run is: PS__BASE_READING, short or full, and empty in a run that is neither,
+# which reads by full names. It is taken from PS_BASE_READING ("short:<process id>") only when that
+# names this process's parent, so the same words in any other process's environment change nothing,
+# and it is taken out of the environment once read, so nothing this run starts is told it is a
+# reading. Every place the two readings differ asks ps_reading_short.
+if [ "${PS__BASE_READING_OF-}" != "$$" ]; then
+  PS__BASE_READING=""
+  case "${PS_BASE_READING-}" in
+    "short:$PPID") PS__BASE_READING=short ;;
+    "full:$PPID") PS__BASE_READING=full ;;
+  esac
+  unset PS_BASE_READING
+  PS__BASE_READING_OF=$$
+fi
+ps_reading_short() { [ "${PS__BASE_READING-}" = short ]; }
 
-# The default branch and the base as the short reading named them. Never handed to a gate.
+# A short name as the reference git resolves it to, named in full: what the code before #3906
+# reached each time it handed the short name to git, so the run by short names can hand a full name
+# to code written for one. git looks for a short name under refs, then among the tags, the local
+# branches and the remote tracking references, in that order, and the first of those holding what
+# the short name resolves to is the one. (git rev-parse --symbolic-full-name prints nothing for a
+# name two references answer to, so it cannot be asked.) A name that resolves to nothing is
+# answered as the remote tracking reference of that name, which resolves to nothing either.
+ps__short_named() {   # $1 = a short name
+  local id c
+  id="$(git rev-parse --verify --quiet "$1" 2>/dev/null)" || id=""
+  if [ -z "$id" ]; then printf 'refs/remotes/%s' "$1"; return 0; fi
+  for c in "$1" "refs/$1" "refs/tags/$1" "refs/heads/$1" "refs/remotes/$1" "refs/remotes/$1/HEAD"; do
+    case "$c" in refs/?*) ;; *) continue ;; esac
+    if [ "$(git rev-parse --verify --quiet "$c" 2>/dev/null)" = "$id" ]; then printf '%s' "$c"; return 0; fi
+  done
+  printf '%s' "$id"
+}
+
+# The default branch and the base as the code before #3906 named them, word for word.
 ps__short_default_ref() {
   local def c
   def="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
@@ -2145,141 +2205,211 @@ ps__short_base_ref() {
   return 1
 }
 
-# Where the short reading started the range. A base that is ps_base_ref's answer is read as the
-# short reading named it; any other base a caller gives is read as it stands.
-ps__short_start() {   # $1 = plain | pending  $2 = the base ref the caller gave
-  local kind="$1" base="${2:-}" head mb="" def cand
-  head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
-  [ -n "$head" ] || return 1
-  if [ "$base" = "$(ps_base_ref)" ]; then base="$(ps__short_base_ref)"; fi
-  if [ -n "$base" ] && git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
-    mb="$(git merge-base "$base" HEAD 2>/dev/null)"
-    if [ -n "$mb" ] && ! git merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
-      def="$(ps__short_default_ref)"
-      if [ -n "$def" ]; then
-        cand="$(git merge-base "$def" HEAD 2>/dev/null)"
-        if [ -n "$cand" ] && [ "$cand" != "$mb" ] && git merge-base --is-ancestor "$mb" "$cand" 2>/dev/null; then
-          mb="$cand"
-        fi
-      fi
-    fi
-    if [ "$kind" = pending ] && [ "$mb" = "$head" ]; then
-      case "$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)" in
-        refs/remotes/*) printf '%s' "$head"; return 0 ;;
-      esac
-    fi
-  fi
-  if [ -z "$mb" ] || [ "$mb" = "$head" ]; then
+# ps_merge_base and ps_pending_base as they stood before #3906, word for word but for the name of
+# the first. ps__base_merge_base, which they call, is the same code under both readings and asks
+# ps__default_ref, which answers for the reading.
+ps__short_merge_base() {   # $1 = the base ref
+  local base="${1:-}" mb=""
+  mb="$(ps__base_merge_base "$base")"
+  if [ -z "$mb" ] || [ "$mb" = "$(git rev-parse HEAD 2>/dev/null)" ]; then
     mb="$(git rev-parse --verify --quiet HEAD~1 2>/dev/null)"
   fi
   [ -n "$mb" ] || return 1
   printf '%s' "$mb"
 }
 
-# The start to answer, from the one by full names and the one by short names, either of which may
-# be empty: nothing when both are, and otherwise a start whose diff to HEAD shows at least what
-# each of them shows.
-ps__never_less() {   # $1 = the start by full names  $2 = the start by short names
-  local new="${1:-}" old="${2:-}"
-  [ -n "$new" ] || new="$old"
-  [ -n "$new" ] || return 1
-  if [ -z "$old" ] || [ "$old" = "$new" ]; then printf '%s' "$new"; return 0; fi
-  ps__both_tree "$new" "$old"
-}
-
-# Which of two starts shows more of one file as added, by the lines of HEAD's copy each diff marks:
-# prints a when $1 shows every line $2 does, b when only $2 shows every line $1 does, and nothing
-# when each shows a line the other does not, or a diff could not be made.
-ps__shows_more() {   # $1, $2 = two starts  $3 = a path from the repository root
-  local da db spec=":(top,literal)$3"
-  local lines='/^@@ / { s = $3; sub(/^\+/, "", s); n = split(s, r, ","); d = (n > 1) ? r[2] + 0 : 1
-    for (i = 0; i < d; i++) print tag, r[1] + i }'
-  da="$(git diff --no-renames --no-ext-diff -U0 "$1" HEAD -- "$spec" 2>/dev/null)" || return 0
-  db="$(git diff --no-renames --no-ext-diff -U0 "$2" HEAD -- "$spec" 2>/dev/null)" || return 0
-  { awk -v tag=a "$lines" <<< "$da"; awk -v tag=b "$lines" <<< "$db"; } | awk '
-    $1 == "a" { A[$2] = 1; next } { B[$2] = 1 }
-    END { for (n in B) if (!(n in A)) bx = 1
-          for (n in A) if (!(n in B)) ax = 1
-          if (!bx) print "a"; else if (!ax) print "b" }'
-}
-
-# A start whose diff to HEAD shows at least what the diffs from $1 and from $2 both show: $1 itself
-# when $2 shows nothing more, and otherwise a TREE, $1's with some files replaced. For each file $2
-# shows changed and holds differently from $1, the copy that shows every line the other does stays
-# (ps__shows_more), and where neither does the file is left EMPTY, so the whole of it reads as
-# added. A file that is not a plain file on all three sides is left empty too. git reads a file a
-# range adds as a rename of one it deletes and then shows only the lines that differ, so in a range
-# that deletes anything, no file either start shows as added is left for it to pair. A file gone
-# from HEAD is left as $1 has it: only what a start shows as added is kept here.
-#
-# The fallback (L93): a path git has to quote, or a tree that cannot be written, answers the empty
-# tree, which reads every file as the push's. What that gets wrong is a refusal for lines the push
-# never wrote, never a pass.
-ps__both_tree() {   # $1, $2 = two starts, each a commit or a tree
-  local a="$1" b="$2" empty blank l1 l2 rows kind ea eb mh p ops="" adds="" work="" tree=""
-  local tab=$'\t' nl=$'\n'
-  empty="$(git hash-object -t tree /dev/null 2>/dev/null)"
-  if [ "$a" = "$empty" ] || [ "$b" = "$empty" ]; then printf '%s' "$empty"; return 0; fi
-  l2="$(git -c core.quotePath=false diff --raw --no-abbrev --no-renames "$b" HEAD 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
-  [ -n "$l2" ] || { printf '%s' "$a"; return 0; }
-  l1="$(git -c core.quotePath=false diff --raw --no-abbrev --no-renames "$a" "$b" 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
-  case "$l1$nl$l2" in *"$tab\""*) printf '%s' "$empty"; return 0 ;; esac
-  # j: held differently by the two starts. n: in neither start, so both show it as added.
-  rows="$(printf '%s\n=\n%s\n' "$l1" "$l2" | awk -F'\t' '
-    $0 == "=" { second = 1; next }
-    $0 == "" { next }
-    { split($1, f, " ") }
-    !second { A[$2] = substr(f[1], 2) " " f[3]; next }
-    { mb = substr(f[1], 2); mh = f[2]; if (mh == "000000") next
-      if ($2 in A) print "j" FS A[$2] FS mb " " f[3] FS mh FS $2
-      else if (mb == "000000") print "n" FS "- -" FS mb " " f[3] FS mh FS $2 }')"
-  while IFS="$tab" read -r kind ea eb mh p; do
-    [ -n "$p" ] || continue
-    if [ "$kind" = n ]; then adds="$adds$p$nl"; continue; fi
-    case "${ea%% *}/${eb%% *}/$mh" in
-      100[67][45][45]/100[67][45][45]/100[67][45][45])
-        case "$(ps__shows_more "$a" "$b" "$p")" in
-          a) ;;
-          b) ops="$ops$eb$tab$p$nl" ;;
-          *) ops="$ops@$tab$p$nl" ;;
-        esac ;;
-      *) ops="$ops@$tab$p$nl" ;;
+ps__short_pending_base() {   # $1 = the base ref
+  local base="${1:-}" head mb full
+  head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 1
+  [ -n "$head" ] || return 1
+  if [ -n "$base" ] && git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
+    mb="$(ps__base_merge_base "$base")"
+    full="$(git rev-parse --symbolic-full-name "$base" 2>/dev/null)"
+    case "$full" in
+      refs/remotes/*)
+        if [ "$mb" = "$head" ]; then printf '%s' "$head"; return 0; fi ;;
     esac
-  done <<PS_ROWS
-$rows
-PS_ROWS
-  if [ -n "$(git diff --name-only --no-renames --diff-filter=D "$a" HEAD 2>/dev/null)" ]; then
-    while IFS= read -r p; do
-      [ -z "$p" ] || ops="$ops@$tab$p$nl"
-    done <<PS_ADDS
-$adds
-PS_ADDS
-    if [ -n "$ops" ]; then
-      l1="$(git -c core.quotePath=false diff --name-only --no-renames --diff-filter=A "$a" HEAD 2>/dev/null)" || { printf '%s' "$empty"; return 0; }
-      case "$nl$l1" in *"$nl\""*) printf '%s' "$empty"; return 0 ;; esac
-      while IFS= read -r p; do
-        [ -z "$p" ] || ops="$ops@$tab$p$nl"
-      done <<PS_ADDS
-$l1
-PS_ADDS
+  fi
+  ps__short_merge_base "$base"
+}
+
+# What a reading answers wherever the other may answer differently, one answer a line: the default
+# branch, the base, whether the base is a branch on the remote, and the two starts. Names and commit
+# ids only: no diff is read, so nothing a checkout's settings do to a diff's text reaches it.
+ps__reading_answers() {   # under the reading PS__BASE_READING names
+  local base placed=no
+  base="$(ps_base_ref)" || base=""
+  if ps__placed "$base"; then placed=yes; fi
+  printf 'default %s\nbase %s\nplaced %s\nplain %s\npending %s\n' \
+    "$(ps__default_ref)" "$base" "$placed" "$(ps_merge_base "$base")" "$(ps_pending_base "$base")"
+}
+
+# Do the two readings agree here, so that a run under each would be the same run? Only when every
+# answer above is the same under both AND the base is a branch on the remote. The second is not
+# implied by the first: an upstream that is a local branch on HEAD, one commit past what the remote
+# holds, starts both readings at that one commit, and the commit message check still sets the
+# upstream's commits apart under one reading and judges them under the other.
+ps__readings_agree() {
+  local full short
+  full="$(PS__BASE_READING=full; ps__reading_answers)"
+  short="$(PS__BASE_READING=short; ps__reading_answers)"
+  [ "$full" = "$short" ] || return 1
+  case "$full" in *$'\nplaced yes\n'*) return 0 ;; esac
+  return 1
+}
+
+# The repair for a short name that a local branch or tag answers for, and nothing when $2 is neither
+# of those: a sentence is printed only for a reference that was read just now.
+ps__in_the_way() {   # $1 = the short name  $2 = what git resolves it to, in full
+  case "${2:-}" in
+    "refs/heads/$1") printf ' The local branch %s is what answers for that short name, and git branch -m %s <another name> takes it out of the way.' "$1" "$1" ;;
+    "refs/tags/$1") printf ' The tag %s is what answers for that short name, and git tag -d %s takes it out of the way.' "$1" "$1" ;;
+  esac
+}
+
+# How the two readings differ in the checkout the shell stands in, as sentences for a refusal. Each
+# says only what git answered just now, and a repair is named only where the reference it removes
+# or resets was read.
+ps__readings_how() {
+  local fd sd fb sb s sym up out=""
+  fd="$(PS__BASE_READING=full; ps__default_ref)"; sd="$(PS__BASE_READING=short; ps__default_ref)"
+  fb="$(PS__BASE_READING=full; ps_base_ref)"; sb="$(PS__BASE_READING=short; ps_base_ref)"
+  if [ "$fd" != "$sd" ]; then
+    s="$(ps__short_default_ref)"
+    out=" By full names origin's default branch is ${fd:-not known}. By its short name it is ${s:-not known}"
+    if [ -n "$s" ]; then
+      if git rev-parse --verify --quiet "$sd^{commit}" >/dev/null 2>&1; then out="$out, which git resolves to $sd"
+      else out="$out, which names no commit"; fi
+    fi
+    out="$out.$(ps__in_the_way "$s" "$sd")"
+    sym="$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
+    if [ -n "$sym" ] && [ "$sym" != "$fd" ]; then
+      out="$out refs/remotes/origin/HEAD points at $sym, and git remote set-head origin --auto makes it name the remote's default branch again."
     fi
   fi
-  [ -n "$ops" ] || { printf '%s' "$a"; return 0; }
-  blank="$(git hash-object -w -t blob /dev/null 2>/dev/null)" || blank=""
-  [ -z "$blank" ] || work="$(mktemp -d "${TMPDIR:-/tmp}/ps-both.XXXXXX" 2>/dev/null)" || work=""
-  if [ -n "$work" ] && [ -d "$work" ]; then
-    if GIT_INDEX_FILE="$work/index" git read-tree "$a" 2>/dev/null \
-       && printf '%s' "$ops" | sed "s/^@/100644 $blank/" \
-          | GIT_INDEX_FILE="$work/index" git update-index --add --replace --index-info 2>/dev/null; then
-      tree="$(GIT_INDEX_FILE="$work/index" git write-tree 2>/dev/null)" || tree=""
+  if [ "$fb" != "$sb" ] && { [ "$fb" != "$fd" ] || [ "$sb" != "$sd" ]; }; then
+    s="$(ps__short_base_ref)"
+    out="$out By full names the base of this push is ${fb:-not known}. By its short name it is ${s:-not known}"
+    if [ -n "$s" ]; then
+      if git rev-parse --verify --quiet "$sb^{commit}" >/dev/null 2>&1; then out="$out, which git resolves to $sb"
+      else out="$out, which names no commit"; fi
     fi
+    out="$out.$(ps__in_the_way "$s" "$sb")"
+  fi
+  if ! ps__placed "$fb"; then
+    up="$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
+    case "$fb" in
+      refs/heads/?*)
+        if [ "$fb" = "$up" ]; then out="$out This branch's upstream is the local branch $(ps_ref_label "$fb"), which says nothing of what the remote holds."
+        else out="$out This branch has no upstream and this checkout holds no default branch of origin, so the only base is the local branch $(ps_ref_label "$fb"), which says nothing of what the remote holds."; fi ;;
+      *) out="$out This checkout holds nothing of the remote to compare the push against." ;;
+    esac
+    out="$out By full names the push is every commit no branch of the remote holds, and by short names it is read as it was before."
+  elif [ -z "$out" ]; then
+    out=" The base, $(ps_ref_label "$fb"), shares no history with the checked out commit, so by full names the push is every commit no branch of the remote holds."
+  fi
+  printf '%s' "${out# }"
+}
+
+# One refusal for every way the two runs cannot be made or finished. Never a pass: a reading that
+# was not judged is not a reading that allowed the push.
+ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 = how the readings differ
+  printf 'BLOCKED: %s: this checkout gives the base of this push two readings, and a push is judged under each and refused when either refuses (claude-config#3906). %s Nothing was let through on the reading that was judged. %s\n' "$1" "$2" "$3" >&2
+  exit 2
+}
+
+# ps_base_readings <payload> <limit> [after | <directory>]
+# Called by every hook that reads the base of a push, once it stands in the repository (or handed
+# the repository's directory) and before it reads a base. Returns 0 to carry on as one run: in a run
+# that is already one of the two readings, where the two agree, outside a work tree, and in a hook
+# that runs after the command, which has nothing left to refuse and reads by full names alone.
+# Otherwise it runs the hook's own file once under each reading, by short names and then by full
+# names, and never returns: the first run to refuse is the answer, with a note under it saying
+# which reading that was and how the two differ, and where neither refuses the run by full names is
+# the answer (or the error the run by short names ended on, if it ended on one). The two share the hook's time limit, each stopped at what is left of it, and a run
+# that could not be started or did not finish is a refusal (ps__readings_blocked).
+ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
+  local payload="${1-}" limit="${2-}" dir="${3:-.}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs short_rc=0
+  [ -z "${PS__BASE_READING-}" ] || return 0
+  [ "$dir" != after ] || return 0
+  [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 0
+  ( cd "$dir" 2>/dev/null && ps__readings_agree ) && return 0
+  name="${hook##*/}"
+  how="$(cd "$dir" 2>/dev/null && ps__readings_how)"
+  [ -n "$hook" ] && [ -f "$hook" ] \
+    || ps__readings_blocked "${name:-a push gate}" "This gate could not find its own file to run once under each, which is a fault in the gate and not in the push." "$how"
+  # Beneath a run of this same hook that was started as a reading, and not told which one it is:
+  # going on would start two more runs from each of the two, without end.
+  [ "${PS_BASE_SPLIT_OF-}" != "$hook" ] \
+    || ps__readings_blocked "$name" "This run was started beneath a run of the same gate under one of the two readings and was not told which, so it cannot judge either." "$how"
+  case "$limit" in
+    ''|*[!0-9]*|0*) ps__readings_blocked "$name" "This gate did not say how long it may take (it handed ps_base_readings \"$limit\" where its time limit in seconds belongs), so the two runs could not share it. That is a fault in the gate and not in the push." "$how" ;;
+  esac
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ps-base-readings.XXXXXX" 2>/dev/null)" && [ -d "$work" ] \
+    && printf '%s' "$payload" > "$work/in" || {
+    [ -z "${work:-}" ] || rm -rf "$work"
+    ps__readings_blocked "$name" "No working folder could be made under ${TMPDIR:-/tmp} to hold the two runs." "$how"
+  }
+  trap 'kill -TERM "$PS__CHILD" 2>/dev/null; [ -z "$PS__WATCH" ] || kill "$PS__WATCH" 2>/dev/null; wait "$PS__CHILD" 2>/dev/null; rm -rf "$work"; exit 143' TERM HUP INT
+  for r in short full; do
+    used="$(ps__elapsed)"
+    case "$used" in ''|*[!0-9]*) used="$limit" ;; esac
+    left=$(( limit - 10#$used - PS__READING_RESERVE ))
+    if [ "$left" -lt 1 ]; then
+      rm -rf "$work"
+      ps__readings_blocked "$name" "By the time the reading by $r names could start, $used of the $limit seconds this gate has were spent, which leaves too little to judge it in, so it was not judged. Send the same push again when the Mac is less busy." "$how"
+    fi
+    rm -f "$work/over" "$work/late"
+    ps__run_reading "$r" "$hook" "$work" "$left"; rc=$?
+    if [ -e "$work/late" ]; then
+      rm -rf "$work"
+      ps__readings_blocked "$name" "Judging the reading by $r names did not finish in the $left seconds left of the $limit this gate has and was stopped, so it was not judged. Send the same push again when the Mac is less busy." "$how"
+    fi
+    # Exit 2 is a refusal. A run by short names that ended on any other error refused nothing, so
+    # the run by full names is still owed, and its refusal stands over that error.
+    if [ "$r" = short ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then short_rc="$rc"; continue; fi
+    if [ "$rc" -ne 0 ]; then
+      ps__say_reading "$r" "$work"
+      rm -rf "$work"
+      if [ "$r" = short ]; then other=full; said="This refusal is from the reading by short names, which is how the base of a push was read before, and the reading by full names was not run."
+      elif [ "$short_rc" -ne 0 ]; then other=short; said="This refusal is from the reading by full names; the reading by short names ended on an error (exit $short_rc) and refused nothing."
+      else other=short; said="This refusal is from the reading by full names; the reading by short names allowed the push."; fi
+      # Whether the refusing reading judged a merge of the default branch whole where the other
+      # sets it apart, asked of the range a plain push starts.
+      mine="$(cd "$dir" 2>/dev/null && PS__BASE_READING="$r" && ps_merged_apart "$(ps_merge_base "$(ps_base_ref)")")"
+      theirs="$(cd "$dir" 2>/dev/null && PS__BASE_READING="$other" && ps_merged_apart "$(ps_merge_base "$(ps_base_ref)")")"
+      case "$theirs" in "apart "*)
+        case "$mine" in "apart "*) ;; *) said="$said By $r names the merge of origin's default branch in this push is not set apart, so it judged both what that merge brought in and the branch's own changes." ;; esac ;;
+      esac
+      printf 'NOTE: %s: this checkout gives the base of this push two readings, and a push is judged under each and refused when either refuses (claude-config#3906). %s %s\n' "$name" "$said" "$how" >&2
+      exit "$rc"
+    fi
+  done
+  # Neither refused by its exit. A run that answered a refusal on standard output with exit 0 is
+  # still a refusal, and the run by short names is looked at first.
+  for r in short full; do
+    # Claude Code reads an answer on standard output only from a run that exited 0.
+    if [ "$r" = short ] && [ "$short_rc" -ne 0 ]; then continue; fi
+    case "$(cat "$work/out.$r" 2>/dev/null)" in
+      *'"permissionDecision": "deny"'*|*'"permissionDecision":"deny"'*|*'"permissionDecision": "ask"'*|*'"permissionDecision":"ask"'*|*'"decision": "block"'*|*'"decision":"block"'*)
+        ps__say_reading "$r" "$work"; rm -rf "$work"; exit 0 ;;
+    esac
+  done
+  # Nothing refused: an error the run by short names ended on is the answer, as it was before.
+  if [ "$short_rc" -ne 0 ]; then ps__say_reading short "$work"; rm -rf "$work"; exit "$short_rc"; fi
+  # Both allowed. What the run by short names said on the way is what was said before, a notice
+  # that a gate could not judge included, so it is not lost where the run by full names said
+  # something else: its standard error is passed on first, and its standard output where the other
+  # printed none (one answer at most may stand on standard output).
+  if ! cmp -s "$work/err.short" "$work/err.full"; then cat "$work/err.short" >&2 2>/dev/null; fi
+  if [ ! -s "$work/out.full" ] && [ -s "$work/out.short" ]; then
+    cat "$work/out.short" 2>/dev/null; cat "$work/err.full" >&2 2>/dev/null
     rm -rf "$work"
+    exit 0
   fi
-  [ -n "$tree" ] || { printf '%s' "$empty"; return 0; }
-  # A tree that is one of the two starts' own is answered as that start, which may be a commit.
-  if [ "$tree" = "$(git rev-parse --verify --quiet "$a^{tree}" 2>/dev/null)" ]; then printf '%s' "$a"
-  elif [ "$tree" = "$(git rev-parse --verify --quiet "$b^{tree}" 2>/dev/null)" ]; then printf '%s' "$b"
-  else printf '%s' "$tree"; fi
+  ps__say_reading full "$work"
+  rm -rf "$work"
+  exit 0
 }
 
 # Is the base $1 placed on the remote: a remote tracking reference that names a commit? A local
@@ -2365,39 +2495,16 @@ ps_pushed_base() {
 #   apart <tree> <commit>   diff the range from <tree>; <commit> is the default branch commit merged
 #   whole <reason>          the range merges main but is judged whole, for <reason>
 #
-# Nothing is set apart that the reading by short names judged (claude-config#3906, ps__never_less).
-# When the two readings name different commits as origin's default branch, the short one is asked
-# too: where it set nothing apart the range is judged whole and the answer says why, and where it
-# set a tree of its own apart, the tree to diff from shows what both show (ps__both_tree).
+# The default branch is the one the run's reading names (ps__default_ref), so a run by short names
+# sets apart exactly what was set apart before claude-config#3906, and where the two readings name
+# different commits each run judges the push its own way (ps_base_readings).
 ps_merged_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
-  local start="${1:-}" head def sdef new old rest
+  local start="${1:-}" head def m out rc tree
   [ -n "$start" ] || return 0
   head="$(git rev-parse --verify --quiet HEAD 2>/dev/null)" || return 0
   [ -n "$head" ] && [ "$start" != "$head" ] || return 0
   [ -n "$(git rev-list --merges -n 1 "$start..HEAD" 2>/dev/null)" ] || return 0
   def="$(ps__default_ref)" || def=""
-  new="$(ps__apart_by "$start" "$def")"
-  sdef="$(ps__short_default_ref)" || sdef=""
-  case "$new" in
-    "apart "*)
-      if [ "$(git rev-parse --verify --quiet "$sdef^{commit}" 2>/dev/null)" != "$(git rev-parse --verify --quiet "$def^{commit}" 2>/dev/null)" ]; then
-        old="$(ps__apart_by "$start" "$sdef")"
-        case "$old" in
-          "apart "*)
-            rest="${new#apart }"; old="${old#apart }"
-            new="apart $(ps__both_tree "${rest%% *}" "${old%% *}") ${rest#* }" ;;
-          *)
-            new="whole this checkout reads origin's default branch two ways that do not agree (by its short name it is ${sdef:-not known}, and by its full name $(ps_ref_label "$def")), so main's commits were not set apart from the branch's; git remote set-head origin --auto makes origin/HEAD name the remote's default branch again, and a local branch or tag named $(ps_ref_label "$def") has to be renamed" ;;
-        esac
-      fi ;;
-  esac
-  [ -z "$new" ] || printf '%s\n' "$new"
-}
-
-# ps_merged_apart's answer for one reading of the default branch. $2 is handed to git as it stands,
-# so it is a full name from ps__default_ref or the short reading's name, and may be empty.
-ps__apart_by() {   # $1 = where the committed range starts  $2 = the default branch
-  local start="$1" def="${2:-}" m out rc tree
   if [ -z "$def" ]; then
     printf 'whole %s\n' "this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master), so main's commits could not be told from the branch's; git fetch origin, then git remote set-head origin --auto, gives it one"
     return 0
@@ -2446,20 +2553,30 @@ ps__apart_by() {   # $1 = where the committed range starts  $2 = the default bra
 # branch's short name, for a message, and returns 0 when the command concludes such a merge; returns
 # PS_NO otherwise.
 ps_pending_merge_of_default() {   # $1 = the command  $2 = the repository directory (default .)
-  local cmd="$1" d="${2:-.}" mh def sha rest m
+  local cmd="$1" d="${2:-.}" mh def defs sha rest m
   ps_commit_in_chain "$cmd" || return "$PS_NO"
   mh="$(git -C "$d" rev-parse --path-format=absolute --git-path MERGE_HEAD 2>/dev/null)" || return "$PS_NO"
   [ -f "$mh" ] || return "$PS_NO"
-  def="$(cd "$d" 2>/dev/null && ps__default_ref)" || return "$PS_NO"
-  [ -n "$def" ] || return "$PS_NO"
-  while read -r sha rest; do
-    [ -n "$sha" ] || continue
-    m="$(git -C "$d" merge-base "$def" "$sha" 2>/dev/null)" || continue
-    [ -n "$m" ] || continue
-    git -C "$d" merge-base --is-ancestor "$m" HEAD 2>/dev/null && continue
-    ps_ref_label "$def"
-    return 0
-  done < "$mh"
+  # Yes is the refusal here, so a run that is neither reading of the base asks both and answers yes
+  # when either does (claude-config#3906, ps_base_readings).
+  if [ -z "${PS__BASE_READING-}" ]; then
+    defs="$(cd "$d" 2>/dev/null && { PS__BASE_READING=full; ps__default_ref; echo; PS__BASE_READING=short; ps__default_ref; echo; })"
+  else
+    defs="$(cd "$d" 2>/dev/null && ps__default_ref)"
+  fi
+  while IFS= read -r def; do
+    [ -n "$def" ] || continue
+    while read -r sha rest; do
+      [ -n "$sha" ] || continue
+      m="$(git -C "$d" merge-base "$def" "$sha" 2>/dev/null)" || continue
+      [ -n "$m" ] || continue
+      git -C "$d" merge-base --is-ancestor "$m" HEAD 2>/dev/null && continue
+      ps_ref_label "$def"
+      return 0
+    done < "$mh"
+  done <<PS_DEFS
+$defs
+PS_DEFS
   return "$PS_NO"
 }
 
@@ -3446,6 +3563,10 @@ ps__push_dests() {   # $1 = the repository directory
 # ps__default_ref, then the local main or master as refs/heads/<name>.
 ps_base_ref() {
   local up c
+  if ps_reading_short; then
+    up="$(ps__short_base_ref)" || return 1
+    ps__short_named "$up"; return 0
+  fi
   up="$(git rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
   case "$up" in refs/?*) printf '%s' "$up"; return 0 ;; esac
   if ps__default_ref; then return 0; fi

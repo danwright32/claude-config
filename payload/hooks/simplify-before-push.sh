@@ -100,6 +100,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 120
+
 # ---------------------------------------------------------------------------
 # 3. The files the push carries, from the shared contract (lib/push-changes.sh). Nothing, with an
 #    upstream, means the push adds nothing: stay quiet. Without one the gate may be blind (#736).

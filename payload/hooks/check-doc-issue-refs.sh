@@ -148,6 +148,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 60
+
 [ -f "$SCANNER" ] || hook_allow_notice "note: skipping the doc issue reference check: its scanner is missing at $SCANNER, so nothing was checked."
 
 # ---- which doc files does this push carry? -------------------------------------------

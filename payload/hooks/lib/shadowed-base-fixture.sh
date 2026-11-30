@@ -55,7 +55,41 @@
 #     gone        it points at a reference that does not exist
 #     elsewhere   it points at another remote's branch, on the repository's first commit
 #   Returns 0 only when origin/HEAD reads so and the remote's main (or master) still names a commit.
+#
+# Three more, each ending with the upstream made a local branch on HEAD, so the reading by short
+# names starts at the commit before HEAD and the reading by full names at what the remote holds.
+# In each the newest commit alone is what a gate that read short names judged:
+#
+#   sbf_merged_put_back <work> <path> <lines> : on sbf_held_repo, main gains <lines> at the end of
+#                              <path>, the branch merges main, one commit takes the lines out and
+#                              the next puts them back. Read from the remote, the merge of main is
+#                              set apart and the lines with it; the newest commit alone adds them.
+#   sbf_no_added_line <work> <path> <kind> : on sbf_held_repo, two commits that leave <path> as the
+#                              remote holds it, the newest adding no line of text to it
+#                              (SBF_NO_ADDED_LINE):
+#     line-deleted   the first adds a line and the newest takes it out
+#     binary         <path> is made a binary file the remote holds, changed and changed back
+#     mode           made executable and back
+#     link           <path> is made a symbolic link the remote holds, moved and moved back (a diff
+#                    prints where a link points as its one line, so that one is not checked)
+#   sbf_put_back_between <work> <path> : on sbf_held_repo, one commit empties <path> and the next
+#                              puts its line back between two new lines.
+#   sbf_touched_twice <work> <path> : on sbf_held_repo, where <path> holds the line under test below
+#                              a first line, one commit changes the first line and adds a line at
+#                              the end, and the next changes the first line back. Neither reading
+#                              shows the line under test as added: it is the remote's.
+#   Each returns 0 only when the state holds as described.
+#
+#   sbf_setting <work> <setting> : one setting in the checkout's own git config that changes what
+#                              git diff prints (SBF_SETTINGS). Returns 0 only when git reads it back.
+#                              SBF_SETTINGS_LINES are those under which a diff still marks an added
+#                              line with a plus sign under the usual a/ and b/ names, for a suite
+#                              whose gate reads added lines; a gate that reads the list of files
+#                              answers the same under every one.
 
+SBF_NO_ADDED_LINE="line-deleted binary mode link"
+SBF_SETTINGS_LINES="diff.interHunkContext=3 diff.algorithm=patience core.quotePath=false diff.renames=copies"
+SBF_SETTINGS="$SBF_SETTINGS_LINES color.ui=always diff.noprefix=true diff.mnemonicPrefix=true diff.external=cat"
 SBF_NAMED="control master-branch default-branch default-tag upstream-branch upstream-loose"
 SBF_SHAPES="$SBF_NAMED no-remote-names no-base local-upstream"
 SBF_PUT_BACK="control upstream-on-head upstream-one-back no-default"
@@ -228,6 +262,142 @@ sbf_put_back() {  # <work> <path> <state>
       git -C "$w" rev-parse --verify --quiet refs/remotes/origin/develop >/dev/null 2>&1 || return 1
       [ "$(git -C "$w" rev-parse --verify --quiet refs/heads/main 2>/dev/null)" = "$head" ] ;;
   esac
+}
+
+# The upstream made a local branch on HEAD, and whether it reads so.
+sbf__local_upstream() {  # <work>
+  sbf__git "$1" branch -f sbf-local HEAD >/dev/null 2>&1
+  sbf__git "$1" branch --set-upstream-to=sbf-local >/dev/null 2>&1
+  [ "$(git -C "$1" rev-parse --symbolic-full-name '@{u}' 2>/dev/null)" = refs/heads/sbf-local ] || return 1
+  [ "$(git -C "$1" rev-parse --verify --quiet refs/heads/sbf-local 2>/dev/null)" = "$(git -C "$1" rev-parse --verify --quiet HEAD 2>/dev/null)" ]
+}
+
+# Does the newest commit of <work> add a line to <path>? Read with the settings a checkout may
+# carry switched off, so the answer is about the commit and not about how this git prints it.
+sbf__newest_adds() {  # <work> <path>
+  local text line
+  text="$(git -C "$1" -c color.ui=never -c diff.noprefix=false -c diff.mnemonicPrefix=false diff --no-ext-diff --no-textconv HEAD~1 HEAD -- "$2" 2>/dev/null)" || return 1
+  while IFS= read -r line; do
+    case "$line" in '+++'*) ;; '+'*) return 0 ;; esac
+  done <<SBF_TEXT
+$text
+SBF_TEXT
+  return 1
+}
+
+sbf_merged_put_back() {  # <work> <path> <main's lines>
+  local w="$1" path="$2" lines="$3" up cur
+  [ -s "$w/$path" ] || return 1
+  cur="$(git -C "$w" symbolic-ref --quiet --short HEAD 2>/dev/null)"
+  up="$(git -C "$w" rev-parse --symbolic-full-name '@{u}' 2>/dev/null)"
+  case "$up" in refs/remotes/?*) ;; *) return 1 ;; esac
+  {
+    # Main gains the lines in a file the branch already has, and the branch merges main.
+    sbf__git "$w" checkout -q main
+    printf '%s' "$lines" >> "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "main gains its lines"
+    sbf__git "$w" push -q origin main
+    sbf__git "$w" checkout -q "$cur"
+    cp "$w/$path" "$w/$path.sbf-before"
+    sbf__git "$w" merge -q --no-edit refs/remotes/origin/main
+    mv "$w/$path.sbf-before" "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "take main's lines out"
+    printf '%s' "$lines" >> "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "put main's lines back"
+  } >/dev/null 2>&1
+  # The merge is in what the remote's copy of the branch lacks, HEAD holds the file as main does,
+  # and the newest commit alone adds main's lines.
+  [ -n "$(git -C "$w" rev-list --merges -n 1 "$up..HEAD" 2>/dev/null)" ] || return 1
+  git -C "$w" diff --quiet refs/remotes/origin/main HEAD -- "$path" 2>/dev/null || return 1
+  sbf__newest_adds "$w" "$path" || return 1
+  sbf__local_upstream "$w"
+}
+
+sbf_no_added_line() {  # <work> <path> <kind>
+  local w="$1" path="$2" kind="$3"
+  [ -f "$w/$path" ] || return 1
+  {
+    # A binary file or a link is first made what the remote holds.
+    case "$kind" in
+      binary) printf 'held\000one\n' > "$w/$path" ;;
+      link) rm -f "$w/$path"; ln -s README.md "$w/$path" ;;
+    esac
+    case "$kind" in
+      binary|link)
+        sbf__git "$w" add "$path"
+        sbf__git "$w" commit -qm "the remote holds this"
+        sbf__git "$w" push -q origin HEAD ;;
+    esac
+    case "$kind" in
+      line-deleted)
+        cp "$w/$path" "$w/$path.sbf-held"
+        printf 'one line more\n' >> "$w/$path" ;;
+      binary) printf 'held\000two\n' > "$w/$path" ;;
+      mode) chmod +x "$w/$path" ;;
+      link) rm -f "$w/$path"; ln -s notes/feat.txt "$w/$path" ;;
+      *) return 1 ;;
+    esac
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "change it"
+    case "$kind" in
+      line-deleted) mv "$w/$path.sbf-held" "$w/$path" ;;
+      binary) printf 'held\000one\n' > "$w/$path" ;;
+      mode) chmod -x "$w/$path" ;;
+      link) rm -f "$w/$path"; ln -s README.md "$w/$path" ;;
+    esac
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "change it back"
+  } >/dev/null 2>&1
+  # The remote holds the whole tree as HEAD has it, and the newest commit changes the file alone,
+  # adding no line.
+  git -C "$w" diff --quiet refs/remotes/origin/feat HEAD 2>/dev/null || return 1
+  [ "$(git -C "$w" diff --no-renames --name-only HEAD~1 HEAD 2>/dev/null)" = "$path" ] || return 1
+  if [ "$kind" != link ] && sbf__newest_adds "$w" "$path"; then return 1; fi
+  sbf__local_upstream "$w"
+}
+
+sbf_put_back_between() {  # <work> <path>
+  local w="$1" path="$2" held
+  held="$(cat "$w/$path" 2>/dev/null)" || return 1
+  [ -n "$held" ] || return 1
+  {
+    : > "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "take the line out"
+    printf 'A plain line above.\n%s\nA plain line below.\n' "$held" > "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "put the line back between two new ones"
+  } >/dev/null 2>&1
+  sbf__newest_adds "$w" "$path" || return 1
+  sbf__local_upstream "$w"
+}
+
+sbf_touched_twice() {  # <work> <path>
+  local w="$1" path="$2" first rest
+  first="$(sed -n 1p "$w/$path" 2>/dev/null)"
+  rest="$(sed 1d "$w/$path" 2>/dev/null)"
+  [ -n "$first" ] && [ -n "$rest" ] || return 1
+  {
+    printf 'A first line, changed.\n%s\nA plain line at the end.\n' "$rest" > "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "change the first line and add one at the end"
+    printf '%s\n%s\nA plain line at the end.\n' "$first" "$rest" > "$w/$path"
+    sbf__git "$w" add "$path"
+    sbf__git "$w" commit -qm "change the first line back"
+  } >/dev/null 2>&1
+  # From the remote the one line at the end is added, and the newest commit alone adds the first.
+  [ "$(git -C "$w" diff --numstat refs/remotes/origin/feat HEAD -- "$path" 2>/dev/null | cut -f1,2)" = $'1\t0' ] || return 1
+  [ "$(git -C "$w" diff --numstat HEAD~1 HEAD -- "$path" 2>/dev/null | cut -f1,2)" = $'1\t1' ] || return 1
+  sbf__local_upstream "$w"
+}
+
+sbf_setting() {  # <work> <setting, as key=value>
+  local key="${2%%=*}" value="${2#*=}"
+  sbf__git "$1" config "$key" "$value" >/dev/null 2>&1 || return 1
+  [ "$(git -C "$1" config --get "$key" 2>/dev/null)" = "$value" ]
 }
 
 sbf_default_lost() {  # <work> <state>

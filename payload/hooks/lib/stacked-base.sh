@@ -141,7 +141,7 @@ sb__answer() {
   while read -r tip ref; do
     [ -n "$ref" ] || continue
     case "$ref" in
-      refs/remotes/origin/HEAD|"$dref"|"refs/remotes/origin/$branch") continue ;;
+      refs/remotes/origin/HEAD|"refs/remotes/$def"|"refs/remotes/origin/$branch") continue ;;
     esac
     [ "$tip" = "$head" ] && continue
     [ "$tip" = "$floor" ] && continue

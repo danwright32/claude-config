@@ -139,6 +139,10 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree could be found
 [ -n "$repo_dir" ] || skip "no git work tree could be found for this command, so nothing was compared."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was compared."
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 60
+
 # Does this same command commit before it pushes? Then nothing is in history yet and the pushed
 # side has to be built from what that commit will carry (claude-config#350, #457).
 from_worktree=0

@@ -80,6 +80,11 @@ ps_is_git_push "$cmd" || exit 0
 repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906). With
+# no repository found the shell stands outside one, and the call goes on as one run.
+ps_base_readings "$payload" 300
+
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote
   local remote key
@@ -224,7 +229,7 @@ if ! ps_has_override "$cmd" ALLOW_DIRECT_MAIN_PUSH; then
   if [ -n "$repo_dir" ]; then
     # Resolved: the push is judged by where it actually goes. Only a destination on the shared
     # repository counts, whatever the remote is called, and whatever this checkout looks like.
-    _ls_def="$(ps__default_ref 2>/dev/null)"; _ls_def="${_ls_def#refs/remotes/origin/}"; _ls_def="${_ls_def:-main}"
+    _ls_def="$(ps_ref_label "$(ps__default_ref 2>/dev/null)")"; _ls_def="${_ls_def#*/}"; _ls_def="${_ls_def:-main}"
     while IFS=$'\x1f' read -r _ls_r _ls_d; do
       [ -n "$_ls_d" ] || continue
       case "$_ls_d" in ALL|"$_ls_def") ;; *) continue ;; esac
@@ -310,8 +315,11 @@ ps_has_override "$cmd" SKIP_LINUX_CHECK && exit 0
 
 base="$(ps_base_ref)" || base=""
 # A base that is not a remote tracking reference says nothing about what the remote holds, so the
-# audit is handed the widest start the library gives instead: a commit, or the empty tree.
-case "$base" in refs/remotes/?*) ;; *) base="$(ps_merge_base "$base")" || exit 0 ;; esac
+# audit is handed the widest start the library gives instead: a commit, or the empty tree. In a run
+# by short names (ps_base_readings) the base is handed on as it is, as it was before
+# claude-config#3906, and with none there is nothing to audit against.
+if ps_reading_short; then [ -n "$base" ] || exit 0
+else case "$base" in refs/remotes/?*) ;; *) base="$(ps_merge_base "$base")" || exit 0 ;; esac; fi
 git rev-parse --verify --quiet "$base" >/dev/null 2>&1 || exit 0
 
 # 0 is a pass or an honest nothing-to-do, and 2 is the audit refusing to answer, which is its own

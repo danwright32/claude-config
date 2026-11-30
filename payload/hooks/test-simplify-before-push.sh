@@ -170,6 +170,56 @@ for state in $SBF_DEFAULT_LOST; do
   else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: the judge was not shown main's line (or never asked)"; fi
 done
 
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). A file the newest commit changes with no added line is still in
+# what the reading by short names lists, and the judge is asked about it.
+for kind in $SBF_NO_ADDED_LINE; do
+  W="$(sbf_held_repo "$TMPROOT/nal3906-$kind" lib/held.py $'import sys  # HELD_LINE_3906\n')"
+  if sbf_no_added_line "$W" lib/held.py "$kind"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 no added line, $kind: fixture: the newest commit must change the file alone and add no line"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-nal3906-$kind"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  want_code 2 "#3906 no added line, $kind: the file the newest commit changes is judged, and refused"
+  if [ -f "$JUDGE_IN" ] && grep -q "lib/held.py" "$JUDGE_IN"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 no added line, $kind: the judge was not shown the file (or never asked)"; fi
+  want_stderr "This refusal is from the reading by short names" "#3906 no added line, $kind: the refusal says which reading refused"
+done
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+for setting in $SBF_SETTINGS; do
+  W="$(sbf_held_repo "$TMPROOT/set3906-${setting%%=*}" lib/held.py $'import sys  # HELD_LINE_3906\n')"
+  if sbf_put_back "$W" lib/held.py upstream-on-head && sbf_setting "$W" "$setting"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $setting: fixture: the newest commit alone must add the line, with the setting read back"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-set3906-${setting%%=*}"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  if [ "$setting" = diff.external=cat ]; then
+    # Under an external diff program this gate cannot read its own diff of a range, before
+    # claude-config#3906 and after it alike: its diff calls take no fixed options, which is a fault
+    # of its own and not this change's. What holds here is that the run by short names says so, as
+    # the gate always did, and that the notice is not lost because the run by full names, which
+    # finds the line already on the remote, had nothing to say.
+    want_code 0 "#3906 put back, $setting: a diff the gate cannot read is let through, as before"
+    want_stderr "SIMPLIFY GATE DID NOT RUN \(could not read the diff" "#3906 put back, $setting: and the gate says it did not run"
+    continue
+  fi
+  want_code 2 "#3906 put back, $setting: the line the newest commit adds is refused"
+  if [ -f "$JUDGE_IN" ] && grep -q "HELD_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $setting: the judge was not shown the line (or never asked)"; fi
+done
+
+# Main's own source line, added to a file the branch has, arrives through a merge of main, one
+# unpushed commit takes it out and the newest puts it back, and the upstream is a local branch on
+# HEAD: read by short names the newest commit alone adds it, and read from the remote the merge is
+# set apart.
+W="$(sbf_held_repo "$TMPROOT/mpb3906" lib/main_side.py $'def main_side():\n    return 1\n')"
+if sbf_merged_put_back "$W" lib/main_side.py $'import os  # MAIN_LINE_3906\n'; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 merged put back: fixture: the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+JUDGE_IN="$TMPROOT/judge-stdin-mpb3906"; rm -f "$JUDGE_IN"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+want_code 2 "#3906 merged put back: main's source line, which the newest commit alone adds, is refused"
+if [ -f "$JUDGE_IN" ] && grep -q "MAIN_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 merged put back: the judge was not shown main's line (or never asked)"; fi
+
 # --- judge PASS allows, silently ------------------------------------------
 W="$(mk_repo)"; seed_source "$W"
 STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"

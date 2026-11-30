@@ -81,6 +81,10 @@ repo="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo" ] || exit 0
 cd "$repo" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
+# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
+ps_base_readings "$payload" 30
+
 # Where the range starts, from the shared contract. This asked ps_merge_base with no base at all,
 # which always lands on HEAD~1, so a push of several commits was judged on its last one only
 # (claude-config#457). A command that commits first has its own entry point.

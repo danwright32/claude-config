@@ -1475,6 +1475,43 @@ for state in $SBF_DEFAULT_LOST; do
   want_code 2 "#3906 default lost, $state: main's change is judged with the branch's"
   want_stderr "so it judged both" "#3906 default lost, $state: the refusal says main's change was judged with the branch's"
 done
+
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). A file the newest commit changes with no added line is still in
+# what the reading by short names lists: an untested source file, refused.
+for kind in $SBF_NO_ADDED_LINE; do
+  JUDGE_LOG="$TMPROOT/judge-log-nal3906-$kind"; mkdir -p "$JUDGE_LOG"
+  W="$(sbf_held_repo "$TMPROOT/nal3906-$kind" lib/held.js $'export function held() { return 5; }\n')"
+  if sbf_no_added_line "$W" lib/held.js "$kind"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 no added line, $kind: fixture: the newest commit must change the file alone and add no line"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 no added line, $kind: the source file the newest commit changes is refused"
+  want_stderr "lib/held\.js" "#3906 no added line, $kind: the refusal names the file"
+  want_stderr "This refusal is from the reading by short names" "#3906 no added line, $kind: the refusal says which reading refused"
+done
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+for setting in $SBF_SETTINGS; do
+  JUDGE_LOG="$TMPROOT/judge-log-set3906-${setting%%=*}"; mkdir -p "$JUDGE_LOG"
+  W="$(sbf_held_repo "$TMPROOT/set3906-${setting%%=*}" lib/held.js $'export function held() { return 5; }\n')"
+  if sbf_put_back "$W" lib/held.js upstream-on-head && sbf_setting "$W" "$setting"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $setting: fixture: the newest commit alone must add the line, with the setting read back"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 put back, $setting: the file the newest commit adds is refused"
+  want_stderr "lib/held\.js" "#3906 put back, $setting: the refusal names the file"
+done
+
+# Main's own change, to a file the branch has, arrives through a merge of main, one unpushed commit
+# takes it out and the newest puts it back, and the upstream is a local branch on HEAD: read by
+# short names the newest commit alone adds it, and read from the remote the merge is set apart.
+JUDGE_LOG="$TMPROOT/judge-log-mpb3906"; mkdir -p "$JUDGE_LOG"
+W="$(sbf_held_repo "$TMPROOT/mpb3906" lib/held.js $'export function held() { return 5; }\n')"
+if sbf_merged_put_back "$W" lib/held.js $'export function mainSide() { return 7; }\n'; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 merged put back: fixture: the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3906 merged put back: main's change, which the newest commit alone adds, is refused"
+want_stderr "lib/held\.js" "#3906 merged put back: the refusal names the file"
+want_stderr "This refusal is from the reading by short names" "#3906 merged put back: the refusal says which reading refused"
 merge_block_rules lib/own.js
 
 # A conflict resolution is a change in the merge result in neither parent: it is still judged.

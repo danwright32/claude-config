@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+#
+# test-base-readings.sh: the base of a push read two ways, and a push judged under each
+# (lib/push-scope.sh ps_base_readings, claude-config#3906).
+#
+#   1. THE SCAN. Every hook that reads the base of a push says, once and at its top level, what it
+#      does where the two readings differ, before it reads a base, with the time limit it gave
+#      ps_both_readings.
+#   2. Where the reading is switched: the files that ask ps_reading_short.
+#   3. When the two readings agree, and when they do not.
+#   4. Which reading a run is, and who it believes that from.
+#   5. The two runs: both made, either refusing refuses, and a run that cannot be made or finished is
+#      a refusal that says so.
+#   6. What a refusal says about how the readings differ, and which repair it names.
+set -u
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB="$DIR/lib/push-scope.sh"
+pass=0; fail=0
+ok() { pass=$((pass+1)); }
+no() { fail=$((fail+1)); echo "FAIL: $1"; }
+is() {  # <got> <want> <name>
+  if [ "$1" = "$2" ]; then ok; else no "$3: got [$1], wanted [$2]"; fi
+}
+has() {  # <text> <part> <name>
+  case "$1" in *"$2"*) ok ;; *) no "$3: [$2] is not in [${1:0:600}]" ;; esac
+}
+lacks() {  # <text> <part> <name>
+  case "$1" in *"$2"*) no "$3: [$2] is in [${1:0:600}]" ;; *) ok ;; esac
+}
+T="$(mktemp -d "${TMPDIR:-/tmp}/base-readings.XXXXXX")" || exit 1
+trap 'rm -rf "$T"' EXIT
+# shellcheck source=lib/shadowed-base-fixture.sh
+. "$DIR/lib/shadowed-base-fixture.sh"
+
+# ---- 1. the scan ----
+READERS='ps_base_ref|ps_merge_base|ps_pending_base|ps_pushed_base|ps_merged_apart|ps__default_ref|ps__base_merge_base|pc_resolve|wnm_push_messages|sb_stacked_base'
+scan_hook() {  # <file>  ->  why it is wrong, or "reads" when it reads a base and is right, or nothing
+  awk -v readers="$READERS" '
+    /^[[:space:]]*#/ { next }
+    /declare -F/ { next }
+    /^ps_both_readings "\$payload" [0-9]+( after)?[[:space:]]*$/ { both = $3; both_after = ($4 == "after") }
+    # The call may stand after variables set for it alone (NAME= ps_base_readings ...).
+    { call = $0; sub(/^([A-Z_]+= )+/, "", call) }
+    call ~ /^ps_base_readings "\$payload" [0-9]+( after| "\$top")?[[:space:]]*$/ { split(call, w, " "); calls++; at = NR; lim = w[3]; after = (w[4] == "after"); next }
+    /ps_base_readings/ { stray = NR }
+    $0 ~ ("(^|[^_[:alnum:]])(" readers ")([^_[:alnum:]]|$)") { if (!first) first = NR }
+    END {
+      if (!first) exit 0
+      if (stray) { printf "line %d names ps_base_readings in a form that is not the one call at the top level", stray; exit 0 }
+      if (calls == 0) { printf "it reads the base of a push at line %d and never calls ps_base_readings", first; exit 0 }
+      if (calls > 1) { printf "it calls ps_base_readings %d times", calls; exit 0 }
+      if (at > first) { printf "it reads the base of a push at line %d, before it calls ps_base_readings at line %d", first, at; exit 0 }
+      if (lim != both) { printf "it gives ps_base_readings %s seconds and ps_both_readings %s", lim, both; exit 0 }
+      if (after != both_after) { printf "it says after to one of ps_base_readings and ps_both_readings and not to the other"; exit 0 }
+      printf "reads"
+    }' "$1"
+}
+readers_found=0
+for f in "$DIR"/*.sh; do
+  case "${f##*/}" in test-*) continue ;; esac
+  why="$(scan_hook "$f")"
+  case "$why" in
+    "") ;;
+    reads) readers_found=$((readers_found+1)); ok ;;
+    *) no "${f##*/}: $why" ;;
+  esac
+done
+# The scan is only a check while it finds the gates it is for.
+if [ "$readers_found" -ge 10 ]; then ok; else no "the scan found $readers_found hooks that read the base of a push, fewer than the 10 it must"; fi
+
+mkdir -p "$T/scan"
+TOP='payload="$(cat)"'
+BOTH='ps_both_readings "$payload" 30'
+printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30' 'base="$(ps_base_ref)"' > "$T/scan/right.sh"
+printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30 "$top"' 'x="$(sb_stacked_base "$top")"' > "$T/scan/right-dir.sh"
+printf '%s\n' "$TOP" 'ps_both_readings "$payload" 15 after' 'ps_base_readings "$payload" 15 after' 'mb="$(ps_pushed_base)"' > "$T/scan/right-after.sh"
+printf '%s\n' "$TOP" "$BOTH" 'echo nothing' > "$T/scan/no-reader.sh"
+printf '%s\n' "$TOP" "$BOTH" 'base="$(ps_base_ref)"' > "$T/scan/missing.sh"
+printf '%s\n' "$TOP" "$BOTH" 'base="$(ps_base_ref)"' 'ps_base_readings "$payload" 30' > "$T/scan/late.sh"
+printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 60' 'pc_resolve "$cmd"' > "$T/scan/other-limit.sh"
+printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30 after' 'pc_resolve "$cmd"' > "$T/scan/after-on-a-gate.sh"
+printf '%s\n' "$TOP" "$BOTH" 'if true; then' '  ps_base_readings "$payload" 30' 'fi' 'pc_resolve "$cmd"' > "$T/scan/nested.sh"
+printf '%s\n' "$TOP" "$BOTH" '# ps_base_readings "$payload" 30' 'wnm_push_messages "$cmd"' > "$T/scan/commented.sh"
+printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30' 'ps_base_readings "$payload" 30' 'pc_resolve "$cmd"' > "$T/scan/twice.sh"
+for n in right right-dir right-after; do is "$(scan_hook "$T/scan/$n.sh")" reads "scan: $n.sh is right"; done
+is "$(scan_hook "$T/scan/no-reader.sh")" "" "scan: a hook that reads no base is passed over"
+for n in missing late other-limit after-on-a-gate nested commented twice; do
+  case "$(scan_hook "$T/scan/$n.sh")" in ""|reads) no "scan: $n.sh is not flagged" ;; *) ok ;; esac
+done
+
+# ---- 2. where the reading is switched ----
+asking=""
+for f in "$DIR"/*.sh "$DIR"/lib/*.sh; do
+  case "${f##*/}" in test-*) continue ;; esac
+  text="$(grep -v '^[[:space:]]*#' "$f")"
+  case "$text" in *ps_reading_short*) asking="$asking ${f#"$DIR"/}" ;; esac
+done
+is "$asking" " linux-sections-before-push.sh lib/push-changes.sh lib/push-scope.sh lib/work-names-messages.sh" \
+  "the files that ask ps_reading_short (a new one is a new place the two readings differ, and needs rows of its own)"
+
+# ---- 3. when the readings agree ----
+agree() { ( cd "$1" && . "$LIB" && ps__readings_agree ); }
+under() {  # <work> <reading> <function> [arg]
+  ( cd "$1" && . "$LIB" && PS__BASE_READING="$2" && "$3" ${4:+"$4"} )
+}
+for shape in $SBF_SHAPES; do
+  W="$(sbf_held_repo "$T/agree-$shape" src/held.ts $'// a held line\n')"
+  if sbf_apply "$W" "$shape"; then ok; else no "agree, $shape: the fixture does not hold"; fi
+  if agree "$W"; then got=agree; else got=differ; fi
+  case "$shape" in
+    control) is "$got" agree "an ordinary checkout has one reading" ;;
+    upstream-branch|upstream-loose)
+      # The short name of an upstream is the one git abbreviates it to. Where git gives a name the
+      # local branch cannot answer for (remotes/origin/feat, as git 2.51 does under either
+      # setting), both readings name the remote's branch and are one reading; where it gives the
+      # name the local branch answers for, they differ.
+      ab="$(git -C "$W" rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)"
+      if [ "$(git -C "$W" rev-parse --verify --quiet "$ab" 2>/dev/null)" = "$(git -C "$W" rev-parse HEAD)" ]; then
+        is "$got" differ "$shape: git abbreviates the upstream to $ab, which the local branch answers for, so the two readings differ"
+      else
+        is "$got" agree "$shape: git abbreviates the upstream to $ab, which only the remote's branch answers for, so there is one reading"
+        is "$(under "$W" short ps_base_ref)" "$(git -C "$W" rev-parse --symbolic-full-name '@{u}')" "$shape: by short names the base is the upstream on the remote"
+      fi ;;
+    *) is "$got" differ "$shape: the two readings differ" ;;
+  esac
+done
+# The same answers from both readings are not enough: a local upstream on HEAD, one commit past
+# what the remote holds, starts both at that commit, and the scanners gate still reads it two ways.
+W="$T/agree-local-upstream/work"
+is "$(under "$W" full ps_merge_base "$(under "$W" full ps_base_ref)")" "$(under "$W" short ps_merge_base "$(under "$W" short ps_base_ref)")" \
+  "local-upstream: both readings start at the same commit, so only the base not being on the remote tells them apart"
+
+# What each reading names, in full, in a checkout where a local name is in the way.
+W="$T/agree-default-branch/work"
+is "$(under "$W" full ps__default_ref)" refs/remotes/origin/main "default-branch: by full names the default branch is the remote's"
+is "$(under "$W" short ps__default_ref)" refs/heads/origin/main "default-branch: by short names it is the local branch git resolves the name to"
+is "$(under "$W" short ps_ref_label refs/heads/origin/main)" origin/main "the label of a local branch is its short name"
+W="$T/agree-default-tag/work"
+is "$(under "$W" short ps__default_ref)" refs/tags/origin/main "default-tag: by short names it is the tag git resolves the name to"
+is "$(under "$W" short ps_ref_label refs/tags/origin/main)" origin/main "the label of a tag is its short name"
+W="$T/agree-no-base/work"
+is "$(under "$W" short ps_merge_base "")" "$(git -C "$W" rev-parse HEAD~1)" "no-base: by short names the push starts at the commit before HEAD"
+is "$(under "$W" full ps_merge_base "")" "$(git -C "$W" hash-object -t tree /dev/null)" "no-base: by full names it starts at the empty tree"
+
+# ---- 4. which reading a run is ----
+W="$T/agree-control/work"
+ASK='. "$0"; if ps_reading_short; then echo short; else echo "not short"; fi'
+is "$(cd "$W" && bash -c "$ASK" "$LIB")" "not short" "with nothing said, a run is not the short reading"
+is "$(cd "$W" && PS_BASE_READING="short:1" bash -c "$ASK" "$LIB")" "not short" "a reading named by a process that is not the parent is not believed"
+is "$(cd "$W" && ASK="$ASK" bash -c 'PS_BASE_READING="short:$$" bash -c "$ASK" "$0"; true' "$LIB")" "short" "a reading named by the parent is believed"
+is "$(cd "$W" && ASK="$ASK" bash -c 'PS_BASE_READING="short:$$" bash -c "bash -c \"\$ASK\" \"\$0\"; true" "$0"; true' "$LIB")" "not short" \
+  "a process the run starts that does not load the library hands the reading no further"
+is "$(cd "$W" && ASK="$ASK" LIB="$LIB" bash -c 'PS_BASE_READING="short:$$" bash -c ". \"\$LIB\"; bash -c \"\$ASK\" \"\$LIB\"; true"; true')" "not short" \
+  "a process the short run starts is not told it is a reading, even when it loads the library"
+
+# ---- 5. the two runs ----
+cat > "$T/hook.sh" <<'HOOK'
+#!/usr/bin/env bash
+. "$BR_LIB"
+payload="$(cat)"
+cd "$BR_REPO" || exit 9
+ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}
+mode="${PS__BASE_READING:-one}"
+echo "ran $mode" >> "$BR_LOG"
+case " ${BR_REFUSE:-} " in *" $mode "*) echo "refused under $mode" >&2; exit 2 ;; esac
+case " ${BR_ERROR:-} " in *" $mode "*) echo "errored under $mode" >&2; exit 1 ;; esac
+case " ${BR_DENY:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "denied under '"$mode"'"}}'; exit 0 ;; esac
+case " ${BR_SLOW:-} " in *" $mode "*) sleep 30 ;; esac
+case " ${BR_NOTE:-} " in *" $mode "*) echo "noticed under $mode" >&2 ;; esac
+case " ${BR_QUIET:-} " in *" $mode "*) exit 0 ;; esac
+echo "out $mode"
+exit 0
+HOOK
+run_hook() {  # <work> [VAR=value ...]  ->  RC, OUT, ERR, LOG
+  local w="$1"; shift
+  rm -f "$T/log"
+  OUT="$(env BR_LIB="$LIB" BR_REPO="$w" BR_LOG="$T/log" "$@" bash "$T/hook.sh" <<< '{"tool_input":{"command":"git push"}}' 2> "$T/err")"; RC=$?
+  ERR="$(cat "$T/err")"
+  LOG="$(tr '\n' ',' < "$T/log" 2>/dev/null)"
+}
+CONTROL="$T/agree-control/work"
+LOCAL="$T/agree-local-upstream/work"
+run_hook "$CONTROL"
+is "$RC $LOG $OUT" "0 ran one, out one" "an ordinary checkout is judged once, in the hook's own process"
+run_hook "$LOCAL"
+is "$RC $LOG $OUT" "0 ran short,ran full, out full" "where the readings differ the hook runs once under each, and both allowing allows"
+is "$ERR" "" "both allowing says nothing more"
+# A notice the short reading gave while allowing (a gate saying it could not judge) is what was
+# said before, and is passed on even when the full reading allowed with nothing to say.
+run_hook "$LOCAL" BR_NOTE=short
+is "$RC $OUT" "0 out full" "a notice from the short reading does not change the answer"
+has "$ERR" "noticed under short" "and the notice is passed on"
+run_hook "$LOCAL" BR_NOTE="short full"
+has "$ERR" "noticed under short" "where each reading gave a notice of its own, the short reading's is passed on"
+has "$ERR" "noticed under full" "and so is the full reading's"
+run_hook "$LOCAL" BR_QUIET=full
+is "$RC $OUT" "0 out short" "what the short reading printed is the answer where the full reading printed nothing"
+run_hook "$LOCAL" BR_REFUSE=short
+is "$RC $LOG" "2 ran short," "the short reading refusing refuses, and the other is not run"
+has "$ERR" "refused under short" "the refusal is the run's own"
+has "$ERR" "This refusal is from the reading by short names" "the refusal says the short reading made it"
+run_hook "$LOCAL" BR_REFUSE=full
+is "$RC $LOG" "2 ran short,ran full," "the full reading refusing refuses"
+has "$ERR" "refused under full" "the refusal is the run's own"
+has "$ERR" "This refusal is from the reading by full names" "the refusal says the full reading made it"
+run_hook "$LOCAL" BR_REFUSE="short full"
+is "$RC" 2 "both refusing refuses"
+# An exit that is neither 0 nor 2 is an error Claude Code lets the command past, so it refuses
+# nothing and must not stand in for the reading that was not run.
+run_hook "$LOCAL" BR_ERROR=short BR_REFUSE=full
+is "$RC $LOG" "2 ran short,ran full," "the short reading ending on an error still leaves the full reading to refuse"
+has "$ERR" "refused under full" "and the refusal is the full run's own"
+has "$ERR" "the reading by short names ended on an error (exit 1) and refused nothing" "and the note says what the short reading did"
+lacks "$ERR" "allowed the push" "and does not say the short reading allowed the push"
+run_hook "$LOCAL" BR_ERROR=short
+is "$RC $LOG" "1 ran short,ran full," "the short reading's error is the answer when the full reading refuses nothing"
+has "$ERR" "errored under short" "and what that run said is passed on"
+run_hook "$LOCAL" BR_ERROR=full
+is "$RC $LOG" "1 ran short,ran full," "the full reading's error is the answer when the short reading allowed"
+# A refusal can also be an answer on standard output from a run that exits 0.
+run_hook "$LOCAL" BR_DENY=short
+is "$RC $LOG" "0 ran short,ran full," "a short reading that denies on standard output is run to its end, and so is the full one"
+has "$OUT" "denied under short" "and its denial is the answer"
+run_hook "$LOCAL" BR_DENY=full
+is "$RC $LOG" "0 ran short,ran full," "a full reading that denies on standard output ends with exit 0"
+has "$OUT" "denied under full" "and its denial is the answer"
+lacks "$OUT" "out short" "and the short run's allowing output is not printed beside it"
+run_hook "$LOCAL" BR_ERROR=short BR_DENY=full
+has "$OUT" "denied under full" "the full reading's denial stands over the short reading's error"
+is "$RC" 0 "and the exit is the one Claude Code reads a denial from"
+run_hook "$LOCAL" BR_LIMIT=abc
+is "$RC $LOG" "2 " "a hook that does not say how long it may take judges nothing, and refuses"
+has "$ERR" "BLOCKED" "and says so"
+run_hook "$LOCAL" BR_LIMIT=6 BR_SLOW=short
+is "$RC" 2 "a reading that does not finish in the time it has is a refusal"
+has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
+run_hook "$LOCAL" BR_LIMIT=8 BR_SLOW=full
+is "$RC" 2 "the second reading not finishing is a refusal too"
+has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
+run_hook "$LOCAL" BR_AFTER=1
+is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is judged once"
+run_hook "$T" BR_REFUSE=one
+is "$RC $LOG" "2 ran one," "outside a repository there is no base to read two ways, and the hook goes on by itself"
+
+# ---- 6. what a refusal says ----
+run_hook "$LOCAL" BR_REFUSE=short
+has "$ERR" "the local branch sbf-local" "local-upstream: the refusal names the local branch the upstream is"
+lacks "$ERR" "set-head" "local-upstream: it names no repair for origin/HEAD, which is not what differs"
+run_hook "$T/agree-default-tag/work" BR_REFUSE=short
+has "$ERR" "git tag -d origin/main" "default-tag: the refusal names the tag and how to take it out of the way"
+lacks "$ERR" "set-head" "default-tag: it does not name git remote set-head, which changes nothing there"
+lacks "$ERR" "git branch -m" "default-tag: it names no local branch, since none is in the way"
+run_hook "$T/agree-default-branch/work" BR_REFUSE=short
+has "$ERR" "git branch -m origin/main" "default-branch: the refusal names the local branch and how to rename it"
+lacks "$ERR" "git tag -d" "default-branch: it names no tag, since none is in the way"
+for state in $SBF_DEFAULT_LOST; do
+  W="$(sbf_held_repo "$T/lost-$state" src/held.ts $'// a held line\n')"
+  if sbf_default_lost "$W" "$state"; then ok; else no "default lost, $state: the fixture does not hold"; fi
+  run_hook "$W" BR_REFUSE=short
+  is "$RC" 2 "default lost, $state: the two readings differ and the refusal stands"
+  has "$ERR" "git remote set-head origin --auto" "default lost, $state: the refusal names the command that gives origin/HEAD back"
+  lacks "$ERR" "git tag -d" "default lost, $state: it names no tag, since none is in the way"
+  lacks "$ERR" "git branch -m" "default lost, $state: it names no local branch, since none is in the way"
+done
+run_hook "$T/agree-no-base/work" BR_REFUSE=full
+has "$ERR" "holds nothing of the remote" "no-base: the refusal says there is nothing of the remote to compare against"
+
+# ---- 7. the commit message check, where the upstream is a local branch ----
+# The fixture's branch has one commit origin/feat holds and one nothing on the remote holds. With a
+# scanner that finds a work name in whatever it is handed, the count of judged commits the remote
+# already holds is what the refusal's "has been pushed" sentence is written from.
+printf '%s\n' 'import sys' 'print("a work name in a commit message")' 'sys.exit(1)' > "$T/hits.py"
+wnm() {  # <work> <reading>  ->  "<status> <WNM_HELD>|<WNM_JUDGED>"
+  ( cd "$1" && . "$LIB" && . "$DIR/lib/work-names-messages.sh" && PS__BASE_READING="$2" && WNM_SCANNER="$T/hits.py" \
+    && { wnm_push_messages "git push"; printf '%s %s|%s' "$?" "$WNM_HELD" "$WNM_JUDGED"; } )
+}
+got="$(wnm "$LOCAL" full)"
+is "${got%%|*}" "1 1" "local-upstream, by full names: both commits are judged, and the one origin/feat holds is counted as held"
+has "$got" "the branch's upstream is the local branch sbf-local" "local-upstream, by full names: the phrase says the upstream is a local branch"
+lacks "$got" "has no upstream yet" "local-upstream, by full names: it does not say the branch has no upstream"
+got="$(wnm "$LOCAL" short)"
+is "${got%%|*}" "0 " "local-upstream, by short names: nothing is judged, as before, which is why the full reading is run too"
+got="$(wnm "$CONTROL" full)"
+is "${got%%|*}" "1 0" "control: the one commit judged has been pushed nowhere"
+is "$(wnm "$CONTROL" short)" "$got" "control: both readings judge the same commits and say the same"
+
+echo "SUITE-RESULT passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]

@@ -88,7 +88,23 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   # commit, and the plain push helper would re-read the last commit already on the remote. A base
   # that is not on the remote (no upstream, and only a local branch to fall back to) is read from
   # the widest start the library gives, which can be the empty tree: every file is then the push's.
-  PC_MB="$(ps_pending_base "$PC_BASE")"
+  #
+  # In a run by short names (ps_base_readings in lib/push-scope.sh) the range is read as it was
+  # before claude-config#3906, with one case of it narrowed. That code read no range at all in the
+  # case #736 records: no upstream, and the base fell back to a local branch that IS the current
+  # commit. Where the command commits before it pushes, that stands: the commit it makes is judged
+  # alone, as it was. Where the command only pushes, the answer was "carries nothing", which every
+  # caller lets through, so the newest commit is read instead, as the gates that take their start
+  # from ps_merge_base always read it. That can add a refusal and cannot take one away.
+  PC_MB=""
+  local base_is_head=0
+  if ps_reading_short && [ "$PC_COMMIT_IN_CHAIN" -eq 1 ] && [ -z "$PC_UPSTREAM" ] && [ -n "$PC_BASE" ]; then
+    case "$(git rev-parse --symbolic-full-name "$PC_BASE" 2>/dev/null)" in
+      refs/remotes/*) : ;;
+      *) [ "$(git rev-parse --verify --quiet "$PC_BASE" 2>/dev/null)" = "$(git rev-parse --verify --quiet HEAD 2>/dev/null)" ] && base_is_head=1 ;;
+    esac
+  fi
+  [ "$base_is_head" -eq 1 ] || PC_MB="$(ps_pending_base "$PC_BASE")"
   PC_STACKED=""; PC_STACKED_WHY=""
   # Only a commit can be the floor a base branch is looked for above.
   if [ "${2:-}" = stacked ] && [ -n "$PC_MB" ] && git rev-parse --verify --quiet "$PC_MB^{commit}" >/dev/null 2>&1; then
