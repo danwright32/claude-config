@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Tests for tools/build-account-limits.sh, the one way the account limits app is built, installed and
+# restarted. Its parts are driven as functions, and the whole script in --dry-run, against a
+# repository, a home folder and tools that are all made up here: nothing is built, installed, quit or
+# opened, and the fake xcodebuild, open and ditto fail this suite if the dry run ever calls them.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$ROOT/tools/build-account-limits.sh"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+pass=0; fail=0
+check(){ if [[ "$3" == *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected to contain: $2"; echo "  actual: ${3:0:3000}"; fi; }
+absent(){ if [[ "$3" != *"$2"* ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected NOT to contain: $2"; echo "  actual: ${3:0:3000}"; fi; }
+exits(){ if [ "$2" -eq "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: exit $3, expected $2"; echo "  output: ${4:0:3000}"; fi; }
+same(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected: ${2:0:1500}"; echo "  actual:   ${3:0:1500}"; fi; }
+
+# Runs one of the script's functions in a fresh shell, so a refusal's exit cannot end this suite.
+fn(){ out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c '. "$1"; shift; "$@"' _ "$SCRIPT" "$@" 2>&1)"; rc=$?; }
+
+tool(){ mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\n%s\n' "${2:-exit 0}" > "$1"; chmod +x "$1"; }
+
+# --- Tools are found by full path, skipping the session's own wrapper folders under ~/.claude.
+tool "$WORK/home/.claude/hooks/bin/gh"
+tool "$WORK/brew/bin/gh"
+fn al_find_tool gh "$WORK/home/.claude/hooks/bin:relative/bin:$WORK/brew/bin:/usr/bin"
+exits "a tool on PATH is found" 0 "$rc" "$out"
+same "the wrapper under ~/.claude is skipped for the real tool" "$WORK/brew/bin/gh" "$out"
+fn al_find_tool claude-nowhere "$WORK/brew/bin"
+exits "a tool that is not there is refused" 1 "$rc" "$out"
+check "the refusal names the tool" "claude-nowhere" "$out"
+mkdir -p "$WORK/rel/bin"; tool "$WORK/rel/bin/node"
+fn al_find_tool node "rel/bin"
+exits "a relative PATH entry is never used" 1 "$rc" "$out"
+
+# --- The commit, and a refusal when the app's code has changes not committed.
+R="$WORK/repo"
+mkdir -p "$R/apps/account-limits/Config" "$R/payload/mods/account-room/bin"
+git -C "$R" init -q
+git -C "$R" config user.email "builder@example.com"; git -C "$R" config user.name "Builder"
+printf 'x\n' > "$R/apps/account-limits/a.swift"
+printf 'Config/Local.xcconfig\n' > "$R/apps/account-limits/.gitignore"
+printf 'y\n' > "$R/payload/mods/account-room/bin/board.ts"
+mkdir -p "$R/payload/mods/account-room/.claude-plugin"
+cp "$ROOT/payload/mods/account-room/.claude-plugin/plugin.json" "$R/payload/mods/account-room/.claude-plugin/plugin.json"
+git -C "$R" add -A; git -C "$R" commit -q -m one
+head="$(git -C "$R" rev-parse HEAD)"
+fn al_commit "$R"
+exits "a clean tree gives its commit" 0 "$rc" "$out"
+same "the commit is HEAD" "$head" "$out"
+printf 'DEVELOPMENT_TEAM = ABCDE12345\n' > "$R/apps/account-limits/Config/Local.xcconfig"
+fn al_commit "$R"
+exits "the ignored Local.xcconfig does not make the tree dirty" 0 "$rc" "$out"
+printf 'changed\n' >> "$R/apps/account-limits/a.swift"
+fn al_commit "$R"
+exits "an uncommitted change to the app is refused" 1 "$rc" "$out"
+check "the refusal says why" "uncommitted" "$out"
+git -C "$R" checkout -q -- apps/account-limits/a.swift
+printf 'changed\n' >> "$R/payload/mods/account-room/bin/board.ts"
+fn al_commit "$R"
+exits "an uncommitted change to the helper is refused too" 1 "$rc" "$out"
+git -C "$R" checkout -q -- payload/mods/account-room/bin/board.ts
+
+# --- The team id comes only from Local.xcconfig.
+fn al_team "$R"
+exits "the team id is read from Local.xcconfig" 0 "$rc" "$out"
+same "the team id" "ABCDE12345" "$out"
+printf 'DEVELOPMENT_TEAM =\n' > "$R/apps/account-limits/Config/Local.xcconfig"
+fn al_team "$R"
+exits "an empty team id is refused" 1 "$rc" "$out"
+check "the refusal says where the team id goes" "Local.xcconfig" "$out"
+rm -f "$R/apps/account-limits/Config/Local.xcconfig"
+fn al_team "$R"
+exits "no Local.xcconfig is refused" 1 "$rc" "$out"
+
+# --- The install record, as JSON the app decodes.
+fn al_install_record "/opt/n/node" "/opt/g/gh" "/opt/c/claude" "/usr/bin/git" "/h/.claude/mods/account-room/bin/board.ts" "/h/my \"code\"" "owner/name"
+exits "the install record is written" 0 "$rc" "$out"
+same "the install record's exact text" '{"v":1,"node":"/opt/n/node","gh":"/opt/g/gh","claude":"/opt/c/claude","git":"/usr/bin/git","helper":"/h/.claude/mods/account-room/bin/board.ts","checkout":"/h/my \"code\"","repo":"owner/name"}' "$out"
+if command -v node >/dev/null 2>&1; then
+  parsed="$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).checkout))' 2>&1)"
+  same "a quote in a path survives as JSON" '/h/my "code"' "$parsed"
+fi
+fn al_install_record "/opt/n/node" "/opt/g/gh" "/opt/c/claude" "/usr/bin/git" "/h/board.ts" "$(printf '/h/a\tb')" "owner/name"
+exits "a control character in a path is refused rather than written" 1 "$rc" "$out"
+
+# --- The readings repository: the mod's own default unless one is given.
+fn al_readings_repo "$ROOT"
+exits "the readings repository is read from the mod's manifest" 0 "$rc" "$out"
+check "it is an owner/name" "/" "$out"
+out="$(ACCOUNT_LIMITS_READINGS_REPO=someone/else ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c '. "$1"; al_readings_repo "$2"' _ "$SCRIPT" "$ROOT" 2>&1)"
+same "a repository given in the environment wins" "someone/else" "$out"
+
+# --- The running copy's pid, by its exact executable path, never by a match on text.
+EXE="/Applications/AccountLimits.app/Contents/MacOS/AccountLimits"
+cat > "$WORK/ps.txt" <<PS
+  101 $EXE
+  102 /Applications/AccountLimits.app/Contents/MacOS/AccountLimits Helper
+  103 /tmp/build/AccountLimits.app/Contents/MacOS/AccountLimits
+  104 /usr/bin/vim $EXE
+PS
+out="$(AL_PS_OUTPUT="$WORK/ps.txt" ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c '. "$1"; al_pids_at "$2"' _ "$SCRIPT" "$EXE" 2>&1)"
+same "only the process running that exact executable is found" "101" "$out"
+
+# --- Reading back the running copy's commit.
+C="0123456789abcdef0123456789abcdef01234567"
+printf '{"commit":"%s","pid":101,"startedAt":7}' "$C" > "$WORK/running.json"
+fn al_read_back "$WORK/running.json" 101 "$C"
+exits "the running copy's commit matches" 0 "$rc" "$out"
+check "it says which commit is running" "$C" "$out"
+fn al_read_back "$WORK/running.json" 101 "fedcba9876543210fedcba9876543210fedcba98"
+exits "a different commit is refused" 1 "$rc" "$out"
+check "the refusal names both commits" "fedcba9876543210fedcba9876543210fedcba98" "$out"
+fn al_read_back "$WORK/running.json" 202 "$C"
+exits "a record written by an earlier launch is refused" 1 "$rc" "$out"
+fn al_read_back "$WORK/nothing.json" 101 "$C"
+exits "no record is refused" 1 "$rc" "$out"
+
+# --- The whole script in --dry-run, against made up tools: says every step, does none of them.
+H="$WORK/dryhome"
+mkdir -p "$H/.claude/mods/account-room/bin"; printf '//\n' > "$H/.claude/mods/account-room/bin/board.ts"
+printf 'DEVELOPMENT_TEAM = ABCDE12345\n' > "$R/apps/account-limits/Config/Local.xcconfig"
+FB="$WORK/fakebin"
+for t in node gh claude git; do tool "$FB/$t"; done
+rm -f "$FB/git"; ln -s "$(command -v git)" "$FB/git"
+for t in xcodebuild open ditto codesign; do tool "$FB/$t" "echo \"$t \$*\" >> '$WORK/forbidden.log'; exit 9"; done
+out="$(HOME="$H" PATH="$FB:/usr/bin:/bin" ACCOUNT_LIMITS_ROOT="$R" bash "$SCRIPT" --dry-run 2>&1)"; rc=$?
+exits "a dry run succeeds" 0 "$rc" "$out"
+check "it names the commit it would build" "$head" "$out"
+check "it names the node it would record" "$FB/node" "$out"
+check "it says it would build" "would build" "$out"
+check "it says it would quit the running copy" "would quit" "$out"
+check "it says it would open the installed copy by path" "would open /Applications/AccountLimits.app" "$out"
+check "it says it would read back the running commit" "would read back" "$out"
+same "the dry run started no build, install or launch" "" "$(cat "$WORK/forbidden.log" 2>/dev/null)"
+same "the dry run wrote nothing in the home folder's Library" "" "$(ls -A "$H/Library" 2>/dev/null)"
+absent "the team id is never printed" "ABCDE12345" "$out"
+
+printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
