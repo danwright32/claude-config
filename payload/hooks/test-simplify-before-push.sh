@@ -208,11 +208,10 @@ for setting in $SBF_SETTINGS; do
   JUDGE_IN="$TMPROOT/judge-stdin-set3906-${setting%%=*}"; rm -f "$JUDGE_IN"
   STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
   if [ "$setting" = diff.external=cat ]; then
-    # Under an external diff program this gate cannot read its own diff of a range, before
-    # claude-config#3906 and after it alike: its diff calls take no fixed options, which is a fault
-    # of its own and not this change's. What holds here is that the run by short names says so, as
-    # the gate always did, and that the notice is not lost because the run by full names, which
-    # finds the line already on the remote, had nothing to say.
+    # Under an external diff program this gate cannot read its own diff of a range, since its diff
+    # calls take no fixed options, so the push is let through and the gate says it did not run.
+    # The run by short names is the one that says so, and that notice must not be lost because the
+    # run by full names, which finds the line already on the remote, has nothing to say.
     want_code 0 "#3906 put back, $setting: a diff the gate cannot read is let through, as before"
     want_stderr "SIMPLIFY GATE DID NOT RUN \(could not read the diff" "#3906 put back, $setting: and the gate says it did not run"
     continue

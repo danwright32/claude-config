@@ -1145,9 +1145,8 @@ mk_repo_no_upstream() {
   printf '%s' "$root/work"
 }
 
-# Such a push is now read as the most it could hold (claude-config#3906): with no remote tracking
-# reference at all that is every commit, so the untested source is judged and refused, where the
-# gate once let it through with a notice that it was blind.
+# Such a push is read as the most it could hold (claude-config#3906): with no remote tracking
+# reference at all that is every commit, so the untested source is judged and refused.
 W="$(mk_repo_no_upstream)"; seed_source_only "$W"
 run_hook "$W" "git push"
 want_code 2 "no upstream and nothing on a remote: every commit is the push's, and untested source is refused"

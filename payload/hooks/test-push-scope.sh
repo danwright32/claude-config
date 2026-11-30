@@ -1143,9 +1143,8 @@ mb_commit() { # mb_commit <repo> <message>
 sha_of() { git -C "$1" rev-parse --verify --quiet "$2" 2>/dev/null; }
 
 # 1. A PLAIN push with no upstream: the base falls to the local branch, which IS HEAD. A local
-#    branch cannot place the push, and this repository has no remote tracking reference, so the
-#    range is everything, from the empty tree, where it was once the most recent change alone
-#    (claude-config#3906).
+#    branch cannot place the push, and this repository has no remote tracking reference, so every
+#    commit may be the push's and the range is everything, from the empty tree (claude-config#3906).
 git init -q -b main "$MB/plain" 2>/dev/null
 mb_commit "$MB/plain" one; mb_commit "$MB/plain" two
 mb_empty_tree="$(git hash-object -t tree /dev/null)"
