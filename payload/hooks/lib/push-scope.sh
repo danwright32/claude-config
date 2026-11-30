@@ -2226,7 +2226,7 @@ ps__merged_unsure() {   # $1 = the start  $2 = HEAD  $3 = the throwaway folder, 
     || strict="$(git hash-object -t tree /dev/null 2>/dev/null)"
   if [ -n "$strict" ]; then
     printf 'apart %s %s\n' "$strict" "$m"
-    printf '%s\n' "The push gates could not set main's changes apart: $why. So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, and so is anything the branch put back that main took out." >&2
+    printf '%s\n' "The push gates could not set apart what the merge of main brought in from what this branch changed: $why. So this push is judged more strictly than usual: lines the merge of main brought in are read as the branch's, a file both sides changed is read whole, and so is anything the branch put back that main took out." >&2
     return 0
   fi
   printf 'whole %s\n' "$why"

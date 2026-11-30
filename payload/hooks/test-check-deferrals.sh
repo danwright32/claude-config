@@ -784,14 +784,14 @@ want_says "old/keep.ts:2: for now:" "#3939 control: the refusal names the line p
 run_push "$W" "git push" "TMPDIR=$WORK/names-no-folder"
 want_rc 2 "#3939 the same push is refused when TMPDIR names no folder to ask git in"
 want_says "old/keep.ts:2: for now:" "#3939 with no folder the refusal names the line put back"
-want_says "could not set main's changes apart: a folder to ask git in could not be made" "#3939 with no folder the refusal says why the push is judged more strictly"
+want_says "could not set apart what the merge of main brought in from what this branch changed: a folder to ask git in could not be made" "#3939 with no folder the refusal says why the push is judged more strictly"
 # A git that fails when asked alone has not said the range merges nothing.
 mkdir -p "$WORK/lone-fails"
 printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/lone-fails/git"; chmod +x "$WORK/lone-fails/git"
 run_push "$W" "git push" "PATH=$WORK/lone-fails:$PATH"
 want_rc 2 "#3939 the same push is refused when git asked alone fails at every call"
 want_says "old/keep.ts:2: for now:" "#3939 with git failing alone the refusal names the line put back"
-want_says "could not set main's changes apart: git could not list the commits being pushed" "#3939 with git failing alone the refusal says why the push is judged more strictly"
+want_says "could not set apart what the merge of main brought in from what this branch changed: git could not list the commits being pushed" "#3939 with git failing alone the refusal says why the push is judged more strictly"
 SHW="$WORK/pb/shallow"
 if git clone -q --depth 4 --branch feat "file://$W" "$SHW" >/dev/null 2>&1 \
    && git -C "$SHW" remote set-url origin "$WORK/pb/origin.git" \
@@ -804,7 +804,7 @@ else check "#3939 shallow put back fixture builds" "a clone four commits deep th
 run_push "$SHW" "git push"
 want_rc 2 "#3939 the same push is refused in a shallow clone cut just below the fork"
 want_says "old/keep.ts:2: for now:" "#3939 in the shallow clone the refusal names the line put back"
-want_says "could not set main's changes apart: git merge-tree could not work out the merge" "#3939 in the shallow clone the refusal says why the push is judged more strictly"
+want_says "could not set apart what the merge of main brought in from what this branch changed: git merge-tree could not work out the merge" "#3939 in the shallow clone the refusal says why the push is judged more strictly"
 
 # A replace ref that makes the pushed commit read as HEAD moved where the range starts, past the
 # branch's own unpushed commit, so its deferral was read by nothing (pull request 3939, the first
@@ -833,7 +833,7 @@ else check "#3939 SHA-256 fixture builds" "the repository was meant to hold SHA-
 run_push "$W" "git push"
 want_rc 2 "#3939 SHA-256: a push that only merged main is refused today, the stricter answer"
 want_says "guide/old.md:2: for now:" "#3939 SHA-256: main's line is read as the branch's"
-want_says "could not set main's changes apart: git could not list the commits being pushed" "#3939 SHA-256: the refusal says why"
+want_says "could not set apart what the merge of main brought in from what this branch changed: git could not list the commits being pushed" "#3939 SHA-256: the refusal says why"
 
 # When the merge cannot be set apart (no default branch known), the whole range is judged as it
 # was before, never not at all, and the refusal says part of it came in through the merge (L93).
