@@ -1,5 +1,6 @@
 // One rule (#3932): on a detached head, which names no branch and so no issue, a plain merge of one
-// commit is not asked about a look changing file where every commit it brings in is already on the
+// commit that is the first thing its call runs is not asked about a look changing file where every
+// commit it brings in is already on the
 // remote's default branch as the checkout last fetched it. This file holds the readers of words
 // and of git's answers, and the checks in their order (mainsOwnDetached); it runs nothing itself,
 // and puts each question through the asker it is handed, which register.ts gives it. Where the
