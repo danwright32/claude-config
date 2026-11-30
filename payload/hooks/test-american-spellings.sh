@@ -205,8 +205,10 @@ check_eq "the held file list is not empty" "yes" "$([ "${count:-0}" -gt 20 ] && 
 printf '%s\n' "$held" > "$TMP/held.txt"
 check_eq "the shared rule file CLAUDE.md is held" "yes" "$(grep -qxF "$ROOT/CLAUDE.md" "$TMP/held.txt" && echo yes || echo no)"
 check_eq "the lessons library LESSONS.md is held" "yes" "$(grep -qxF "$ROOT/LESSONS.md" "$TMP/held.txt" && echo yes || echo no)"
-out="$(printf '%s\n' "$held" | tr '\n' '\0' | AS_ROOT="$ROOT" AS_EXEMPT="$EXEMPT" xargs -0 perl -e "$SCANNER")"
+out="$(printf '%s\n' "$held" | tr '\n' '\0' | AS_ROOT="$ROOT" AS_EXEMPT="$EXEMPT" xargs -0 perl -e "$SCANNER")"; rc=$?
 check_eq "the held files hold no British spelling (write it the American way, or see EXEMPT)" "" "$out"
+# A scan that stopped early prints nothing, which would read as clean without this.
+check_eq "the scan of the held files ran to its end" 0 "$rc"
 
 echo "passed: $pass, failed: $fail"
 echo "SUITE-RESULT passed=$pass failed=$fail"
