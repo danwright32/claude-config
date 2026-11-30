@@ -1590,13 +1590,45 @@ def sh_assign_lines(s, name):
     return tuple(lines)
 
 
-def sh_assigned_past(s, name, spans):
+def sh_assigned_past(s, name, spans, lines=None):
     """Whether s with every span of spans cut out certainly still assigns name where Judge.sh_binds
     counts it: an assignment on a line of s that no span reaches, the line break before it and the
     one after it included. The cut text then holds that line whole, between the same line breaks,
     and sh_binds reads it there as sh_assign_lines read it here. False settles nothing: the name may
-    be bound another way, or on a line a span cuts into, which only reading the cut text tells."""
-    return any(all(b <= start - 1 or a > end for a, b in spans) for start, end in sh_assign_lines(s, name))
+    be bound another way, or on a line a span cuts into, which only reading the cut text tells.
+    lines, where given, are the only lines tried, each one of sh_assign_lines(s, name): every one
+    is still tried against every span, so leaving a line out can only turn a True into a False."""
+    return any(all(b <= start - 1 or a > end for a, b in spans)
+               for start, end in (sh_assign_lines(s, name) if lines is None else lines))
+
+
+def sh_assign_clear(s, name, chain, bodies, memo):
+    """The lines of sh_assign_lines(s, name) that no span of bodies outside chain reaches, for
+    sh_assigned_past to try: first the lines no body reaches, then for each body of chain the lines
+    it reaches that no body but it and those before it in chain does. For a local, sh_locals cuts
+    every function body but the ones the local is in (chain), and trying each line of the name
+    against each of them for each local is the lines times the bodies times the locals where many
+    functions hold a local of one name. A body (a, b) reaches a line (start, end) where b >= start
+    and a <= end, which is the line sh_assigned_past finds cut into. bodies are every function
+    body of s, (a, b, ...) with a <= b; memo is a dict the caller keeps for the one s and bodies."""
+    if None not in memo:
+        memo[None] = sorted(x[0] for x in bodies), sorted(x[1] for x in bodies)
+    if name not in memo:
+        opens, closes = memo[None]
+        lines = sh_assign_lines(s, name)
+        # The bodies reaching a line are those that open at or before its end, less those that
+        # close before its start: two lookups a line, whatever the number of bodies.
+        memo[name] = (lines, [start for start, _ in lines], [end for _, end in lines],
+                      [bisect.bisect_right(opens, end) - bisect.bisect_left(closes, start) for start, end in lines])
+    lines, starts, ends, reached = memo[name]
+    for depth in range(len(chain) + 1):
+        within = chain[:depth]
+        if (name, within) not in memo:
+            first, last = (bisect.bisect_left(ends, within[-1][0]), bisect.bisect_right(starts, within[-1][1])) \
+                if within else (0, len(lines))
+            memo[name, within] = [lines[i] for i in range(first, last)
+                                  if reached[i] == sum(1 for a, b in within if b >= starts[i] and a <= ends[i])]
+        yield from memo[name, within]
 
 
 @functools.lru_cache(maxsize=None)
@@ -5134,6 +5166,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # each name: a body that does not hold the name as a word cannot bind it, and for each of
         # claude-sync's 449 locals every body was cut and asked afresh (claude-config#2918).
         bodies, binders = [], {}
+        clear = {}  # sh_assign_clear's, for this s and its function bodies
 
         def func_bodies():
             if not bodies:
@@ -5187,7 +5220,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                                            script, here, shopt[0])
                 if v is None or sum(1 for x in words if re.match(re.escape(n) + r"(?:=|$)", x)) > 1:
                     continue  # before the text without it is cut and read, which these do not need
-                is_local = False
+                is_local, tried = False, None
                 if toks[:1] == [("word", "local")]:
                     # A local is this function's own: what another function binds by that name
                     # changes it only when called from here, so where one does, below, any call ends
@@ -5199,10 +5232,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                                       if n in words and self.sh_binds(n, s[a0:b0])]
                     is_local = any(not a0 <= p["start"] < b0 for a0, b0 in binders[n])
                     spans += others
+                    # Only the lines no other function's body reaches can be clear of spans.
+                    tried = sh_assign_clear(s, n, tuple(
+                        (items[blocks[x]["open"]][1]["start"], items[blocks[x]["close"]][1]["end"])
+                        for x in stack if blocks[x]["kind"] == "func"), func_bodies(), clear)
                 # An assignment of n on a line no span reaches is in the cut text as it is in s, and
-                # sh_binds would say yes of it there: settled without the cut or the search of it,
-                # which was a copy and a reading of the whole text for each local (#3406).
-                if sh_assigned_past(s, n, spans):
+                # sh_binds would say yes of it there, so the text is not cut or searched for it.
+                if sh_assigned_past(s, n, spans, tried):
                     continue
                 cut, upto = [], 0
                 for a0, b0 in sorted(spans):

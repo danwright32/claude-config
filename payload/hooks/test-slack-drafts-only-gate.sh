@@ -1496,6 +1496,116 @@ PY
   locals_edges="$(python3 -B "$T/locals-edges.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
   check "the lookup says a name is set elsewhere only where no span reaches that line or the line breaks around it (#3406)" "$locals_edges"
 
+  # For a local the spans are every other function's body, so a lookup that tries each line of the
+  # name against each of them does lines times bodies of work for every local, which no count of
+  # whole text readings shows. Counted here as steps of the lookup's own code (trace events in the
+  # functions named below), on a fixture where that product is large: 40 functions with a local of
+  # one name, 40 more that set it again, and 40 nested in one outer function. On the step clock,
+  # since tracing slows the walk and the count is not a time.
+  cat > "$T/locals-shared.py" <<'PY'
+import importlib.util, os, sys, types
+gate_path, d = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("gate", gate_path)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+spec = importlib.util.spec_from_file_location("shell_words", os.path.join(os.path.dirname(gate_path), "lib", "shell-words.py"))
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+gate.remember_readings(sw)
+N = 40
+ONE = "%s%d() {\n  local out=a%d\n  echo \"$out\" > \"out/%s%d\"\n}\n"
+text = "".join(ONE % ("f", i, i, "f", i) for i in range(N))
+text += "".join("g%d() {\n  local out=a%d\n  out=b%d\n  echo \"$out\" > \"out/g%d\"\n}\n" % (i, i, i, i) for i in range(N))
+text += "outer() {\n  local out=o\n" + "".join(ONE % ("n", i, i, "n", i) for i in range(N)) + "  echo \"$out\" > \"out/o\"\n}\n"
+BODIES, LINES = 3 * N + 1, 4 * N + 1
+path = os.path.join(d, "shared.sh")
+with open(path, "w") as f:
+    f.write(text)
+def codes(code):
+    yield code
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            yield from codes(c)
+lookup = set()
+for name in ("sh_assign_lines", "sh_assign_clear", "sh_assigned_past"):
+    made = getattr(gate, name, None)
+    if made is not None:
+        lookup.update(codes(getattr(made, "__wrapped__", made).__code__))
+asked_code = gate.sh_assigned_past.__code__
+steps, asked = [0], [0]
+def step(frame, event, arg):
+    steps[0] += 1
+    return step
+def enter(frame, event, arg):
+    if frame.f_code in lookup:
+        steps[0] += 1
+        asked[0] += frame.f_code is asked_code
+        return step
+judge = gate.Judge(sw)
+sys.settrace(enter)
+try:
+    reason = judge.line("bash " + path, "/", 0, "bash " + path)
+finally:
+    sys.settrace(None)
+wrong = []
+if reason is not None:
+    wrong.append("the fixture was refused: %s" % reason[:80])
+if len(gate.sh_assign_lines(text, "out")) != LINES:
+    wrong.append("the fixture sets its name on %d lines, not %d" % (len(gate.sh_assign_lines(text, "out")), LINES))
+if asked[0] < BODIES:
+    wrong.append("the lookup was asked %d times, fewer than the fixture has locals (%d), so its work was not counted" % (asked[0], BODIES))
+limit = 8 * asked[0] * (BODIES + LINES)
+if steps[0] > limit:
+    wrong.append("judging %d functions that hold a local of one name, the lookup ran %d steps of its own code for %d questions, where 8 steps for each of the %d function bodies and %d lines of every question is %d: it is trying the lines against the bodies one by one"
+                 % (BODIES, steps[0], asked[0], BODIES, LINES, limit))
+print("; ".join(wrong) or "ok")
+PY
+  locals_shared="$(HOOK_TESTS_RUNNING=1 SLACK_GATE_TICK_BUDGET=1000000000 python3 -B "$T/locals-shared.py" "$DIR/slack_drafts_only_gate.py" "$T/locals" 2>&1)"
+  check "many functions holding a local of one name cost the lookup no more than a few steps for each body and line of a question (#3406)" "$locals_shared"
+
+  # The lines sh_assign_clear hands the lookup for a local, against their plain definition (the
+  # lines no function body outside the local's own reaches), for every one and two bodies that can
+  # be laid over a text of three lines and a sample of threes. A line wrongly left out is only a
+  # slower answer and one wrongly kept only more work, so neither shows in a verdict.
+  cat > "$T/locals-clear.py" <<'PY'
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+TEXT = "x=1\nx=2\n\nx=3"
+wrong, cases = [], [0]
+lines = gate.sh_assign_lines(TEXT, "x")
+if lines != ((0, 3), (4, 7), (9, 12)):
+    wrong.append("the three lines of the text were read as %r" % (lines,))
+def compare(bodies, chains):
+    memo = {}
+    for chain in chains:
+        rest = [x for x in bodies if x not in chain]
+        want = [line for line in lines if all(b <= line[0] - 1 or a > line[1] for a, b in rest)]
+        got = sorted(gate.sh_assign_clear(TEXT, "x", chain, bodies, memo))
+        cases[0] += 1
+        if got != want and len(wrong) < 3:
+            wrong.append("with function bodies %r and the local inside %r, the lines handed to the lookup were %r, and the lines no other body reaches are %r"
+                         % (bodies, chain, got, want))
+if not hasattr(gate, "sh_assign_clear"):
+    wrong.append("the gate has no sh_assign_clear, so the lookup tries every line of a name against every function body")
+else:
+    spans = [(a, b) for a in range(len(TEXT) + 1) for b in range(a, len(TEXT) + 1)]
+    compare([], [()])
+    for p in spans:
+        compare([p], [(), (p,)])
+    for p, q in itertools.combinations(spans, 2):
+        compare([p, q], [(), (p,), (q,), (p, q), (q, p)])
+    for n, (p, q, r) in enumerate(itertools.combinations(spans, 3)):
+        if n % 211 == 0:
+            compare([p, q, r], [(), (p,), (p, q), (q, p, r), (r, q)])
+    if cases[0] < 20000:
+        wrong.append("only %d cases were compared" % cases[0])
+print("; ".join(wrong) or "ok")
+PY
+  locals_clear="$(python3 -B "$T/locals-clear.py" "$DIR/slack_drafts_only_gate.py" 2>&1)"
+  check "the lines handed to the lookup for a local are the lines no other function body reaches, at every edge (#3406)" "$locals_clear"
+
   cat > "$T/cost.py" <<'PY'
 import json, os, re, resource, statistics, subprocess, sys, tempfile, time
 hook, cs, ceiling = sys.argv[1], sys.argv[2], float(sys.argv[3])
