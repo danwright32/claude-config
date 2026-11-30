@@ -136,7 +136,7 @@ if [ "$(node -p 'Boolean(process.features && process.features.typescript)' 2>/de
   out="$(node "$ROOT/tools/account-limits-board.ts" invented "$ROOT/tests/account-limits-invented.tsv" "${files[@]}" 2>&1)"; rc=$?
   exits "every email address and organisation in the app folder is invented" 0 "$rc" "$out"
   d="$(fresh email)"
-  printf '// planted: someone.real@gmail.com\n' >> "$d/$APP/AccountLimits/AccountLimitsApp.swift"
+  printf '// planted: someone@real-company.invalid\n' >>"$d/$APP/AccountLimits/AccountLimitsApp.swift"
   out="$(node "$ROOT/tools/account-limits-board.ts" invented "$ROOT/tests/account-limits-invented.tsv" "$d/$APP/AccountLimits/AccountLimitsApp.swift" 2>&1)"; rc=$?
   exits "a real looking email address planted in the app folder is found" 1 "$rc" "$out"
 else
