@@ -123,7 +123,8 @@ const accountInUse = async (h: Helper, known: string | null, problems: Problem[]
     problems.push({ kind: 'login-unreadable', why: 'the login file could not be read, so the account in use is the one last known', mac: null })
     return { key: known, who: undefined }
   }
-  if (!a.accountUuid || !a.organizationUuid) return { key: null, who: undefined }
+  // The same test the account room applies: an id that is a string, even an empty organization's.
+  if (typeof a.accountUuid !== 'string' || typeof a.organizationUuid !== 'string') return { key: null, who: undefined }
   const key = await accountKey(a.accountUuid, a.organizationUuid)
   return { key, who: { id: key, email: a.emailAddress ?? '', org: a.organizationName ?? '' } }
 }

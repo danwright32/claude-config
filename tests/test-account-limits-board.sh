@@ -188,7 +188,9 @@ exits "R2: a login file that cannot be read writes the board with the problem re
 same "R2: the account last known in use stays first" "\"$KA\" [\"login-unreadable\"]" "$(board '.inUse') $(board '[.problems[].kind]')"
 printf '%s\n' "$LOGIN_FILE" > "$WORK/home/.claude.json"
 
-# 7. A run killed mid write leaves the last board whole, and the copy it left is cleared by the next.
+# 7. A run killed while it reads leaves the last board whole, and the half copy a write cut off would
+#    leave is cleared by the next run. A write cut off part way is driven in the mod's own tests,
+#    where the fake disk can stop it half written.
 before="$(cat "$OUT")"
 echo hang > "$FAKE_GH_MODE"
 HOME="$WORK/home" PATH="$WORK/bin:$PATH" node "$ENTRY" --out "$OUT" --board-version 1 --repo test-owner/readings >/dev/null 2>&1 &

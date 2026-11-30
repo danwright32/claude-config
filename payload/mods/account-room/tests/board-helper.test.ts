@@ -148,6 +148,14 @@ test('R2: the login file unreadable keeps the account last known in use, and rec
   expect(rowsOf(w)[0]).toMatchObject({ key: keyA, inUse: true })
 })
 
+test('a login whose organization id is empty is the account in use, keyed as the account room keys it', async () => {
+  await keys()
+  const w = makeWorld(macs(), { accountUuid: 'uuid-c', organizationUuid: '', emailAddress: 'user3@example.com', organizationName: '' })
+  expect((await figuresRun(w.helper(), ask)).problems).toEqual([])
+  expect(boardOf(w).inUse).toBe(keyC)
+  expect(rowsOf(w)[0]).toMatchObject({ key: keyC, inUse: true })
+})
+
 test('no login at all is no account in use, not a problem', async () => {
   await keys()
   const w = makeWorld(macs(), {})
