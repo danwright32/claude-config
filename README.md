@@ -11756,8 +11756,8 @@ the merged PR's stated next step, else the issue's last comment; the note, the `
 and the refusal tell Claude to do it and never to ask Dan whether to turn winding down off or close
 the issue unfinished, since only new work is refused (#1812, after a session held by #1765 offered
 Dan exactly those two ways out). A PR stays open only on Dan's own answer to the `leave_pr_open`
-tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open (why)?" with
-Leave it open or Merge it, and records only his Leave it open, against the repository, number and
+tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open, or merge it?"
+with Leave it open or Merge it, and records only his Leave it open, against the repository, number and
 that head; winding down then lists the PR as left open by his choice (in the turn end refusal and
 the finish toast) rather than as outstanding, and a push after his answer makes it outstanding again
 until he is asked again. A PR closed without merging (#1033) is outstanding until it is merged or
@@ -11775,7 +11775,7 @@ shared polling budget (#1482) and is asked once a session; one that fails is ask
 minute's check or a turn end only after a minute, then the polling library's doubled wait up to ten
 minutes while it keeps failing, while `leave_pr_open` asks it again at once (#1777). Only then does
 the same tool ask "Leave PR #N in owner/name closed without merging, as its closing comment names
-PR #M ("the comment")?" with Leave it closed or Reopen it, and with no recorded reason it asks
+PR #M ("the comment"), or reopen it?" with Leave it closed or Reopen it, and with no recorded reason it asks
 nothing and says to reopen and finish the PR. It records only his Leave it closed, by repository and
 number with no head (a closed PR merges nothing until reopened), with that reason; winding down then
 lists it as left closed by his choice, and once reopened it is an open PR again, outstanding until
@@ -11817,7 +11817,7 @@ branch is the session's own only once it or one of its agents created
 it, committed to it or pushed it (#1074); a branch the checkout merely sat on (a shared primary
 checkout, say) has no PR or cleanup of the session's to finish, and only its uncommitted work
 counts, as on the default branch. The `leave_branch` tool asks Dan "Leave the branch X in owner/name
-as it is (why)?" with Leave it as it is or Clean it up, and records only the first, by repository
+as it is, or clean it up?" with Leave it as it is or Clean it up, and records only the first, by repository
 and branch: winding down then stops waiting for that branch to be deleted here or a worktree on it
 to go, and for the uncommitted files his question named, while a change to any other file asks again
 and the branch on GitHub is still deleted. On the session's own branch with no PR, his answer
@@ -11829,7 +11829,23 @@ here holds as any merged PR's branch does. Uncommitted work is named by its file
 commit it starts only on Dan's answer to `open_cleanup_branch` (#1051), which names the files git
 status lists and records only his Open it: that branch may then start once, by `git switch -c` or
 `git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
-refused. GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
+refused. Each of these three questions (`leave_pr_open`, `leave_branch`, `open_cleanup_branch`) is
+asked only with the session's recommendation (#3966, after one of them took Dan three rounds on
+2026-11-30, two answered in his own words): the call passes `recommend`, one of the question's own
+answers, and `reason`, at most 160 characters, and a call without them is refused in words that
+say what to pass, so cleaning up or merging is recommended as readily as leaving. The question
+shows the state the tool read itself from git and GitHub when it was asked, never the call's account
+of it (whether the branch is on this Mac and where it is checked out, the files not committed, the
+commits not pushed, the pull request and its state, and a fact that could not be read said as not
+read, never as nothing), then the recommended answer with its reason, then one line per answer
+saying what it does to the branch on this Mac, its worktree and the branch on GitHub. The
+recommended answer is drawn first and marked "(Recommended)". An answer in Dan's own words is a
+choice of neither answer: nothing is recorded, an earlier answer about that branch or PR is
+withdrawn, and the session is told he has not answered, with his words, so it answers him and asks
+again. A question the dialog would not show whole is not asked, and the session is told why; while
+he is asleep the question is noted in one line with the recommendation. The turn end refusal names
+each tool with "with the answer you recommend and why". The rules are in `hooks/branchasked.ts`.
+GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
 minute's check asks again about a PR once a wait has passed that starts at a minute and doubles to
 ten while its answer has not moved (the doubling is the one polling policy's,
 `hooks/lib/gh-poll.sh`, within winding down's own ten minutes, and each read takes a look from the

@@ -414,8 +414,10 @@ export const filesSaid = (files: readonly string[]) =>
 /** The tools that answer for uncommitted work while winding down, as the finish check and refusal name them. */
 export const CLEANUP_TOOL = 'mcp__scope-modes__open_cleanup_branch'
 export const LEAVE_BRANCH_TOOL = 'mcp__scope-modes__leave_branch'
+/** How each of the questions about a branch or a PR is asked: said wherever a refusal names one of their tools. */
+export const WITH_RECOMMENDATION = 'with the answer you recommend and why'
 const uncommitted = (files: readonly string[]) =>
-  `there are uncommitted changes (${filesSaid(files)}): commit them on a branch Dan agrees to (${CLEANUP_TOOL}), or ask him whether to leave them (${LEAVE_BRANCH_TOOL})`
+  `there are uncommitted changes (${filesSaid(files)}): commit them on a branch Dan agrees to (${CLEANUP_TOOL}), or ask him whether to leave them (${LEAVE_BRANCH_TOOL}), each asked ${WITH_RECOMMENDATION}`
 
 /** A card's state, as is it live keeps it (its contract's IsItLiveCard['state']). */
 export type DeployState = 'live' | 'deploying' | 'unconfirmed' | 'no-deploy'
@@ -465,7 +467,7 @@ export const outstanding = (r: Reading): string[] => {
     if (settledByDan(r)) return []
     if (!r.pr.head) return [`PR #${r.pr.number}'s latest commit could not be read, so Dan's choice to leave it open cannot be matched to it`]
     // His answer was about the commits he was asked about, never ones pushed since.
-    return [`PR #${r.pr.number} has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open)`]
+    return [`PR #${r.pr.number} has new commits since Dan chose to leave it open: merge it, or ask him again (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION})`]
   }
   if (r.pr.state === 'CLOSED') {
     if (settledByDan(r)) return []
@@ -482,9 +484,9 @@ export const outstanding = (r: Reading): string[] => {
     // His answer to leave it open was about an open PR, so it settles nothing once closed. Dan would
     // rather merge it (#1767), so he is asked only on a recorded reason it will never merge.
     const n = r.pr.neverMerge
-    if (n) return [`PR #${r.pr.number} was closed without merging, and ${neverMergeSaid(n)}: ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open)${notKept}`]
+    if (n) return [`PR #${r.pr.number} was closed without merging, and ${neverMergeSaid(n)}: ask Dan whether to leave it closed (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION})${notKept}`]
     return [
-      `PR #${r.pr.number} was closed without merging: reopen it (gh pr reopen ${r.pr.number}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said${notKept}`,
+      `PR #${r.pr.number} was closed without merging: reopen it (gh pr reopen ${r.pr.number}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, ${WITH_RECOMMENDATION}) only when he said earlier that another PR superseded it, passing his words as dan_said${notKept}`,
     ]
   }
   const d = r.deploy

@@ -1198,8 +1198,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   and he chose both times to leave a partner repository's PR for its reviewer, and winding down
   still refused every turn end. The one way a PR stays open is Dan's own answer to the mod's
   `leave_pr_open` tool, never a reading of anything else: it reads the PR's head commit first, asks
-  "Leave PR #N in owner/name open (why)? Winding down stops waiting on it until it is pushed to
-  again." with Leave it open or Merge it, and records only his Leave it open, as `leftOpen` (the
+  "Leave PR #N in owner/name open, or merge it?" (the question as #3966 below draws it) with Leave
+  it open or Merge it, and records only his Leave it open, as `leftOpen` (the
   repository, number, that head and why). The finish check matches each PR it reads against that
   record by repository and number and compares its head: the same head is settled, said apart as
   "Left open by Dan's choice" in the turn end refusal and the finish toast; a new head is
@@ -1269,7 +1269,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   sat on is read as the default branch is: no PR is looked up for it, its branch and worktree are
   not asked to go, its uncommitted work still counts, and the check follows the session onto a
   branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch X in owner/name as
-  it is (why)?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
+  it is, or clean it up?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
   branch, and settles the branch here and a worktree on it, and the uncommitted files the question
   named when the session's checkout is on it; a change to any other file asks again, as a push asks
   again about a PR left open. The branch on GitHub is not covered, since it holds no checkout. The
@@ -1279,7 +1279,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   and refused the branch to commit it on, so it could finish only with Dan turning it off ("we
   should probably have a bypass for situations like this"). Uncommitted work is now named by its
   files, the refusal naming both ways out. The `open_cleanup_branch` tool asks Dan "Open the branch
-  X to commit <every file git status names> (why)?" with Open it or Do not, only while winding down
+  X to commit N files this session wrote, or not?", naming every one of those files below it, with
+  Open it or Do not, only while winding down
   and only when something is uncommitted, and records only Open it, with the checkout and the files.
   That branch may then start once, by `git switch -c` or `git checkout -b` (which carry the changes
   onto it; `git branch` and a new worktree leave them behind, so stay refused), while nothing
@@ -1287,6 +1288,28 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   is used up, and the start toasted, only once the checkout is on that branch after the call ran, so
   a call refused beneath this mod or a switch that failed keeps it. Any other branch is refused as
   before, and one he agreed to with other files changed since is refused naming them.
+- The three questions carry a recommendation and say what each answer does (#3966). On 2026-11-30
+  `leave_branch` asked Dan about a branch that was committed and pushed, with no pull request. The
+  question had no place for a recommendation (its one free text was worded as the reason for
+  leaving), did not say what state the branch was in and did not say what either answer does, so it
+  took him three rounds, two of them answered in his own words ("you should give me a
+  recommendation", "can you commit it without merging to main?"). `leave_pr_open`, `leave_branch`
+  and `open_cleanup_branch` now ask through one module, `hooks/branchasked.ts`. A call passes
+  `recommend`, one of the question's own answers, and `reason` (at most 160 characters); a call
+  without them is refused in words that say what to pass, the stricter of the issue's two choices,
+  so a question never reaches him without one. The tool reads the state itself when it asks (git
+  for the branch on this Mac, its worktree, its uncommitted files and the commits GitHub lacks,
+  asked of GitHub and never of the last fetch; GitHub for the pull request, since a squash merge
+  leaves a merged branch no ancestor of main), and a fact it could not read is said as not read,
+  never as nothing. Each answer's line is worded from that state by the rules the finish check
+  applies, so it names what is deleted and where. The dialog draws a mod's answers with no
+  description under them, so those lines are in the question, and the recommended answer is drawn
+  first with "(Recommended)" in its label. An answer in his own words is a choice of neither
+  answer: it still withdraws an earlier answer (the stricter side for the finish check), and the
+  session is told he has not answered, with his words, where it was once told he "did not choose",
+  which read as a no. A question that would pass the dialog's limits counts the files without
+  naming them, and one that still does not fit is not asked. Not built: an answer that deletes a
+  branch on this Mac and keeps it on GitHub when it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,

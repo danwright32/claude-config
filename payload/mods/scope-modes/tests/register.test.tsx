@@ -856,6 +856,8 @@ const FINALIZE = [
   /A PR stays open only on Dan's own answer to mcp__scope-modes__leave_pr_open/,
   // #1033, #1767 and #3779: a PR closed without merging is finished, and left closed only on his own answer.
   /A PR closed without merging is reopened and finished, as Dan would rather merge it, and left closed only on his own answer: his pick of an answer to close it unmerged in a picker that named it, with nothing more asked, or his answer to the same tool, asked only when its closing comment or his own earlier answer names the PR that superseded it/,
+  // #3966: each of the three questions is asked with a recommendation, and his own words are answered, never taken as a choice.
+  /Each of those three tools is called with the answer you recommend and why \(recommend, one of the question's own answers, and reason\): recommend merging or cleaning up as readily as leaving, and when Dan answers in his own words, answer what he wrote and ask him again\./,
   // #1812: every issue the session worked is finished, its owed verification included, and no way
   // out is offered; only new work is refused.
   /Every issue this session worked is finished, the verification its fix still owes included \(a live check, a measurement, a follow up PR the fix needs\)/,
@@ -971,7 +973,7 @@ test('a PR Dan chose to leave open settles winding down and is listed as left op
   expect(w.runs.some(a => a.join(' ') === 'gh pr view 31 --repo o/r --json number,state,url,headRefOid,headRefName,closedAt,comments')).toBe(true)
   // Pushed to since he chose: not carried over to commits he never saw.
   w.o.gh = { ...merged(), others: [openPr(31, 'bbb2222')] }
-  expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: PR #31 has new commits since Dan chose to leave it open: merge it, or ask him again \(mcp__scope-modes__leave_pr_open\)\./)
+  expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: PR #31 has new commits since Dan chose to leave it open: merge it, or ask him again \(mcp__scope-modes__leave_pr_open, with the answer you recommend and why\)\./)
   await clock.advance(MIN)
   expect(w.toasts).toEqual([])
   expect(lastModes(w)).toEqual(['WINDING DOWN'])
@@ -1157,7 +1159,7 @@ const CLOSED_REC = { recommend: 'Leave it closed', reason: WHY_CLOSED }
 const closedAsked = (n: number, as: string, recommends = `"Leave it closed": ${WHY_CLOSED}`) =>
   prAsked(`Leave PR #${n} in o/r closed without merging, as ${as}, or reopen it?`, n, 'closed without merging', recommends, CLOSED_ANSWERS_SAID)
 const CLOSED_LEFT = (n: number) =>
-  new RegExp(`PR #${n} was closed without merging, and its closing comment names PR #716 \\("Replaced by #716\\."\\): ask Dan whether to leave it closed \\(mcp__scope-modes__leave_pr_open\\)`)
+  new RegExp(`PR #${n} was closed without merging, and its closing comment names PR #716 \\("Replaced by #716\\."\\): ask Dan whether to leave it closed \\(mcp__scope-modes__leave_pr_open, with the answer you recommend and why\\)`)
 
 test('a PR closed without merging that Dan chose to leave closed settles winding down from the next turn, and his answer settles no other PR (#1033)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...cleaned, verdict: { state: 'live', at: T0 }, created: 'https://github.com/o/r/pull/711\n', ask: 'Leave it closed' })
@@ -1245,7 +1247,7 @@ test('only his "Leave it closed" settles a closed PR: Reopen it or anything type
 // reopened and finished, and Dan is asked only on a recorded reason it will never merge: a closing
 // comment, or his own earlier words, naming a PR GitHub confirms is one, quoted in the question.
 const REOPEN = (n: number) =>
-  `PR #${n} was closed without merging: reopen it (gh pr reopen ${n}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said`
+  `PR #${n} was closed without merging: reopen it (gh pr reopen ${n}) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, with the answer you recommend and why) only when he said earlier that another PR superseded it, passing his words as dan_said`
 const NO_REASON = (n: number, dan: string) =>
   `PR #${n} in o/r has no recorded reason it will never merge (no closing comment names the PR that superseded it, and ${dan}), so Dan was not asked and nothing was recorded: reopen it (gh pr reopen ${n} --repo o/r) and finish it, as he would rather merge it.`
 
@@ -6652,7 +6654,7 @@ test('winding down with uncommitted work refuses a new branch until Dan agrees t
   expect(w.tools).toContain('open_cleanup_branch')
   await command($ as never, 'winddown')
   const block = (await stop($ as never)).block ?? ''
-  expect(block).toContain(`there are uncommitted changes (${READINGS}): commit them on a branch Dan agrees to (mcp__scope-modes__open_cleanup_branch), or ask him whether to leave them (mcp__scope-modes__leave_branch)`)
+  expect(block).toContain(`there are uncommitted changes (${READINGS}): commit them on a branch Dan agrees to (mcp__scope-modes__open_cleanup_branch), or ask him whether to leave them (mcp__scope-modes__leave_branch), each asked with the answer you recommend and why`)
   // Refused before he answers, and the refusal names the way through.
   expect(await call($ as never, bash('git switch -c chore/readings'))).toMatch(/^Blocked: winding down, so this did not start a new branch\..*mcp__scope-modes__open_cleanup_branch/)
   const r = await call($ as never, cleanupAsk('chore/readings'))
