@@ -439,7 +439,7 @@ def judge(a):
         no_count = ""
         if size["large"]:
             no_count = (" No count and summary is asked in its place: that question is kept for a sweep (more than %d rows of "
-                        "%d characters of rules and SHORT lines), and an answer to one does not cover these entries."
+                        "%d characters of count line, rules and SHORT lines), and an answer to one does not cover these entries."
                         % (SWEEP_ROWS, SWEEP_COLUMNS))
         return {"verdict": "refuse", "reason": head + " The lesson picker cannot be put for it: a rule or SHORT line of these "
                 "entries would not reach Dan as written (%s), and he approves only text he can read.%s Reword that entry on the "
