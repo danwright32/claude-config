@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Starting load and growth of subagent runs by agent type, from their own transcripts (claude-config#3389).
+
+    python3 -I tools/builder-load.py --since ISO_UTC [--until ISO_UTC] [--root DIR] [--runs]
+    python3 -I tools/builder-load.py --since type [--before-days N] [--type-file FILE]
+
+'--since type' starts the window when the builder type file (default ~/.claude/agents/builder.md)
+was written; with '--before-days N' it measures the N days before that instead (the other arm,
+when too few general purpose runs came after). No such file prints NO BUILDER TYPE and exits 1.
+
+Read only. Reads <root>/<project>/<session>/subagents/agent-*.jsonl (root default
+~/.claude/projects) and the agent-*.meta.json beside each, whose agentType names the run's type; a
+run with no readable type is counted as untyped on the FILES line and reported as "(untyped)".
+Prints only counts, tokens, types, models and dates: never a path, a project name (claude-config
+excepted, the rest printed as other-1, other-2 and so on), a session id or any transcript text.
+Exits 1 when no run in the window was measured, so an empty report is never read as zero.
+
+A run belongs to the window when its first timestamped line falls in it, from --since inclusive to
+--until exclusive, compared as text in UTC. Requests are counted once
+per message.id, the last line's usage winning; '<synthetic>' lines are not requests. A request's
+tokens are input + cache read + cache write. The starting load is the first request's tokens.
+
+Growth checks, per run:
+- payload: the first tool call that touches a file under payload/ (Read, Edit, Write, NotebookEdit,
+  Grep or Glob naming such a path, or a shell command naming payload/ other than a git object path
+  'rev:payload/'). The jump is the next request's tokens minus this request's.
+- claude_md: the first tool call that reads a CLAUDE.md outside payload/ (Read naming it, or a
+  shell command naming CLAUDE.md). Same jump.
+- reload: an 'instructions' attachment after the run's first request (rule files loaded mid run).
+Outcome: a SubagentHandback call; 'context line' in the hand back text or the last text written;
+the context notice ('past the context line') among the run's attachments.
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import statistics
+import sys
+from collections import Counter, defaultdict
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "payload", "hooks", "lib"))
+import context_size  # noqa: E402
+
+BASH_PAYLOAD = re.compile(r"(?<![:\w/.-])(?:[\w./~-]*/)?payload/")
+FILE_TOOLS = ("Read", "Edit", "Write", "NotebookEdit", "MultiEdit")
+STOPPED = re.compile(r"(stop\w*|hand\w* back)\s+(at|on reaching|near)\s+(the\s+|my\s+|its\s+)?context line")
+# Work above the first request, judged at the hook's own line so the two never disagree.
+LINE = context_size.DEFAULT_LINE
+TYPE_FILE = "~/.claude/agents/builder.md"
+
+
+def med(xs):
+    return int(statistics.median(xs)) if xs else 0
+
+
+def touches_payload(name, inp):
+    if not isinstance(inp, dict):
+        return False
+    if name in FILE_TOOLS:
+        return "/payload/" in str(inp.get("file_path") or inp.get("notebook_path") or "")
+    if name in ("Grep", "Glob"):
+        # A Glob pattern is a path; a Grep pattern is a regular expression searched for, never a path.
+        return "/payload/" in str(inp.get("path") or "") or (name == "Glob" and "payload/" in str(inp.get("pattern") or ""))
+    if name == "Bash":
+        return bool(BASH_PAYLOAD.search(str(inp.get("command") or "")))
+    return False
+
+
+def reads_claude_md(name, inp):
+    if not isinstance(inp, dict):
+        return False
+    if name == "Read":
+        fp = str(inp.get("file_path") or "")
+        return fp.endswith("/CLAUDE.md") and "/payload/" not in fp
+    if name == "Bash":
+        c = str(inp.get("command") or "")
+        return "CLAUDE.md" in c and "payload/CLAUDE.md" not in c
+    return False
+
+
+def read_run(path):
+    order, usage, req_of_line = [], {}, []
+    first_ts = last_ts = None
+    payload_at = claude_at = None
+    edited = False
+    handback_text = None
+    last_text = ""
+    notice = False
+    brief_chars = None
+    reload_after_first = 0
+    with open(path) as fh:
+        for line in fh:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            ts = d.get("timestamp")
+            if ts:
+                first_ts = first_ts or ts
+                last_ts = ts
+            if d.get("type") == "attachment":
+                a = d.get("attachment") or {}
+                if a.get("type") == "instructions" and order:
+                    reload_after_first += 1
+                if "Context line (claude-config#1960" in line or "past the context line" in line:
+                    notice = True
+                continue
+            m = d.get("message")
+            if isinstance(m, dict) and m.get("role") == "user" and brief_chars is None:
+                c = m.get("content")
+                if isinstance(c, str):
+                    brief_chars = len(c)
+                elif isinstance(c, list):
+                    brief_chars = sum(len(b.get("text", "")) for b in c if isinstance(b, dict) and b.get("type") == "text")
+            if not isinstance(m, dict) or m.get("role") != "assistant" or m.get("model") == "<synthetic>":
+                continue
+            u = m.get("usage") or {}
+            mid = m.get("id") or d.get("uuid")
+            if mid not in usage:
+                order.append(mid)
+            usage[mid] = (
+                int(u.get("input_tokens") or 0),
+                int(u.get("cache_read_input_tokens") or 0),
+                int(u.get("cache_creation_input_tokens") or 0),
+                m.get("model"),
+            )
+            k = mid
+            c = m.get("content")
+            if isinstance(c, list):
+                text = ""
+                for b in c:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "tool_use":
+                        name, inp = b.get("name"), b.get("input")
+                        if payload_at is None and touches_payload(name, inp):
+                            payload_at = k
+                        if claude_at is None and reads_claude_md(name, inp):
+                            claude_at = k
+                        if name in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
+                            edited = True
+                        if name == "SubagentHandback":
+                            handback_text = json.dumps(inp)
+                    elif b.get("type") == "text":
+                        text += b.get("text", "")
+                if text.strip():
+                    last_text = text
+    kept = [i for i in order if sum(usage[i][:3]) > 0]
+    pos = {mid: n for n, mid in enumerate(kept)}
+    reqs = [usage[i] for i in kept]
+    totals = [a + b + c for a, b, c, _ in reqs]
+
+    def jump(mid):
+        k = pos.get(mid)
+        if k is None or k + 1 >= len(totals):
+            return None
+        return totals[k + 1] - totals[k]
+
+    steps = [totals[i + 1] - totals[i] for i in range(len(totals) - 1)]
+    return {
+        "first_ts": first_ts, "last_ts": last_ts, "reqs": reqs, "totals": totals,
+        "payload_at": payload_at, "payload_jump": jump(payload_at),
+        "claude_at": claude_at, "claude_jump": jump(claude_at), "edited": edited,
+        "median_step": med(steps),
+        "handback": handback_text is not None,
+        "ctx_in_report": "context line" in ((handback_text or "") + " " + last_text).lower(),
+        "stopped_at_line": bool(STOPPED.search(((handback_text or "") + " " + last_text).lower())),
+        "notice": notice, "reload": reload_after_first,
+        "model": reqs[0][3] if reqs else None,
+        "brief_chars": brief_chars or 0,
+    }
+
+
+def main(argv):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"))
+    ap.add_argument("--since", required=True)
+    ap.add_argument("--until", default="9999")
+    ap.add_argument("--runs", action="store_true", help="also print one row per run (counts only)")
+    ap.add_argument("--before-days", type=float, default=None,
+                    help="with --since type: measure the N days BEFORE the type was written instead")
+    ap.add_argument("--type-file", default=TYPE_FILE,
+                    help="with --since type: the builder type file whose time starts the window")
+    a = ap.parse_args(argv)
+    if a.since == "type":
+        # The time this Mac's builder type was written, from its file, in UTC.
+        try:
+            mt = os.path.getmtime(os.path.expanduser(a.type_file))
+        except OSError:
+            # A path given to --type-file is not printed, since output never carries a path.
+            print("NO BUILDER TYPE: %s is not on this Mac"
+                  % (TYPE_FILE if a.type_file == TYPE_FILE else "the file given to --type-file"))
+            return 1
+        written = datetime.datetime.fromtimestamp(mt, datetime.timezone.utc)
+        print("BUILDER_TYPE_WRITTEN\t%s UTC" % written.strftime("%Y-%m-%dT%H:%M:%S"))
+        if a.before_days:
+            a.until = written.strftime("%Y-%m-%dT%H:%M:%S")
+            written -= datetime.timedelta(days=a.before_days)
+        a.since = written.strftime("%Y-%m-%dT%H:%M:%S")
+
+    paths = glob.glob(os.path.join(a.root, "*", "*", "subagents", "agent-*.jsonl"))
+    rows, untyped, empty, before, unreadable = [], 0, 0, 0, 0
+    for p in paths:
+        try:
+            r = read_run(p)
+        except OSError:
+            unreadable += 1
+            continue
+        if not r["first_ts"] or not (a.since <= r["first_ts"] < a.until):
+            before += 1
+            continue
+        try:
+            with open(p[: -len(".jsonl")] + ".meta.json") as fh:
+                meta = json.load(fh)
+        except (OSError, ValueError):
+            meta = {}
+        t = meta.get("agentType")
+        if not isinstance(t, str):
+            untyped += 1
+            t = "(untyped)"
+        if not r["reqs"]:
+            empty += 1
+            continue
+        proj = os.path.relpath(p, a.root).split(os.sep)[0].split("--claude-worktrees")[0]
+        r.update(type=t, finished=meta.get("finished") is True, session=p.split(os.sep)[-3],
+                 project="claude-config" if proj.endswith("claude-config") else proj, path=p)
+        rows.append(r)
+
+    projects = sorted({r["project"] for r in rows if r["project"] != "claude-config"})
+    alias = {p: "other-%d" % (i + 1) for i, p in enumerate(projects)}
+    alias["claude-config"] = "claude-config"
+    print("WINDOW\tsince=%s\tuntil=%s" % (a.since, a.until))
+    print("FILES\ttranscripts=%d\toutside_window=%d\tunreadable=%d\tin_window_no_requests=%d\tin_window_measured=%d\tuntyped=%d"
+          % (len(paths), before, unreadable, empty, len(rows), untyped))
+
+    by = defaultdict(list)
+    for r in rows:
+        by[r["type"]].append(r)
+    for t, rs in sorted(by.items(), key=lambda kv: -len(kv[1])):
+        fin = [r for r in rs if r["finished"]]
+        firsts = [r["totals"][0] for r in rs]
+        writes = [r["reqs"][0][2] for r in rs]
+        reads = [r["reqs"][0][1] for r in rs]
+        print("\nTYPE\t%s\truns=%d\tfinished=%d\tsessions=%d\tprojects=%d\tmodels=%s"
+              % (t, len(rs), len(fin), len({r["session"] for r in rs}), len({r["project"] for r in rs}),
+                 dict(Counter(r["model"] for r in rs))))
+        print("START\tmedian=%d\tleast=%d\tmost=%d\tmedian_cache_write=%d\tmedian_cache_read=%d\tmedian_uncached=%d"
+              "\tbrief_chars_median=%d\tbrief_chars_least=%d\tbrief_chars_most=%d"
+              % (med(firsts), min(firsts), max(firsts), med(writes), med(reads), med([r["reqs"][0][0] for r in rs]),
+                 med([r["brief_chars"] for r in rs]), min(r["brief_chars"] for r in rs), max(r["brief_chars"] for r in rs)))
+        bx = [r["brief_chars"] for r in rs]
+        if len(rs) >= 3 and len(set(bx)) > 1:
+            fit = statistics.linear_regression(bx, firsts)
+            print("START_FIT\tstart = %.0f + %.3f x brief_chars\t(least squares over %d runs; the intercept is the load with no brief)"
+                  % (fit.intercept, fit.slope, len(rs)))
+        for mdl in sorted({r["model"] for r in rs}):
+            xs = [r["totals"][0] for r in rs if r["model"] == mdl]
+            print("START_BY_MODEL\t%s\truns=%d\tmedian=%d\tleast=%d\tmost=%d" % (mdl, len(xs), med(xs), min(xs), max(xs)))
+        for pj in sorted({r["project"] for r in rs}):
+            xs = [r["totals"][0] for r in rs if r["project"] == pj]
+            print("START_BY_PROJECT\t%s\truns=%d\tmedian=%d" % (alias[pj], len(xs), med(xs)))
+        if fin:
+            tot = sum(sum(r["totals"]) for r in fin)
+            floor = sum(r["totals"][0] * len(r["totals"]) for r in fin)
+            print("FINISHED_RUNS\trequests_median=%d\tpeak_median=%d\tpeak_most=%d\tinput_total=%d\tstart_reread=%d\tstart_share=%.0f%%"
+                  % (med([len(r["totals"]) for r in fin]), med([max(r["totals"]) for r in fin]),
+                     max(max(r["totals"]) for r in fin), tot, floor, 100.0 * floor / tot if tot else 0))
+        pj = [r["payload_jump"] for r in rs if r["payload_jump"] is not None]
+        cj = [r["claude_jump"] for r in rs if r["claude_jump"] is not None]
+        print("GROWTH\tpayload_touch_runs=%d\tpayload_jump_median=%d\tpayload_jump_most=%d\tpayload_jump_ge_20000=%d"
+              "\tclaude_md_read_runs=%d\tclaude_md_jump_median=%d\tclaude_md_jump_most=%d\tclaude_md_jump_ge_20000=%d"
+              "\truns_median_step=%d\tinstructions_reloaded_runs=%d\tedit_runs=%d\tedit_runs_without_claude_md_read=%d"
+              "\ttotal_requests_finished=%d"
+              % (len(pj), med(pj), max(pj) if pj else 0, sum(1 for x in pj if x >= 20000),
+                 len(cj), med(cj), max(cj) if cj else 0, sum(1 for x in cj if x >= 20000),
+                 med([r["median_step"] for r in rs]), sum(1 for r in rs if r["reload"]),
+                 sum(1 for r in rs if r["edited"]), sum(1 for r in rs if r["edited"] and r["claude_at"] is None),
+                 sum(len(r["totals"]) for r in rs if r["finished"])))
+        print("OUTCOME\thanded_back=%d\tcontext_line_in_report=%d\tstopped_at_line_in_report=%d\tcontext_notice_seen=%d"
+              "\twork_over_%d=%d\tnot_finished=%d"
+              % (sum(1 for r in fin if r["handback"]), sum(1 for r in fin if r["ctx_in_report"]),
+                 sum(1 for r in fin if r["stopped_at_line"]), sum(1 for r in rs if r["notice"]),
+                 LINE, sum(1 for r in rs if max(r["totals"]) - r["totals"][0] > LINE), len(rs) - len(fin)))
+        if a.runs:
+            for i, r in enumerate(sorted(rs, key=lambda r: r["first_ts"])):
+                print("RUN\t%s\t%d\t%s\t%s\t%s\tfirst=%d\twrite=%d\tread=%d\treqs=%d\tpeak=%d\tpayload_jump=%s\tclaude_jump=%s\tstep=%d\thandback=%s\tfinished=%s"
+                      % (t, i, r["first_ts"][:16], alias[r["project"]], r["model"], r["totals"][0], r["reqs"][0][2],
+                         r["reqs"][0][1], len(r["totals"]), max(r["totals"]), r["payload_jump"], r["claude_jump"],
+                         r["median_step"], r["handback"], r["finished"]))
+    # Hand control: for the first run of each type, the first assistant line of the file as written
+    # (no message id grouping, no filtering) against the figure above.
+    for t, rs in sorted(by.items()):
+        r = min(rs, key=lambda r: r["first_ts"])
+        with open(r["path"]) as fh:
+            for line in fh:
+                try:
+                    m = json.loads(line).get("message")
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and m.get("role") == "assistant":
+                    u = m.get("usage") or {}
+                    raw = sum(int(u.get(k) or 0) for k in
+                              ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                    print("HAND_CHECK\t%s\tfirst run %s\traw_first_line=%d\tscript=%d\t%s"
+                          % (t, r["first_ts"][:16], raw, r["totals"][0], "same" if raw == r["totals"][0] else "DIFFERENT"))
+                    break
+    print("\nEND")
+    return 0 if rows else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
