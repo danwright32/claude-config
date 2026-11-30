@@ -3081,11 +3081,9 @@ because that question asks both readings itself. Who is which is no longer a lis
 with no call to `ps_base_readings` before it. The functions that do ask which reading the run is
 are few, the suite holds their names, and each has rows in a checkout where the readings differ.
 
-What the config settings showed is also gone with the tree: the new code compares names and commit
-ids and never text a diff printed. The git calls it makes are `symbolic-ref`, `rev-parse`,
-`merge-base`, `for-each-ref` and `rev-list`, none of which reads a diff setting, colour or an
-attribute. A gate's own diff of a range is as it was on main in both runs, so under any setting
-the run by short names prints what main's gate prints.
+What the config settings showed is also gone with the tree: the new code compares names and the
+ids git answers with, and never text a diff printed. A gate's own diff of a range is as it was on
+main in both runs, so under any setting the run by short names prints what main's gate prints.
 
 ## What native path scoped rules do at user level
 
