@@ -1607,7 +1607,7 @@ PY
   # quotes of its own on another, in a subshell after a line that settles the question: a lookup
   # that reads a line's quotes from the line's start for each mention does the square of the
   # mentions, on lines the reading it stands in front of never comes to.
-  # A fourth follows a local with 80 lines `[ -n x ] || out=..`, each of which settles the local
+  # A fourth follows a local with 2 * N lines `[ -n x ] || out=..`, each of which settles the local
   # and so is a span of its own that reaches one line of the name: a lookup that tries each line
   # against each span does the square of those lines.
   # A fifth puts 120 functions on one line, a local of one name in each, and a sixth gives 60
