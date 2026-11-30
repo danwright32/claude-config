@@ -211,9 +211,9 @@ cd "$repo_dir" 2>/dev/null || exit 0
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
 # reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 120 seconds, the 110 of the gate's own finish line
-# (TESTS_DEADLINE) and 10 past it to say what it found, and the run by full names always starts
-# with that much left.
+# limit holds two runs: one may take 120 seconds (settings, not measured), the 110 of the gate's
+# own finish line (TESTS_DEADLINE) and 10 past it to say what it found, and the run by full names
+# always starts with that much left.
 PS_BASE_RUN=120
 ps_base_readings "$payload" 250
 

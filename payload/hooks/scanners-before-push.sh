@@ -507,9 +507,9 @@ cd "$repo_dir" 2>/dev/null || exit 0
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
 # reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 180 seconds, the 160 of the hard stop over the run and 20 for
-# what happened before its clock started, and the run by full names always starts with that much
-# left. Each of those runs is this gate again, so the marker against a nested push is cleared for
+# limit holds two runs: one may take 180 seconds (settings, not measured), the 160 of the hard stop
+# over the run and 20 for what happened before its clock started, and the run by full names always
+# starts with that much left. Each of those runs is this gate again, so the marker against a nested push is cleared for
 # them as it is for the supervised run, and each sets it again for what it starts.
 PS_BASE_RUN=180
 SCANNERS_GATE_RUNNING= ps_base_readings "$payload" 370

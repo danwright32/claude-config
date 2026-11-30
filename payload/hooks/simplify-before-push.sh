@@ -102,8 +102,9 @@ cd "$repo_dir" 2>/dev/null || exit 0
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
 # reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 120 seconds, the 90 of the model call (JUDGE_TIMEOUT) and 30
-# for the rest of the gate, and the run by full names always starts with that much left.
+# limit holds two runs: one may take 120 seconds (settings, not measured), the 90 of the model call
+# (JUDGE_TIMEOUT) and 30 for the rest of the gate, and the run by full names always starts with
+# that much left.
 PS_BASE_RUN=120
 ps_base_readings "$payload" 250
 

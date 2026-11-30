@@ -515,7 +515,8 @@ if [ "$tc" -ge 500 ] && [ "$tc" -le 800 ]; then ok; else no "the seconds a hook 
 # ---- 5e. a gate whose time limit holds two full runs ----
 # Such a gate says how long one run may take (PS_BASE_RUN). The run by short names is then stopped
 # while that much is still left, so the run by full names always starts with a full run's time.
-# The clock is set in every row but the two that wait for a stop, which wait 3 seconds each.
+# The clock is set in every row but the two that wait for a stop, which wait 3 seconds each (set
+# by the row, not measured).
 rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=118
 is "$RC $LOG" "0 ran short,ran full," "a run by short names that took 118 of the 120 seconds one run may take leaves the run by full names to be made, and both allowing allows"
 is "$(told short)" "$(( 250 - back - 120 - back ))" "of 250 seconds for two runs of 120, the run by short names is told what is left less what is kept for the other"

@@ -131,8 +131,9 @@ branch="$MT_PUSH_GATE_BRANCH"
 
 # Where the base of this push reads two ways, it is judged under each, in a run of this hook per
 # reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 150 seconds, the 100 of the wait for the review and 50 for the
-# rest of the gate, and the run by full names always starts with that much left.
+# limit holds two runs: one may take 150 seconds (settings, not measured), the 100 of the wait for
+# the review and 50 for the rest of the gate, and the run by full names always starts with that
+# much left.
 PS_BASE_RUN=150
 ps_base_readings "$payload" 310 "$top"
 
