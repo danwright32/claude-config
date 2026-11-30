@@ -1393,8 +1393,8 @@ underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 
 a status line whose only number is such a path tail or anchor is still counted as skipped (exit
 4), since what is left of it is a bare `#N`. What a Markdown link points at (a file, a page, an
 anchor), with its title, is never a reference: an inline link's or an image's target (`[text](target "title")`), and a reference definition's
-(`[label]: target "title"`, on a line that starts with the label; a list item or a footnote shaped
-like one is read as prose). The one exception is a github.com pull or issues link, which is a
+(`[label]: target "title"`, on a line that starts with the label, with or without a space after
+the colon; a list item or a footnote shaped like one is read as prose). The one exception is a github.com pull or issues link, which is a
 reference wherever it stands. The link's text is read like the rest of the line. Anything else
 shaped like `owner/repo#N` is taken for a reference, printed, and looked up. A bare `#N`, `PR N` or
 `repo#N` is never looked up in a guessed repository: those lines are skipped and listed by number.

@@ -26,7 +26,8 @@
 # but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What a Markdown
 # link points at, with its title, is never a reference unless it is a github.com pull or issues
 # link: an inline link's or an image's target, or a reference definition's ([label]: target on a
-# line that starts with the label). The link's text is read. GitHub is asked once per distinct
+# line that starts with the label, with or without a space after the colon). The link's text is
+# read. GitHub is asked once per distinct
 # reference, never once per line. A status word with no number, or a number
 # with no status word, is not a pair and is passed over. A status about anything else (a missing
 # file, a vendor's check) is not GitHub's to confirm, yet on a line that also names a reference it
@@ -126,8 +127,9 @@ SHORT_RE='(^|[^[:alnum:]_./-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)#([0-9
 OTHER_URL_RE='https?://[^[:space:]<>()]+'
 LINK_TARGET_RE='[]][(][^)]*[)]'
 # A reference definition, [label]: target "title", only where the line starts with the label: a list
-# item shaped like one is prose, and a footnote ([^1]: ...) is prose too.
-LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:([[:space:]]+[^[:space:]"\'(][^[:space:]]*)?([[:space:]]+("[^"]*"|\'[^\']*\'|[(][^)]*[)]))?'
+# item shaped like one is prose, and a footnote ([^1]: ...) is prose too. Markdown needs no space
+# between the colon and the target.
+LINK_DEF_RE=$'^[[:space:]]*[[][^]^][^]]*[]]:([[:space:]]*[^[:space:]"\'(][^[:space:]]*)?([[:space:]]+("[^"]*"|\'[^\']*\'|[(][^)]*[)]))?'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 
