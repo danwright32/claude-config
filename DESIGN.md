@@ -3031,13 +3031,16 @@ The three objections, answered. Opting in: the call is one line per gate, and th
 every hook for a base reader with no such line before it, with that hook's own time limit, so a
 gate added without it fails a test. The judge asked twice: accepted, since it happens only where
 the readings differ. The time limit: the two runs share the gate's one limit, each stopped at what
-is left, and a run that is stopped is a refusal that says so. Each run is told what is left when it
-starts. Four gates whose one run can take most of a limit sized for one (the test gate, simplify,
+is left, and a run that is stopped is a refusal that says so. Each run is told where its stop is
+set. Four gates whose one run can take most of a limit sized for one (the test gate, simplify,
 the scanners gate and the lessons review gate) are registered with a limit that holds two full
 runs, Dan's answer of 2026-11-30, and say how long one run may take (`PS_BASE_RUN`): their run by
 short names is stopped while a full run's time is still left, so the run by full names always
 starts with it, and a refusal for time says which reading was not judged and that the limit holds
-two. The Linux sections gate has a budget of its own for its Linux run, and a budget longer than
+two. Their run by full names is stopped at a full run's time too, where that is less than all that
+is left: stopped at all that is left, a run that hung after a quick first run was refused beside
+the limit, and on a loaded Mac Claude Code ended the hook first, so the reader got its bare
+"timed out" in place of the gate's words. The Linux sections gate has a budget of its own for its Linux run, and a budget longer than
 what is left ends in the stop, which refuses a push on which nothing failed, so its run by full
 names takes its budget from that number. Its run by short names keeps the single run's budget: a
 shorter one would let through, as not judged, what a single run has time to see fail. So when the

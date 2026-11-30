@@ -5197,8 +5197,9 @@ Whatever a gate keeps of a push (the Linux gate's count, the test and simplify g
 push gate ledger) is written through `ps_keep`, which sets a reading's writes aside so that only
 the answering reading's are written: one push, one record. Both runs share the gate's one time
 limit, and a run that cannot be started or does not finish is a refusal that says so, never a pass,
-unless the other reading had already refused. Each run is told what is left of the limit when it
-starts (`ps_reading_seconds`), so a gate with a long wait of its own can end that wait itself
+unless the other reading had already refused. Each run is told where its stop is set
+(`ps_reading_seconds`: what is left of the limit when it starts, or less in a gate that keeps time
+for two runs, below), so a gate with a long wait of its own can end that wait itself
 instead of being stopped in it; the Linux sections gate does. Four gates whose one run can take
 most of a limit sized for one are registered with a limit that holds two, by Dan's answer of
 2026-11-30: the test gate and the simplify gate with 250 seconds (two runs of 120), the lessons
@@ -5206,7 +5207,12 @@ review gate with 310 (two of 150) and the scanners gate with 370 (two of 180), e
 seconds for the gate's own start and what is kept back for stopping a run. Each of those gates says
 how long one run may take (`PS_BASE_RUN`), which is its own budget for one judgement, unchanged,
 and what it keeps past that to say what it found. The run by short names is stopped while that
-much is still left, so the run by full names always starts with a full run's time, and both
+much is still left, so the run by full names always starts with a full run's time. The run by full
+names is stopped at a full run's time as well, where that is less than all that is left (and never
+at less than the run by short names had, unless less is left), so one that hangs after a quick run
+by short names is refused in the gate's own words while part of the limit is still to come; stopped
+at all that is left, its refusal fell beside the limit, where Claude Code can end the hook first
+and say only that it timed out. Both
 readings are always judged or the push is refused: a refusal for time says which reading was not
 judged and that the limit holds two full runs, so sending the push again when the Mac is less busy
 can help. The cost is that a push in such a checkout can wait up to twice as long, and that a

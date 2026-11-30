@@ -515,12 +515,48 @@ if [ "$tc" -ge 500 ] && [ "$tc" -le 800 ]; then ok; else no "the seconds a hook 
 # ---- 5e. a gate whose time limit holds two full runs ----
 # Such a gate says how long one run may take (PS_BASE_RUN). The run by short names is then stopped
 # while that much is still left, so the run by full names always starts with a full run's time.
-# The clock is set in every row but the two that wait for a stop, which wait 3 seconds each (set
-# by the row, not measured).
+# The run by full names is stopped at a full run's time too, where that is less than all that is
+# left, so one that hangs is refused in the gate's own words while part of the limit is still to
+# come. The clock is set in every row. A row that waits for a stop waits the few seconds the row
+# sets, never a measured time.
 rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=118
 is "$RC $LOG" "0 ran short,ran full," "a run by short names that took 118 of the 120 seconds one run may take leaves the run by full names to be made, and both allowing allows"
 is "$(told short)" "$(( 250 - back - 120 - back ))" "of 250 seconds for two runs of 120, the run by short names is told what is left less what is kept for the other"
-is "$(told full)" "$(( 250 - 118 - back ))" "and the run by full names is told what is left, which is more than the 120 a run may take"
+is "$(told full)" "$(( 250 - back - 120 - back ))" "and the run by full names is told as much as the run by short names was, which is more than the 120 a run may take, and not the few seconds more that are left"
+# What a run is told is where its stop is set (5d), so the number is when a run that hangs is
+# refused. After a run by short names that took 85 seconds (set by the row, not measured), all
+# that is left would end with the limit, and a full run's time ends well before it.
+rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=85
+is "$(told full)" "$(( 250 - back - 120 - back ))" "after a run by short names that took 85 seconds, the run by full names is stopped at a full run's time, not at the 162 seconds left"
+rm -f "$T/told"; echo 9 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=94
+is "$(told short)" "$(( 250 - 9 - back - 120 - back ))" "a gate that took 9 seconds to start has that much less for its run by short names"
+is "$(told full)" "$(( 120 + back ))" "and its run by full names still has what was kept for it, a full run's time and what is kept back, which is more than the run by short names had"
+# Every gate that keeps time for two, found by the line that says so, with the two numbers read
+# from its own file: started 9 seconds late and after a run by short names that took 85, a run by
+# full names that hangs has a full run's time and is stopped with what is kept back and 20
+# seconds more of the limit still to come (each number set by the row, not measured).
+gate_run() { sed -n 's/^PS_BASE_RUN=\([0-9][0-9]*\)$/\1/p' "$1"; }
+gate_handed() { sed -n 's/^\([A-Z_]*= \)*ps_base_readings "\$payload" \([0-9][0-9]*\).*$/\2/p' "$1"; }
+two_run_gates="$(grep -l '^PS_BASE_RUN=[0-9][0-9]*$' "$DIR"/*.sh 2>/dev/null)"
+if [ -n "$two_run_gates" ]; then ok; else no "no gate in $DIR says how long one of its two runs may take (PS_BASE_RUN), so no gate's stop was checked"; fi
+while IFS= read -r g; do
+  [ -n "$g" ] || continue
+  grun="$(gate_run "$g")"; glimit="$(gate_handed "$g")"
+  case "$grun:$glimit" in
+    *[!0-9:]*|:*|*:) no "${g##*/}: its two numbers could not be read: one run [$grun], handed over [$glimit]"; continue ;;
+  esac
+  rm -f "$T/told"; echo 9 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT="$glimit" BR_RUN="$grun" BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=94
+  tf="$(whole "$(told full)")"
+  if [ "$tf" -ge "$grun" ]; then ok; else no "${g##*/}: its run by full names has a full run's time, the $grun seconds one run may take: it was told [$(told full)]"; fi
+  if [ "$tf" -ge 1 ] && [ $(( 94 + tf + back + 20 )) -le "$glimit" ]; then ok; else no "${g##*/}: 94 seconds into its $glimit, a run by full names that hangs is stopped with what is kept back and 20 seconds more still to come: it was told [$(told full)], which ends $(( 94 + tf + back )) seconds in"; fi
+done <<< "$two_run_gates"
+echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=9 BR_RUN=1 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=1 BR_SLOW=full
+is "$RC $LOG" "2 ran short,ran full," "a run by full names that hangs with more left than a full run's time is stopped at a full run's time, and the push refused"
+has "$ERR" "The reading by full names was not judged: it did not finish in the 4 seconds it had and was stopped. The 9 seconds this gate has hold two full runs of 1 each, so send the same push again when the Mac is less busy." "and the refusal says the seconds it had, which are not the 5 that were left, and what the gate has for both"
+lacks "$ERR" "seconds left and was stopped" "and does not call the seconds it had the seconds left"
+echo 0 > "$T/clock"; run_hook "$LOCAL" BR_BOTH=1 BR_LIMIT=9 BR_RUN=1 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=1 BR_REFUSE=short BR_SLOW=full
+is "$RC" 2 "both: a short refusal stands where the run by full names of such a gate was stopped at a full run's time"
+has "$ERR" "the reading by full names did not finish in the 4 seconds it had and was stopped, so it was not judged." "both: and the note says the seconds it had, not the seconds left"
 run_hook "$LOCAL" BR_LIMIT=14 BR_RUN=4 BR_ELAPSED=1 BR_SLOW=short
 is "$RC $LOG" "2 ran short," "a run by short names still going at its share of the limit is stopped there, and the push refused"
 has "$ERR" "The reading by short names was not judged: it did not finish in the 3 seconds it had and was stopped." "and the refusal says which reading was not judged, and the seconds it had"
@@ -542,12 +578,14 @@ run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=two
 is "$RC $LOG" "2 " "a gate that names no number of seconds for one run refuses, and starts neither"
 # A suite that drives a real gate cannot set that gate's clock from inside it, so the library takes
 # the seconds the run by short names took from the suite, under the hooks' test marker alone.
-rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=118
+# The suite says 150: with that many counted, less is left than the full run's time the run by
+# full names is otherwise told, so the number it is told shows whether they were counted.
+rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=150
 tf="$(whole "$(told full)")"
-if [ "$tf" -ge 60 ] && [ "$tf" -le "$(( 250 - 118 - back ))" ]; then ok; else no "under the test marker, the seconds a suite says the run by short names took are counted: of 250 with 118 taken, the run by full names was told [$(told full)]"; fi
-rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOOK_TESTS_RUNNING= PS_BASE_FIRST_TOOK=118
+if [ "$tf" -ge 28 ] && [ "$tf" -le "$(( 250 - 150 - back ))" ]; then ok; else no "under the test marker, the seconds a suite says the run by short names took are counted: of 250 with 150 taken, the run by full names was told [$(told full)]"; fi
+rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOOK_TESTS_RUNNING= PS_BASE_FIRST_TOOK=150
 tf="$(whole "$(told full)")"
-if [ "$tf" -gt "$(( 250 - 118 - back ))" ]; then ok; else no "without the test marker the same setting moves no clock: the run by full names was told [$(told full)]"; fi
+if [ "$tf" -gt "$(( 250 - 150 - back ))" ]; then ok; else no "without the test marker the same setting moves no clock: the run by full names was told [$(told full)]"; fi
 
 # The four gates with a long wait of their own keep time for both runs. For each, read from the
 # gate and from its registration, never written here twice: the registered limit is the number the
@@ -555,9 +593,9 @@ if [ "$tf" -gt "$(( 250 - 118 - back ))" ]; then ok; else no "without the test m
 # gate's own budget for a single judgement and the seconds it keeps past that to say what it found.
 two_run_fault() {  # <gate file> <sed program printing its own budget> <seconds kept past it>  ->  why, or nothing
   local name="${1##*/}" run inner handed declared
-  run="$(sed -n 's/^PS_BASE_RUN=\([0-9][0-9]*\)$/\1/p' "$1")"
+  run="$(gate_run "$1")"
   inner="$(sed -n "$2" "$1")"
-  handed="$(sed -n 's/^\([A-Z_]*= \)*ps_base_readings "\$payload" \([0-9][0-9]*\).*$/\2/p' "$1")"
+  handed="$(gate_handed "$1")"
   declared="$(jq -r --arg n "/$name" '[.hooks[][].hooks[]? | select((.command // "") | endswith($n)) | (.timeout // "none") | tostring] | unique | join(" ")' "$REG" 2>/dev/null)"
   case "$run:$inner:$handed:$declared" in
     *[!0-9:]*|:*|*::*|*:) printf 'its numbers could not all be read: one run [%s], its own budget [%s], handed over [%s], registered [%s]' "$run" "$inner" "$handed" "$declared"; return 0 ;;

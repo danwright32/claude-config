@@ -2176,7 +2176,8 @@ ps__full_pending_base() {   # $1 = the base ref
 #
 # A run that is a reading is also told how many seconds it has, which is where its stop is set:
 # what was left of the hook's time limit when it started, less, for the run by short names of a
-# gate that keeps time for two runs, what is kept for the other (PS_BASE_SECONDS, believed only
+# gate that keeps time for two runs, what is kept for the other, and for that gate's run by full
+# names a full run's time where that is the smaller number (PS_BASE_SECONDS, believed only
 # with the reading). ps_reading_seconds prints the number, and returns 1 in a run that was told none. A
 # gate with a long wait of its own asks it, so that it can end the wait itself and say what it did
 # not judge: stopped in the wait, the run is a reading that was not judged, which refuses the push.
@@ -2429,7 +2430,10 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # for a single judgement and what it keeps past that to say what it found. The run by short names
 # is then stopped while that much, and what is kept back for a run, is still left, so the run by
 # full names always starts with a full run's time, and a refusal for time says which reading was
-# not judged and that the limit holds two. The limit must hold twice the run and twice what is
+# not judged and that the limit holds two. The run by full names is stopped at a full run's time
+# as well, where that is less than all that is left (never less than the run by short names had,
+# unless less is left), so one that hangs is refused in the gate's words while part of the limit
+# is still to come, not ended by Claude Code beside it. The limit must hold twice the run and twice what is
 # kept back, or the gate is at fault and the push refused. Only the gate's own line sets the
 # name, which is taken out of the environment when this library loads.
 #
@@ -2451,7 +2455,7 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # of the environment when this library loads.
 ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
   local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs
-  local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" keep=0 took=0 stop fit=""
+  local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" keep=0 took=0 stop fit="" first=0 one had
   [ -z "${PS__BASE_READING-}" ] || return 0
   [ "$dir" != after ] || return 0
   # A directory handed over empty is the gate saying it found no repository for the push. The
@@ -2492,10 +2496,20 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
     case "$used" in ''|*[!0-9]*) used="$limit" ;; esac
     used=$(( 10#$used + took ))
     left=$(( limit - used - PS__READING_RESERVE ))
-    # Where the run is stopped: at what is left, and for the run by short names of a gate that
-    # keeps time for two, while a whole run's time is still left for the run by full names.
-    stop="$left"
-    [ "$r" = full ] || stop=$(( left - keep ))
+    # Where the run is stopped: at what is left. A gate that keeps time for two has its run by
+    # short names stopped while a whole run's time is still left for the run by full names, and
+    # its run by full names stopped at a whole run's time where less than all that is left: what
+    # was kept for it, or the stop the run by short names had where that was longer. A run by
+    # full names that hangs is then refused here, in words, with the rest of the limit to come,
+    # where a stop at all that is left ends beside the limit and Claude Code can end the hook first.
+    stop="$left"; had="left"
+    if [ "$r" != full ]; then
+      stop=$(( left - keep )); first="$stop"
+    elif [ -n "$fit" ]; then
+      one="$keep"
+      [ "$first" -le "$one" ] || one="$first"
+      [ "$one" -ge "$left" ] || { stop="$one"; had="it had"; }
+    fi
     if [ "$stop" -lt 1 ]; then
       if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then unrun="was not run, because the $limit seconds this gate has were spent by then"; break; fi
       rm -rf "$work"
@@ -2507,10 +2521,17 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
     mkdir "$work/kept.$r" 2>/dev/null
     ps__run_reading "$r" "$hook" "$work" "$stop"; rc=$?
     if [ -e "$work/late" ]; then
-      if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then unrun="did not finish in the $stop seconds left of the $limit this gate has and was stopped, so it was not judged"; break; fi
+      # Stopped at a whole run's time with more of the limit left, the seconds it had are not the
+      # seconds left, and the two runs were not short of room.
+      if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then
+        unrun="did not finish in the $stop seconds left of the $limit this gate has and was stopped, so it was not judged"
+        [ "$had" = left ] || unrun="did not finish in the $stop seconds it had and was stopped, so it was not judged"
+        break
+      fi
       rm -rf "$work"
       [ -n "$fit" ] || ps__readings_blocked "$name" "Judging the reading by $r names did not finish in the $stop seconds left of the $limit this gate has and was stopped, so it was not judged. Send the same push again when the Mac is less busy." "$how"
       [ "$r" = full ] || ps__readings_blocked "$name" "The reading by short names was not judged: it did not finish in the $stop seconds it had and was stopped. $fit" "$how"
+      [ "$had" = left ] || ps__readings_blocked "$name" "The reading by full names was not judged: it did not finish in the $stop seconds it had and was stopped. $fit" "$how"
       ps__readings_blocked "$name" "The reading by full names was not judged: it did not finish in the $stop seconds left and was stopped, so the two runs did not fit in the $limit seconds this gate has for both. $fit" "$how"
     fi
     if [ "$r" = full ]; then full_rc="$rc"; continue; fi
