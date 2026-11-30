@@ -10,8 +10,8 @@
 // cannot be listed is not a repository with no readings, so a caller keeps what it last had.
 
 import { WRITE_RETRY_MAX_MS } from './board.ts'
-import { answerOf, contentsPath, entriesOf, fileOf, putBody, shaAfterPut, unseenWhy } from './github.ts'
-import type { Answer, Failure, RepoFile } from './github.ts'
+import { answerOf, contentsPath, entriesOf, fileOf, headedOf, putBody, shaAfterPut, unseenWhy } from './github.ts'
+import type { Answer, Entry, Failure, RepoFile } from './github.ts'
 import { macFiles, parseMacFile, serialize } from './store.ts'
 import type { MacFile } from './store.ts'
 
@@ -33,30 +33,66 @@ const message = (err: unknown) => String((err as Error)?.message ?? err)
  * what is left of it, none is started once it has passed, and a call that failed once it had
  * passed is named `out-of-time`, since the deadline cut it off whatever it says.
  */
-const ghApi = async (io: ReadingsIo, args: string[], stdin?: string, deadline?: number): Promise<Answer<unknown>> => {
+const ghRun = async (io: ReadingsIo, args: string[], stdin?: string, deadline?: number): Promise<Run | Failure> => {
   const left = deadline === undefined ? GH_TIMEOUT_MS : Math.min(GH_TIMEOUT_MS, deadline - (await io.now()))
   if (left <= 0) return { ok: false, kind: 'out-of-time', why: 'the time allowed ran out before gh was run' }
   try {
-    return answerOf(await io.run(['gh', 'api', ...args], { timeoutMs: left, ...(stdin === undefined ? {} : { stdin }) }))
+    return await io.run(['gh', 'api', ...args], { timeoutMs: left, ...(stdin === undefined ? {} : { stdin }) })
   } catch (err) {
     const r = answerOf({ thrown: message(err) })
-    return deadline !== undefined && !r.ok && (await io.now()) >= deadline ? { ...r, kind: 'out-of-time' } : r
+    if (r.ok) return { ok: false, kind: 'not-run', why: message(err) }
+    return deadline !== undefined && (await io.now()) >= deadline ? { ...r, kind: 'out-of-time' } : r
   }
+}
+
+const ghApi = async (io: ReadingsIo, args: string[], stdin?: string, deadline?: number): Promise<Answer<unknown>> => {
+  const r = await ghRun(io, args, stdin, deadline)
+  return 'exitCode' in r ? answerOf(r) : r
 }
 
 /** Why a 404 came back for the repository, naming the account gh used. */
 const unseen = async (io: ReadingsIo, repo: string, deadline?: number): Promise<Failure> => ({ ok: false, kind: 'not-found', status: 404, why: unseenWhy(repo, await ghApi(io, ['user'], undefined, deadline)) })
 
 /** Every entry in the readings folder: none when the repository holds no readings yet. */
-export const listReadings = async (io: ReadingsIo, repo: string): Promise<Answer<{ name: string; type: string }[]>> => {
+export const listReadings = async (io: ReadingsIo, repo: string): Promise<Answer<Entry[]>> => {
   const r = await ghApi(io, [contentsPath(repo, 'readings')])
   if (r.ok) return entriesOf(r.value)
   if (r.status !== 404) return r
-  // No readings folder yet, and no repository this account can see, are both 404: the repository
-  // itself tells them apart, so an empty one is never reported as a fault, nor a fault as empty (L215).
-  const there = await ghApi(io, [`repos/${repo}`])
+  return noFolder(io, repo)
+}
+
+// No readings folder yet, and no repository this account can see, are both 404: the repository
+// itself tells them apart, so an empty one is never reported as a fault, nor a fault as empty (L215).
+const noFolder = async (io: ReadingsIo, repo: string, deadline?: number): Promise<Answer<Entry[]>> => {
+  const there = await ghApi(io, [`repos/${repo}`], undefined, deadline)
   if (there.ok) return { ok: true, value: [] }
-  return there.status === 404 ? unseen(io, repo) : there
+  return there.status === 404 ? unseen(io, repo, deadline) : there
+}
+
+/** A listing asked with the ETag last given: unchanged, or every entry with the new ETag. */
+export type Listing = { changed: false } | { changed: true; etag: string | undefined; entries: Entry[] }
+
+/**
+ * The readings folder listed only if it changed since the listing that gave `etag`. GitHub answers
+ * an unchanged folder 304 with no body, which does not count against the hourly allowance (measured
+ * 2026-11-30), so a reader asking every minute pays only for the minutes something was written.
+ */
+export const listReadingsIfChanged = async (io: ReadingsIo, repo: string, etag: string | undefined, deadline?: number): Promise<Answer<Listing>> => {
+  const r = await ghRun(io, [contentsPath(repo, 'readings'), '--include', ...(etag === undefined ? [] : ['-H', `If-None-Match: ${etag}`])], undefined, deadline)
+  if (!('exitCode' in r)) return r
+  const h = headedOf(r.stdout)
+  if (h?.status === 304) return { ok: true, value: { changed: false } }
+  if (r.exitCode === 0) {
+    if (!h) return { ok: false, kind: 'not-json', why: 'GitHub answered with no status line, so the listing cannot be read' }
+    const body = answerOf({ exitCode: 0, stdout: h.body, stderr: '' })
+    if (!body.ok) return body
+    const entries = entriesOf(body.value)
+    return entries.ok ? { ok: true, value: { changed: true, etag: h.etag, entries: entries.value } } : entries
+  }
+  const failed = answerOf(r)
+  if (failed.ok || failed.status !== 404) return failed.ok ? { ok: false, kind: 'gh-failed', why: `gh api exited ${r.exitCode}` } : failed
+  const none = await noFolder(io, repo, deadline)
+  return none.ok ? { ok: true, value: { changed: true, etag: undefined, entries: none.value } } : none
 }
 
 /** One file's text and sha; undefined when GitHub has no such file (404). */
