@@ -2833,11 +2833,21 @@ whose here document it cannot make and goes on, so with room for small files onl
 that size was never judged and the call was allowed, with bash's own line the only word of it.
 Main has the same loops, but here a `find`'s folders are read as destinations, so a find over a
 few long paths beside a payload write made this gate's list too large where main's still fitted,
-and main refused what this gate allowed. Each loop now cuts the first line off a copy of its list
-in the shell and ends when nothing is left, which needs no file and no other process. The cut
-costs time with the list's size times its lines: under a millisecond a line for a list of a few
-KB, and seconds for one of a megabyte, which a faster cut (in blocks, or one split into an array)
-would bring down and no command typed so far has needed.
+and main refused what this gate allowed. Each loop now takes its lines from the list in the shell
+(`list_next`) and ends when none is left, which needs no file and no other process. The lines are
+cut off a block of 2,048 characters, the blocks off a part of 65,536 and the parts off the list,
+never each line off the whole list: bash reads a whole string to cut its first line off, so that
+plain cut cost the list's size for every line. Measured on 2026-11-30 on the bash macOS ships,
+under load, the plain cut took 54 seconds to walk 2,000 lines of 200 characters where a loop that
+reads them took a tenth of a second; with it the whole hook took 76 seconds on a `touch` of 2,000
+names where main took 21, and the check after a call that made 500 files took 4.9 seconds where
+main took 0.8, with ten seconds allowed. Cut off blocks the same 2,000 lines take about one second,
+and `test-payload-write-gate-list-walk.sh` holds the walk to 300 times a loop that reads the same
+list, which is between the two. The lever not pulled (L308): one split of the list into an array,
+as fast as the loop that reads, which rests on how an unquoted expansion treats the bytes the gate
+marks a line with and was run on no bash but the one macOS ships. The one loop inside another, over
+the checkouts a call was noted for, still cuts each line off its whole list, which is one line a
+checkout.
 One here document is left on a command's path in the gate's own shell, the four fields of the
 tool call, which is as long as the folder's path and about fifty bytes more. Where bash cannot
 make even that, the working folder is left unset and the hook ends with code 1 on every call,

@@ -117,10 +117,37 @@ unwritten(){ # unwritten <the first line of the message that could not be writte
 # (claude-config#3872). With no room for a here document's temporary file bash skips the loop it
 # feeds, whole, and goes on: nothing in the list is judged, and the hook ends by allowing the call
 # with bash's own line the only word of it. So each loop below over a list held in a variable
-# takes the first line off a copy of the list and ends when nothing is left of it. That needs no
-# file and no other process, and it runs in this shell, so what a loop sets is still set after
-# it. An empty line is walked as it was; only the empty line a here document added after a list's
-# last one is not, and every loop passed over that one.
+# asks list_next for its lines and ends when none is left. That needs no file and no other
+# process, and it runs in this shell, so what a loop sets is still set after it. An empty line is
+# walked as it was; only the empty line a here document added after a list's last one is not, and
+# every loop passed over that one.
+#
+# The lines are cut off a small block, never off the whole list: to cut the first line off a
+# string bash reads the whole string, so a cut off all that is left costs the list's size for
+# every line, which for 2,000 names was most of a minute and ran the check after a call past its
+# ten seconds. Blocks of 2,048 characters are cut off a part of 65,536, and parts off the list, so
+# no cut reads more than a part except the few that take a part off the list.
+#
+# ONE WALK AT A TIME: the three variables are the walk's own, so a loop inside a loop that walks
+# by list_next must not walk by it too.
+list_from(){ # list_from <list>: start a walk of its lines
+  LIST_REST="$1"; LIST_PART=""; LIST_BLOCK=""
+}
+list_next(){ # the list's next line into LIST_LINE; fails when none is left
+  while :; do
+    case "$LIST_BLOCK" in
+      *$'\n'*) LIST_LINE="${LIST_BLOCK%%$'\n'*}"; LIST_BLOCK="${LIST_BLOCK:$((${#LIST_LINE} + 1))}"; return 0 ;;
+    esac
+    if [ -z "$LIST_PART" ]; then
+      if [ -z "$LIST_REST" ]; then
+        [ -n "$LIST_BLOCK" ] || return 1
+        LIST_LINE="$LIST_BLOCK"; LIST_BLOCK=""; return 0
+      fi
+      LIST_PART="${LIST_REST:0:65536}"; LIST_REST="${LIST_REST:65536}"
+    fi
+    LIST_BLOCK="$LIST_BLOCK${LIST_PART:0:2048}"; LIST_PART="${LIST_PART:2048}"
+  done
+}
 
 # A LIBRARY THIS GATE CANNOT LOAD IS NOT NOTHING TO CHECK (claude-config#1900, L10, L1033).
 #
@@ -470,10 +497,12 @@ To see why the watcher could not be read, run this in a terminal and fix what it
   # an installed copy merged with local settings included, since a match cannot be shown there.
   installed="${PAYLOAD_WRITE_INSTALLED_DIR:-$HOME/.claude}"
   differ=""; matched=0
-  changed_left="$changed"
-  while [ -n "$changed_left" ]; do
-    f="${changed_left%%$'\n'*}"; changed_left="${changed_left:$((${#f} + 1))}"
+  list_from "$changed"
+  while list_next; do
+    f="$LIST_LINE"
     rel=""
+    # Cut off the whole of its list, which holds one line a checkout this call was noted for and
+    # is walked inside the walk above.
     roots_left="$roots_list"
     while [ -n "$roots_left" ]; do
       root="${roots_left%%$'\n'*}"; roots_left="${roots_left:$((${#root} + 1))}"
@@ -3042,9 +3071,10 @@ esac
 # one whose only destinations are the devices every command writes to, and never once it is
 # settled that no watcher is live.
 real_path_wanted(){
-  local line left="$targets"
-  while [ -n "$left" ]; do
-    line="${left%%$'\n'*}"; left="${left:$((${#line} + 1))}"
+  local line
+  list_from "$targets"
+  while list_next; do
+    line="$LIST_LINE"
     case "$line" in
       ""|"?"*|$'\x04'*|/dev/null|/dev/stdout|/dev/stderr|/dev/tty|/dev/fd/[0-9]*) ;;
       *) return 0 ;;
@@ -3264,9 +3294,9 @@ refuse_path=""
 refuse_unplaced=""
 refuse_real=""
 refuse_untold=""
-targets_left="$targets"
-while [ -n "$targets_left" ]; do
-  t="${targets_left%%$'\n'*}"; targets_left="${targets_left:$((${#t} + 1))}"
+list_from "$targets"
+while list_next; do
+  t="$LIST_LINE"
   [ -n "$t" ] || continue
   case "$t" in
     # A part of the command this gate could not tell the writes of (claude-config#3689): a command
@@ -3337,17 +3367,17 @@ done
 # the checkouts this command could reach: the one it runs in, and any its words name. Two finds
 # over a few hundred files, never one process per file.
 note_payload_before(){
-  local roots="" dir root dirs_left
+  local roots="" dir root
   [ "$tool" = "Bash" ] && [ "$use_id" != "-" ] || return 0
   # Taken for a watcher that could not be read as for a live one, with no clone passed as its
   # source, so the check after the call still has its note (claude-config#3547).
   sc_watcher_possible || return 0
   sc_hold_covers "$sid" && return 0
-  dirs_left="$cwd
+  list_from "$cwd
 $(printf '%s\n' "$targets" | sed -n 's#/[^/]*$##p')
 $(printf '%s' "$cmd" | grep -oE "/[^[:space:]\"']*/payload/" | sed 's#/payload/$##' | LC_ALL=C sort -u)"
-  while [ -n "$dirs_left" ]; do
-    dir="${dirs_left%%$'\n'*}"; dirs_left="${dirs_left:$((${#dir} + 1))}"
+  while list_next; do
+    dir="$LIST_LINE"
     [ -n "$dir" ] || continue
     root="$(sc_clone_root_of "$dir" 2>/dev/null)" || continue
     [ -n "$root" ] || continue
