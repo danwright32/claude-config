@@ -1612,22 +1612,23 @@ PY
   # name against each of them does lines times bodies of work for every local, which no count of
   # whole text readings shows. Counted here as steps of the lookup's own code (trace events in the
   # functions named below and in whatever they call while they run), on a fixture where that
-  # product is large: 40 functions with a local of one name, 40 more that set it again, and 40
+  # product is large: N functions with a local of one name, N more that set it again, and N
   # nested in one outer function. On the step clock, since tracing slows the walk and the count
   # is not a time.
-  # A second fixture nests 40 functions in one another, the innermost alone setting the name: a
+  # A second fixture nests N functions in one another, the innermost alone setting the name: a
   # lookup that counts the bodies around a local once for each line of the name, at each level,
   # does the lines times the square of the nesting, which two levels of nesting do not show.
-  # A third holds the name 200 times in one quoted string on one line, and 200 times each in
+  # A third holds the name 5 * N times in one quoted string on one line, and 5 * N times each in
   # quotes of its own on another, in a subshell after a line that settles the question: a lookup
   # that reads a line's quotes from the line's start for each mention does the square of the
   # mentions, on lines the reading it stands in front of never comes to.
   # A fourth follows a local with 2 * N lines `[ -n x ] || out=..`, each of which settles the local
   # and so is a span of its own that reaches one line of the name: a lookup that tries each line
   # against each span does the square of those lines.
-  # A fifth puts 120 functions on one line, a local of one name in each, and a sixth gives 60
-  # functions a local each of a name of its own, every name also set on a top line that another
-  # function's body reaches: no line of the name is clear, so each question runs to its end, and
+  # A fifth puts 3 * N functions on one line, a local of one name in each, and a sixth gives
+  # N + N // 2 functions a local each of a name of its own, every name also set on a top line
+  # that another function's body reaches: no line of the name is clear, so each question runs
+  # to its end, and
   # a lookup that puts every other function's body in order for each local does the square of the
   # functions. That ordering is done in C (a sort, a zip), which is no trace event, so on the
   # last four fixtures the names the gate reaches such passes by (sorted, zip, max, min, sum,
