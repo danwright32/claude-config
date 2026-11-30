@@ -12,10 +12,13 @@ Read only. Reads <root>/<project>/<session>/subagents/agent-*.jsonl (root defaul
 ~/.claude/projects) and the agent-*.meta.json beside each, whose agentType names the run's type; a
 measured run with no readable type is counted as untyped on the FILES line and reported as
 "(untyped)", so the two agree. A run in the window with no requests is counted on the FILES line
-as in_window_no_requests only, and a transcript that cannot be read or decoded as unreadable.
+as in_window_no_requests only, and a transcript that cannot be read or decoded, or read again for
+the hand check, as unreadable. A line that is not a JSON object, or has a field of a shape the tool
+does not read, is skipped; a meta file that is not a JSON object leaves the run untyped.
 Prints only counts, tokens, types, models and dates: never a path, a project name (claude-config
 excepted, the rest printed as other-1, other-2 and so on), a session id or any transcript text.
-Exits 1 when no run in the window was measured, so an empty report is never read as zero.
+Exits 1 when no run in the window was measured, so an empty report is never read as zero. An error
+of a kind not foreseen ends the run with one line naming only its kind, and exit 2.
 
 A run belongs to the window when its first timestamped line falls in it, from --since inclusive to
 --until exclusive, compared as text in UTC. Requests are counted once
@@ -56,6 +59,63 @@ TYPE_FILE = "~/.claude/agents/builder.md"
 
 def med(xs):
     return int(statistics.median(xs)) if xs else 0
+
+
+class Malformed(Exception):
+    """A transcript line with a field of a shape the tool does not read; the line is skipped."""
+
+
+def count(v):
+    """A token count as written, absent or empty read as 0."""
+    if isinstance(v, (list, dict)):
+        raise Malformed
+    try:
+        return int(v or 0)
+    except (ValueError, OverflowError):
+        raise Malformed
+
+
+def text_of(v):
+    return v if isinstance(v, str) else ""
+
+
+def request(d, m):
+    """(id, input, cache read, cache write, model) when the line is a request, else None."""
+    if not isinstance(m, dict) or m.get("role") != "assistant" or m.get("model") == "<synthetic>":
+        return None
+    u = m.get("usage") or {}
+    mid = m.get("id") or d.get("uuid")
+    model = m.get("model")
+    if not isinstance(u, dict) or isinstance(mid, (list, dict)) or not (model is None or isinstance(model, str)):
+        raise Malformed
+    return (mid, count(u.get("input_tokens")), count(u.get("cache_read_input_tokens")),
+            count(u.get("cache_creation_input_tokens")), model)
+
+
+def first_line_tokens(path):
+    """The first assistant line's tokens, read again with no grouping or filtering, as a hand check
+    of the figure read_run gives; None when the file cannot be read a second time."""
+    try:
+        with open(path) as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                m = d.get("message") if isinstance(d, dict) else None
+                if not (isinstance(m, dict) and m.get("role") == "assistant"):
+                    continue
+                u = m.get("usage") or {}
+                try:
+                    if not isinstance(u, dict):
+                        raise Malformed
+                    return sum(count(u.get(k)) for k in
+                               ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                except Malformed:
+                    continue
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def touches_payload(name, inp):
@@ -99,36 +159,40 @@ def read_run(path):
                 d = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(d, dict):
+                continue
             ts = d.get("timestamp")
+            m = d.get("message")
+            is_attachment = d.get("type") == "attachment"
+            a = d.get("attachment") or {}
+            # Every field is checked before any is used, so a skipped line leaves no partial trace.
+            try:
+                if not (ts is None or isinstance(ts, str)) or (is_attachment and not isinstance(a, dict)):
+                    raise Malformed
+                req = None if is_attachment else request(d, m)
+            except Malformed:
+                continue
             if ts:
                 first_ts = first_ts or ts
                 last_ts = ts
-            if d.get("type") == "attachment":
-                a = d.get("attachment") or {}
+            if is_attachment:
                 if a.get("type") == "instructions" and order:
                     reload_after_first += 1
                 if "Context line (claude-config#1960" in line or "past the context line" in line:
                     notice = True
                 continue
-            m = d.get("message")
             if isinstance(m, dict) and m.get("role") == "user" and brief_chars is None:
                 c = m.get("content")
                 if isinstance(c, str):
                     brief_chars = len(c)
                 elif isinstance(c, list):
-                    brief_chars = sum(len(b.get("text", "")) for b in c if isinstance(b, dict) and b.get("type") == "text")
-            if not isinstance(m, dict) or m.get("role") != "assistant" or m.get("model") == "<synthetic>":
+                    brief_chars = sum(len(text_of(b.get("text"))) for b in c if isinstance(b, dict) and b.get("type") == "text")
+            if req is None:
                 continue
-            u = m.get("usage") or {}
-            mid = m.get("id") or d.get("uuid")
+            mid = req[0]
             if mid not in usage:
                 order.append(mid)
-            usage[mid] = (
-                int(u.get("input_tokens") or 0),
-                int(u.get("cache_read_input_tokens") or 0),
-                int(u.get("cache_creation_input_tokens") or 0),
-                m.get("model"),
-            )
+            usage[mid] = req[1:]
             k = mid
             c = m.get("content")
             if isinstance(c, list):
@@ -147,7 +211,7 @@ def read_run(path):
                         if name == "SubagentHandback":
                             handback_text = json.dumps(inp)
                     elif b.get("type") == "text":
-                        text += b.get("text", "")
+                        text += text_of(b.get("text"))
                 if text.strip():
                     last_text = text
     kept = [i for i in order if sum(usage[i][:3]) > 0]
@@ -218,17 +282,24 @@ def main(argv):
         if not r["reqs"]:
             empty += 1
             continue
+        raw_first = first_line_tokens(p)
+        if raw_first is None:
+            # Gone or changed since its first read, so its figures cannot be checked by hand.
+            unreadable += 1
+            continue
         try:
             with open(p[: -len(".jsonl")] + ".meta.json") as fh:
                 meta = json.load(fh)
         except (OSError, ValueError):
+            meta = {}
+        if not isinstance(meta, dict):
             meta = {}
         t = meta.get("agentType")
         if not isinstance(t, str):
             untyped += 1
             t = "(untyped)"
         proj = os.path.relpath(p, a.root).split(os.sep)[0].split("--claude-worktrees")[0]
-        r.update(type=t, finished=meta.get("finished") is True, session=p.split(os.sep)[-3],
+        r.update(type=t, finished=meta.get("finished") is True, session=p.split(os.sep)[-3], raw_first=raw_first,
                  project="claude-config" if proj.endswith("claude-config") else proj, path=p)
         rows.append(r)
 
@@ -297,22 +368,22 @@ def main(argv):
     # (no message id grouping, no filtering) against the figure above.
     for t, rs in sorted(by.items()):
         r = min(rs, key=lambda r: r["first_ts"])
-        with open(r["path"]) as fh:
-            for line in fh:
-                try:
-                    m = json.loads(line).get("message")
-                except ValueError:
-                    continue
-                if isinstance(m, dict) and m.get("role") == "assistant":
-                    u = m.get("usage") or {}
-                    raw = sum(int(u.get(k) or 0) for k in
-                              ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-                    print("HAND_CHECK\t%s\tfirst run %s\traw_first_line=%d\tscript=%d\t%s"
-                          % (t, r["first_ts"][:16], raw, r["totals"][0], "same" if raw == r["totals"][0] else "DIFFERENT"))
-                    break
+        raw = r["raw_first"]
+        print("HAND_CHECK\t%s\tfirst run %s\traw_first_line=%d\tscript=%d\t%s"
+              % (t, r["first_ts"][:16], raw, r["totals"][0], "same" if raw == r["totals"][0] else "DIFFERENT"))
     print("\nEND")
     return 0 if rows else 1
 
 
+def run_cli(argv):
+    """main, with an error of any kind nobody foresaw ending the run in one fixed line, because a
+    traceback names files under the home folder and this tool never prints a path."""
+    try:
+        return main(argv)
+    except (Exception, KeyboardInterrupt) as e:
+        print("builder-load: stopped on an error of kind %s" % type(e).__name__, file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run_cli(sys.argv[1:]))

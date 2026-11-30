@@ -207,6 +207,104 @@ check "an untyped run with no requests is counted as having none, not as untyped
   $'FILES\ttranscripts=2\toutside_window=0\tunreadable=0\tin_window_no_requests=1\tin_window_measured=1\tuntyped=0' "$out"
 absent "and no untyped TYPE row is printed" $'TYPE\t(untyped)' "$out"
 
+# Lines and files of a shape the tool does not expect are skipped or counted, the report goes on,
+# and nothing printed, on either stream, names a path, a project folder or a session id.
+SH_PROJ="-Users-someone-Apps-zanzibar-secret-plans"
+SH_SESS="sessgggg7777"
+# shape_run <name> <meta json, or none>: $WORK/next.jsonl becomes one transcript in a project whose
+# name looks private; the tool's output is left in $out and its exit in $rc, so it is never called
+# at the end of a pipe, whose subshell would keep them.
+shape_run(){
+  local d="$WORK/shape-$1/$SH_PROJ/$SH_SESS/subagents"
+  mkdir -p "$d"; mv "$WORK/next.jsonl" "$d/agent-s1.jsonl"
+  [ "$2" = none ] || printf '%s\n' "$2" > "$d/agent-s1.meta.json"
+  out="$(python3 -I "$TOOL" --root "$WORK/shape-$1" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs 2>&1)"; rc=$?
+}
+no_leak(){
+  exits "$1: the report goes on and exits as a clean run does" 0 "$rc" "$out"
+  absent "$1: no home path" "/Users" "$out"
+  absent "$1: no fixture root" "$WORK" "$out"
+  absent "$1: no project folder name" "zanzibar" "$out"
+  absent "$1: no session id" "$SH_SESS" "$out"
+  absent "$1: no traceback" "Traceback" "$out"
+}
+good_a(){ a msg_s1 2026-10-20T08:00:00Z 0 0 1000; }
+good_b(){ a msg_s2 2026-10-20T08:00:02Z 0 0 3000; }
+TWO=$'\tfirst=1000\twrite=1000\tread=0\treqs=2\tpeak=3000'
+BUILDER='{"agentType":"builder","finished":true}'
+bad_req(){ printf '{"type":"assistant","timestamp":%s,"message":{"id":%s,"role":"assistant","model":%s,"usage":%s,"content":[]}}\n' "$1" "$2" "$3" "$4"; }
+OKU='{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":5000}'
+
+{ good_a; printf '[1, 2]\n'; good_b; } > "$WORK/next.jsonl"; shape_run list "$BUILDER"
+check "a line that is a JSON list is skipped" "$TWO" "$out"; no_leak "a JSON list line"
+{ good_a; printf '7\n'; good_b; } > "$WORK/next.jsonl"; shape_run number "$BUILDER"
+check "a line that is a JSON number is skipped" "$TWO" "$out"; no_leak "a JSON number line"
+{ good_a; printf '"just text"\n'; good_b; } > "$WORK/next.jsonl"; shape_run string "$BUILDER"
+check "a line that is a JSON string is skipped" "$TWO" "$out"; no_leak "a JSON string line"
+{ good_a; printf '{"type":"attachment","timestamp":"2026-10-20T08:00:01Z","attachment":["instructions"]}\n'; good_b; } > "$WORK/next.jsonl"; shape_run attachment "$BUILDER"
+check "an attachment that is a list is skipped, not read as a reload" $'instructions_reloaded_runs=0' "$out"
+check "and the requests around it are measured" "$TWO" "$out"; no_leak "an attachment list"
+{ good_a; bad_req '"2026-10-20T08:00:01Z"' '"msg_bad"' '"m-one"' '[1, 2]'; good_b; } > "$WORK/next.jsonl"; shape_run usage "$BUILDER"
+check "a request whose usage is a list is skipped" "$TWO" "$out"; no_leak "a usage list"
+{ good_a; bad_req '"2026-10-20T08:00:01Z"' '["msg_bad"]' '"m-one"' "$OKU"; good_b; } > "$WORK/next.jsonl"; shape_run id "$BUILDER"
+check "a request whose message id is a list is skipped" "$TWO" "$out"; no_leak "a message id list"
+{ bad_req 1792483200 '"msg_bad"' '"m-one"' "$OKU"; good_a; good_b; } > "$WORK/next.jsonl"; shape_run timestamp "$BUILDER"
+check "a line whose timestamp is a number is skipped, and the run starts at the next" \
+  $'\t2026-10-20T08:00\tother-1\tm-one\tfirst=1000\twrite=1000\tread=0\treqs=2\tpeak=3000' "$out"; no_leak "a numeric timestamp"
+{ good_a; bad_req '"2026-10-20T08:00:01Z"' '"msg_bad"' '["m-one"]' "$OKU"; good_b; } > "$WORK/next.jsonl"; shape_run model "$BUILDER"
+check "a request whose model is a list is skipped" "$TWO" "$out"; no_leak "a model list"
+{ good_a; bad_req '"2026-10-20T08:00:01Z"' '"msg_bad"' '"m-one"' '{"input_tokens":[5]}'; good_b; } > "$WORK/next.jsonl"; shape_run tokens "$BUILDER"
+check "a request whose token count is a list is skipped" "$TWO" "$out"; no_leak "a token count list"
+{ good_a; a msg_s3 2026-10-20T08:00:01Z 0 0 2000 '[{"type":"text","text":5}]'; good_b; } > "$WORK/next.jsonl"; shape_run text "$BUILDER"
+check "text that is a number is read as no text, and its request still counts" \
+  $'\tfirst=1000\twrite=1000\tread=0\treqs=3\tpeak=3000' "$out"; no_leak "a numeric text"
+{ printf '{"type":"user","timestamp":"2026-10-20T07:59:59Z","message":{"role":"user","content":[{"type":"text","text":5},{"type":"text","text":"abcd"}]}}\n'; good_a; good_b; } > "$WORK/next.jsonl"; shape_run brief "$BUILDER"
+check "brief text that is a number counts no characters" \
+  $'brief_chars_median=4\tbrief_chars_least=4\tbrief_chars_most=4' "$out"; no_leak "a numeric brief text"
+{ good_a; good_b; } > "$WORK/next.jsonl"; shape_run metalist '["builder"]'
+check "a meta file holding a list leaves the run untyped" $'TYPE\t(untyped)\truns=1' "$out"
+check "and counted as untyped" $'in_window_measured=1\tuntyped=1' "$out"; no_leak "a meta list"
+{ good_a; good_b; } > "$WORK/next.jsonl"; shape_run metastring '"builder"'
+check "a meta file holding a string leaves the run untyped" $'TYPE\t(untyped)\truns=1' "$out"
+check "and counted as untyped" $'in_window_measured=1\tuntyped=1' "$out"; no_leak "a meta string"
+
+# A transcript removed after its first read and before the hand check reads it again is counted as
+# unreadable, and the other run is still measured.
+{ good_a; good_b; } > "$WORK/next.jsonl"; shape_run vanish "$BUILDER"
+V="$WORK/shape-vanish/$SH_PROJ/$SH_SESS/subagents"
+a msg_v1 2026-10-20T09:00:00Z 0 0 7000 > "$V/agent-s2.jsonl"; meta "$V/agent-s2.jsonl" "$BUILDER"
+# patched <exception to raise, or empty> <tool arguments>: runs the tool's entry point with its
+# reader wrapped, so agent-s1 is removed right after its first read, or the given exception raised.
+patched(){ python3 -I -B -c '
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("builder_load", sys.argv[1])
+bl = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bl)
+real, boom = bl.read_run, sys.argv[2]
+def wrapped(p):
+    if boom:
+        raise LookupError(boom)
+    r = real(p)
+    if os.path.basename(p) == "agent-s1.jsonl":
+        os.remove(p)
+    return r
+bl.read_run = wrapped
+sys.exit(bl.run_cli(sys.argv[3:]))
+' "$TOOL" "$@"; }
+out="$(patched "" --root "$WORK/shape-vanish" --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 2>&1)"; rc=$?
+check "a transcript gone before the hand check is counted as unreadable, the other measured" \
+  $'FILES\ttranscripts=2\toutside_window=0\tunreadable=1\tin_window_no_requests=0\tin_window_measured=1\tuntyped=0' "$out"
+check "and the hand check reads the run still there" $'raw_first_line=7000\tscript=7000\tsame' "$out"
+no_leak "a transcript removed mid run"
+
+# An error of a kind nobody foresaw ends the run with one fixed line, never a traceback or a path.
+out="$(patched "/Users/someone/zanzibar/$SH_SESS" --root "$WORK/shape-vanish" --since 2026-10-20T00:00:00 2>&1)"; rc=$?
+exits "an unforeseen error exits 2" 2 "$rc" "$out"
+check "and says only the kind of error" "builder-load: stopped on an error of kind LookupError" "$out"
+absent "with no home path" "/Users" "$out"
+absent "and no session id" "$SH_SESS" "$out"
+absent "and no traceback" "Traceback" "$out"
+
 # An empty transcripts folder is never a clean measurement of zero.
 mkdir -p "$WORK/empty"
 out="$(python3 -I "$TOOL" --root "$WORK/empty" --since 2026-10-20T00:00:00 2>&1)"; rc=$?
