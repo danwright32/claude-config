@@ -183,7 +183,13 @@ fi
 case " ${BR_REFUSE:-} " in *" $mode "*) echo "refused under $mode" >&2; exit 2 ;; esac
 case " ${BR_ERROR:-} " in *" $mode "*) echo "errored under $mode" >&2; exit 1 ;; esac
 case " ${BR_DENY:-} " in *" $mode "*) echo '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "denied under '"$mode"'"}}'; exit 0 ;; esac
-case " ${BR_SLOW:-} " in *" $mode "*) sleep 30 ;; esac
+# A slow run waits for a file nothing writes, so only the stop under test ends it, however loaded
+# the machine is. The count is a ceiling far past any stop, so that a stop that never comes fails
+# the row instead of hanging the suite.
+case " ${BR_SLOW:-} " in *" $mode "*)
+  n=0; while [ ! -e "$BR_LOG.release" ] && [ "$n" -lt 120 ]; do sleep 1; n=$((n + 1)); done
+  echo "never stopped $mode" >> "$BR_LOG" ;;
+esac
 case " ${BR_NOTE:-} " in *" $mode "*) echo "noticed under $mode" >&2 ;; esac
 case " ${BR_QUIET:-} " in *" $mode "*) exit 0 ;; esac
 echo "out $mode"
@@ -252,9 +258,11 @@ has "$ERR" "BLOCKED" "and says so"
 run_hook "$LOCAL" BR_LIMIT=6 BR_SLOW=short
 is "$RC" 2 "a reading that does not finish in the time it has is a refusal"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
+lacks "$LOG" "never stopped" "and the run was ended by the stop, not by itself"
 run_hook "$LOCAL" BR_LIMIT=8 BR_SLOW=full
 is "$RC" 2 "the second reading not finishing is a refusal too"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
+lacks "$LOG" "never stopped" "and that run was ended by the stop too"
 run_hook "$LOCAL" BR_AFTER=1
 is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is judged once"
 run_hook "$T" BR_REFUSE=one
