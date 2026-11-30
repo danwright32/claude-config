@@ -127,7 +127,7 @@ Dan does not write code or live in the terminal. When a step genuinely requires 
 - **Consolidate from the start.** Before building something, check whether it duplicates logic that already exists (or that you are about to write twice) and reuse/share one implementation instead. Do not create a second copy of the same behavior and leave consolidation as a later cleanup. Dan has flagged repeated "two things doing the same job" more than once.
 - **Interlocking screen state goes in a tested reducer.** When a screen holds many pieces of state that change together (roughly ten or more, or a multi step flow with loading, failed and retry states), keep the rules for how it changes in one pure function the UI only sends events to, and test that function directly. A simple form or a few independent values stays as plain state. (Dan, 2026-10-16. Evaluation issues in the personal app repos may refine this.)
 - **Code comments** (Dan, 2026-11-27, claude-config#3857). The standard for new and changed code only, with no cleanup sweep of old comments:
-  - Write a comment only for something the code cannot show: a hidden constraint, an invariant, a workaround, behaviour that would surprise a reader.
+  - Write a comment only for something the code cannot show: a hidden constraint, an invariant, a workaround, behavior that would surprise a reader.
   - Give the reason and leave out the story: the bug, the task, the fix, the date, who asked. One issue number is allowed as a pointer when the reason is a past failure.
   - Cite nothing a reader cannot look up from the repository, lesson ids in app code included.
   - Never state a count or a list of other code as fact.
@@ -136,7 +136,7 @@ Dan does not write code or live in the terminal. When a step genuinely requires 
   - When code changes, the comment on it is updated or deleted in the same change.
   - Leave the comments on code you did not change as they are, and never delete a comment that gives a reason in order to have fewer comments.
   - A file header says what the file is for and what callers can rely on, and holds no history.
-  - In tests, the behaviour goes in the test name.
+  - In tests, the behavior goes in the test name.
   - Before: `// Fixed the double send bug, 2026-11-03.` After: `// A retried job reaches this row again, so a row already sent is skipped.`
 
 ## Bug Fixes & Learning
@@ -180,7 +180,7 @@ Global hooks and skills in `~/.claude` fire in every project:
 - **Right over fast:** when weighing how to build something, never favor an approach for being quicker or easier to build. Correctness and robustness win. Build time and effort is not a deciding factor (recurring cost still is). "Right is always better than fast."
 - **Keep the issue loop moving:** when work on a GitHub issue is finished, do not stop and wait. Merge the green PR yourself (verify with `gh`, never ask Dan to merge or to confirm something you can check), run the project's post-merge deploy step if it has one, and immediately present the next recommended open issues as an AskUserQuestion picker (the `/next-issue` skill). Never end a working session with "we're done" while open issues remain. Dan's spec, stated seven times before it stuck: "You can merge and then always suggest next issues."
 - **End every implementation turn with explicit git status:** pushed and merged, pushed and awaiting CI, blocked by the test gate, or intentionally local. Dan should never have to ask "did you push?".
-- **Never ask permission to push.** Pushing is standing authorised (Dan, 2026-08-16: "you can always push, no need to check with me for that"), so commit and push green work as part of finishing it.
+- **Never ask permission to push.** Pushing is standing authorized (Dan, 2026-08-16: "you can always push, no need to check with me for that"), so commit and push green work as part of finishing it.
 - **Scope a readiness check to each feature, not just a big sweep.** At the end of any non trivial feature, before calling it done, run a quick self check against the categories the `/production-ready` skill covers (error handling paths, auth and tenant scoping, a failure path test) scoped to just the files touched. Do not wait for an occasional large retrospective sweep to catch these; that lets gaps accumulate for a long time before anyone notices.
 - **Keep docs in sync with architecture changes.** If a change touches deploy process, auth, or infrastructure, check whether the README, deploy docs, or the project's own CLAUDE.md need updating in the same PR. Docs describing a system that no longer exists have repeatedly cost time across every project audited.
 
@@ -219,7 +219,7 @@ On Daniels-MacBook-Pro-2 (personal MacBook):
 - `~/Non-icloudDocuments/Apps/NurseDex`
 - `~/Non-icloudDocuments/Apps/PostRoll`
 - `~/Non-icloudDocuments/Apps/playeditapp`
-- `~/Non-icloudDocuments/Apps/Intonation`: judging and correcting colour on Lightroom Classic concert galleries (private repo danwright32/Intonation, made 2026-11-13).
+- `~/Non-icloudDocuments/Apps/Intonation`: judging and correcting color on Lightroom Classic concert galleries (private repo danwright32/Intonation, made 2026-11-13).
 - `~/Non-icloudDocuments/Apps/repo-digest`
 - `~/Non-icloudDocuments/Apps/claude-config`: this config and the sync tool, where they are developed
 - `~/claude-config-sync`: the clone the scheduled sync actually runs from
@@ -235,5 +235,6 @@ report over any sentence here.
 
 - No dashes as punctuation: never use em dashes, and never use hyphens or regular dashes as parenthetical breaks or sentence connectors, anywhere (conversation, code comments, file content, commit messages, any output). Hyphens are allowed only inside a word ("self-aware", "well-known", "twenty-one"); write connector phrases as separate words ("new booking", not "new-booking") or rephrase.
 - Use parentheses, commas, colons, or new sentences instead.
+- **American spellings only, in everything a session writes** (Dan, 2026-11-29, claude-config#3954: "make sure to use only american spellings moving forward"): canceled, organized, recognized, labeled, behavior, color. That covers Slack drafts, issue and pull request text, comments, commit messages, code comments, app copy and chat replies. A value another system spells its own way stays as that system writes it (Google Calendar's event status is `cancelled`), and so do a name already in the code and a quotation.
 - These rules apply to ALL generated output, not just conversation: HTML mockups, app copy, alert and email templates, Slack messages, reports, and test data. No emojis in user-facing copy or alerts unless Dan asks for them.
 - **Run `/no-ai-tells` on anything other people will read before it is posted or sent:** PR and issue comments, PR descriptions, Slack messages, emails (Dan, 2026-10-27: "always use that for communication that others will read, like comments on PRs").
