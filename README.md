@@ -11407,8 +11407,9 @@ and hand the text to a new shell, read as that text; a git move in the text `eva
 past a `--` before it, is held
 without asking git, told to run the git command itself with no eval in front, since the shell reads
 that text again after filling in its values, and eval of text holding no move runs; text `eval`
-or `rtk err` runs that names git behind a `$'...'` word is held as text the guard could not read,
-told to write the git command plainly; a git word
+or `rtk err` runs that names git behind a `$'...'` word, a command substitution or backquotes is
+held as text the guard could not read, told to write the git command plainly, while
+`eval "$(ssh-agent -s)"` and every substitution that names no git run; a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the folder the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no

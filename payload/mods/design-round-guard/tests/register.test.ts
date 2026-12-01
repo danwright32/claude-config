@@ -1078,6 +1078,38 @@ test('#3990: a git command in a dollar quoted word handed to eval or rtk err is 
   expect(w.ran.length).toBe(runs.length)
 })
 
+// What a command substitution or backquotes print is the text eval or rtk err runs, and the guard
+// reads only the command that prints it: `eval "$(echo git merge x)"` merged in zsh 5.9 and bash
+// 3.2. Where the substitution's own text names git, the call is held as text the guard could not read.
+test('#3990: eval or rtk err of a command substitution or backquotes that names git is held as text the guard could not read', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ['eval "$(echo git merge other-branch)"', 'eval runs its words as text'],
+    ['eval `echo git merge other-branch`', 'eval runs its words as text'],
+    ['eval "$(cat <<< \'git merge other-branch\')"', 'eval runs its words as text'],
+    ['eval "$(printf \'git merge %s\' other-branch)"', 'eval runs its words as text'],
+    ['eval "$(echo git) merge other-branch"', 'eval runs its words as text'],
+    ['builtin eval -- "$(echo git merge other-branch)"', 'eval runs its words as text'],
+    ['rtk err "$(echo git merge other-branch)"', 'rtk err hands its words to a new shell as text'],
+    ['rtk summary `echo git merge other-branch`', 'rtk summary hands its words to a new shell as text'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner, 'what a command prints'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // One step short: a substitution whose text names no git runs, and so does one that only fills
+  // in a word of a git command that is no move.
+  const runs = ['eval "$(ssh-agent -s)"', 'eval "$(direnv hook zsh)"', 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval `ssh-agent -s`', 'rtk err "$(echo npm test)"', 'eval "git log --since=$(date +%F)"', 'rtk err git log --since="$(date +%F)"']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // Two rows that were green before #3990 and hold what it must not move: the programs mod-kit
 // already reads past, and the plain commands that hold the word merge or eval and are no move.
 test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {

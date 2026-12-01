@@ -5935,7 +5935,14 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   and a command in it has a first word holding a `$` (`workedOutWord`), the call is held as text
   the guard could not read, with the way on (write the git command plainly) and nothing asked of
   Dan or of git. `eval $'echo hi'` names no git and runs. The end of a quoted word that closes on
-  a `$` (`grep 'x$'`) reads as a `$'` too, which can only hold more.
+  a `$` (`grep 'x$'`) reads as a `$'` too, which can only hold more. The same hold takes a
+  command in that text whose first word begins with a command substitution or backquotes:
+  `eval "$(echo git merge x)"`, ``eval `echo git merge x` `` and
+  `rtk err "$(echo git merge x)"` merged in both shells, the guard having read only the command
+  that prints the text. It holds where the text names git, so `eval "$(ssh-agent -s)"`,
+  `eval "$(direnv hook zsh)"` and `eval "git log --since=$(date +%F)"` (a git command that is no
+  move, with one word filled in) run as before. Still not read, since the text names git
+  nowhere: `eval "$(cat cmd.txt)"`, `eval "$(<cmd.txt)"` and `eval "$CMD"`.
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
   For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
