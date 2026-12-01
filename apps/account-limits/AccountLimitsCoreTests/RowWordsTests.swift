@@ -14,7 +14,6 @@ import Testing
     #expect(RowWords.current.text == "current")
     #expect(RowWords.useBy("8:40 PM").text == "use by 8:40 PM")
     #expect(RowWords.asOf("9:14 AM").text == "as of 9:14 AM")
-    #expect(RowWords.backAt("4:10 PM").text == "back at 4:10 PM")
     #expect(RowWords.lastSeen("Nov 20").text == "last seen Nov 20")
     #expect(RowWords.notReadYet.text == "not read yet")
     #expect(RowWords.reading.text == "reading\u{2026}")
@@ -25,7 +24,7 @@ import Testing
   @Test func onlyUseByIsGreenAndOnlySignInAgainIsAProblem() {
     #expect(RowWords.useBy("8:40 PM").tone == .useFirst)
     #expect(RowWords.signInAgain.tone == .problem)
-    let plain: [RowWords] = [.nothing, .current, .asOf("x"), .backAt("x"), .lastSeen("x"), .notReadYet, .reading, .notReadAsOf("x")]
+    let plain: [RowWords] = [.nothing, .current, .asOf("x"), .lastSeen("x"), .notReadYet, .reading, .notReadAsOf("x")]
     for words in plain { #expect(words.tone == .plain) }
   }
 
@@ -42,14 +41,45 @@ import Testing
     #expect(words(side) == .useBy("8:40 PM"))
   }
 
-  @Test func anAccountAtALimitSaysBackAtThatLimitsReset() {
+  // When an account at a limit is back is drawn under a bar, for one row of a surface, and is never
+  // among the words after a name.
+  @Test func anAccountAtALimitSaysNothingAfterItsNameAboutWhenItIsBack() {
     let client = row("Client", atLimit: true, cells: [cell("five", 100, resetsAt: At.ms("2026-11-30 16:10")), cell("week", 57, resetsAt: At.ms("2026-12-03 09:00"))])
-    #expect(words(client) == .backAt("4:10 PM"))
+    #expect(words(client) == .nothing)
+    let both = row("Client", atLimit: true, cells: [cell("five", 100, resetsAt: At.ms("2026-11-30 16:10")), cell("week", 100, resetsAt: At.ms("2026-11-30 21:30"))])
+    #expect(words(both) == .nothing)
   }
 
-  @Test func twoFullLimitsSayBackAtTheLaterReset() {
-    let both = row("Client", atLimit: true, cells: [cell("five", 100, resetsAt: At.ms("2026-11-30 16:10")), cell("week", 100, resetsAt: At.ms("2026-11-30 21:30"))])
-    #expect(words(both) == .backAt("9:30 PM"))
+  @Test func aFullRowKeepsTheWordsItHasForAnotherReason() {
+    let old = At.ms("2026-11-30 13:16")
+    let client = row("Client", atLimit: true, cells: [cell("five", 100, resetsAt: At.ms("2026-11-30 16:10"), readAt: old), cell("week", 57)])
+    #expect(words(client) == .asOf("1:16 PM"))
+    #expect(words(row("Work", inUse: true, atLimit: true, cells: [cell("five", 100, resetsAt: At.ms("2026-11-30 17:55")), cell("week", 17)])) == .current)
+  }
+
+  @Test func noRowSaysBackAtWhateverItsFlagsAndTimes() {
+    let reset = At.ms("2026-11-30 16:10")
+    let read = At.ms("2026-11-30 13:16")
+    let since = At.ms("2026-11-20 08:30")
+    var said = Set<String>()
+    // Every mix of the flags a board row carries, over cells that are full, part used and unread.
+    for flags in 0..<32 {
+      let on = { (bit: Int) in flags & (1 << bit) != 0 }
+      for cells in [
+        [cell("five", 100, resetsAt: reset), cell("week", 57, resetsAt: reset)],
+        [cell("five", 100, resetsAt: reset, readAt: read), cell("week", 100, resetsAt: reset)],
+        [cell("five", 100), cell("week", 100), cell("fable", 100)],
+        [cell("five", 12, resetsAt: reset), cell("week", 35, resetsAt: reset)],
+        [cell("five", nil), cell("week", nil)],
+      ] {
+        let one = row("Client", inUse: on(0), useFirst: on(1), atLimit: on(2), neverRead: on(3), stale: on(4), notReadSince: on(4) ? since : nil, cells: cells)
+        let text = words(one).text
+        said.insert(text.components(separatedBy: " ").prefix(2).joined(separator: " "))
+        #expect(!text.lowercased().contains("back"), "\(text)")
+      }
+    }
+    // The rows above reach every kind of words a board row can say today.
+    #expect(said == ["", "current", "use by", "as of", "last seen", "not read"])
   }
 
   @Test func aFullLimitWithNoResetTimeSaysNothingRatherThanAGuess() {
@@ -88,8 +118,8 @@ import Testing
     #expect(words(row("Work", inUse: true, neverRead: true, cells: [cell("five", 12), cell("week", 35), cell("fable", nil)])) == .current)
   }
 
-  // When two apply, the order is: last seen, not read yet, as of, current, back at, use by.
-  @Test func anOldFigureIsSaidBeforeCurrentBackAtAndUseBy() {
+  // When two apply, the order is: last seen, not read yet, as of, current, use by.
+  @Test func anOldFigureIsSaidBeforeCurrentAndUseBy() {
     let old = At.ms("2026-11-30 13:19")
     #expect(words(row("Work", inUse: true, cells: [cell("five", 82, readAt: old), cell("week", 15, readAt: old)])) == .asOf("1:19 PM"))
     #expect(words(row("Client", atLimit: true, cells: [cell("five", 100, resetsAt: At.ms("2026-11-30 16:10"), readAt: old), cell("week", 57)])) == .asOf("1:19 PM"))
@@ -172,10 +202,10 @@ import Testing
   @Test func timesAreWrittenInTheZoneGiven() throws {
     let utc = try #require(TimeZone(identifier: "UTC"))
     let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
-    let reset = At.ms("2026-11-30 16:10")
-    let client = row("Client", atLimit: true, cells: [cell("five", 100, resetsAt: reset)])
-    #expect(words(client, zone: utc) == .backAt("9:10 PM"))
-    // Monday afternoon in New York is already Tuesday in Tokyo, where the reset is also on Tuesday.
-    #expect(words(client, zone: tokyo) == .backAt("6:10 AM"))
+    let read = At.ms("2026-11-30 16:10")
+    let client = row("Client", cells: [cell("five", 50, readAt: read)])
+    #expect(words(client, zone: utc) == .asOf("9:10 PM"))
+    // Monday afternoon in New York is already Tuesday in Tokyo, where the figure was also read on Tuesday.
+    #expect(words(client, zone: tokyo) == .asOf("6:10 AM"))
   }
 }
