@@ -214,6 +214,18 @@ struct LoginItemMac {
     #expect(result.says.contains("9"))
   }
 
+  @Test func anAddFollowedByAStatusTheAppDoesNotKnowIsRecordedAndSaysItAdded() {
+    var mac = LoginItemMac()
+    mac.items.readAfterRegister(.unrecognized(9))
+    let result = mac.launch()
+    #expect(mac.items.registerCalls == 1)
+    #expect(mac.recorded)
+    #expect(result.startsAtLogin == nil)
+    #expect(!result.says.contains("added nothing"))
+    #expect(result.says.contains("it added itself to Login Items on this launch"))
+    #expect(mac.launch().decision == .leave)
+  }
+
   // MARK: the log line tools/build-account-limits.sh reads
 
   @Test func theLogLineCarriesThePidFirstFollowedByAComma() {

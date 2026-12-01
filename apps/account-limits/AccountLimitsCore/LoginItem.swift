@@ -158,9 +158,13 @@ private func settleInstalled(service: any LoginItemService, files: any FileStore
     }
   case .unrecognized(let raw):
     result.startsAtLogin = nil
-    result.says = added
-      ? "unknown, macOS gave a status this app does not know (\(raw))"
-      : "unknown, macOS gave a status this app does not know (\(raw)), so it added nothing, and the next launch looks again"
+    if addedNow {
+      result.says = "unknown, it added itself to Login Items on this launch, and macOS then gave a status this app does not know (\(raw))"
+    } else if added {
+      result.says = "unknown, macOS gave a status this app does not know (\(raw))"
+    } else {
+      result.says = "unknown, macOS gave a status this app does not know (\(raw)), so it added nothing, and the next launch looks again"
+    }
   }
   return result
 }

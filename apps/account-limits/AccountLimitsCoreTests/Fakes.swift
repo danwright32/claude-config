@@ -167,6 +167,7 @@ final class FakeLoginItems: LoginItemService, @unchecked Sendable {
   private var current: LoginItemStatus
   private var fails: String?
   private var race = false
+  private var afterRegister = LoginItemStatus.enabled
   private var reads = 0
   private var registers = 0
 
@@ -184,7 +185,7 @@ final class FakeLoginItems: LoginItemService, @unchecked Sendable {
       switch current {
       case .enabled: return "already registered"
       case .requiresApproval: return "launch denied by user"
-      default: current = .enabled; return nil
+      default: current = afterRegister; return nil
       }
     }
     if let why { throw NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
@@ -192,6 +193,8 @@ final class FakeLoginItems: LoginItemService, @unchecked Sendable {
 
   /// The next registers fail with this, until it is set back to nil.
   func failRegister(_ why: String?) { lock.withLock { fails = why } }
+  /// What the status reads after an add that succeeds.
+  func readAfterRegister(_ status: LoginItemStatus) { lock.withLock { afterRegister = status } }
   /// Another launch's add lands between this launch's status read and its own add.
   func loseTheRaceOnRegister() { lock.withLock { race = true } }
   /// The person switches the app off under Login Items in System Settings.
