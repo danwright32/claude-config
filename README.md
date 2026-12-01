@@ -8704,7 +8704,7 @@ has for feeding a captured output to a matcher (a pipe, a herestring, a `case`, 
 three zeros are backed by a positive control: one instance of each is planted in a copy of the file
 being scanned and all three counts have to move to exactly one. Each pass was deliberately broken in
 turn and measured passing its ceiling while failing only that control. A negated half never counts,
-since an absence cannot be supplied by an unrelated line, and neither does an anchored pattern, a
+since an absense cannot be supplied by an unrelated line, and neither does an anchored pattern, a
 regex doing real work, or a word grepped from a file the fixture wrote.
 
 `claude-sync status` opens with when config last moved in each direction and when the repo was last
