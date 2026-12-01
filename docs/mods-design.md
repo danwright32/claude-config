@@ -223,8 +223,8 @@ and settles its own surfaces in rounds of its own before it is built.
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
      cut at 10 s with no catch, let the turn end unblocked 3 of 3. Three `classic.Stop` hooks (is it
-     live, manual steps, scope modes) and two `classic.PermissionRequest` hooks (job watcher, scope
-     modes) can refuse and have no catch.
+     live, manual steps, scope modes) and scope modes' `classic.PermissionRequest` hook can refuse
+     and have no catch.
      None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
      loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
      answered, so each is a decision of its own and is left to #3655.
@@ -239,6 +239,15 @@ and settles its own surfaces in rounds of its own before it is built.
      `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
      hook failed is replayed, never refused. Each such block costs the subagent one more model
      turn.
+     The job watcher's `classic.PermissionRequest` hook has its catch too (`promptCut`). It reads
+     the prompt with the hook's own reader (`promptOf`), so the two judge the same prompts: a
+     subagent's Bash command naming standard input's device path is denied ("the job watcher could
+     not check agent a1's command (it ran out of time). It names standard input's device path, and
+     a subagent's git command that reads that path is left waiting on a prompt nobody can answer,
+     so this prompt was denied unjudged rather than left waiting. ..."), and every other prompt,
+     the main conversation's included, gets no answer from the catch, so it is shown as it would
+     have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
+     judges and Dan could have answered. Nothing is allowed there.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does

@@ -12539,7 +12539,10 @@ main session's prompts included, is passed on unchanged, and nothing is ever all
 it sees is written to the debug log with its tool and whether an agent id came with it, never the
 command, which is what the next live check reads to learn whether the event fires for a subagent's
 prompt and carries its id; that hook too runs only while the managed settings file is in place
-(#1765).
+(#1765). When Claude Code cuts that hook for time, or it throws, before it has answered, a
+subagent's prompt for a command naming that path is denied, saying the watcher could not check the
+command and that such a prompt would be left waiting; every other prompt, this conversation's
+included, is left as it was, and nothing is allowed (#3655).
 
 </td><td>
 
@@ -13577,10 +13580,11 @@ is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatev
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
 against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
-other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's hook
-at a subagent's end has a catch of its own: cut, it refuses the stop once and lets the next go
-ahead. Five more still have no catch (three at a turn's end, two at a permission prompt) and are
-left to #3655. The whole
+other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
+have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
+ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
+every other prompt alone. Four more still have no catch (three at a turn's end, scope modes' at a
+permission prompt) and are left to #3655. The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 

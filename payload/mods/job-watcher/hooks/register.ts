@@ -1468,6 +1468,38 @@ const stdinDeviceRefusal = async ($: EngineInterface, agent: string, command: st
   }
 }
 
+// What a permission request asks about, as the prompt's hook and its catch both read it, so the two
+// cannot come to judge different prompts. The hook judges one kind alone: a subagent's Bash
+// command naming standard input's device path.
+const promptOf = (e: { tool_name?: unknown; agent_id?: unknown; tool_input?: unknown }) => {
+  const tool = String(e.tool_name)
+  const agent = typeof e.agent_id === 'string' && e.agent_id ? e.agent_id : undefined
+  const input = (e.tool_input ?? {}) as Record<string, unknown>
+  const command = typeof input.command === 'string' ? input.command : ''
+  return { tool, agent, command, isJudged: agent !== undefined && tool === 'Bash' && NAMES_STDIN_DEVICE.test(command) }
+}
+/**
+ * What the catch of the hook at a permission prompt answers for a prompt the hook had not answered
+ * (#3655): a denial for one the hook judges, since a subagent's git command reading that path
+ * waits on a prompt nobody can answer, and nothing for every other, this conversation's included,
+ * which the hook itself passes on. It never allows.
+ */
+const promptCut = async ($: EngineInterface, e: { tool_name?: unknown; agent_id?: unknown; tool_input?: unknown }, cut: Cut) => {
+  const { tool, agent, isJudged } = promptOf(e)
+  if (agent === undefined || !isJudged) return undefined
+  try {
+    await $.ui.log(`${MOD}: permission request: tool ${tool}, agent id present, denied unjudged (the hook was cut or threw, #3655)`, { to: 'debug' })
+  } catch {
+    // The denial below is the answer; a debug log that cannot be written takes nothing from it.
+  }
+  return {
+    decision: {
+      behavior: 'deny' as const,
+      message: `REFUSED (job-watcher, at the permission prompt): the job watcher could not check agent ${agent}'s command (${cutWhy(cut)}). It names standard input's device path, and a subagent's git command that reads that path is left waiting on a prompt nobody can answer, so this prompt was denied unjudged rather than left waiting. Write the message to a file and pass -F <file>, or use -F - (claude-config#1765).`,
+    },
+  }
+}
+
 // #3655: the hook at a subagent's end can be cut for time by Claude Code, or throw, before it has
 // answered, and a hook with no catch is then skipped: the agent stops with nothing having checked
 // what it left running. Its catch refuses that stop once and lets the agent's next stop go ahead,
@@ -1730,13 +1762,12 @@ export const register: Register = on => {
   // its device path is denied with the gate's own words; one the reader cannot judge is denied too,
   // as the gate refuses it (L42). Everything else, the main session's included (Dan sees its
   // prompt), is passed on unchanged, and nothing is ever allowed here.
+  // #3655: cut for time or thrown before it answered, a prompt the hook judges is denied (promptCut)
+  // and every other is left as it was. One already passed on when the hook failed is replayed.
   on('classic.PermissionRequest', async ($, e, next) => {
-    const tool = String(e.tool_name)
-    const agent = typeof e.agent_id === 'string' && e.agent_id ? e.agent_id : undefined
+    const { tool, agent, command, isJudged } = promptOf(e)
     const said = (outcome: string) => $.ui.log(`${MOD}: permission request: tool ${tool}, agent id ${agent ? 'present' : 'absent'}, ${outcome}`, { to: 'debug' })
-    const input = (e.tool_input ?? {}) as Record<string, unknown>
-    const command = typeof input.command === 'string' ? input.command : ''
-    if (agent === undefined || tool !== 'Bash' || !NAMES_STDIN_DEVICE.test(command)) {
+    if (agent === undefined || !isJudged) {
       await said('passed on')
       return next(e)
     }
@@ -1757,7 +1788,7 @@ export const register: Register = on => {
         message: `REFUSED (job-watcher, at the permission prompt): agent ${agent}'s command names standard input's device path, and hooks/lib/agent-overrides.py, which reads whether git opens it, could not be read for it (${read.why}). Write the message to a file and pass -F <file>, or use -F - (claude-config#1765).`,
       },
     }
-  })
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => promptCut($, e, next.error), () => undefined, undefined))
 
   // #1326 (Dan, 2026-10-19: "Hook and brief"): a dispatched agent's stop is refused while it still
   // holds background work it started, so it waits in the foreground, finishes, or stops the work, and

@@ -142,3 +142,53 @@ test('#3655: a failed stop that cannot be recorded goes ahead and is said, since
     'The background job watcher could not check what agent "a background agent" (a1) left running when it stopped (it failed), and could not record that (state store unavailable), so the stop went ahead unchecked. If it may have left background work running, ask it, or stop the work with TaskStop.',
   ])
 })
+
+// #3655: a permission prompt. The hook there denies a subagent's git command that reads standard
+// input's device path, since nobody can answer the prompt it raises (#1765). Cut or thrown with no
+// catch it was skipped, and that prompt was left waiting. Its catch denies a subagent's prompt for
+// a command naming that path, which is the only kind the hook judges, and leaves every other
+// prompt as it was: this conversation's is Dan's to answer, and nothing is ever allowed here.
+// This hook does fail in the engine: `fails` names the engine call refused beneath it, which is
+// the first one the path under test awaits unguarded.
+type Asked = { decision?: { behavior: string; message?: string } }
+const HUNG_COMMIT = "git -C /private/tmp/wt commit -q -F /dev/stdin <<'EOF'\nHold the guard\nEOF"
+const PROMPT_CUT =
+  "REFUSED (job-watcher, at the permission prompt): the job watcher could not check agent a1's command (it failed). It names standard input's device path, and a subagent's git command that reads that path is left waiting on a prompt nobody can answer, so this prompt was denied unjudged rather than left waiting. Write the message to a file and pass -F <file>, or use -F - (claude-config#1765)."
+const prompts = (register: unknown, fails: 'env.get' | 'ui.log') => {
+  const on = register as Hooks
+  const w = { beneath: 0 }
+  on('classic.PermissionRequest', () => {
+    w.beneath += 1
+    return {}
+  })
+  on(fails, () => ({ deny: 'the engine call failed' }))
+  return w
+}
+const asks = async ($: unknown, tool_name: string, tool_input: Record<string, unknown>, agent?: string) =>
+  (await ($ as { classic: { PermissionRequest: (e: never) => Promise<unknown> } }).classic.PermissionRequest({ hook_event_name: 'PermissionRequest', session_id: 's1', transcript_path: '/tmp/s1.jsonl', cwd: '/repo', tool_name, tool_input, ...(agent ? { agent_id: agent } : {}) } as never)) as Asked
+
+test("#3655: a subagent's prompt for a command naming standard input's device path, whose hook throws, is denied in words saying why, and nothing beneath is asked", async ($, on) => {
+  const w = prompts(on, 'env.get')
+  expect((await asks($, 'Bash', { command: HUNG_COMMIT }, 'a1')).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT })
+  expect(w.beneath).toBe(0)
+})
+
+test("#3655: this conversation's prompt whose hook throws is left as it was, for Dan to answer", async ($, on) => {
+  const w = prompts(on, 'ui.log')
+  expect((await asks($, 'Bash', { command: HUNG_COMMIT })).decision).toBeUndefined()
+  expect(w.beneath).toBe(1)
+})
+
+test("#3655: a subagent's prompt the hook never judges (another tool, a command not naming the path) is passed on when the hook throws, as the hook passes it on", async ($, on) => {
+  const w = prompts(on, 'ui.log')
+  expect((await asks($, 'Write', { file_path: '/dev/stdin', content: 'x' }, 'a1')).decision).toBeUndefined()
+  expect((await asks($, 'Bash', { command: 'npm test' }, 'a1')).decision).toBeUndefined()
+  expect(w.beneath).toBe(2)
+})
+
+test("#3655: the denial stands when the catch's own line to the debug log fails too", async ($, on) => {
+  // With the log failing, the hook's own denial (the reader cannot run here) throws as it is logged.
+  const w = prompts(on, 'ui.log')
+  expect((await asks($, 'Bash', { command: HUNG_COMMIT }, 'a1')).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT })
+  expect(w.beneath).toBe(0)
+})
