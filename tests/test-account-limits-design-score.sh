@@ -5,7 +5,8 @@
 #   1. capture-web.mjs --design-only draws the design's side of every frame;
 #   2. the app's adapter test (AccountLimitsCoreTests/DesignScoreAdapterTests) draws each frame that
 #      is built through the shared DesignScoreCapture helper, writes each frame's decision checks, and
-#      records each frame that is not built as not built, naming the issue that builds it;
+#      records each frame that is not built as not built, naming the issue that builds it. A frame
+#      whose picture an exception in the design file skips gets neither;
 #   3. design_score.py scores the capture, and both halves are printed.
 #
 #   bash tests/test-account-limits-design-score.sh [<folder>]
@@ -14,10 +15,12 @@
 # <folder>/derived-data, the run's logs in <folder>/run. With no folder it uses one in the temporary
 # directory, one per checkout, so an unchanged project builds incrementally. It never posts a score.
 #
-# What it holds is that the measurement is honest: the helper has one home, every frame is drawn or
-# recorded as not built, a frame that is not built is no score and never a match, and the verdict
-# printed is the scorer's own. Whether the build matches the design is that verdict, printed on the
-# DESIGN SCORE line, and this suite does not fail on a build that does not match yet.
+# What it holds is that the measurement is honest: the helper has one home, the design file is as
+# make-settled.py sealed it, every frame declares the height of its own document, every frame is
+# drawn, recorded as not built or skipped by an exception the design file holds, a frame that is not
+# built is no score and never a match, and the verdict printed is the scorer's own. Whether the
+# build matches the design is that verdict, printed on the DESIGN SCORE line, and this suite does
+# not fail on a build that does not match yet.
 #
 # Where node, the shared Playwright or Xcode is missing the score cannot be measured, and it says so
 # on a SUITE-PART-UNMEASURED line, never counting it as passed (L411).
@@ -37,7 +40,7 @@ DESIGN="$ROOT/docs/design/3978-account-limits-widget.html"
 PROJECT="$ROOT/apps/account-limits/AccountLimits.xcodeproj"
 # The tests the adapter's suite holds when the one that fills the capture runs; fewer means a test was
 # lost or that one was skipped, not passed (L288).
-MIN_TESTS=12
+MIN_TESTS=14
 
 pass=0; fail=0
 same(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected: ${2:0:1500}"; echo "  actual:   ${3:0:1500}"; fi; }
@@ -100,6 +103,28 @@ PY
 declared="$(python3 "$SCORE/design_score.py" frames "$DESIGN" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["frames"]))' 2>/dev/null)"
 same "every frame the design declares has its design picture" "$declared" "$(frames count)"
 if [ "$fail" -ne 0 ]; then sed -n 1,20p "$RUN/design.log"; finish; fi
+# A hand edit breaks the seal, so what is scored is what make-settled.py wrote from the round's spec.
+same "the design file is exactly as make-settled.py sealed it" "sealed" \
+  "$(python3 "$SCORE/../design_file.py" --sealed < "$DESIGN" 2>&1)"
+# A frame is pictured at the height it declares and no further, so that height is held to the
+# frame's own document: shorter cuts the frame, taller adds blank page neither side designed.
+( cd "$ROOT" && node "$ROOT/tests/design-frame-heights.mjs" "$DESIGN" ) > "$RUN/heights.txt" 2> "$RUN/heights.log"
+same "the frames' heights are read" "0" "$?"
+same "every frame declares a height, and it is the height of its own document" "$declared same" \
+  "$(grep -c ' same$' "$RUN/heights.txt") same$(grep -v ' same$' "$RUN/heights.txt" | sed 's/^/; /' | tr -d '\n')"
+# The frames an exception in the design file skips whole, read by the score's own reader of it.
+excepted="$(python3 - "$SCORE" "$DESIGN" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import design_score
+try:
+    _raw, _decisions, frames, exceptions, _kind = design_score.read_design(sys.argv[2])
+except design_score.Unreadable as err:
+    print("unreadable: %s" % err); sys.exit(0)
+whole = {x.get("frame") for x in exceptions if isinstance(x, dict) and "frame" in x and "region" not in x}
+print(" ".join(f["id"] for f in frames if f["id"] in whole))
+PY
+)"
 
 # --- 2. The app's side.
 # xcodebuild hands the tests every variable of its own environment named TEST_RUNNER_<name>, as <name>.
@@ -127,23 +152,28 @@ if [ "$failed" != 0 ]; then grep -E 'recorded an issue' "$RUN/xcodebuild.log" | 
 # test that was skipped leaves the design side's own mark.
 same "the adapter filled this capture" "swiftui" "$(frames platform)"
 same "every frame is still in the capture" "$declared" "$(frames count)"
-same "no frame is left with neither a picture of the build nor a record that it is not built" "" "$(frames neither)"
+same "the frames with neither a picture of the build nor a record that they are not built are the ones an exception in the design file skips whole" \
+  "$excepted" "$(frames neither)"
 not_built="$(frames not-built)"
 
 # --- 3. The score.
 python3 "$SCORE/design_score.py" score "$CAP" > "$RUN/score.txt" 2>&1
 score_rc=$?
 cat "$RUN/score.txt"
-verdict="$(python3 - "$CAP/score.json" "$score_rc" "$not_built" <<'PY'
+verdict="$(python3 - "$CAP/score.json" "$score_rc" "$not_built" "$excepted" <<'PY'
 import json, sys
 try:
     s = json.load(open(sys.argv[1]))
 except (OSError, ValueError) as err:
     print("PROBLEM the score file could not be read: %s" % err); sys.exit(0)
-rc, not_built = int(sys.argv[2]), sys.argv[3].split()
+rc, not_built, excepted = int(sys.argv[2]), sys.argv[3].split(), sys.argv[4].split()
 verdict = s.get("verdict")
 frames = s["pictures"]["frames"]
 measured = [f for f in frames if f["status"] == "measured"]
+skipped = [f for f in frames if f["status"] == "excepted"]
+if [f["id"] for f in skipped] != excepted:
+    print("PROBLEM the score skips the pictures of %s, and the design file's exceptions skip %s"
+          % (" ".join(f["id"] for f in skipped) or "no frame", " ".join(excepted) or "no frame"))
 want = {"matched": 0, "not-matched": 1, "unmeasured": 2}.get(verdict)
 if want != rc:
     print("PROBLEM the scorer exited %d and its verdict is %s" % (rc, verdict))
@@ -156,8 +186,9 @@ for fid in not_built:
         print("PROBLEM the score does not say the frame %s is not built" % fid)
 if not_built and verdict != "unmeasured":
     print("PROBLEM %d frames are not built and the verdict is %s" % (len(not_built), verdict))
-if len(measured) + len(not_built) != len(frames):
-    print("PROBLEM %d frames are measured and %d not built, of %d" % (len(measured), len(not_built), len(frames)))
+if len(measured) + len(not_built) + len(skipped) != len(frames):
+    print("PROBLEM %d frames are measured, %d not built and %d skipped by an exception, of %d"
+          % (len(measured), len(not_built), len(skipped), len(frames)))
 d = s["decisions"]
 print("DECISIONS %d of %d met" % (d["met"], d["of"]))
 for row in d["rows"]:
@@ -166,10 +197,11 @@ for row in d["rows"]:
 average = sum(f["score"] for f in measured) / len(measured) if measured else 0
 # Cut to a tenth and never rounded up, as the scorer prints a percent, so the two never differ.
 cut = lambda share: "%.1f%%" % (int(share * 1000) / 10)
-print("PICTURES %s over the %d frames that are built, %d of %d frames not built"
-      % (cut(average), len(measured), len(not_built), len(frames)))
+print("PICTURES %s over the %d frames that are built, %d of %d frames not built, %d skipped by an exception"
+      % (cut(average), len(measured), len(not_built), len(frames), len(skipped)))
 for f in frames:
-    print("  %s %s" % (f["id"], cut(f["score"]) if f["status"] == "measured" else "not built"))
+    print("  %s %s" % (f["id"], cut(f["score"]) if f["status"] == "measured"
+                       else "skipped by %s" % f.get("detail", "an exception") if f["status"] == "excepted" else "not built"))
 print("VERDICT %s" % verdict)
 PY
 )"
