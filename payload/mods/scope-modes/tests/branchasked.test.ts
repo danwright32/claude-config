@@ -516,7 +516,22 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     )
     // A closed pull request's branch may be gone from GitHub, which an open one's cannot be.
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: closed })).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40, closed without merging, is reopened and merged first. Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #40, closed without merging, is then reopened and merged, and the branch on GitHub is deleted too. Deleting it loses any commit on it that pull request #40 does not hold, unless that is saved first.',
+    )
+    // The same of the answer that reopens it: the branch is pushed first, and is then on GitHub to delete.
+    expect(prAnswersSaid('CLOSED', { ...STATE, unpushed: 'not on GitHub' })[1]).toBe(
+      'Reopen it: GitHub reopens no pull request whose branch is gone, so Claude first pushes the branch there again, reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses any commit on it that the pull request does not hold, unless that is saved first.',
+    )
+    expect(prAnswersSaid('CLOSED', { ...STATE, worktree: '/repo', mainFolder: true, unpushed: 'not on GitHub' })[1]).toBe(
+      'Reopen it: GitHub reopens no pull request whose branch is gone, so Claude first pushes the branch there again, reopens it and merges it, then moves /repo to another branch and deletes its branch on this Mac and on GitHub. Deleting the branch loses any commit on it that the pull request does not hold, unless that is saved first.',
+    )
+    // A pull request keeps its own commits on GitHub, so no answer about one says every commit on the branch is lost.
+    for (const state of ['OPEN', 'CLOSED'] as const) {
+      expect(prAnswersSaid(state, { ...STATE, unpushed: 'not on GitHub' }).join('\n')).not.toContain('every commit on it')
+      expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: { number: 40, state } })).not.toContain('every commit on it')
+    }
+    expect(prAnswersSaid('OPEN', { ...STATE, unpushed: 'not on GitHub' })[1]).toBe(
+      'Merge it: Claude merges it, then deletes its branch on this Mac and removes its worktree. Deleting the branch loses any commit on it that the pull request does not hold, unless that is saved first.',
     )
     expect(cleanBranchSaid({ ...absent, pr: closed })).toBe(
       'Clean it up: Nothing of it is on this Mac to delete. Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too, if it is there.',
