@@ -150,8 +150,8 @@ ps__local_merge_settings() {   # $1 = the files the two merges give differently,
 # A command is printed only where it works as printed and leaves the file byte for byte as it was
 # once undone: every key of the section is in one file, that file is found and can be written,
 # every line there that opens the section, or that git's rename would take for its header, is the
-# line git itself writes, alone on its line, the file holds no section set aside before, and the
-# name and the path paste on one line. Anywhere else the refusal says why there is none and names
+# line git itself writes, alone on its line, the file holds no section set aside before and no
+# null byte, and the name and the path paste on one line. Anywhere else the refusal says why there is none and names
 # the key and the place, as git gives it.
 #
 # Git's rename finds a header by its own reading of a line, which is not the reading git's
@@ -219,16 +219,23 @@ ps__rename_reads() {   # $1 = a line of a settings file  $2 = the section's word
   [ "${buf:i:1}" = "]" ] && [ -z "${want:j:1}" ]
 }
 
+# Whether a file holds a null byte. Git's rename cuts a line short at one and joins the next line
+# to it, and a line read in the shell has lost the byte, so no reading of a line here sees one.
+ps__holds_null() {   # $1 = the file
+  [ -n "$({ LC_ALL=C tr -d -c '\000' < "$1" | LC_ALL=C tr '\000' 'x'; } 2>/dev/null)" ]
+}
+
 # How one settings file opens a section, for the commands to be given or not: "plain" where every
-# line git's rename would take for its header is the line git writes, "odd" where one is not,
-# "aside" where a line opens the section's set aside name. The file's text is read, never
-# changed: git is given it on standard input as the first command would leave it, and must then
-# list no key of the section.
+# line git's rename would take for its header is the line git writes, "odd" where one is not or
+# the file holds a null byte, "aside" where a line opens the section's set aside name. The file's
+# text is read, never changed: git is given it on standard input as the first command would leave
+# it, and must then list no key of the section.
 ps__header_state() {   # $1 = the file  $2 = merge | filter  $3 = the name  $4 = the section, as merge.<name>
   local f="$1" kind="$2" name="$3" sec="$4" esc line head offhead text="" odd=0 aside=0 left
   esc="${name//\\/\\\\}"; esc="${esc//\"/\\\"}"
   head="[$kind \"$esc\"]"; offhead="[$kind-$PS_SET_ASIDE \"$esc\"]"
   [ -r "$f" ] || { printf 'odd'; return 0; }
+  if ps__holds_null "$f"; then printf 'odd'; return 0; fi
   while IFS= read -r line || [ -n "$line" ]; do
     if [ "$line" = "$head" ]; then text="$text$offhead"$'\n'; continue; fi
     text="$text$line"$'\n'
@@ -335,6 +342,10 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
   state="$(ps__header_state "$f" "$kind" "$name" "$sec")"
   if [ "$state" = aside ] || [ -n "$(git config --file "$f" --name-only --get-regexp "^$kind-$PS_SET_ASIDE\\..+\\..+\$" 2>/dev/null | ps__section_keys "$off")" ]; then
     printf '%s\n' "$none $sec.* is set in $f, which already holds a section $off, a $what set aside before and not put back, and the commands would mix the two. Compare the keys of the two sections in that file, $sec and $off: git reads only $sec. Edit the file so that the keys you use are under $sec and the section $off is gone, then push again to read the commands."
+    return 0
+  fi
+  if [ "$state" != plain ] && ps__holds_null "$f"; then
+    printf '%s\n' "$none $sec.* is set in $f, and that file holds a null byte, at which git's rename command cuts a line short and joins the next line to it, so the commands would not leave the file as it was."
     return 0
   fi
   if [ "$state" != plain ]; then

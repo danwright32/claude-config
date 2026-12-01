@@ -5152,7 +5152,8 @@ that cannot be found or written (for a link, the file it leads to and that file'
 git makes its lock file), in a file that is read only (git would replace it all the same, and
 the refusal says so), in a file whose path holds a character that does not paste on one
 line (shown as a question mark), in a file git reads more than once because it is included from
-two places, or beside a section set aside before and never put back, the
+two places, in a file that holds a null byte (git's rename cuts a line short at one and joins
+the next line to it), or beside a section set aside before and never put back, the
 refusal gives no command, says why, and names the keys and the place. Beside a section set
 aside before, it names the two sections to compare in that file and says git reads only the
 first: which one to keep is the person's to judge, so no command that deletes one is printed.

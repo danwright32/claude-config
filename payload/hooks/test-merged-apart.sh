@@ -628,6 +628,33 @@ HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge "gen\\"x"]\n\tdriver = '"$EVIL"
 if [ "$(git -C "$U_W" config --get 'merge.gen"x.driver' 2>/dev/null)" = "$EVIL" ]; then ok
 else no "#3939 u11 fixture: the second driver was meant to be named gen\"x"; fi
 
+# Git's rename cuts a line short at a null byte and joins the next line to it, and a line read in
+# the shell has lost the byte, so neither reading of a header sees one. A settings file that holds
+# a null byte gets no command, wherever in the file the byte is. The driver here is the program
+# true, which keeps the branch's side of the file.
+NUL_WORDS="that file holds a null byte"
+nul_count() { LC_ALL=C tr -d -c '\000' < "$1" 2>/dev/null | wc -c | tr -d ' '; }   # $1 = a file
+nul_case() {   # $1 = id  $2 = where the null byte is : HDR holds the lines the settings file is given
+  local sum
+  none_case "$1" "a null byte in a comment $2" s_hdr "$NUL_WORDS"
+  if [ "$(nul_count "$U_FILE")" = 1 ]; then ok
+  else no "#3939 $1 fixture: the settings file was meant to hold one null byte (it holds $(nul_count "$U_FILE"))"; fi
+  case "$(ask "$U_W" "${U_VARS[@]}")" in
+    *"$HDR_WORDS"*) no "#3939 $1: with a null byte in a comment $2, the refusal does not say a header is written another way than git writes it" ;;
+    *) ok ;;
+  esac
+  # The fixture is one the two renames do not put back: run all the same, the file is not what it was.
+  sum="$(shasum "$U_FILE" 2>/dev/null)"
+  ( cd "$U_ROOT" || exit 1
+    env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge.gen merge-off-for-one-push.gen
+    env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge-off-for-one-push.gen merge.gen ) >/dev/null 2>&1
+  if [ -n "$sum" ] && [ "$(shasum "$U_FILE" 2>/dev/null)" != "$sum" ]; then ok
+  else no "#3939 $1 fixture: with a null byte in a comment $2, git's two renames were meant to leave the settings file other than it was"; fi
+}
+HDR='# a note\000 and more\n[merge "gen"]\n\tdriver = true\n' nul_case z01 "on the line before the driver's section"
+HDR='[merge "gen"]\n\t# a note\000 and more\n\tdriver = true\n' nul_case z02 "inside the driver's section"
+HDR='[merge "gen"]\n\tdriver = true\n# a note\000 and more\n' nul_case z03 "after the driver's section"
+
 # The words file's reading of one line is git's own: each line is put to git's rename alone in a
 # file, and git renaming it is the answer the reading must give.
 rr_git() {   # $1 = a line  $2 = the name : whether git's rename takes the line for the header of merge.<name>
