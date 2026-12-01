@@ -238,7 +238,10 @@ and settles its own surfaces in rounds of its own before it is built.
      list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
      entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
      `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
-     naming a mod that is in the mods folder, so a new entry fails there until Dan has signed it.
+     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
+     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
+     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
+     of the owed hooks loses the same hook in the same change.
      What the check cannot see at these events, each of which reads to it as a hook that never
      refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
      under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
