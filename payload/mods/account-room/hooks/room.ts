@@ -1,5 +1,5 @@
 import type { AccountRoomLimit, AccountRoomPhase, AccountRoomReading, AccountRoomStop } from '../types/index.d.ts'
-import { WINDOWS, effective, hasRoom, judgment, nameOf, readTimeOf, usedOf } from './board.ts'
+import { WINDOWS, effective, hasRoom, judgment, nameOf, showing } from './board.ts'
 import type { WindowKey } from './board.ts'
 
 // The account room's judgments (#659), pure so each is tested on its own. Behaviour is the spec
@@ -182,10 +182,10 @@ const figures = (a: Account, now: number, offset: Offset): string => {
   const parts: string[] = []
   let oldest: number | undefined
   for (const w of WINDOWS) {
-    const used = usedOf(r[w], now)
-    if (used === undefined) continue
-    parts.push(`${used}% of ${LABEL[w]} used`)
-    oldest = Math.min(oldest ?? Infinity, readTimeOf(r, w))
+    const s = showing(r, w, now)
+    if (!s) continue
+    parts.push(`${s.used}% of ${LABEL[w]} used`)
+    oldest = Math.min(oldest ?? Infinity, s.readAt)
   }
   if (oldest !== undefined) parts.push(`as of ${clockText(oldest, now, offset)}`)
   return parts.join(SEP)

@@ -99,6 +99,80 @@ test('a figure of 99.5 is at a limit, because it shows as 100%, and 99.4 is not'
   expect(rowOf(under.rows, 'a').atLimit).toBe(false)
 })
 
+// A full week fills the 5 hour and Fable limits (#4045). Written from the rules' words: the 5 hour
+// and Fable limits show 100 while the same account's week shows 100, carrying the week's reset and
+// read time, and the reading itself is left as it was.
+
+const used = (row: Row) => row.cells.map(c => `${c.window}=${c.used}`).join(' ')
+/** When a row is back: the latest reset among its full cells, none when one of them has no reset (the app's RowWords). */
+const backAtOf = (row: Row): number | null => {
+  const full = row.cells.filter(c => c.used !== null && c.used >= 100)
+  if (!full.length || full.some(c => c.resetsAt === null)) return null
+  return Math.max(...full.map(c => c.resetsAt as number))
+}
+
+test('while the week shows 100 the 5 hour and Fable limits show 100 too, with the week reset and read time, and the reading is left as it was (R14, R25, R38)', () => {
+  const rd = reading(NOW - 5 * MIN, limit(30, NOW + 3 * HOUR, NOW - 2 * HOUR), limit(100, NOW + HOUR), limit(40, NOW + 5 * DAY))
+  const before = JSON.stringify(rd)
+  const row = rowOf(board(input([account('a', 'Work', rd)]), NOW).rows, 'a')
+  expect(used(row)).toBe('five=100 week=100 fable=100')
+  expect(cellOf(row, 'five')).toEqual({ window: 'five', used: 100, resetsAt: NOW + HOUR, readAt: null })
+  expect(cellOf(row, 'fable')).toEqual({ window: 'fable', used: 100, resetsAt: NOW + HOUR, readAt: null })
+  expect(JSON.stringify(rd)).toBe(before)
+})
+
+test('a week of 99.5 shows 100 and fills the other two, and a week of 99.4 shows 99 and fills nothing (R14)', () => {
+  const at = (week: number) => rowOf(board(input([account('a', 'Work', reading(NOW, limit(30, NOW + HOUR), limit(week, NOW + DAY), limit(40, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(used(at(99.5))).toBe('five=100 week=100 fable=100')
+  expect(used(at(99.4))).toBe('five=30 week=99 fable=40')
+})
+
+test('once the week reset has passed the 5 hour and Fable limits show their own figures and resets again (R14)', () => {
+  const rd = reading(NOW - 5 * MIN, limit(30, NOW + 3 * HOUR), limit(100, NOW - 1), limit(40, NOW + 5 * DAY))
+  const row = rowOf(board(input([account('a', 'Work', rd)]), NOW).rows, 'a')
+  expect(used(row)).toBe('five=30 week=0 fable=40')
+  expect(cellOf(row, 'five').resetsAt).toBe(NOW + 3 * HOUR)
+  expect(cellOf(row, 'fable').resetsAt).toBe(NOW + 5 * DAY)
+})
+
+test('a limit never read stays without a figure while the week is full (R14)', () => {
+  const noFive = rowOf(board(input([account('a', 'Work', reading(NOW, undefined, limit(100, NOW + DAY), limit(40, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(used(noFive)).toBe('five=null week=100 fable=100')
+  expect(cellOf(noFive, 'five')).toEqual({ window: 'five', used: null, resetsAt: null, readAt: null })
+  const noFable = rowOf(board(input([account('a', 'Work', reading(NOW, limit(30, NOW + HOUR), limit(100, NOW + DAY), null))]), NOW).rows, 'a')
+  expect(used(noFable)).toBe('five=100 week=100 fable=null')
+  const notANumber = rowOf(board(input([account('a', 'Work', reading(NOW, limit(Number.NaN, NOW + HOUR), limit(100, NOW + DAY)))]), NOW).rows, 'a')
+  expect(cellOf(notANumber, 'five').used).toBeNull()
+})
+
+test('a full week adds no time of its own to when the account is back: the week reset, or a later reset of a limit that itself reads full (R36)', () => {
+  const back = (five: Limit, fable: Limit) => backAtOf(rowOf(board(input([account('a', 'Work', reading(NOW, five, limit(100, NOW + HOUR), fable))]), NOW).rows, 'a'))
+  expect(back(limit(30, NOW + 3 * HOUR), limit(40, NOW + 5 * DAY))).toBe(NOW + HOUR)
+  expect(back(limit(100, NOW + 3 * HOUR), limit(40, NOW + 5 * DAY))).toBe(NOW + 3 * HOUR)
+  expect(back(limit(30, NOW + 3 * HOUR), limit(100, NOW + 5 * DAY))).toBe(NOW + 5 * DAY)
+  expect(back(limit(100, NOW + 30 * MIN), limit(40, NOW + 5 * DAY))).toBe(NOW + HOUR)
+  const real = rowOf(board(input([account('a', 'Work', reading(NOW, limit(100, NOW + 3 * HOUR, NOW - 2 * HOUR), limit(100, NOW + HOUR), limit(40, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(cellOf(real, 'five')).toEqual({ window: 'five', used: 100, resetsAt: NOW + 3 * HOUR, readAt: NOW - 2 * HOUR })
+})
+
+test('a full Fable limit with the week at 60 fills nothing else (R14)', () => {
+  const row = rowOf(board(input([account('a', 'Work', reading(NOW, limit(30, NOW + HOUR), limit(60, NOW + DAY), limit(100, NOW + 5 * DAY)))]), NOW).rows, 'a')
+  expect(used(row)).toBe('five=30 week=60 fable=100')
+  expect(backAtOf(row)).toBe(NOW + 5 * DAY)
+})
+
+test('of two accounts only the one whose week is full shows its other limits full, and no account moves or changes whether it is at its limit (R25, R37)', () => {
+  const full = account('full', 'Alpha', reading(NOW, limit(30, NOW + 3 * HOUR), limit(100, NOW + HOUR), limit(40, NOW + 5 * DAY)))
+  const roomy = account('roomy', 'Zed', reading(NOW, limit(20, NOW + 3 * HOUR), limit(40, NOW + 2 * DAY), limit(10, NOW + 5 * DAY)))
+  const five = account('five', 'Beta', reading(NOW, limit(100, NOW + 3 * HOUR), limit(60, NOW + 2 * DAY), limit(10, NOW + 5 * DAY)))
+  const rows = board(input([full, roomy, five]), NOW).rows
+  expect(keys(rows)).toEqual(['roomy', 'full', 'five'])
+  expect(used(rowOf(rows, 'roomy'))).toBe('five=20 week=40 fable=10')
+  expect(used(rowOf(rows, 'five'))).toBe('five=100 week=60 fable=10')
+  expect(used(rowOf(rows, 'full'))).toBe('five=100 week=100 fable=100')
+  expect(rows.map(r => [r.key, r.atLimit, r.room])).toEqual([['roomy', false, 60], ['full', true, 0], ['five', true, 0]])
+})
+
 // roomOf
 
 test('roomOf is the smallest room across the windows that have a figure', () => {
@@ -667,6 +741,11 @@ const isStale = (a: Account, now: number) => {
   return t !== undefined && now - t > R19_DAYS * DAY
 }
 const shown = (a: Account, w: WindowKey, now: number) => usedOf(a.reading?.[w], now)
+/** The window whose figure a cell shows (R14): a 5 hour or Fable limit with a figure under 100 shows the week's while the week shows 100. */
+const sourceOf = (a: Account, w: WindowKey, now: number): WindowKey => {
+  const own = shown(a, w, now)
+  return w !== 'week' && own !== undefined && own < 100 && (shown(a, 'week', now) ?? -1) >= 100 ? 'week' : w
+}
 const isAtLimit = (a: Account, now: number) => WINDOWS.some(w => (shown(a, w, now) ?? -1) >= 100)
 const hasUnread = (a: Account, now: number) => WINDOWS.some(w => shown(a, w, now) === undefined)
 const roomOnAll = (a: Account, now: number) => !isStale(a, now) && !hasUnread(a, now) && !isAtLimit(a, now)
@@ -677,7 +756,7 @@ const accountOf = (w: World, key: string): Account => {
 }
 const belowTop = (w: World, rows: readonly Row[]) => rows.filter(r => r.key !== w.input.inUse)
 
-test('R1 property: a figure past 90 minutes always shows the time it was read, and never a later one', () => {
+test('R1 property: a figure past 90 minutes always shows the time it was read, and never a later one, a figure filled by a full week being the week (R38)', () => {
   property('R1', r => {
     const w = world(r)
     for (const row of board(w.input, w.now).rows) {
@@ -689,7 +768,7 @@ test('R1 property: a figure past 90 minutes always shows the time it was read, a
           check(c.readAt === null, `${row.key} ${c.window} has no figure but a read time`)
           continue
         }
-        const t = timeOf(rd, c.window)
+        const t = timeOf(rd, sourceOf(a, c.window, w.now))
         if (w.now - t > R1_MINUTES * MIN) check(c.readAt === t, `${row.key} ${c.window} read at ${t}, ${w.now - t} ms ago, shows ${c.readAt}`)
         if (w.now - t <= FRESH_MS) check(c.readAt === null, `${row.key} ${c.window} read ${w.now - t} ms ago shows a read time`)
         check(c.readAt === null || c.readAt === t, `${row.key} ${c.window} shows read at ${c.readAt}, but it was read at ${t}`)
@@ -698,13 +777,13 @@ test('R1 property: a figure past 90 minutes always shows the time it was read, a
   })
 })
 
-test('R3 property: a limit whose reset has passed counts as 0% used', () => {
+test('R3 property: a limit whose reset has passed counts as 0% used, unless a full week fills it (R14)', () => {
   property('R3', r => {
     const w = world(r)
     for (const row of board(w.input, w.now).rows) {
       const a = accountOf(w, row.key)
       for (const c of row.cells) {
-        const l = a.reading?.[c.window]
+        const l = a.reading?.[sourceOf(a, c.window, w.now)]
         if (l && Number.isFinite(l.used) && l.resetsAt !== null && l.resetsAt <= w.now) {
           check(c.used === 0, `${row.key} ${c.window} reset at ${l.resetsAt} shows ${c.used}`)
           check(c.resetsAt === null, `${row.key} ${c.window} shows a reset already passed`)
@@ -713,6 +792,34 @@ test('R3 property: a limit whose reset has passed counts as 0% used', () => {
       }
     }
   })
+})
+
+test('R14, R36 and R37 property: while the week shows 100 every 5 hour and Fable figure shows 100, back at adds no time of its own, and no judgment moves', () => {
+  let filled = 0
+  property('R14', r => {
+    const w = world(r)
+    for (const row of board(w.input, w.now).rows) {
+      const a = accountOf(w, row.key)
+      const weekFull = (shown(a, 'week', w.now) ?? -1) >= 100
+      for (const c of row.cells) {
+        const own = shown(a, c.window, w.now)
+        const filledHere = sourceOf(a, c.window, w.now) !== c.window
+        if (filledHere) filled++
+        check(c.used === (own === undefined ? null : filledHere ? 100 : own), `${row.key} ${c.window} own ${own}, week full ${weekFull}, shows ${c.used}`)
+      }
+      check(row.atLimit === isAtLimit(a, w.now), `${row.key} at its limit ${row.atLimit}, by its own figures ${isAtLimit(a, w.now)}`)
+      const rooms = WINDOWS.map(x => shown(a, x, w.now)).filter((x): x is number => x !== undefined).map(x => 100 - x)
+      check(row.room === (rooms.length ? Math.min(...rooms) : null), `${row.key} room ${row.room}, by its own figures ${rooms}`)
+      if (weekFull) {
+        const lim = (x: WindowKey) => a.reading?.[x]
+        const resets = WINDOWS.filter(x => x === 'week' || (shown(a, x, w.now) ?? -1) >= 100).map(x => lim(x)?.resetsAt ?? null)
+        const expected = resets.some(t => t === null) ? null : Math.max(...(resets as number[]))
+        check(backAtOf(row) === expected, `${row.key} back at ${backAtOf(row)}, by the rule ${expected}`)
+      }
+    }
+  })
+  // The property must have met the case it is about, or it holds nothing.
+  check(filled > 50, `only ${filled} figures were filled by a full week across ${CASES} cases`)
 })
 
 test('R5 property: the account this Mac is signed into is always the top row', () => {
