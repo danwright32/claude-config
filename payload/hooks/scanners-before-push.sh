@@ -109,21 +109,24 @@ _sc_t0="$(date +%s)"
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
-_lib_gone=""
 # shellcheck source=lib/push-scope.sh
-{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F ps_parse_payload >/dev/null; } \
-  || _lib_gone="$HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries"
-# shellcheck source=lib/two-base-readings.sh
-{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_base_readings >/dev/null; } \
-  || _lib_gone="${_lib_gone:-$HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base}"
-[ -z "$_lib_gone" ] || {
+{ . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null && declare -F ps_parse_payload >/dev/null; } || {
   # A library this gate cannot load is not a push with nothing to check (claude-config#1900, L10):
   # with it missing nothing here can tell a push from any other command, so a command naming one
   # is refused, naming the file, and any other passes as it would have.
   payload="$(cat)"
   case "$payload" in *SKIP_SCANNERS_CHECK=1*) exit 0 ;; esac
   case "$payload" in *push*) ;; *) exit 0 ;; esac
-  echo "BLOCKED: scanners-before-push.sh could not load $_lib_gone, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_SCANNERS_CHECK=1 <the same command>" >&2
+  echo "BLOCKED: scanners-before-push.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_SCANNERS_CHECK=1 <the same command>" >&2
+  exit 2
+}
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_base_readings >/dev/null; } || {
+  # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
+  payload="$(ps_read_payload)"
+  case "$payload" in *SKIP_SCANNERS_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: scanners-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_SCANNERS_CHECK=1 <the same command>" >&2
   exit 2
 }
 # The one test of a whole number above zero, 00 included as zero (claude-config#1948), which reads
