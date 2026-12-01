@@ -488,7 +488,6 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
   // number by number, and only the half of it that holds with or without a pull request: the finish
   // check waits on uncommitted files only while it holds no pull request for the session, so no
   // sentence says a wait is ended or that another file asks again.
-  const one = covers.unnamed === 1
   const those = covers.files.length === 1 ? 'that file' : `those ${covers.files.length} files`
   const covered =
     covers.files.length
