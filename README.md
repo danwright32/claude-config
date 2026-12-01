@@ -6612,6 +6612,10 @@ gate for either name), and a value the gate cannot work out is refused as unread
 Not read, as the same spellings in front of `NODE_OPTIONS` are not: one set through
 `builtin export` or behind an array assignment (`arr[0]=1 PYTHONWARNINGS=...`), and a module
 found only through a `PYTHONPATH` set by `declare -x`, `typeset -x` or `readonly`.
+A `PYTHONPATH+=` in front of a command is read as added to the session's value, and a
+`PYTHONWARNINGS` module is looked for through the value the line gave the variable before it
+with the addition as well (`export PYTHONPATH=on; PYTHONPATH+=path ...` hands the program
+`onpath`): one more reading, which refuses a module it finds to post and allows nothing.
 A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
 file anywhere but in front of a `python3` given `-i` and nothing to run (a dash alone, its
 input, is nothing to run), a `PYTHONWARNINGS` module that stands only in the folder the

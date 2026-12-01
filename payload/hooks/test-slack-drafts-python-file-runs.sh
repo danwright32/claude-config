@@ -1593,6 +1593,32 @@ says "#3600 and that refusal says the gate could not check it" "REFUSED: the gat
 h_pair "a -W module found through a PYTHONPATH the command adds to with +=" "PYTHONPATH+=:onpath python3 -W error::warnmod.Loud quiet.py" "PYTHONPATH+=:onpath python3 -W error::calmwarn.Loud quiet.py"
 h_run "PYTHONPATH+=:onpath python3 -W error::warnmod.Loud quiet.py"
 says "#3600 and that refusal claims the post" "REFUSED: this command posts"
+# NAME+=value in front of a command adds to the value the line gave the variable before it: after
+# `export PYTHONPATH=on`, `PYTHONPATH+=path` hands the program onpath. A PYTHONWARNINGS module is
+# looked for through that value too, one more reading beside the one there was (the session's
+# value with the += added), and a module either finds to post refuses.
+h_pair "a PYTHONWARNINGS module found through a PYTHONPATH exported earlier and added to with +=, in front of pip3" "export PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud pip3 --version" "export PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud pip3 --version"
+h_run "export PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud pip3 --version"
+says "#3600 and that refusal says the gate saw no python3 started" "the gate did not see this command start one"
+h_run "export PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
+says "#3600 the same in front of python3 is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=on; export PYTHONPATH; PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
+says "#3600 the same after a plain assignment that is then exported is refused as a post" "REFUSED: this command posts"
+h_pair "the same after a plain assignment never exported, in front of pip3" "PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud pip3 --version" "PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud pip3 --version"
+h_run "export PYTHONPATH=onpath; PYTHONPATH+=:nowhere3600 PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
+says "#3600 a second folder added with += after the export that finds the module is refused as a post" "REFUSED: this command posts"
+# The reading there was is kept, so the quiet commands it refuses, for a module it does not find,
+# stay refused: nothing this reading adds lets a command through.
+h_run "export PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
+read_refused "#3600 the quiet twin in front of python3 stays refused, as it was"
+h_run "PYTHONPATH=on; export PYTHONPATH; PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
+read_refused "#3600 the quiet twin after a plain assignment that is then exported stays refused, as it was"
+h_run "export PYTHONPATH=onpath; PYTHONPATH+=:nowhere3600 PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
+read_refused "#3600 the quiet twin with a second folder added stays refused, as it was"
+h_run "export PYTHONPATH=on; PYTHONPATH+=path python3 -W error::calmwarn.Loud quiet.py"
+read_refused "#3600 a quiet -W module behind that export and += stays refused, as it was"
+h_run "export PYTHONPATH=on; PYTHONPATH+=path python3 -c 'import calmwarn'"
+read_refused "#3600 quiet code importing a module behind that export and += stays refused, as it was"
 # The note on a dash named file says where the word stood: a package a launcher runs is handed
 # every word after it, and none of them followed --, a lone dash or a script.
 mkdir -p "$H/optfx3600"

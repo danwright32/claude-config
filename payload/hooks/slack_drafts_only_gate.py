@@ -6156,10 +6156,17 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
         # An assignment the reader left among the words, behind one that adds to a variable
         # (py_appended in lib/py-file-runs.py, #3600); one adding to PYTHONPATH adds to the session's.
+        # Where the command itself, or the text before it, gave the variable a value, the shell
+        # adds to that one: it is kept as a second PYTHONPATH (also), which a PYTHONWARNINGS
+        # module is looked for through as well (py_env_loads), so it can only refuse more.
+        also = None
         for w in words[:self.py_appended(words)]:
             if w.startswith("PYTHONPATH="):
-                value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
+                value, also = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), None
             elif w.startswith("PYTHONPATH+="):
+                held = also if also is not None else self.sh_var("PYTHONPATH") if value is None else value
+                if held is not None:
+                    also = self.sh_pythonpath(held + w[len("PYTHONPATH+="):], text, d)
                 value = self.sh_pythonpath(os.environ.get("PYTHONPATH", "") + w[len("PYTHONPATH+="):], text, d)
         if words and words[0] == "export":
             for w in words[1:]:
@@ -6193,6 +6200,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             plain = typed[:1] == [interp] and not PY_ENV_CHANGE.search(whole or "")
         saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain,
                                            "empty": empty}
+        if also:
+            self.py_cmd["also"] = {"path": self.py_path(also, d), "empty": "" in also.split(os.pathsep)}
         # An export read inside a script this command runs in its own shell ends with that shell; one
         # read inside a sourced script (`source`, `.`) really exports into the caller, so it is kept
         # (claude-config#2409).

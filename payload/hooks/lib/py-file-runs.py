@@ -975,21 +975,42 @@ def make(py_nodes, unknown_dir):
                 return None
             here = os.path.abspath(d or os.getcwd())
             python = bool(self.py_cmd.get("interp"))
-            for mod in mods:
+
+            def loads(mod, found_only):
+                """The reason importing mod posts, by the PYTHONPATH py_cmd holds; with found_only,
+                None for a module the gate does not find there."""
                 noted = len(self.unfollowed)
                 reason = self.imports(PY_WARNED, None, here, f"import {mod}", "py")
-                if reason and not python and any(u in reason for u in self.unfollowed[noted:]):
+                if reason and (found_only or not python) and any(u in reason for u in self.unfollowed[noted:]):
                     del self.unfollowed[noted:]  # no module the gate found: left to the Python that looks
-                elif reason and self.py_only_beside(mod, here):
+                    return None
+                if reason and self.py_only_beside(mod, here):
                     return self.unseen_run(
                         f"{reason}; python3 looks for a warning class's module in the folders PYTHONPATH names "
                         "and in its own libraries, never in the folder the command runs in, and the gate found "
                         "this one only there")
-                elif reason and not python and not self.py_seen_started(text, judged):
+                if reason and not python and not self.py_seen_started(text, judged):
                     return self.unseen_run(
                         f"{reason}; a python3 imports that module as it starts, and the gate did not see "
                         "this command start one")
-                elif reason:
+                return reason
+
+            # A PYTHONPATH the command adds to with += is read twice where the line gave the
+            # variable a value before it (the gate's record): the module is looked for through
+            # that value with the addition first, and one found there to post refuses, and then
+            # through the reading there was, whose verdict stands for everything else.
+            also = self.py_cmd.get("also")
+            for mod in mods:
+                if also:
+                    kept_cmd, self.py_cmd = self.py_cmd, dict(self.py_cmd, **also)
+                    try:
+                        reason = loads(mod, True)
+                    finally:
+                        self.py_cmd = kept_cmd
+                    if reason:
+                        return reason
+                reason = loads(mod, False)
+                if reason:
                     return reason
             return None
 
