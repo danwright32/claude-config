@@ -20,6 +20,8 @@ public enum RowWords: Equatable, Sendable {
   case backAt(String)
   case lastSeen(String)
   case notReadYet
+  // The settled set holds these three and the views draw them, but `rowWords` returns none of them
+  // until the board carries the facts they say, which #3983 adds.
   case reading
   case notReadAsOf(String)
   case signInAgain

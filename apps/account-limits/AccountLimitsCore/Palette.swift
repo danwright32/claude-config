@@ -1,5 +1,3 @@
-import Foundation
-
 // The settled colors, in light and in dark, and which of them each thing takes. Gauges are blue,
 // yellow when very high and orange at the limit; red is kept for what needs fixing, so no gauge is
 // ever red.

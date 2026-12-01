@@ -1,5 +1,3 @@
-import Foundation
-
 // One limit as a gauge: what is written inside it, how far it fills and which of three levels it is
 // at. The percent is the helper's own figure, written as it came and never rounded again here, so one
 // reading shows as the same percent on every surface.

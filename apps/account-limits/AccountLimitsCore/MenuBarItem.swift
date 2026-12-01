@@ -1,5 +1,4 @@
 import CoreGraphics
-import Foundation
 
 // What the menu bar item and the list under it do, decided here so the app's wiring only calls:
 // where the list goes, which presses close it, how often it is drawn again, and what the item shows
