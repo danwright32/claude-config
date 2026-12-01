@@ -191,6 +191,18 @@ test('#3655: a stop the hook can judge is judged as before: held for work the ag
   expect(w.heard()).toEqual([])
 })
 
+test('#3655: a stop the hook judges where the agent has no mark leaves none, whether it let the stop go or held it for work, so a failed stop after it is refused once and only the one after that goes ahead', async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a2' }
+  expect((await judged($, 'a1', [])).block).toBeUndefined()
+  expect((await judged($, 'a2', [shell('mon1', 'gh run watch 99')])).block).toContain(HELD)
+  expect((await failed(w, 'a1')).block).toBe(STOP_CUT)
+  expect((await failed(w, 'a2')).block).toBe(STOP_CUT)
+  expect(w.notices()).toEqual([])
+  expect((await failed(w, 'a1')).block).toBeUndefined()
+  expect(w.notices().length).toBe(1)
+})
+
 // Claude Code does not stop a hook it cuts: the hook's own lines run on after the catch answered.
 // Whatever they find, they came too late to answer that stop, so they leave the catch's record of
 // it alone and count nothing against the agent.
