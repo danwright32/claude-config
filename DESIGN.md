@@ -3091,10 +3091,11 @@ the readings differ. The time limit: the two runs share the gate's one limit, ea
 is left, and a run that is stopped is a refusal that says so. A hook that only advises (the lessons
 advisory, registered with no `onFailure` block because it never refuses, #1899) says `advice` in
 its call, and where a reading cannot be made it gives no advice, says so in one line and exits 0.
-Each run is told where its stop is set. The gates whose one run can take most of a limit sized for one (the test gate, simplify,
-the scanners gate and the lessons review gate) are registered with a limit that holds two full
-runs, Dan's answer of 2026-11-30, and say how long one run may take (`PS_BASE_RUN`): their run by
-short names is stopped while a full run's time is still left, so the run by full names always
+Each run is told where its stop is set. The gates whose one run can take most of a limit sized
+for one (the test gate, simplify, the scanners gate and the lessons review gate) are registered
+with a limit that holds two full runs, Dan's answer of 2026-11-30, and say how long one run may
+take (`PS_BASE_RUN`): their run by short names is stopped while a full run's time is still left,
+so the run by full names always
 starts with it, and a refusal for time says which reading was not judged and that the limit holds
 two. Their run by full names is stopped at a full run's time too, where that is less than all that
 is left: stopped at all that is left, a run that hung after a quick first run was refused beside
