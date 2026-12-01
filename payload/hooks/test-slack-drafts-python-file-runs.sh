@@ -1578,6 +1578,23 @@ h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud env python3 quiet.py
 says "#3600 the same in front of env python3 is refused as a post" "REFUSED: this command posts"
 h_run "export PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud; python3 quiet.py"
 says "#3600 the same exported before python3 is refused as a post" "REFUSED: this command posts"
+# A python3 is named by a word of its own: the letters inside another word are that word's.
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud make micropython"
+says "#3600 the same in front of a command that names micropython says the gate saw no python3 started" "the gate did not see this command start one"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud make pythonic"
+says "#3600 the same in front of a command that names pythonic says the gate saw no python3 started" "the gate did not see this command start one"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud make python-build"
+says "#3600 the same in front of a command that names python-build says the gate saw no python3 started" "the gate did not see this command start one"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud ls my-python docs.python"
+says "#3600 the same in front of words that end in python says the gate saw no python3 started" "the gate did not see this command start one"
+# The session's own PYTHONPATH is the one a command that sets none runs with, and an empty entry in
+# it names the folder the command runs in as one in the command's own value does.
+PYTHONPATH="$H/onpath:" h_run "PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 a PYTHONWARNINGS module beside the command, with an empty entry in the session's own PYTHONPATH, is refused as a post" "REFUSED: this command posts"
+PYTHONPATH="$H/onpath" h_run "PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 the same with no empty entry in the session's own PYTHONPATH says the check could not be made" "REFUSED: the gate could not check"
+PYTHONPATH="$H/onpath:" h_run "PYTHONWARNINGS=error::herecalm.Loud python3 quiet.py"
+allowed "#3600 the same empty entry where the module beside the command posts nothing passes"
 # A module the gate finds and cannot follow (its own import is found nowhere) is refused as unread
 # where the command runs python3, and left alone in front of any other program: which Python, if
 # any, that program starts is not the gate's to tell, and the wrapper starts the gate for every
