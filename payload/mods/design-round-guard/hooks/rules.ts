@@ -5302,13 +5302,15 @@ const joinedBrace = (word: string | undefined): word is string => word !== undef
 export const evalMoveUnread = (inner: HeldInText): string => `eval runs its words as text, and that text holds ${heldInText(inner)}`
 
 /** A command found in text the guard does not judge (#3990): its words, its git word where the guard only does not know that word, and the program setting it gives (givesGitProgram) where it is held for that. */
-export type HeldInText = { said: string; unknown?: string; program?: string }
+export type HeldInText = { said: string; unknown?: string; program?: string; address?: true }
 /** What a refusal says of such a command: a move is one, and a word the guard does not know or a program setting is only that. */
 export const heldInText = (inner: HeldInText): string =>
   `\`${inner.said}\`, ${inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 /** The way on where the command in eval's text is held for a program setting, which would hold it again written alone. */
 export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+/** The same where the setting is held as an address (givesGitProgram), which was to run no command of its own. */
+export const EVAL_ADDRESS_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and the guard reads it then.'
 /**
  * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
  * it runs (#3990), so the guard cannot read which program it is: one that holds a `$` or a
@@ -5317,8 +5319,16 @@ export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in 
  * `git${empty}`); and a `$'...'` or `$"..."` word, which mod-kit hands on with its `$` and without
  * its quotes, and which may come together only as the shell fills values in (`$d'git'` where d
  * holds a dollar), so no text the guard reads shows it. Undefined for any other first word.
+ * mod-kit splits a `${...}` at a blank inside it, so the word is given through the word that
+ * closes it, as it was written.
  */
-export const workedOutWord = (first: string | undefined): string | undefined => (first !== undefined && /[$`]/.test(first) ? first : undefined)
+export const workedOutWord = (words: readonly string[]): string | undefined => {
+  let word = words[0]
+  if (word === undefined || !/[$`]/.test(word)) return undefined
+  const open = (s: string): boolean => (s.match(/\$\{/g) ?? []).length > (s.match(/\}/g) ?? []).length
+  for (let i = 1; i < words.length && open(word); i++) word += ` ${words[i]}`
+  return word
+}
 
 /**
  * Whether text as it was written names git, so the guard reads it for a move (#3990): the word
@@ -5477,14 +5487,17 @@ const settingsGiven = (words: readonly string[], lead: number): { option: '-c' |
  * what a shell fills in or works out, or sits in a variable the command does not set, so the
  * program may be a git command the guard never reads; the setting that names a remote's helper
  * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
- * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting on the same command that
- * names or allows a transport; and a setting whose own name it cannot read. Undefined where the
- * command gives none of those: a program written out that names no git runs as it would from
- * git's files, and so does an ordinary address with no transport named beside it. `lead` is how
- * many of the command's words come before its subcommand; a `-c` after that is the subcommand's
- * own option.
+ * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
+ * on the same command that names or allows a transport; and a setting whose own name it cannot
+ * read. `address` marks a reason that is about an address, which is no program and is told a way
+ * on of its own. Undefined where the command gives none of those: a program written out that
+ * names no git runs as it would from git's files, and so does an ordinary address with no
+ * transport named beside it. `lead` is how many of the command's words come before its
+ * subcommand; a `-c` after that is the subcommand's own option.
  */
-export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): string | undefined => {
+export type ProgramGiven = { why: string; address?: true }
+export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): ProgramGiven | undefined => {
+  const held = (why: string, address = false): ProgramGiven => (address ? { why, address: true } : { why })
   const filled = (s: string): boolean => s.includes('$') || s.includes('`')
   const given = settingsGiven(words, lead)
   // What a `--config-env` setting's variable holds, where the command sets it.
@@ -5494,36 +5507,40 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
     const viaEnv = option === '--config-env'
     // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
     // settings all carry an address in their middle part.
-    if (filled(key) && /^url\./i.test(key)) return `gives git a setting of its own (${option}) that names an address for git to reach, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`
-    if (filled(key)) return `gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`
+    if (filled(key) && /^url\./i.test(key)) return held(`gives git a setting of its own (${option}) that names an address for git to reach, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`, true)
+    if (filled(key)) return held(`gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`)
     const address = ADDRESS_SETTINGS.has(settingShape(key))
     if ((!address && !namesProgram(key)) || (viaEnv && rest === undefined)) continue
-    const named = `gives git a setting of its own (${option} ${key}) that names ${address ? 'an address for git to reach' : 'a program for git to run'}`
+    // A layout is no program: git's vimdiff mergetool builds a line from it and hands that to eval.
+    const names = address ? 'an address for git to reach' : settingShape(key) === 'mergetool.*.layout' ? "a window layout, which git's mergetool puts into a line a shell evaluates" : 'a program for git to run'
+    const named = `gives git a setting of its own (${option} ${key}) that names ${names}`
     let value = rest ?? ''
     if (viaEnv) {
       const set = fromEnv(value)
-      if (set === undefined) return `${named} from a variable (${value}) whose value the guard could not read`
+      if (set === undefined) return held(`${named} from a variable (${value}) whose value the guard could not read`, address)
       value = set
     }
     // The value of a setting in single quotes is filled in by the shell git starts, not the call's.
-    if (filled(value)) return address ? `${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from` : `${named}, and the guard could not read which, because a shell fills that in as it runs`
+    if (filled(value)) return address ? held(`${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`, true) : held(`${named}, and the guard could not read which, because a shell fills that in as it runs`)
     if (address) {
-      if (`${key} ${value}`.replace(IPV6_IN_BRACKETS, '[]').includes('::')) return `${named}, and the address holds \`::\` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)`
+      if (`${key} ${value}`.replace(IPV6_IN_BRACKETS, '[]').includes('::')) return held(`${named}, and the address holds \`::\` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)`, true)
       // The address is the value, and for a `url.` setting the middle part of its name as well.
       const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
       if (transport !== undefined && parts.some(p => /\bgit\b/i.test(p)))
-        return `${named}, and the address holds git, and the same command names or allows a transport (${transport.option} ${transport.key}), which may have git run an address as a command, so it may run a git command the guard does not read`
+        return held(`${named}, and the address holds git, and the same command names or allows a transport (${transport.option} ${transport.key}), which may have git run an address as a command, so it may run a git command the guard does not read`, true)
       continue
     }
     // git runs `git-remote-<value>` for the remote and hands it the remote's address.
-    if (settingShape(key) === 'remote.*.vcs') return `${named}, and git runs the helper program of that name (\`git-remote-${value}\`) with the remote's address, which the guard does not read`
+    if (settingShape(key) === 'remote.*.vcs') return held(`${named}, and git runs the helper program of that name (\`git-remote-${value}\`) with the remote's address, which the guard does not read`)
     // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
     // Judged by the value alone: git runs no part of a setting's name (`filter.git-crypt.smudge`).
-    if (/\bgit\b/i.test(value)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
+    if (/\bgit\b/i.test(value)) return held(`${named}, and what it names holds git, so it may run a git command the guard does not read`)
   }
   return undefined
 }
 export const PROGRAM_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+/** The way on for a setting held as an address, which was to run no command of its own. */
+export const ADDRESS_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and the guard reads it then.'
 
 /**
  * How a git command gives git settings the guard does not read (#3990), from the words before its

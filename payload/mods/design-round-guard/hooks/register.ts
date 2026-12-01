@@ -85,6 +85,7 @@ import {
   type HeldInText,
   EVAL_MOVE_REMEDY,
   EVAL_PROGRAM_REMEDY,
+  EVAL_ADDRESS_REMEDY,
   workedOutWord,
   namesGit,
   wordsNameGit,
@@ -95,7 +96,9 @@ import {
   splitAlias,
   givesGitSettings,
   givesGitProgram,
+  type ProgramGiven,
   PROGRAM_SETTING_REMEDY,
+  ADDRESS_SETTING_REMEDY,
   aliasWord,
   unknownWordAfter,
   writesThroughRedirect,
@@ -848,7 +851,7 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
     const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
     const runner = behind.evaled ? 'eval' : behind.joined ? `rtk ${c.words[0]}` : inText
     if (runner !== undefined) {
-      const word = inner.map(r => workedOutWord(r.words[0])).find(w => w !== undefined)
+      const word = inner.map(r => workedOutWord(r.words)).find(w => w !== undefined)
       if (word !== undefined) {
         out.push({ ...c, unreadText: { runner, word } })
         continue
@@ -870,7 +873,7 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
 }
 // Why a git command is held for a program its own settings name (rules.ts givesGitProgram), from
 // its words before the subcommand mod-kit read, or all of them where it read none.
-const programGiven = (c: RunCommand, g: Pick<KitGit, 'sub' | 'args'>): string | undefined =>
+const programGiven = (c: RunCommand, g: Pick<KitGit, 'sub' | 'args'>): ProgramGiven | undefined =>
   givesGitProgram(c.words, g.sub === undefined ? c.words.length : c.words.length - g.args.length - 1, c.env ?? [])
 // The first of the commands a text holds that may move committed work, as its words: a git move,
 // read or not, a git command that gives a program setting the guard holds, a git word that may be
@@ -884,7 +887,7 @@ const moveIn =async ($: EngineInterface, at: Where, commands: readonly Reread[])
     } else if ((c.words[0] ?? '').split('/').pop() === 'git') {
       const g = await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) })
       const program = g ? programGiven(c, g) : undefined
-      if (program !== undefined) return { said: wordsSaid(c.words), program }
+      if (program !== undefined) return { said: wordsSaid(c.words), program: program.why, ...(program.address ? { address: true as const } : {}) }
       if (gitMove(g ?? undefined)) return { said: wordsSaid(c.words) }
       if (mayBeAlias(g?.sub)) return { said: wordsSaid(c.words), unknown: g.sub }
     }
@@ -1030,7 +1033,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       const inner = await moveIn($, at, c.evals)
       if (inner !== undefined) {
         const said = wordsSaid(c.words)
-        targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: inner.program === undefined ? EVAL_MOVE_REMEDY : EVAL_PROGRAM_REMEDY } })
+        targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: inner.program === undefined ? EVAL_MOVE_REMEDY : inner.address ? EVAL_ADDRESS_REMEDY : EVAL_PROGRAM_REMEDY } })
       }
       continue
     }
@@ -1039,7 +1042,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     const program = g ? programGiven(c, g) : undefined
     if (program !== undefined) {
       const said = wordsSaid(c.words)
-      targets.push({ word: said, unread: `the command ${program}`, move: { said, remedy: PROGRAM_SETTING_REMEDY } })
+      targets.push({ word: said, unread: `the command ${program.why}`, move: { said, remedy: program.address ? ADDRESS_SETTING_REMEDY : PROGRAM_SETTING_REMEDY } })
       continue
     }
     let move = gitMove(g ?? undefined)

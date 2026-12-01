@@ -1481,7 +1481,7 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ["git -c svn.authorsProg='git merge other-branch' status", `(-c svn.authorsProg) ${NAMES}`, GIT],
     ["git -c help.browser='git merge other-branch' help -w log", `(-c help.browser) ${NAMES}`, GIT],
     ['git -c instaweb.modulePath=/w/.git/mods instaweb', `(-c instaweb.modulePath) ${NAMES}`, GIT],
-    ["git -c mergetool.vimdiff.layout='LOCAL,git merge other-branch' mergetool", `(-c mergetool.vimdiff.layout) ${NAMES}`, GIT],
+    ["git -c mergetool.vimdiff.layout='LOCAL,git merge other-branch' mergetool", '(-c mergetool.vimdiff.layout) that names a window layout', GIT],
     ["git -c lfs.customtransfer.x.path='git merge other-branch' status", `(-c lfs.customtransfer.x.path) ${NAMES}`, GIT],
     ["git -c lfs.extension.x.clean='git merge other-branch' add notes.md", `(-c lfs.extension.x.clean) ${NAMES}`, GIT],
     ["git -c lfs.extension.x.smudge='git merge other-branch' status", `(-c lfs.extension.x.smudge) ${NAMES}`, GIT],
@@ -1655,6 +1655,42 @@ test('#3990: an address in a setting that holds git is held beside a transport o
   ]
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
+})
+
+test('#3990: a refusal quotes a worked out word whole, gives an address setting a way on of its own, and says what a layout setting does', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  const PROGRAM_WAY = 'and any git command the setting was to run as a command of its own'
+  const ADDRESS_WAY = 'Run the git command without that setting, as its own command, and the guard reads it then. Nothing is asked of Dan for this.'
+  const wrong: string[] = []
+  for (const [command, has, lacks] of [
+    // mod-kit splits a `${...}` at a blank inside it, and the refusal quotes it to its closing brace.
+    ['eval "${DEBUG:+set -x}; git status"', 'behind a word the shell works out as it runs (`${DEBUG:+set -x}`: it holds a `$`'],
+    ['rtk err "${RUNNER:-npx vitest run} --grep git"', '(`${RUNNER:-npx vitest run}`: it holds a `$`'],
+    ['eval "${A:-${B:-x y} z}t; git status"', '(`${A:-${B:-x y} z}t`: it holds a `$`'],
+    ['eval "$HOME/bin/deploy.sh --from git"', '(`$HOME/bin/deploy.sh`: it holds a `$`'],
+    // An address is no program, so nothing the setting "was to run" is named in the way on.
+    ["git -c remote.origin.url='ext::sh -c x' fetch origin", ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c remote.origin.url="$URL" fetch origin', ADDRESS_WAY, PROGRAM_WAY],
+    ['git --config-env=remote.origin.url=URL fetch origin', ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c "url.$BASE.insteadOf=https://github.com/" fetch', ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', ADDRESS_WAY, PROGRAM_WAY],
+    ['eval "git -c remote.origin.url=\'ext::sh -c x\' fetch origin"', 'Run the git command itself, with no eval in front and without that setting, as its own command, and the guard reads it then. Nothing is asked of Dan for this.', PROGRAM_WAY],
+    // A program setting keeps the way on that names the program's own command.
+    ['git -c remote.o.vcs=ext fetch o', PROGRAM_WAY],
+    ["git -c core.fsmonitor='git merge other-branch #' status", PROGRAM_WAY],
+    // The layout names no program: git's vimdiff mergetool puts it into a line a shell evaluates.
+    [
+      "git -c mergetool.vimdiff.layout='LOCAL,git merge other-branch' mergetool",
+      "(-c mergetool.vimdiff.layout) that names a window layout, which git's mergetool puts into a line a shell evaluates, and what it names holds git, so it may run a git command the guard does not read",
+      'that names a program for git to run',
+    ],
+  ] as [string, string, string?][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(has) || (lacks !== undefined && said.includes(lacks))) wrong.push(`${command}: ${said.slice(-420)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
 })
 
 // One checkout has one set of settings, and the move is judged at its top, so the alias is asked
