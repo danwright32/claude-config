@@ -11893,8 +11893,8 @@ show as written: one that cannot be seen, or any space but the plain one, which 
 (U+202F) before AM or PM in the name it gives a screenshot. A name holding a line break is
 refused in the sentence only: in lines it is asked about, and what follows the break stands on
 a line of its own among the lines read. The
-refusal names `leave_branch` for the branch the folder is on: its answer leaves the files
-uncommitted and ends the wait on them. On a detached head, or where the folder's branch could not
+refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
+leaves the files uncommitted and ends the wait on them. On a detached head, or where the folder's branch could not
 be read, `leave_branch` covers no file, and the refusal says so: Dan turning winding down off is
 what is left. A question the dialog
 would still not show whole is not asked, and the session is told why, how many characters of its

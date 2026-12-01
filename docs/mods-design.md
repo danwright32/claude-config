@@ -1428,7 +1428,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   about in lines and refused in the sentence, where no code span is made out. Past the cut with the reason alone (40 files with any reason;
   at 39 a reason of 80 must be cut to 47) it is not asked, since the dialog would cut it and the record would hold
   names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
-  whose answer leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
+  where his "Leave it as it is" leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
   folder's files only by the branch the folder is on, so on a detached head, or where that
   branch could not be read, no tool covers them: the refusal says that and that Dan can turn
   winding down off. Nothing more is built for that case. A shorter reason that the
