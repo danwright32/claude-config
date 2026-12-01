@@ -1260,6 +1260,33 @@ h_run "bash calm3600.sh -x"
 allowed "#3600 a file named with a dash, handed to a script that runs nothing, passes"
 h_run "bash runs3600.sh -x"
 read_refused "#3600 the same file handed to a script that runs what it is handed is refused"
+# A file named -- or - is a file like any other where the program reads no more options. Measured
+# with stand in scripts that only wrote a marker: bash, sh, zsh, dash and ksh ran the file named -
+# after -- and after a lone dash, bash and zsh the file named --, and ruby and perl one named --
+# after --; ruby, perl, node and python3 read their input for a lone dash and ran no such file.
+mkdir -p "$H/dd3600" "$H/ddcalm3600"
+cp "$IP/post.sh" "$H/dd3600/--"
+cp "$IP/post.sh" "$H/dd3600/-"
+cp "$IP/calm.sh" "$H/ddcalm3600/--"
+cp "$IP/calm.sh" "$H/ddcalm3600/-"
+h_pair "a shell script named -- after --" "cd dd3600 && bash -- --" "cd ddcalm3600 && bash -- --"
+h_pair "the script named -- handed to sh" "cd dd3600 && sh -- --" "cd ddcalm3600 && sh -- --"
+h_pair "the script named -- handed to zsh" "cd dd3600 && zsh -- --" "cd ddcalm3600 && zsh -- --"
+h_pair "the script named -- after a lone dash" "cd dd3600 && bash - --" "cd ddcalm3600 && bash - --"
+h_pair "the script named -- after an option and --" "cd dd3600 && bash -x -- --" "cd ddcalm3600 && bash -x -- --"
+h_pair "the script named -- with a word after it" "cd dd3600 && bash -- -- arg" "cd ddcalm3600 && bash -- -- arg"
+h_pair "the script named -- fed on a shell's input" "cd dd3600 && bash < --" "cd ddcalm3600 && bash < --"
+h_pair "a script named -- handed to ruby after --" "cd dd3600 && ruby -- --" "cd ddcalm3600 && ruby -- --"
+h_pair "a shell script named - after --" "cd dd3600 && bash -- -" "cd ddcalm3600 && bash -- -"
+h_pair "the script named - after a lone dash" "cd dd3600 && bash - -" "cd ddcalm3600 && bash - -"
+h_pair "the script named -- sourced after --" "cd dd3600 && source -- --" "cd ddcalm3600 && source -- --"
+h_pair "the script named -- handed to python3 after --" "cd dd3600 && python3 -- --" "cd ddcalm3600 && python3 -- --"
+h_pair "the script named -- run by its path" "cd dd3600 && bash ./--" "cd ddcalm3600 && bash ./--"
+h_pair "the script named - fed on a shell's input" "cd dd3600 && bash < -" "cd ddcalm3600 && bash < -"
+h_run "cd dd3600 && python3 -- - <<'EOF'
+print(1)
+EOF"
+allowed "#3600 a lone dash after -- is python3's input, and the file named - beside it is not read"
 
 echo
 

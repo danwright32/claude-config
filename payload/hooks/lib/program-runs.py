@@ -1246,9 +1246,11 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
         # `source -- sends.sh` read the word -- for the file, so no file at all. (`python3 --
         # -post.py` is read since #3539, by py_own_reading in lib/py-file-runs.py.)
 
-        def dash_file(self, word, d):
-            """Whether word starts with a dash and names a file to read in the folder d."""
-            return len(word) > 1 and word[0] == "-" and word != "--" and len(word) <= DASH_NAME_MAX \
+        def dash_file(self, word, d, lone=True):
+            """Whether word starts with a dash and names a file to read in the folder d: the
+            words - and -- too, each a name a file can have. lone False leaves out a dash alone,
+            for a place where the program takes one for its input."""
+            return word[:1] == "-" and (lone or word != "-") and len(word) <= DASH_NAME_MAX \
                 and "\0" not in word and "\n" not in word and self.is_file(self.resolve(word, d))
 
         def dash_named(self, words, d, arguments=False):
@@ -1266,9 +1268,17 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             every word here is an argument already, of code given by an option or of a package
             a launcher runs. A file fed on the input by a redirection is a file wherever it
             stands. A word before those places is an option whatever file shares its name:
-            `bash -x calm.sh` runs calm.sh and reads no file named -x."""
+            `bash -x calm.sh` runs calm.sh and reads no file named -x.
+
+            The words -- and - past those places are files too. A shell ran the file named -
+            in its script's place (`bash -- -`, `bash - -`), and ruby, perl, node and python3
+            read their input there (measured 2026-12-01), so a dash alone in the script's
+            place is a file for a shell only; among a script's arguments, or fed with <, it is
+            one for every program."""
             slot = None if arguments else self.operands(words)[0]
-            out, over, fed, changed = list(words[:1]), arguments, False, False
+            shell = self.family(os.path.basename(words[0])) == "shell"
+            # past: the script's place is behind, so every word left is an argument.
+            out, over, past, fed, changed = list(words[:1]), arguments, arguments, False, False
             for w in words[1:]:
                 m = self.sw.REDIRECT_WORD.match(w)
                 if m:
@@ -1277,11 +1287,12 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
                         w, changed = w[:m.start(1)] + "./" + m.group(1), True
                     fed = feeds and not m.group(1)
                 elif fed or over:
-                    fed = False
-                    if self.dash_file(w, d):
+                    if self.dash_file(w, d, fed or past or shell):
                         w, changed = "./" + w, True
+                    past, fed = past or not fed, False
                 elif w in ("--", "-") or w == slot:
                     over = True
+                    past = w != "--" and (w == slot or not shell)
                 out.append(w)
             return out if changed else words
 

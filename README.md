@@ -6615,7 +6615,10 @@ after a lone `-`, after the script as its argument, or fed with `<`, so `bash --
 `bash - -post.sh`, `ruby -- -post.rb` and a script that runs the file it is handed, handed
 `-post.sh`, are each judged by that file; `source -- post.sh`, where the word `--` was read
 for the file, is judged spelled without it. A word starting with a dash where the program
-still reads its options stays an option. Not covered, each measured on 2026-11-25 as run and as
+still reads its options stays an option. A file named `--` or `-` is read in the same places
+(`bash -- --`, `bash < --`, `ruby -- --`), a dash alone in the script's place for a shell only:
+`bash -- -` ran the file named `-`, where ruby, perl, node and `python3` read their input
+(measured 2026-12-01). Not covered, each measured on 2026-11-25 as run and as
 allowed where the file posts: `sitecustomize.py` and `usercustomize.py` in a folder
 `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`), `BASH_ENV`, `ENV` for a shell given
 `-i`, and `.zshenv` in the folder `ZDOTDIR` names (claude-config#3675); and a `PYTHONWARNINGS`
