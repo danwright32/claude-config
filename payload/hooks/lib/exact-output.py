@@ -63,7 +63,7 @@ Not looked at, and so still believed: a bare name the session's PATH resolves ou
 folders, a file an earlier command wrote into a PATH folder, zsh's path array, the shell's hash
 table (hash -p), and a PATH or function set by a file the command sources.
 
-That judgement is system_program, and it is the gate's one judgement of it (claude-config#3440).
+That judgment is system_program, and it is the gate's one judgment of it (claude-config#3440).
 The gate's older readings took a program by the last part of its word in the same way: with a
 script called cat in the folder, `./cat calm.sh > run.sh; bash run.sh` was read as calm.sh and
 allowed, and so were a bare cat after PATH was set and a script called cp (seen on a49e2ec940,
@@ -117,7 +117,7 @@ PATH_NAMED = re.compile(r"(?<!\w)PATH(?!\w)")
 # on disk; they are its NON_WRITERS that are the shell's own. dash lacks some of them ([[, pushd,
 # source), so a string typed for `dash -c` that uses one is read as bash would run it. shopt is
 # bash's alone and setopt zsh's alone, so neither is here: the other shell looks for it on PATH.
-# This is the Slack drafts gate's one list of them, as system_program is its one judgement
+# This is the Slack drafts gate's one list of them, as system_program is its one judgment
 # (claude-config#3440).
 BUILTINS = frozenset({
     "echo", "printf",
@@ -561,7 +561,7 @@ def make(unknown_dir, system_bin):
         def system_program(self, word, name, text, scripts=True):
             """Whether the program the shell would run for word, the first word of the command text
             as worked out and name its last part, is for certain the system's own of that name
-            (module docstring, "The program"). The one judgement of that for the whole gate
+            (module docstring, "The program"). The one judgment of that for the whole gate
             (claude-config#3440): every reading of what a program prints, copies or writes by its
             name asks it, here (exact_output, believed, copy_believed) and in
             lib/program-writes.py (named_certain, for note_program), so the forms it takes and
@@ -588,7 +588,7 @@ def make(unknown_dir, system_bin):
             return self.system_doubt(word, name, text, scripts) is None
 
         def system_doubt(self, word, name, text, scripts=True):
-            """system_program's judgement with its reason: None where the program is for certain
+            """system_program's judgment with its reason: None where the program is for certain
             the system's own, else which of the five things said it may not be, for the refusal
             to name (not_the_systems): "path", "session", "runner", "shadowed" or "PATH". A
             caller that words a refusal asks it after system_program has said no."""
