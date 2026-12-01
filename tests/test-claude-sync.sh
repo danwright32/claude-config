@@ -2316,6 +2316,9 @@ fn_drive(){
 # The workflow timeout reader the #1901 section uses, loaded here rather than in that section: past
 # its first check this file's variables are more than the drafts gate follows, so a path made from
 # SCRIPT there is one it refuses (#2538). The section checks it loaded.
+# The lock library the #1148 section drives directly, loaded here for the same reason (#3683). A
+# load that failed leaves take_pid_lock undefined, and those checks then fail on it.
+[ -f "${SCRIPT%/*}/payload/hooks/lib/pid-lock.sh" ] && . "${SCRIPT%/*}/payload/hooks/lib/pid-lock.sh"
 _wf_lib="${SCRIPT%/*}/payload/hooks/lib/workflow-job-timeout.sh"
 _wf_lib_ok=0
 if [ -f "$_wf_lib" ] && . "$_wf_lib"; then _wf_lib_ok=1; fi
@@ -2347,14 +2350,17 @@ suite_processor_said(){
   [ -n "$_ps_m" ] || [ -n "${SUITE_CPUINFO:-}" ] || _ps_m="$(sysctl -n machdep.cpu.brand_string 2>/dev/null)"
   if [ -n "$_ps_m" ]; then printf '%s' "$_ps_m"; else printf 'a processor whose model could not be read'; fi
 }
-# Says a guard's red was not judged, on stderr and as a SUITE-PART-UNMEASURED line, which
+# Says a part of this suite was not judged, on stderr and as a SUITE-PART-UNMEASURED line, which
 # run-all-tests.sh counts on this suite's line and names in its summary, where plain stderr and a
-# note saying UNMEASURED were dropped or read as a pass (claude-config#505, #1444).
+# note saying UNMEASURED were dropped or read as a pass (claude-config#505, #1444). The one place
+# those two lines are written, so every part that is not judged says so the same way.
+suite_part_unmeasured(){   # $1 = what was not judged and why, as one sentence
+  echo "test suite: UNMEASURED: $1" >&2
+  printf 'SUITE-PART-UNMEASURED %s\n' "$1"
+}
+# Says a guard's red was not judged because the machine was busier than its cores.
 suite_load_unmeasured(){   # $1 = what was not judged, in words
-  local _lu_msg
-  _lu_msg="$1, but it ran at a $(suite_load_said), more than the machine has cores beyond those shards, and processor time inflates too on a machine that busy, so whether the suite has grown is NOT known (claude-config#1259). Not treated as a failure; run it again on a quieter machine to judge it."
-  echo "test suite: UNMEASURED: $_lu_msg" >&2
-  printf 'SUITE-PART-UNMEASURED %s\n' "$_lu_msg"
+  suite_part_unmeasured "$1, but it ran at a $(suite_load_said), more than the machine has cores beyond those shards, and processor time inflates too on a machine that busy, so whether the suite has grown is NOT known (claude-config#1259). Not treated as a failure; run it again on a quieter machine to judge it."
 }
 # What the end of a full run says about the deadline's headroom, and whether that fails the run.
 #
@@ -13197,13 +13203,23 @@ echo 501 > "$RVR/lesson-bands/MacWork"
 printf '# rules\n@LESSONS.md\n' > "$RVH/CLAUDE.md"; cp "$RVH/CLAUDE.md" "$RVR/payload/CLAUDE.md"
 printf -- '- **L760. a.** body\n- **L761. b.** body\n' > "$RVH/LESSONS.md"; cp "$RVH/LESSONS.md" "$RVR/payload/LESSONS.md"
 _rv1148(){ SYNC_HOSTNAME=MacWork SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 CLAUDE_HOME="$RVH" SYNC_REPO="$RVR" bash "$SCRIPT" "$@" 2>&1; }
+# The races below run on a lock clock that never moves (claude-config#3683). Each ask waits its turn
+# behind the others, and on the real clock its ten second deadline was the whole Mac's speed: five
+# asks at once in this section's fixture, inside a load window of 48 busy workers on 2026-11-25,
+# lost one to four of them at that deadline in 6 rounds of 8, so these checks failed with nothing
+# wrong in the minting. Stood still, the deadline
+# cannot fire, and what is judged is what the asks did: each waited for the lock and each got a
+# number. The deadline itself is proved on its own clock below, and by the wedged takeover further
+# down, which does need it to fire.
+RV_STILL_CLOCK="$WORK/rv1148-still-clock"
+printf '#!/usr/bin/env bash\necho 1000\n' > "$RV_STILL_CLOCK"; chmod +x "$RV_STILL_CLOCK"
 # The incident, driven: five sessions ask at once. Each must get a number nobody else got.
 rm -f "$RVF"
 # Each ask is this suite's own child, kept and reaped by name straight after the loop, and safe to
 # keep (L1035, #2040): nothing is printed between their start and that wait.
 _rv_asks=""
 for _rv_i in 1 2 3 4 5; do
-  ( _rv1148 next-lesson > "$WORK/rv1148-ask-$_rv_i.out" ) &
+  ( HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$RV_STILL_CLOCK" _rv1148 next-lesson > "$WORK/rv1148-ask-$_rv_i.out" ) &
   _rv_asks="$_rv_asks $!"
 done
 wait $_rv_asks
@@ -13284,13 +13300,143 @@ check "#1148 a takeover leaves alone a lock taken since the dead holder was read
   "[ \"\$rv_tk1\" = RAN ] && [ \"\$(cat '$RVF.lock' 2>/dev/null)\" = '$$' ]"
 check "#1148 and leaves no takeover lock behind" "[ ! -d '$RVF.lock.break' ]"
 rm -f "$RVF.lock"
+# The deadline is how long ONE holder has kept the lock, never the whole queue (claude-config#3683):
+# timed from the first try, the fifth of five asks was refused for the four ahead of it. Driven on a
+# clock that moves one second per read and hands the lock to the next live holder every third read,
+# then lets it go: eleven seconds of waiting against a deadline of five, no holder keeping it past
+# three. The control, the same clock with one holder that never lets go, must still be refused.
+#
+# Every one of these waits is judged by the reads of that clock and by nothing else. The wait's own
+# poll is a sleep that returns at once, so no check waits for real (L524), and the clock ends any
+# wait still going at its fortieth read by letting the lock go and writing that down, so a wait that
+# never gives up fails its check within those reads rather than hanging until the suite's ceiling
+# (L110). That sleep can also let a named lock go at the first poll, and a date beside it writes
+# down each read of the real clock; the marker checks further down use both. The two are functions,
+# taken on only by the subshell that then calls the lock, so nothing else in this suite sees them.
+_rv_stand_ins(){
+  sleep(){ echo poll >> "$WORK/rv1148-polls"; [ -n "${RV_SLEEP_FREES:-}" ] && rm -f "$RV_SLEEP_FREES"; return 0; }
+  date(){ echo read >> "$WORK/rv1148-real-reads"; command date "$@"; }
+}
+RV_STEP_CAP=40
+# The four holders are live processes of this suite's own, kept and reaped by name (L1035, #2040).
+_rv_h=(); for _rv_i in 1 2 3 4; do sleep 300 & _rv_h+=("$!"); done
+cat > "$WORK/rv1148-step-clock" <<RVSTEP
+#!/usr/bin/env bash
+n=\$(( \$(cat '$WORK/rv1148-step-n' 2>/dev/null || echo 0) + 1 )); echo "\$n" > '$WORK/rv1148-step-n'
+if [ "\${RV_HANDOFF:-}" = 1 ]; then
+  case "\$n" in 3) echo ${_rv_h[1]} > '$RVF.lock' ;; 6) echo ${_rv_h[2]} > '$RVF.lock' ;; 9) echo ${_rv_h[3]} > '$RVF.lock' ;; 12) rm -f '$RVF.lock' ;; esac
+fi
+if [ "\$n" -ge $RV_STEP_CAP ]; then echo "\$n" > '$WORK/rv1148-step-capped'; rm -f '$RVF.lock'; fi
+if [ -n "\${RV_BAD_FROM:-}" ] && [ "\$n" -ge "\$RV_BAD_FROM" ]; then echo soon; exit 0; fi
+echo \$(( \${RV_CLOCK_BASE:-1000} + n ))
+RVSTEP
+chmod +x "$WORK/rv1148-step-clock"
+# $1 = 1 to hand the lock on  [$2 = the read the clock prints no number from  $3 = the time the
+# clock starts at  $4 = what the lock holds at the start: the first holder's pid when not given,
+# nothing at all when given empty] -> the wait's exit code, the clock reads it took, and "capped"
+# when the clock had to end it. What the wait wrote to stderr is left in rv1148-step.err.
+_rv_steplock(){
+  local rc=0 capped=""
+  rm -f "$WORK/rv1148-step-n" "$WORK/rv1148-step-capped"
+  if [ "$#" -ge 4 ] && [ -z "$4" ]; then : > "$RVF.lock"; else printf '%s\n' "${4:-${_rv_h[0]}}" > "$RVF.lock"; fi
+  # A subshell of its own, so the marker, the stand ins and the clock reach nothing else in this suite.
+  ( export RV_HANDOFF="$1" RV_BAD_FROM="${2:-}" RV_CLOCK_BASE="${3:-1000}" HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-step-clock"
+    _rv_stand_ins
+    take_pid_lock "$RVF.lock" 5 ) 2> "$WORK/rv1148-step.err" || rc=$?
+  [ -e "$WORK/rv1148-step-capped" ] && capped=" capped"
+  echo "$rc $(cat "$WORK/rv1148-step-n" 2>/dev/null || echo none)$capped"
+}
+rv_hand="$(_rv_steplock 1)"; rv_hand_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+rv_keep="$(_rv_steplock 0)"; rv_keep_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+# A clock that is good for three reads and prints no number from the fourth, which is inside the
+# wait. Its times are later than the real clock's can be, so a wait that quietly went on by the real
+# clock would see the holder as having kept the lock for less than no time, and never give up.
+rv_badin="$(_rv_steplock 0 4 9000000000)"; rv_badin_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+rv_badin_said=0; grep -q 'PID_LOCK_TEST_CLOCK' "$WORK/rv1148-step.err" && rv_badin_said=1
+# The same wait where there is no live holder to keep the lock, on the same clock. A lock left empty,
+# and one holding words, show the wait no holder at all, so it is timed from its first read and a
+# limit of five ends it at the sixth. A dead holder whose takeover is wedged, its break folder left
+# behind by a run killed mid takeover, is first seen at the second read as a live one is, so the wait
+# ends at the seventh. A wait that started again at each such read would end only at the clock's cap.
+# The dead pid is made here, an instant before it is used, so nothing else has had time to be given it.
+rv_empty="$(_rv_steplock 0 "" "" "")"
+rv_empty_left=changed; [ -e "$RVF.lock" ] && [ ! -s "$RVF.lock" ] && rv_empty_left=empty; rm -f "$RVF.lock"
+rv_words="$(_rv_steplock 0 "" "" "not a pid")"; rv_words_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+rv_dead_now="$(bash -c 'echo $$')"; mkdir -p "$RVF.lock.break"
+rv_deadw="$(_rv_steplock 0 "" "" "$rv_dead_now")"; rv_deadw_lock="$(cat "$RVF.lock" 2>/dev/null)"
+rv_deadw_break=gone; [ -d "$RVF.lock.break" ] && rv_deadw_break=there
+rm -rf "$RVF.lock" "$RVF.lock.break"
+kill "${_rv_h[@]}" 2>/dev/null; wait "${_rv_h[@]}" 2>/dev/null
+dbg "#3683 lock handed on: rc and clock reads '$rv_hand'; kept: '$rv_keep'; clock bad from its fourth read: '$rv_badin'"
+check "#3683 a lock passed from holder to holder is waited for past the deadline and then taken" \
+  "[ \"\${rv_hand%% *}\" = 0 ] && [ \"\${rv_hand#* }\" = 12 ] && [ \"\$rv_hand_lock\" = '$$' ]"
+check "#3683 the control: one holder keeping it past the deadline is still refused, its lock left alone" \
+  "[ \"\${rv_keep%% *}\" = 1 ] && [ \"\$rv_keep_lock\" = '${_rv_h[0]}' ]"
+# The holder is first seen at the second read, so a limit of five ends the wait at the seventh: the
+# sixth is one second early and the eighth one second late.
+check "#3683 and it is refused at the read where that holder has kept it for the limit, not a second sooner or later" \
+  "[ '$rv_keep' = '1 7' ]"
+check "#3683 and that wait ended at its deadline, never because the test clock's cap on reads ended it" \
+  "case '$rv_keep' in *capped) false ;; *) [ \"\${rv_keep%% *}\" = 1 ] ;; esac"
+check "#3683 a lock test clock that turns bad inside the wait gives it up on that read, saying so, and never goes ahead without the lock" \
+  "[ '$rv_badin' = '1 4' ] && [ '$rv_badin_said' -eq 1 ] && [ \"\$rv_badin_lock\" = '${_rv_h[0]}' ]"
+dbg "#3683 lock left empty: '$rv_empty', then $rv_empty_left; holding words: '$rv_words'; dead holder with its takeover wedged: '$rv_deadw', break folder $rv_deadw_break"
+check "#3683 a lock left empty is refused at the read where no holder has been seen for the limit, never waited on until the clock's cap, and is left empty" \
+  "[ '$rv_empty' = '1 6' ] && [ '$rv_empty_left' = empty ]"
+check "#3683 a lock holding words is refused at that same read, never waited on until the clock's cap, and is left as it was" \
+  "[ '$rv_words' = '1 6' ] && [ \"\$rv_words_lock\" = 'not a pid' ]"
+check "#3683 a dead holder whose takeover is wedged is refused at the read where it has been seen for the limit, never waited on until the clock's cap, the lock and the break folder left as they were" \
+  "[ '$rv_deadw' = '1 7' ] && [ \"\$rv_deadw_lock\" = '$rv_dead_now' ] && [ '$rv_deadw_break' = there ]"
+printf '#!/usr/bin/env bash\necho soon\n' > "$WORK/rv1148-bad-clock"; chmod +x "$WORK/rv1148-bad-clock"
+rv_badclk_rc=0
+rv_badclk="$(printf '%s\n' "$$" > "$RVF.lock"; export HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$WORK/rv1148-bad-clock"; take_pid_lock "$RVF.lock" 5 2>&1)" || rv_badclk_rc=$?
+check "#3683 a lock test clock that prints no number gives the wait up, saying so" \
+  "[ \"\$rv_badclk_rc\" -eq 1 ] && grep -q 'PID_LOCK_TEST_CLOCK' <<< \"\$rv_badclk\""
+rm -f "$RVF.lock"
+# The test clock names a command the lock runs, and the push scanners gate takes this lock, so it is
+# honoured only under the hooks' test marker, as that gate's own settings are (claude-config#2399):
+# anywhere else the variable is ignored and the real clock is read. Driven behind a live holder, with
+# a clock that would give the wait up at its first read and writes down that it was run. The stand
+# in sleep lets the holder go at the wait's first poll, and the stand in date writes down each read
+# of the real clock, so the take waits one turn by the real clock and no check waits for real (L524).
+printf '#!/usr/bin/env bash\necho read >> %q\necho soon\n' "$WORK/rv1148-decoy-reads" > "$WORK/rv1148-decoy-clock"
+chmod +x "$WORK/rv1148-decoy-clock"
+_rv_count(){ if [ -e "$1" ]; then grep -c . "$1" || true; else echo 0; fi; }   # the lines a file holds, 0 when it is not there
+_rv_marker_take(){   # $1 = the marker's value, or unset -> exit code, decoy reads, polls, real clock reads
+  local rc=0
+  rm -f "$WORK/rv1148-polls" "$WORK/rv1148-real-reads" "$WORK/rv1148-decoy-reads"
+  printf '%s\n' "$rv_live_pid" > "$RVF.lock"
+  # A subshell of its own, so the marker, the stand ins and the clock reach nothing else in this suite.
+  ( export RV_SLEEP_FREES="$RVF.lock" PID_LOCK_TEST_CLOCK="$WORK/rv1148-decoy-clock"
+    if [ "$1" = unset ]; then unset HOOK_TESTS_RUNNING; else export HOOK_TESTS_RUNNING="$1"; fi
+    _rv_stand_ins
+    take_pid_lock "$RVF.lock" 60 ) 2> "$WORK/rv1148-marker.err" || rc=$?
+  echo "$rc $(_rv_count "$WORK/rv1148-decoy-reads") $(_rv_count "$WORK/rv1148-polls") $(_rv_count "$WORK/rv1148-real-reads")"
+}
+# The live holder is a process of this suite's own, kept and reaped by name (L1035, #2040).
+sleep 300 & rv_live_pid=$!
+for _rv_m in unset 0; do
+  rv_mk="$(_rv_marker_take "$_rv_m")"; rv_mk_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+  dbg "#3683 marker $_rv_m: rc, decoy clock reads, polls, real clock reads '$rv_mk'; lock held by '$rv_mk_lock'"
+  check "#3683 outside a test run (marker $_rv_m) the clock named in PID_LOCK_TEST_CLOCK is never run" \
+    "[ \"\$(cut -d' ' -f2 <<< '$rv_mk')\" = 0 ] && ! grep -q 'PID_LOCK_TEST_CLOCK' '$WORK/rv1148-marker.err'"
+  check "#3683 outside a test run (marker $_rv_m) a take behind a live holder waits by the real clock and takes the lock once it is free" \
+    "[ \"\$(cut -d' ' -f1 <<< '$rv_mk')\" = 0 ] && [ \"\$(cut -d' ' -f3 <<< '$rv_mk')\" = 1 ] && [ \"\$(cut -d' ' -f4 <<< '$rv_mk')\" = 2 ] && [ '$rv_mk_lock' = '$$' ]"
+done
+# The control: under the marker the clock named is the one read, once, and the wait is given up on
+# that read, before any poll and with the real clock never asked.
+rv_mk="$(_rv_marker_take 1)"; rv_mk_lock="$(cat "$RVF.lock" 2>/dev/null)"; rm -f "$RVF.lock"
+kill "$rv_live_pid" 2>/dev/null; wait "$rv_live_pid" 2>/dev/null
+dbg "#3683 marker 1: rc, decoy clock reads, polls, real clock reads '$rv_mk'; lock held by '$rv_mk_lock'"
+check "#3683 the control: under the test marker the clock named is the one read, and a bad read gives the wait up at once" \
+  "[ '$rv_mk' = '1 1 0 0' ] && [ '$rv_mk_lock' = '$rv_live_pid' ] && grep -q 'PID_LOCK_TEST_CLOCK' '$WORK/rv1148-marker.err'"
 # And end to end: a dead holder's lock in place while five sessions ask at once.
 printf '%s\n' "$rv_dead_pid" > "$RVF.lock"
 rm -f "$WORK"/rv1148-stale-*.out
 # Kept and reaped by name as above, with nothing printed between (L1035, #2040).
 _rv_asks=""
 for _rv_i in 1 2 3 4 5; do
-  ( _rv1148 next-lesson > "$WORK/rv1148-stale-$_rv_i.out" ) &
+  ( HOOK_TESTS_RUNNING=1 PID_LOCK_TEST_CLOCK="$RV_STILL_CLOCK" _rv1148 next-lesson > "$WORK/rv1148-stale-$_rv_i.out" ) &
   _rv_asks="$_rv_asks $!"
 done
 wait $_rv_asks
@@ -13302,7 +13448,16 @@ rm -f "$RVF"
 # the deadline and say so. It used to loop straight back without reaching the deadline or the sleep,
 # spinning for ever; the wait is shortened to one second so the deadline is proved in one.
 mkdir -p "$RVF.lock.break"; printf '%s\n' "$rv_dead_pid" > "$RVF.lock"
-rv_wedged_rc=0; rv_wedged="$(SYNC_LESSON_LOCK_WAIT=1 _rv1148 next-lesson)" || rv_wedged_rc=$?
+# This one is on the real clock, where a wait that never gives up would hang until the suite's
+# ceiling. So it runs only once two waits further up have been seen, on the test clock and within
+# its cap on reads, to give up at their deadline: the control, behind a live holder that keeps the
+# lock, and this same wedged takeover, behind a dead one. Otherwise both checks fail here, unrun.
+if [ "${rv_keep%% *}" = 1 ] && [ "${rv_keep%capped}" = "$rv_keep" ] \
+   && [ "${rv_deadw%% *}" = 1 ] && [ "${rv_deadw%capped}" = "$rv_deadw" ]; then
+  rv_wedged_rc=0; rv_wedged="$(SYNC_LESSON_LOCK_WAIT=1 _rv1148 next-lesson)" || rv_wedged_rc=$?
+else
+  rv_wedged_rc=0; rv_wedged="not run: further up, on the test clock, the control read '$rv_keep' and the wedged takeover read '$rv_deadw', so a wait for this lock was not seen to give up at its deadline both times"
+fi
 check "#1148 a takeover that cannot happen stops at its deadline" \
   "[ \"\$rv_wedged_rc\" -ne 0 ] && ! grep -qE '^L[0-9]+\$' <<< \"\$rv_wedged\""
 check "#1148 and names the folder left behind" "grep -q 'lesson-reservations.tsv.lock.break' <<< \"\$rv_wedged\""
@@ -20123,8 +20278,8 @@ section "== a suite past its deadline is stopped with everything it started, wit
 #
 # The fixture is that exact shape: an EXIT trap, blocked in a command substitution whose child has a
 # child of its own, each writing its pid down so the check can ask whether it is still running. The
-# child sleeps 40s, so the defect this guards against costs the send 40s and the bound below is
-# less than half of that.
+# grandchild sleeps 40s, so the defect this guards against lets that sleep run out, which the
+# fixture writes down, and the checks below judge that rather than how long the send took.
 SYNC_NO_SEND_TESTS=0
 SYNC_NO_HOOK_TESTS=0
 DLB="$WORK/deadline-bare.git"; git init -q --bare "$DLB"
@@ -20141,8 +20296,14 @@ dl_ms(){ perl -MTime::HiRes -e 'printf "%.0f", Time::HiRes::time()*1000'; }
 dl_blocked_body(){   # $1 = label  $2 = the EXIT trap's command  [$3 = seconds slow to start]
   [ -n "${3:-}" ] && printf 'sleep %s\n' "$3"
   printf 'trap %q EXIT\n' "$2"
-  printf 'v="$(bash -c %q)"\n' "echo \$\$ > '$DLP/$1.child'; sleep 40 & echo \$! > '$DLP/$1.grandchild'; wait"
+  printf 'v="$(bash -c %q)"\n' "echo \$\$ > '$DLP/$1.child'; sleep 40 & echo \$! > '$DLP/$1.grandchild'; wait \$!; echo \$? > '$DLP/$1.gc-ended'"
   printf 'echo "SUITE-RESULT passed=1 failed=0"\n'
+}
+# A blocking EXIT trap for the fixtures: it starts a child, writes it down as .trapchild and waits on
+# it, writing the child's exit status to .tc-ended the way the blocked child does for its own.
+dl_blocking_trap(){   # $1 = label  [$2 = seconds the trap is slow to start its child]
+  [ -n "${2:-}" ] && printf 'sleep %s; ' "$2"
+  printf "sleep 40 & echo \$! > '%s'; wait \$!; echo \$? > '%s'" "$DLP/$1.trapchild" "$DLP/$1.tc-ended"
 }
 dl_write_suite(){   # $1 = label  $2 = the EXIT trap's command  [$3 = seconds slow to start]
   { printf '#!/usr/bin/env bash\n# covers stuck.sh\n'; dl_blocked_body "$1" "$2" "${3:-}"; } > "$DLH/hooks/test-stuck.sh"
@@ -20152,29 +20313,146 @@ dl_write_suite(){   # $1 = label  $2 = the EXIT trap's command  [$3 = seconds sl
 # the suite had anywhere from a few milliseconds to a second to reach its blocked state, and its EXIT
 # trap the same to start its child: at a load average of 33, measured 2026-10-27 in a full run, the
 # trap lost that race, the check said the fixture proved nothing, and a rerun passed (L290, L293).
-# This clock is the real one, moved a
-# long way on at the moment the fixture reaches what the next stage needs: its child and grandchild
-# written down, which ends the deadline, then its trap's child, which ends the grace. So each stage
-# waits on its condition. claude-sync reads the start of each stage before the suite can act (the
-# deadline before the suite starts, the grace while it is still stopped), so the move always comes
-# after it. The deadline values the checks set are only the ceiling for a fixture that never gets
-# there, and one ceiling alone is longer than the 20 second bound every fixture is judged against, so
-# a stage that ends at its ceiling rather than on its condition fails that bound outright. No check
-# times a run against anything tighter, since a whole send or pull carries its own repository work,
-# which a loaded Mac stretches. The ceiling stays short of the 40 second sleep the bound guards
-# against.
+# This clock STANDS STILL at the time of its first read, and moves a long way on only at the moment
+# the fixture reaches what the next stage needs: its child and grandchild written down, which ends
+# the deadline, then its trap's child, which ends the grace. So each stage ends on its condition and
+# on nothing else, since no stage can run out of time on a clock that does not move. claude-sync
+# reads the start of each stage before the suite can act (the deadline before the suite starts, the
+# grace while it is still stopped), so the move always comes after it.
+#
+# What the checks judge is what claude-sync DID (claude-config#3683): whether each sleep the suite
+# was blocked on was stopped, or ended by itself after its 40 seconds, which only a send or pull that
+# waited it out allows. Each shell waiting on one writes its exit status down, 0 for a sleep that ran
+# out. A whole send used to be held to 20 seconds instead, and a send carries its own repository
+# work, which a loaded Mac stretches: beside a full run at a load average of 150 to 368 on 2026-11-25
+# one took 24.8 seconds, a stop that worked failing a bound on the Mac's speed (L290). The clock also
+# writes down, at its first move for each stage, whether a sleep had already run out by then. If one
+# had, claude-sync did not read its clock once in the 40 seconds that sleep ran. A Mac too starved to
+# run it is one cause and a claude-sync that did not look is the other, and this clock cannot tell
+# them apart, since only claude-sync reads it. The witness further down can, and decides which it
+# was. A move the clock never made at all means the stage was not judged on it, and fails.
 dl_clock(){   # $1 = label -> prints the clock's path
   cat > "$DLP/$1.clock" <<DLCLOCK
 #!/usr/bin/env bash
+[ -s '$DLP/$1.clock-base' ] || date +%s > '$DLP/$1.clock-base'
+dl_moved(){ [ -e "\$1" ] && return 0; if [ "\$(cat '$DLP/$1.gc-ended' '$DLP/$1.tc-ended' 2>/dev/null | grep -cx 0)" -gt 0 ]; then echo late; else echo first; fi > "\$1"; }
 s=0
-[ -s '$DLP/$1.child' ] && [ -s '$DLP/$1.grandchild' ] && s=100000
-[ -s '$DLP/$1.trapchild' ] && s=200000
-echo \$(( \$(date +%s) + s ))
+[ -s '$DLP/$1.child' ] && [ -s '$DLP/$1.grandchild' ] && { s=100000; dl_moved '$DLP/$1.moved1'; }
+[ -s '$DLP/$1.trapchild' ] && { s=200000; dl_moved '$DLP/$1.moved2'; }
+echo \$(( \$(cat '$DLP/$1.clock-base') + s ))
 DLCLOCK
   chmod +x "$DLP/$1.clock"
   printf '%s' "$DLP/$1.clock"
 }
+# The deadline values the checks set are a ceiling only a clock that moves could reach.
 DL_CEIL=30
+# THE WITNESS (claude-config#3683). A poller of the fixture's own, started beside each run below and
+# stopped when the run returns: one process that writes the time, in milliseconds, at the pace those
+# runs are told to read their clock at (SYNC_POLL_INTERVAL). It does not depend on claude-sync, so it
+# shows whether this Mac could poll while a sleep ran out. One line of its own inside those 40
+# seconds means it could, so claude-sync could have looked and did not, and the check fails. Only
+# when the witness too wrote nothing from before the sleep started until after it ended, with a line
+# on each side to show it was running, is the check reported as not measured, and that line carries
+# the gap and the load average. No chosen number decides it: the sleep's own start and end do.
+#
+# It is one process with no child of its own, so the pid the shell records for it is the witness
+# itself (L321), and it is stopped by that pid and waited for at once. This shell writes nothing
+# between its start and that wait, since the run between them is captured rather than printed (L1035,
+# #2040). It also ends by itself once this suite's shell is gone, or after DL_WITNESS_LINES lines, so
+# a suite killed outright leaves no witness behind for long.
+DL_POLL=0.1
+DL_WITNESS_LINES=9000
+DL_WITNESS_PERL='my ($dlw_file, $dlw_every, $dlw_parent, $dlw_left) = @ARGV;
+open(my $dlw_h, ">>", $dlw_file) or exit 1;
+select($dlw_h); $| = 1;
+while ($dlw_left-- > 0 && kill(0, $dlw_parent)) { printf "%.0f\n", Time::HiRes::time() * 1000; Time::HiRes::sleep($dlw_every); }'
+DL_WITNESS_PID=""
+DL_WITNESS_FILE=""
+dl_witness_start(){   # $1 = label: returns once the witness has written its first line
+  DL_WITNESS_FILE="$DLP/$1.witness"
+  perl -MTime::HiRes -e "$DL_WITNESS_PERL" "$DL_WITNESS_FILE" "$DL_POLL" "$$" "$DL_WITNESS_LINES" </dev/null >/dev/null 2>&1 &
+  DL_WITNESS_PID=$!
+  printf '%s\n' "$DL_WITNESS_PID" > "$DL_WITNESS_FILE-pid"
+  hang_wait '[ -s "$DL_WITNESS_FILE" ]' || true
+}
+dl_witness_stop(){   # stops the witness dl_witness_start last started, by the pid recorded then
+  case "$DL_WITNESS_PID" in ''|*[!0-9]*) return 0 ;; esac
+  kill "$DL_WITNESS_PID" 2>/dev/null; wait "$DL_WITNESS_PID" 2>/dev/null
+  DL_WITNESS_PID=""
+  return 0
+}
+dl_mtime_ms(){   # $1 = a file -> when it was last written, in milliseconds, or nothing
+  perl -MTime::HiRes -e 'my @s = Time::HiRes::stat($ARGV[0]) or exit 1; printf "%.0f", $s[9] * 1000' "$1" 2>/dev/null
+}
+# What a witness shows about one sleep: "polled <lines inside it> <their largest gap, ms>" when it
+# wrote inside the sleep, "starved <the gap, ms>" when one gap of its own covers the whole sleep, and
+# "absent" when it has no line on both sides of the sleep, so it shows nothing either way.
+dl_witness_verdict(){   # $1 = the witness's file  $2 = when the sleep started, ms  $3 = when it ended, ms
+  case "$2$3" in ''|*[!0-9]*) echo absent; return 0 ;; esac
+  [ -r "$1" ] || { echo absent; return 0; }
+  awk -v from="$2" -v to="$3" '
+    /^[0-9]+$/ {
+      t = $1 + 0
+      if (t <= from) { before = t; have_before = 1; next }
+      if (t >= to) { if (!have_after) { after = t; have_after = 1 }; next }
+      if (have_after) next
+      inside++
+      last = (inside == 1) ? (have_before ? before : t) : prev
+      if (t - last > gap) gap = t - last
+      prev = t
+    }
+    END {
+      if (!have_before || !have_after) { print "absent"; exit }
+      if (inside == 0) { printf "starved %.0f\n", after - before; exit }
+      if (after - prev > gap) gap = after - prev
+      printf "polled %.0f %.0f\n", inside, gap
+    }' "$1"
+}
+# For a run that reached a stage only after a sleep had run out: "unmeasured <why>" when the witness
+# was starved across every sleep that ran out, and "fail <why>" for anything else, an absent witness
+# included, since only a witness that was running and wrote nothing shows the Mac could not poll.
+dl_late_verdict(){   # $1 = label
+  local pair v inside gap worst=0 n=0
+  for pair in grandchild:gc-ended trapchild:tc-ended; do
+    [ "$(cat "$DLP/$1.${pair##*:}" 2>/dev/null)" = 0 ] || continue
+    n=$(( n + 1 ))
+    v="$(dl_witness_verdict "$DLP/$1.witness" "$(dl_mtime_ms "$DLP/$1.${pair%%:*}")" "$(dl_mtime_ms "$DLP/$1.${pair##*:}")")"
+    case "$v" in
+      starved\ *) [ "${v#starved }" -gt "$worst" ] && worst="${v#starved }" ;;
+      polled\ *)
+        inside="${v#polled }"; gap="${inside#* }"; inside="${inside%% *}"
+        echo "fail the fixture's own witness wrote $inside line(s) while that sleep ran, never more than ${gap}ms apart, so this Mac could poll in that time and the run did not look"
+        return 0 ;;
+      *)
+        echo "fail the fixture's own witness has no line on both sides of that sleep, so nothing shows this Mac could not poll while it ran"
+        return 0 ;;
+    esac
+  done
+  if [ "$n" -eq 0 ]; then
+    echo "fail no sleep of that run is recorded as having run out, so there is nothing for a witness to excuse"
+    return 0
+  fi
+  echo "unmeasured the fixture's own witness, polling every ${DL_POLL}s, wrote nothing for ${worst}ms across the whole of that sleep, so this Mac could not poll while it ran"
+}
+# Judges whether a run stopped the sleeps a suite was blocked on, rather than waiting them out.
+dl_stop_check(){   # $1 = check name  $2 = label  $3 = the clock moves the stages need (1, or 1 2)
+  local f out=0 late=0 moved=1 n v
+  for f in "$DLP/$2.gc-ended" "$DLP/$2.tc-ended"; do [ "$(cat "$f" 2>/dev/null)" = 0 ] && out=1; done
+  for n in $3; do
+    [ -s "$DLP/$2.moved$n" ] || moved=0
+    [ "$(cat "$DLP/$2.moved$n" 2>/dev/null)" = late ] && late=1
+  done
+  if [ "$out" = 1 ] && [ "$late" = 1 ]; then
+    v="$(dl_late_verdict "$2")"
+    if [ "${v%% *}" = unmeasured ]; then
+      suite_load_busy || true
+      suite_part_unmeasured "$1: the run reached that stage only after the 40 second sleep had ended by itself, and ${v#* }, at a $(suite_load_said), so whether it stops a blocked suite was not put to the test (claude-config#3683)"
+      return 0
+    fi
+    echo "test suite: $1: the run reached that stage only after the 40 second sleep had ended by itself, and that is judged rather than set aside, because ${v#* } (claude-config#3683)" >&2
+  fi
+  check "$1" "[ '$out' -eq 0 ] && [ '$moved' -eq 1 ]"
+}
 # Running means alive under that pid AND still the command it was, so a pid the system has handed
 # to something else since cannot answer for it (L157).
 dl_running(){   # $1 = pid file  $2 = text its command line carries
@@ -20190,14 +20468,82 @@ dl_reap(){   # the fixture's own leftovers, whatever the checks said, so a red r
     case "$p" in ''|*[!0-9]*) continue ;; esac
     case "$(ps -o command= -p "$p" 2>/dev/null)" in *'sleep 40'*|*'bash -c'*) kill -9 "$p" 2>/dev/null ;; esac
   done
+  # A witness still running here was not stopped when its run returned, which is counted before it
+  # is cleared, for the check at the end of this section. It is this shell's child, so it is waited
+  # for at once, before anything is printed (L1035).
+  for f in "$DLP"/*.witness-pid; do
+    dl_running "$f" "${f%-pid}" || continue
+    DL_WITNESS_LEFT=$(( DL_WITNESS_LEFT + 1 ))
+    p="$(cat "$f")"; kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null
+  done
   return 0
 }
+DL_WITNESS_LEFT=0
+
+# The verdict on a run that reached its stage late, driven on witnesses written by hand, so each of
+# its answers has been seen to be given (L1). Every sleep here is one that ran out, 40 seconds long,
+# its two files set to those times; the first starts a million seconds into the clock's count, and a
+# witness line is a time in milliseconds. Nothing here holds a process id, so dl_reap passes it over.
+# Every time and gap in these made up runs is a number this fixture sets, not measured.
+dl_fake_sleep(){   # $1 = label  $2 = grandchild:gc-ended or trapchild:tc-ended  $3 = its start, seconds
+  echo made-up > "$DLP/$1.${2%%:*}"; echo 0 > "$DLP/$1.${2##*:}"
+  perl -e 'utime($ARGV[0], $ARGV[0], $ARGV[2]) or exit 1; utime($ARGV[1], $ARGV[1], $ARGV[3]) or exit 1' \
+    "$3" "$(( $3 + 40 ))" "$DLP/$1.${2%%:*}" "$DLP/$1.${2##*:}"
+}
+dl_fake_lines(){   # $1 = label  $2 = first, ms  $3 = last, ms: a witness line every 100ms from first to last
+  awk -v a="$2" -v b="$3" 'BEGIN { for (t = a; t <= b; t += 100) printf "%.0f\n", t }' >> "$DLP/$1.witness"
+}
+# A witness that kept writing: a line every 100ms from a second before the sleep to a second after.
+# The fixture sets that pace; it is not measured.
+dl_fake_sleep fake-steady grandchild:gc-ended 1000000
+dl_fake_lines fake-steady 999999000 1000041000
+dl_v_steady="$(dl_late_verdict fake-steady)"
+# A witness that was starved: nothing from 300ms before the sleep until 500ms after it. Both are
+# numbers the fixture sets, not measured.
+dl_fake_sleep fake-starved grandchild:gc-ended 1000000
+dl_fake_lines fake-starved 999999000 999999700; dl_fake_lines fake-starved 1000040500 1000041000
+dl_v_starved="$(dl_late_verdict fake-starved)"
+# The same but for one line half way through the sleep, which is the Mac polling.
+dl_fake_sleep fake-once grandchild:gc-ended 1000000
+dl_fake_lines fake-once 999999000 999999700; dl_fake_lines fake-once 1000020000 1000020000; dl_fake_lines fake-once 1000040500 1000041000
+dl_v_once="$(dl_late_verdict fake-once)"
+# A witness that stopped before the sleep ended, and one that never wrote: neither shows a Mac that
+# could not poll, only a witness that was not there.
+dl_fake_sleep fake-gone grandchild:gc-ended 1000000
+dl_fake_lines fake-gone 999999000 999999700
+dl_v_gone="$(dl_late_verdict fake-gone)"
+dl_fake_sleep fake-none grandchild:gc-ended 1000000
+dl_v_none="$(dl_late_verdict fake-none)"
+# Two sleeps that ran out, the witness starved across the first and writing through the second.
+dl_fake_sleep fake-two grandchild:gc-ended 1000000; dl_fake_sleep fake-two trapchild:tc-ended 1000050
+dl_fake_lines fake-two 999999000 999999700; dl_fake_lines fake-two 1000040500 1000091000
+dl_v_two="$(dl_late_verdict fake-two)"
+# And the check itself on the starved one, its lines captured here rather than printed, so this
+# made up run is not counted among the parts of the real run that were not judged.
+echo late > "$DLP/fake-starved.moved1"
+dl_v_line="$(dl_stop_check 'a made up run' fake-starved 1 2>/dev/null)"
+dbg "#3683 the verdicts on made up witnesses: steady '$dl_v_steady'; starved '$dl_v_starved'; one line '$dl_v_once'; gone '$dl_v_gone'; none '$dl_v_none'; two sleeps '$dl_v_two'"
+rm -f "$DLP"/fake-*
+check "#3683 a run that reached its stage late beside a witness that kept writing is a failure, saying how much the witness wrote" \
+  "line_has \"\$dl_v_steady\" '^fail ' '399 line' 'more than 100ms apart'"
+check "#3683 only a witness starved across the whole sleep makes that run not measured, saying how long its gap was" \
+  "line_has \"\$dl_v_starved\" '^unmeasured ' 'nothing for 40800ms'"
+check "#3683 one witness line inside the sleep is enough to make it a failure" \
+  "line_has \"\$dl_v_once\" '^fail ' ' 1 line' '20500ms'"
+check "#3683 a witness with no line after the sleep, or no line at all, excuses nothing" \
+  "line_has \"\$dl_v_gone\" '^fail ' 'no line on both sides' && line_has \"\$dl_v_none\" '^fail ' 'no line on both sides'"
+check "#3683 with two sleeps run out, a witness starved across one and writing through the other is a failure" \
+  "line_has \"\$dl_v_two\" '^fail ' 'could poll'"
+check "#3683 the not measured line of a stop check is the one the runner counts, with the witness's gap and the load average" \
+  "[ \"\$(grep -c . <<< \"\$dl_v_line\")\" -eq 1 ] && line_has \"\$dl_v_line\" '^SUITE-PART-UNMEASURED a made up run: ' 'nothing for 40800ms' 'load average'"
 
 dl_write_suite send "touch '$DLP/send.trap-ran'"
+dl_witness_start send
 dl_t0="$(dl_ms)"
-out_464a="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
+out_464a="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL="$DL_POLL" \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock send)" SYNC_SEND_TESTS_TIMEOUT="$DL_CEIL" bash "$SCRIPT" send 2>&1)"
 dl_held=$(( $(dl_ms) - dl_t0 ))
+dl_witness_stop
 dbg "#464 send against a suite blocked in a command substitution, deadline at the block, took ${dl_held}ms: $out_464a"
 # Recorded before anything is judged: a check that runs after its own subject has had time to exit
 # by itself cannot tell stopped from finished (L239).
@@ -20206,8 +20552,7 @@ dl_gc_up=0; dl_running "$DLP/send.grandchild" 'sleep 40' && dl_gc_up=1
 dl_reap
 check "#464 the fixture really started its child and grandchild (else the checks below prove nothing)" \
   "[ -s '$DLP/send.child' ] && [ -s '$DLP/send.grandchild' ]"
-check "#464 a send returns within the bound when a suite is blocked past its deadline (${dl_held}ms, bound 20000ms)" \
-  "[ '$dl_held' -le 20000 ]"
+dl_stop_check "#464 a send stops a suite blocked past its deadline rather than waiting out what it is blocked on (${dl_held}ms)" send 1
 check "#464 and the suite's child is not left running" "[ '$dl_child_up' -eq 0 ]"
 check "#464 and nor is the child's own child" "[ '$dl_gc_up' -eq 0 ]"
 # Its tree killed first and THEN asked to stop, so its EXIT trap runs, which is where a real suite
@@ -20223,20 +20568,21 @@ check "#464 and the hook it covers is held back" "[ ! -e '$DLR/payload/hooks/stu
 
 # The second stage. A suite whose EXIT trap itself blocks does not end on the TERM, so after the
 # grace it is stopped outright, and the trap's own child goes with it.
-dl_write_suite trap "sleep 40 & echo \$! > '$DLP/trap.trapchild'; wait"
+dl_write_suite trap "$(dl_blocking_trap trap)"
+dl_witness_start trap
 dl_t0="$(dl_ms)"
-out_464b="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
+out_464b="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL="$DL_POLL" \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock trap)" SYNC_SEND_TESTS_TIMEOUT="$DL_CEIL" SYNC_SUITE_STOP_GRACE="$DL_CEIL" \
   bash "$SCRIPT" send 2>&1)"
 dl_held=$(( $(dl_ms) - dl_t0 ))
+dl_witness_stop
 dbg "#464 send against a suite whose EXIT trap blocks, grace ended by the trap's child, took ${dl_held}ms: $out_464b"
 dl_tc_up=0; dl_running "$DLP/trap.trapchild" 'sleep 40' && dl_tc_up=1
 dl_child_up=0; dl_running "$DLP/trap.child" 'bash -c' && dl_child_up=1
 dl_reap
 check "#464 the blocking trap really started its child (else the check below proves nothing)" \
   "[ -s '$DLP/trap.trapchild' ]"
-check "#464 a suite whose EXIT trap blocks is still stopped within the bound (${dl_held}ms, bound 20000ms)" \
-  "[ '$dl_held' -le 20000 ]"
+dl_stop_check "#464 a suite whose EXIT trap blocks is still stopped, its trap's child not waited out (${dl_held}ms)" trap "1 2"
 check "#464 and neither the blocked child nor the trap's child is left running" \
   "[ '$dl_tc_up' -eq 0 ] && [ '$dl_child_up' -eq 0 ]"
 check "#464 and that suite too is reported as stopped at its deadline" \
@@ -20247,12 +20593,14 @@ check "#464 and that suite too is reported as stopped at its deadline" \
 # deadline and grace on a whole second clock that the checks above used to set, each of those loses
 # its race every time (seen failing before the fix: neither the child, the grandchild nor the trap's
 # child was started).
-dl_write_suite slow "sleep 1.5; sleep 40 & echo \$! > '$DLP/slow.trapchild'; wait" 1.5
+dl_write_suite slow "$(dl_blocking_trap slow 1.5)" 1.5
+dl_witness_start slow
 dl_t0="$(dl_ms)"
-out_1842="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
+out_1842="$(CLAUDE_HOME="$DLH" SYNC_REPO="$DLR" SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL="$DL_POLL" \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock slow)" SYNC_SEND_TESTS_TIMEOUT="$DL_CEIL" SYNC_SUITE_STOP_GRACE="$DL_CEIL" \
   bash "$SCRIPT" send 2>&1)"
 dl_held=$(( $(dl_ms) - dl_t0 ))
+dl_witness_stop
 dbg "#1842 send against a slow suite whose slow EXIT trap blocks, took ${dl_held}ms: $out_1842"
 dl_tc_up=0; dl_running "$DLP/slow.trapchild" 'sleep 40' && dl_tc_up=1
 dl_child_up=0; dl_running "$DLP/slow.child" 'bash -c' && dl_child_up=1
@@ -20262,8 +20610,9 @@ check "#1842 a suite slow to reach its blocked state is still waited for until i
   "[ -s '$DLP/slow.child' ] && [ -s '$DLP/slow.grandchild' ]"
 check "#1842 and a trap slow to start its child is still waited for until it has" \
   "[ -s '$DLP/slow.trapchild' ]"
-check "#1842 and that slow suite is still stopped within the bound, with nothing left running (${dl_held}ms, bound 20000ms)" \
-  "[ '$dl_held' -le 20000 ] && [ '$dl_tc_up' -eq 0 ] && [ '$dl_child_up' -eq 0 ] && [ '$dl_gc_up' -eq 0 ]"
+check "#1842 and that slow suite is stopped with nothing left running" \
+  "[ '$dl_tc_up' -eq 0 ] && [ '$dl_child_up' -eq 0 ] && [ '$dl_gc_up' -eq 0 ]"
+dl_stop_check "#1842 and its sleeps were stopped, not waited out (${dl_held}ms)" slow "1 2"
 # The seam refuses what is not a time rather than reading it as zero, which would end no deadline.
 # And it never falls back to the real clock (claude-config#2778): a deadline started on the test
 # clock and judged on the real one looks hours past, so the run stopped two checks later for a
@@ -20303,18 +20652,19 @@ echo '{"hooks":{}}' > "$DLPH/settings.json"
 DLPR="$WORK/deadline-pull-repo"; mkdir -p "$DLPR/payload/hooks"
 printf '# marker\n' > "$DLPR/payload/hooks/dl-marker.sh"
 { printf '#!/usr/bin/env bash\n'; dl_blocked_body pull "touch '$DLP/pull.trap-ran'"; } > "$DLPR/payload/hooks/run-all-tests.sh"
+dl_witness_start pull
 dl_t0="$(dl_ms)"
-out_464c="$(CLAUDE_HOME="$DLPH" SYNC_REPO="$DLPR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
+out_464c="$(CLAUDE_HOME="$DLPH" SYNC_REPO="$DLPR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL="$DL_POLL" \
   SYNC_TEST_SUITE_CLOCK="$(dl_clock pull)" SYNC_HOOK_TESTS_TIMEOUT="$DL_CEIL" bash "$SCRIPT" pull 2>&1)"
 dl_held=$(( $(dl_ms) - dl_t0 ))
+dl_witness_stop
 dbg "#464 pull against a runner blocked in a command substitution, deadline at the block, took ${dl_held}ms: $out_464c"
 dl_child_up=0; dl_running "$DLP/pull.child" 'bash -c' && dl_child_up=1
 dl_gc_up=0; dl_running "$DLP/pull.grandchild" 'sleep 40' && dl_gc_up=1
 dl_reap
 check "#464 the pull's runner really started its child (else the checks below prove nothing)" \
   "[ -s '$DLP/pull.child' ] && [ -s '$DLP/pull.grandchild' ]"
-check "#464 a pull returns within the bound when its runner is blocked past the deadline (${dl_held}ms, bound 20000ms)" \
-  "[ '$dl_held' -le 20000 ]"
+dl_stop_check "#464 a pull stops a runner blocked past the deadline rather than waiting out what it is blocked on (${dl_held}ms)" pull 1
 check "#464 and nothing the runner started is left running" \
   "[ '$dl_child_up' -eq 0 ] && [ '$dl_gc_up' -eq 0 ]"
 check "#464 and the pull still reports the runner as stopped at its deadline" \
@@ -20329,14 +20679,19 @@ printf '# marker 2778\n' > "$DLPR/payload/hooks/dl-marker.sh"
 { printf '#!/usr/bin/env bash\n'; dl_blocked_body pullclk "true"; } > "$DLPR/payload/hooks/run-all-tests.sh"
 cat > "$DLP/pullclk.clock" <<DLCLOCK
 #!/usr/bin/env bash
-[ -s '$DLP/pullclk.child' ] && [ -s '$DLP/pullclk.grandchild' ] && exit 0
+if [ -s '$DLP/pullclk.child' ] && [ -s '$DLP/pullclk.grandchild' ]; then
+  [ -e '$DLP/pullclk.moved1' ] || { if [ "\$(cat '$DLP/pullclk.gc-ended' 2>/dev/null)" = 0 ]; then echo late; else echo first; fi > '$DLP/pullclk.moved1'; }
+  exit 0
+fi
 echo 1000000
 DLCLOCK
 chmod +x "$DLP/pullclk.clock"
+dl_witness_start pullclk
 dl_t0="$(dl_ms)"
-out_2778c="$(CLAUDE_HOME="$DLPH" SYNC_REPO="$DLPR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL=0.1 \
+out_2778c="$(CLAUDE_HOME="$DLPH" SYNC_REPO="$DLPR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 SYNC_POLL_INTERVAL="$DL_POLL" \
   SYNC_TEST_SUITE_CLOCK="$DLP/pullclk.clock" SYNC_HOOK_TESTS_TIMEOUT="$DL_CEIL" bash "$SCRIPT" pull 2>&1)"; rc_2778c=$?
 dl_held=$(( $(dl_ms) - dl_t0 ))
+dl_witness_stop
 dbg "#2778 pull whose test clock goes empty while the runner runs (rc $rc_2778c, ${dl_held}ms): $out_2778c"
 dl_child_up=0; dl_running "$DLP/pullclk.child" 'bash -c' && dl_child_up=1
 dl_gc_up=0; dl_running "$DLP/pullclk.grandchild" 'sleep 40' && dl_gc_up=1
@@ -20347,8 +20702,19 @@ check "#2778 a test clock that goes empty mid run stops the pull, naming the clo
   "[ '$rc_2778c' -ne 0 ] && line_has \"\$out_2778c\" 'SYNC_TEST_SUITE_CLOCK' \"printed ''\" 'stopped'"
 check "#2778 and the pull does not report a deadline the test clock never reached" \
   "! grep -q 'could NOT be completed here' <<< \"\$out_2778c\" && ! grep -q 'real clock' <<< \"\$out_2778c\""
-check "#2778 and nothing the runner started is left running, within the bound (${dl_held}ms, bound 20000ms)" \
-  "[ '$dl_child_up' -eq 0 ] && [ '$dl_gc_up' -eq 0 ] && [ '$dl_held' -le 20000 ]"
+check "#2778 and nothing the runner started is left running" \
+  "[ '$dl_child_up' -eq 0 ] && [ '$dl_gc_up' -eq 0 ]"
+dl_stop_check "#2778 and what it was blocked on was stopped, not waited out (${dl_held}ms)" pullclk 1
+# The witnesses themselves: each of the five runs above had one that wrote, or a late run would have
+# had nothing to be judged by, and none was left running when its run returned. dl_reap, which runs
+# after every one of those runs, counts each witness it finds still going before it clears it.
+dl_wit_wrote=0
+for dl_wit in send trap slow pull pullclk; do
+  [ -s "$DLP/$dl_wit.witness" ] && [ -s "$DLP/$dl_wit.witness-pid" ] && dl_wit_wrote=$(( dl_wit_wrote + 1 ))
+done
+dl_reap
+check "#3683 each of the five runs judged above had a witness beside it that wrote" "[ '$dl_wit_wrote' -eq 5 ]"
+check "#3683 and nothing is left running: every witness was stopped when its run returned" "[ '$DL_WITNESS_LEFT' -eq 0 ]"
 SYNC_NO_SEND_TESTS=1
 SYNC_NO_HOOK_TESTS=1
 

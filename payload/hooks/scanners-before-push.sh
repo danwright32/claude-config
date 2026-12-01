@@ -193,10 +193,12 @@ fi
 # budget above bounds only the WAIT on the scanners. Every step before it ran with no bound at all:
 # the commit message check (which reads the work repository list live through gh), three listings
 # of the repository, a grep over each of some 340 suites, the key, and the decision about each
-# scanner's run, which waits up to 5 seconds on a lock that every worktree of this repository
-# shares; and so did everything after it: the read back, and the record and each finished run's
-# folder, each under the same 5 second lock. Which of them ran long that night is not known,
-# because the gate recorded no timings and Claude Code discards a killed hook's output.
+# scanner's run, which waits on a lock that every worktree of this repository shares, giving up
+# only once one holder has kept it for 5 seconds and waiting again each time it changes hands
+# (lib/pid-lock.sh); and so did everything after it: the read back, and the record and each
+# finished run's folder, each under a lock waited for the same way. Which of them ran long that
+# night is not known, because the gate recorded no timings and Claude Code discards a killed
+# hook's output.
 #
 # So the run is split in two. This process, the one Claude Code started, only supervises: it runs
 # the rest of this script as a second process, in a process group of its own with its output going
@@ -1387,9 +1389,11 @@ _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it canno
 # at once would each find no run and each start one. The lock is take_pid_lock (lib/pid-lock.sh, the
 # one claude-sync takes): taken in one atomic step that never leaves it without its holder's id, and
 # a dead holder's lock is taken over under a lock of its own, so two waiters cannot both take it
-# over. It is held only while the runs are looked at and one is started, which is milliseconds, so
-# five seconds is a deadline nobody waits out unless something is wrong, and then this push refuses
-# rather than starting a second copy.
+# over. It is held only while the runs are looked at and one is started, which is milliseconds. The
+# wait gives up once ONE holder has kept the lock for five seconds, which nobody does unless
+# something is wrong, and then this push refuses rather than starting a second copy. It starts again
+# each time the lock changes hands, so pushes each holding it briefly are waited for in turn, and the
+# hard stop over the whole run is what bounds that (claude-config#3683).
 _sc_lock(){   # $1 = the lock file -> 0 once this push holds it
   take_pid_lock "$1" 5
 }
@@ -1626,7 +1630,7 @@ $walkers
 EOF
 fi
 
-_sc_phase "deciding about each scanner's run, which waits up to 5 seconds for each scanner another push is deciding about at the same moment"
+_sc_phase "deciding about each scanner's run, which waits for each scanner another push is deciding about at the same moment, giving up only once one push has kept that scanner's lock for 5 seconds and waiting again each time the lock changes hands"
 _sc_i=1
 while [ "$_sc_i" -le "$_sc_n" ]; do
   _sc_claim "$_sc_i" "$_sc_n"
@@ -1811,7 +1815,7 @@ _sc_bg_done=0
 # The runs that refused on the suite lock, sorted from the read of each exit code below; the retries
 # in flight at the budget were listed above, as the budget ended, and are not read again.
 _sc_locked=""
-_sc_phase "reading back what the scanners found and writing its verdict, which takes the record's lock and each finished scanner's for up to 5 seconds each"
+_sc_phase "reading back what the scanners found and writing its verdict, which takes the record's lock and each finished scanner's, giving up on one only once a single holder has kept it for 5 seconds and waiting again each time it changes hands"
 _sc_i=1
 while [ "$_sc_i" -le "$_sc_n" ]; do
   if [ -f "$_sc_work/$_sc_i.inflight" ]; then _sc_i=$(( _sc_i + 1 )); continue; fi
