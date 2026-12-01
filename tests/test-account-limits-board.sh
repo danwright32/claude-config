@@ -237,6 +237,16 @@ $TOKEN")"; rc=$?
 absent "R10: a token on one line of what is said is not echoed" "$TOKEN" "$out"
 check "R10: the line it was on says it was withheld" "a line was withheld because it held a sign in" "$out"
 check "R10: and the line beside it, which held none, is still said" 'board helper: the readingsRepo setting "not a repository' "$out"
+# The check for a sign in is the core's own, so the core is loaded before anything is echoed. A
+# helper whose core cannot be loaded (here a copy of the entry point with no core beside it) reads
+# nothing, echoes none of its arguments, and exits 1.
+mkdir -p "$WORK/lone/bin"
+cp "$ENTRY" "$WORK/lone/bin/board.ts"
+out="$(HOME="$WORK/home" PATH="$WORK/bin:$PATH" node "$WORK/lone/bin/board.ts" --out "$WORK/lone/board.json" --board-version 1 --repo "$TOKEN" 2>&1)"; rc=$?
+exits "a helper whose own code cannot be loaded exits 1" 1 "$rc" "$out"
+check "and says so, with the error's code" "board helper: its own code could not be loaded (ERR_MODULE_NOT_FOUND), so nothing was read" "$out"
+absent "R10: and echoes no argument, the check for a sign in not being loaded" "$TOKEN" "$out"
+if [ ! -e "$WORK/lone/board.json" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: a helper whose own code cannot be loaded writes no board"; fi
 # gh echoing a token in its own error: the failure becomes a problem, and a problem is written to
 # board.json as well as said, so its text is recorded without the token.
 echo leak > "$FAKE_GH_MODE"
