@@ -1416,6 +1416,25 @@ h_run "PYTHONPATH=onpath: PYTHONWARNINGS=error::herecalm.Loud python3 quiet.py"
 allowed "#3600 the same where the module beside the command posts nothing passes"
 h_run "PYTHONPATH= PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
 says "#3600 an empty PYTHONPATH names no folder, so that module says the check could not be made" "REFUSED: the gate could not check"
+# A module that posts is imported only by a python3 the command starts. In front of a program the
+# gate did not see start one the refusal says the check could not be made; where it read a python3
+# in what the command runs (a shell's -c string, a script on disk) it claims the post.
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud git status"
+read_refused "#3600 a PYTHONWARNINGS module that posts, in front of a program the gate did not see start python3, stays refused"
+says "#3600 and that refusal says the check could not be made" "REFUSED: the gate could not check"
+says "#3600 and says the gate saw no python3 started" "the gate did not see this command start one"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud make test"
+says "#3600 the same in front of make says the check could not be made" "REFUSED: the gate could not check"
+h_run "export PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud; pip3 --version"
+says "#3600 the same exported before pip3 says the check could not be made" "REFUSED: the gate could not check"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud bash -c 'python3 quiet.py'"
+says "#3600 the same in front of a shell whose -c string runs python3 is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud bash runpy3600.sh"
+says "#3600 the same in front of a script on disk that runs python3 is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud env python3 quiet.py"
+says "#3600 the same in front of env python3 is refused as a post" "REFUSED: this command posts"
+h_run "export PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud; python3 quiet.py"
+says "#3600 the same exported before python3 is refused as a post" "REFUSED: this command posts"
 # The note on a dash named file says where the word stood: a package a launcher runs is handed
 # every word after it, and none of them followed --, a lone dash or a script.
 mkdir -p "$H/optfx3600"

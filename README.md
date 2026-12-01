@@ -6614,8 +6614,10 @@ Not read, as the same spellings in front of `NODE_OPTIONS` are not: one set thro
 found only through a `PYTHONPATH` set by `declare -x`, `typeset -x` or `readonly`.
 A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
 file anywhere but in front of a `python3` given `-i` and nothing to run (a dash alone, its
-input, is nothing to run), and a `PYTHONWARNINGS` module that stands only in the folder the
-command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), are refused
+input, is nothing to run), a `PYTHONWARNINGS` module that stands only in the folder the
+command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), and one in
+front of a program the gate did not see start a `python3` (`git status`, `make`, `pip3`; a
+command whose text names a python, or a script on disk that runs one, is seen to), are refused
 as a check that could not be made. And a file whose name starts with a dash is read where the
 program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
 after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,

@@ -280,6 +280,8 @@ PY_ENV_SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly"}
 # A word that adds to a variable, and one that sets or adds to one (py_appended).
 PY_ENV_ADDS = re.compile(r"[A-Za-z_]\w*\+=")
 PY_ENV_SETS = re.compile(r"[A-Za-z_]\w*\+?=")
+# A python named as a word of its own anywhere in a command's text (py_seen_started).
+PY_NAMED = re.compile(r"(?<![\w.-])(?:python|pypy)[0-9.]*(?![\w-])")
 # How a refusal names the code an import comes from where a PYTHONWARNINGS value causes it, as "the
 # -W option given to python3" names it for -W.
 PY_WARNED = "the PYTHONWARNINGS value the command sets"
@@ -902,7 +904,7 @@ def make(py_nodes, unknown_dir):
                     n += 1
             return n
 
-        def py_env_loads(self, text, d, depth):
+        def py_env_loads(self, text, d, depth, judged=None):
             """The reason a command that sets PYTHONWARNINGS or PYTHONSTARTUP has python3 load
             something that posts, or None (WHAT RUNS WITHOUT BEING NAMED above,
             claude-config#3600). Read wherever the command sets one, in its own prefix, by
@@ -918,7 +920,10 @@ def make(py_nodes, unknown_dir):
             there on that runs a program, since the command whose PYTHONPATH finds the module
             may come after. A module the gate cannot find is refused, as an import is, where
             the command runs python3 itself; under any other program the gate cannot tell which
-            Python, if any, would look for it, and only a module found to post refuses.
+            Python, if any, would look for it, and only a module found to post refuses. That
+            refusal claims a post where the gate saw the command start a python3, its own
+            program or one read while judging it (judged, which judges the command); under a
+            program it saw start none, it is a check that could not be made (unseen_run).
 
             A value holding something the shell fills in is worked out where the gate can, the
             variable's own value left out (it is the session's, which a command adding to it
@@ -980,9 +985,24 @@ def make(py_nodes, unknown_dir):
                         f"{reason}; python3 looks for a warning class's module in the folders PYTHONPATH names "
                         "and in its own libraries, never in the folder the command runs in, and the gate found "
                         "this one only there")
+                elif reason and not python and not self.py_seen_started(text, judged):
+                    return self.unseen_run(
+                        f"{reason}; a python3 imports that module as it starts, and the gate did not see "
+                        "this command start one")
                 elif reason:
                     return reason
             return None
+
+        def py_seen_started(self, text, judged):
+            """Whether the gate saw the command start a python3: its text names one (in a
+            shell's -c string, behind a wrapper), or judging it (judged) read a command whose
+            program is one, as in a script on disk. py_ran counts those (the gate's record)."""
+            if PY_NAMED.search(text):
+                return True
+            before = self.py_ran
+            if judged:
+                judged()
+            return self.py_ran > before
 
         def py_startup_runs(self, words):
             """Whether the command's own program is a python3 given -i and nothing to run, the one

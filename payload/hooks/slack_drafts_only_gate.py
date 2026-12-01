@@ -2000,6 +2000,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.acting = set()  # the real path of each script acts() is judging, so a cycle ends
         self.unfollowed = []  # each thing the walk could not follow or read (unfollow)
         self.named_only = []  # each refusal for a file that only names an endpoint (name_only, #3410)
+        self.py_ran = 0  # commands judged so far whose program is a python (py_seen_started)
         self.unseen = []  # each refusal for code the gate could not tell the command runs (unseen_run, #3600)
         # (the reason, the mod's folder) of a refused `bun test` the call's own line runs in a mod's
         # folder, for the sentence that names the command to run instead (mod_tests_seen, #3356).
@@ -3479,10 +3480,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         return why
 
     def unseen_run(self, why):
-        """Record a refusal for code that posts where the gate could not tell whether the command
-        has it run, and give it back: a file PYTHONSTARTUP names, a module a PYTHONWARNINGS value
-        names that stands only beside the command (py_env_loads in lib/py-file-runs.py,
-        claude-config#3600). main() then says the check could not be made. Kept apart from
+        """Record a refusal for code that posts where the gate did not see the command run it,
+        and give it back: a file PYTHONSTARTUP names, a module a PYTHONWARNINGS value names
+        that stands only beside the command or in front of a program not seen to start a
+        python3 (py_env_loads in lib/py-file-runs.py, claude-config#3600). main() then says
+        the check could not be made. Kept apart from
         unfollowed as named_only is, and for its reason: nothing reads this list but main(), so
         recording here changes no verdict."""
         self.unseen.append(why)
@@ -6160,6 +6162,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # (py_only_beside in lib/py-file-runs.py, claude-config#3600).
         empty = bool(raw) and "" in raw.split(os.pathsep)
         interp = next((w for w in words[:3] if PY_RUNTIME.match(os.path.basename(w))), None)
+        self.py_ran += bool(interp)
         # plain: the interpreter is the command itself (run by name, or by its path, which the shell
         # words call a "direct" wrapper), as written, past only reserved words and assignments: not
         # one a runner command_rest reads past runs (sudo, env, exec), nor a wrapper's string (bash
@@ -6181,7 +6184,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         try:
             # The modules a NODE_OPTIONS it sets has node load, whatever it runs (#2912), and what a
             # PYTHONWARNINGS or PYTHONSTARTUP it sets has python3 load (lib/py-file-runs.py, #3600).
-            reason = self.node_options(text, d, depth) or self.py_env_loads(text, d, depth) \
+            reason = self.node_options(text, d, depth) \
+                or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole)) \
                 or self.judge(d, text, wrapper, why, depth, whole)
             if not reason:
                 codes = len(self.made_code)
@@ -8402,9 +8406,9 @@ def main():
         lead = ("REFUSED: the gate could not check whether this command posts to Slack: "
                 if unfollowed or named_only or unseen else "REFUSED: this command posts to Slack: ")
         if unseen:
-            advice = ("This is not a finding that it posts: the code named above posts, and the gate could not "
-                      "tell whether this command has python3 run it. Take that code out of what the command "
-                      "sets, or, if it must run as written, say so to Dan (claude-config#3600).")
+            advice = ("This is not a finding that it posts: the code named above posts, and the gate did not "
+                      "see this command run it. Take that code out of what the command sets or names, or, "
+                      "if it must run as written, say so to Dan (claude-config#3600).")
         elif named_only:
             # The file may be a message's payload or a text that mentions the name, and the gate
             # cannot tell which, so both are answered: the draft rule, and where to go with neither.
