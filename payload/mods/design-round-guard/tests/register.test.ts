@@ -1165,6 +1165,45 @@ test('#3990: git is asked about an alias word at the top of the checkout the mov
   expect(w.gitRuns.filter(g => / config /.test(g) && g !== 'git -C /w/slate config --get alias.mg')).toEqual([])
 })
 
+// The edges of the alias reading and the second reading, each a line of the guard that a change
+// could drop with every other row still passing.
+test('#3990: the edges of the alias reading hold: settings in front of a wrapped command, a setting in an alias, capitals, the fifth name, exit 1 with a message', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  const more: Record<string, string> = { MG: 'merge', cm: '-c merge.ff=only merge', cy: '-c alias.y=merge y', b1: 'b2', b2: 'b3', b3: 'b4', b4: 'b5', b5: 'merge', a1: 'a2', a2: 'a3', a3: 'a4', a4: 'a5', a5: 'a6', a6: 'merge' }
+  for (const [name, value] of Object.entries(more)) w.gitSays[`/w/slate config --get alias.${name}`] = `${value}\n`
+  w.gitSays['/w/slate config --get alias.odd'] = { fails: 'warning: unreadable include', code: 1 }
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const OWN = "is not a git command the guard knows as git's own"
+  const wrong: string[] = []
+  for (const [command, why] of [
+    // Settings written in front of a command that runs the git command reach the alias reading.
+    ['GIT_CONFIG_GLOBAL=/w/slate/alt.cfg noglob git xm other-branch', `xm ${OWN}, so git's settings may make it another name for one that moves committed work, and the command runs with GIT_CONFIG_GLOBAL set`],
+    ['HOME=/w/slate/h rtk err git xm other-branch', `xm ${OWN}, so git's settings may make it another name for one that moves committed work, and the command runs with HOME set`],
+    // An alias whose value gives git an alias of its own is not followed into it.
+    ['git cy other-branch', "git's settings make cy stand for `-c alias.y=merge y`, which gives git a setting of its own (-c)"],
+    // Six names is one more than the guard follows.
+    ['git a1 other-branch', "git's settings make a1 another name through more names than the guard follows (5)"],
+    // Exit 1 with a message is git failing to answer, not git saying there is no alias.
+    ['git odd other-branch', `odd ${OWN}, so git's settings may make it another name for one that moves committed work, and git could not say what its settings make of it: git config --get alias.odd exited 1: warning: unreadable include`],
+    // A command wrapped too deep inside eval's text holds the eval, which is itself one of the six.
+    [`eval ${'rtk err '.repeat(7)}git merge other-branch`, 'eval runs its words as text, and that text holds `rtk err rtk err git merge other-branch`'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(`it could not: ${why}`) || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  // Judged like the merge: an alias typed in capitals (git reads a setting's name in any case), one
+  // whose value sets something that makes no alias, and a chain of five names.
+  for (const word of ['MG', 'cm', 'b1']) expect(await merges3990($, [`git ${word} other-branch`], `git ${word} other-branch`)).toEqual([])
+  expect(w.ran).toEqual([])
+  // The shell's own test, and a program named err or summary, are no rtk and are read as they stand.
+  const runs = ['test git merge other-branch', 'err git merge other-branch', 'summary git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // bash takes a `--` after builtin as the end of its options, so `builtin -- command git merge x`
 // merged in bash 3.2; zsh answers that it has no such builtin, and the merge is asked about all the same.
 test('#3990: a merge behind builtin and a double dash is judged like the merge written alone', withKit, async ($, on) => {
