@@ -5387,7 +5387,8 @@ export const splitAlias = (value: string): string[] | undefined => {
 /**
  * How a git command gives git settings the guard does not read (#3990), from the words before its
  * subcommand and the settings written in front of it: `-c`, `--config-env`, a GIT_CONFIG variable,
- * or a home folder of its own, where git looks for the person's settings. Undefined where it gives none.
+ * or a home folder (HOME) or settings folder (XDG_CONFIG_HOME) of its own, the two places git
+ * looks for the person's settings. Undefined where it gives none.
  */
 export const givesGitSettings = (lead: readonly string[], env: readonly string[]): string | undefined => {
   // A setting written out in full that names no alias, no settings file to read in and nothing of

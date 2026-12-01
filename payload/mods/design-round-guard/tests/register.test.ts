@@ -1465,6 +1465,7 @@ test('#3990: a word that may be an alias for a move is held, with the way on, wh
     ['git --config-env=alias.zz=ZZ zz other-branch', `zz ${OWN}, and the command gives git a setting of its own (--config-env)`, WRITTEN],
     ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.zz GIT_CONFIG_VALUE_0=merge git zz other-branch', `zz ${OWN}, and the command runs with GIT_CONFIG_COUNT set`, WRITTEN],
     ['HOME=/tmp/h git zz other-branch', `zz ${OWN}, and the command runs with HOME set`, WRITTEN],
+    ['XDG_CONFIG_HOME=/tmp/xdg git zz other-branch', `zz ${OWN}, and the command runs with XDG_CONFIG_HOME set`, WRITTEN],
     // The way on names what to take off the command, so following it leaves the state the hold was for.
     ['git --git-dir=/w/other/.git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, 'Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE'],
     ['GIT_WORK_TREE=/w/other git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, 'Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE'],
