@@ -5928,8 +5928,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   review found it), only to learn whether it holds a git move (read or not, behind any of
   the words above, inside a further eval): if so the call is held as a move it could not read, with
   the way on (run the git command itself, with no eval in front) and nothing asked of Dan or of
-  git. Text holding no move runs as before, so `eval "$(ssh-agent -s)"` and `eval "git status"`
-  are not newly asked. The eval stays in the line as the command it was, so a move after it is
+  git. Text holding no git move and no git word the guard does not know runs as before, so
+  `eval "$(ssh-agent -s)"` and `eval "git status"` are not newly asked. A git word the guard does
+  not know holds the eval too, since inside eval it is never asked about: `eval "git lg"` and
+  `eval "git lfs pull"` are held, told that the guard does not know the word, not that it is a
+  move. The eval stays in the line as the command it was, so a move after it is
   still told to run alone. Not read: text that names git nowhere in the call (`eval "$CMD"`).
 - **Text behind a word the shell works out is held as unread.** `eval $'git merge x'`,
   `eval 'git'$' merge x'` and `rtk err $'git merge x'` each merged in zsh 5.9 and bash 3.2 (the

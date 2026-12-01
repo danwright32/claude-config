@@ -11406,7 +11406,8 @@ verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which
 and hand the text to a new shell, read as that text; a git move in the text `eval` runs, read
 past a `--` before it, is held
 without asking git, told to run the git command itself with no eval in front, since the shell reads
-that text again after filling in its values, and eval of text holding no move runs; text `eval`
+that text again after filling in its values, and eval of text holding no git move and no git word
+the guard does not know runs (`eval "git lg"` is held, told the guard does not know lg); text `eval`
 or `rtk err` runs that names git behind a `$'...'` word, a command substitution or backquotes is
 held as text the guard could not read, told to write the git command plainly, while
 `eval "$(ssh-agent -s)"` and every substitution that names no git run; a git word
