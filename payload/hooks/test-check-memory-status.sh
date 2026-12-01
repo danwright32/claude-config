@@ -417,6 +417,25 @@ def_case "a title holding escaped quotes" \
 def_case "up to three spaces before the label" \
   "   [p]: fixture-org/notes#1 pending" \
   "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+# Inside a label a backslash and the character after it are part of the label, so the label ends at
+# the first bracket that is not escaped, and that bracket must be followed by the colon.
+def_case "a label holding an escaped closing bracket" \
+  "[a\\]b]: fixture-org/notes#9 \"pending\"" \
+  "repos/fixture-org/notes/issues/9|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a label holding an escaped opening bracket" \
+  "[a\\[b]: fixture-org/notes#10 \"pending\"" \
+  "repos/fixture-org/notes/issues/10|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a label ending in an escaped backslash, which closes at the bracket after it" \
+  "[a\\\\]: fixture-org/notes#14 \"pending\"" \
+  "repos/fixture-org/notes/issues/14|0|$MERGED_PR" "MEMORY.md line 1"
+# A line that starts with a bracket and never closes it before a colon is prose, and is read.
+d="$(mem defopen "[note: fixture-org/defs#24 still open
+[a\\]: fixture-org/defs#25 still open")"
+run "$d" "repos/fixture-org/defs/issues/24|0|$MERGED_PR
+repos/fixture-org/defs/issues/25|0|$MERGED_PR"
+check "a bracket never closed before the colon is read as prose" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/defs#24 and holds "still open"; GitHub reports it merged.')"
+check "and so is a bracket whose only closing bracket is escaped" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/defs#25 and holds "still open"; GitHub reports it merged.')"
+check "and neither is counted as not read" "$(lacks "$OUT" "did not read")"
 # Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
 # first line, and a carriage return at either end of any line, are dropped. So nothing invisible
 # before the label turns a line starting like a definition into prose.

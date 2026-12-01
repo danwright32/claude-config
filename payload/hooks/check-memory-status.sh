@@ -35,7 +35,7 @@
 # follows the colon nothing on it is sent or printed as a lead. Each such line holding a reference
 # or bare number and a status word (one that would have been checked or skipped had it been read)
 # is counted and listed by line number for a person to read. A list item or a footnote shaped like
-# one is prose, and is read. A line indented four spaces or inside a fenced code block is code in
+# one is prose, and is read. A label ends at the first bracket not escaped by a backslash. A line indented four spaces or inside a fenced code block is code in
 # Markdown; the check keeps no fence state, so the first is read as prose and the second, when it
 # starts like a definition, is not read.
 #
@@ -143,8 +143,10 @@ LINK_TARGET_RE='[]][(][^)]*[)]'
 # which GitHub does not show, or prose that only starts that way, which it shows as text. Telling
 # them apart takes Markdown's whole grammar for targets and titles, so whatever follows the colon
 # such a line is not read: nothing on it is sent or printed as a lead, and the line is counted and
-# listed instead. A list item shaped like one is prose, and so is a footnote ([^1]: ...).
-LINK_DEF_RE='^ {0,3}[[][^]^][^]]*[]]:'
+# listed instead. A list item shaped like one is prose, and so is a footnote ([^1]: ...). Inside the
+# label a backslash and the character after it are part of the label, so the label ends at the first
+# bracket that is not escaped, and that bracket must be followed by the colon.
+LINK_DEF_RE='^ {0,3}[[]([^]^\\]|\\.)([^]\\]|\\.)*[]]:'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
 BOM=$'\xef\xbb\xbf'; CR=$'\r'

@@ -1446,6 +1446,9 @@ lead. It is not passed over in silence either: each one that holds a reference o
 and a status word, the lines that would have been checked or skipped had they been read, is counted
 and listed by file and line number for a person to read, and the closing line gives that count,
 zero included. A list item or a footnote (`[^1]:`) shaped like a definition is prose, and is read.
+Inside a label a backslash and the character after it belong to the label, so the label ends at
+the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket must be followed
+by the colon; a line whose opening bracket never closes before a colon is prose.
 A known limit, not built: Markdown shows a line indented four or more spaces, or a line inside a
 fenced code block, as code. The check reads one line at a time and keeps no fence state, so today
 the indented line is read as prose (looked up, and printed when it does not fit) and a fenced line
