@@ -1330,27 +1330,50 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   GitHub: it never says nothing is deleted there, which holds only of a branch that is not the
   session's. A branch and GitHub's copy of it that differ are told apart four ways: only this Mac
   ahead, only GitHub ahead, both, and not known. Where GitHub's commit is on this Mac each side is
-  counted; where it is not, nothing is counted, and the question says GitHub holds "at least one
-  commit that is not on this Mac", never a number it did not read. An answer that deletes the
-  branch on GitHub with no pull request merged first, or says Claude may still delete it, says
-  what that loses (the counted commits, at least one commit, any commit only GitHub holds where
-  the comparison could not be read, every commit that is only there where the branch is not on
-  this Mac); with an open or closed pull request the pull request is merged first, which carries
+  counted; where it is not, nothing is counted, and the question says GitHub's copy has "at least
+  one commit" this Mac lacks, never a number it did not read. What deleting the branch on
+  GitHub loses, where no pull request is merged first, is said once, in the state's "Not pushed"
+  line beside the commits it is about, and an answer that deletes the branch there, or says Claude
+  may still delete it, says "with the loss said above" and only where that line says it. Where
+  the two copies were compared the line says "deleting that copy loses what only it holds", never
+  every commit counted: the commits GitHub's copy has that the branch here lacks can be another
+  branch's too (GitHub's "Update branch" merges main into the copy), and those stay where they
+  are. Where the branch is not on this Mac, or the comparison could not be read, it says "every
+  commit that is only there", or beside a merged pull request any commit only there that it did
+  not merge. With an open or closed pull request the pull request is merged first, which carries
   GitHub's commits, so none is said to be lost. A closed pull request whose branch is read as gone
   from GitHub is not said to be simply reopened: GitHub reopens none whose branch is gone, so the
   answers say the branch is pushed there again first. Beside an open pull request, a branch read
   as not on GitHub (a pull request opened from a fork has its branch in the fork) is not said to
   be deleted there: "Clean it up" says the pull request is merged first and that nothing is left
-  on GitHub to delete, as the pull request question does. Whether a branch is on this Mac, and where
+  on GitHub to delete, as the pull request question does. A branch GitHub was not asked for (one
+  that is not on this Mac, or is in another repository) is said to stay or be deleted there "if
+  it is there", in every answer of both questions, an open pull request's included. That a branch
+  is not on GitHub is said of the branch ("Its branch, which is not on GitHub, stays as it is on
+  this Mac, with the main folder on it"), ahead of any folder named, so it cannot read as the
+  folder's. Whether a branch is on this Mac, and where
   this session's checkout stands, each have one reader that the questions and the finish check
-  share (`branchHere`, `sessionCheckout`); the cleanup question takes the branch its folder is on
+  share (`branchHere`, `sessionCheckout`), so a read of the branch that fails says the same in
+  both: the first line of git's words cut at 80 characters, or "exit N" where git said nothing.
+  The cleanup question takes the branch its folder is on
   from mod-kit's `$.modkit.branch`, and shows a detached head, a folder in no repository and a
-  read that failed each as not read, with the reason. The longer sentences cost rows in the
-  tallest states, which are all of a branch in another repository. With a pull request that could
-  not be read it is drawn with a reason of up to 42 characters where it took 117, when GitHub's
-  own words for the failure fill their 80 characters, and up to 117 where it took 160 when they
-  are short. With a merged pull request, or one closed without merging, it is drawn with up to
-  117 where it took 160 (measured; every other state measured still takes all 160).
+  read that failed each as not read, with the reason. The longer sentences cost rows, so a
+  question that does not fit the dialog whole is tried in two shorter forms before any file goes
+  unnamed, since neither changes what an answer covers or records. First the folder's path is
+  cut to its end behind "..." (`shortPaths`: 60 characters at most, the mark counted, cut at a
+  slash where that leaves a name whole). Then, with that, each failed read's reason is cut to
+  its start (38 characters, the mark counted), while the fact that the read failed stays whole. A
+  failed read's reason is written out once in either form: a fact under it that failed the same
+  way points at it. The branch name and the pull request number are never cut, the main folder's
+  path is in the state alone and the answers say "the main folder", and two different folders
+  that would be cut to the same text both stay whole. How long a reason a question then takes
+  depends on the lengths of the branch name, the repository name and the folder, so no number is
+  stated here: the rows under "the questions fit the dialog at the lengths of real names, and are
+  still drawn past them" (`tests/branchasked.test.ts`) measure it in every state of the three
+  questions, at short names, at the lengths of real ones and past them. A question that does not
+  fit with the reason passed is not asked, and the refusal says how many characters of that
+  reason fit, or that none does (`fitted`, by trying shorter starts of the reason passed), so a
+  session need not try lengths.
   Not built: the question reading whose branch it is, so that it could say exactly what winding
   down then does (#4018, which also holds the pull request Dan already chose to leave closed,
   which the question does not read before saying it is reopened and merged first); and an answer

@@ -11849,18 +11849,31 @@ answers, and `reason`, at most 160 characters, and a call without them is refuse
 say what to pass, so cleaning up or merging is recommended as readily as leaving. The question
 shows the state the tool read itself from git and GitHub when it was asked, never the call's account
 of it (whether the branch is on this Mac and where it is checked out, the files not committed, the
-commits not pushed, the commits only GitHub's copy of the branch holds, the pull request and its
-state, and a fact that could not be read said as not read, never as nothing), then the recommended
+commits not pushed, the commits GitHub's copy of the branch has that the branch here lacks, the
+pull request and its state, and a fact that could not be read said as not read, never as nothing,
+with the reason: where git or gh failed, the first line of its words cut at 80 characters, or
+"exit N" where it said nothing), then the recommended
 answer with its reason, then one line per answer saying what it does to the branch on this Mac,
-its worktree and the branch on GitHub, and what deleting the branch in either place loses. GitHub's
+its worktree and the branch on GitHub, and what deleting the branch in either place loses. What
+deleting it on GitHub loses is said once, in the state, as "what only it holds" (never every
+commit counted, since some can be on another branch too), and the answers say "with the loss said
+above". GitHub's
 commits are counted only where they are on this Mac; where they are not, the question says "at
-least one commit that is not on this Mac". Beside a pull request that is open, or closed without
+least one commit" of them. A branch GitHub was not asked for is said to stay or be deleted there
+"if it is there". Beside a pull request that is open, or closed without
 merging, "Leave it as it is" says what stays on this Mac and that the pull request's merge may
 still delete the branch on GitHub. The
 recommended answer is drawn first and marked "(Recommended)". An answer in Dan's own words is a
 choice of neither answer: nothing is recorded, an earlier answer about that branch or PR is
 withdrawn, and the session is told he has not answered, with his words, so it answers him and asks
-again. A question the dialog would not show whole is not asked, and the session is told why; while
+again. A question that does not fit the dialog whole is tried with its folder's path cut to its
+end behind "..." (60 characters at most), then with each failed read's reason cut to its start as
+well (38 characters), before any file goes unnamed; the branch name and the pull request number
+are never cut, and neither cut changes what an answer covers or records. A question the dialog
+would still not show whole is not asked, and the session is told why and how many characters of
+its reason fit, or that none does (how long a reason fits depends on the names' lengths, measured
+by the rows under "the questions fit the dialog at the lengths of real names" in
+`tests/branchasked.test.ts`); while
 he is asleep the question is noted in one line with the recommendation. The turn end refusal names
 each tool with "with the answer you recommend and why". The rules are in `hooks/branchasked.ts`.
 GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
