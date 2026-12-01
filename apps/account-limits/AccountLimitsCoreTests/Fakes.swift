@@ -8,6 +8,7 @@ final class FakeFiles: FileStore, @unchecked Sendable {
   var executables: Set<String> = []
   var appended: [String: [String]] = [:]
   var readError: [String: String] = [:]
+  var writeError: [String: String] = [:]
 
   func read(_ path: String) throws -> Data? {
     lock.lock(); defer { lock.unlock() }
@@ -24,8 +25,58 @@ final class FakeFiles: FileStore, @unchecked Sendable {
   }
   func write(_ data: Data, to path: String) throws {
     lock.lock(); defer { lock.unlock() }
+    if let why = writeError[path] { throw NSError(domain: "fake", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
     contents[path] = data
   }
+}
+
+/// A random number source that gives the same numbers for the same seed, so a timeline that fails
+/// can be run again.
+struct Seeded: RandomNumberGenerator {
+  private var state: UInt64
+  init(_ seed: UInt64) { state = seed }
+  mutating func next() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    return z ^ (z >> 31)
+  }
+}
+
+/// Stands in for the system's notifications: it answers the question as told and keeps what it was
+/// asked to show.
+actor FakeSender: NoticeSending {
+  private var allows = true
+  private var showFails: String?
+  private(set) var asked = 0
+  private(set) var shown: [Notice] = []
+
+  private var gate: Gate?
+
+  func answer(allows: Bool) { self.allows = allows }
+  func failToShow(_ why: String?) { showFails = why }
+  /// The question stays unanswered until the test opens the gate.
+  func hold(_ gate: Gate) { self.gate = gate }
+
+  func mayNotify() async throws -> Bool {
+    asked += 1
+    if let gate { await gate.wait() }
+    return allows
+  }
+
+  func show(_ notice: Notice) async throws {
+    if let showFails { throw NSError(domain: "fake", code: 1, userInfo: [NSLocalizedDescriptionKey: showFails]) }
+    shown.append(notice)
+  }
+}
+
+/// Collects the lines the code under test says about its own failures.
+final class Said: @unchecked Sendable {
+  private let lock = NSLock()
+  private var kept: [String] = []
+  func add(_ line: String) { lock.withLock { kept.append(line) } }
+  var lines: [String] { lock.withLock { kept } }
 }
 
 /// A process runner that answers from a script and records every spec it was asked to run. With
