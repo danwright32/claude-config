@@ -1091,6 +1091,8 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     ['that is only plain spaces', '   ', '"   "'],
     ['with a plain space at its start', ' lead.md', '" lead.md"'],
     ['with a plain space at its end', 'trail.md ', '"trail.md "'],
+    ['with two plain spaces at its end', 'notes.txt  ', '"notes.txt  "'],
+    ['with two plain spaces at its start', '  README.md', '"  README.md"'],
   ]
   for (const [kind, spaced, shown] of SPACED_NAMES)
     test(`a file name ${kind} is shown in double quotes, so Dan sees where it starts and ends, in lines and in main's one sentence alike, with the note that says what the quotes show, and the name handed back to be recorded is the real one`, () => {
