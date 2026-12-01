@@ -383,7 +383,10 @@ run "$ELSEWHERE"
 #     one. OWED_WRITTEN is the list as it was written and is never added to: an entry that is not
 #     one of these is a new exemption, which is Dan's to sign off. An entry naming a mod that is
 #     not in the mods folder excuses nothing and is named by no run, since the check reads the
-#     list one mod at a time. An entry taken off needs no change here.
+#     list one mod at a time. An entry taken off needs no change to OWED_WRITTEN. It does need
+#     one in 2c: owed_mods builds a bare hook for every entry and is judged against the real
+#     list, so it loses that entry's hook in the same change and the rows that count and name
+#     the owed hooks say one fewer.
 OWED_WRITTEN='manual-steps classic.Stop
 scope-modes classic.PermissionDenied
 scope-modes classic.PermissionRequest
@@ -430,8 +433,8 @@ scope-modes classic.Stop" "$TMP/listmods")"
   || check "an entry naming a mod that is not in the mods folder is named" "the pin said: '$pinned'"
 pinned="$(owed_pin "scope-modes classic.PermissionDenied
 scope-modes classic.Stop" "$TMP/listmods")"
-[ -z "$pinned" ] && check "a list with entries taken off passes, so it can shrink with no change here" ok \
-  || check "a list with entries taken off passes, so it can shrink with no change here" "the pin said: '$pinned'"
+[ -z "$pinned" ] && check "a list with entries taken off passes the pin, so the names written here stay as they are when it shrinks" ok \
+  || check "a list with entries taken off passes the pin, so the names written here stay as they are when it shrinks" "the pin said: '$pinned'"
 pinned="$(owed_pin "" "$TMP/listmods")"
 [ -z "$pinned" ] && check "and so does a list with every entry taken off" ok || check "and so does a list with every entry taken off" "the pin said: '$pinned'"
 
