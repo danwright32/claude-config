@@ -18,8 +18,8 @@ import Testing
   @Test func itStartsLoadingWithNothingToSay() {
     let s = AppState()
     #expect(s.content == .loading)
-    #expect(s.readerSentence == nil)
-    #expect(s.behindSentence == nil)
+    #expect(s.couldNotStart == nil)
+    #expect(s.code == nil)
     #expect(s.boardProblem == nil)
   }
 
@@ -71,49 +71,60 @@ import Testing
 
   @Test func aReaderThatCouldNotStartSaysSoWithItsReason() {
     let s = reduce(AppState(), run(.couldNotStart("node is not at /opt/node, where the install recorded it")))
-    #expect(s.readerSentence == "could not start the reader: node is not at /opt/node, where the install recorded it")
+    #expect(s.couldNotStart == "node is not at /opt/node, where the install recorded it")
     #expect(s.lastRun?.outcome == .couldNotStart("node is not at /opt/node, where the install recorded it"))
   }
 
   @Test(arguments: [Int32(2), 4, 5])
   func aReaderThatRefusedToRunCouldNotStart(code: Int32) {
     let s = reduce(AppState(), run(.exited(code: code, stdout: "", stderr: "board helper: node v20.1.0 cannot run TypeScript\n")))
-    #expect(s.readerSentence == "could not start the reader: node v20.1.0 cannot run TypeScript")
+    #expect(s.couldNotStart == "node v20.1.0 cannot run TypeScript")
   }
 
   @Test func aRefusalWithNoMessageStillSaysWhichExit() {
     let s = reduce(AppState(), run(.exited(code: 4, stdout: "", stderr: "")))
-    #expect(s.readerSentence == "could not start the reader: it refused to run, with exit code 4 and no message")
+    #expect(s.couldNotStart == "it refused to run, with exit code 4 and no message")
   }
 
   @Test(arguments: [Int32(0), 3])
   func aRunThatWroteTheBoardClearsCouldNotStart(code: Int32) {
     var s = reduce(AppState(), run(.couldNotStart("x")))
     s = reduce(s, run(.exited(code: code, stdout: "", stderr: "")))
-    #expect(s.readerSentence == nil)
+    #expect(s.couldNotStart == nil)
   }
 
   @Test func aRunThatStartedAndFailedIsRecordedButIsNotCouldNotStart() {
     var s = reduce(AppState(), run(.exited(code: 1, stdout: "", stderr: "board helper: the run failed")))
-    #expect(s.readerSentence == nil)
+    #expect(s.couldNotStart == nil)
     #expect(s.lastRun?.outcome == .exited(code: 1, stdout: "", stderr: "board helper: the run failed"))
     s = reduce(s, run(.timedOut))
-    #expect(s.readerSentence == nil)
+    #expect(s.couldNotStart == nil)
     #expect(s.lastRun?.outcome == .timedOut)
   }
 
-  @Test func theAppBehindItsCodeSaysSo() {
-    let s = reduce(AppState(), .codeChecked(.behind))
-    #expect(s.behindSentence == "the app is behind its code")
+  @Test func theLastCodeCheckIsKept() {
+    var s = reduce(AppState(), .codeChecked(.behind))
+    #expect(s.code == .behind)
+    s = reduce(s, .codeChecked(.current))
+    #expect(s.code == .current)
+    s = reduce(s, .codeChecked(.unknown("this build carries no commit")))
+    #expect(s.code == .unknown("this build carries no commit"))
   }
 
-  @Test func currentOrUnknownCodeSaysNothing() {
-    var s = reduce(AppState(), .codeChecked(.behind))
-    s = reduce(s, .codeChecked(.current))
-    #expect(s.behindSentence == nil)
-    s = reduce(s, .codeChecked(.unknown("this build carries no commit")))
-    #expect(s.behindSentence == nil)
-    #expect(s.code == .unknown("this build carries no commit"))
+  @Test func theRunsThatCouldNotStartAreDatedFromTheFirstOfThem() {
+    var s = reduce(AppState(), .readerFinished(RunRecord(startedAt: 100, finishedAt: 101, outcome: .couldNotStart("x"))))
+    s = reduce(s, .readerFinished(RunRecord(startedAt: 200, finishedAt: 201, outcome: .exited(code: 4, stdout: "", stderr: ""))))
+    #expect(s.couldNotStartSince == 100)
+    s = reduce(s, .readerFinished(RunRecord(startedAt: 300, finishedAt: 301, outcome: .timedOut)))
+    #expect(s.couldNotStartSince == 100)
+    s = reduce(s, .readerFinished(RunRecord(startedAt: 400, finishedAt: 401, outcome: .exited(code: 0, stdout: "", stderr: ""))))
+    #expect(s.couldNotStartSince == nil)
+    s = reduce(s, .readerFinished(RunRecord(startedAt: 500, finishedAt: 501, outcome: .couldNotStart("x"))))
+    #expect(s.couldNotStartSince == 500)
+  }
+
+  @Test func startingRecordsWhen() {
+    #expect(reduce(AppState(), .started(at: 42)).startedAt == 42)
   }
 
   @Test func theStatesAreIndependent() {
@@ -121,7 +132,7 @@ import Testing
     s = reduce(s, run(.couldNotStart("x")))
     s = reduce(s, .codeChecked(.behind))
     #expect(s.content == .board(fresh))
-    #expect(s.readerSentence != nil)
-    #expect(s.behindSentence != nil)
+    #expect(s.couldNotStart != nil)
+    #expect(s.code == .behind)
   }
 }

@@ -140,15 +140,42 @@ same "the new copy is in place" "v2" "$(cat "$S/apps/Old.app/v")"
 same "nothing is left beside it" "Old.app" "$(ls "$S/apps")"
 fn al_swap "$S/apps/Old.app"
 exits "a swap with no new copy is refused" 1 "$rc" "$out"
-check "it says the previous copy is back, which it measured" "the previous one is back" "$out"
-same "the copy that was installed is back in place" "v2" "$(cat "$S/apps/Old.app/v")"
+check "it says there is no new copy and nothing was changed" "there is no new copy at $S/apps/Old.app.new, so nothing was changed" "$out"
+same "the installed copy was never moved" "v2" "$(cat "$S/apps/Old.app/v")"
+same "and nothing was put beside it" "Old.app" "$(ls "$S/apps")"
 fn al_stage "$S/built.app" "$S/apps/First.app"
 fn al_swap "$S/apps/First.app"
 exits "a first install, with no earlier copy, succeeds" 0 "$rc" "$out"
 same "the first install is in place" "v2" "$(cat "$S/apps/First.app/v")"
 fn al_swap "$S/apps/Never.app"
 exits "a swap with neither copy is refused" 1 "$rc" "$out"
+check "it says there is no new copy" "there is no new copy" "$out"
+
+# A copy an earlier failed swap left aside can be the only one there is, so it is checked for before
+# anything is deleted, and kept until a new copy is in place.
+mkdir -p "$S/apps/Lost.app.previous"; printf 'v0\n' > "$S/apps/Lost.app.previous/v"
+fn al_swap "$S/apps/Lost.app"
+exits "a swap with no new copy and only a copy left aside is refused" 1 "$rc" "$out"
+same "the copy left aside is still there" "v0" "$(cat "$S/apps/Lost.app.previous/v" 2>/dev/null)"
+# The mv defined beside a swap below fails only for the move of the new copy, and works for every other.
+fn al_stage "$S/built.app" "$S/apps/Lost.app"
+out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Lost.app" 2>&1)"; rc=$?
+exits "a new copy that cannot be put in place is refused" 1 "$rc" "$out"
+check "it says the previous copy is back, which it measured" "the previous one is back" "$out"
+same "the copy left aside is the one put back" "v0" "$(cat "$S/apps/Lost.app/v" 2>/dev/null)"
+mkdir -p "$S/apps/Both.app" "$S/apps/Both.app.previous"; printf 'v1\n' > "$S/apps/Both.app/v"; printf 'v0\n' > "$S/apps/Both.app.previous/v"
+fn al_stage "$S/built.app" "$S/apps/Both.app"
+out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Both.app" 2>&1)"; rc=$?
+exits "with an installed copy and an older one aside, a failed swap is refused" 1 "$rc" "$out"
+same "the installed copy is the one put back, not the older one" "v1" "$(cat "$S/apps/Both.app/v" 2>/dev/null)"
+fn al_stage "$S/built.app" "$S/apps/Alone.app"
+out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Alone.app" 2>&1)"; rc=$?
+exits "a first install whose new copy cannot be put in place is refused" 1 "$rc" "$out"
 check "it says there was no earlier copy" "there was no earlier copy" "$out"
+fn al_swap "$S/apps/Both.app"
+exits "a swap over an installed copy and an older one aside succeeds" 0 "$rc" "$out"
+same "the new copy is in place over both" "v2" "$(cat "$S/apps/Both.app/v")"
+same "and the older copies are gone" "" "$(ls -d "$S/apps/Both.app.previous" "$S/apps/Both.app.new" 2>/dev/null)"
 
 # --- The whole script in --dry-run, against made up tools: says every step, does none of them.
 H="$WORK/dryhome"
