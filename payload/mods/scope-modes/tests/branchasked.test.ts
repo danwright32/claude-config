@@ -532,7 +532,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(cleanBranchSaid(absent)).toBe(
       'Clean it up: Nothing of it is on this Mac to delete. It has no pull request, so to finish Claude also deletes the branch on GitHub if it is there, or opens a pull request for it and merges that. Deleting it there loses every commit that is only on GitHub.',
     )
-    // A closed pull request's branch may be gone from GitHub, which an open one's cannot be.
+    // A closed pull request's branch may be gone from GitHub: it is pushed there again first, and is then there to delete.
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: closed })).toBe(
       'Clean it up: Claude deletes the branch on this Mac and removes its worktree. GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #40, closed without merging, is then reopened and merged, and the branch on GitHub is deleted too. Deleting it loses any commit on it that pull request #40 does not hold, unless that is saved first.',
     )
@@ -567,6 +567,18 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(prAnswersSaid('OPEN', absent)[0]).toBe(
       'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
     )
+  })
+
+  test('leave_branch, where the branch is read as not on GitHub and its pull request is open: cleaning up does not say the branch on GitHub is deleted', () => {
+    const open = { number: 40, state: 'OPEN' } as const
+    expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: open })).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first. The branch is not on GitHub, so nothing is left there to delete. Deleting it loses any commit on it that pull request #40 does not hold, unless that is saved first.',
+    )
+    // Read as there, the branch on GitHub still goes after the merge.
+    expect(cleanBranchSaid({ ...STATE, pr: open })).toContain('Pull request #40 is merged first, and the branch on GitHub is deleted too.')
+    // Whatever the pull request read, a branch read as not on GitHub is deleted there only where it is pushed again first.
+    for (const pr of [null, open, { number: 40, state: 'MERGED' } as const, NO_NETWORK])
+      expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr })).not.toContain('the branch on GitHub is deleted')
   })
 
   test('leave_branch, where the branch is read as not on GitHub and its pull request could not be read: no answer makes a deletion there depend on the pull request', () => {

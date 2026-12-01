@@ -414,7 +414,8 @@ export const cleanBranchSaid = (s: BranchState): string => {
     : isUnread(s.worktree) ? 'Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read.'
     : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
   // The branch on GitHub is named as deleted only where it was read as there; where GitHub was not
-  // asked it is "if it is there". An open pull request's branch is there, or it would not be open.
+  // asked it is "if it is there". An open pull request's branch can be read as not there too: one
+  // opened from a fork has its branch in the fork, which is not the repository that was asked.
   const gone = s.unpushed === 'not on GitHub'
   const tooIfThere = gone ? '' : `, and the branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}`
   const github = isUnread(s.pr)
@@ -428,7 +429,9 @@ export const cleanBranchSaid = (s: BranchState): string => {
       : s.pr.state === 'MERGED'
         ? `${gone ? '' : ` The branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}.`} Pull request #${s.pr.number} is merged, so its work is kept.`
         : s.pr.state === 'OPEN'
-          ? ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
+          ? gone
+            ? ` Pull request #${s.pr.number} is merged first. The branch is not on GitHub, so nothing is left there to delete.`
+            : ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
           : gone
             ? ` GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #${s.pr.number}, closed without merging, is then reopened and merged, and the branch on GitHub is deleted too.`
             : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first${tooIfThere}.`
