@@ -719,6 +719,18 @@ suite_seconds(){   # suite_seconds <suite path> -> whole seconds (the ranked fig
   printf '%s' "$_rec_sec"
 }
 
+# The figure the launch order compares, at the resolution a figure can be trusted to
+# (claude-config#3674). A suite's time is whole seconds read off the clock at each end of its run, so
+# one that takes a fraction of a second reads 0 or 1 by where a second boundary falls, and every run
+# writes the record the next run sorts by: two such suites would trade places from run to run. 0 and
+# 1 are the same reading and compare equal; 2 needs more than a whole second of running and is a real
+# difference. Equal figures go by file size, then by path, so an unchanged tree launches the same way
+# every time. The check naming a wrong lead compares through this too, so it agrees with the order.
+rank_key(){   # rank_key <whole seconds> -> sets _rank_key
+  _rank_key="$1"
+  [ "$1" -gt 1 ] || _rank_key=0
+}
+
 # The line printed the moment each suite finishes (claude-config#1979). The report below waits for
 # every suite and is sorted, so until it the runner said nothing for the whole run, about 15 minutes
 # on a quiet Mac (as #1979 reported it, 2026-10-31): run in the background, the job watcher called
@@ -1712,11 +1724,11 @@ LIVECOPY
     i=0
     for suite in "${suites[@]}"; do
       _sec="$(suite_seconds "$suite")"
-      if [ -n "$_sec" ]; then _have=1; else _have=0; _sec=0; fi
+      if [ -n "$_sec" ]; then _have=1; rank_key "$_sec"; _sec="$_rank_key"; else _have=0; _sec=0; fi
       printf '%s	%s	%s	%s	%s\n' \
         "$_have" "$_sec" "$(wc -c < "$suite" | tr -d ' ')" "$i" "$suite"
       i=$((i + 1))
-    done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr
+    done | sort -t "$(printf '\t')" -k1,1nr -k2,2nr -k3,3nr -k5,5
   )"
   _timed="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" '$1 == 1' | grep -c . || true)"
   echo "run-all-tests: launch order from measured wall clock for ${_timed:-0} of $ran suite(s), file size for the rest"
@@ -2437,8 +2449,8 @@ echo
 # by its share finished there sooner than suites it would outlast in any other lane, and comparing
 # wall clocks named a correct lead as wrong: in this run that is what made the next one lead with
 # something else. The figure is what the next run will order by, so this says the lead was wrong
-# exactly when the next run will lead with another suite. Strictly more, so a tie, settled by size,
-# is not called wrong; and a lead with no figure at all is not judged.
+# exactly when the next run will lead with another suite. Strictly more as rank_key compares, so a
+# tie, settled by size and path, is not called wrong; and a lead with no figure at all is not judged.
 if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
   _lead_i="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $4 }')"
   _lead_first="$(printf '%s\n' "$launch_order" | awk -F"$(printf '\t')" 'NR == 1 { print $5 }')"
@@ -2450,7 +2462,8 @@ if [ -n "${launch_order:-}" ] && [ -n "${rank_now[*]+set}" ]; then
     _lf="${rank_now[$_li]:-}"
     case "$_lf:$_lead_top" in
       *[!0-9:]*|:*|*:) ;;
-      *) if [ "$_lf" -gt "$_lead_top" ]; then _lead_top="$_lf"; _lead_slowest="${suite##*/}"; fi ;;
+      *) rank_key "$_lead_top"; _lk_top="$_rank_key"; rank_key "$_lf"
+        if [ "$_rank_key" -gt "$_lk_top" ]; then _lead_top="$_lf"; _lead_slowest="${suite##*/}"; fi ;;
     esac
     _li=$((_li + 1))
   done

@@ -50,22 +50,6 @@ mk_suite() { # mk_suite <dir> <name> [seconds to sleep]   -- a suite that passes
 key() { printf '%s' "suites/test-$1.sh" | sed 's/%/%25/g; s#/#%2F#g'; }   # the runner's suite_key
 record() { cat "$1/$(key "$2")" 2>/dev/null; }                            # record <store> <name>
 order_of() { printf '%s\n' "$1" | sed -n 's/^run-all-tests: launch order: //p' | awk 'END { print }'; }
-# The part of a launch order #3388 promises holds still (claude-config#3674). `q1` and `q2` are
-# seeded at 0 seconds and finish at once, so each reads 0 or 1 as the clock's second happens to
-# fall (more on a loaded machine), and a reading of 1 against 0 is inside the clock's own
-# resolution: the runner then launches them in either order. That costs nothing, since both take a one slot lane and finish at once. What
-# #3388 promises is that the suites with real recorded cost launch in the same places, so two runs
-# may differ in one way only: which of `q1` and `q2` launched in each place the pair held. `promised`
-# writes both as one placeholder, which keeps the place every suite launched in, and `same_order`
-# also requires the two runs to name the same suites, each as often, because the placeholder alone
-# reads one near zero suite launched twice with the other missing as unchanged. A lead and runner up
-# that swap, or a near zero suite launched ahead of either, still reads as a different order.
-promised() { printf '%s\n' "$1" | sed 's/test-q[12]\.sh/<near-zero>/g'; }
-suites_of() { printf '%s\n' "$1" | tr ' ' '\n' | sort; }
-same_order() { # same_order <order> <order>
-  [ -n "$1" ] && [ "$(promised "$2")" = "$(promised "$1")" ] \
-    && [ "$(suites_of "$2")" = "$(suites_of "$1")" ]
-}
 # Four suites against four lanes at a budget of 8, so lane 1 is granted 4 slots and the others 2, 1
 # and 1. Every run keeps out of the real cache, the flaky output store and this Mac's full suite slot.
 run_fixture() { # run_fixture <root> <store> [budget] [jobs]
@@ -107,9 +91,9 @@ case "$order_b" in
 esac
 out_c="$(run_fixture "$FX" "$ST")"
 order_c="$(order_of "$out_c")"
-same_order "$order_b" "$order_c" \
-  && check "#3388 and two runs back to back of an unchanged tree launch every suite with real cost in the same place" ok \
-  || check "#3388 and two runs back to back of an unchanged tree launch every suite with real cost in the same place" "'$order_b' then '$order_c'"
+[ -n "$order_b" ] && [ "$order_c" = "$order_b" ] \
+  && check "#3388 and two runs back to back of an unchanged tree launch in the same order" ok \
+  || check "#3388 and two runs back to back of an unchanged tree launch in the same order" "'$order_b' then '$order_c'"
 
 # The record keeps the share its figure was measured at, so a lane 1 time is never read as one from
 # an ordinary lane. Five seconds at one slot (seeded above, not measured), then under a second at
@@ -133,55 +117,61 @@ case "$out_a$out_b" in
 esac
 
 # ---------------------------------------------------------------------------
-# Two near zero suites trading places is not a change of order; a lead and runner up that do is.
+# Suites the clock cannot tell apart launch in name order, however their records lean.
 # ---------------------------------------------------------------------------
-# What a busy clock does by chance (claude-config#3674), planted
-# here so it happens on every run rather than now and then: one run's records hold `q2` at 1 second
-# and `q1` at 0, the next run's the other way round. Records this file writes, not measured.
+# A suite's time is whole seconds read off the clock at each end of its run, so one that takes a
+# fraction of a second reads 0 or 1 by where a second boundary falls, and each run writes the record
+# the next run sorts by (claude-config#3674). Planted here rather than left to the clock: records
+# this file writes, not measured, set before each run because every run rewrites them. Five such
+# suites rather than two, so a runner settling their ties at random matches name order by chance
+# once in 120 runs, not once in 2.
 FX5="$TMPROOT/near-zero"
 ST5="$TMPROOT/near-zero-store"
 mkdir -p "$ST5"
-for n in lead runnerup q1 q2; do mk_suite "$FX5/suites" "$n"; done
+for n in lead runnerup q1 q2 q3 q4 q5; do mk_suite "$FX5/suites" "$n"; done
 printf '# %s\n' "$(head -c 400 /dev/zero | tr '\0' 'x')" >> "$FX5/suites/test-runnerup.sh"
-printf '5 1 1\n' > "$ST5/$(key lead)"
-printf '3 1 1\n' > "$ST5/$(key runnerup)"
-printf '0 1 1\n' > "$ST5/$(key q1)"
-printf '1 1 1\n' > "$ST5/$(key q2)"
-order_p1="$(order_of "$(run_fixture "$FX5" "$ST5")")"
-printf '1 1 1\n' > "$ST5/$(key q1)"
-printf '0 1 1\n' > "$ST5/$(key q2)"
-order_p2="$(order_of "$(run_fixture "$FX5" "$ST5")")"
-# The control: the planted records really did swap the two, so the check below is not passing on
-# two orders that were the same anyway (L1).
-[ "$order_p1" = "test-lead.sh test-runnerup.sh test-q2.sh test-q1.sh" ] \
-  && [ "$order_p2" = "test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh" ] \
-  && check "#3674 the control: records one second apart swap the two near zero suites" ok \
-  || check "#3674 the control: records one second apart swap the two near zero suites" "'$order_p1' then '$order_p2'"
-same_order "$order_p1" "$order_p2" \
-  && check "#3674 two near zero suites trading places leaves the order #3388 promises unchanged" ok \
-  || check "#3674 two near zero suites trading places leaves the order #3388 promises unchanged" "'$order_p1' then '$order_p2'"
-# The placeholder must not hide a substitution. Order lines written here, not runs: one near zero
-# suite launched twice with the other missing is a different order, while the two trading places is
-# not, so this cannot pass on a comparison that calls everything different.
-ZB="test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh"
-if ! same_order "$ZB" "test-lead.sh test-runnerup.sh test-q2.sh test-q1.sh"; then
-  check "#3674 one near zero suite launched twice with the other missing reads as a different order" "the two trading places compared as different"
-elif same_order "$ZB" "test-lead.sh test-runnerup.sh test-q1.sh test-q1.sh" \
-  || same_order "$ZB" "test-lead.sh test-runnerup.sh test-q2.sh test-q2.sh"; then
-  check "#3674 one near zero suite launched twice with the other missing reads as a different order" "'$ZB' and the same with one near zero suite twice compared as the same"
-else
-  check "#3674 one near zero suite launched twice with the other missing reads as a different order" ok
-fi
-# And the comparison still sees a real change: runner up recorded slower than the lead launches
-# first, and that must read as a different order, or the placeholder has hidden what #3388 is about.
-printf '9 1 1\n' > "$ST5/$(key runnerup)"
-order_p3="$(order_of "$(run_fixture "$FX5" "$ST5")")"
-case "$order_p3" in
-  "test-runnerup.sh test-lead.sh "*)
-    ! same_order "$order_p2" "$order_p3" \
-      && check "#3674 a lead and runner up that trade places still read as a different order" ok \
-      || check "#3674 a lead and runner up that trade places still read as a different order" "'$order_p2' then '$order_p3' compared as the same" ;;
-  *) check "#3674 a lead and runner up that trade places still read as a different order" "the planted record did not put runner up first: '$order_p3'" ;;
+near_zero_run() { # near_zero_run <runnerup> <q1> <q2> <q3> <q4> <q5> -> the launch order
+  printf '5 1 1\n' > "$ST5/$(key lead)"
+  printf '%s 1 1\n' "$1" > "$ST5/$(key runnerup)"; shift
+  for n in q1 q2 q3 q4 q5; do printf '%s 1 1\n' "$1" > "$ST5/$(key "$n")"; shift; done
+  order_of "$(run_fixture "$FX5" "$ST5")"
+}
+NZ_NAMES="test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-q5.sh"
+order_n1="$(near_zero_run 3 1 0 1 0 1)"
+order_n2="$(near_zero_run 3 0 1 0 1 0)"
+order_n3="$(near_zero_run 3 0 0 0 0 0)"
+[ "$order_n1" = "$NZ_NAMES" ] && [ "$order_n2" = "$NZ_NAMES" ] && [ "$order_n3" = "$NZ_NAMES" ] \
+  && check "#3674 suites recorded at 0 and 1 seconds launch in name order, whichever of them reads 1" ok \
+  || check "#3674 suites recorded at 0 and 1 seconds launch in name order, whichever of them reads 1" "'$order_n1', '$order_n2', '$order_n3', expected '$NZ_NAMES' each time"
+# Only 0 and 1 are the same reading: a suite recorded at 2 ran for more than a whole second, so it
+# still launches ahead of the ones at 0 and 1.
+order_n4="$(near_zero_run 3 1 0 2 1 0)"
+[ "$order_n4" = "test-lead.sh test-runnerup.sh test-q3.sh test-q1.sh test-q2.sh test-q4.sh test-q5.sh" ] \
+  && check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" ok \
+  || check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" "order was '$order_n4'"
+# And a real change of cost at the top still reorders: runner up recorded slower than the lead.
+order_n5="$(near_zero_run 9 0 0 0 0 0)"
+[ "$order_n5" = "test-runnerup.sh test-lead.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-q5.sh" ] \
+  && check "#3674 a runner up recorded slower than the lead launches first" ok \
+  || check "#3674 a runner up recorded slower than the lead launches first" "order was '$order_n5'"
+
+# The check naming a wrong lead compares at the same resolution as the launch order, or it names a
+# correct lead as wrong whenever another suite read 1 against its 0. `q1` is the larger file, so it
+# leads its tie with `q2`; `q2` leaves no result line, so its figure stays the 1 its record holds,
+# while `q1` measures a few milliseconds.
+FX6="$TMPROOT/near-zero-lead"
+ST6="$TMPROOT/near-zero-lead-store"
+mkdir -p "$ST6" "$FX6/suites"
+mk_suite "$FX6/suites" q1
+printf '# %s\n' "$(head -c 400 /dev/zero | tr '\0' 'x')" >> "$FX6/suites/test-q1.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$FX6/suites/test-q2.sh"; chmod +x "$FX6/suites/test-q2.sh"
+printf '0 1 1\n' > "$ST6/$(key q1)"
+printf '1 1 1\n' > "$ST6/$(key q2)"
+out_n6="$(run_fixture "$FX6" "$ST6" 2 2)"
+case "$(order_of "$out_n6"):$out_n6" in
+  *"launched first is not the one"*) check "#3674 a lead recorded at 0 against a suite at 1 is not reported as the wrong lead" "out=$out_n6" ;;
+  "test-q1.sh test-q2.sh:"*) check "#3674 a lead recorded at 0 against a suite at 1 is not reported as the wrong lead" ok ;;
+  *) check "#3674 a lead recorded at 0 against a suite at 1 is not reported as the wrong lead" "the larger file did not lead its tie: order was '$(order_of "$out_n6")'" ;;
 esac
 
 # ---------------------------------------------------------------------------
