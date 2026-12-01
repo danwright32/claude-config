@@ -12548,7 +12548,8 @@ command, which is what the next live check reads to learn whether the event fire
 prompt and carries its id; that hook too runs only while the managed settings file is in place
 (#1765). When Claude Code cuts that hook for time, or it throws, before it has answered, a
 subagent's prompt for a command naming that path is denied, saying the watcher could not check the
-command and that such a prompt would be left waiting; every other prompt, this conversation's
+command, that such a prompt would be left waiting, how to write a git commit so it does not, and
+that any other command naming the path can be sent again; every other prompt, this conversation's
 included, is left as it was, and nothing is allowed (#3655).
 
 </td><td>

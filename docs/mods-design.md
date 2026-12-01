@@ -310,7 +310,10 @@ and settles its own surfaces in rounds of its own before it is built.
      subagent's Bash command naming standard input's device path is denied ("the job watcher could
      not check agent a1's command (it ran out of time). It names standard input's device path, and
      a subagent's git command that reads that path is left waiting on a prompt nobody can answer,
-     so this prompt was denied unjudged rather than left waiting. ..."), and every other prompt,
+     so this prompt was denied unjudged rather than left waiting. For a git commit, write the
+     message to a file and pass -F <file>, or use -F - (claude-config#1765). Any other command
+     naming that path can be sent again as it is."; the catch cannot tell a commit from another
+     command that names the path, which the hook would have passed on), and every other prompt,
      the main conversation's included, gets no answer from the catch, so it is shown as it would
      have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
      judges and Dan could have answered. Nothing is allowed there. On the path that passes a

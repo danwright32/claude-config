@@ -440,7 +440,7 @@ test('#3655: a failed stop that cannot be recorded goes ahead and is said, since
 type Asked = { decision?: { behavior: string; message?: string } }
 const HUNG_COMMIT = "git -C /private/tmp/wt commit -q -F /dev/stdin <<'EOF'\nHold the guard\nEOF"
 const PROMPT_CUT =
-  "REFUSED (job-watcher, at the permission prompt): the job watcher could not check agent a1's command (it failed). It names standard input's device path, and a subagent's git command that reads that path is left waiting on a prompt nobody can answer, so this prompt was denied unjudged rather than left waiting. Write the message to a file and pass -F <file>, or use -F - (claude-config#1765)."
+  "REFUSED (job-watcher, at the permission prompt): the job watcher could not check agent a1's command (it failed). It names standard input's device path, and a subagent's git command that reads that path is left waiting on a prompt nobody can answer, so this prompt was denied unjudged rather than left waiting. For a git commit, write the message to a file and pass -F <file>, or use -F - (claude-config#1765). Any other command naming that path can be sent again as it is."
 const prompts = (register: unknown, fails: 'env.get' | 'ui.log') => {
   const on = register as Hooks
   const w = { beneath: 0 }

@@ -1495,7 +1495,7 @@ export const promptCut = async ($: EngineInterface, e: { tool_name?: unknown; ag
   return {
     decision: {
       behavior: 'deny' as const,
-      message: `REFUSED (job-watcher, at the permission prompt): the job watcher could not check agent ${agent}'s command (${cutWhy(cut)}). It names standard input's device path, and a subagent's git command that reads that path is left waiting on a prompt nobody can answer, so this prompt was denied unjudged rather than left waiting. Write the message to a file and pass -F <file>, or use -F - (claude-config#1765).`,
+      message: `REFUSED (job-watcher, at the permission prompt): the job watcher could not check agent ${agent}'s command (${cutWhy(cut)}). It names standard input's device path, and a subagent's git command that reads that path is left waiting on a prompt nobody can answer, so this prompt was denied unjudged rather than left waiting. For a git commit, write the message to a file and pass -F <file>, or use -F - (claude-config#1765). Any other command naming that path can be sent again as it is.`,
     },
   }
 }
