@@ -18,10 +18,8 @@ export type PageSigns = {
   copies: number
   /** List items, HTML or Markdown, numbered or bulleted, that begin with something a person does at a screen. */
   actions: number
-  /** Items of a numbered list: an item of an HTML ordered list, or a Markdown line that opens with its number. */
-  numbered: number
-  /** List items, numbered or bulleted, not counted as actions, whose first word past any numbering is a command. */
-  commands: number
+  /** Items of a numbered list, HTML or Markdown, whose first word past any numbering is an action or a command. */
+  numberedCommands: number
 }
 
 // Something a person does at a screen, never work Claude does itself ("add", "update", "run" lead
@@ -32,13 +30,12 @@ export const ACTION =String.raw`(?:open|click|press|tap|paste|copy|type|go to|se
 const STEP_NUMBER = String.raw`(?:step\s+\d+\s*[.:)]?\s*)?`
 const LEADS_ACTION = new RegExp(String.raw`^\s*${STEP_NUMBER}${ACTION}\b`, 'i')
 const MD_ACTION = new RegExp(String.raw`^\s*(?:\d+[.)]|[-*])\s+(?:\*\*|__)?${STEP_NUMBER}(?:\*\*|__)?\s*${ACTION}\b`, 'gim')
-const MD_ITEM_ACTION = new RegExp(String.raw`^(?:\*\*|__)?${STEP_NUMBER}(?:\*\*|__)?\s*${ACTION}\b`, 'i')
 const STARTS_ACTION = new RegExp(String.raw`^${ACTION}\b`, 'i')
 
 // Verbs outside ACTION that open a step ("Set", "Check", "Send"). They open the bulleted items of
-// reports too, so they count only beside a numbered list, and never for a reply's steps (#1824).
-// The list is the one the pages in tests/page-counts.ts were counted with, so those counts stay
-// this code's own answer: a word added or removed here needs the pages counted again.
+// reports too, so they count only on an item of a numbered list, and never for a reply's steps
+// (#1824). The list is the one the pages in tests/page-counts.ts were counted with, so those
+// counts stay this code's own answer: a word added or removed here needs the pages counted again.
 const COMMANDS = new Set(
   (
     'accept add allow apply approve archive ask assign attach back bring buy call change check clear ' +
@@ -71,21 +68,6 @@ const opensWithCommand = (item: string): boolean => {
   return STARTS_ACTION.test(rest) || COMMANDS.has((/^[A-Za-z]+/.exec(rest)?.[0] ?? '').toLowerCase())
 }
 
-// Items whose own list is numbered: a bulleted list nested in a numbered one keeps its items out.
-const numberedItems = (shown: string): number => {
-  const open: string[] = []
-  let items = 0
-  for (const tag of shown.matchAll(/<(\/?)(ol|ul|li)\b[^>]*>/gi)) {
-    const isClosing = tag[1] === '/'
-    const name = (tag[2] ?? '').toLowerCase()
-    if (name === 'li') {
-      if (!isClosing && open.at(-1) === 'ol') items++
-    } else if (!isClosing) open.push(name)
-    else if (open.includes(name)) while (open.pop() !== name);
-  }
-  return items + count(shown, /^[ \t]*\d+[.)]\s/gm)
-}
-
 // Code and styling, where words are not the page's own (a script building rows, a selector).
 const withoutCode = (page: string) => page.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ' ')
 const plainText = (markup: string) =>
@@ -94,30 +76,48 @@ const plainText = (markup: string) =>
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
 
+// The words of each item whose own list is numbered: an item of an HTML ordered list, or a Markdown
+// line that opens with its number. A bulleted list nested in a numbered item keeps its items out.
+const numberedItems = (shown: string): string[] => {
+  const open: string[] = []
+  const items: string[] = []
+  const itemEnd = /<\/li\s*>|<li\b|<\/[ou]l\s*>/gi
+  for (const tag of shown.matchAll(/<(\/?)(ol|ul|li)\b[^>]*>/gi)) {
+    const isClosing = tag[1] === '/'
+    const name = (tag[2] ?? '').toLowerCase()
+    if (name !== 'li') {
+      if (!isClosing) open.push(name)
+      else if (open.includes(name)) while (open.pop() !== name);
+    } else if (!isClosing && open.at(-1) === 'ol') {
+      const from = (tag.index ?? 0) + tag[0].length
+      itemEnd.lastIndex = from
+      const end = itemEnd.exec(shown)
+      if (end) items.push(plainText(shown.slice(from, end.index)))
+    }
+  }
+  return [...items, ...[...shown.matchAll(/^[ \t]*\d+[.)]\s+(.*)$/gm)].map(line => line[1] ?? '')]
+}
+
 /** The signs on a page, HTML or Markdown, that it is steps for a person to carry out. */
 export const signsOf = (page: string): PageSigns => {
   const shown = withoutCode(page)
   const items = [...shown.matchAll(/<li\b[^>]*>([\s\S]*?)(?=<\/li\s*>|<li\b|<\/[ou]l\s*>)/gi)].map(m => plainText(m[1] ?? ''))
-  const lines = [...shown.matchAll(/^[ \t]*(?:\d+[.)]|[-*])\s+(.*)$/gm)].map(m => m[1] ?? '')
   return {
     ticks: count(page, /<input\b[^>]*\btype\s*=\s*["']?checkbox\b/gi) + count(shown, /^\s*[-*]\s+\[[ xX]\]/gm),
     copies: count(shown, /<button\b[^>]*>\s*(?:<[^>]*>\s*)*copy\b/gi) + count(page, /navigator\.clipboard\.writeText/g),
     actions: items.filter(t => LEADS_ACTION.test(t)).length + count(shown, MD_ACTION),
-    numbered: numberedItems(shown),
-    commands:
-      items.filter(t => !LEADS_ACTION.test(t) && opensWithCommand(t)).length +
-      lines.filter(t => !MD_ITEM_ACTION.test(t) && opensWithCommand(t)).length,
+    numberedCommands: numberedItems(shown).filter(opensWithCommand).length,
   }
 }
 
 /**
  * Whether the signs make a page of steps: two list items that each begin with a thing to do at a screen, any two of ticks,
- * Copy signs and such an item together, or a numbered list beside a list item that opens with an action or a command.
+ * Copy signs and such an item together, or a numbered list with an item that opens with an action or a command.
  * One sign alone is not: a design mock has a checkbox, a report a Copy beside a command, a requirements document a
  * numbered list of facts, and a report a bulleted list of things it did.
  */
 export const isStepsPage = (s: PageSigns): boolean =>
-  s.actions >= 2 || [s.ticks, s.copies, s.actions].filter(n => n > 0).length >= 2 || (s.numbered > 0 && s.actions + s.commands > 0)
+  s.actions >= 2 || [s.ticks, s.copies, s.actions].filter(n => n > 0).length >= 2 || s.numberedCommands > 0
 
 /** The refusal for steps pages published with no card, named by their file names. */
 export const pageRefusal = (pages: readonly string[], tool: string): string => {

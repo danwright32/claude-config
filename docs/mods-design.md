@@ -2462,24 +2462,25 @@ not settled by either and are waiting on Dan; until he decides, the build does t
     steps, and every other page (overnight reports, an audit, an issue run, design mocks) read no
     sign at all. The sample is small, so the refusal is made cheap to answer rather than the rule
     made wider.
-  - **A numbered list beside a command word is steps too** (#1824). A month of publishes on both
-    MacBooks was read against that rule (the counts, their scripts and every per page line are on
-    the issue). On the work MacBook it caught 8 of 33 pages of steps and none of 50 reports. Most
-    missed pages were plain numbered lists whose items open with words outside the action list
-    ("Send", "Check", "Switch"). So `signsOf` also counts the items of numbered lists (`numbered`)
-    and the list items, not already actions, whose first word past any numbering is an action word
-    or one of a wider list of commands (`commands`, the list `COMMANDS` in `hooks/page.ts`), and a
-    page is steps as well when it holds a numbered item and at least one action or command. On the
-    posted counts that catches 19 of the 33, none of the 50 reports and none of the 21 borderline
-    pages on the work MacBook, and on the personal MacBook the 1 page of steps, none of 36 reports
-    and 1 of 3 borderline pages. `tests/page-counts.ts` holds those counts and `tests/page.test.ts`
-    holds the rule to them.
-    - **Why both halves.** A numbered list alone, the rule first chosen, called 5 of the personal
+  - **A numbered item that opens with a command is steps too** (#1824). A month of publishes on
+    both MacBooks was read against that rule (the counts, their scripts and every per page line are
+    on the issue). On the work MacBook it caught 8 of 33 pages of steps and none of 50 reports.
+    Most missed pages were plain numbered lists whose items open with words outside the action
+    list ("Send", "Check", "Switch"). So `signsOf` also counts the items of a numbered list whose
+    first word past any numbering is an action word or one of a wider list of commands
+    (`numberedCommands`, the list `COMMANDS` in `hooks/page.ts`), and a page with one such item is
+    steps. On the posted counts that catches 19 of the 33, none of the 50 reports and none of the
+    21 borderline pages on the work MacBook. Run over the personal MacBook's pages themselves it
+    catches the 1 page of steps, none of 36 reports and none of 3 borderline pages.
+    `tests/page-counts.ts` holds the counts and `tests/page.test.ts` holds the rule to them.
+    - **Why each part.** A numbered list alone, the rule first chosen, called 5 of the personal
       MacBook's 36 reports steps: five versions of one requirements document with 43 numbered
       items each. A command word alone is worse: 23 of the work MacBook's 50 reports hold a
       bulleted item that opens with one ("Deploy", "Insert"). No report there holds a numbered
       list, so the numbered list is what tells a report from steps, and the command word is what
-      lets a numbered list of facts through.
+      lets a numbered list of facts through. The command has to open an item of the numbered list
+      itself: a command anywhere on the page called a comparison page steps whose numbered list
+      was its sources and whose command sat in a separate bulleted list.
     - **Known limits.** A word is read alone, so a numbered fact whose first word is also a command
       ("Run time was 4 hours") counts as one, and so does a numbered plan of Claude's own work
       ("Add", "Update", "Run"). None of the 86 reports counted was caught that way. The wider list
