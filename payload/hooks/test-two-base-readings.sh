@@ -155,7 +155,7 @@ for h in $HOOKS; do
   USERS="$USERS $h"
   case "$libs" in
     *" $TWO "*) ok ;;
-    *) no "$h does not source lib/$TWO and uses its functions (in $via), so the first call of one ends the hook on a command the shell cannot find" ;;
+    *) no "$h does not source lib/$TWO and uses its functions (in $via), so the first call of one is a command the shell cannot find, and the hook goes on past it as if the call had answered" ;;
   esac
 done
 # The derivation is only a check while it finds a caller known by hand, and a library that calls.

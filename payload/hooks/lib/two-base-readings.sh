@@ -316,7 +316,7 @@ ps__one_run_over() {
 # the report is of the push only when both readings were run. Then the run by full names is made
 # whatever the run by short names answered. Only the gate's own line sets it:
 # lib/push-scope.sh takes the name out of the environment when it loads.
-ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
+ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory  $4 = advice, from a hook that only advises
   local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc r other said mine theirs
   local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" stop
   local kind=gate
