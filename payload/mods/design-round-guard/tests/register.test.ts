@@ -882,6 +882,64 @@ test('#3279: a move the guard cannot read before it runs is held, saying how to 
   expect(refusalOf(await call($, { tool: 'Bash', command: 'git fetch origin && git merge origin/main', agentId: 'a1' }))).toContain('Nothing is asked of Dan for this.')
 })
 
+// #3990: a move written behind a word that only runs the command after it ran with nothing asked,
+// because mod-kit's reader names that word as the program, and for zsh's words does so on purpose
+// (#3496). The guard reads what follows the word a second time for itself, and judges the move it
+// finds as it judges that move written alone.
+const HELD_3990 = 'app/globals.css changes how the screen looks'
+const merges3990 = async ($: Parameters<typeof call>[0], forms: readonly string[], said = 'git merge other-branch'): Promise<string[]> => {
+  const wrong: string[] = []
+  for (const command of forms) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!why.includes(HELD_3990) || !why.includes(moved(said))) wrong.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  return wrong
+}
+const runs3990 = async ($: Parameters<typeof call>[0], forms: readonly string[]): Promise<string[]> => {
+  const asked: string[] = []
+  for (const command of forms) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    if (why) asked.push(`${command}: ${why.slice(0, 200)}`)
+  }
+  return asked
+}
+
+test('#3990: a merge behind noglob, nocorrect, builtin or a dash is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = [
+    'noglob git merge other-branch',
+    'nocorrect git merge other-branch',
+    'nocorrect noglob git merge other-branch',
+    'noglob command git merge other-branch',
+    'builtin command git merge other-branch',
+    '- git merge other-branch',
+    'noglob git -C /w/slate merge other-branch',
+    'cd /w/slate && noglob git merge other-branch',
+    'git status && noglob git merge other-branch',
+  ]
+  expect(await merges3990($, forms)).toEqual([])
+  expect(w.ran).toEqual([])
+  // What holds the merge written alone holds it behind the word: a commit the shell fills in, a
+  // folder that cannot be followed, a command before it that may change what it brings in.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'noglob git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$X" && noglob git merge other-branch' }))).toContain('the folder it runs in could not be followed')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'noglob git fetch origin && nocorrect git merge other-branch' }))).toContain('`git fetch origin` runs before it in the same command')
+  // Wrapped deeper than the guard reads, it is held with a way on, never passed.
+  const cards = w.cards.length
+  const deep =refusalOf(await call($, { tool: 'Bash', command: `${'noglob command '.repeat(7)}git merge other-branch` }))
+  expect(deep).toContain('it names git inside more commands that each run the next than the guard reads (6)')
+  expect(deep).toContain('Run the git command itself as its own command, with nothing in front of it')
+  expect(deep).toContain('Nothing is asked of Dan for this.')
+  expect(w.ran).toEqual([])
+  expect(w.cards.length).toBe(cards)
+  // One step short: the same words bringing in nothing that changes the look run.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+})
+
 // #3333: a cherry-pick or revert whose commits git could not read exited 128 and was always told to
 // fetch first, nothing asked of Dan. 128 is git's code for any fatal error, so a corrupt object or a
 // folder that is no repository got a remedy that does not help. The fetch is named only where git's

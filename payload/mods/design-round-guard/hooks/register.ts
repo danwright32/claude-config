@@ -78,6 +78,8 @@ import {
   pacer,
   leavesGitAlone,
   gitMove,
+  runsBehind,
+  RUNS_BEHIND_MAX,
   type MoveAsk,
   type MovedFile,
   movedFiles,
@@ -797,12 +799,45 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // and for a working folder named by a value it cannot follow, the reader hands on the path in the
 // folder the command runs in, as it did before #3337, so the guards that judge by that path judge
 // the calls they always did, and this guard holds rather than act on the guess.
+// #3990: the commands of a call as the guard looks for a git move in them. A command that only runs
+// other text (rules.ts runsBehind) gives way to the commands that text holds, read by mod-kit's
+// pipeline in the folder the command runs in and with the settings written in front of it, and each
+// of those is read the same way in turn. Text that names git nowhere is not read again, so the
+// command stays as mod-kit gave it. One wrapped more than RUNS_BEHIND_MAX deep is kept and marked
+// `deep`, which holds it. mod-kit's own reading is not changed: this is the guard's reading of a
+// move alone, and no other mod's verdict moves with it.
+type Reread = RunCommand & { deep?: true }
+const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth = 0): Promise<Reread[]> => {
+  const out: Reread[] = []
+  for (const c of commands) {
+    const behind = runsBehind(c)
+    if (behind === undefined || !/\bgit\b/.test(behind.text)) {
+      out.push(c)
+      continue
+    }
+    if (depth >= RUNS_BEHIND_MAX) {
+      out.push({ ...c, deep: true })
+      continue
+    }
+    const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
+    const placed = inner.map(r => ({ ...r, ...(c.folder === null ? { folder: null } : {}), ...(c.env?.length ? { env: [...c.env, ...(r.env ?? [])] } : {}) }))
+    out.push(...(await rereadCommands($, at, placed, depth + 1)))
+  }
+  return out
+}
+const RUNS_BEHIND_REMEDY = 'Run the git command itself as its own command, with nothing in front of it, and the guard reads it then.'
+// A command's words as a refusal quotes them, cut short where they run long.
+const wordsSaid = (words: readonly string[]): string => {
+  const said = words.join(' ')
+  return said.length > 120 ? `${said.slice(0, 117)}...` : said
+}
+
 const movedTargets = async ($: EngineInterface, command: string, at: Where): Promise<{ targets: Target[]; restores: { word: string; path: string }[]; misplaced?: string }> => {
   const targets: Target[] = []
   const restores: { word: string; path: string }[] = []
   let misplaced: string | undefined
   if (!/\bgit\b/.test(command)) return { targets, restores }
-  const commands = (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[]
+  const commands = await rereadCommands($, at, (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[])
   const gits: (Awaited<ReturnType<typeof $.modkit.git>> | undefined)[] = []
   // With the settings each command runs with (#3337), which may name its repository (GIT_DIR, GIT_WORK_TREE).
   for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)
@@ -823,6 +858,11 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
         if (named !== undefined && 'why' in named) misplaced = named.why
         else if (named !== undefined && named.tree !== worded) misplaced = `git says its files land in ${named.tree}, the working folder the repository it names keeps, not in ${worded}`
       }
+    }
+    if (c.deep) {
+      const said = wordsSaid(c.words)
+      targets.push({ word: said, unread: `it names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX})`, move: { said, remedy: RUNS_BEHIND_REMEDY } })
+      continue
     }
     const move = gitMove(g ?? undefined)
     if (!g || !move) continue

@@ -5244,6 +5244,28 @@ export const gitMove = (git: { sub: string | undefined; args: readonly string[] 
   return undefined
 }
 
+// The words that only run the command written after them: zsh's noglob, nocorrect and `-`, and
+// `builtin`, which runs `command` and `eval`. mod-kit's reader names each as the program (#3496).
+const RUNS_NEXT_WORD: ReadonlySet<string> = new Set(['noglob', 'nocorrect', 'builtin', '-'])
+
+/** One word as a shell reads it back whole, whatever it holds. */
+const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
+
+/**
+ * #3990: the text a command runs that its own words do not name as a program, for the guard to read
+ * a second time where it looks for a git move: the words after noglob, nocorrect, `-` or `builtin`,
+ * each as the one word it was. Undefined for every other command, which is read as it stands.
+ */
+export const runsBehind = (c: { words: readonly string[] }): { text: string } | undefined => {
+  let i = 0
+  while (i < c.words.length && RUNS_NEXT_WORD.has(c.words[i] as string)) i++
+  if (i === 0 || i >= c.words.length) return undefined
+  return { text: c.words.slice(i).map(quotedWord).join(' ') }
+}
+
+/** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
+export const RUNS_BEHIND_MAX = 6
+
 /** One file a move changes in the working tree, by its path inside the checkout: written from `from`, or taken away. */
 export type MovedFile = { rel: string; from: string } | { rel: string; removes: true }
 

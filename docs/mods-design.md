@@ -5886,6 +5886,27 @@ reader and the repository's name.
   mod, so these may be the same event under another guard's name. Nothing measured connects them.
 - **Not known.** How often the second ask answers, which leaves no trace in a session record.
 
+### What #3990 changed: a move written behind something that runs it, 2026-12-01
+
+The guard looked for a git move only in the commands mod-kit's reader names as git. A merge behind
+a word or a program that runs it was named by that word, so it ran with nothing asked whatever it
+brought in. Each was measured letting a branch's file land with real git 2.51.1 under zsh 5.9.
+
+- **Read in the guard alone.** `rereadCommands` (register.ts) takes the commands mod-kit gave and,
+  for each one that only runs other text (rules.ts `runsBehind`), reads that text through
+  `$.modkit.pipeline` again, in the folder the command runs in and with the settings written in
+  front of it, and puts the commands it holds in the command's place, again for what those run, six
+  deep at most and held past that. The move it finds is judged by everything that judges the move
+  written alone: the folder, what runs before it on the line, what git says it brings in. Only
+  `movedTargets` reads this way. mod-kit's reader is not changed, because looking past zsh's words
+  there turns `noglob cat FILE` from a program the mods do not know into a plain read for every
+  mod, which a row of mod-kit's pins against and #3496 holds open as a question for Dan.
+- **Text that names git nowhere is not read again**, so `noglob ls` costs no second read.
+- **`noglob`, `nocorrect`, `-` and `builtin`.** The words after them are read again, each as the
+  one word it was (quoted whole), so a commit named through a value the shell fills in is still a
+  name the guard cannot hand to git, and is held as it is on the merge alone. bash runs none of
+  the zsh words; the merge is asked about all the same.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on

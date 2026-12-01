@@ -11398,6 +11398,11 @@ a stash are asked as before whatever commit they name, and so is a merge where t
 no default branch, never fetched it, stands on a detached head, or git cannot answer (a merge held
 on a detached head is told to run on a throwaway named branch, `git switch -c <name>`, where the
 guard can tell what the default branch holds, #3932);
+since #3990 a move written behind a word that only runs the command after it (zsh's `noglob`,
+`nocorrect` and `-`, and `builtin`) is judged as that move written alone: the guard reads what
+follows the word a second time for itself, where it looks for a move and nowhere else, since
+mod-kit's reader names the word as the program on purpose (#3496), and no other mod's verdict
+moves; one wrapped more than six deep is held, told to run the git command on its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:
