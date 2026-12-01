@@ -1164,6 +1164,26 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(shortPath(`/Folks/someone/${'a-folder-with-a-long-name/'.repeat(4)}wt`)).toBe('.../a-folder-with-a-long-name/a-folder-with-a-long-name/wt')
   })
 
+  test('a long name followed by two short ones keeps its end too: names that fill less than half the room tell no folder apart', () => {
+    const cut = shortPath('/Folks/someone/Apps/a-folder-with-a-very-long-name-that-runs-past-the-cut-point-of-sixty/a/wt')
+    expect(cut).toBe('...very-long-name-that-runs-past-the-cut-point-of-sixty/a/wt')
+    expect(cut.length).toBe(SHORT_PATH)
+  })
+
+  test('a cut path never starts with half of a character outside the basic plane, and a question with such a folder is still drawn', () => {
+    const rocket = String.fromCodePoint(0x1f680)
+    // The cut keeps 57 code units, and here it would fall between the two units of the last rocket.
+    const path = `/Folks/someone/${rocket.repeat(4)}${'x'.repeat(56)}`
+    expect(shortPath(path)).toBe(`...${'x'.repeat(56)}`)
+    // One unit later the cut falls after that rocket, and one unit sooner before it, so it stays whole.
+    expect(shortPath(`${path}x`)).toBe(`...${'x'.repeat(57)}`)
+    expect(shortPath(`/Folks/someone/${rocket.repeat(4)}${'x'.repeat(55)}`)).toBe(`...${rocket}${'x'.repeat(55)}`)
+    // Tall enough that the folder is cut: with half a character at the cut it would be asked in no form.
+    const state: BranchState = { here: true, worktree: `/Folks/someone/and/a/longer/way/down${path}`, uncommitted: [OWN_FILE], unpushed: LONG_WHY, pr: LONG_WHY }
+    const d = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state, own: [OWN_FILE], recommend: 'Clean it up', reason: reasonOf(80) })
+    expect('question' in d && d.question).toContain(`with a worktree at ...${'x'.repeat(56)}.`)
+  })
+
   test('a reason that failed read is written out once: a fact under it that failed the same way points at it, and one that fits no other way is cut behind a mark', () => {
     const why = { unread: 'it is in another repository than this checkout' }
     expect(stateLines({ here: why, worktree: why, uncommitted: why, unpushed: why, pr: LONG_WHY })).toEqual([

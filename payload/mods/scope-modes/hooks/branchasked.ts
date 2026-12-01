@@ -218,15 +218,19 @@ export const SHORT_PATH = 60
  * that it is cut, since the end of a path is what tells folders apart, and cut at a slash where
  * that leaves a name whole. A path short enough already stays whole. Where a cut at a slash would
  * leave the folder's own name alone, the end of its parent's name stays with it, since a last name
- * like "wt" tells no folder apart. A question shows one folder, so each is cut by its own length:
- * two folders that differ only before the cut read the same, each in its own question, beside the
- * repository and the branch that question names.
+ * like "wt" tells no folder apart, and so does it where the whole names left would fill less than
+ * half the room. A question shows one folder, so each is cut by its own length: two folders that
+ * differ only before the cut read the same, each in its own question, beside the repository and
+ * the branch that question names.
  */
 export const shortPath = (path: string): string => {
   if (path.length <= SHORT_PATH) return path
-  const tail = path.slice(path.length - (SHORT_PATH - CUT.length))
+  const end = path.slice(path.length - (SHORT_PATH - CUT.length))
+  // A cut between the two code units of one character leaves half of it, which the dialog's check refuses.
+  const tail = /^[\uDC00-\uDFFF]/.test(end) ? end.slice(1) : end
   const slash = tail.indexOf('/')
-  return `${CUT}${slash > 0 && slash < tail.lastIndexOf('/') ? tail.slice(slash) : tail}`
+  const names = tail.slice(slash)
+  return `${CUT}${slash > 0 && slash < tail.lastIndexOf('/') && names.length * 2 >= tail.length ? names : tail}`
 }
 /**
  * The forms a question is tried in, in this order, until one fits the dialog: the folder by its
