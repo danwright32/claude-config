@@ -12,7 +12,7 @@ export const SHAPED = [
   '  CHECK: hooks/test-first.sh (partial)',
   '- **L17. A check that passes on an empty input has measured nothing, so give it one case it',
   '  must refuse.** (slate#2, 2026-08-01)',
-  '  NO CHECK: a judgement made case by case',
+  '  NO CHECK: a judgment made case by case',
   '  SHORT: Give every check one case it must refuse.',
   '- **L174. Shortening a retention window makes every later step keyed to a longer one unreachable.**',
   '  (slate#3, 2026-08-02)',
