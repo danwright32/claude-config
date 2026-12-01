@@ -486,6 +486,19 @@ test('open_cleanup_branch shows the files, the branch they are on and whether th
   ])
 })
 
+for (const [what, branch, said] of [
+  ['a detached head', '', 'a detached head names no branch'],
+  ['a branch git cannot read', '__fails', 'git could not read the branch: fatal: not a git repository'],
+] as const)
+  test(`open_cleanup_branch shows ${what} as what it is, never as a branch, when the folder has come to stand on it since winding down began (#3966)`, withDeps, async ($, on) => {
+    const { w, clock } = watched(on, onMainDirty({ ask: 'Do not' }))
+    await startWrote($ as never, clock)
+    await command($ as never, 'winddown')
+    w.o.branch = branch
+    await call($ as never, cleanAsk())
+    expect((w.asked[0] as string).split('\n')[3]).toBe(`- That folder is on the branch: could not be read (${said}).`)
+  })
+
 test('open_cleanup_branch asks nothing about a branch already on this Mac, which cannot be opened as a new one, and says to pass another name (#3966)', withDeps, async ($, on) => {
   const { w, clock } = watched(on, onMainDirty({ ask: 'Open it' }))
   await startWrote($ as never, clock)

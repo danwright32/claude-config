@@ -549,13 +549,23 @@ export const cleanupAsked = (branch: string, read: CleanupRead): { state: Cleanu
     ? { fault: `The branch ${branch} is already on this Mac, so it cannot be opened as a new branch: pass a name no branch has yet.` }
     : { state: { on: read.on, exists: read.exists } }
 
-export const readCleanupState = async (run: Run, root: string, branch: string): Promise<CleanupRead> => {
+/**
+ * Where the folder holding the files stands, as the one reader of a checkout the mods share
+ * answers ($.modkit.branch): its branch, why it names none (a detached head, a read that failed),
+ * or null in no repository.
+ */
+export type Checkout = { branch: string } | { unreadable: string } | null
+
+/** The cleanup question's state. The caller hands in where the folder stands; whether the new branch exists is read here. */
+export const readCleanupState = async (run: Run, root: string, branch: string, at: Checkout): Promise<CleanupRead> => {
   const git = (...args: string[]) => attempt(run, ['git', '-C', root, ...args])
-  const current = await git('branch', '--show-current')
-  return {
-    on: current.exitCode === 0 ? current.stdout.trim() || 'no branch' : { unread: why(current) },
-    exists: await branchHere(git, branch),
-  }
+  // Only a branch that was named is shown as one: everything else is said as what it is.
+  const on: CleanupRead['on'] =
+    at === null ? { unread: 'the folder is in no repository' }
+    : 'unreadable' in at ? { unread: at.unreadable }
+    : at.branch ? at.branch
+    : { unread: 'no branch was named for the folder' }
+  return { on, exists: await branchHere(git, branch) }
 }
 
 // Every file is named, never counted, and a question that cannot name them all is not asked: his

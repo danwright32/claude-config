@@ -58,7 +58,6 @@ const runOf = (c: Canned = {}): Run => async argv => {
     const gh = c.gh ?? { prs: [] }
     return 'fails' in gh ? fail(1, gh.fails) : ok(JSON.stringify(gh.prs))
   }
-  if (argv.includes('--show-current')) return ok('main\n')
   if (argv.includes('--list')) return ok(c.colored && !argv.includes('--no-color') ? '+ \u001b[36mfix-a\u001b[m\n' : (c.list ?? '+ fix-a\n'))
   if (argv.includes('worktree')) return ok(c.trees ?? 'worktree /repo\nHEAD 111\nbranch refs/heads/main\n\nworktree /repo/wt\nHEAD aaa\nbranch refs/heads/fix-a\n')
   if (argv.includes('status') && c.folded !== undefined && !argv.includes('--untracked-files=all')) return ok(c.folded)
@@ -75,6 +74,7 @@ const runOf = (c: Canned = {}): Run => async argv => {
   if (argv.includes('rev-list')) return typeof c.ahead === 'object' ? fail(128, c.ahead.fails) : ok(`${c.ahead ?? '0'}\t${c.behind ?? '0'}\n`)
   return fail(1, `unexpected: ${argv.join(' ')}`)
 }
+const ON_MAIN = { branch: 'main' }
 const read = (c: Canned = {}, branch = 'fix-a') => readBranchState(runOf(c), { root: '/repo' }, 'o/r', branch)
 const lines = (s: BranchState) => stateLines(s).join('\n')
 const REC = { recommend: 'Clean it up', reason: 'its work is merged and nothing is left on it' }
@@ -191,7 +191,7 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     expect(noTrees).toContain('- Not committed: could not be read (git listed no worktree at all).')
     // A git set to color its output even into a pipe is asked for none, so the branch's name is read as it is.
     expect((await read({ colored: true })).here).toBe(true)
-    expect((await readCleanupState(runOf({ colored: true }), '/repo', 'fix-a')).exists).toBe(true)
+    expect((await readCleanupState(runOf({ colored: true }), '/repo', 'fix-a', ON_MAIN)).exists).toBe(true)
   })
 
   test('with no checkout to read, every fact of this Mac says why, and a branch not here has nothing to compare', async () => {
@@ -204,9 +204,27 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     expect(lines(absent)).toContain('- Not pushed: nothing to compare, as the branch is not on this Mac.')
   })
 
-  test('the cleanup question reads the branch the files are on and whether the new branch exists', async () => {
-    expect(await readCleanupState(runOf({ list: '' }), '/repo', 'chore/readings')).toEqual({ on: 'main', exists: false })
-    expect(await readCleanupState(runOf({ list: '  chore/readings\n' }), '/repo', 'chore/readings')).toEqual({ on: 'main', exists: true })
+  test('the cleanup question reads whether the new branch exists, and takes the branch the files are on from the one reader of a checkout the mods share', async () => {
+    expect(await readCleanupState(runOf({ list: '' }), '/repo', 'chore/readings', ON_MAIN)).toEqual({ on: 'main', exists: false })
+    expect(await readCleanupState(runOf({ list: '  chore/readings\n' }), '/repo', 'chore/readings', ON_MAIN)).toEqual({ on: 'main', exists: true })
+    // git is not asked for the branch a second time here: this stand-in answers that question with a failure.
+    expect((await runOf()(['git', '-C', '/repo', 'branch', '--show-current'])).exitCode).toBe(1)
+  })
+
+  test('a detached head, a folder in no repository and a read that failed are each shown as what they are, never as a branch', async () => {
+    const line = async (at: Parameters<typeof readCleanupState>[3]) => {
+      const read = await readCleanupState(runOf({ list: '' }), '/repo', 'chore/readings', at)
+      const asked = cleanupAsked('chore/readings', read)
+      if ('fault' in asked) throw new Error(asked.fault)
+      const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: ['readings.csv'], state: asked.state, recommend: 'Open it', reason: 'finishing needs the reading committed' })
+      return 'question' in c ? c.question.split('\n')[3] : c.fault
+    }
+    expect(await line(ON_MAIN)).toBe('- That folder is on the branch: main.')
+    expect(await line({ unreadable: 'a detached head names no branch' })).toBe('- That folder is on the branch: could not be read (a detached head names no branch).')
+    expect(await line(null)).toBe('- That folder is on the branch: could not be read (the folder is in no repository).')
+    expect(await line({ unreadable: 'git could not read the branch: fatal: not a git repository' })).toBe('- That folder is on the branch: could not be read (git could not read the branch: fatal: not a git repository).')
+    // A reader that answered nothing it can use is a read that failed, never a branch with no name.
+    expect(await line({ branch: '' })).toBe('- That folder is on the branch: could not be read (no branch was named for the folder).')
   })
 })
 

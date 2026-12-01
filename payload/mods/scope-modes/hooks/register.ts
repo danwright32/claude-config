@@ -4754,14 +4754,16 @@ const finish = async ($: EngineInterface, c: Checked) => {
 const stateRun = ($: EngineInterface): Run => argv => $.process.run(argv, { timeoutMs: RUN_MS })
 /** The recommendation of a call recommendFault has passed. */
 const recommended = (input: Record<string, unknown>) => ({ recommend: String(input.recommend).trim(), reason: reasonOf(input) })
-/** This session's checkout, for a question that reads it: a read that throws is a fact not read, as one that answers unreadable is. */
-const sessionCheckout = async ($: EngineInterface) => {
+/** Where the checkout holding a folder stands, for a question that reads it: a read that throws is a fact not read, as one that answers unreadable is. */
+const checkoutAt = async ($: EngineInterface, path: () => string | Promise<string>) => {
   try {
-    return await $.modkit.branch({ path: await $.session.cwd() })
+    return await $.modkit.branch({ path: await path() })
   } catch (err) {
     return { unreadable: msg(err) }
   }
 }
+/** This session's checkout. */
+const sessionCheckout = ($: EngineInterface) => checkoutAt($, () => $.session.cwd())
 /** Where this Mac's side of a branch is read from: this session's checkout, and only for a branch of its own repository. */
 const readFrom = (own: boolean, at: { root: string } | { unreadable: string } | null | undefined): { root: string } | Unread =>
   !own ? { unread: 'it is in another repository than this checkout' } : !at ? { unread: 'this session is in no repository' } : 'unreadable' in at ? { unread: at.unreadable } : { root: at.root }
@@ -5032,7 +5034,7 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   if (!files.length && split.others.length)
     return `Nothing this session wrote is uncommitted in ${t.root} (${filesSaid(split.others)} ${split.others.length === 1 ? 'is' : 'are'} not its own), so there is no cleanup for a branch to commit. Dan was not asked.`
   if (!files.length) return `Nothing is uncommitted in ${t.root}, so there is no cleanup for a branch to commit. Dan was not asked.`
-  const asked = cleanupAsked(branch, await readCleanupState(stateRun($), t.root, branch))
+  const asked = cleanupAsked(branch, await readCleanupState(stateRun($), t.root, branch, await checkoutAt($, () => t.root)))
   if ('fault' in asked) return `${asked.fault} Dan was not asked.`
   const state = asked.state
   const still = `winding down still refuses the branch ${branch}`
