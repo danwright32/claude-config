@@ -1469,6 +1469,24 @@ test("carried steps not yet checked while a review left unanswered in an earlier
   expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
 })
 
+// The prompt's own turn calls the steps tool, so it can end with a review of its own. The close
+// card is a step on the steps card, not a prompt, and no review holds it.
+test("the turn the carried steps prompt starts ends with a review handed over and not answered: with the steps pinned, the close card still shows at that turn's quiet end, and nothing more is asked (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  await workedAndQuiet($, clock)
+  expect(asksToCheck(submitted)).toHaveLength(1)
+  await turnStarts($)
+  w.pinAnswer = 'shown'
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(w.pinned).toHaveLength(1)
+  expect(w.pinned[0]?.heading).toBe(CLOSE_HEADING)
+  expect(reasonsOf(w)).toMatchObject({ pinned: true, reasons: [] })
+  expect(asksToCheck(submitted)).toHaveLength(1)
+})
+
 test("the prompt asking for carried steps to be checked, sent when the review's record could not be read, is said to Dan as a prompt about carried steps, never about the box (#3817, #3843)", withAll, async ($, on) => {
   const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
   await start($)
