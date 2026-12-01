@@ -765,6 +765,15 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     expect(d.question).not.toContain('ghost.md')
   })
 
+  test('the pull request question that counts its files still shows the commit, and hands back the commit it shows', () => {
+    const head = 'aaa1111bbb2222ccc3333ddd4444eee5555fff66'
+    const d = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', head, branch: 'fix-31', branchState: { ...STATE, uncommitted: long(40) }, recommend: 'Merge it', reason: 'its checks pass' })
+    if ('fault' in d) throw new Error(d.fault)
+    expect(d.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
+    expect(d.question.split('\n')[2]).toBe('- Pull request: #31, open at commit aaa1111, from the branch fix-31.')
+    expect(d.leaves).toEqual({ head })
+  })
+
   test('the pull request question shows the commit a "Leave it open" answer is recorded against, and hands back that commit', () => {
     const head = 'aaa1111bbb2222ccc3333ddd4444eee5555fff66'
     const open = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', head, branch: 'fix-31', branchState: STATE, recommend: 'Merge it', reason: 'its checks pass' })
