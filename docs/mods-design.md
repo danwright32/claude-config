@@ -1360,13 +1360,15 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   read that failed each as not read, with the reason. The longer sentences cost rows, so a
   question that does not fit the dialog whole is tried in two shorter forms before any file goes
   unnamed, since neither changes what an answer covers or records. First the folder's path is
-  cut to its end behind "..." (`shortPaths`: 60 characters at most, the mark counted, cut at a
+  cut to its end behind "..." (`shortPath`: 60 characters at most, the mark counted, cut at a
   slash where that leaves a name whole). Then, with that, each failed read's reason is cut to
   its start (38 characters, the mark counted), while the fact that the read failed stays whole. A
   failed read's reason is written out once in either form: a fact under it that failed the same
   way points at it. The branch name and the pull request number are never cut, the main folder's
-  path is in the state alone and the answers say "the main folder", and two different folders
-  that would be cut to the same text both stay whole. How long a reason a question then takes
+  path is in the state alone and the answers say "the main folder". A question shows one folder,
+  so each path is cut by its own length: two folders that differ only before the cut are shown
+  as the same text, each in its own question, which also names the repository and the branch.
+  How long a reason a question then takes
   depends on the lengths of the branch name, the repository name and the folder, so no number is
   stated here: the rows under "the questions fit the dialog at the lengths of real names, and are
   still drawn past them" (`tests/branchasked.test.ts`) measure it in every state of the three

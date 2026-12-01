@@ -20,7 +20,7 @@ import {
   recommendFault,
   SHORT_PATH,
   SHORT_WHY,
-  shortPaths,
+  shortPath,
   stateLines,
   isUnread,
   type BranchState,
@@ -929,15 +929,20 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect('question' in cut && cut.leaves).toEqual({ files: [OWN_FILE], unnamed: 0 })
   })
 
-  test('two different folders are never cut to the same text: where they would be, both stay whole', () => {
+  test('a question shows one folder, cut by its own length: two folders that differ only before the cut are shown as the same text, each in its own question', () => {
     const a = `/Folks/one/${'a-folder/'.repeat(12)}project`
     const b = `/Folks/two/${'a-folder/'.repeat(12)}project`
-    expect(shortPaths([a])[0]).toBe(shortPaths([b])[0])
-    expect(shortPaths([a, b])).toEqual([a, b])
-    expect(shortPaths([a, a])).toEqual([shortPaths([a])[0], shortPaths([a])[0]])
-    expect(shortPaths(['/repo/wt'])).toEqual(['/repo/wt'])
+    expect(shortPath(a)).toBe('.../a-folder/a-folder/a-folder/a-folder/a-folder/project')
+    expect(shortPath(b)).toBe(shortPath(a))
+    // Drawn where only the cut path fits: each question names its own folder by that text.
+    const shown = [a, b].map(worktree => {
+      const d = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state: { here: true, worktree, uncommitted: [OWN_FILE], unpushed: LONG_WHY, pr: LONG_WHY }, own: [OWN_FILE], recommend: 'Clean it up', reason: reasonOf(36) })
+      return /with a worktree at (\S+)\.\n/.exec('question' in d ? d.question : '')?.[1]
+    })
+    expect(shown).toEqual([shortPath(a), shortPath(a)])
+    expect(shortPath('/repo/wt')).toBe('/repo/wt')
     // A last name longer than the room is cut inside the name, behind the same mark.
-    expect(shortPaths([`/Users/${'x'.repeat(200)}`])).toEqual([`...${'x'.repeat(SHORT_PATH - 3)}`])
+    expect(shortPath(`/Users/${'x'.repeat(200)}`)).toBe(`...${'x'.repeat(SHORT_PATH - 3)}`)
   })
 
   test('a reason that failed read is written out once: a fact under it that failed the same way points at it, and one that fits no other way is cut behind a mark', () => {
@@ -962,7 +967,7 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
       const forms = Array.from({ length: MAX_REASON }, (_, i) => {
         const d = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state, own, recommend: 'Clean it up', reason: reasonOf(i + 1) })
         if (!('question' in d)) return 'not drawn'
-        const path = d.question.includes(`with a worktree at ${REAL.worktree}.`) ? 'whole' : d.question.includes(`with a worktree at ${shortPaths([REAL.worktree])[0]}.`) ? 'cut' : 'in neither form'
+        const path = d.question.includes(`with a worktree at ${REAL.worktree}.`) ? 'whole' : d.question.includes(`with a worktree at ${shortPath(REAL.worktree)}.`) ? 'cut' : 'in neither form'
         const whys = [UNREAD_NEW, LONG_WHY].map(u => (d.question.includes(`could not be read (${u.unread})`) ? 'whole' : d.question.includes(cutWhy(u)) ? 'cut' : 'in neither form'))
         return `the path ${path}, the reasons ${whys.join(' and ')}, covering ${JSON.stringify(d.leaves)}`
       })
@@ -975,7 +980,7 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(formsOf({ ...offline, uncommitted: [OWN_FILE] })).toEqual([`the path cut, the reasons cut and cut, covering ${JSON.stringify({ files: [OWN_FILE], unnamed: 0 })}`, 'not drawn'])
     // The cleanup question hands back the same files to record whichever form its folder is shown in.
     const c = cleanupQuestion({ branch: BEYOND.branch, root: BEYOND.main, files: [OWN_FILE], state: { on: LONG_WHY, exists: UNREAD_NEW }, recommend: 'Open it', reason: reasonOf(MAX_REASON) })
-    expect('question' in c && c.question.split('\n')[2]).toBe(`- Not committed in ${shortPaths([BEYOND.main])[0]}: ${OWN_FILE}.`)
+    expect('question' in c && c.question.split('\n')[2]).toBe(`- Not committed in ${shortPath(BEYOND.main)}: ${OWN_FILE}.`)
     expect('question' in c && c.opens).toEqual({ files: [OWN_FILE] })
     // The cut reason at its longest takes the room the constant names, mark and all.
     expect(cutWhy(LONG_WHY).length).toBe('could not be read ()'.length + SHORT_WHY)

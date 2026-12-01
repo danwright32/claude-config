@@ -214,19 +214,17 @@ const notRead = (u: Unread, said: Said, line: string): string => {
 /** The most characters a folder's path cut short is shown in, its mark counted: less than a row of the dialog. */
 export const SHORT_PATH = 60
 /**
- * Folders' paths as a question shows them where they do not fit whole: each cut to its end behind
- * a mark that it is cut, since the end of a path is what tells folders apart, and cut at a slash
- * where that leaves a name whole. A path short enough already stays whole, and so does every path
- * where two different ones would be cut to the same text.
+ * A folder's path as a question shows it where it does not fit whole: cut to its end behind a mark
+ * that it is cut, since the end of a path is what tells folders apart, and cut at a slash where
+ * that leaves a name whole. A path short enough already stays whole. A question shows one folder,
+ * so each is cut by its own length: two folders that differ only before the cut read the same,
+ * each in its own question, beside the repository and the branch that question names.
  */
-export const shortPaths = (paths: readonly string[]): string[] => {
-  const cut = paths.map(p => {
-    if (p.length <= SHORT_PATH) return p
-    const tail = p.slice(p.length - (SHORT_PATH - CUT.length))
-    const slash = tail.indexOf('/')
-    return `${CUT}${slash > 0 ? tail.slice(slash) : tail}`
-  })
-  return paths.some((p, i) => paths.some((q, j) => i !== j && p !== q && cut[i] === cut[j])) ? [...paths] : cut
+export const shortPath = (path: string): string => {
+  if (path.length <= SHORT_PATH) return path
+  const tail = path.slice(path.length - (SHORT_PATH - CUT.length))
+  const slash = tail.indexOf('/')
+  return `${CUT}${slash > 0 ? tail.slice(slash) : tail}`
 }
 /**
  * The forms a question is tried in, in this order, until one fits the dialog: the folder by its
@@ -234,7 +232,7 @@ export const shortPaths = (paths: readonly string[]): string[] => {
  */
 type Fit<F> = { folder: F; cut: boolean }
 const fitsOf = <F extends string | null | Unread>(folder: F): Fit<F | string>[] => {
-  const short = typeof folder === 'string' ? (shortPaths([folder])[0] ?? folder) : folder
+  const short = typeof folder === 'string' ? shortPath(folder) : folder
   return [{ folder, cut: false }, { folder: short, cut: false }, { folder: short, cut: true }]
 }
 
