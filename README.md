@@ -11897,8 +11897,8 @@ refused in the sentence only: in lines it is asked about, and what follows the b
 a line of its own among the lines read. The
 refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
 leaves the files uncommitted and ends the wait on them. On a detached head, or where the
-folder's branch could not be read, `leave_branch` covers no file, and the refusal says so: Dan turning winding down off is
-what is left. A question the dialog
+folder's branch could not be read, `leave_branch` covers no file, and the refusal says so: Dan
+turning winding down off is what is left. A question the dialog
 would still not show whole is not asked, and the session is told why, how many characters of its
 reason fit and the length at which any reason fits whatever its words, or that none does (how long
 a reason fits depends on the names' lengths, measured
