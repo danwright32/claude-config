@@ -232,11 +232,20 @@ absent "R10: and are not echoed when one of them is a token" "$TOKEN" "$out"
 check "R10: that line too says it was withheld" "a line was withheld because it held a sign in" "$out"
 out="$(helper --out "$OUT" --board-version 1 --repo test-owner/readings --extra value)"; rc=$?
 check "arguments that hold no sign in are still echoed, so the refusal can be acted on" '--extra' "$out"
+out="$(helper --out "$OUT" --board-version 1 --repo "not a repository
+$TOKEN")"; rc=$?
+absent "R10: a token on one line of what is said is not echoed" "$TOKEN" "$out"
+check "R10: the line it was on says it was withheld" "a line was withheld because it held a sign in" "$out"
+check "R10: and the line beside it, which held none, is still said" 'board helper: the readingsRepo setting "not a repository' "$out"
+# gh echoing a token in its own error: the failure becomes a problem, and a problem is written to
+# board.json as well as said, so its text is recorded without the token.
 echo leak > "$FAKE_GH_MODE"
 out="$(FAKE_GH_LEAK="$TOKEN" figures)"; rc=$?
 absent "R10: a token gh printed never reaches the error output" "$TOKEN" "$out"
-check "R10: the line gh's token was on says it was withheld" "a line was withheld because it held a sign in" "$out"
-check "R10: and the line beside it, which held none, is still said" "board helper: would-write-a-sign-in" "$out"
+absent "R10: a token gh printed never reaches the board, in a problem's own text or anywhere else" "$TOKEN" "$(cat "$OUT")"
+exits "R10: the board is still written, with gh's failure as a problem on it" 3 "$rc" "$out"
+check "R10: the problem gh's token was in says its reason was withheld, and what it held" "the reason was withheld because it held a sign in (an Anthropic key or token)" "$out"
+check "R10: and the board says the same of it" "the reason was withheld because it held a sign in (an Anthropic key or token)" "$(cat "$OUT")"
 : > "$FAKE_GH_MODE"
 out="$(figures)"; rc=$?
 exits "once gh answers again the next run is clean" 0 "$rc" "$out"

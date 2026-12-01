@@ -848,7 +848,8 @@ test('at 90% weekly with no other account able to help: the no room card, soones
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(64, 91, Date.UTC(2026, 9, 4, 22, 40)))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room")
+  // Work shows 12% and 95% used: it has room, and no more of it than this account on the week.
+  expect(await shown(ui)).toBe("This account is low. No other account has more room  This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room")
   await ui.unmount()
 })
 

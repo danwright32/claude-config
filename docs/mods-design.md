@@ -5972,11 +5972,11 @@ Decided with Dan in design rounds on a dark terminal (the issue comment "Decided
 | --- | --- | --- |
 | Shape | A boxed card in the band above the prompt, rounded border (over one line, and a lead line plus figures line) | 1 |
 | Lead | Amber, "This account is low. Work has room", then `[ Switch ]` and `[ Dismiss ]` (over "Work has more room" and "Switch to Work for more room") | wording |
-| Figures line | Room left, not used: "88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago" (over "5h 12%, resets ..." and "used until") | wording |
+| Figures line | Percent used, as every other surface shows it: "12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", with no reset times (settled 2026-11-30, `docs/design/3979-account-room-card-used.html`, replacing "88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago") | #3979 |
 | Dim note | None. Dan dropped it, superseding spec items 5 and 6 where they asked the card to say that use in claude.ai, the desktop app or the phone is not counted and that switching changes the account for every session on the Mac. The reading's age stays on the figures line | wording |
 | Switch in progress | The amber lead itself becomes the progress, with elapsed seconds, and the buttons go while it works: "Switching to Work: signing claude.ai out in the browser… 25s", then the sign in page step in the same form (over a step list, and a status line at the foot) | 2, wording |
 | Switch failed | The lead turns red (a logout that did not happen is genuinely wrong): "claude.ai didn't confirm the sign out. Nothing else was changed.", with `[ Try again ]` and `[ Dismiss ]`. It claims only what was checked: that the page did not confirm. Since #736 this sentence is kept for that one case, a signed out check that ran and did not print "signed out"; the other ways Switch stops say what was found instead (below, open for Dan) | wording |
-| No account has room | The same box, amber lead "This account is low. No other account has room" with `[ Dismiss ]`, and one line: "This account's 5h resets first, at 6:40 PM · Side has no reading yet and may have room" (over every account listed, and one squeezed line) | 3, wording |
+| No account has room | The same box, amber lead "This account is low. No other account has room" with `[ Dismiss ]`, and one line: "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room" (over every account listed, and one squeezed line). Since #3979 the limit is named as the figures line names it ("5 hour" for "5h"), the lead reads "No other account has more room" when another account has room and no more of it than this one, and an account not read for 8 days is named on the line; none of the three was drawn in a round (below) | 3, wording |
 | Nickname | Claude Code's standard question dialog: chip "Nickname", "What should this account be called?", the email, org and plan dim under it ("work@example.com, Acme, Team plan"; the plan only for the session's own account, #1156), a text field, Save and Skip (Esc skips) (over a dim line pointing at /accounts rename, and a question in the band) | nickname round |
 
 Built (#659), with what the rounds and the spec left to the build, each taken from a rendering or
@@ -5992,8 +5992,9 @@ the spec rather than chosen afresh, and open to Dan changing:
 - Reset times are in the Mac's own time zone: a time alone when the reset falls today ("6:40 PM"),
   else the weekday and time ("Thu 9 AM"), minutes left out on the hour, as every round drew them.
   Each time uses the offset in force at that instant, so a reset after a clock change is not an
-  hour off; a time zone that cannot be read shows UTC and says so. The age is in its largest unit
-  ("2h", "14m", "<1m").
+  hour off; a time zone that cannot be read shows UTC and says so. The time the figures were read
+  is written the same way, and a time six days back or more is a date ("Sep 27, 3:09 PM", with its
+  year when that is not this one), since a weekday alone would read as this week's.
 - An account with no nickname is named by its email and org: "work@example.com (Acme)" in the card
   and "work@example.com, Acme" under the dialog's question, as the rounds drew each.
 - The dialog is a pane the mod draws, opened as a dialog (focused, Esc closes it, toasts wait),
@@ -6036,7 +6037,7 @@ the spec rather than chosen afresh, and open to Dan changing:
   written or read. Writes go through `gh api`'s contents PUT over the sha the file was read at, so a
   stale write is refused rather than overwriting; a refused write reads the file again and merges,
   up to three times, never forcing. The file is rewritten only when a figure moved as the card shows
-  it (the whole percent left, or a reset time), an account is new or changed, or its newest reading
+  it (the whole percent used, or a reset time), an account is new or changed, or its newest reading
   is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
   percent, rather than the tenth the engine reports, keeps writes near one per point of use: a 5
   hour window used from empty to full is about a hundred writes per Mac on that account, against a
@@ -6190,6 +6191,50 @@ later reset time or a higher use won whatever the time read.
 - The board helper (`bin/board-core.ts`) reads the same files through the same `parseMacFile` and
   `merge`, so it shows no version 1 figure either, and the nicknames path has one home,
   `nicknamesPath` in `hooks/store.ts`.
+
+### The card in percent used, the Fable week, and one judgment of room (#3979), built 2026-11-30
+
+Where this differs from the entries above, this wins.
+
+- **The figures line** (`figures` in `hooks/room.ts`) is the settled one: each limit that has a
+  figure as "N% of 5 hour used", "N% of week used" and "N% of Fable week used", then "as of" and
+  the clock time the oldest of those figures was read. The percent is `usedOf` in `hooks/board.ts`,
+  the one every surface shows: rounded as the status line rounds it, and 0% once the limit's reset
+  has passed. The line holds no reset time. A limit with no figure has no part on the line.
+- **One list of limits.** `WINDOWS` in `hooks/board.ts` (5 hour, week, Fable week) is walked by the
+  card, by the merge of two readings and by the rule for when a reading is written. The Fable week
+  never raises the card, and a session's own limits never carry one (Claude Code documents the
+  kinds `five_hour`, `seven_day` and `spend_limit` for them), so a Fable figure reaches the card
+  only from a reading that holds one. Nothing writes one yet: the lookups that will are not built.
+- **One judgment of room** (`judgment` and `hasRoom` in `hooks/board.ts`). The board's order and
+  the card's offer ask the same question of an account: not read for more than 8 days; no figure
+  at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
+  The card offers only an account with room by that judgment, and asks one thing more of it: more
+  room than the account in use on each limit that raised the card. A limit with no figure is not
+  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone, and the
+  board ranks every account as "a limit never read" for the Fable week.
+- **The no room card's wording**, none of it drawn in a design round and all of it open to Dan
+  changing. The lead says "No other account has room" only when no other account has room by that
+  judgment. When one has room and no more of it than this account, it says "No other account has
+  more room", so the card never calls an account full that the board shows with room. An account
+  not read for more than 8 days is never offered and is named on the second line, in the words the
+  account limits widget uses for it: "Old was last seen Sep 25, 7:09 AM and may have room". The
+  limit whose reset comes first is named as the figures line names it ("5 hour", "week", "Fable
+  week").
+- **A reply row stored after its loop ended** (`hooks/replies.ts`) starts no request record: every
+  request follows a step, and a row with no step before it left a record of no known account that
+  held every loop's figures back for 15 minutes. This relies on Claude Code sending no request for
+  a loop after its `turn.complete` without a `turn.start` or a tool result first, which was read
+  from the events and not measured in a real session.
+- **The status line** (`payload/mods/status-bar/statusline.sh`) shows a limit whose reset has
+  passed as 0%, as the card and the board do, where it showed the last figure it was given.
+- **No sign in in the board or beside it** (`bin/board-core.ts`, `bin/board.ts`). A problem's text
+  can quote what failed, gh's own error among it, and a problem is written to board.json. Each
+  problem is recorded through `withoutSignIn`: one whose text holds a sign in has its reason
+  replaced by "the reason was withheld because it held a sign in (a GitHub token)", naming the
+  shape and never the value. The write itself (`writeWhole`) refuses any text that still carries
+  one, so nothing is written and the last board stands. What the helper prints goes through the
+  same check a line at a time, since the app keeps that output in a log.
 
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 

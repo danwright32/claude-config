@@ -20,7 +20,7 @@ import {
   usedOf,
 } from '../hooks/board.ts'
 import type { BoardInput, Found, Notice, ProblemKind, Row, Sent, WindowKey } from '../hooks/board.ts'
-import { triggered, verdict } from '../hooks/room.ts'
+import { card, triggered, verdict } from '../hooks/room.ts'
 import type { Account, Limit, Reading } from '../hooks/room.ts'
 import type { NickEntry } from '../hooks/store.ts'
 
@@ -761,9 +761,11 @@ test('R19 property: an account not read for more than 8 days is never ranked as 
   })
 })
 
-test('R16 property: the card offers only an account the board ranks with room, and says none has room only when the board ranks none it could offer', () => {
+test('R16 property: the card offers only an account the board ranks with room, and says no other account has room only when the board ranks none with room', () => {
   let offered = 0
   let refused = 0
+  let saidNone = 0
+  let saidNoMore = 0
   property('R16', r => {
     const w = world(r)
     const all = [...w.input.accounts.values()]
@@ -793,12 +795,25 @@ test('R16 property: the card offers only an account the board ranks with room, a
         refused++
         for (const a of others) check(!(ranked(a) && beats(a)), `with ${here.id} in use the card says no account has room, and the board ranks ${a.id} with room and more of it`)
         for (const a of others) if (isStale(a, w.now)) check(v.stale.some(s => s.account.id === a.id && s.since === lastReadOf(a)), `${a.id}, unread for 8 days, is not named on the card`)
+        // The sentence the card draws, against the board's rows: it may say no other account has
+        // room only when no row has it.
+        const lead = (card({ verdict: v, phase: { kind: 'idle' }, now: w.now, offset: 0, unavailable: [] }).lines[0] as { text?: string }[])[0]?.text
+        const withRoom = others.filter(ranked)
+        if (withRoom.length) {
+          saidNoMore++
+          check(lead === 'This account is low. No other account has more room', `with ${here.id} in use the card says "${lead}", and the board ranks ${(withRoom[0] as Account).id} with room`)
+        } else {
+          saidNone++
+          check(lead === 'This account is low. No other account has room', `with ${here.id} in use the card says "${lead}", and the board ranks no other account with room`)
+        }
       }
     }
   })
   // The property is only as strong as the cases that reached it.
   expect(offered).toBeGreaterThan(20)
   expect(refused).toBeGreaterThan(20)
+  expect(saidNone).toBeGreaterThan(10)
+  expect(saidNoMore).toBeGreaterThan(10)
 })
 
 test('R22 property: equal rows keep name order, and a newer reading of the same figures moves no row', () => {

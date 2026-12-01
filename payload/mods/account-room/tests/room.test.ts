@@ -268,16 +268,34 @@ test('the no room card: amber lead with Dismiss, then the soonest reset and the 
   const here = account('here', 'This', reading(64, 91, NOW - HOUR, Date.UTC(2026, 9, 4, 22, 40), NOW + 2 * DAY))
   const v = verdict(here, [account('work', 'Work', reading(20, 95, NOW - HOUR, NOW + 20 * HOUR, NOW + 4 * DAY)), account('side', 'Side')], NOW)
   const c = card({ verdict: v, phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] })
-  expect(text(c.lines as Line[])).toEqual(['This account is low. No other account has room  [ Dismiss ]', "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room"])
+  // Work shows 20% and 95% used: it has room, and no more of it than this account on the week.
+  expect(text(c.lines as Line[])).toEqual(['This account is low. No other account has more room  [ Dismiss ]', "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room"])
 })
 
-test('the no room card names an account not read for more than 8 days with when it was last read, never as one with no room (R19)', () => {
+test('the no room lead says no other account has room only when none has it by the judgment the board ranks with, and that none has more room when one has (R16)', () => {
+  const here = account('here', 'This', reading(64, 91))
+  const lead = (others: Account[]) => text(card({ verdict: verdict(here, others, NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] }).lines as Line[])[0]
+  const roomy = account('work', 'Work', reading(20, 95))
+  const full = account('full', 'Full', reading(100, 20))
+  const old = account('old', 'Old', reading(10, 20, NOW - 9 * DAY, NOW - 8 * DAY, NOW - 2 * DAY))
+  expect(lead([roomy])).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  expect(lead([full, roomy, old])).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  // At a limit, never read, and not read for 8 days: none of them has room the board would rank.
+  expect(lead([full, account('side', 'Side'), old])).toBe('This account is low. No other account has room  [ Dismiss ]')
+  expect(lead([])).toBe('This account is low. No other account has room  [ Dismiss ]')
+  // An account with room and no figure for the limit that raised the card cannot be shown to have more.
+  expect(lead([account('work', 'Work', reading(20, undefined))])).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  const v = verdict(here, [full, roomy, old], NOW)
+  expect(v.kind === 'no-room' && v.withRoom.map(a => a.id)).toEqual(['work'])
+})
+
+test('the no room card names an account not read for more than 8 days as last seen then, in the widget row\'s own words, never as one with no room (R19)', () => {
   const here = account('here', 'This', reading(64, 91, NOW - HOUR, Date.UTC(2026, 9, 4, 22, 40), NOW + 2 * DAY))
   const old = account('old', 'Old', reading(10, 20, NOW - 9 * DAY - 51 * MIN, NOW - 8 * DAY, NOW - 2 * DAY))
   const c = card({ verdict: verdict(here, [old, account('side', 'Side')], NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] })
   expect(text(c.lines as Line[])).toEqual([
     'This account is low. No other account has room  [ Dismiss ]',
-    "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room · Old has not been read since Sep 25, 7:09 AM and may have room",
+    "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room · Old was last seen Sep 25, 7:09 AM and may have room",
   ])
 })
 

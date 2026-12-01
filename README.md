@@ -10711,10 +10711,12 @@ The grey status line under the prompt and the amber needs-a-look line above it. 
 the mod's folder is the classic status line command: project (with its Supabase project,
 `SB <name>`, from `SUPABASE_PROJECT_NAME` or `SUPABASE_URL` in the nearest `.env`, where it has
 one), 5 hour and weekly limits (the share amber over 70% on the 5 hour or 85% on the weekly, red at
-100%), cache time left, model and effort, account and org, then the plan ("Team plan", from the
-login's `organizationType`, the account room's table in `hooks/plan.ts`; an unknown value as it
-came, #1156) when the account has no nickname (or the account room's nickname for the account, when
-one is set), read from Claude Code's JSON, from the session's own account as the mod read the login
+100%, and 0% once the limit's reset time has passed, as the account room's card and the account
+limits board count it, #3979), cache time left, model and effort, account and org, then the plan
+("Team plan", from the login's `organizationType`, the account room's table in `hooks/plan.ts`;
+an unknown value as it came, #1156) when the account has no nickname (or the account room's
+nickname for the account, when one is set), read from Claude Code's JSON, from the session's own
+account as the mod read the login
 file at session start (#815; a facts file from before falls back to the login file as it stands) and
 as mod-kit raises each login after it: this session's `/login` at once, and one made in another
 session or by the account room's Switch at the next prompt or re-read of the context, since Claude
@@ -12535,8 +12537,16 @@ account that can see the repository. Whatever GitHub could not give (a file, the
 Mac's own save) is named in the card in gh's words, never dropped. At 95% on the 5 hour limit or 90%
 weekly, a boxed card in the band names the account with the most weekly room among those with more
 room on the limit that triggered it, with Switch (sign claude.ai out in the browser, confirmed, then
-`claude auth login --email`) and Dismiss (this session only); or says no account has room, with the
-soonest reset and every account with no reading yet. The first session on an account asks once for a
+`claude auth login --email`) and Dismiss (this session only). Under the name it gives each limit
+that has a figure as percent used, the Fable week among them, and the clock time they were read
+("12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", #3979). An
+account is offered only when it has room by the one judgment the account limits board ranks with
+(`hasRoom` in `hooks/board.ts`): read within the last 8 days, and no limit showing 100%. A limit
+with no figure is not judged, and nothing reads a Fable week yet, so until the lookups exist the
+card judges on the 5 hour and the week. Otherwise the card says no other account has room, or that
+none has more room when one has room and no more of it than this account, with the soonest reset,
+every account with no reading yet and every account not read for 8 days ("was last seen" and the
+date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
 `organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one.
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry

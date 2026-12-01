@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BOARD_VERSIONS, figuresRun, signInIn } from '../bin/board-core.ts'
+import { BOARD_VERSIONS, figuresRun, signInIn, withoutSignIn, writeWhole } from '../bin/board-core.ts'
 import type { BoardFileV1, Helper } from '../bin/board-core.ts'
 import { FRESH_MS, OTHER_MAC_RUN_MAX_MS } from '../hooks/board.ts'
 import { accountKey, nicknamesPath } from '../hooks/store.ts'
@@ -230,6 +230,56 @@ test('R10: a board that would carry a sign in is never written; the last board s
   expect(signInIn(text)).toBeUndefined()
   expect(boardOf(w)).toMatchObject({ builtAt: T0 + MIN, lastGoodReadAt: T0 })
   expect(rowsOf(w).map(r => r.name)).toEqual(['user1@example.com (Org A)', 'user2@example.com (Org B)', 'user3@example.com'])
+})
+
+// An invented token, put together here so this file holds no token shape for a scanner to refuse.
+const TOKEN = `${'sk-'}ant-oat01-${'Q'.repeat(40)}`
+
+test("R10: a sign in in a problem's own text never reaches the board or the caller: the board is still written, and the problem says its reason was withheld and what it held", async () => {
+  await keys()
+  const w = makeWorld(macs())
+  await figuresRun(w.helper(), ask)
+  const before = rowsOf(w)
+  w.advance(2 * HOUR)
+  // gh echoing the token it was given, as a failing call can.
+  w.r.state.fault = { exitCode: 1, stdout: '', stderr: `gh: could not use the token ${TOKEN}\nfor this call (HTTP 401)\n` }
+  const out = await figuresRun(w.helper(), ask)
+  const text = w.d.files[OUT] as string
+  expect(text.includes(TOKEN)).toBe(false)
+  expect(signInIn(text)).toBeUndefined()
+  expect(JSON.stringify(out.problems).includes(TOKEN)).toBe(false)
+  // The failure is still a recorded problem of its own kind, and the rows keep their figures (R2).
+  expect(out.wrote).toBe(true)
+  expect(out.problems).toHaveLength(1)
+  expect(out.problems[0]?.why).toBe('the reason was withheld because it held a sign in (an Anthropic key or token)')
+  expect(out.problems[0]?.kind).not.toBe('would-write-a-sign-in')
+  expect(boardOf(w).problems).toEqual(out.problems)
+  expect(boardOf(w)).toMatchObject({ builtAt: T0 + 2 * HOUR, lastGoodReadAt: T0 })
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual(before.map(r => r.cells.map(c => c.used)))
+})
+
+test('R10: a problem is recorded without a sign in wherever it held one: its reason names the shape, a Mac named by a token is no Mac, and a problem that held none is unchanged', () => {
+  const github = `${'gh'}o_${'a'.repeat(36)}`
+  const clean = { kind: 'unreachable', why: 'GitHub could not be reached', mac: 'mac-one' }
+  expect(withoutSignIn(clean)).toBe(clean)
+  expect(withoutSignIn({ kind: 'failed', why: `gh said ${TOKEN}`, mac: 'mac-one' })).toEqual({ kind: 'failed', why: 'the reason was withheld because it held a sign in (an Anthropic key or token)', mac: 'mac-one' })
+  // A token field quoted from a file, where the value beside it has no shape of its own.
+  expect(withoutSignIn({ kind: 'unparseable', why: 'not readable JSON near {"accessToken": "x"', mac: null }).why).toBe('the reason was withheld because it held a sign in (a token field)')
+  expect(withoutSignIn({ kind: 'unparseable', why: 'not readable JSON', mac: github })).toEqual({ kind: 'unparseable', why: 'the reason was withheld because it held a sign in (a GitHub token)', mac: null })
+  expect(JSON.stringify(withoutSignIn({ kind: github, why: 'x', mac: null })).includes(github)).toBe(false)
+})
+
+test('R10: the write itself refuses a text that carries a sign in, whoever put it together: nothing is written and the board there stands', async () => {
+  await keys()
+  const w = makeWorld(macs())
+  await figuresRun(w.helper(), ask)
+  const before = w.d.files[OUT] as string
+  await expect(writeWhole(w.helper(), OUT, `{"v":1,"problems":[{"kind":"x","why":"gh said ${TOKEN}","mac":null}]}\n`)).rejects.toThrow('it would have carried an Anthropic key or token')
+  expect(w.d.files[OUT]).toBe(before)
+  expect(Object.keys(w.d.files).filter(p => p.endsWith('.writing'))).toEqual([])
+  // A text that carries none is written whole.
+  await writeWhole(w.helper(), OUT, '{"v":1}\n')
+  expect(w.d.files[OUT]).toBe('{"v":1}\n')
 })
 
 test('R10: the sign in scan finds each shape of credential, and passes the shapes a board holds', () => {

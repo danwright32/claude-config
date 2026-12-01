@@ -80,13 +80,15 @@ export type Stale = { account: Account; since: number }
 export type Verdict =
   | { kind: 'none' }
   | { kind: 'room'; here: Account; best: Account }
-  | { kind: 'no-room'; here: Account; soonest?: Soonest; unread: Account[]; stale: Stale[] }
+  | { kind: 'no-room'; here: Account; soonest?: Soonest; unread: Account[]; stale: Stale[]; withRoom: Account[] }
 
 /**
  * What the card says: nothing below the trigger; else the qualifying account with the most weekly
- * room (then the most 5 hour room, then the newest reading); else that none has room, with the
+ * room (then the most 5 hour room, then the newest reading); else that none qualifies, with the
  * soonest reset, every account with no reading yet and every account not read for too long to
- * judge, so a missing or an old reading never reads as a full account (L622).
+ * judge, so a missing or an old reading never reads as a full account (L622). `withRoom` holds the
+ * accounts that have room by the judgment the board ranks with and did not qualify, so the card
+ * never says an account lacks room that the board shows with it.
  */
 export const verdict = (here: Account, others: readonly Account[], now: number): Verdict => {
   const on = triggered(here.reading, now)
@@ -112,7 +114,7 @@ export const verdict = (here: Account, others: readonly Account[], now: number):
     const j = judgment(a, now)
     return j.kind === 'stale' ? [{ account: a, since: j.since }] : []
   })
-  return { kind: 'no-room', here, ...(soonest ? { soonest } : {}), unread, stale }
+  return { kind: 'no-room', here, ...(soonest ? { soonest } : {}), unread, stale, withRoom: rest.filter(a => hasRoom(a, now)) }
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -229,14 +231,14 @@ export const card = (f: { verdict: Verdict; phase: Phase; now: number; offset: O
     }
     lines.push([{ text: figures(v.best, f.now, f.offset) }])
   } else if (v.kind === 'no-room') {
-    lines.push([{ text: 'This account is low. No other account has room', color: AMBER }, GAP, { button: 'dismiss', label: 'Dismiss' }])
+    lines.push([{ text: `This account is low. No other account has ${v.withRoom.length ? 'more room' : 'room'}`, color: AMBER }, GAP, { button: 'dismiss', label: 'Dismiss' }])
     const info: string[] = []
     if (v.soonest) {
       const who = v.soonest.account.id === v.here.id ? "This account's" : `${nameOf(v.soonest.account)}'s`
       info.push(`${who} ${LABEL[v.soonest.limit]} resets first, at ${clockText(v.soonest.at, f.now, f.offset)}`)
     }
     if (v.unread.length) info.push(`${listed(v.unread.map(nameOf))} ${v.unread.length === 1 ? 'has' : 'have'} no reading yet and may have room`)
-    for (const s of v.stale) info.push(`${nameOf(s.account)} has not been read since ${clockText(s.since, f.now, f.offset)} and may have room`)
+    for (const s of v.stale) info.push(`${nameOf(s.account)} was last seen ${clockText(s.since, f.now, f.offset)} and may have room`)
     if (info.length) lines.push([{ text: info.join(SEP) }])
   }
   // Readings GitHub could not give, and this Mac's own that could not be saved, are said, never
