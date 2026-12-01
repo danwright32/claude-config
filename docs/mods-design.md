@@ -241,15 +241,37 @@ and settles its own surfaces in rounds of its own before it is built.
      The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
      not answered is refused once ("Blocked: the job watcher could not check what background work
      you still hold (it ran out of time), so this stop was refused, once. This is not a finding
-     that you hold any. ..."), and the same agent's next stop goes ahead, said to the main
+     that you hold any. ..."). The same agent's next stop is judged as any stop is where the hook
+     can judge it, and where it cannot judge that one either the stop goes ahead, said to the main
      conversation, so a check that keeps failing never holds an agent for good. Once is kept in
      `$.state` (`cutStops`, by agent id), never in the module, since a replaced hooks worker starts
-     the module afresh and a lost mark would refuse every stop; a stop the hook does judge clears
-     the agent's mark, and a mark that cannot be written lets the stop go ahead. It is not keyed on
+     the module afresh and a lost mark would refuse every stop. What is kept is a count that only
+     grows: the catch adds one each time it answers a stop (it refuses at an even count and lets
+     the stop go at an odd one), and a stop the hook judges adds one to an odd count, which ends
+     the run. A count that cannot be written lets the stop go ahead. It is not keyed on
      `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
      hook failed is replayed, never refused. Each such block costs the subagent one more model
      turn. The main conversation reads that notice with its next tool result, as it reads the
      watcher's other notices; it does not start a turn.
+     **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
+     stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
+     after the catch has answered. With a flag for a mark they took the catch's mark off again
+     where they found work held, and the agent read the "refused, once" refusal three times
+     running (seen live, below). So the hook reads the count as it starts, and compares it again
+     in the same change of the stored value that would write it: once the catch has written, the
+     count has moved, and the lines write nothing. A count rather than a flag, because a flag set,
+     cleared and set again reads to a hook that hung through all three as never touched. Lines
+     that find the count moved before they decide refuse nothing, count no refusal against the
+     agent and pass nothing down; where their stop had gone ahead unchecked (the count was odd as
+     they started) they tell the main conversation what the agent held, or that it held nothing,
+     which is the check the first notice said was missing. Left as it is: a hook that finishes
+     judging and takes the mark off in the instant before the cut, with its refusal for held work
+     not yet delivered, is followed by a catch that finds no mark and refuses, so that one agent
+     can read the unchecked refusal at two stops running. The stop is refused there as the hook
+     had decided, in the catch's words. Nothing in `$.state` can tell the catch which stop a write
+     belonged to, and the refusal count the hook keeps beside the mark is a second stored value,
+     so a cut that lands between the hook's last read of the mark and that write can still count
+     one refusal the agent never read.
      Seen live on 2026-12-01 on Claude Code 2.1.333, in headless sessions on scratch copies of the
      job watcher with one line added to make that hook sleep 11 s, loaded into a scratch HOME (load
      average 24 to 113 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent

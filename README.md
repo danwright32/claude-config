@@ -12524,10 +12524,16 @@ twice in a row; the third goes ahead and this conversation is told what the agen
 is missing or not a list falls back to the watcher's own record of the agent's Bash jobs and is said
 once. This conversation's own turn end is never refused. A stop the hook could not judge, because
 Claude Code cut it for time or it threw, is refused once, in words saying the watcher could not
-check and that this is no finding the agent holds anything; the agent's next stop then goes ahead
-and this conversation is told it went unchecked, so a check that keeps failing never holds an agent
-for good. Which agents were refused that way is kept in the session's state by agent id, and a stop
-the hook does judge clears it (#3655). The hook runs only while the managed
+check and that this is no finding the agent holds anything. The agent's next stop is judged as any
+stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
+this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
+good. Claude Code does not stop a hook it cuts, so the hook's own lines run on after that refusal:
+they find the stop already answered, and refuse nothing, count nothing against the agent and leave
+the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
+conversation what the agent held when the late check finished, or that it held nothing. The
+session's state keeps, by agent id, a count of those answers that only grows, odd while the agent's
+last stop was refused unchecked, and a stop the hook does judge ends the run (#3655). The hook runs
+only while the managed
 settings file is in place (`tools/sec-default-bypassed-hooks.tsv`) (#1326). A dispatched agent's
 command that would wait on a prompt nobody can answer is answered at Claude Code's permission prompt
 (`classic.PermissionRequest`), which comes before every PreToolUse hook: a subagent's Bash request

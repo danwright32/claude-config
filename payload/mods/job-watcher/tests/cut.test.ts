@@ -48,11 +48,18 @@ const stops = (register: unknown) => {
     kept.set(key, { value, version: now.version + 1 })
     return { isSet: true, version: now.version + 1 }
   }
+  const heard: string[] = []
   const w = {
     beneath: 0,
     starters: {} as Record<string, string>,
     unwritable: false,
+    // While set, the hook waits here, at its read of who started what, with its first lines run.
+    gate: undefined as Promise<void> | undefined,
+    reached: () => {},
     notices: () => ((get('notices').value ?? []) as { text: string }[]).map(n => n.text),
+    // What the hook itself queued for this conversation, as the engine was asked to store it.
+    heard: () => [...heard],
+    refusals: () => get('stopRefusals').value ?? {},
     // What stopCut asks of the engine, answered from the store above.
     $: {
       state: {
@@ -70,8 +77,22 @@ const stops = (register: unknown) => {
     w.beneath += 1
     return {}
   })
-  on('state.get', async (_$, e, next) => (ours(e, 'startedBy') ? { value: { value: w.starters, version: 1 } } : ours(e, 'cutStops') ? { value: get('cutStops') } : next(e as never)))
-  on('state.set', async (_$, e, next) => (ours(e, 'cutStops') ? { value: set('cutStops', e.value, e.ifVersion) } : next(e as never)))
+  const shared = (e: Keyed) => (['cutStops', 'stopRefusals'] as const).find(key => ours(e, key))
+  on('state.get', async (_$, e, next) => {
+    if (ours(e, 'startedBy')) {
+      w.reached()
+      if (w.gate) await w.gate
+      return { value: { value: w.starters, version: 1 } }
+    }
+    const key = shared(e)
+    return key ? { value: get(key) } : next(e as never)
+  })
+  on('state.set', async (_$, e, next) => {
+    const key = shared(e)
+    if (key) return { value: set(key, e.value, e.ifVersion) }
+    if (ours(e, 'notices')) heard.splice(0, heard.length, ...((e.value ?? []) as { text: string }[]).map(n => n.text))
+    return next(e as never)
+  })
   return w
 }
 // A stop the hook had not answered when it failed: what the catch answers for it.
@@ -80,8 +101,28 @@ const failed = async (w: ReturnType<typeof stops>, agent: string, cut = 'throw')
 const judged = async ($: unknown, agent: string, tasks: unknown[]) =>
   (await ($ as { classic: { SubagentStop: (e: never) => Promise<unknown> } }).classic.SubagentStop({ hook_event_name: 'SubagentStop', agent_id: agent, agent_type: 'general-purpose', stop_hook_active: false, background_tasks: tasks } as never)) as Stopped
 const shell = (id: string, command: string) => ({ id, type: 'shell', status: 'running', description: command, command })
+// A stop whose hook has run its first lines and waits, as a hook Claude Code cut does: the engine
+// does not stop a hook it cuts, so the catch answers while the hook's own lines are still to run.
+// `finish` lets them run to their end, after whatever the test had the catch answer meanwhile.
+const slowed = async ($: unknown, w: ReturnType<typeof stops>, agent: string, tasks: unknown[]) => {
+  let open = () => {}
+  const reached = new Promise<void>(done => (w.reached = done))
+  w.gate = new Promise<void>(done => (open = done))
+  const late = judged($, agent, tasks)
+  await reached
+  return {
+    finish: async () => {
+      w.gate = undefined
+      w.reached = () => {}
+      open()
+      await late
+    },
+  }
+}
 const stopCutWords = (why: string) =>
-  `Blocked: the job watcher could not check what background work you still hold (${why}), so this stop was refused, once. This is not a finding that you hold any. Look for yourself: wait in the foreground for any background command, Monitor or agent you started that is still running, or stop it with TaskStop, then hand back your report. Your next stop goes ahead whether or not the watcher can check it.`
+  `Blocked: the job watcher could not check what background work you still hold (${why}), so this stop was refused, once. This is not a finding that you hold any. Look for yourself: wait in the foreground for any background command, Monitor or agent you started that is still running, or stop it with TaskStop, then hand back your report. If the watcher cannot check your next stop either, that stop goes ahead unchecked; if it can, it is judged as any stop is.`
+const WENT_AHEAD =
+  'The background job watcher could not check what agent "a background agent" (a1) left running when it stopped (it ran out of time), at two stops running, so the second went ahead unchecked. If it may have left background work running, ask it, or stop the work with TaskStop.'
 const STOP_CUT = stopCutWords('it failed')
 const HELD = 'You still hold background work you started: mon1 (gh run watch 99).'
 
@@ -132,6 +173,72 @@ test('#3655: a stop the hook can judge is judged as before: held for work the ag
   expect((await judged($, 'a2', [shell('mon1', 'gh run watch 99')])).block).toBeUndefined()
   expect(w.beneath).toBe(2)
   expect(w.notices()).toEqual([])
+})
+
+// Claude Code does not stop a hook it cuts: the hook's own lines run on after the catch answered.
+// Whatever they find, they came too late to answer that stop, so they leave the catch's record of
+// it alone and count nothing against the agent.
+test("#3655: a cut hook's lines that run on and find work held take nothing from the catch's refusal: the agent's next stop, which the hook can judge, is refused for the work in the hook's words", async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  const first = await slowed($, w, 'a1', [shell('mon1', 'gh run watch 99')])
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  await first.finish()
+  // The late lines refused nobody, so they count no refusal, say nothing and pass nothing down.
+  expect(w.refusals()).toEqual({})
+  expect(w.heard()).toEqual([])
+  expect(w.beneath).toBe(0)
+  expect((await judged($, 'a1', [shell('mon1', 'gh run watch 99')])).block).toContain(HELD)
+  expect(w.refusals()).toEqual({ a1: 1 })
+  // That stop was checked, so the run of unchecked stops ended there.
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  expect(w.notices()).toEqual([])
+})
+
+test("#3655: a cut hook's lines that run on and find work held never make the catch refuse twice running: the next stop, cut again, goes ahead, and the work those lines then find is named to this conversation", async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  const first = await slowed($, w, 'a1', [shell('mon1', 'gh run watch 99')])
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  await first.finish()
+  const second = await slowed($, w, 'a1', [shell('mon1', 'gh run watch 99')])
+  expect((await failed(w, 'a1', 'timeout')).block).toBeUndefined()
+  expect(w.notices()).toEqual([WENT_AHEAD])
+  await second.finish()
+  expect(w.heard()).toEqual([
+    'The background job watcher finished checking agent "a background agent" (a1) after its stop had gone ahead unchecked: it ended still holding background work it started: mon1 (gh run watch 99). It will not report on that work now: wait on it here, or stop each with TaskStop.',
+  ])
+  expect(w.refusals()).toEqual({})
+  expect(w.beneath).toBe(0)
+})
+
+test("#3655: a cut hook's lines that run on and find nothing held leave the catch's refusal standing: the next stop, cut again, goes ahead and is said, and the late check's all clear follows it", async ($, on) => {
+  const w = stops(on)
+  const first = await slowed($, w, 'a1', [])
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  await first.finish()
+  expect(w.heard()).toEqual([])
+  expect(w.beneath).toBe(0)
+  const second = await slowed($, w, 'a1', [])
+  expect((await failed(w, 'a1', 'timeout')).block).toBeUndefined()
+  expect(w.notices()).toEqual([WENT_AHEAD])
+  await second.finish()
+  expect(w.heard()).toEqual(['The background job watcher finished checking agent "a background agent" (a1) after its stop had gone ahead unchecked: it held no background work it started.'])
+  expect(w.beneath).toBe(0)
+})
+
+test("#3655: a cut hook's lines still running when the agent's next stop is judged take nothing from that stop either", async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  const first = await slowed($, w, 'a1', [shell('mon1', 'gh run watch 99')])
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  // The agent's next stop is judged while the first stop's lines still wait.
+  w.gate = undefined
+  expect((await judged($, 'a1', [shell('mon1', 'gh run watch 99')])).block).toContain(HELD)
+  await first.finish()
+  expect(w.refusals()).toEqual({ a1: 1 })
+  expect(w.heard()).toEqual([])
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
 })
 
 test('#3655: a failed stop that cannot be recorded goes ahead and is said, since a refusal that cannot be counted could hold the agent for good', async ($, on) => {
