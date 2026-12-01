@@ -5382,8 +5382,20 @@ export const aliasWord = (sub: string): string => `${sub} is not a git command t
  * about the word (#3990). git ships commands the guard's list lacks, and nothing can change what
  * one of those means, so this says of the word only that the guard does not know it.
  */
-export const unknownWordAfter = (sub: string, before: string): string =>
-  `${sub} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command`
+export const unknownWordAfter = (sub: string, before: string, writes: boolean): string =>
+  `${sub} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command${writes ? ' and writes a file, which may be one git reads its settings from' : ''}`
+
+// The files a redirect can name that are no file on disk, so a write to one makes no settings.
+const NO_FILE_TARGETS: ReadonlySet<string> = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'])
+
+/**
+ * Whether a command writes a file through a redirect (#3990), from its words as mod-kit gives
+ * them: a redirect that names a file is a word of its own (`>`, `>>`, `>|`, `&>`, `>&`, `<>`, with
+ * a number in front or none) and the file is the word after it. One descriptor copied onto another
+ * (`2>&1`, `>&2`) is one word and writes no file. A `>` the shell was handed as a plain word
+ * (`echo '>' x`) reads the same, which holds more and passes nothing.
+ */
+export const writesThroughRedirect = (words: readonly string[]): boolean => words.some((w, i) => /^(?:\d*|&)(?:>>?\|?|>&|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? ''))
 export const ALIAS_REMEDY ="Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */

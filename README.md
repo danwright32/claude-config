@@ -11417,7 +11417,9 @@ command under git's own name, are a shell alias (`!`) whose text holds a move, a
 wherever the guard cannot tell what git would take it to mean: a setting given on the command
 (`-c`, `--config-env`, a `GIT_CONFIG` variable, `HOME`), a repository named apart, a folder it
 cannot follow, a command before it on the line after which git cannot be asked about the word
-(anything but `cd`, a read and a restore of named paths), or git unable to answer; the guard
+(anything but `cd`, a read and a restore of named paths, and any command that writes a file
+through a redirect, which may be a file git reads its settings from), or git unable to answer;
+the guard
 knows every command git 2.51.1 ships but `symbolic-ref`, which is asked about and held the same
 way, told only that the guard does not know the word; one wrapped more than six deep is held, told to run the git command on its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves

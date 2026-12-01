@@ -1222,6 +1222,42 @@ test('#3990: a word that may be an alias for a move is held, with the way on, wh
   expect(w.cards).toEqual([])
 })
 
+// A command that only reads can still write a file through a redirect, and that file may be one
+// git reads its settings from: `printf '[alias]...' >> .git/config && git zz x` merged in zsh 5.9
+// and bash 3.2, the guard having asked git about zz before the line made the alias.
+test('#3990: a word that may be an alias is held after a command that writes a file through a redirect, and nothing else is', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const wrong: string[] = []
+  for (const [command, word, before] of [
+    ["printf '[alias]\\n\\tzz = merge\\n' >> .git/config && git zz other-branch", 'zz', 'printf [alias]\\n\\tzz = merge\\n >> .git/config'],
+    ['cat alt.cfg >> .git/config; git xm other-branch', 'xm', 'cat alt.cfg >> .git/config'],
+    ['echo "[alias] zz = merge" > ~/.gitconfig; git zz other-branch', 'zz', 'echo [alias] zz = merge > ~/.gitconfig'],
+    ['git status > .git/config && git zz other-branch', 'zz', 'git status > .git/config'],
+    ['echo x 2>> cfg; git zz other-branch', 'zz', 'echo x 2>> cfg'],
+    ['echo x &> cfg; git zz other-branch', 'zz', 'echo x &> cfg'],
+    ['echo x >| cfg; git zz other-branch', 'zz', 'echo x >| cfg'],
+    // The cost in ordinary work: an alias that is no move, after a file is written.
+    ['echo done > log.txt && git lg', 'lg', 'echo done > log.txt'],
+  ] as [string, string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    const why = `it could not: ${word} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command and writes a file, which may be one git reads its settings from.`
+    if (!said.includes(why) || !said.includes('Run it as its own command, with nothing before it on the line but cd and commands that only read') || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns.filter(g => / config /.test(g))).toEqual([])
+  // A move after such a write is judged as it was, by what it brings in.
+  expect(await merges3990($, ['echo x > f.txt && git merge other-branch'])).toEqual([])
+  // One step short: a command of git's own after the write, a redirect that writes no file, a
+  // redirect on the git command itself, and a quoted word that only looks like one.
+  const runs = ['echo x > f.txt && git status', 'echo x > f.txt && git stash list', 'ls nosuch 2>/dev/null && git lg', 'echo hi >&2; git st', 'grep -r foo src > /dev/null 2>&1 && git lg', 'git lg > /tmp/lg.txt', 'git st 2>&1 | head -5', 'echo ">> done" && git lg']
+  expect(await runs3990($, runs)).toEqual([])
+})
+
 // What `git --list-cmds=main,nohelpers` prints with git 2.51.1 on macOS, sorted: every command
 // git ships, each of which git runs before any alias of the same name.
 const GIT_2_51_1_SHIPS =

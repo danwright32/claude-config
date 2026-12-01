@@ -91,6 +91,7 @@ import {
   givesGitSettings,
   aliasWord,
   unknownWordAfter,
+  writesThroughRedirect,
   ALIAS_REMEDY,
   ALIAS_NAMES_MAX,
   type MoveAsk,
@@ -883,7 +884,7 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
 // answer, a value git cannot split, and a shell alias whose text holds a move, which the shell
 // reads for itself.
 type KitGit = NonNullable<Awaited<ReturnType<EngineInterface['modkit']['git']>>>
-const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit, before: RunCommand | undefined, elsewhere: readonly ('GIT_DIR' | 'GIT_WORK_TREE')[]): Promise<{ git: KitGit } | { why: string; remedy: string } | undefined> => {
+const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit, before: { command: RunCommand; writes: boolean } | undefined, elsewhere: readonly ('GIT_DIR' | 'GIT_WORK_TREE')[]): Promise<{ git: KitGit } | { why: string; remedy: string } | undefined> => {
   const sub = g.sub as string
   const held = (why: string, remedy = ALIAS_REMEDY) => ({ why: `${aliasWord(sub)}, and ${why}`, remedy })
   if (c.folder === null) return held('the folder it runs in could not be followed', 'Run it after a cd the guard can follow, or with git -C and the folder written out.')
@@ -904,7 +905,7 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
       'the command names its repository or working folder apart from the folder it runs in, whose settings the guard does not read',
       "Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE, under git's own name for the command, and the guard reads it then.",
     )
-  if (before !== undefined) return { why: unknownWordAfter(sub, before.words.slice(0, 6).join(' ')), remedy: MOVE_ALONE_REMEDY }
+  if (before !== undefined) return { why: unknownWordAfter(sub, before.command.words.slice(0, 6).join(' '), before.writes), remedy: MOVE_ALONE_REMEDY }
   let name = sub
   let args: readonly string[] = g.args
   for (let n = 0; n < ALIAS_NAMES_MAX; n++) {
@@ -950,7 +951,16 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   const elsewhere = namedElsewhere(command, commands)
   // The first command before the i-th on the line that may change what a move brings in, or what
   // git's settings hold: anything but cd, a command that only reads and a restore of named paths.
-  const blocksBefore = (i: number): number => commands.slice(0, i).findIndex((b, j) => b.words[0] !== 'cd' && !leavesGitAlone(b.words, gits[j] ?? undefined) && !pathRestore(gits[j] ?? undefined))
+  const blocks = (b: RunCommand, j: number): boolean => b.words[0] !== 'cd' && !leavesGitAlone(b.words, gits[j] ?? undefined) && !pathRestore(gits[j] ?? undefined)
+  const blocksBefore = (i: number): number => commands.slice(0, i).findIndex(blocks)
+  // The first command before the i-th after which git cannot be asked what its settings make of
+  // a word: one of those, or one that writes a file through a redirect, which may be a file git
+  // reads its settings from. A move is not held by such a write, which changes nothing it brings in.
+  const settingsBefore = (i: number): { command: RunCommand; writes: boolean } | undefined => {
+    const j = commands.slice(0, i).findIndex((b, k) => blocks(b, k) || writesThroughRedirect(b.words))
+    const command = commands[j]
+    return command === undefined ? undefined : { command, writes: !blocks(command, j) }
+  }
   for (const [i, c] of commands.entries()) {
     let g = gits[i]
     if (g && misplaced === undefined && ['checkout', 'restore', 'rm', 'mv'].includes(g.sub ?? '') && c.folder !== null) {
@@ -990,7 +1000,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       // A word git's settings may make another name for a move (#3990) is read as the command it
       // stands for and judged below as that command, quoted as the session wrote it.
       const said = wordsSaid(['git', g.sub, ...g.args])
-      const alias = await aliasRead($, at, c, g, commands[blocksBefore(i)], elsewhere)
+      const alias = await aliasRead($, at, c, g, settingsBefore(i), elsewhere)
       if (alias === undefined) continue
       if ('why' in alias) {
         targets.push({ word: said, unread: alias.why, move: { said, remedy: alias.remedy } })

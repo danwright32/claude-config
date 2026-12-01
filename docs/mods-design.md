@@ -5965,6 +5965,19 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   that the earlier command "may change what git takes the word to mean", which the first review
   found said of a command git ships and nothing can change; a row drives every one of the 167
   names through `npm test && git <name>` and fails on that sentence.
+- **A write through a redirect before an alias word holds it.** `printf '[alias]\n\tzz =
+  merge\n' >> .git/config && git zz feat` and `cat alt.cfg >> .git/config; git xm feat` merged in
+  both shells (the first review): printf and cat count as reads, so the guard asked git about the
+  word before the line had made the alias, and ran it. For a word that may be an alias, a command
+  before it that writes a file through a redirect (`writesThroughRedirect`: `>`, `>>`, `>|`,
+  `&>`, `>&`, `<>` naming a file) now counts as a command after which git cannot be asked; a
+  descriptor copied onto another (`2>&1`, `>&2`) and a write to `/dev/null`, `/dev/stdout`,
+  `/dev/stderr` or `/dev/tty` do not. A move, and a command of git's own, after such a write are
+  judged as before. Measured over the first review's 82 ordinary commands and twenty more with a
+  redirect in them: none of the 82 and seven of the twenty are newly held, each an alias or a
+  word outside the list right after a file is written (`echo done > log.txt && git lg`,
+  `git log --oneline > /tmp/log.txt; git st`, `echo done > log.txt && git lfs pull`), each told
+  to run on its own.
 - **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
 
 ## Picker manners (#615), built 2026-10-04
