@@ -7,22 +7,23 @@ import SwiftUI
 // each frame that is built, drawn through the shared DesignScoreCapture helper at the design
 // picture's size, and each frame's decision checks. A frame that is not built gets no picture: it is
 // recorded in the capture's own field for a build that could not be drawn, naming the issue that
-// builds it, which the score reports as no score for that frame and never as a match. A frame this
-// file does not know stops the capture.
+// builds it, which the score reports as no score for that frame and never as a match. A frame whose
+// picture an exception in the design file skips gets no picture and no such record, only its checks.
+// A frame this file does not know stops the capture.
 
 /// How a design frame is drawn by the app today.
 enum FrameBuild: Equatable {
   /// The full list under the menu bar item, from this fixture scenario.
   case list(scenario: String, theme: Theme)
   case notBuilt(what: String, issue: Int)
+  /// No picture of the build is drawn, because an exception in the design file skips this whole
+  /// frame's picture. Its decisions are still checked.
+  case pictureExcepted
 
   var isBuilt: Bool {
     if case .list = self { true } else { false }
   }
 }
-
-/// The issue whose score this is. A frame nothing in the app can draw waits on a decision there.
-let matchIssue = 4001
 
 /// Every frame of the settled design. A test holds this to the design file's own list of frames.
 let designFrameBuilds: [String: FrameBuild] = {
@@ -31,7 +32,8 @@ let designFrameBuilds: [String: FrameBuild] = {
   for id in ["f1", "f2", "f3", "f4", "f18"] { all[id] = .notBuilt(what: "the desktop widget's tiles", issue: tilesIssue) }
   all["f14"] = .notBuilt(what: "Go live under way and its buttons", issue: buttonsIssue)
   all["f19"] = .notBuilt(what: "the Lookups window", issue: buttonsIssue)
-  all["f20"] = .notBuilt(what: "a picture of the notifications, which macOS draws and the app does not, so this frame waits on a decision", issue: matchIssue)
+  // macOS draws a notification's banner, so the app has no picture of this frame to give.
+  all["f20"] = .pictureExcepted
   return all
 }()
 
@@ -57,8 +59,23 @@ struct SettledDesign {
     var isChecked: Bool { (verify ?? "check") == "check" }
   }
 
+  /// An approved difference from the design, as the design file records it. One with no words,
+  /// date or source does not decode, so such a design does not load.
+  struct Exception: Decodable {
+    let id: String
+    let frame: String?
+    let region: [Int]?
+    let words: String
+    let date: String
+    let source: String
+  }
+
   let decisions: [Decision]
   let frameIDs: [String]
+  let exceptions: [Exception]
+
+  /// The frames an exception skips whole, whose pictures the score never compares.
+  var framesExceptedWhole: [String] { exceptions.filter { $0.region == nil }.compactMap(\.frame) }
 
   static let url = DesignFixture.url.deletingLastPathComponent().appendingPathComponent("3978-account-limits-widget.html")
 
@@ -69,9 +86,11 @@ struct SettledDesign {
       struct Frame: Decodable { let id: String }
       let frames: [Frame]
     }
+    struct Exceptions: Decodable { let exceptions: [Exception] }
     return SettledDesign(
       decisions: try JSONDecoder().decode(Map.self, from: block("decision-map", in: html)).decisions,
-      frameIDs: try JSONDecoder().decode(Frames.self, from: block("design-frames", in: html)).frames.map(\.id))
+      frameIDs: try JSONDecoder().decode(Frames.self, from: block("design-frames", in: html)).frames.map(\.id),
+      exceptions: try JSONDecoder().decode(Exceptions.self, from: block("design-exceptions", in: html)).exceptions)
   }
 
   private static func block(_ id: String, in html: String) throws -> Data {
@@ -186,26 +205,32 @@ enum DesignScoreAdapter {
     }
   }
 
-  /// Writes the capture with every frame in its place: the helper's for a built frame, and a record
-  /// that it is not built for the rest.
+  /// Writes the capture with every frame in its place: the helper's for a built frame, a record that
+  /// it is not built for one that is not, and neither for one whose picture an exception skips.
   private static func putBack(ids: [String], frames: [[String: Any]], found: [String: [DesignScoreCheck]], at captureURL: URL) throws {
     guard var written = try JSONSerialization.jsonObject(with: Data(contentsOf: captureURL)) as? [String: Any],
           let drawn = written["frames"] as? [[String: Any]] else {
       throw DesignScoreAdapterError.unreadable("the helper left no capture at \(captureURL.path)")
     }
     written["frames"] = try zip(ids, frames).map { id, frame -> [String: Any] in
-      if case .notBuilt(let what, let issue)? = designFrameBuilds[id] {
-        var row = frame
-        row.removeValue(forKey: "builtImage")
-        row.removeValue(forKey: "designChecks")
+      var row = frame
+      row.removeValue(forKey: "builtImage")
+      row.removeValue(forKey: "designChecks")
+      row["checks"] = (found[id] ?? []).map { ["id": $0.id, "ok": $0.ok, "detail": $0.detail] }
+      switch designFrameBuilds[id] {
+      case .notBuilt(let what, let issue)?:
         row["builtError"] = "not built yet: \(what) (claude-config#\(issue))"
-        row["checks"] = (found[id] ?? []).map { ["id": $0.id, "ok": $0.ok, "detail": $0.detail] }
         return row
+      case .pictureExcepted?:
+        // Saying this frame is not built would be dropped unread: the score skips an excepted
+        // frame's picture before it reads why a build could not be drawn.
+        return row
+      case .list?, nil:
+        guard let helpers = drawn.first(where: { $0["id"] as? String == id }) else {
+          throw DesignScoreAdapterError.unreadable("the helper wrote no frame \(id)")
+        }
+        return helpers
       }
-      guard let row = drawn.first(where: { $0["id"] as? String == id }) else {
-        throw DesignScoreAdapterError.unreadable("the helper wrote no frame \(id)")
-      }
-      return row
     }
     try JSONSerialization.data(withJSONObject: written, options: [.prettyPrinted, .sortedKeys]).write(to: captureURL, options: .atomic)
   }
