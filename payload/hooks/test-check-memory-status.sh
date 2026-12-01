@@ -605,8 +605,24 @@ d="$(mem deftitlewrap "[x]: fixture-org/notes#43
 run "$d" "repos/fixture-org/notes/issues/44|0|$MERGED_PR"
 check "a title on the line after the target: that line is read today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/44" ] && echo ok || echo "calls: $CALLS")"
 check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/notes#44 and holds "pending"; GitHub reports it merged.')"
+# Another known limit: Markdown also takes a definition inside a list item or a block quote, but
+# only a line that itself starts with the label is left unread, so these are read as prose today.
+d="$(mem deflistquote "- [p]: fixture-org/lim#171 \"pending\"
+> [q]: fixture-org/lim#172 \"pending\"")"
+run "$d" "repos/fixture-org/lim/issues/171|0|$MERGED_PR
+repos/fixture-org/lim/issues/172|0|$MERGED_PR"
+check "a definition inside a list item is read as prose today" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/lim#171 and holds "pending"; GitHub reports it merged.')"
+check "and so is one inside a block quote" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/lim#172 and holds "pending"; GitHub reports it merged.')"
+# Another known limit: only a newline ends a line, so a file whose lines end in a carriage return
+# alone is read as one line, and every reference on it is printed under line 1.
+d="$(mem cronly "- fixture-org/lim#174 still open${CR}${CR}[p]: fixture-org/lim#175 \"pending\"${CR}")"
+run "$d" "repos/fixture-org/lim/issues/174|0|$MERGED_PR
+repos/fixture-org/lim/issues/175|0|$MERGED_PR"
+check "a file with carriage return line endings is read as one line today: both references are looked up" "$([ "$(calls_to repos/fixture-org/lim/issues/174)" -eq 1 ] && [ "$(calls_to repos/fixture-org/lim/issues/175)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
+check "and both are printed under line 1" "$(has "$OUT" "MEMORY.md line 1 names 2 references")"
+check "and nothing is counted as not read" "$(lacks "$OUT" "did not read")"
 # Only a carriage return at an end of a line is dropped: one alone inside a line is not a space, so
-# "still<CR>open" holds "open" and not "still open".
+# "still<CR>open" holds "open" and not "still open", a known limit.
 d="$(mem loneCR "- fixture-org/lim#176 still${CR}open")"
 run "$d" "repos/fixture-org/lim/issues/176|0|$MERGED_PR"
 check "a carriage return alone inside a line is kept: the line holds open, not still open" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/lim#176 and holds "open"; GitHub reports it merged.')"

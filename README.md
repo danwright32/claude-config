@@ -1447,8 +1447,10 @@ lead. It is not passed over in silence either: each one that holds a reference o
 and a status word, the lines that would have been checked or skipped had they been read, is counted
 and listed by file and line number for a person to read. The closing line gives that count, zero
 included, whenever it prints its counts; a run that read every file and found no line pairing a
-number with a status word, read or not, prints only that there was nothing to check. A list item or a footnote (`[^1]:`) shaped like a definition is prose, and is read.
-Inside a label a backslash and the character after it belong to the label, so the label ends at
+number with a status word, read or not, prints only that there was nothing to check. A footnote
+(`[^1]:`) is shown as text and is read. A definition inside a list item or a block quote
+(`- [p]:`, `> [p]:`) does not start its line with the label, so it is read as prose too, a known
+limit below. Inside a label a backslash and the character after it belong to the label, so the label ends at
 the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket must be followed
 by the colon; a line whose opening bracket never closes before a colon is prose.
 Known limits, not built, each measured by a row of the suite. The check reads one line at a time.
@@ -1458,7 +1460,11 @@ up, and printed when it does not fit) and a fenced line starting like a definiti
 not read, while any other fenced line is read as prose. A definition can also be spread over two
 lines: a label running onto the next line, `[x]:` with its target on the next line, or a title on
 the next line. Only a line that itself starts like a definition is left unread, so in all three the
-second line is read as prose today, looked up, and printed when it does not fit.
+second line is read as prose today, looked up, and printed when it does not fit. A definition
+inside a list item or a block quote is read as prose, which errs toward reading. Only a newline
+ends a line, so a file whose lines end in a carriage return alone is read as one line (every
+reference on it printed under line 1), and a carriage return alone inside a line is not a space, so
+`still<CR>open` holds "open" rather than "still open".
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
 each, under the account `gh` is signed in as, and no other text of the line. A path written in the

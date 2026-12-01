@@ -38,14 +38,17 @@
 # or bare number and a status word (one that would have been checked or skipped had it been read)
 # is counted and listed by line number for a person to read, and counted in the closing line, zero
 # included, whenever that line is printed (a run that read every file and found nothing to check
-# prints only that). A list item or a footnote shaped like
-# one is prose, and is read. A label ends at the first bracket not escaped by a backslash.
+# prints only that). A footnote ([^1]:) is shown as text and is read. A label ends at the first
+# bracket not escaped by a backslash.
 #
 # KNOWN LIMITS, measured by the suite and not built. It reads one line at a time. A line indented
 # four or more spaces or by a tab, or inside a fenced code block, is code in Markdown; with no fence
 # state, the indented line is read as prose and a fenced line starting like a definition is not
 # read. A definition spread over two lines (a label running on, a target or a title on the next
-# line) has its second line read as prose.
+# line) has its second line read as prose. A definition inside a list item or a block quote does not
+# start its line with the label, so it is read as prose. Only a newline ends a line: a file whose
+# lines end in a carriage return alone is read as one line, and a carriage return alone inside a
+# line is not a space.
 #
 # A status word with no number, or a number with no status word, is not a pair and is passed
 # over. A status about anything else (a missing file, a vendor's check) is not GitHub's to confirm, yet on a line that
