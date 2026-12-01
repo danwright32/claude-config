@@ -1393,8 +1393,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   drawn with a reason of 80 characters. The cleanup question names every file and counts none,
   since its answer lets a branch carry those files, so its room does depend on them. Measured at
   the lengths of real names: a reason of 80 characters with up to 5 such files; with 6, a reason
-  of 45 where neither its folder's branch nor the new branch was read; with 10 it is drawn, with
-  a reason of 45, only where both were read (2 of its 6 questions); and with 40 the names alone
+  of 46 where neither its folder's branch nor the new branch was read; with 10 it is drawn, with
+  a reason of 46, only where both were read (2 of its 6 questions); and with 40 the names alone
   pass the 1,500 characters the dialog shows whole, so it is not asked and the session is told
   no reason fits.
   Not built: the question reading whose branch it is, so that it could say exactly what winding
