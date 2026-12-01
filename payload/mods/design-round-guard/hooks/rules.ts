@@ -5330,19 +5330,34 @@ export const workedOutWord = (words: readonly string[]): string | undefined => {
   return word
 }
 
+// What zsh reads as part of a parameter written without braces, after its name: subscripts
+// (`$x[1]`), then modifiers, each a colon and letters (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text,
+// whose two halves any one character parts and which may hold blanks (`$1:s/a/b c/`, `$x:gs.a.b.`).
+const AFTER_PARAMETER = String.raw`(?:\[[^\]]*\])*(?::(?:g?s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1|[\w&]*))*`
+// The flags zsh takes between the `$` and the name (`$=1`, `$~x`, `$^^x`), and the parameters the
+// shell sets that are no name (`$*`, `$?`).
+const BEFORE_NAME = String.raw`\$[=~^]*`
+const SET_BY_SHELL = String.raw`[*@#?$!-]`
+const GIT_AS_WRITTEN = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\d+|${SET_BY_SHELL}|\w+(?=[:\[]))${AFTER_PARAMETER})git\b`)
+const GIT_IN_WORDS = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\w+|${SET_BY_SHELL})${AFTER_PARAMETER})git\b`)
+
 /**
  * Whether text as it was written names git, so the guard reads it for a move (#3990): the word
- * git, or git straight after a positional parameter (`$1git`), which is the word git to a shell
- * wherever the parameter is empty, as it is in a call that sets none.
+ * git, or git straight after a parameter that may be empty, which is the word git to a shell
+ * wherever it is. That is a positional parameter (`$1git`), empty in a call that sets none, and
+ * in zsh any parameter with flags before its name (`$=1git`) or a subscript and modifiers after it
+ * (`$1:lgit`, `$x[1]:lgit`, `$?:s/0//:lgit`), which zsh takes as the parameter and bash as text.
+ * A name alone that ends in those letters (`$digit`) is a name. A flag that counts (`$#1`, `$+1`)
+ * leaves a digit before the word and is not taken.
  */
-export const namesGit = (text: string): boolean => /(?:\b|\$\d+)git\b/.test(text)
+export const namesGit = (text: string): boolean => GIT_AS_WRITTEN.test(text)
 
 /**
  * The same for text put together from words mod-kit read (runsBehind), which shows no quote any
  * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name is taken as the
- * word too.
+ * word too, with the same flags, subscripts and modifiers.
  */
-export const wordsNameGit = (text: string): boolean => /(?:\b|\$\w+)git\b/.test(text)
+export const wordsNameGit = (text: string): boolean => GIT_IN_WORDS.test(text)
 
 /**
  * The redirect a command in the text eval or rtk hands to a shell begins with (#3990), where the

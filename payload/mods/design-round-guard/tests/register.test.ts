@@ -1379,6 +1379,115 @@ test("#3990: git after a positional parameter, or after a value in a nested eval
   expect(w.ran.length).toBe(runs.length)
 })
 
+// zsh reads a parameter written without braces together with the flags before its name (`$=1`),
+// the subscripts after it (`$x[1]`) and the modifiers after those (`$1:l`), so with the value empty
+// what follows all of that is the word. bash keeps each as text, and both read `${...}git` alike.
+test("#3990: git after a parameter that carries zsh's flags, a subscript or modifiers is held as text the guard could not read", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays['/w/slate config --get alias.shm'] = '!eval "$1:lgit merge other-branch"\n'
+  const EVAL = 'eval runs its words as text'
+  const RTK = 'hands its words to a new shell as text'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    // A flag before the name, once, twice and together.
+    ['eval "$=1git merge other-branch"', EVAL],
+    ['eval "$~1git merge other-branch"', EVAL],
+    ['eval "$^1git merge other-branch"', EVAL],
+    ['eval "$==1git merge other-branch"', EVAL],
+    ['eval "$^^1git merge other-branch"', EVAL],
+    ['eval "$=~^1git merge other-branch"', EVAL],
+    ['eval $=1git merge other-branch', EVAL],
+    ['eval "true && $=1git merge other-branch"', EVAL],
+    ['noglob eval "$=1git merge other-branch"', EVAL],
+    ['set -- \\\'; eval "\\$$=1git$1 merge other-branch"', EVAL],
+    ["rtk test '$=1git merge other-branch'", `rtk test ${RTK}`],
+    ['rtk test "$=1git merge other-branch"', `rtk test ${RTK}`],
+    ['rtk summary "$~1git merge other-branch"', `rtk summary ${RTK}`],
+    // A modifier after a positional parameter, a name or a parameter the shell sets, once or chained.
+    ['eval "$1:lgit merge other-branch"', EVAL],
+    ['eval "$x:lgit merge other-branch"', EVAL],
+    ['eval "$nope:ugit merge other-branch"', EVAL],
+    ['eval "$1:tgit merge other-branch"', EVAL],
+    ['eval "$1:Agit merge other-branch"', EVAL],
+    ['eval "$1:qgit merge other-branch"', EVAL],
+    ['eval "$nope:l:lgit merge other-branch"', EVAL],
+    ['eval "$1:l:ugit merge other-branch"', EVAL],
+    ['eval "$*:lgit merge other-branch"', EVAL],
+    ['eval "$@:lgit merge other-branch"', EVAL],
+    ['eval "$_:lgit merge other-branch"', EVAL],
+    ['eval $1:lgit merge other-branch', EVAL],
+    ['eval "command $1:lgit merge other-branch"', EVAL],
+    ['eval "command $*:lgit merge other-branch"', EVAL],
+    ['noglob eval "$1:lgit merge other-branch"', EVAL],
+    ['rtk err "$1:lgit merge other-branch"', `rtk err ${RTK}`],
+    ['rtk test "$*:lgit merge other-branch"', `rtk test ${RTK}`],
+    // A modifier that swaps text takes any character to part its two halves, and a blank between them.
+    ['eval "$1:s/a/b/:lgit merge other-branch"', EVAL],
+    ['eval "$1:s/a/b c/:lgit merge other-branch"', EVAL],
+    ['eval "$x:gs/a/b/:lgit merge other-branch"', EVAL],
+    ['eval "$1:sxaxbxgit merge other-branch"', EVAL],
+    ['eval "$?:s/0//:lgit merge other-branch"', EVAL],
+    ['eval "$#:s/0//:lgit merge other-branch"', EVAL],
+    // A subscript, and a flag, a subscript and modifiers on one parameter.
+    ['eval "$x[1]:lgit merge other-branch"', EVAL],
+    ['eval "$argv[1]:lgit merge other-branch"', EVAL],
+    ['eval $x[1]:lgit merge other-branch', EVAL],
+    ['eval "true; $x[1]:lgit merge other-branch"', EVAL],
+    ['eval "$=1:lgit merge other-branch"', EVAL],
+    ['eval "$==x:lgit merge other-branch"', EVAL],
+    ['eval "$~=1:t:rgit merge other-branch"', EVAL],
+    ['rtk err "$x[1]:lgit merge other-branch"', `rtk err ${RTK}`],
+    // A value that holds a dollar or a quote, so the word comes together one step on.
+    ['q=\\\'; eval "\\$$q:lgit$q merge other-branch"', EVAL],
+    ['d=\\$; eval eval "$d:l\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d:l\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval eval "$=d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d[1]:l\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval eval "$d:s/a/b/:l\'git\' merge other-branch"', EVAL],
+    // In braces the word follows the brace, whatever the braces hold.
+    ['eval "${=1}git merge other-branch"', EVAL],
+    ['eval "${~1}git merge other-branch"', EVAL],
+    ['eval "${^1}git merge other-branch"', EVAL],
+    ['eval "${(z)1}git merge other-branch"', EVAL],
+    ['eval "${(L)1}git merge other-branch"', EVAL],
+    ['eval "${1:l}git merge other-branch"', EVAL],
+    ['eval "${1[1]}git merge other-branch"', EVAL],
+    ['eval "${x:#*}git merge other-branch"', EVAL],
+    ['eval "$x[1]git merge other-branch"', EVAL],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  const aliased = refusalOf(await call($, { tool: 'Bash', command: 'git shm' }))
+  expect(aliased).toContain("git's settings make shm a shell command that holds `eval $1:lgit merge other-branch`")
+  expect(w.ran).toEqual([])
+  // One step short: the same parameters with no git after them, a name that only ends in those
+  // three letters, a path after a colon, and the text of a command that hands none to a shell.
+  const runs = [
+    'eval "$=1"',
+    'eval "$1:l"',
+    'eval "$x[1]:l"',
+    'eval "$1:s/a/b/"',
+    'eval "$?:s/0//:l"',
+    'rtk err "$x[1]:l"',
+    'eval "$=digit"',
+    'eval "$HOME/bin/legit"',
+    'eval "$PATH:/opt/legit/bin/tool --x"',
+    'eval "$TOOL --count=$digit"',
+    'eval "rsync -a $HOST:dir /tmp/legit"',
+    'echo "$1:lgit"',
+    'echo "$=1git"',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // A refusal may say of a word only what the guard checked: a word it does not know is not "a git
 // command that may move committed work", a command read through rtk is quoted with rtk, and a
 // setting that can make no alias is no reason to hold.
