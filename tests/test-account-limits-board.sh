@@ -399,16 +399,47 @@ diffs="$(diff -r "$FIXTURES" "$WORK/fixtures" 2>&1)"
 same "every committed fixture is what the helper writes now (regenerate with: node tools/account-limits-board.ts fixtures tests/fixtures/account-limits-board)" "" "$diffs"
 same "every state the design rounds list has a fixture or a reason" "18" "$(jq 'length' "$FIXTURES/states.json" 2>&1)"
 
-# 12b. The board a figures run writes names the one reset time a surface may show, so the list and
-#      every tile read one answer: of three accounts at a limit, the one whose 5 hour limit resets in
-#      20 minutes, and once that has passed the one whose full week holds it for two more days. Read
-#      from the boards just written, as the account's name, the limit and the time after the build.
-named(){ jq -c '.builtAt as $built | [.entries[] | . as $e | if .soonestReset == null then null else [(.rows[] | select(.key == $e.soonestReset.key) | .name), .soonestReset.window, (.soonestReset.at - $built)] end]' "$WORK/fixtures/$1.json" 2>&1; }
-same "three at a limit: the board names the account back soonest, then the next once that time has passed" \
-  '[["user2@example.com","five",1200000],["user3@example.com (Org A)","week",208020000],["user3@example.com (Org A)","week",208020000]]' "$(named three-at-a-limit)"
-same "no account at a limit: the board names no reset time" '[null,null]' "$(named fresh-figures)"
-same "a full week: the board names the week's reset, then the reset of the limit that itself read full" \
-  '[["user1@example.com (Org B)","week",1200000],["user3@example.com (Org A)","five",10800000],["user3@example.com (Org A)","five",10800000]]' "$(named week-full)"
+# 12b. The board a figures run writes carries the accounts at a limit in the order they are back, so
+#      the list and every tile read one answer, the first: of three accounts at a limit, the one
+#      whose 5 hour limit resets in 20 minutes, and once that has passed the one whose full week
+#      holds it for two more days. The rest of the order is what a reader whose board has stopped
+#      being rewritten falls back on. Read from the boards just written, one list per entry, as the
+#      account's name, the limit and the time after the build.
+named(){ jq -c '.builtAt as $built | [.entries[] | . as $e | [.resetOrder[] | . as $held | [($e.rows[] | select(.key == $held.key) | .name), .window, (.at - $built)]]]' "$WORK/fixtures/$1.json" 2>&1; }
+same "three at a limit: each board carries the accounts in the order they are back, and drops one once its time has passed" \
+  '[[["user2@example.com","five",1200000],["user3@example.com (Org A)","week",208020000],["user1@example.com (Org B)","week",259200000]],[["user3@example.com (Org A)","week",208020000],["user1@example.com (Org B)","week",259200000]],[["user3@example.com (Org A)","week",208020000],["user1@example.com (Org B)","week",259200000]]]' "$(named three-at-a-limit)"
+same "no account at a limit: the board carries no reset time" '[[],[]]' "$(named fresh-figures)"
+same "a full week: the week's reset comes first, then the reset of the limit that itself read full" \
+  '[[["user1@example.com (Org B)","week",1200000],["user3@example.com (Org A)","five",10800000]],[["user3@example.com (Org A)","five",10800000]],[["user3@example.com (Org A)","five",10800000]]]' "$(named week-full)"
+
+# 12c. A pull installs this helper before anybody rebuilds the app, so the app as it was built
+#      before the board carried reset times must still read every board written now: the version it
+#      asks for, and every field its decoder requires, present and of the kind it reads. The fields
+#      are listed here as that decoder required them, so a field renamed, removed or retyped fails
+#      here by name.
+older_app_reads(){ jq -r '
+  def kind($k; $t): if has($k) | not then "\($k) is missing" elif (.[$k] | type) as $x | ($t | index($x)) == null then "\($k) is \(.[$k] | type)" else empty end;
+  [ (if .v != 1 then "v is \(.v)" else empty end),
+    kind("builtAt"; ["number"]), kind("lastGoodReadAt"; ["number", "null"]), kind("inUse"; ["string", "null"]),
+    kind("problems"; ["array"]), kind("entries"; ["array"]),
+    (.problems[]? | kind("kind"; ["string"]), kind("why"; ["string"])),
+    (if (.entries | length) == 0 then "entries is empty" else empty end),
+    (.entries[]? | kind("at"; ["number"]), kind("notUpdating"; ["boolean"]), kind("rows"; ["array"]),
+      (.rows[]? | kind("key"; ["string"]), kind("name"; ["string"]), kind("room"; ["number", "null"]), kind("inUse"; ["boolean"]),
+        kind("useFirst"; ["boolean"]), kind("atLimit"; ["boolean"]), kind("neverRead"; ["boolean"]), kind("stale"; ["boolean"]),
+        kind("notReadSince"; ["number", "null"]), kind("cells"; ["array"]),
+        (.cells[]? | kind("window"; ["string"]), kind("used"; ["number", "null"]), kind("resetsAt"; ["number", "null"]), kind("readAt"; ["number", "null"]))))
+  ] | unique | join("; ")' "$1" 2>&1; }
+older=""
+for f in "$WORK/fixtures"/*.json; do
+  case "$(basename "$f")" in states.json) continue ;; esac
+  why="$(older_app_reads "$f")"
+  [ -z "$why" ] || older="$older$(basename "$f"): $why
+"
+done
+same "every board written now holds what the app built before reset times requires" "" "$older"
+same "the older app's check is seen to refuse: a board with a row's name removed and its version raised" "name is missing; v is 2" \
+  "$(jq '.v = 2 | del(.entries[0].rows[0].name)' "$WORK/fixtures/three-at-a-limit.json" > "$WORK/older-broken.json"; older_app_reads "$WORK/older-broken.json")"
 
 # 13. The mod turns on erasableSyntaxOnly: TypeScript the stripping node cannot run fails its type check.
 . "$ROOT/tools/lib/pinned-compiler.sh" 2>/dev/null && pinned_compiler_ensure "$ROOT/tools/typescript" >/dev/null 2>&1

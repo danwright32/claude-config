@@ -136,13 +136,16 @@ export type Row = {
   cells: Cell[]
 }
 export type BoardInput = { accounts: ReadonlyMap<string, Account>; nicknames: Nicknames; inUse: string | null; offset: Offset }
-/** A reset time a surface may show: whose row it is on, which limit's bar it is under, and when. */
-export type SoonestReset = { key: string; window: WindowKey; at: number }
+/** When an account at a limit is back: whose row it is on, which limit's bar holds it, and when that resets. */
+export type ResetTime = { key: string; window: WindowKey; at: number }
 /**
- * The board at one instant. `soonestReset` is the one reset time any surface may show: decided
- * here once, so the list and every tile show the same account, limit and time.
+ * The board at one instant. `resetOrder` holds every account at a limit that has a time it is back,
+ * the soonest first. A surface shows one reset time, the first, and the order is decided here once,
+ * so the list and every tile show the same account, limit and time. The rest are carried for a
+ * reader whose board is no longer being rewritten: it passes over the times behind its own clock
+ * and shows the first still ahead, which is the first a board built at that moment would carry.
  */
-export type Board = { at: number; notUpdating: boolean; rows: Row[]; soonestReset: SoonestReset | null }
+export type Board = { at: number; notUpdating: boolean; rows: Row[]; resetOrder: ResetTime[] }
 
 /** When a window of a reading was read: its own time where it was carried over from another reading. */
 export const readTimeOf = (r: Reading, w: WindowKey): number => r[w]?.takenAt ?? r.takenAt
@@ -201,17 +204,16 @@ const heldBack = (r: Reading | undefined, now: number): Held | undefined => {
 }
 
 /**
- * The one reset time a surface may show: of the accounts at a limit, the one that can be used again
- * soonest, and the higher row when two are back together. A row not read for so long that it shows
- * no figures has no full bar for a time to go under, so it never has it.
+ * The accounts at a limit in the order they can be used again, soonest first, and the higher row
+ * first when two are back together. A row not read for so long that it shows no figures has no full
+ * bar for a time to go under, so it is left out.
  */
-const soonestOf = (ranked: readonly Ranked[]): SoonestReset | null => {
-  let best: SoonestReset | null = null
-  for (const x of ranked) {
-    if (x.row.stale || !x.held) continue
-    if (!best || x.held.at < best.at) best = { key: x.row.key, window: x.held.window, at: x.held.at }
-  }
-  return best
+const resetOrderOf = (ranked: readonly Ranked[]): ResetTime[] => {
+  const held: (ResetTime & { place: number })[] = []
+  ranked.forEach((x, place) => {
+    if (!x.row.stale && x.held) held.push({ key: x.row.key, window: x.held.window, at: x.held.at, place })
+  })
+  return held.sort((a, b) => a.at - b.at || a.place - b.place).map(({ key, window, at }) => ({ key, window, at }))
 }
 
 const rank = (a: Account, input: BoardInput, now: number): Ranked => {
@@ -278,7 +280,7 @@ const order = (a: Ranked, b: Ranked): number => {
  */
 export const board = (input: BoardInput, now: number): Board => {
   const ranked = [...input.accounts.values()].map(a => rank(a, input, now)).sort(order)
-  return { at: now, notUpdating: false, rows: ranked.map(x => x.row), soonestReset: soonestOf(ranked) }
+  return { at: now, notUpdating: false, rows: ranked.map(x => x.row), resetOrder: resetOrderOf(ranked) }
 }
 
 /**
@@ -294,12 +296,13 @@ export const overflow = (rows: readonly Row[], fits: number): { shown: Row[]; mo
 
 /**
  * What a tile with `fits` lines shows of a board: the rows and the count `overflow` gives, and the
- * board's one reset time only when its account is one of those rows. The time never chooses a
- * tile's rows, so a tile whose rows lack that account shows no time.
+ * board's one reset time, the first of its order, only when its account is one of those rows. The
+ * time never chooses a tile's rows, so a tile whose rows lack that account shows no time, even when
+ * an account back later is among them.
  */
-export const tile = (b: Pick<Board, 'rows' | 'soonestReset'>, fits: number): ReturnType<typeof overflow> & { soonestReset: SoonestReset | null } => {
+export const tile = (b: Pick<Board, 'rows' | 'resetOrder'>, fits: number): ReturnType<typeof overflow> & { soonestReset: ResetTime | null } => {
   const fitted = overflow(b.rows, fits)
-  const reset = b.soonestReset
+  const reset = b.resetOrder[0]
   return { ...fitted, soonestReset: reset && fitted.shown.some(r => r.key === reset.key) ? reset : null }
 }
 
