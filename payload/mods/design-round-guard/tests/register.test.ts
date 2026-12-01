@@ -1113,6 +1113,21 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
     ['builtin eval -- "$(echo git merge other-branch)"', 'eval runs its words as text'],
     ['rtk err "$(echo git merge other-branch)"', 'rtk err hands its words to a new shell as text'],
     ['rtk summary `echo git merge other-branch`', 'rtk summary hands its words to a new shell as text'],
+    // The substitution after the first character of the command word (merged, zsh 5.9 and bash 3.2).
+    ['eval "c$(echo ommand) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "e$(echo val) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "no$(echo glob) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "git$(echo) merge other-branch"', 'eval runs its words as text'],
+    ['eval "command$(echo) git merge other-branch"', 'eval runs its words as text'],
+    ["eval 'c`echo ommand` git merge other-branch'", 'eval runs its words as text'],
+    ['eval \'"c"$(echo ommand) git merge other-branch\'', 'eval runs its words as text'],
+    ['eval "c$(echo ommand) git mg other-branch"', 'eval runs its words as text'],
+    ['eval "noglob c$(echo ommand) git merge other-branch"', 'eval runs its words as text'],
+    ['eval "c\\$(echo ommand) git merge other-branch"', 'eval runs its words as text'],
+    ['rtk err "c$(echo ommand)" git merge other-branch', 'rtk err hands its words to a new shell as text'],
+    ["rtk err 'c$(echo ommand) git merge other-branch'", 'rtk err hands its words to a new shell as text'],
+    ['rtk err c\\$\\(echo ommand\\) git merge other-branch', 'rtk err hands its words to a new shell as text'],
+    ["rtk test 'c`echo ommand` git merge other-branch'", 'rtk test hands its words to a new shell as text'],
   ] as [string, string][]) {
     const said = refusalOf(await call($, { tool: 'Bash', command }))
     if (![...TEXT_UNREAD_3990, runner, 'what a command prints'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
@@ -1122,8 +1137,8 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
   expect(w.cards).toEqual([])
   expect(w.gitRuns).toEqual([])
   // One step short: a substitution whose text names no git runs, and so does one that only fills
-  // in a word of a git command that is no move.
-  const runs = ['eval "$(ssh-agent -s)"', 'eval "$(direnv hook zsh)"', 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval `ssh-agent -s`', 'rtk err "$(echo npm test)"', 'eval "git log --since=$(date +%F)"', 'rtk err git log --since="$(date +%F)"']
+  // in a word of a git command that is no move, or a later word of a command that is no git.
+  const runs = ['eval "$(ssh-agent -s)"', 'eval "$(direnv hook zsh)"', 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval `ssh-agent -s`', 'rtk err "$(echo npm test)"', 'eval "git log --since=$(date +%F)"', 'rtk err git log --since="$(date +%F)"', 'eval "./run-$(uname).sh --fast"', 'eval "echo c$(echo x) git"']
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
 })

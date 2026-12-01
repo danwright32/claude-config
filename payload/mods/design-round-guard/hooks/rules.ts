@@ -5320,12 +5320,13 @@ export const mayDollarQuote = (text: string): boolean => /\$['"]/.test(text)
 
 /**
  * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
- * it runs (#3990), so the guard cannot read which program it is: one that begins with a command
- * substitution or backquotes, whose output is the text that runs, and one holding a `$` where the
- * call may hold a `$'...'` word. Undefined for any other first word, a plain `$NAME` among them.
+ * it runs (#3990), so the guard cannot read which program it is: one that holds a command
+ * substitution or backquotes anywhere in it, whose output is part of the text that runs
+ * (`c$(echo ommand)` is `command`), and one holding a `$` where the text may hold a `$'...'` word.
+ * Undefined for any other first word, a plain `$NAME` among them.
  */
 export const workedOutWord = (first: string | undefined, dollarQuote: boolean): string | undefined =>
-  first !== undefined && (first.startsWith('$(') || first.startsWith('`') || (dollarQuote && first.includes('$'))) ? first : undefined
+  first !== undefined && (first.includes('$(') || first.includes('`') || (dollarQuote && first.includes('$'))) ? first : undefined
 
 /** Why text that names git behind such a word is held (#3990), by who runs the text, and the way on. */
 export const textUnread = (runner: string, word: string): string =>
