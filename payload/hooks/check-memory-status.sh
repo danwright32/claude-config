@@ -35,7 +35,9 @@
 # that way, which it shows as text; telling them apart takes Markdown's whole grammar, so whatever
 # follows the colon nothing on it is sent or printed as a lead. Each such line holding a reference
 # or bare number and a status word (one that would have been checked or skipped had it been read)
-# is counted and listed by line number for a person to read. A list item or a footnote shaped like
+# is counted and listed by line number for a person to read, and counted in the closing line, zero
+# included, whenever that line is printed (a run that read every file and found nothing to check
+# prints only that). A list item or a footnote shaped like
 # one is prose, and is read. A label ends at the first bracket not escaped by a backslash.
 #
 # KNOWN LIMITS, measured by the suite and not built. It reads one line at a time. A line indented

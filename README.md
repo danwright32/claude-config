@@ -1444,8 +1444,9 @@ telling the two apart takes Markdown's whole grammar for targets and titles, whi
 check has no need to carry. So nothing on such a line is sent to GitHub or printed as a
 lead. It is not passed over in silence either: each one that holds a reference or a bare number
 and a status word, the lines that would have been checked or skipped had they been read, is counted
-and listed by file and line number for a person to read, and the closing line gives that count,
-zero included. A list item or a footnote (`[^1]:`) shaped like a definition is prose, and is read.
+and listed by file and line number for a person to read. The closing line gives that count, zero
+included, whenever it prints its counts; a run that read every file and found no line pairing a
+number with a status word, read or not, prints only that there was nothing to check. A list item or a footnote (`[^1]:`) shaped like a definition is prose, and is read.
 Inside a label a backslash and the character after it belong to the label, so the label ends at
 the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket must be followed
 by the colon; a line whose opening bracket never closes before a colon is prose.
