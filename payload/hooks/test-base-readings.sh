@@ -10,7 +10,7 @@
 #   3. When the two readings agree, and when they do not.
 #   4. Which reading a run is, and who it believes that from.
 #   5. The two runs: both made, either refusing refuses, and a run that cannot be made or finished is
-#      a refusal that says so.
+#      a refusal that says so from a gate, and one line with no refusal from a hook that only advises.
 #   6. What a refusal says about how the readings differ, and which repair it names.
 #   7. The commit message check, where the upstream is a local branch.
 #   8. The questions a hook asks outside the two runs, which answer for both readings.
@@ -145,7 +145,7 @@ scan_hook() {  # <file>  ->  why it is wrong, or "reads" when it reads a base an
     /^ps_both_readings "\$payload" [0-9]+( after)?[[:space:]]*$/ { both = $3; both_after = ($4 == "after") }
     # The call may stand after variables set for it alone (NAME= ps_base_readings ...).
     { call = $0; sub(/^([A-Z_]+= )+/, "", call) }
-    call ~ /^ps_base_readings "\$payload" [0-9]+( after| "\$top")?[[:space:]]*$/ { split(call, w, " "); calls++; at = NR; lim = w[3]; after = (w[4] == "after"); next }
+    call ~ /^ps_base_readings "\$payload" [0-9]+( after| "\$top"| \. advice)?[[:space:]]*$/ { split(call, w, " "); calls++; at = NR; lim = w[3]; after = (w[4] == "after"); next }
     /ps_base_readings/ { stray = NR }
     $0 ~ ("(^|[^_[:alnum:]])(" readers ")([^_[:alnum:]]|$)") { if (!first) first = NR }
     END {
@@ -178,6 +178,7 @@ BOTH='ps_both_readings "$payload" 30'
 printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30' 'base="$(ps_base_ref)"' > "$T/scan/right.sh"
 printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30 "$top"' 'x="$(sb_stacked_base "$top")"' > "$T/scan/right-dir.sh"
 printf '%s\n' "$TOP" 'ps_both_readings "$payload" 15 after' 'ps_base_readings "$payload" 15 after' 'mb="$(ps_pushed_base)"' > "$T/scan/right-after.sh"
+printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30 . advice' 'base="$(ps_base_ref)"' > "$T/scan/right-advice.sh"
 printf '%s\n' "$TOP" "$BOTH" 'echo nothing' > "$T/scan/no-reader.sh"
 printf '%s\n' "$TOP" "$BOTH" 'base="$(ps_base_ref)"' > "$T/scan/missing.sh"
 printf '%s\n' "$TOP" "$BOTH" 'base="$(ps_base_ref)"' 'ps_base_readings "$payload" 30' > "$T/scan/late.sh"
@@ -189,7 +190,7 @@ printf '%s\n' "$TOP" "$BOTH" 'ps_base_readings "$payload" 30' 'ps_base_readings 
 printf '%s\n' "$TOP" "$BOTH" 'found="$(ps_push_to_held_branch "$cmd" "$dir")"' 'ps_on_default_branch "$top" && exit 0' 'def="$(ps_pending_merge_of_default "$cmd" "$dir")"' > "$T/scan/asks-both.sh"
 printf '%s\n' "$TOP" "$BOTH" 'if ps_reading_short; then exit 0; fi' > "$T/scan/asks-which.sh"
 printf '%s\n' "$TOP" "$BOTH" 'ps__on_default_branch "$top" && exit 0' > "$T/scan/one-reading.sh"
-for n in right right-dir right-after; do is "$(scan_hook "$T/scan/$n.sh")" reads "scan: $n.sh is right"; done
+for n in right right-dir right-after right-advice; do is "$(scan_hook "$T/scan/$n.sh")" reads "scan: $n.sh is right"; done
 is "$(scan_hook "$T/scan/no-reader.sh")" "" "scan: a hook that reads no base is passed over"
 is "$(scan_hook "$T/scan/asks-both.sh")" "" "scan: a hook that asks only the questions that answer for both readings needs no second run"
 for n in missing late other-limit after-on-a-gate nested commented twice asks-which one-reading; do
@@ -292,7 +293,10 @@ payload="$(cat)"
 cd "$BR_REPO" || exit 9
 [ -z "${BR_BOTH-}" ] || PS_BASE_BOTH=1
 [ -z "${BR_RUN-}" ] || PS_BASE_RUN="$BR_RUN"
+# A hook that loaded lib/hook-notice.sh says a notice through it, and one that did not says it plain.
+[ -z "${BR_NOTICE-}" ] || . "${BR_LIB%/*}/hook-notice.sh" || exit 9
 if [ -n "${BR_NODIR-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-30}" ""
+elif [ -n "${BR_ADVICE-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-30}" . advice
 else ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}; fi
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
@@ -630,6 +634,161 @@ else
   has "$(two_gate 115 120 250)" "does not hold its own budget of 115 and the 10" "the check fails a gate whose run does not hold its own budget and what it keeps past it"
   printf '%s\n' 'OWN=110' 'ps_base_readings "$payload" 250' > "$T/two/hooks/gate.sh"
   has "$(REG="$T/two/settings.json" two_run_fault "$T/two/hooks/gate.sh" 's/^OWN=\([0-9][0-9]*\)$/\1/p' 10)" "could not all be read" "the check fails a gate that does not say how long one run may take"
+fi
+
+# ---- 5f. a hook that only advises ----
+# A hook says in the call itself that it only advises: the word advice after the directory. Where
+# a reading cannot be made it then refuses nothing. It ends with exit 0 and one line saying what it
+# could not read and that the push is not held by it. A hook that does not say so is a gate, and
+# refuses as before.
+run_hook "$LOCAL" BR_ADVICE=1
+is "$RC $LOG $OUT" "0 ran short,ran full, out full" "a hook that only advises is run under each reading like any other"
+is "$ERR" "" "and says nothing more where both runs were made"
+advice_end() {  # <the state, as a name>, judging RC, OUT and ERR of a run in which a reading could not be made
+  is "$RC" 0 "$1: a hook that only advises does not refuse the push"
+  has "$ERR" "gives no advice on this push" "$1: it says its advice was not given"
+  has "$ERR" "the push is not held by it" "$1: and that the push is not held by it"
+  lacks "$ERR" "BLOCKED" "$1: in no word of a refusal"
+  lacks "$ERR" "again when the Mac is less busy" "$1: and it does not ask for the push again"
+  lacks "$ERR" " gate" "$1: nor call itself a gate"
+  is "$OUT" "$ERR" "$1: the line is on standard output too, where Claude Code hears a hook that exits 0"
+}
+run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=6 BR_ELAPSED=5
+advice_end "the limit spent before a reading could start"
+is "$LOG" "" "the limit spent before a reading could start: neither reading is started"
+has "$ERR" "By the time the reading by short names could start, 5 of the 6 seconds this hook has were spent" "the limit spent before a reading could start: the line says how much of the limit was spent"
+run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=6 BR_ELAPSED=1 BR_SLOW=short
+advice_end "the run by short names stopped"
+has "$ERR" "was stopped, so it was not judged" "the run by short names stopped: the line says it was stopped"
+lacks "$LOG" "never stopped" "the run by short names stopped: the run was ended by the stop, not by itself"
+run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=8 BR_ELAPSED=1 BR_SLOW=full
+advice_end "the run by full names stopped"
+has "$ERR" "was stopped, so it was not judged" "the run by full names stopped: the line says it was stopped"
+run_hook "$LOCAL" BR_ADVICE=1 TMPDIR="$T/no-such-folder"
+advice_end "no working folder"
+has "$ERR" "No working folder could be made under $T/no-such-folder" "no working folder: the line says where none could be made"
+run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=abc
+advice_end "no time limit said"
+has "$ERR" "This hook did not say how long it may take" "no time limit said: the line says that is what is missing"
+echo 0 > "$T/clock"; run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=250 BR_RUN=120 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=248
+advice_end "a limit for two full runs spent by the first"
+has "$ERR" "The 250 seconds this hook has hold two full runs of 120 each. " "a limit for two full runs spent by the first: the line says what the limit holds, and stops there"
+run_hook "$LOCAL" BR_ADVICE=1 BR_NOTICE=1 TMPDIR="$T/no-such-folder"
+is "$RC" 0 "a hook that loaded lib/hook-notice.sh and only advises does not refuse either"
+has "$OUT" '"systemMessage"' "and its line is the notice Claude Code shows"
+has "$OUT" "gives no advice on this push" "holding the same words"
+lacks "$OUT" "permissionDecision" "and no decision about the push"
+# A gate is whoever does not say advice in the call. The same states refuse (section 5), and so
+# does this one. The word is believed from the call alone, never from the environment.
+run_hook "$LOCAL" TMPDIR="$T/no-such-folder"
+is "$RC $LOG" "2 " "a hook that does not say it only advises is a gate: with nowhere to make its working folder it refuses"
+has "$ERR" "BLOCKED" "and says so as a refusal"
+has "$ERR" "No working folder could be made under $T/no-such-folder" "naming where none could be made"
+run_hook "$LOCAL" PS__BASE_ADVICE=1 TMPDIR="$T/no-such-folder"
+is "$RC" 2 "advice named in the environment and not in the call is not believed: the gate refuses"
+run_hook "$LOCAL" PS__BASE_ADVICE=1 BR_LIMIT=6 BR_ELAPSED=5
+is "$RC" 2 "nor is it believed where the limit was spent before a reading could start"
+# A hook that runs after the command reads once, so it reaches none of these ends.
+run_hook "$LOCAL" BR_AFTER=1 TMPDIR="$T/no-such-folder"
+is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command needs no working folder, and goes on by itself without one"
+run_hook "$LOCAL" BR_AFTER=1 BR_LIMIT=abc
+is "$RC $LOG $OUT" "0 ran one, out one" "nor does it share out a time limit"
+
+# The hooks themselves, each handed a push from the checkout whose upstream is a local branch.
+real_hook() {  # <hook file name> <work> [VAR=value ...]  ->  RC, OUT, ERR
+  local h="$1" w="$2"; shift 2
+  mkdir -p "$T/real-tmp" "$T/real-home"
+  OUT="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","cwd":"%s","tool_input":{"command":"git push"}}' "$w" \
+    | env -u CLAUDE_DETACHED_RUN HOME="$T/real-home" LESSONS_FILE="$DIR/../LESSONS.md" TMPDIR="$T/real-tmp" "$@" bash "$DIR/$h" 2> "$T/err")"; RC=$?
+  ERR="$(cat "$T/err")"
+}
+real_advice_end() {  # <the state, as a name>, judging RC, OUT and ERR of the lessons advisory
+  is "$RC" 0 "the lessons advisory, $1: the push is not refused"
+  has "$OUT" '"systemMessage"' "the lessons advisory, $1: it ends on a notice"
+  has "$OUT" "gives no advice on this push" "the lessons advisory, $1: the notice says its advice was not given"
+  has "$OUT" "the push is not held by it" "the lessons advisory, $1: and that the push is not held by it"
+  lacks "$OUT$ERR" "BLOCKED" "the lessons advisory, $1: in no word of a refusal"
+  lacks "$OUT" "permissionDecision" "the lessons advisory, $1: and with no decision about the push"
+}
+real_hook lessons-advisory.sh "$LOCAL"
+is "$RC" 0 "the lessons advisory, both readings made: it ends as it does on any push"
+lacks "$OUT$ERR" "gives no advice" "the lessons advisory, both readings made: and does not say its advice was not given"
+real_hook lessons-advisory.sh "$LOCAL" TMPDIR="$T/no-such-folder"
+real_advice_end "with nowhere to make its working folder"
+has "$OUT" "No working folder could be made" "the lessons advisory, with nowhere to make its working folder: the notice says so"
+# The suites' own setting moves the clock on after the run by short names, past the hook's limit.
+real_hook lessons-advisory.sh "$LOCAL" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=40
+real_advice_end "with its limit spent before the run by full names"
+has "$OUT" "By the time the reading by full names could start" "the lessons advisory, with its limit spent before the run by full names: the notice says so"
+# A git that stands still while the run by full names is being made, so that run never ends by
+# itself. With 22 of the hook's seconds said to be spent, its stop is a few seconds off. On a
+# machine slow enough to spend those first, the run is never started, which ends the same way.
+mkdir -p "$T/shim"
+printf '%s\n' '#!/bin/bash' 'n=0' \
+  "while compgen -G '$T/real-tmp/ps-base-readings.*/out.full' >/dev/null && [ \"\$n\" -lt 600 ]; do sleep 0.1; n=\$((n + 1)); done" \
+  '[ "$n" -eq 0 ] || exit 1' "exec '$(command -v git)' \"\$@\"" > "$T/shim/git"
+chmod +x "$T/shim/git"
+real_hook lessons-advisory.sh "$LOCAL" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=22 PATH="$T/shim:$PATH"
+real_advice_end "with a run by full names that does not end"
+case "$OUT" in
+  *"was stopped, so it was not judged"*|*"By the time the reading by full names could start"*) ok ;;
+  *) no "the lessons advisory, with a run by full names that does not end: the notice says neither that the run was stopped nor that it could not start: [${OUT:0:600}]" ;;
+esac
+
+# Every other hook that reads the base of a push before the command is a gate, found by its call and
+# never listed here. Each still refuses where the two readings have nowhere to be made.
+gates_found=0
+for f in "$DIR"/*.sh; do
+  case "${f##*/}" in test-*) continue ;; esac
+  [ "$(scan_hook "$f")" = reads ] || continue
+  said="$(grep -E '^([A-Z_]+= )*ps_base_readings "\$payload" [0-9]+( after| \. advice)[[:space:]]*$' "$f")"
+  [ -z "$said" ] || continue
+  gates_found=$((gates_found+1))
+  real_hook "${f##*/}" "$LOCAL" TMPDIR="$T/no-such-folder"
+  is "$RC" 2 "${f##*/}, which does not say it only advises, refuses a push whose two readings have nowhere to be made"
+  has "$ERR" "BLOCKED: ${f##*/}: this checkout gives the base of this push two readings" "${f##*/}: and the refusal is the one for two readings that could not be made"
+  has "$ERR" "No working folder could be made" "${f##*/}: naming what could not be made"
+done
+if [ "$gates_found" -ge 8 ]; then ok; else no "only $gates_found gates were found to hand a push with nowhere to make a working folder, fewer than the 8 there must be"; fi
+
+# Which hook only advises is said twice, and the two must agree: by the hook, in its call, and by
+# its registration, where a hook that never refuses carries no onFailure block (Claude Code would
+# turn its slow or failed run into a refused call). A gate that said advice would let a push
+# through unjudged, and a hook registered as never refusing that did not would refuse over advice.
+registered_as() {  # <hook file name>  ->  block | open | mixed | none, over its registrations before a command
+  jq -r --arg n "/$1" '[.hooks.PreToolUse[]?.hooks[]? | select(((.command // "") | split(" ")[0]) | endswith($n)) | (.onFailure // "-")]
+    | if length == 0 then "none" elif all(. == "block") then "block" elif all(. != "block") then "open" else "mixed" end' "$REG" 2>/dev/null
+}
+advice_fault() {  # <hook file>  ->  why its call and its registration disagree, or nothing
+  local name="${1##*/}" reg said
+  grep -E '^([A-Z_]+= )*ps_base_readings "\$payload" [0-9]+' "$1" > "$T/call" || return 0
+  said="$(grep -E ' after[[:space:]]*$' "$T/call")"
+  [ -z "$said" ] || return 0
+  said="$(grep -E ' \. advice[[:space:]]*$' "$T/call")"
+  reg="$(registered_as "$name")"
+  if [ -n "$said" ] && [ "$reg" != open ]; then printf 'it says it only advises, and its registration before a command reads %s where a hook that never refuses carries no onFailure block' "${reg:-nothing}"
+  elif [ -z "$said" ] && [ "$reg" = open ]; then printf 'it is registered with no onFailure block, as a hook that never refuses, and does not say advice to ps_base_readings, so a reading that cannot be made refuses the push'
+  fi
+}
+if ! command -v jq >/dev/null 2>&1; then
+  echo "SUITE-PART-UNMEASURED which hooks only advise against their registration: jq is not on PATH to read the registration with"
+elif [ -z "$REG" ]; then
+  echo "SUITE-PART-UNMEASURED which hooks only advise against their registration: no settings.hooks.json or settings.json in $DIR/.. to read"
+else
+  for f in "$DIR"/*.sh; do
+    case "${f##*/}" in test-*) continue ;; esac
+    [ "$(scan_hook "$f")" = reads ] || continue
+    is "$(advice_fault "$f")" "" "${f##*/}: what its call says of advice agrees with its registration"
+  done
+  mkdir -p "$T/adv/hooks"
+  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "__CLAUDE_HOME__/hooks/gate.sh", "onFailure": "block"}, {"type": "command", "command": "__CLAUDE_HOME__/hooks/tip.sh"}]}]}}' > "$T/adv/settings.json"
+  adv_case() { printf '%s\n' "$2" > "$T/adv/hooks/$1"; REG="$T/adv/settings.json" advice_fault "$T/adv/hooks/$1"; }
+  is "$(adv_case gate.sh 'ps_base_readings "$payload" 30')" "" "the check passes a gate that does not say advice"
+  is "$(adv_case tip.sh 'ps_base_readings "$payload" 30 . advice')" "" "the check passes a hook registered as never refusing that says advice"
+  has "$(adv_case gate.sh 'ps_base_readings "$payload" 30 . advice')" "its registration before a command reads block" "the check fails a gate that says advice"
+  has "$(adv_case tip.sh 'ps_base_readings "$payload" 30')" "does not say advice" "the check fails a hook registered as never refusing that does not say advice"
+  has "$(adv_case other.sh 'ps_base_readings "$payload" 30 . advice')" "its registration before a command reads none" "the check fails a hook that says advice and is not registered before a command"
+  is "$(adv_case other.sh 'ps_base_readings "$payload" 15 after')" "" "the check passes over a hook that runs after the command"
 fi
 
 # ---- 6. what a refusal says ----

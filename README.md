@@ -5214,6 +5214,12 @@ file of its own because the merge helper sources `lib/push-scope.sh` and judges 
 drafts gate reads everything the helper sources, within a budget of steps, each time a session runs
 it, and `test-two-base-readings.sh` fails if anything the helper sources names that file or calls
 into it, or if a hook that uses it does not source it.
+A hook that only advises says so in that call (`ps_base_readings "$payload" 30 . advice`, as
+`lessons-advisory.sh` does). Where a reading cannot be made (the time limit spent, a run stopped,
+no working folder) a gate refuses the push, and such a hook gives no advice, says so in one line
+and exits 0. `test-base-readings.sh` holds each state for both, and fails a hook whose call and
+registration disagree about which it is: only a hook registered with no `onFailure` block may say
+`advice`.
 One case of the run by short names is narrowed (`pc_resolve`): with no upstream and a base that is a
 local branch on the pushed commit, a command that only pushes has its newest commit read, where the
 code before read no range and let the push through with a notice.

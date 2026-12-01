@@ -3088,8 +3088,10 @@ The three objections, answered. Opting in: the call is one line per gate, and th
 every hook for a base reader with no such line before it, with that hook's own time limit, so a
 gate added without it fails a test. The judge asked twice: accepted, since it happens only where
 the readings differ. The time limit: the two runs share the gate's one limit, each stopped at what
-is left, and a run that is stopped is a refusal that says so. Each run is told where its stop is
-set. Four gates whose one run can take most of a limit sized for one (the test gate, simplify,
+is left, and a run that is stopped is a refusal that says so. A hook that only advises (the lessons
+advisory, registered with no `onFailure` block because it never refuses, #1899) says `advice` in
+its call, and where a reading cannot be made it gives no advice, says so in one line and exits 0.
+Each run is told where its stop is set. Four gates whose one run can take most of a limit sized for one (the test gate, simplify,
 the scanners gate and the lessons review gate) are registered with a limit that holds two full
 runs, Dan's answer of 2026-11-30, and say how long one run may take (`PS_BASE_RUN`): their run by
 short names is stopped while a full run's time is still left, so the run by full names always

@@ -118,9 +118,11 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
-ps_base_readings "$payload" 30
+# Where the base of this push reads two ways, it is read under each, in a run of this hook per
+# reading sharing the time limit above (claude-config#3906). This hook only advises and says so
+# here, so where one of those runs cannot be made it gives no advice, says that in one line, and
+# holds no push.
+ps_base_readings "$payload" 30 . advice
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 
 stamp_dir="${TMPDIR:-/tmp}"
