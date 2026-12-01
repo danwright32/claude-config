@@ -29,6 +29,13 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+# Loaded from beside this file, before DIR can point elsewhere: the lookup is the suite's own tool,
+# not part of the copy under test, and a gate reading this file can only follow a path it can work out.
+. "$DIR/lib/settings-file.sh" 2>/dev/null || {
+  echo "FAIL: $(basename "$0"): lib/settings-file.sh is missing, so the hooks registered to block cannot be read."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 # TWO_READINGS_HOOKS points the whole suite at another copy of the hooks folder.
 DIR="${TWO_READINGS_HOOKS:-$DIR}"
 TWO=two-base-readings.sh
@@ -207,13 +214,14 @@ answer() {   # <copy> <hook> -> OUT and RC
 # The hooks registered to block, read from the settings beside the hooks folder. Each of them that
 # uses the file refuses a push it cannot judge under each reading, whatever it does with
 # lib/push-scope.sh missing: three of them let a push through there, saying so.
+SETTINGS="$(hook_settings_file "$DIR/..")" || SETTINGS=""
 GATES="$(python3 -c '
 import json, sys
 for group in json.load(open(sys.argv[1])).get("hooks", {}).get("PreToolUse", []):
     for h in group.get("hooks", []):
         if h.get("onFailure") == "block":
             print(h.get("command", "").rsplit("/", 1)[-1].split()[0])
-' "$DIR/../settings.hooks.json" 2>/dev/null | tr '\n' ' ')"
+' "$SETTINGS" 2>/dev/null | tr '\n' ' ')"
 for known in check-style-guide.sh require-tests-before-push.sh simplify-before-push.sh check-public-assets.sh; do
   case " $GATES" in
     *" $known "*) ok ;;
