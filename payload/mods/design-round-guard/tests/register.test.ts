@@ -1063,6 +1063,9 @@ test('#3990: the plain commands that hold the word merge or eval and are no move
     'git st',
     'git nosuchword',
     'git lfs pull',
+    // Commands git ships, behind a command after which the guard could not ask git about an alias.
+    'npm test && git tag v1',
+    'npm test && git unpack-objects -n',
   ]
   expect(await runs3990($, forms)).toEqual([])
   expect(w.ran.length).toBe(forms.length)
