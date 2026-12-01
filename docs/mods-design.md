@@ -286,7 +286,11 @@ is judged on the second answer by the same rules. Nothing is let through on a fa
 again when asked a second time", which a later count can tell from a refusal after one ask, and a
 read failing in any other words refuses at once, as does the registry's own refusal inside its 8
 seconds, seen 0 times in those records. Not known: how often the second ask answers, which leaves
-no trace in a session record.
+no trace in a session record. Since 2026-11-28 one call has one second ask in all, whichever of
+those reads takes it: a later read of the same call left unanswered refuses the call at once,
+saying an earlier read had already been asked twice, so a call's reads cannot each wait again
+(the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
+why). Every case this guard's tests held before that day gives the same answer after it.
 
 A session silent for five minutes counts as closed; its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
@@ -2511,7 +2515,8 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   `/plan-council`", and any unfinished step on the card answered the prose check whatever that step
   was. So `hooks/typed.ts` recognises a command handed over to type (an imperative to type, run,
   start, paste, invoke, launch or kick off it, leading its sentence, its line, the words after a
-  label's colon or a clause after "so", with "just", "when you're ready" or "after those two"
+  label's colon or a clause after "so" (and, since #3865, after "then" or "and then"), with
+  "just", "when you're ready" or "after those two"
   before it; "to do X, type"; "until you run", "you have to type", "you should now run", "needs
   you to type", "remember to type"; "your next move is" and "your next move:"; "is yours:" then a
   marked command; "open a new session and run"; a fenced block whose first line is the command),
@@ -2528,10 +2533,11 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   line or in a block quote; file text inside a code block; a list the line above it calls the
   session's own plan or examples; a command called an example or named as a skill; a sentence
   that speaks of a web address (endpoint, route, URL, redirect, domain); a block introduced as
-  already typed; and a path. "use" and "enter" are not among the verbs, after "your next move is
-  to" ("Your next step is to use `/tmp`") as anywhere else; "begin" is read there: the independent
-  review of pull request 3677 found them holding a skill ("use the `/db-apply` skill"), a folder and
-  a web address, and no turn held in the count of 2026-11-27 below depended on them. A one word route with nothing said of it
+  already typed; and a path. "use" and "enter" are not among the verbs that lead a sentence: the
+  independent review of pull request 3677 found them holding a skill ("use the `/db-apply` skill"),
+  a folder and a web address, and no turn held in the count of 2026-11-27 below depended on them.
+  After "your next move is to", "begin" is read, and since #3865 "use" as well (the entry after
+  this one). A one word route with nothing said of it
   ("Start `/login`.") cannot be told from a command and is still held, once, and the ask lets the
   session answer in one line. The review's two lists, seventeen hand overs that passed and eleven
   replies held that handed nothing over, are cases in `tests/typed.test.ts`, held together so a
@@ -2565,6 +2571,131 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   last steps call named it, finished or not; this one follows each card through its steps calls
   and verdicts and asks for an unfinished step. By the first count's rule the same 30 days give
   25.
+- **The typed command check's added rules only add a hold** (#3865). The second review of pull
+  request 3677 and the work MacBook's count of it listed replies read wrongly in both directions,
+  and the first two builds of this change answered both: wordings newly held, and wordings newly
+  let pass (a report, a suggestion, a choice, the session's own list, a time for later, a new
+  session offered beside the command, a next sentence putting it off). Two independent reviews of
+  pull request 3889 wrote invented replies against the passing rules. The first found the first
+  build passing 95 of the 143 hand overs main held. The second, after a round that narrowed each
+  rule to one shape, wrote 377 more, 253 of them hand overs to type now, and the narrowed build
+  passed 88 that main held, in eleven classes. Each class was a passing rule taking a word near
+  the command ("tomorrow", "or", "found", "what I will do") as said of the command when the
+  sentence said it of something else ("For tomorrow: run `/sync-config` before you shut the lid",
+  "Type `/reload-plugins` in this tab. Or open a new tab and do it there"). Whether such a word
+  is about the command is a question of meaning, which a list of wordings cannot answer, and a
+  wrong pass is the fault the check exists to stop while a wrong hold costs one exchange. Dan's
+  choice on 2026-11-28 was "Keep holds, drop passes": every rule that could turn a hold into a
+  pass was taken out, so a reply that hands a command over "for the morning", or "or start a new
+  session", is held again as on main, and the session answers the hold in one line.
+  That holds by construction. `hooks/typed.ts` keeps main's patterns and its judges line for
+  line, and a match is held when main's judge holds it or when an added rule does, never the
+  reverse. `tests/typed-main.ts` is main's check kept whole, and a test runs it beside the check
+  over the first review's 238 replies (`tests/typed-replies.ts`), 374 of the second's
+  (`tests/typed-replies-2.ts`; three that name a person or a home folder are left out) and the
+  third's 184 (`tests/typed-replies-3.ts`), failing when main holds a reply, a turn or a single
+  command that the check passes. Run on 2026-11-28: of the first set's 155 hand overs main holds
+  143 and the check 152; of the second's 251, main 205 (213 by turn) and the check 219 (227); of
+  the third's 126, main 65 and the check 106; none held on main is passed in any of the three.
+  The added rules, each a hold main does not give: an imperative after ", then" or ", and then"
+  where the words before it are not the session's own; "go ahead and run"; "you'll have to run";
+  "use" after "your next step is to", with a closed list of system folders (`/tmp`, `/usr`)
+  never a command; "before anything else", which is no standing rule; a command beside a web
+  word that names something built for web addresses ("the new URL guard"); a code block judged
+  by the sentence that introduces it and not the one before it on the line ("You ran the first
+  half. Paste the second:"); a list under a line saying what the session needs ("I need two
+  things:"); and whatever follows a code block that is never closed, which hides nothing. Four
+  of those are loosened readings of a sentence ("anything else", the web word, the list under
+  "I need", the words after a block never closed), and they are asked only of a reply that
+  carries one of those four signs, and only about words main's judge has let pass. The rest need
+  no sign. The three added wordings are read in any reply. The reading of a code block by its
+  introducing sentence is asked of any block main lets pass whose lead in line holds an earlier
+  sentence, or a web word naming something built for web addresses.
+  A report back keeps its own ask wherever main gives one ("Tell me when the panel has finished"
+  after a pasted block). The words taken out before the second ask are the ones main takes out,
+  and an added rule's sentence or block goes with them only for a command main names nowhere in
+  that reply, which the ask about that command already covers. So where the check names no
+  command main does not, the words left are main's and so is the second ask: the third review
+  of pull request 3889 found five replies where an added wording repeated a command main had
+  already named and took another step out with its sentence ("Type `/compact` now. You need to
+  click **Allow** on the prompt, then type `/compact` once more."), and the click keeps its ask
+  now. Two things differ from main there. A code block never closed takes out its own paragraph
+  and not the rest of the reply, which leaves more to be asked about. And the words left are
+  worked out one message of a turn at a time, so a command main names in one message and an
+  added wording repeats in another still loses that other sentence.
+  The cost is holds on replies that hand nothing over to type now, each one exchange. Main's are
+  back: a report ("The README says you should run"), a suggestion ("I think you should run"), a
+  choice ("The call is yours: `/plan-lite` is lighter and `/plan-council` goes deeper"), the
+  session's own list under a label that speaks to Dan, a command for the morning or beside a new
+  session. Of the first review's 72 replies that hand nothing over the check holds 19 where main
+  holds 15, and all 11 of its replies for later, as main does. Of the second review's 85 it holds
+  36 where main holds 20, and 35 of its 38 for later or beside another way, as main does. The 16
+  new ones are a described routine or the session's own plan after ", then" (7), "you will have
+  to" in a description (2), file text after a fence never closed (1), "anything else" in a
+  standing rule (1), a web route beside a guard word (1), "go ahead and" in a notice described
+  (1), and a block whose offer, past or example sits in the sentence before its lead in (3).
+  Left as built, each pinned by a test named for what it does today, and put to Dan: a project
+  folder of one word after "your next step is to use" is held; a loose time ("at your
+  convenience", "before the next build") is held as now; the session's own plan under a label
+  that names nobody ("Next: run `/code-review` on the diff, then merge.") or said as imperatives
+  joined by ", then" ("Rebase first, then run `/code-review`, then merge.") is held, since "To
+  plan it: type `/plan-lite`" has the same shape and is a hand over. Of two commands under one
+  verb only the first is read ("Run `/sync-config` tomorrow and `/compact` now"): the turn is
+  held, and the ask names the first. Three of the first review's hand overs are missed, as on
+  main: "anything new" read as a standing rule, a block fenced with tildes, and "later is too
+  late" read as an offer. So are 24 of the second review's 253, in wordings main never read: a
+  passive, a request put as a question, a hand over with no verb, a reason clause before the
+  verb, "Hit", "Enter", "Do run".
+  The time the check takes is part of what it holds: a hook that never yields is stopped after
+  about six seconds and the turn ends unheld. The second review timed 52 shapes of 40,000
+  characters and found the narrowed build taking 4.4 to 5.6 seconds on ", then so" repeated,
+  against 16 ms on main: the words that may lead an imperative ran on from every comma. The
+  added pattern counts those words, twelve at most, and the three added wordings are read only
+  in a sentence that starts and ends within 1,000 characters of them, since each is judged from
+  its sentence's start. Timed on 2026-11-28 on the same 52 shapes, at loads of 11 to 15: no
+  shape main reads in under a second takes a second (the largest are 335 and 198 ms after a
+  fence never closed, against 105 and 54 on main), and the five main takes about a second or
+  more on take 0.99 to 1.02 times main's, its own ", so then" among them at 4.7 seconds, which
+  this change leaves as it is. A case times 40,000 characters of each such shape against plain words
+  of the same length in the same run.
+  The third review of pull request 3889 timed 52 more shapes and found two over that bar. A run
+  of spaces cost 1.6 to 2.3 times main: the pattern for ", then" and "go ahead and" looked behind
+  over the white space from every space of the run, as main's own patterns do (#3891), and on a
+  hand over followed by 8,000 spaces the hook's two calls took 7.9 seconds against main's 3.4,
+  past the six second stop. A run of open brackets was read a second time by the added judge,
+  and after a fence never closed it was read where main reads nothing (about a second against
+  13 ms). The pattern now asks for a word character before it looks behind, the added judge
+  reads a run of brackets or of spaces once, and a wording that repeats a command inside the
+  sentence already held for it is not judged again. Timed on 2026-11-28 at a load of about 10,
+  least of three runs with main, the head before and the check turn about, over 129 shapes (the
+  two reviews' 104 and 25 more): 8,000 spaces after a hand over take 7,135 ms against main's
+  6,907, the hook's two calls on a hand over, 8,000 spaces and a sentence 3,640 against 3,681,
+  open brackets after a sign 968 against 973, and open brackets after a fence never closed 13
+  against 12. None of the reviews' 104 is over the bar (over a second where main is under one,
+  or over 1.2 times a main of a second or more). Two of the other 25 are, as they were before
+  this round: after a fence never closed, one sentence of 40,000 characters that hands over a
+  different command each time takes 1.25 and 1.27 times a main of 2.3 and 1.9 seconds, because
+  the added judge reads the sentence once for every command where main stops at the fence.
+  Keeping per sentence what does not depend on the wording was tried on a scratch copy the same
+  day and gave 1.22 and 1.23 (at a load near 280, the check as built reading 1.25 and 1.28
+  beside it), so it was not built: clearing the bar there means an added judge that no longer
+  follows main's line for line. Four cases time the check against the frozen copy of main's, in
+  the same run, on a run of spaces, a run of open brackets, a run of asides, and one command
+  handed over 1,300 times in a sentence.
+  The notice Claude Code writes itself when the account is out of usage needed no change. Claude
+  Code runs its StopFailure hooks there in place of Stop (its own text for that event: "Fires
+  instead of Stop when an API error (rate limit, auth failure, etc.) ended the turn"), and of the
+  45 turns that ended in such a notice in the personal MacBook's 30 days to 2026-11-28 none is
+  followed by a record of stop hooks having run, against 1,659 of 3,089 other turn ends. The
+  earlier counts held those turns only because a count reads the record; the count sets them
+  apart now.
+  Counted on 2026-11-28 over the personal MacBook's 135 interactive sessions of the 30 days
+  before (3,158 turns; the 45 ending in Claude Code's own notice set apart, neither check holding
+  any of them; 3,113 judged): 39 held by both the check as it was and the check as it is, none
+  newly held and none newly passed. The first build passed 6 of the turns main held and the
+  narrowed build 3 (1 handing the command over for when Dan is back, 2 offering it beside a new
+  session); all are held again. No turn of those 30 days used one of the added wordings in a
+  reply main let pass, so on this Mac the change moves no turn in either direction.
 - **A call the permission check refused is answered by a step pinned after it, or by one line**
   (#3842). On 2026-11-27 the permission check refused a call that set a row of Dan's to do list.
   The session rightly did not send it again, then told him in eight replies that the row was his
@@ -2628,6 +2759,53 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   calls the check read, 0 whose result begins otherwise. It takes a record kept under two project
   folders once; the 22 above was counted over every folder, and whether its two extra are such
   copies was not checked.
+  What that check could not see (#3860, found by the review of pull request 3854). Four misses,
+  each of which left the turn end quiet, are closed in the reader (`hooks/turn.ts`). A refused
+  call's record over 65,536 bytes was cut down like any tool result; it is now cut down to its top
+  level fields by a scan that steps over strings and nested values, so the kind is still read from
+  the record itself and a record that only holds the words nested inside it is not taken for one.
+  A refusal further back than the 4 MB window was never read; when the window holds no record of
+  another prompt, perl now walks back from the window's start a chunk at a time, printing each user
+  record cut down, each refusal and each `steps` call, and none of Claude's texts, until it meets
+  the turn's first record. The walk has three limits: 400 MB, 1.2 seconds (under the 2 seconds its
+  caller stops it at) and what it prints (`OUT_BYTES`: 3,000,000 bytes together with the window's
+  records, which are counted first and always printed). The third is there because the engine
+  keeps only the first 4,194,304 bytes a process prints, and an answer cut there is unreadable as
+  a whole: a line for each of about 30,000 tool results before the window would pass it, and the
+  turn's last words, which the window holds, would go unread with it. At any of the three the
+  reader answers with what it read and a line saying it stopped and at which, and the log says
+  so; a turn read that way, or a read that did not finish at all, is told to the turn end
+  (`UNREAD_MARK`) with two ways out: pin what a refusal left, or say "No refused call left you
+  anything to do.", a line that stays true when no call was refused (the refusal hold's own line
+  answers it too, and this line answers that hold). A step pinned in the part that was read
+  settles it as well. A turn read part of the way is told once, and a second time only when the
+  record of the first telling is itself further back than the reader got. A read that did not
+  finish cannot look for that record, so it is told once per chain of turn ends
+  (`stop_hook_active`), which can be more than once a turn. A stretch never read and a clean turn
+  no longer look alike.
+  A transcript perl names as one it could not open still asks nothing, as before. The engine's
+  types say the call is rejected when perl cannot start or is still running at its time limit
+  (read from the types, not seen in a live session: the test engine runs no process), and that
+  counts as a read that did not finish. So does every exit that is not 0 except perl's failure to
+  open the transcript. That reason alone begins with the bare path (`<path>: No such file or
+  directory`); a failure once perl is reading begins `reading <path>:` and counts as unfinished
+  like the rest.
+  A refusal after this mod's own hold in the same turn was never asked
+  about, since a turn is held once; it is now asked about once more, and only what Claude wrote
+  after it can answer it, so the line said for the first refusal does not answer the second, and
+  the hold counts only the refusals no later line answers. The walk prints none of Claude's
+  texts, so the line said unasked right after a refusal and then followed by more than 4 MB of
+  work is not read: that turn's end still holds, once, for a refusal already answered. Each
+  further hold needs a call refused since the last, so it cannot loop. A `steps` call that failed
+  counted as answering; the reader now prints each tool result's call id and whether it is an
+  error, and a call whose result is an error answers nothing. Shapes measured on 2026-11-28 over
+  the main conversations' records of 30 days on the personal MacBook (8,528 records): no user
+  record held more than one tool result (0 of 69,470), every refused or denied call's result
+  carried `is_error` and its call's id (2,320 of 2,320), every `steps` call was a block of its own
+  carrying its id after the message's (223 of 223), none of the 223 failed, and none of the 22
+  refusal records was over 65,536 bytes. Left as it is, for Dan to decide: a prompt typed while a
+  turn runs is written under the running prompt's id (98 such prompts in those 30 days), so the
+  reader starts no new turn at it.
   A phrase stays only if what it catches are steps for Dan, so the five wordings were counted twice
   that day: as first written, and again (7,603 records, 10,501 turns) after two were narrowed to
   leave out what they had wrongly caught. Counts are turns, and "newly held" is the most it could
@@ -5653,6 +5831,61 @@ whose commands after the restore provably run once it has finished.
   a file, then that file searched for `"(fail)"` and cut. None is newly held. The count is an
   upper bound, since it cannot ask git what a past checkout held.
 
+### A read of mod-kit left unanswered is asked once more (#3673, built 2026-11-28)
+
+Claude Code cuts a call to another mod's noun off at 10 seconds (standing rule 4), in the words
+"did not answer within 10000ms". The guard asks mod-kit six reads while it judges a call: the walk
+for the checkout a file is in, the command reader, the write reader, the git reader, the branch
+reader and the repository's name.
+
+- **The count.** In the personal MacBook's session records of the 31 days to 2026-11-28 the guard
+  held 29 calls because it could not check them. 22 were Claude Code stopping the hooks worker at
+  a missed heartbeat, the last on 2026-11-25. 6 were one of those reads left unanswered: 4 the
+  walk, 1 the command reader, 1 the write reader, every one from a subagent. 1 was a walk failing
+  in other words. Of the 6, 4 were sent again unchanged and all 4 went through.
+- **What an unanswered walk looked like.** The guard held it as a look changing file whose issue
+  or branch it could not tell, told Claude to check out the issue's branch, and drew Dan a card.
+  None of that was true of a file the walk would have found in no checkout, such as one in the
+  session's scratchpad. That wording has no "could not check this call" in it, so the counts on
+  this issue before 2026-11-28 could not see those 5 calls.
+- **The change.** A read is asked a second time when its first ask got no answer, through
+  mod-kit's one copy (`hooks/reask.ts`, which the collision guard now asks through too), and the
+  call is judged on the second answer by the same rules.
+- **One call, one second ask.** A call asks several of the six reads, and each second ask can wait
+  as long as the first. So a call has one second ask in all (`secondAsk`, made where a hook starts
+  on the call and handed to every read of it; the collision guard's calls have the same). The
+  first read of a call left unanswered takes it. A later read of that call left unanswered is not
+  asked again and fails at once, as it does with no second ask at all, its words ending "and not
+  asked again, since an earlier read in this call had already been asked twice". With a second ask
+  for each read, the independent review of this change (2026-11-28) drove one call through 13
+  silences on a stand in for mod-kit where the code before the change held at the first.
+- **Nothing is let through on a failure.** A second silence holds the call as before, with "and
+  again when asked a second time" in its words, which a later count can tell from a hold after one
+  ask and from the hold of a later read. A read failing in any other words holds the call at once
+  and is not asked again.
+- **The cost.** A second ask that also goes unanswered adds about 10 seconds before the same hold,
+  once in a call. A second ask that answers lets the guard go on to its other reads, each of which
+  can go unanswered once before the call is held, as on the code before the change. On the
+  reviewer's 400 stand in cases (2026-11-28) no call met more than one silence more than the same
+  call did before the change (326 the same number, 74 one more), and the most in one call was 3,
+  where the code before the change met 2.
+- **Not verified: that the wait does not spend the hook's own 10 seconds.** Standing rule 4's probe
+  measured a child process, which does not count against a hook, and `$.clock.sleep`, which does,
+  and nothing for a wait on another mod's noun. The only basis is 5 session records: the
+  collision guard, which already asks twice, refused 5 calls after a second silence, about 20
+  seconds of waiting, each in its own words and none in the words of a hook cut for time. If the
+  wait does count, the hook is cut and its catch holds the call, which is still a hold.
+- **Not built: letting a scratchpad or notes folder file through before the walk.** A write into
+  a copy there is judged as any write is, since a copy can be a checkout that is pushed (#2792).
+  Skipping the walk for such a path would change what the guard decides.
+- **Not built: the missed heartbeat.** The worker is Claude Code's, and a catch that judged the
+  call again could outlast its 1,000 ms and let the call run (`hold.ts`).
+- **Not verified: where a stopped worker shows since 2026-11-25.** No refusal for a stopped worker
+  carries this guard's name after that day, and from 2026-11-26 the area check has 11 refusals
+  that say only that it ran out of time, every one from a subagent. The worker is shared by every
+  mod, so these may be the same event under another guard's name. Nothing measured connects them.
+- **Not known.** How often the second ask answers, which leaves no trace in a session record.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on
@@ -5739,11 +5972,11 @@ Decided with Dan in design rounds on a dark terminal (the issue comment "Decided
 | --- | --- | --- |
 | Shape | A boxed card in the band above the prompt, rounded border (over one line, and a lead line plus figures line) | 1 |
 | Lead | Amber, "This account is low. Work has room", then `[ Switch ]` and `[ Dismiss ]` (over "Work has more room" and "Switch to Work for more room") | wording |
-| Figures line | Room left, not used: "88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago" (over "5h 12%, resets ..." and "used until") | wording |
-| Dim note | None. Dan dropped it, superseding spec items 5 and 6 where they asked the card to say that use in claude.ai, the desktop app or the phone is not counted and that switching changes the account for every session on the Mac. The reading's age stays on the figures line | wording |
+| Figures line | Percent used, as every other surface shows it: "12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", with no reset times (settled 2026-11-30, `docs/design/3979-account-room-card-used.html`, replacing "88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago") | #3979 |
+| Dim note | None. Dan dropped it, superseding spec items 5 and 6 where they asked the card to say that use in claude.ai, the desktop app or the phone is not counted and that switching changes the account for every session on the Mac. When the figures were read stays on the figures line (since #3979 as the clock time, "as of 3:09 PM") | wording |
 | Switch in progress | The amber lead itself becomes the progress, with elapsed seconds, and the buttons go while it works: "Switching to Work: signing claude.ai out in the browser… 25s", then the sign in page step in the same form (over a step list, and a status line at the foot) | 2, wording |
 | Switch failed | The lead turns red (a logout that did not happen is genuinely wrong): "claude.ai didn't confirm the sign out. Nothing else was changed.", with `[ Try again ]` and `[ Dismiss ]`. It claims only what was checked: that the page did not confirm. Since #736 this sentence is kept for that one case, a signed out check that ran and did not print "signed out"; the other ways Switch stops say what was found instead (below, open for Dan) | wording |
-| No account has room | The same box, amber lead "This account is low. No other account has room" with `[ Dismiss ]`, and one line: "This account's 5h resets first, at 6:40 PM · Side has no reading yet and may have room" (over every account listed, and one squeezed line) | 3, wording |
+| No account has room | The same box, amber lead "This account is low. No other account has room" with `[ Dismiss ]`, and one line: "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room" (over every account listed, and one squeezed line). Since #3979 the limit is named as the figures line names it ("5 hour" for "5h"), the lead reads "No other account has more room" when another account has room and no more of it than this one, and an account not read for 8 days is named on the line; none of the three was drawn in a round (below) | 3, wording |
 | Nickname | Claude Code's standard question dialog: chip "Nickname", "What should this account be called?", the email, org and plan dim under it ("work@example.com, Acme, Team plan"; the plan only for the session's own account, #1156), a text field, Save and Skip (Esc skips) (over a dim line pointing at /accounts rename, and a question in the band) | nickname round |
 
 Built (#659), with what the rounds and the spec left to the build, each taken from a rendering or
@@ -5759,8 +5992,9 @@ the spec rather than chosen afresh, and open to Dan changing:
 - Reset times are in the Mac's own time zone: a time alone when the reset falls today ("6:40 PM"),
   else the weekday and time ("Thu 9 AM"), minutes left out on the hour, as every round drew them.
   Each time uses the offset in force at that instant, so a reset after a clock change is not an
-  hour off; a time zone that cannot be read shows UTC and says so. The age is in its largest unit
-  ("2h", "14m", "<1m").
+  hour off; a time zone that cannot be read shows UTC and says so. The time the figures were read
+  is written the same way, and a time six days back or more is a date ("Sep 27, 3:09 PM", with its
+  year when that is not this one), since a weekday alone would read as this week's.
 - An account with no nickname is named by its email and org: "work@example.com (Acme)" in the card
   and "work@example.com, Acme" under the dialog's question, as the rounds drew each.
 - The dialog is a pane the mod draws, opened as a dialog (focused, Esc closes it, toasts wait),
@@ -5803,7 +6037,7 @@ the spec rather than chosen afresh, and open to Dan changing:
   written or read. Writes go through `gh api`'s contents PUT over the sha the file was read at, so a
   stale write is refused rather than overwriting; a refused write reads the file again and merges,
   up to three times, never forcing. The file is rewritten only when a figure moved as the card shows
-  it (the whole percent left, or a reset time), an account is new or changed, or its newest reading
+  it (the whole percent used, or a reset time), an account is new or changed, or its newest reading
   is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
   percent, rather than the tenth the engine reports, keeps writes near one per point of use: a 5
   hour window used from empty to full is about a hundred writes per Mac on that account, against a
@@ -5911,6 +6145,105 @@ Not settled by any round, built so the spec holds, and each an open question for
   account recovers and runs low again in the same session.
 - **/accounts rename** with no name renames this session's account; with a name (a nickname or an
   email) it renames that one.
+
+### Which account a figure is filed under, and which of two figures stands (#3979), built 2026-11-30
+
+Where this differs from the entries above (the measurement as the recorder, the live reading, the
+merge), this wins.
+
+The fault: Claude Code holds one set of rate limits for the whole process, a reply names no account,
+and the only account a mod can read is the login file's. The mod filed each measurement under the
+account it had last seen the session on, so limits reported to one account could be filed under
+another when the sign in changed around a request. The merge then kept such a figure, because a
+later reset time or a higher use won whatever the time read.
+
+- **Filing** (`hooks/replies.ts`, pure, and its wiring in `hooks/register.tsx`). There is no
+  `session.measure` hook and no read at session start. At each step of a loop (the main conversation
+  or one subagent: a turn's start, a tool result stored, a turn's end) the mod reads the limits
+  Claude Code holds. They are filed only when all of this holds: they differ from the limits held
+  when that loop's previous request went; that request and every other request under way were sent
+  after the mod last saw the account change; they differ from the figures already stored; and the
+  login file, read once more at that moment, names the same account. Anything else files nothing. A
+  figure is dated by when its request went, which is never later than the reply that reported it.
+  By a step the reply before it is whole, so the rule does not depend on where in a reply Claude
+  Code takes its limits in, and a request refused at the limit, which has no reply row, is covered
+  by its turn's end. A loop silent for 15 minutes is taken as over.
+- **Which figure stands** (`newer` and `combine` in `hooks/store.ts`). Per account and window, the
+  figure read later stands, whatever the figures say. Only two figures read at the same instant are
+  judged by what they hold: the later reset (resets within a minute are one window), then the higher
+  use. The same figures read again keep the time they were first read.
+- **Saved figures are dropped once.** The readings file is version 2. A version 1 file may hold
+  figures filed under the wrong account, and nothing in it tells them apart, so it is read as its
+  accounts without their figures, and a Mac rewrites its own once as version 2. The build before
+  this one refuses a version 2 file and never writes over it, so no old figure can come back.
+- **Accepted costs** (Dan, 2026-11-30). A session still running the old build on a Mac whose file
+  has moved to version 2 says once that it cannot save. A Mac not yet updated names an updated
+  Mac's readings as unavailable until it updates. Everything else errs toward filing less: the first
+  reply after a sign in change may go unfiled, figures equal to the ones held before are not filed
+  until they move, nothing is filed while a request from before the change is still under way, and
+  the card appears at the next step of a turn rather than at the moment of a measurement.
+- **Not covered**, because no event reaches a mod for it: a request of no loop (a background call),
+  a request under way when the mod loads whose loop has not been heard from, and a sign in that
+  changes to another account and back inside one request.
+- **Not measured**: where in a reply Claude Code takes its limits in, whether a refusal at the limit
+  carries limits at all, and whether `turn.complete` fires for every loop that is cut off (the 15
+  minute rule covers that case if it does not).
+- The board helper (`bin/board-core.ts`) reads the same files through the same `parseMacFile` and
+  `merge`, so it shows no version 1 figure either, and the nicknames path has one home,
+  `nicknamesPath` in `hooks/store.ts`.
+
+### The card in percent used, the Fable week, and one judgment of room (#3979), built 2026-11-30
+
+Where this differs from the entries above, this wins.
+
+- **The figures line** (`figures` in `hooks/room.ts`) is the settled one: each limit that has a
+  figure as "N% of 5 hour used", "N% of week used" and "N% of Fable week used", then "as of" and
+  the clock time the oldest of those figures was read. The percent is `usedOf` in `hooks/board.ts`,
+  the one every surface shows: rounded as the status line rounds it, and 0% once the limit's reset
+  has passed. The line holds no reset time. A limit with no figure has no part on the line.
+- **One list of limits.** `WINDOWS` in `hooks/board.ts` (5 hour, week, Fable week) is walked by the
+  card, by the merge of two readings and by the rule for when a reading is written. The Fable week
+  never raises the card, and a session's own limits never carry one (Claude Code documents the
+  kinds `five_hour`, `seven_day` and `spend_limit` for them), so a Fable figure reaches the card
+  only from a reading that holds one. Nothing writes one yet: the lookups that will are not built.
+- **One judgment of room** (`judgment` and `hasRoom` in `hooks/board.ts`). The board's order and
+  the card's offer ask the same question of an account: not read for more than 8 days; no figure
+  at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
+  The card offers only an account with room by that judgment, and asks one thing more of it: more
+  room than the account in use on each limit that raised the card. A limit with no figure is not
+  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone.
+- **The board's order with a limit never read** (`rank` and `order` in `hooks/board.ts`). An
+  account with a limit that has no figure is still "a limit never read": it says so, and it sits
+  below every account with room on every limit and above the accounts at a limit. Inside that
+  group the order is the one the accounts with room have: accounts to use first, the soonest
+  weekly reset first, then the most room first, then name. Room and the use first flag are judged
+  on the limits that were read, so an account whose week resets within 24 hours under half used is
+  flagged even when another of its limits has no figure, and it leads its own group and is not
+  lifted into the one above. An account with no figure at all is never flagged. Nothing reads a
+  Fable week yet, so until the lookups exist every account read in the last 8 days and at no limit
+  is in that group, shown with the Fable week never read, and ranked most room first.
+- **The no room card's wording**, none of it drawn in a design round and all of it open to Dan
+  changing. The lead says "No other account has room" only when no other account has room by that
+  judgment. When one has room and no more of it than this account, it says "No other account has
+  more room", so the card never calls an account full that the board shows with room. An account
+  not read for more than 8 days is never offered and is named on the second line, in the words the
+  account limits widget uses for it: "Old was last seen Sep 25, 7:09 AM and may have room". The
+  limit whose reset comes first is named as the figures line names it ("5 hour", "week", "Fable
+  week").
+- **A reply row stored after its loop ended** (`hooks/replies.ts`) starts no request record: every
+  request follows a step, and a row with no step before it left a record of no known account that
+  held every loop's figures back for 15 minutes. This relies on Claude Code sending no request for
+  a loop after its `turn.complete` without a `turn.start` or a tool result first, which was read
+  from the events and not measured in a real session.
+- **The status line** (`payload/mods/status-bar/statusline.sh`) shows a limit whose reset has
+  passed as 0%, as the card and the board do, where it showed the last figure it was given.
+- **No sign in in the board or beside it** (`bin/board-core.ts`, `bin/board.ts`). A problem's text
+  can quote what failed, gh's own error among it, and a problem is written to board.json. Each
+  problem is recorded through `withoutSignIn`: one whose text holds a sign in has its reason
+  replaced by "the reason was withheld because it held a sign in (a GitHub token)", naming the
+  shape and never the value. The write itself (`writeWhole`) refuses any text that still carries
+  one, so nothing is written and the last board stands. What the helper prints goes through the
+  same check a line at a time, since the app keeps that output in a log.
 
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 
@@ -6025,6 +6358,20 @@ facts and the bar are unchanged.
   for itself (decision 8); its call id goes in a set so `tool.check` does not judge it again, the
   shape the design round guard uses. A query asked with no call id runs nothing and is passed, and
   so is a subagent edit with no call id, which names nothing a decision could be taken under.
+- **A subagent's held command says what to hand back (#3856).** A subagent decides its own holds,
+  but an orchestrated agent's brief keeps a hold on a command for the main session, and the hold
+  said only how to decide, so such an agent stopped with nothing to hand over. The refusal of a
+  subagent's Bash command now ends by saying that an agent whose brief does not let it decide
+  neither decides nor sends the command another way, and hands back the command, the call's id and
+  the reason (`handBack` in `rules.ts`). The decide tool still takes a decision only from the agent
+  the call was held for, so the main session runs the command itself, deciding the hold on its own
+  call, or tells the agent it may decide. The sentence changes nothing about which command is
+  held (the same issue's other half, names of mods after the folder of `tools/check-mods.sh`, does,
+  and is in the README's account of the scripts let through by name). A script
+  handed a checkout to read and a scratch folder to write into stays held: the reader gives a
+  python or node program's write named by an argument with no word of which argument names it, so
+  reading the script cannot show the checkout is only read. One that only reads and prints, its
+  output sent to a file by the command, is read as writing nothing and runs (#2920).
 - **A shell write (#2142).** A Bash command is judged at the same two points, by what
   `$.modkit.writes` says it writes, read through `shellTargets` in `rules.ts`: a redirect, a copy or
   an in place edit, an emptying, git writing a path, a script's file arguments, and an inline
@@ -6289,6 +6636,73 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
+- **What does not hold the box** (#3864). The finish is the session's judgement, and a session
+  that counts what it cannot do as its own unfinished work never shows the box. So the tool's
+  description names what does not hold it: a step only Dan can take (a draft he sends, a command he
+  types, a setting he changes), a check `/check-later` has put on the To Do list, and work he
+  declined in a picker. An open step on the steps card holds the box only while the session has
+  work of its own waiting behind that step; a step that is Dan's alone holds nothing. The tool
+  refuses for none of this, because only the session can tell whose a step is, and its refusals
+  for what can be read stay as they are. The words are one constant (`NOT_HELD` in `hooks/box.ts`).
+  The SESSION REFLECTION's last line names the same three things in Dan's voice, without the
+  setting; the rule for a step on the steps card is in the description alone.
+- **Parked work is still the session's** (#3864, its second review). Since no code tells whose a
+  step is, a session could pin a step for something it could do itself, or put it on the To Do
+  list with `/check-later`, and then call the tool with only "Dan's" steps and "scheduled" checks
+  left. So the description and the reflection's last line both end the list with one sentence:
+  work the session could do itself now is still its own, and holds the box, when it has pinned it
+  as a step or put it on the To Do list. It is a rule in a prompt, like the list it closes: the
+  tool reads neither whose a step is nor what a To Do row is for, and no test can show how a
+  session reads the words. The issue review's last step carries neither the list nor this
+  sentence, since its file is at its size limit; the reflection is handed over in every turn the
+  issue review is.
+- **A box held back is said** (#3864). A session that holds the box for work of its own says in one
+  line what the box waits on, on the turn it first holds it and again only when that changes. With
+  silence, a box held on purpose and a box forgotten look the same to Dan; said every turn, the
+  line would be noise. The words are one constant (`HELD_SAY` in `hooks/box.ts`) that the tool's
+  description is built from, and both end of turn review instructions ask for the line too, once
+  and again on a change. It is a rule in a prompt: nothing reads whether the line was written, and
+  a session that has been compacted may say it once more.
+- **A steps card worked through** (#3864). The end of turn review asks for the box while a card's
+  steps are still open, so the turn the last step is recorded on is often the one the work
+  finishes on, after that review has run. Manual steps keeps a record in its state (`emptied`)
+  when the session's `steps_done` verdict finishes the last open step of a card: when, and how
+  many of the card's steps were done in this session and were the session's own. At the main
+  conversation's turn end, with no `/goal` set and no met goal's box still to be shown, the goal
+  box asks the session once for each such record whether the work is finished. The prompt is the
+  goal box's, and it leaves through the one function every prompt for the box leaves through
+  (`leave`, #3843), so the end of turn review is weighed for it as for the rest. It is the turn
+  end's one prompt: where the later ask, the message after a refused call or the question about
+  shipped work is sent, the record is spent with it, and where one of them was tried and did not
+  enter, the record waits for the turn end that sends it. Nothing is sent, and the record is
+  spent, when no step was done in this session (a card whose steps were all taken off undone
+  finished nothing), when the card emptied before Dan asked the session for anything, when a box
+  was already shown for the request, when the card emptied before his latest message or before
+  the newest box shown (a record that waited is asked about only under the request it emptied
+  under), when a `/goal` is still set (its own check asks), while a review found unanswered is
+  kept, or after a review of that turn that was handed over once the card had emptied: that
+  review asked for the box with the card gone, and a second ask at the same turn's end gets the
+  one line said twice. A record spent over an unanswered review leaves the request's box owed,
+  as the question about shipped work does: Dan is told in the one line, which says the box is
+  asked for after his next message, and the later ask keeps that promise. The record waits for a
+  later turn end while a met `/goal`'s box is still to be shown, because the call the prompt
+  asks for would show that goal's box in the request's place, and while an agent, a merge, a
+  deploy or an open pull request holds the box, so the prompt is not sent while the tool is
+  known to refuse; the holds are read at the turn's end and the call comes a turn later, so one
+  that appears in between still refuses it. It waits too while a step is open on the steps card,
+  or the card cannot be read: the prompt says every step on the card has been recorded, so manual
+  steps' card is read when it is sent, and a card pinned after the record keeps it back. A
+  record that waits on any of these is weighed against the review only once it clears, so an
+  unanswered review spends nothing and says nothing for it meanwhile, and Dan's next typed
+  message passes it over. That is the side that shows the box less: weighed the other way round,
+  the same record would be spent and its box asked for after his next message. What the prompt
+  reads of manual steps and of the review's record is held
+  to the code that writes it by `tests/test-goal-box-card-prompt-records.sh`. Only a verdict
+  through `steps_done`
+  writes the record. A step another mod finishes or takes off through the noun writes none, which
+  keeps the close this session card, taken off at every turn start, from asking. What this
+  leaves: a card that still holds another mod's step when the session records its own last step
+  does not empty then, and asks nothing when that mod later takes its step off.
 
 ## Not design decisions
 

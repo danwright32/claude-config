@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { ago, card, clockText, effective, fromRateLimits, nameOf, verdict, triggered } from '../hooks/room.ts'
-import type { Account, Reading } from '../hooks/room.ts'
+import { card, clockText, effective, fromRateLimits, nameOf, verdict, triggered } from '../hooks/room.ts'
+import type { Account, Offset, Reading } from '../hooks/room.ts'
 
 // The account room's judgments (#659), pure so each is tested on its own. The cases are the ones
 // Dan gave in the spec (98% against 95% weekly, 99% against 98% 5 hour) and the settled wording
@@ -37,6 +37,10 @@ test('rate limit windows become a reading, the reset as milliseconds, other wind
   expect(fromRateLimits([{ kind: 'five_hour', percentUsed: 40, resetsAt: 'soon' }], NOW)).toEqual({ takenAt: NOW, five: { used: 40, resetsAt: null } })
 })
 
+test("a session's own limits name no Fable week, so a window is never read as one by a name that only looks like it", () => {
+  expect(fromRateLimits([{ kind: 'fable', percentUsed: 20 }, { kind: 'seven_day_fable', percentUsed: 20 }, { kind: 'weekly_scoped', percentUsed: 20 }], NOW)).toBeUndefined()
+})
+
 test('a saved reading whose reset has passed counts as 0% for that limit', () => {
   expect(effective({ used: 99, resetsAt: NOW - 1 }, NOW)).toBe(0)
   expect(effective({ used: 99, resetsAt: NOW + 1 }, NOW)).toBe(99)
@@ -51,6 +55,12 @@ test('the trigger is 95% on the 5 hour limit or 90% on the weekly one, and not b
   expect(triggered(reading(10, 89.9), NOW)).toEqual([])
   expect(triggered(reading(96, 91), NOW)).toEqual(['five', 'week'])
   expect(triggered(undefined, NOW)).toEqual([])
+})
+
+test('the Fable week never raises the card, even full', () => {
+  const r: Reading = { ...reading(10, 10), fable: { used: 100, resetsAt: NOW + 4 * DAY } }
+  expect(triggered(r, NOW)).toEqual([])
+  expect(verdict(account('here', 'This', r), [account('work', 'Work', reading(1, 1))], NOW).kind).toBe('none')
 })
 
 test('98% weekly here: an account at 95% weekly has more room and qualifies (no fixed cutoff)', () => {
@@ -79,6 +89,29 @@ test('a reading past its weekly reset counts as full room and qualifies', () => 
   expect(v.kind === 'room' && v.best.id).toBe('work')
 })
 
+test('an account not read for more than 8 days is never offered, whatever its figures say, and is named with when it was last read (R19)', () => {
+  const here = account('here', 'This', reading(10, 95))
+  // Read 9 days ago, both resets long past: by its figures alone it is empty.
+  const work = account('work', 'Work', reading(10, 99, NOW - 9 * DAY, NOW - 8 * DAY, NOW - 2 * DAY))
+  const v = verdict(here, [work], NOW)
+  expect(v.kind).toBe('no-room')
+  expect(v.kind === 'no-room' && v.stale).toEqual([{ account: work, since: NOW - 9 * DAY }])
+  // One window read since keeps it in the running, as the board reads an account by its newest window.
+  const fresh = account('work', 'Work', { ...reading(10, 99, NOW - 9 * DAY, NOW - 8 * DAY, NOW - 2 * DAY), five: { used: 10, resetsAt: NOW + HOUR, takenAt: NOW - HOUR } })
+  expect(verdict(here, [fresh], NOW).kind).toBe('room')
+})
+
+test('an account with a limit that shows as 100% is not offered, on the limit that raised the card or any other, the Fable week included (R16)', () => {
+  const here = account('here', 'This', reading(10, 95))
+  // 99.6 shows as 100% everywhere, so the board ranks the account at a limit.
+  expect(verdict(here, [account('work', 'Work', reading(99.6, 20))], NOW).kind).toBe('no-room')
+  expect(verdict(here, [account('work', 'Work', reading(99.4, 20))], NOW).kind).toBe('room')
+  const fullFable: Reading = { ...reading(10, 20), fable: { used: 100, resetsAt: NOW + 4 * DAY } }
+  expect(verdict(here, [account('work', 'Work', fullFable)], NOW).kind).toBe('no-room')
+  const someFable: Reading = { ...reading(10, 20), fable: { used: 60, resetsAt: NOW + 4 * DAY } }
+  expect(verdict(here, [account('work', 'Work', someFable)], NOW).kind).toBe('room')
+})
+
 test('among those that qualify, the most weekly room wins', () => {
   const here = account('here', 'This', reading(96, 50))
   const v = verdict(here, [account('a', 'A', reading(10, 60)), account('b', 'B', reading(80, 20)), account('c', 'C', reading(5, 40))], NOW)
@@ -96,6 +129,14 @@ test('no account qualifies: the soonest reset across every account, this one inc
   if (v.kind !== 'no-room') return
   expect(v.soonest).toEqual({ account: here, limit: 'five', at: NOW + 3 * HOUR })
   expect(v.unread.map(a => a.id)).toEqual(['side'])
+  expect(v.stale).toEqual([])
+})
+
+test("the soonest reset can be a Fable week's", () => {
+  const here = account('here', 'This', reading(64, 91, NOW - HOUR, NOW + 3 * HOUR, NOW + 2 * DAY))
+  const work = account('work', 'Work', { ...reading(20, 95, NOW - HOUR, NOW + 5 * HOUR, NOW + 4 * DAY), fable: { used: 100, resetsAt: NOW + HOUR } })
+  const v = verdict(here, [work], NOW)
+  expect(v.kind === 'no-room' && v.soonest).toEqual({ account: work, limit: 'fable', at: NOW + HOUR })
 })
 
 test('an account is named by its nickname, else its email and org', () => {
@@ -126,25 +167,68 @@ test('a time zone that could not be read shows the time in UTC and says so, neve
   expect(clockText(Date.UTC(2026, 9, 8, 13, 0), NOW, null)).toBe('Thu 1 PM UTC')
 })
 
-test('the age of a reading in its largest unit', () => {
-  expect(ago(30_000)).toBe('<1m')
-  expect(ago(14 * MIN)).toBe('14m')
-  expect(ago(2 * HOUR + 59 * MIN)).toBe('2h')
-  expect(ago(3 * DAY)).toBe('3d')
+test('a time six days back or more carries its date, and its year when that differs, so a weekday never names the wrong week (R1)', () => {
+  // Monday 13:00 UTC, 5 days 23 hours before now: the weekday still names one day only.
+  expect(clockText(NOW - 6 * DAY + HOUR, NOW, ET)).toBe('Mon 9 AM')
+  // Six days back is last Monday, which a reader on a Sunday could take for tomorrow's.
+  expect(clockText(NOW - 6 * DAY, NOW, ET)).toBe('Sep 28, 8 AM')
+  expect(clockText(NOW - 9 * DAY - 51 * MIN, NOW, ET)).toBe('Sep 25, 7:09 AM')
+  expect(clockText(Date.UTC(2025, 11, 31, 19, 9), NOW, ET)).toBe('Dec 31 2025, 3:09 PM')
+  expect(clockText(NOW - 9 * DAY, NOW, null)).toBe('Sep 25, 12 PM UTC')
+  // A reset is ahead, and the furthest one is a week off: it keeps its weekday.
+  expect(clockText(NOW + 7 * DAY - MIN, NOW, ET)).toBe('Sun 7:59 AM')
 })
 
 type Line = ({ text?: string; color?: string; button?: string; label?: string } | { divider: true })[] | { divider: true }
 const text = (lines: Line[]) => lines.map(l => (Array.isArray(l) ? l.map(p => ('text' in p ? p.text : 'label' in p ? `[ ${p.label} ]` : '')).join('') : '---'))
 
-test('the card naming the best account: amber lead with Switch and Dismiss, then room left, resets and age', () => {
-  const here = account('here', 'This', reading(10, 95))
-  const work = account('work', 'Work', reading(12, 30, NOW - 2 * HOUR, Date.UTC(2026, 9, 4, 22, 40), Date.UTC(2026, 9, 8, 13, 0)))
-  const v = verdict(here, [work], NOW)
-  const c = card({ verdict: v, phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] })
+// Frame f1 of the settled design (docs/design/3979-account-room-card-used.html): Side, its figures
+// read at 3:09 PM, on a card drawn at 5:00 PM New York time.
+const EVENING = Date.UTC(2026, 9, 4, 21, 0)
+const READ = Date.UTC(2026, 9, 4, 19, 9)
+const sideAt = (takenAt: number, more: Partial<Reading> = {}): Account =>
+  account('side', 'Side', { takenAt, five: { used: 12, resetsAt: EVENING + 3 * HOUR }, week: { used: 35, resetsAt: EVENING + 4 * DAY }, ...more })
+const drawn = (best: Account, now = EVENING, offset: Offset = ET) => {
+  const here = account('here', 'This', { takenAt: now - MIN, five: { used: 10, resetsAt: now + HOUR }, week: { used: 95, resetsAt: now + DAY } })
+  return card({ verdict: verdict(here, [best], now), phase: { kind: 'idle' }, now, offset, unavailable: [] })
+}
+const figuresOf = (best: Account, now = EVENING, offset: Offset = ET) => text(drawn(best, now, offset).lines as Line[])[1]
+
+test('the card naming the best account: amber lead with Switch and Dismiss, then each limit as percent used, the Fable week named, no reset times, and the clock time the figures were read (Requirement 2.1)', () => {
+  const c = drawn(sideAt(READ, { fable: { used: 20, resetsAt: EVENING + 5 * DAY } }))
   expect(c.frame).toEqual({ kind: 'box' })
-  expect(text(c.lines as Line[])).toEqual(['This account is low. Work has room  [ Switch ] [ Dismiss ]', '88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago'])
+  expect(text(c.lines as Line[])).toEqual(['This account is low. Side has room  [ Switch ] [ Dismiss ]', '12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM'])
   const lead = (c.lines[0] as { text?: string; color?: string }[])[0]
   expect(lead).toMatchObject({ color: 'warning' })
+})
+
+test('a reading with no Fable figure draws no Fable part on the card', () => {
+  expect(figuresOf(sideAt(READ))).toBe('12% of 5 hour used · 35% of week used · as of 3:09 PM')
+  expect(figuresOf(account('side', 'Side', { takenAt: READ, week: { used: 35, resetsAt: null } }))).toBe('35% of week used · as of 3:09 PM')
+})
+
+test('the card always gives the clock time its figures were read: a minute ago, over 90 minutes ago, on an earlier day and over a week back (R1)', () => {
+  expect(figuresOf(sideAt(EVENING - MIN))).toBe('12% of 5 hour used · 35% of week used · as of 4:59 PM')
+  // 111 minutes old.
+  expect(figuresOf(sideAt(READ))).toBe('12% of 5 hour used · 35% of week used · as of 3:09 PM')
+  expect(figuresOf(sideAt(READ - DAY))).toBe('12% of 5 hour used · 35% of week used · as of Sat 3:09 PM')
+  expect(figuresOf(sideAt(READ - 7 * DAY))).toBe('12% of 5 hour used · 35% of week used · as of Sep 27, 3:09 PM')
+  // A time zone that could not be read is said, never passed off as local.
+  expect(figuresOf(sideAt(READ), EVENING, null)).toBe('12% of 5 hour used · 35% of week used · as of 7:09 PM UTC')
+})
+
+test("the card's time is its oldest figure's, so one window read since never makes the others look fresh (R1)", () => {
+  const laterWeek = sideAt(READ, { week: { used: 35, resetsAt: EVENING + 4 * DAY, takenAt: EVENING - MIN } })
+  expect(figuresOf(laterWeek)).toBe('12% of 5 hour used · 35% of week used · as of 3:09 PM')
+  const earlierFive = sideAt(EVENING - MIN, { five: { used: 12, resetsAt: EVENING + 3 * HOUR, takenAt: READ } })
+  expect(figuresOf(earlierFive)).toBe('12% of 5 hour used · 35% of week used · as of 3:09 PM')
+})
+
+test('on the card a limit whose reset has passed reads 0% used, and a figure is rounded as every other surface rounds it (R3, R14)', () => {
+  expect(figuresOf(sideAt(READ, { five: { used: 88, resetsAt: EVENING - 1 } }))).toBe('0% of 5 hour used · 35% of week used · as of 3:09 PM')
+  // Halves go to the even percent, as the status line's printf does.
+  const halves = sideAt(READ, { five: { used: 12.5, resetsAt: null }, week: { used: 35.5, resetsAt: null }, fable: { used: 20.4, resetsAt: null } })
+  expect(figuresOf(halves)).toBe('12% of 5 hour used · 36% of week used · 20% of Fable week used · as of 3:09 PM')
 })
 
 test('while Switch works the lead is the progress with elapsed seconds, and the buttons go', () => {
@@ -184,14 +268,42 @@ test('the no room card: amber lead with Dismiss, then the soonest reset and the 
   const here = account('here', 'This', reading(64, 91, NOW - HOUR, Date.UTC(2026, 9, 4, 22, 40), NOW + 2 * DAY))
   const v = verdict(here, [account('work', 'Work', reading(20, 95, NOW - HOUR, NOW + 20 * HOUR, NOW + 4 * DAY)), account('side', 'Side')], NOW)
   const c = card({ verdict: v, phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] })
-  expect(text(c.lines as Line[])).toEqual(['This account is low. No other account has room  [ Dismiss ]', "This account's 5h resets first, at 6:40 PM · Side has no reading yet and may have room"])
+  // Work shows 20% and 95% used: it has room, and no more of it than this account on the week.
+  expect(text(c.lines as Line[])).toEqual(['This account is low. No other account has more room  [ Dismiss ]', "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room"])
+})
+
+test('the no room lead says no other account has room only when none has it by the judgment the board ranks with, and that none has more room when one has (R16)', () => {
+  const here = account('here', 'This', reading(64, 91))
+  const lead = (others: Account[]) => text(card({ verdict: verdict(here, others, NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] }).lines as Line[])[0]
+  const roomy = account('work', 'Work', reading(20, 95))
+  const full = account('full', 'Full', reading(100, 20))
+  const old = account('old', 'Old', reading(10, 20, NOW - 9 * DAY, NOW - 8 * DAY, NOW - 2 * DAY))
+  expect(lead([roomy])).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  expect(lead([full, roomy, old])).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  // At a limit, never read, and not read for 8 days: none of them has room the board would rank.
+  expect(lead([full, account('side', 'Side'), old])).toBe('This account is low. No other account has room  [ Dismiss ]')
+  expect(lead([])).toBe('This account is low. No other account has room  [ Dismiss ]')
+  // An account with room and no figure for the limit that raised the card cannot be shown to have more.
+  expect(lead([account('work', 'Work', reading(20, undefined))])).toBe('This account is low. No other account has more room  [ Dismiss ]')
+  const v = verdict(here, [full, roomy, old], NOW)
+  expect(v.kind === 'no-room' && v.withRoom.map(a => a.id)).toEqual(['work'])
+})
+
+test('the no room card names an account not read for more than 8 days as last seen then, in the widget row\'s own words, never as one with no room (R19)', () => {
+  const here = account('here', 'This', reading(64, 91, NOW - HOUR, Date.UTC(2026, 9, 4, 22, 40), NOW + 2 * DAY))
+  const old = account('old', 'Old', reading(10, 20, NOW - 9 * DAY - 51 * MIN, NOW - 8 * DAY, NOW - 2 * DAY))
+  const c = card({ verdict: verdict(here, [old, account('side', 'Side')], NOW), phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] })
+  expect(text(c.lines as Line[])).toEqual([
+    'This account is low. No other account has room  [ Dismiss ]',
+    "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room · Old was last seen Sep 25, 7:09 AM and may have room",
+  ])
 })
 
 test("another account's reset coming first is named by that account", () => {
   const here = account('here', 'This', reading(10, 95, NOW - HOUR, NOW + 4 * HOUR, NOW + 2 * DAY))
   const v = verdict(here, [account('work', 'Work', reading(100, 20, NOW - HOUR, NOW + HOUR, NOW + 3 * DAY))], NOW)
   const c = card({ verdict: v, phase: { kind: 'idle' }, now: NOW, offset: ET, unavailable: [] })
-  expect(text(c.lines as Line[])[1]).toBe("Work's 5h resets first, at 9 AM")
+  expect(text(c.lines as Line[])[1]).toBe("Work's 5 hour resets first, at 9 AM")
 })
 
 test("an unreadable other Mac's readings are named as unavailable, never dropped", () => {

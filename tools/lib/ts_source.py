@@ -34,12 +34,20 @@ As a command:
       Prints, one per line as <file>:<line><TAB><what>, each wait on real time in the mod's tests: a
       setTimeout or setInterval whose delay is not a number at or under REAL_WAIT_FLOOR_MS, Bun.sleep,
       Atomics.wait, or timers taken from timers/promises (#1789). Exit 1 when a file cannot be read.
+  ts_source.py unanswered-readers <mod dir>
+      Prints, one per line as <file>:<line><TAB><what>, each pattern or search text in the mod's
+      hooks that picks out the words Claude Code fails a call to another mod's noun in when no
+      answer came (#3673). Exit 1 when a file cannot be read.
   ts_source.py guard-catches <mod dir> [mod-kit's hooks/hold.ts]
       Prints, one per line as <file>:<line><TAB><why>, each tool.call or tool.check hook of the mod
       that does not end in a catch built by mod-kit's hooks/hold.ts (#3655), then always a last line
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
+  ts_source.py uncounted-patterns <mod dir>
+      Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
+      file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
+      files under the rule. Exit 1 when a file cannot be read.
 """
 import os
 import re
@@ -691,6 +699,196 @@ def real_waits(mod):
     return found, failed
 
 
+# A mod reading by itself that a call to another mod's noun went unanswered (claude-config#3673).
+# Claude Code fails such a call in the words "<noun>: <mod> did not answer within <n>ms", and which
+# failure is asked again, and how often in one call, is decided once, in mod-kit's hooks/reask.ts.
+# Told by trying, never by one spelling: every pattern and every search text in a mod's hooks is
+# tried against that sentence and against other sentences that share its words. One that finds
+# Claude Code's sentence and none of the others picks it out, however it is spelled. What this does
+# not follow: text built at run time (a template with ${}, a join, a variable that is not a const of
+# the same file holding plain text), and a comparison with === against the whole sentence.
+UNANSWERED_SAID = (
+    "$.modkit.workingTree: mod-kit did not answer within 10000ms",
+    "collision-guard: $.sessions.list: session-registry did not answer within 10000ms",
+)
+# Sentences a matcher may find without reading that failure: the same failure line with those words
+# taken out, a person who did not answer, a time limit that is not a call to a mod, and the words
+# Claude Code fails a stopped hooks worker in.
+UNANSWERED_NOT = tuple(s.replace("did not answer within", "failed after") for s in UNANSWERED_SAID) + (
+    "Dan did not answer: the dialog closed by itself while he was away",
+    "it settled within the hour",
+    "no answer to a heartbeat within 5000ms: the hooks worker is wedged",
+)
+# A call that searches text: its first argument is what is searched for. The first group names a
+# call whose text argument is read as a pattern, the second one whose text is searched for as written.
+SEARCH_CALL = re.compile(
+    r"(?<![\w$.])(?:new\s+)?(RegExp)\s*\(|\.\s*(?:(match|matchAll|search)|(includes|indexOf|lastIndexOf|startsWith|endsWith|split|replace|replaceAll))\s*\("
+)
+CONST_TEXT = re.compile(r"(?<![\w$.])const\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=")
+JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r?\n)|(.))", re.S)
+JS_ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
+
+
+def _js_text(literal):
+    """What a string literal with no ${} holds, its quotes off and its escapes undone."""
+
+    def undo(m):
+        code = m.group(1) or m.group(2) or m.group(3)
+        if code:
+            return chr(int(code, 16))
+        if m.group(4):
+            return ""
+        return JS_ESCAPED.get(m.group(5), m.group(5))
+
+    return JS_ESCAPE.sub(undo, literal[1:-1])
+
+
+def _text_at(text, kind, a, b, consts):
+    """The text the expression text[a:b] holds where that can be read from the source: string
+    literals with no ${} joined by +, in brackets or not, or a const of this file that holds such
+    text. None for anything else."""
+    parts, i, code = [], a, []
+    while i < b:
+        if kind[i] == STRING:
+            # One literal, to its own closing quote: two literals never touch, and a template's
+            # ${ ends the run of string characters before any closing quote is met.
+            q, j = text[i], i + 1
+            while j < b and kind[j] == STRING and text[j] != q:
+                j += 2 if text[j] == "\\" else 1
+            if q not in "'\"`" or j >= b or kind[j] != STRING or text[j] != q:
+                return None
+            j += 1
+            literal = text[i:j]
+            parts.append(_js_text(literal))
+            i = j
+        else:
+            if kind[i] == CODE and not text[i].isspace():
+                code.append(text[i])
+            i += 1
+    spelled = "".join(code)
+    if parts and not spelled.strip("+()"):
+        return "".join(parts)
+    if not parts and IDENT.fullmatch(spelled):
+        return consts.get(spelled)
+    return None
+
+
+def _first_argument(code, open_at):
+    """The span of the first top level argument of the call whose ( is at open_at, or None."""
+    end = closing(code, open_at)
+    if end is None:
+        return None
+    depth = 0
+    for j in range(open_at + 1, end - 1):
+        c = code[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "," and depth == 0:
+            return open_at + 1, j
+    return open_at + 1, end - 1
+
+
+def _as_python(source, flags):
+    """A JavaScript pattern compiled as near as Python reads it, or None where it cannot."""
+    source = re.sub(r"\(\?<(?![=!])", "(?P<", source).replace("\\/", "/")
+    opts = (re.I if "i" in flags else 0) | (re.S if "s" in flags else 0) | (re.M if "m" in flags else 0)
+    try:
+        return re.compile(source, opts)
+    except (re.error, OverflowError, RecursionError):
+        return None
+
+
+# For a pattern Python cannot compile: the sentence's own words, in order and close together.
+UNANSWERED_SPELLED = re.compile(r"answer.{0,12}within", re.I | re.S)
+
+
+def _picks_unanswered(found):
+    """Whether a matcher finds Claude Code's sentence for a call left unanswered and none of the
+    sentences that only share its words. found(sentence) says whether the matcher finds one."""
+    return any(found(s) for s in UNANSWERED_SAID) and not any(found(s) for s in UNANSWERED_NOT)
+
+
+def unanswered_readers(mod):
+    """Each place a mod's hooks pick out, by a pattern or a search of their own, Claude Code's words
+    for a call to another mod left unanswered, as <file>:<line><TAB><what> (claude-config#3673), and
+    a file that cannot be read as <file><TAB>cannot be read: why. Copies of mod-kit's files (any
+    folder named mod-kit) are mod-kit's own."""
+    hooks = os.path.join(mod, "hooks")
+    found, failed = [], 0
+    if not os.path.isdir(hooks):
+        return found, failed
+    for top, dirs, files in os.walk(hooks):
+        dirs[:] = sorted(x for x in dirs if x not in ("node_modules", "mod-kit"))
+        for f in sorted(files):
+            if not f.endswith(SOURCE) or f.endswith(".d.ts"):
+                continue
+            path = os.path.join(top, f)
+            rel = os.path.relpath(path, mod)
+            try:
+                with open(path) as fh:
+                    text = fh.read()
+            except (OSError, UnicodeDecodeError) as e:
+                found.append(f"{rel}\tcannot be read: {e}")
+                failed = 1
+                continue
+            jsx = is_jsx(path)
+            kind = kinds(text, jsx)
+            code = "".join(c if kind[i] == CODE or c == "\n" else " " for i, c in enumerate(text))
+            line_of = lambda i: text.count("\n", 0, i) + 1
+            hits = {}
+            # A pattern written in place, wherever it is used.
+            i, n = 0, len(text)
+            while i < n:
+                if kind[i] != REGEX:
+                    i += 1
+                    continue
+                j = i
+                while j < n and kind[j] == REGEX:
+                    j += 1
+                literal = text[i:j]
+                close = literal.rfind("/")
+                source, flags = literal[1:close], literal[close + 1 :]
+                pattern = _as_python(source, flags)
+                if pattern is None:
+                    if UNANSWERED_SPELLED.search(source):
+                        hits.setdefault(line_of(i), "a pattern naming the words Claude Code fails an unanswered call in")
+                elif _picks_unanswered(lambda s: pattern.search(s) is not None):
+                    hits.setdefault(line_of(i), "a pattern that picks out the words Claude Code fails an unanswered call in")
+                i = j
+            # Text held by a const of this file, for a search that names the const.
+            consts = {}
+            for m in CONST_TEXT.finditer(code):
+                end = m.end()
+                depth = 0
+                while end < n and not (depth == 0 and code[end] in ";\n"):
+                    depth += (code[end] in "([{") - (code[end] in ")]}")
+                    end += 1
+                held = _text_at(text, kind, m.end(), end, {})
+                if held is not None:
+                    consts[m.group(1)] = held
+            # Text handed to a search, as a pattern or as written.
+            for m in SEARCH_CALL.finditer(code):
+                span = _first_argument(code, m.end() - 1)
+                if span is None:
+                    continue
+                said = _text_at(text, kind, span[0], span[1], consts)
+                if said is None or not said:
+                    continue
+                name = m.group(1) or m.group(2) or m.group(3)
+                if m.group(3):
+                    picks = _picks_unanswered(lambda s: said in s)
+                else:
+                    pattern = _as_python(said, "")
+                    picks = bool(UNANSWERED_SPELLED.search(said)) if pattern is None else _picks_unanswered(lambda s: pattern.search(s) is not None)
+                if picks:
+                    hits.setdefault(line_of(m.start()), f"text handed to {name} that picks out the words Claude Code fails an unanswered call in")
+            for line in sorted(hits):
+                found.append(f"{rel}:{line}\t{hits[line]}")
+    return found, failed
+
+
 # The catch every tool hook ends in (#3655). Claude Code cuts a hook at 10 s of its own time and
 # skips one that throws, and a tool.call or tool.check hook with no catch then lets the call run
 # unjudged. So each such registration ends in one of the catches mod-kit's hooks/hold.ts builds,
@@ -789,7 +987,120 @@ def guard_catches(mod, kit_hold=None):
     return found, read
 
 
+# A file that imports counted() hands every pattern it runs through it, where it runs it, so a test
+# can count the steps each one takes (#3924). Read by use, not by spelling of the pattern: every
+# test or exec call must be made on counted(...), and every string method that takes a pattern must
+# be handed a string or counted(...). A method is read written after a dot or as a string in
+# brackets (X['test']), called directly or as an optional call (?.(), and the pattern's own
+# Symbol.replace, Symbol.split, Symbol.match, Symbol.matchAll and Symbol.search run on it as test
+# does. test or exec run through call, apply or bind must be handed counted(...) as the pattern they
+# run on, and test or exec taken off a pattern without being called (handed to some(), or
+# RegExp.prototype.exec handed to Reflect.apply) is named, since nothing can tell where it runs.
+# What it cannot see (L400): a method taken off by destructuring (const { exec } = X), a method
+# named by a value held in a name (X[name](s)), a string method run through call or apply
+# (String.prototype.replace.call(s, X, '')), or String.prototype.match handed a string, which builds
+# a pattern of its own. It cannot tell a string held in a name from a pattern, so split or
+# replace handed a name, or nothing, is named too: in such a file, write the string where it is
+# handed over.
+COUNTED_IMPORT = re.compile(r"""\bimport\s*\{[^}]*\bcounted\b[^}]*\}\s*from\s*['"][^'"]*\bcounted(?:\.ts)?['"]""")
+_CALLED = r"\s*(?:\?\.\s*)?\("
+RUNS_ON_RECEIVER = re.compile(r"\.\s*(test|exec)" + _CALLED)
+TAKES_A_PATTERN = re.compile(r"\.\s*(match|matchAll|search|replace|replaceAll|split)" + _CALLED)
+# In the view strings stand as underscores, so X['test'] reads X[______]; the name is read from the text.
+NAMED_IN_BRACKETS = re.compile(r"(?:\?\.\s*)?\[\s*(_+)\s*\]" + _CALLED)
+SYMBOL_ON_RECEIVER = re.compile(r"(?:\?\.\s*)?\[\s*Symbol\s*\.\s*(match|matchAll|replace|search|split)\s*\]" + _CALLED)
+RUN_ON_ANOTHER = re.compile(r"\.\s*(test|exec)\s*\.\s*(call|apply|bind)" + _CALLED)
+TAKEN_OFF = re.compile(r"\.\s*(test|exec)\b(?!\s*(?:\?\.\s*)?\()(?!\s*\.\s*(?:call|apply|bind)\b)")
+
+
+def _counted_call(view, a, b):
+    """Whether view[a:b], stripped, is one whole counted(...) call."""
+    text = view[a:b]
+    lead = len(text) - len(text.lstrip())
+    a, b = a + lead, a + len(text.rstrip())
+    m = re.compile(r"counted\s*\(").match(view, a)
+    return bool(m) and (a == 0 or not re.match(r"[\w$.]", view[a - 1])) and closing(view, m.end() - 1) == b
+
+
+def uncounted_patterns(mod):
+    """Each pattern run without counted() in a file of the mod that imports it, as <file>:<line><TAB>
+    <what>, the files under the rule, and 1 when a file could not be read, else 0."""
+    found, under, bad = [], [], 0
+    for path in _sources(mod):
+        rel = os.path.relpath(path, mod)
+        if path.endswith(".d.ts") or "node_modules" in rel.split(os.sep):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            found.append(f"{rel}:1\tcannot be read: {e}")
+            bad = 1
+            continue
+        jsx = is_jsx(path)
+        if not COUNTED_IMPORT.search(strip_comments(text, jsx)):
+            continue
+        under.append(rel)
+        k = kinds(text, jsx)
+        # Strings and patterns stand as a name, comments as blanks, so brackets and receivers still read.
+        view = "".join(c if k[i] == CODE or c == "\n" else (" " if k[i] == COMMENT else "_") for i, c in enumerate(text))
+        line = lambda i: text.count("\n", 0, i) + 1
+        on_receiver = [(m.start(), m.group(1)) for m in RUNS_ON_RECEIVER.finditer(view)]
+        on_receiver += [(m.start(), m.group(1)) for m in SYMBOL_ON_RECEIVER.finditer(view)]
+        given = [(m.start(), m.end() - 1, m.group(1)) for m in TAKES_A_PATTERN.finditer(view)]
+        for m in NAMED_IN_BRACKETS.finditer(view):
+            name = text[m.start(1):m.end(1)].strip("'\"`")
+            if name in ("test", "exec"):
+                on_receiver.append((m.start(), name))
+            elif name in ("match", "matchAll", "search", "replace", "replaceAll", "split"):
+                given.append((m.start(), m.end() - 1, name))
+        for m in RUN_ON_ANOTHER.finditer(view):
+            span = _first_argument(view, m.end() - 1)
+            if span is None or not _counted_call(view, *span):
+                found.append(f"{rel}:{line(m.start())}\t{m.group(1)} is run by {m.group(2)} on a pattern not passed through counted(...)")
+        for m in TAKEN_OFF.finditer(view):
+            found.append(f"{rel}:{line(m.start())}\t{m.group(1)} is taken off a pattern to run elsewhere: run it where it is taken, on counted(...)")
+        for at, name in on_receiver:
+            end = at
+            while end > 0 and view[end - 1].isspace():
+                end -= 1
+            if end > 0 and view[end - 1] == "?":
+                end -= 1
+            opened = None
+            if end > 0 and view[end - 1] == ")":
+                depth = 0
+                for j in range(end - 1, -1, -1):
+                    depth += view[j] == ")"
+                    depth -= view[j] == "("
+                    if depth == 0:
+                        opened = j
+                        break
+            start = opened
+            if start is not None:
+                while start > 0 and re.match(r"[\w$]", view[start - 1]):
+                    start -= 1
+            if start is None or not _counted_call(view, start, end):
+                found.append(f"{rel}:{line(at)}\t{name} runs a pattern not made on counted(...)")
+        for at, paren, name in given:
+            span = _first_argument(view, paren)
+            if span is None:
+                found.append(f"{rel}:{line(at)}\t{name} cannot be read to its end")
+                continue
+            a, b = span
+            if all(k[i] == STRING or text[i].isspace() for i in range(a, b)) and text[a:b].strip():
+                continue
+            if not _counted_call(view, a, b):
+                found.append(f"{rel}:{line(at)}\t{name} is handed a pattern not passed through counted(...)")
+    found.sort(key=lambda s: (s.split(":")[0], int(s.split(":")[1].split("\t")[0])))
+    return found, under, bad
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "uncounted-patterns":
+        lines, under, bad = uncounted_patterns(sys.argv[2])
+        # The last line always lists the files under the rule, so one that drops the import is seen.
+        print("\n".join(lines + ["counted\t" + " ".join(under)]))
+        sys.exit(bad)
     if len(sys.argv) in (3, 4) and sys.argv[1] == "guard-catches":
         lines, read = guard_catches(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
         # The last line is always the count of tool hooks read, so a caller can tell a mod with none
@@ -811,5 +1122,10 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts]", file=sys.stderr)
+    if len(sys.argv) == 3 and sys.argv[1] == "unanswered-readers":
+        lines, bad = unanswered_readers(sys.argv[2])
+        if lines:
+            print("\n".join(lines))
+        sys.exit(bad)
+    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
     sys.exit(2)

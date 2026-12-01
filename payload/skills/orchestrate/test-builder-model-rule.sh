@@ -100,7 +100,7 @@ on_line "puts compliance work on Fable" "$fable_line" 'compliance'
 on_line "narrows Fable to a change to what a control decides or shows" "$fable_line" 'changes what a design, security or compliance control decides or shows'
 on_line "keeps reviews of such a change on Fable" "$fable_line" 'reviews of such a change'
 on_line "sends follow on work that changes neither to Opus or Sonnet" "$fable_line" 'changes neither'
-on_line "names Opus for that follow on work" "$fable_line" 'runs on Opus, or on Sonnet where it needs no judgement'
+on_line "names Opus for that follow on work" "$fable_line" 'runs on Opus, or on Sonnet where it needs no judgment'
 on_line "gives a red check as follow on work" "$fable_line" 'a red check'
 on_line "gives a test flake as follow on work" "$fable_line" 'a test flake'
 on_line "gives finishing a merge or a push as follow on work" "$fable_line" 'finishing a merge or a push'
@@ -149,11 +149,11 @@ fi
 on_line "makes Opus the default for anything not listed" "$opus_line" 'everything else'
 check "the Opus bullet no longer claims design, security or compliance" \
   "$(grep -q -i -E 'design|security|compliance' <<< "$opus_line" && echo "on: $opus_line" || echo ok)"
-on_line "describes Sonnet by what it is for" "$sonnet_line" 'needs no judgement'
+on_line "describes Sonnet by what it is for" "$sonnet_line" 'needs no judgment'
 on_line "lists comment and wording fixes on Sonnet" "$sonnet_line" 'comment or wording fix'
-on_line "lists renames on Sonnet" "$sonnet_line" 'rename or move that changes no behaviour'
+on_line "lists renames on Sonnet" "$sonnet_line" 'rename or move that changes no behavior'
 on_line "lists filling in tests on Sonnet" "$sonnet_line" 'filling in tests for code that already exists'
-on_line "sends a review fix that changes logic or behaviour to Opus" "$sonnet_line" 'review finding that changes logic or behaviour runs on Opus'
+on_line "sends a review fix that changes logic or behavior to Opus" "$sonnet_line" 'review finding that changes logic or behavior runs on Opus'
 on_line "or to Fable where it changes what a control decides or shows" "$sonnet_line" 'Fable where it changes what a design, security or compliance control decides or shows'
 check "the Sonnet bullet no longer offers any fix for a review comment" \
   "$(grep -q -i -F 'fix for a review comment' <<< "$sonnet_line" && echo "on: $sonnet_line" || echo ok)"

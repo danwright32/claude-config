@@ -231,20 +231,129 @@ grep -qE "^[[:space:]]*(.*\\|)?$runner(\\|.*)?\\)[[:space:]]+IMAGE=" "$DIR/run-o
 
 # Every other workflow too (#3297 added the daily mods-on-newest-claude-code.yml): the reasons above
 # hold for any file GitHub runs, and a second workflow is where an unpinned tag would go unread. Its
-# image is the one tests.yml runs on, which the container above reproduces.
+# image is the one tests.yml runs on, which the container above reproduces, or a numbered macOS image:
+# Xcode runs only on macOS, so a workflow that needs it has no Linux image to run on, and its
+# failures are reproduced on a Mac, never in the container. A macOS image carries its number for the
+# reason the Ubuntu one does, and only the plain macos-NN label is taken, so a larger or an Intel
+# runner never arrives under it.
+image_beside_tests(){ # image_beside_tests <workflow> <the image tests.yml names> -> ok, or why not
+  local r why
+  r="$(code_of "$1" | sed -n 's/^[[:space:]]*runs-on:[[:space:]]*//p' | sort -u)"
+  case "$r" in
+    macos-[0-9][0-9]) echo ok ;;
+    "$2") image_named "$1" ;;
+    *)
+      # Two images, a -latest one and no image at all are refused in image_named's own words.
+      why="$(image_named "$1")"
+      [ "$why" = ok ] && why="runs on '$r', a named Ubuntu image but not the one tests.yml names"
+      echo "$why; a workflow beside tests.yml runs on '$2', as tests.yml does, or on a numbered macOS image (macos-NN)" ;;
+  esac
+}
+# A hung job with no timeout-minutes holds its runner for GitHub's default of six hours. Read through
+# the reader test-claude-sync.sh holds every job's minutes with (#210), which also holds each above
+# its suite's own deadline; this asks only that there is one, in the file where the other rules are.
+. "$DIR/../payload/hooks/lib/workflow-job-timeout.sh"
+jobs_bounded(){ # jobs_bounded <workflow> -> ok, or each job with no timeout
+  local out="" n=0 _file job limit
+  while IFS="$(printf '\t')" read -r _file job limit; do
+    [ -n "$job" ] || continue
+    n=$((n + 1))
+    [ "$limit" != NONE ] || out="$out job $job has no timeout-minutes;"
+  done <<JOBS
+$(workflow_job_timeouts "$1")
+JOBS
+  if [ "$n" -eq 0 ]; then echo "no job was found, so nothing was checked"; return; fi
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+# With no concurrency group nothing is canceled or made to wait, so every push to a pull request
+# leaves the run before it holding a runner to its end.
+has_group(){ # has_group <workflow> -> ok, or why not
+  local g
+  g="$(code_of "$1" | awk '/^concurrency:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s' | sed -n 's/^[[:space:]]*group:[[:space:]]*//p')"
+  [ -n "$g" ] && echo ok || echo "no concurrency group, so a superseded run is never canceled or made to wait"
+}
+RULE_ACTIONS="#597 every action in it is pinned to a commit on a supported runtime"
+RULE_IMAGE="#597 its image is the one tests.yml names, or a numbered macOS image"
+RULE_TIMEOUT="#210 every job in it carries a timeout"
+RULE_GROUP="#594 it has a concurrency group"
+RULE_MAIN="#594 it never cancels a run on main"
+# One line per rule, "<rule>\t<ok, or why not>", so the real files and the fixtures below are judged
+# by the same rules and a fixture can be shown to break exactly one of them.
+beside_tests_rules(){ # beside_tests_rules <workflow> <the image tests.yml names>
+  local r
+  r="$(actions_pinned "$1")"; printf '%s\t%s\n' "$RULE_ACTIONS" "${r//$'\n'/ }"
+  r="$(image_beside_tests "$1" "$2")"; printf '%s\t%s\n' "$RULE_IMAGE" "${r//$'\n'/ }"
+  r="$(jobs_bounded "$1")"; printf '%s\t%s\n' "$RULE_TIMEOUT" "$r"
+  r="$(has_group "$1")"; printf '%s\t%s\n' "$RULE_GROUP" "$r"
+  r="$(main_not_cancelled "$1")"; printf '%s\t%s\n' "$RULE_MAIN" "$r"
+}
+
+# A macOS workflow right in every way, then the same file with one thing wrong at a time. Each must
+# be refused by the one rule it breaks and by no other, so accepting a macOS image is seen to change
+# the image rule alone.
+cat > "$TMPROOT/mac-ok.yml" <<'YML'
+name: fixture
+on:
+  pull_request:
+concurrency:
+  group: fixture-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: true
+YML
+only_refusal(){ # only_refusal <workflow> -> "<rule>\t<why>" when exactly one rule refuses it, else how many did
+  local bad n
+  bad="$(beside_tests_rules "$1" "$runner" 2>&1 | awk -F'\t' '$2 != "ok"')"
+  n="$(printf '%s\n' "$bad" | grep -c .)"
+  if [ "$n" -eq 1 ]; then printf '%s\n' "$bad"; else printf '%s rules refused it: %s\n' "$n" "$(printf '%s' "$bad" | tr '\n\t' ';:')"; fi
+}
+expect_refusal(){ # expect_refusal <check name> <workflow> <rule> <words its reason must hold>
+  local got; got="$(only_refusal "$2")"
+  case "$got" in
+    "$3$(printf '\t')"*"$4"*) check "$1" ok ;;
+    *) check "$1" "got: $got" ;;
+  esac
+}
+r="$(beside_tests_rules "$TMPROOT/mac-ok.yml" "$runner" 2>&1)"
+[ "$(grep -c "$(printf '\t')ok\$" <<< "$r")" -eq 5 ] && [ "$(grep -c . <<< "$r")" -eq 5 ] \
+  && check "#3981 a workflow on a numbered macOS image that keeps every other rule is accepted, by all five rules" ok \
+  || check "#3981 a workflow on a numbered macOS image that keeps every other rule is accepted, by all five rules" "got: $(tr '\n\t' ';:' <<< "$r")"
+sed 's/runs-on: macos-26/runs-on: macos-latest/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-latest.yml"
+expect_refusal "#3981 a job on macos-latest is still refused, as ubuntu-latest is" "$TMPROOT/mac-latest.yml" "$RULE_IMAGE" "GitHub moves to a new image"
+for img in macos macos-26-xlarge macos-26-intel mac-os-26; do
+  sed "s/runs-on: macos-26/runs-on: $img/" "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-named-$img.yml"
+  expect_refusal "#3981 a job on '$img', which is not a plain numbered macOS image, is refused" "$TMPROOT/mac-named-$img.yml" "$RULE_IMAGE" "numbered macOS image (macos-NN)"
+done
+{ cat "$TMPROOT/mac-ok.yml"; printf '  other:\n    runs-on: macos-15\n    timeout-minutes: 30\n    steps:\n      - run: true\n'; } > "$TMPROOT/mac-two.yml"
+expect_refusal "#3981 jobs on two macOS images are refused" "$TMPROOT/mac-two.yml" "$RULE_IMAGE" "different images"
+{ cat "$TMPROOT/mac-ok.yml"; printf '  other:\n    runs-on: %s\n    timeout-minutes: 30\n    steps:\n      - run: true\n' "$runner"; } > "$TMPROOT/mac-and-linux.yml"
+expect_refusal "#3981 a workflow with one job on macOS and one on Linux is refused" "$TMPROOT/mac-and-linux.yml" "$RULE_IMAGE" "different images"
+sed 's/runs-on: macos-26/runs-on: ubuntu-22.04/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/other-ubuntu.yml"
+expect_refusal "#3981 a named Ubuntu image other than the one tests.yml names is still refused" "$TMPROOT/other-ubuntu.yml" "$RULE_IMAGE" "tests.yml"
+sed 's/checkout@[0-9a-f]* # v7.0.1/checkout@v7/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-tag.yml"
+expect_refusal "#3981 an action referenced by tag is still refused on a macOS workflow" "$TMPROOT/mac-tag.yml" "$RULE_ACTIONS" "not a full commit hash"
+sed '/timeout-minutes:/d' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-no-timeout.yml"
+expect_refusal "#3981 a job with no timeout is still refused on a macOS workflow" "$TMPROOT/mac-no-timeout.yml" "$RULE_TIMEOUT" "job app has no timeout-minutes"
+sed '/^concurrency:/d; /^  group:/d; /^  cancel-in-progress:/d' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-no-group.yml"
+expect_refusal "#3981 a workflow with no concurrency group is still refused on macOS" "$TMPROOT/mac-no-group.yml" "$RULE_GROUP" "no concurrency group"
+sed 's/cancel-in-progress: .*/cancel-in-progress: true/' "$TMPROOT/mac-ok.yml" > "$TMPROOT/mac-cancels.yml"
+expect_refusal "#3981 a macOS workflow that would cancel a run on main is refused" "$TMPROOT/mac-cancels.yml" "$RULE_MAIN" "plain true"
+
 others=0
 for wf in "$WORKFLOWS"/*.yml "$WORKFLOWS"/*.yaml; do
   [ -f "$wf" ] && [ "$wf" != "$REAL" ] || continue
   others=$((others + 1))
-  r="$(actions_pinned "$wf")"
-  [ "$r" = ok ] \
-    && check "#597 every action in ${wf##*/} is pinned to a commit on a supported runtime" ok \
-    || check "#597 every action in ${wf##*/} is pinned to a commit on a supported runtime" "$r"
-  r="$(image_named "$wf")"
-  img="$(code_of "$wf" | sed -n 's/^[[:space:]]*runs-on:[[:space:]]*//p' | sort -u)"
-  [ "$r" = ok ] && [ "$img" = "$runner" ] \
-    && check "#597 ${wf##*/} names its runner image, the one tests.yml runs on" ok \
-    || check "#597 ${wf##*/} names its runner image, the one tests.yml runs on" "${r#ok}${r:+ }runs on '$img', tests.yml on '$runner'"
+  while IFS="$(printf '\t')" read -r rule verdict; do
+    [ -n "$rule" ] || continue
+    check "$rule (${wf##*/})" "$verdict"
+  done <<RULES
+$(beside_tests_rules "$wf" "$runner")
+RULES
 done
 [ "$others" -ge 1 ] && check "#3297 the workflows beside tests.yml were found and read" ok \
   || check "#3297 the workflows beside tests.yml were found and read" "none found in $WORKFLOWS"
@@ -261,7 +370,6 @@ done
 # EVERY JOB THAT RUNS THE RUNNER is held to both, since #2463 split the suites across jobs: the
 # runner reads the limit of whichever job it is in (GITHUB_JOB), so a check on one named job would
 # go on passing while the job actually running the suites went unchecked (L220).
-. "$DIR/../payload/hooks/lib/workflow-job-timeout.sh"
 # shellcheck source=../payload/hooks/lib/whole-number.sh
 . "$DIR/../payload/hooks/lib/whole-number.sh"
 wf_job_block(){ # wf_job_block <workflow> <job> -> that job's lines, comments stripped
@@ -1149,6 +1257,97 @@ r="$(flaky_kept "$TMPROOT/flaky-green.yml")"
 r="$(flaky_kept "$REAL")"
 [ "$r" = ok ] && check "#3170 the real parts job keeps a flaky suite's first output as a download for 14 days at most" ok \
   || check "#3170 the real parts job keeps a flaky suite's first output as a download for 14 days at most" "$r"
+
+# ---------------------------------------------------------------------------
+# #3981: the account limits app is built and its Swift tests run on a Mac runner, for the pull
+# requests that can break them and for no others.
+# ---------------------------------------------------------------------------
+# tests.yml runs on Linux, where tests/test-account-limits-app.sh can only name the Swift tests
+# unmeasured, so this workflow is the one place GitHub runs them. block-red-merge.sh and
+# merge-when-ready.sh wait for every check a pull request HAS and for none by name, so a workflow
+# its paths alone start gates exactly the pull requests that touch them. Any trigger besides
+# pull_request would put its runs on commits no merge reads them for.
+APPWF="$WORKFLOWS/account-limits-app.yml"
+APP_STEP="The Swift tests, run and counted"
+app_triggers="$(code_of "$APPWF" 2>/dev/null | awk '/^on:[[:space:]]*$/ { s = 1; next } s && /^[^[:space:]]/ { s = 0 } s')"
+r="$(sed -n 's/^  \([A-Za-z_]*\):.*$/\1/p' <<< "$app_triggers" | sort | tr '\n' ' ')"
+[ "$r" = "pull_request " ] \
+  && check "#3981 the app workflow runs on pull requests and on nothing else" ok \
+  || check "#3981 the app workflow runs on pull requests and on nothing else" "its triggers are: '$r'"
+# What starts it: the app, the helper the app starts, the fixtures its Swift tests decode, the two
+# suites it runs, and itself. A path left out is a change that can break the Swift tests with no
+# run to say so, and a skipped job reads as a passing one.
+app_paths="$(sed -n "s/^      - '\\(.*\\)'[[:space:]]*\$/\\1/p" <<< "$app_triggers" | sort)"
+want_paths="$(printf '%s\n' '.github/workflows/account-limits-app.yml' 'apps/account-limits/**' 'payload/mods/account-room/**' \
+  'tests/fixtures/account-limits-board/**' 'tests/test-account-limits-app-scan.sh' 'tests/test-account-limits-app.sh' | sort)"
+[ "$app_paths" = "$want_paths" ] \
+  && check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" ok \
+  || check "#3981 the app workflow starts on the app, its helper, its fixtures, its two suites and itself" "its paths are: $(tr '\n' ' ' <<< "$app_paths")"
+# The fixtures entry is held to what the app's own sources name, in both directions, so a second
+# fixtures folder the Swift tests come to read cannot stay out of the filter.
+named_fixtures="$(grep -rhoE 'tests/fixtures/[A-Za-z0-9_-]+' "$DIR/../apps/account-limits" 2>/dev/null | sort -u)"
+filter_fixtures="$(sed -n 's|^\(tests/fixtures/[A-Za-z0-9_-]*\)/\*\*$|\1|p' <<< "$app_paths" | sort -u)"
+[ -n "$named_fixtures" ] && [ "$named_fixtures" = "$filter_fixtures" ] \
+  && check "#3981 the fixtures the app's sources name are the fixtures that start the app workflow" ok \
+  || check "#3981 the fixtures the app's sources name are the fixtures that start the app workflow" "the sources name '$(tr '\n' ' ' <<< "$named_fixtures")', the filter '$(tr '\n' ' ' <<< "$filter_fixtures")'"
+
+# The step that judges the Swift tests, RUN with each thing the suite can say. On a Mac runner the
+# suite leaving them unmeasured, or printing no count of them, is a failure of the job: a green
+# there would say the tests passed when none ran.
+app_body="$(step_run_body "$APPWF" app "$APP_STEP" 2>/dev/null)"
+if [ -z "$app_body" ]; then
+  check "#3981 the step that judges the Swift tests was found to run" "no run body under '$APP_STEP' in ${APPWF##*/}"
+else
+  AS="$TMPROOT/app-step"; mkdir -p "$AS/tests" "$AS/rt"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$STUB_SAYS"\nexit "$STUB_RC"\n' > "$AS/tests/test-account-limits-app.sh"
+  app_step(){ # app_step <what the suite prints> <the suite's exit code> -> sets app_out and app_rc
+    app_out="$(cd "$AS" && STUB_SAYS="$1" STUB_RC="$2" RUNNER_TEMP="$AS/rt" bash -e -c "$app_body" 2>&1)"; app_rc=$?
+  }
+  app_step "$(printf 'Swift tests: 55 passed, 0 failed\nSUITE-RESULT passed=9 failed=0')" 0
+  { [ "$app_rc" -eq 0 ] && grep -q '^Swift tests: 55 passed, 0 failed$' <<< "$app_out"; } \
+    && check "#3981 the step is green when the suite passed and counted its Swift tests, and shows what it said" ok \
+    || check "#3981 the step is green when the suite passed and counted its Swift tests, and shows what it said" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "$(printf 'SUITE-PART-UNMEASURED the Swift tests: there is no working Xcode at /nowhere\nSUITE-RESULT passed=2 failed=0')" 0
+  { [ "$app_rc" -ne 0 ] && grep -q 'left the Swift tests unmeasured' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite left the Swift tests unmeasured, though the suite itself passed" ok \
+    || check "#3981 the step is red when the suite left the Swift tests unmeasured, though the suite itself passed" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "$(printf 'SUITE-DEADLINE-UNMEASURED stopped at its 1200s wall clock\n')" 0
+  { [ "$app_rc" -ne 0 ] && grep -q 'left the Swift tests unmeasured' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite was stopped at its wall clock as unmeasured" ok \
+    || check "#3981 the step is red when the suite was stopped at its wall clock as unmeasured" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "SUITE-RESULT passed=2 failed=0" 0
+  { [ "$app_rc" -ne 0 ] && grep -q 'no count of the Swift tests' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite passed but printed no count of the Swift tests" ok \
+    || check "#3981 the step is red when the suite passed but printed no count of the Swift tests" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+  app_step "$(printf 'FAIL: no Swift test failed\nSwift tests: 54 passed, 1 failed\nSUITE-RESULT passed=8 failed=1')" 1
+  { [ "$app_rc" -ne 0 ] && grep -q '^Swift tests: 54 passed, 1 failed$' <<< "$app_out"; } \
+    && check "#3981 the step is red when the suite failed, and still shows what it said" ok \
+    || check "#3981 the step is red when the suite failed, and still shows what it said" "rc=$app_rc: $(tail -3 <<< "$app_out" | tr '\n' ' ')"
+fi
+# The count line the step looks for is the one the suite prints, read from the suite itself, so a
+# reworded line there fails here on any machine and not only on the Mac runner.
+grep -qF 'echo "Swift tests: $passed passed, $failed failed"' "$DIR/test-account-limits-app.sh" \
+  && check "#3981 the app suite prints the count line the step reads" ok \
+  || check "#3981 the app suite prints the count line the step reads" "tests/test-account-limits-app.sh no longer echoes 'Swift tests: N passed, N failed'"
+app_job="$(wf_job_block "$APPWF" app 2>/dev/null)"
+grep -qE -- '-configuration Release .*CODE_SIGNING_ALLOWED=NO build|CODE_SIGNING_ALLOWED=NO .*-configuration Release' <<< "$(tr '\n' ' ' <<< "$app_job")" \
+  && check "#3981 the job builds the app in Release with signing off" ok \
+  || check "#3981 the job builds the app in Release with signing off" "no Release build with CODE_SIGNING_ALLOWED=NO in the app job"
+# The step is cut off later than the suite stops itself, so the suite's own message, which says
+# where it hung, is the one that reaches the log. The suite's limit is read from where it is set.
+app_step_min="$(step_lines "$APPWF" app "$APP_STEP" 2>/dev/null | sed -n 's/^[[:space:]]*timeout-minutes:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' | sed -n 1p)"
+suite_wall="$(sed -n 's/^SUITE_WALL_DEFAULT=\([0-9][0-9]*\)$/\1/p' "$DIR/../payload/hooks/lib/suite-deadline.sh")"
+{ [ -n "$app_step_min" ] && [ -n "$suite_wall" ] && [ $((app_step_min * 60)) -gt "$suite_wall" ]; } \
+  && check "#3981 the step that runs the Swift tests outlasts the suite's own wall clock" ok \
+  || check "#3981 the step that runs the Swift tests outlasts the suite's own wall clock" "the step's limit is '${app_step_min}' minutes and the suite's wall clock '${suite_wall}' seconds"
+grep -qF 'bash tests/test-account-limits-app-scan.sh' <<< "$app_job" \
+  && check "#3981 the job runs the scan of the app folder too" ok \
+  || check "#3981 the job runs the scan of the app folder too" "the app job does not run tests/test-account-limits-app-scan.sh"
+# The Xcode is named by its version for the reason the image is: the image's default Xcode moves on
+# a date GitHub chooses, and a compiler that changed underneath is a red with no commit to blame.
+grep -qE '^[[:space:]]+DEVELOPER_DIR:[[:space:]]*/Applications/Xcode_[0-9][0-9.]*\.app/Contents/Developer[[:space:]]*$' <<< "$app_job" \
+  && check "#3981 the job names its Xcode by version, never the image's default" ok \
+  || check "#3981 the job names its Xcode by version, never the image's default" "no DEVELOPER_DIR naming /Applications/Xcode_<version>.app in the app job"
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

@@ -33,6 +33,13 @@ declare module 'claude-code' {
       requestAt: number
       /** The value of `prompts` when the session was last asked whether its work was finished (#2523). */
       askedDone: number
+      /**
+       * #3864: the time (`at`) of manual steps' newest record of a steps card worked through that
+       * has been dealt with: the session was asked about the box for it, or it was passed over for
+       * good, for one of the reasons askAfterCard and the turn end's wiring give in
+       * hooks/register.ts.
+       */
+      cardAsked: number
       /** Every box shown in this session, oldest first. */
       shown: GoalBoxShown[]
       /** The met goals the session has already been told to show the box for, by judgement id. */
@@ -50,6 +57,64 @@ declare module 'claude-code' {
       closed: { prompts: number; pinned: boolean }
       /** #3770: what a command this session ran did that may leave a process behind; once set, for the session. */
       leftBehind: string
+      /**
+       * #3843: whether the turn under this closeSeq has had a main conversation call the end of turn
+       * review's test counts, which makes its review still to come, or why that could not be read.
+       */
+      reviewWork: { seq: number; worked: boolean; unread?: string }
+      /**
+       * #3843: the request (`prompts` above) in which a box was last refused until the review was
+       * answered; null once a message Dan typed has begun another request, which drops the hold.
+       */
+      reviewHeld: number | null
+      /**
+       * #3843: the value of `prompts` when the request's one message asking for such a box again
+       * was last spent at a turn's end: sent, or given up because a review handed over that turn
+       * was not answered.
+       */
+      reviewAsked: number
+      /**
+       * #3843: the request whose box is held for the review with no prompt asking for it sent yet: a
+       * call was refused until the review was answered, or a prompt about the box was given up at a
+       * turn's end over an unanswered review. Null once such a prompt was sent, or a message Dan
+       * typed has moved it to `reviewOwed`.
+       */
+      reviewOwing: number | null
+      /**
+       * #3843: the earlier request whose held box was never shown when a message Dan typed began
+       * another, to be asked for once at a later turn's end.
+       */
+      reviewOwed: { request: number } | null
+      /**
+       * #3843: a review found handed over and not answered at a turn's end of the main conversation
+       * since Dan last typed a message. `now`: found at the latest end of the turn still current.
+       * `earlier`: found at the end of a turn that has since passed. Null when neither, and once
+       * he types.
+       */
+      reviewOpen: { earlier: boolean; now: boolean } | null
+      /**
+       * #3843: why the review's record could not be read at a turn's end of the main conversation
+       * since Dan last typed a message; null when every reading since came back, once a prompt
+       * sent since has said so, and once he types.
+       */
+      reviewUnsure: string | null
+      /**
+       * #3843: every met /goal this mod found at a turn's end whose box had not been shown when
+       * the list was last written, oldest first; a reader takes off what `asked` and `shown`
+       * hold. Claude Code's record names only the newest met goal and forgets it once a new
+       * /goal is set, so a box still to be asked for then is asked for from here.
+       */
+      metKept: { id: string; condition: string }[]
+      /**
+       * #3843: the met /goal whose box the next call shows: the one whose prompt this mod last
+       * sent where Claude Code's record no longer named that goal, or one whose call was refused
+       * for the review since. Null once a prompt for a goal the record does name has been sent.
+       */
+      metDue: { id: string; condition: string } | null
+      /** #3843: the request in which Dan was last told, in a line he sees, that the box waits on the review. */
+      reviewTold: number
+      /** #3843: the request whose box was shown over a reading of the review that failed, and what was said of it. */
+      reviewUnread: { prompts: number; text: string }
     }
   }
 }

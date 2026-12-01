@@ -42,7 +42,7 @@ Check the project's CLAUDE.md and memory for a deploy step that does not happen 
 
 ## 3. Pick the next issues
 
-The ranking is a script, not a judgement: run it and offer exactly the picks it prints, in its order (claude-config#1505). It used to be prose, and nothing in the prose ever brought structural work forward.
+The ranking is a script, not a judgment: run it and offer exactly the picks it prints, in its order (claude-config#1505). It used to be prose, and nothing in the prose ever brought structural work forward.
 
 1. List EVERY open issue and rank them in one step, from the repo's checkout:
 

@@ -1,0 +1,176 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import AccountLimitsCore
+
+// Draws each full list frame of the settled design from the design's own fixture, in dark and in
+// light, to PNG files, offscreen: no window is shown and no app is started. The pictures go to the
+// folder named by ACCOUNT_LIMITS_SNAPSHOT_DIR (passed to xcodebuild as
+// TEST_RUNNER_ACCOUNT_LIMITS_SNAPSHOT_DIR), or to a folder in the temporary directory. The tests hold
+// that each picture was drawn at its frame's size and that the list is in it; how close a picture is
+// to its design frame is scored elsewhere.
+
+/// A design frame around the list: the desktop, and a menu bar holding the item. Everything but the
+/// item and the list is macOS's own, drawn as the design draws it, for context.
+struct DesignFrameView: View {
+  static let width: CGFloat = 860
+  static let minHeight: CGFloat = 420
+
+  let fractions: [Double]
+  let list: FullListView?
+
+  private let ink = Color(.sRGB, red: 0.949, green: 0.949, blue: 0.949)
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 14) {
+        Text("\u{F8FF}  Finder  File  Edit  View").font(.system(size: 13, weight: .medium))
+        Spacer()
+        MenuBarGaugesView(fractions: fractions, tone: ink)
+          .padding(.horizontal, 6).frame(height: 20)
+          .background(Color.white.opacity(0.28)).clipShape(RoundedRectangle(cornerRadius: 5))
+        ForEach(["\u{25D0}", "\u{25A4}", "\u{25CE}"], id: \.self) { Text($0).font(.system(size: 13)).opacity(0.9) }
+        Text("Mon Nov 30  3:12 PM").font(.system(size: 13)).monospacedDigit()
+      }
+      .foregroundStyle(ink)
+      .padding(.horizontal, 14).frame(height: 26)
+      .background(Color(.sRGB, red: 20 / 255, green: 20 / 255, blue: 22 / 255).opacity(0.78))
+      if let list {
+        // Composited first, so the shadow is the list's own and not one under each thing inside it.
+        list.compositingGroup().shadow(color: .black.opacity(0.45), radius: 20, y: 14)
+          .frame(maxWidth: .infinity, alignment: .trailing)
+          .padding(.top, 6).padding(.trailing, 150)
+      }
+    }
+    .padding(.bottom, 34)
+    .frame(width: Self.width, alignment: .top)
+    .frame(minHeight: Self.minHeight, alignment: .top)
+    .background(LinearGradient(
+      stops: [
+        .init(color: Color(.sRGB, red: 0x5a / 255, green: 0x5d / 255, blue: 0x63 / 255), location: 0),
+        .init(color: Color(.sRGB, red: 0x3d / 255, green: 0x40 / 255, blue: 0x46 / 255), location: 0.6),
+        .init(color: Color(.sRGB, red: 0x2f / 255, green: 0x31 / 255, blue: 0x36 / 255), location: 1),
+      ],
+      startPoint: .topLeading, endPoint: .bottomTrailing))
+  }
+}
+
+struct Picture {
+  static let scale = 2
+  let width: Int
+  let height: Int
+  /// Four bytes a pixel, row by row from the top.
+  let pixels: [UInt8]
+  let png: Data
+
+  @MainActor
+  static func draw(_ view: some View) throws -> Picture {
+    let renderer = ImageRenderer(content: view)
+    renderer.scale = CGFloat(scale)
+    let image = try #require(renderer.cgImage, "the view could not be drawn offscreen")
+    var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(
+        data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      return true
+    }
+    try #require(drawn, "the picture's pixels could not be read")
+    let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), "the picture could not be written as PNG")
+    return Picture(width: image.width, height: image.height, pixels: pixels, png: png)
+  }
+
+  /// How many pixels differ from another picture of the same width, over the rows both have.
+  func pixelsDiffering(from other: Picture) -> Int {
+    guard width == other.width else { return max(width * height, other.width * other.height) }
+    var count = 0
+    for index in 0..<(width * min(height, other.height)) {
+      let at = index * 4
+      if pixels[at..<(at + 4)] != other.pixels[at..<(at + 4)] { count += 1 }
+    }
+    return count
+  }
+}
+
+@Suite struct SnapshotTests {
+  static let folder: URL = {
+    if let named = ProcessInfo.processInfo.environment["ACCOUNT_LIMITS_SNAPSHOT_DIR"], !named.isEmpty {
+      return URL(fileURLWithPath: named, isDirectory: true)
+    }
+    return FileManager.default.temporaryDirectory.appendingPathComponent("account-limits-snapshots", isDirectory: true)
+  }()
+
+  static let frameIDs = listFrames.map(\.id)
+
+  let fixture: DesignFixture
+
+  init() throws {
+    fixture = try DesignFixture.load()
+    try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+  }
+
+  @MainActor
+  @Test(arguments: frameIDs, Theme.allCases)
+  func eachListFrameIsDrawnAtItsSizeWithTheListInIt(id: String, theme: Theme) throws {
+    let scenario = try #require(listFrames.first { $0.id == id }?.scenario)
+    let model = try fixture.listModel(scenario)
+    let picture = try Picture.draw(DesignFrameView(fractions: model.menuBar, list: FullListView(model: model, theme: theme)))
+    let file = Self.folder.appendingPathComponent("\(id)-\(scenario)-\(theme).png")
+    try picture.png.write(to: file)
+
+    #expect(picture.width == Int(DesignFrameView.width) * Picture.scale)
+    #expect(picture.height >= Int(DesignFrameView.minHeight) * Picture.scale)
+    // Measured against the same frame with no list, so the desktop and the menu bar do not count
+    // as the list having been drawn. The smallest list, No accounts yet, covers far more than this.
+    let bare = try Picture.draw(DesignFrameView(fractions: model.menuBar, list: nil))
+    let differing = picture.pixelsDiffering(from: bare)
+    #expect(differing > 40_000, "only \(differing) pixels differ from the frame with no list")
+    #expect(try Data(contentsOf: file) == picture.png)
+  }
+
+  @MainActor
+  @Test func theMenuBarItemsPictureIsATemplateAtItsSize() throws {
+    let image = try #require(menuBarImage(fractions: [1, 0.17, 0.3]))
+    #expect(image.isTemplate)
+    #expect(image.size == MenuBarGaugesView.size)
+    let none = try Picture.draw(MenuBarGaugesView(fractions: [0, 0, 0], tone: .black))
+    let some = try Picture.draw(MenuBarGaugesView(fractions: [1, 0.17, 0.3], tone: .black))
+    #expect(some.width == Int(MenuBarGaugesView.size.width) * Picture.scale)
+    #expect(some.pixelsDiffering(from: none) > 100)
+  }
+
+  @Test func everyListFrameNamesAScenarioTheFixtureHolds() {
+    for frame in listFrames { #expect(fixture.scenarios[frame.scenario] != nil, "\(frame.id) names \(frame.scenario)") }
+  }
+
+  // Requirement 4.3: every word a list frame shows after a name is one of the settled set, in the
+  // color its kind takes.
+  @Test func everyWordInTheListFramesIsOneOfTheSettledSet() throws {
+    var seen = Set<String>()
+    for frame in listFrames {
+      for account in fixture.scenarios[frame.scenario]?.accounts ?? [] {
+        let words = try #require(DesignFixture.settledWords(account.words), "\"\(account.words)\" in \(frame.scenario) is outside the set")
+        #expect(words.text == account.words)
+        let tone: WordsTone = account.flag == "usefirst" ? .useFirst : account.flag == "problem" ? .problem : .plain
+        #expect(words.tone == tone, "\(account.words) in \(frame.scenario)")
+        seen.insert(account.words.components(separatedBy: " ").prefix(2).joined(separator: " "))
+      }
+    }
+    #expect(seen.isSuperset(of: ["current", "use by", "as of", "back at", "last seen", "not read", "reading\u{2026}", "sign in"]))
+  }
+
+  // The app's own words for the states the fixture spells out are the fixture's, letter for letter.
+  @Test func theAppsWordsForStartingUpTheBoxAndTheFootLineAreTheDesigns() throws {
+    let loading = try fixture.listModel("loading")
+    #expect(loading.body == .skeleton(rows: try #require(fixture.scenarios["loading"]?.loading), foot: try #require(fixture.scenarios["loading"]?.foot)))
+
+    var state = reduce(AppState(), .boardRead(.board(boardFile([row("Work", inUse: true, cells: [cell("five", 82)])]))))
+    state = reduce(state, finished(.couldNotStart("node was not found"), at: At.ms("2026-11-30 13:20")))
+    let box = try #require(listModel(state, now: At.now, zone: At.zone).box)
+    #expect([box.title, box.body] == fixture.scenarios["noreader"]?.banner)
+
+    #expect(ListWords.behind == fixture.scenarios["behind"]?.footNote)
+  }
+}

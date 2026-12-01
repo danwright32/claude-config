@@ -1454,8 +1454,61 @@ rendered file lives:
   the renderer, the head and the table, and each Mac's copy is a function of its own installed
   rules. It needs one thing from the sync, the file named in the mirror's exclusions so a send does
   not publish it and an apply does not delete it. Dan chose this shape on 2026-11-25 ("Each Mac
-  writes its own (Recommended)"). The sync step is not in this change and comes to him before it
-  merges, so today the type is rendered by hand where it is wanted and nothing installs it.
+  writes its own (Recommended)").
+
+The sync step writes the type at every apply and every send, rather than as an install somebody
+runs, because an installed copy goes on being believed after its source has moved (L423): the
+watcher sends on each change to a rule file, so the type follows the rules within one send. It
+reads the renderer and the rules installed on that Mac, never the payload's, so two Macs whose
+rules differ hold types that differ. It writes only when the result differs and through a
+temporary file outside the mirrored trees, since the watcher sends on any change under `agents/`
+and a rewrite on every send would never settle.
+
+The exclusion is one path in `WRITTEN_HERE`, and three things about it were chosen. It holds on
+the receiving side: the mirror deletes on a Mac whatever the payload lacks, so the protection is
+the list read where the apply runs, never something derived from what the payload carries (the
+suite pulls twice, because the second pull is the one that exposes a protection derived that way).
+It names its tree, where an anchored entry of `COMMON_EXCLUDES` is written once for every mirrored
+tree and would also leave out a file of the same name in `hooks/` or `commands/`. And the file is
+not content in the test for whether a tree holds anything (`tree_holds_files`): otherwise a fresh
+Mac whose agents folder held only the written type would read as holding agents, and its send
+would mirror that folder over the shared one and clear every agent there (#627). The sync's own
+`.gitignore`, the second line the other per Mac files have, does not name the file; that is left
+to Dan.
+
+The guard (`hooks/builder-project-rules-gate.sh`) ships in the same change, so the type never
+runs without it. It holds on the edit tools, where the decision said "first edit", and judges
+each edit by the checkout that edit lands in, so a builder that read the main checkout's file and
+then edits in a worktree is sent to the worktree's own copy: the main checkout can be far behind
+the branch the worktree was cut from. What counts as a read is the agent's own transcript holding
+a Read tool call on that file with a result that is not an error, through the one reader of an
+agent's calls (`lib/agent-overrides.py`), which the hand back check also asks. Where it cannot
+tell whether a builder read the file it refuses. A payload it cannot parse is refused too when
+its text names an agent, because it cannot know that no builder is calling and the stricter
+answer needs no exemption from failing closed; a payload naming no agent is the main session's
+and passes at the first line. The one case let through with a notice is a subagent whose payload
+parses and whose type neither the payload nor the record beside its transcript gives, because
+holding every such agent on no evidence would stop the session's other work. Its Python starts
+isolated (`python3 -I`), because the folder a hook is started in can be the project being edited,
+and a file there named like a module the check imports (`json.py`, `shlex.py`, a folder named
+`importlib`) would otherwise be loaded in place of the standard one: it would run inside the check
+and could pass a builder that had read nothing, or hold every subagent. The suite plants each.
+The two libraries the check calls start Python plainly (one cleans a payload holding a lone
+surrogate escape, one writes the notice), so the check leaves the folder it was started in before
+it calls either, and holds an agent's edit where it cannot leave. A transcript the payload names
+by a relative path is still read against that folder, which the check takes from where the hook
+really is: a `PWD` handed down in the environment is believed only as a full path to that folder.
+Where it is not one (bash keeps whatever it was given in a folder that has been removed, and a
+relative spelling in one that exists), such a transcript is not found and a builder's edit in a
+project that has the file is held. The same holds where a full path cannot be compared with that
+folder, because a parent of it cannot be searched. No other transcript is read in place of the
+one not found, since the one beside the parent's can be a different file, and a subagent whose
+payload gives no type is held there too, whatever it edits: the record that would give its type
+lies beside that transcript, so the type is not known to be missing. A relative path that cannot
+be placed is read under `/dev/null`, and the check asks only whether the path it reads starts
+with `/dev/null/`, so a payload that gives a full path that starts so is held the same way; each
+refusal is worded to be true of both. A full path that names a place under `/dev/null` by any
+other spelling does not start so, and is read as any other full path is.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.
@@ -2125,6 +2178,28 @@ so two watchers starting together cannot both run. Status judges watchers by roo
 is several nested command substitutions carrying the watcher's own command line, so one healthy
 watcher mid send reads three or four deep, which was the "nested up to 4 deep" of that report.
 
+**A process that cannot be read is not one that is absent (#3584).** The one watcher rule and the
+hook suite rerun's claim both ask what the process a pid file names IS, with `ps -o command=`. A
+`ps` that cannot run prints nothing, as it does for a process that is something else, so a reading
+that discarded its failure would start a second watcher beside a live one and take the claim from a
+run that still holds it. `ps` cannot answer where it cannot start: on a PATH that does not reach it,
+or inside a macOS sandbox whose profile does not let `/bin/ps` run, as a plain `sandbox-exec`
+profile does not (measured 2026-11-29). It has not answered either when it exits 0 and prints
+nothing about a process that is running. One reader, `process_read`, gives three answers kept as a state the caller has to
+branch on, never a printed answer an error can hide behind: the command line, gone, or unread with
+what failed and the command that shows it. A `ps` that fails is followed by a second test of the
+pid, since `ps` exits non zero both when it cannot run and when the process ended a moment after it
+was seen, and whether the pid is running has three answers too (`pid_running`), because `kill -0`
+exits 1 for a process the shell may not signal exactly as for one that has gone. Each caller then
+acts only on a settled answer. A starting watcher refuses beside a watcher it could not read and
+never replaces that record. A claim held by a process the shell can signal is left alone and the
+suite is not run; one held by a process the shell may not signal is taken over before it is read
+at all, by `lib/pid-lock.sh`'s own `kill -0`, which reads that process as gone. A running watcher's
+loop sends nothing on that wake and looks again at the next, rather than stepping down: a watcher
+that stepped down on a failed read would be started again by launchd and refused at its start,
+every ten seconds. Status and retire say that it could not be read rather than "not running" or
+nothing.
+
 ## A watcher older than the claude-sync on disk restarts itself (#420, #1569)
 
 #420 made the watcher record a content hash of the `claude-sync` it loaded and refuse to send on any
@@ -2549,6 +2624,292 @@ calls were 27 to 62 ms slower at the median over 20 interleaved samples per arm,
 of about 35 ms either way in the cases where both arms run the same code. The lever not pulled:
 asking from inside the two readers that already run would add no process, at the price of the
 same code in two inline scripts or a library the gate must refuse without.
+
+**A command string an inline script hands to a shell, a pattern, and a script file's links
+(#3689).** Three routes were let through, each staged on stand in files first. The words of
+`os.system('cp x payload/y')` sit in a quoted string with spaces in it, which the match for a
+quoted payload path never read; #3537 read such a string for `ln` alone. `rm pay*/hooks/x.sh`
+names no payload folder and the shell writes it out as one. And `bash mk.sh` or `python3 mk.py`
+made a link that nothing read, since only an inline script was.
+
+The string is read by the readers a typed command already has and no third. It is found after a
+call that runs a command (the names #3537 chose, plus php's and AppleScript's), cut into commands
+by `lib/shell-words.py`, and each is judged by the gate's own loop over segments, which grows as
+strings are found, so a `cd` inside the string, a shell it runs and a string inside a string are
+all read as typed. The shared reader could not do the first step alone: it reads shell, and which
+quoted text a python or perl call hands to a shell is not shell. Nothing read before is skipped,
+so no verdict can turn from refused to allowed, and the two suites that existed pass with the same
+counts. A value the script fills in (an f string, a `+`, a `%`) is read as a shell variable would
+be, so a path holding one is judged as a typed path holding `$X` is. Where the program itself is a
+value, nothing can be told, and that is refused in words that say so, narrowed as an unreadable
+call always was: only when the call names a `payload/` path or runs inside a payload folder, so a
+script in another project that runs a value is not refused for a config it never touches.
+
+A pattern is written out in the real path step, as the files it matches at that moment and each
+word of a list in braces, and each is judged as that file typed directly is, a file with more
+than one name included. At most 512 are read. More than that, or a `**`, is refused as untold
+only where the pattern's fixed part is in a checkout at risk, since a refusal for every large
+pattern anywhere on the disk would be one nobody keeps.
+
+A script file is read as it is on disk when the gate runs, which was the open question: read it,
+or refuse what was not read. Both, on the safe side. A shell script is read by the reading
+`lib/shell-words.py` already has for the other gates (#2301), one it runs included; one too large
+for that reader, up to 4 MB, is searched for its link commands as text; a python, perl, ruby,
+node, php, deno or bun script is searched for the calls that make a link. Only a link, and only one whose
+path can be placed: this repository's suites make links in temporary folders named by a variable,
+in at least eleven files, and judging each as the payload write it may be would refuse running
+them from a session with no hold. A script file that cannot be read (not there, named by a value,
+too large) is refused in its own words when the call names a `payload/` path besides the script,
+and only for a script the command itself runs. One the command writes from its own heredoc is
+read from that text.
+
+Two faults in these readings were found in review on 2026-11-27 and closed before the change
+merged (#3775). The segments of a command string filled the set of paths that the read of the
+whole command leaves out, so an `open(` call written over two lines was let through when a string
+in the same script named the same path after a cd the gate follows and the shell does not (one in
+brackets, or a `pushd` and a `popd`): a write to the checkout the command runs in, which main
+refused. That read now asks only what the segments of the command itself placed. And the payload
+path named besides a script that could not be read was looked for with every occurrence of every
+script path the command runs taken out as plain text, so a script named `a` hid `payload/`, and a
+script run by its payload path hid the same path given as a word to the unread script. Only the
+word where a script is run is taken out now, once for each time the command runs it. Taking every
+occurrence out could also make the word `payload/` appear where a script name sat against it
+inside a longer word (a script named `x` beside `xpayload/hooks`, one named `s` beside
+`/payloads`). The pull request of #3775 kept those two accidental refusals by asking the old
+search beside the new one until Dan chose; on 2026-11-27 he chose "Keep now, drop in #3855", so
+the old search is gone and both commands are let through, as on main (#3855). Over the 99
+made up commands of that review, none that main refuses is let through after the first fix (four
+before it); that is a measurement over those commands and no proof for every command.
+
+**A command is judged in the folder the shell really runs it in (#3855).** The same review found
+that the gate follows a change of folder the shell undoes. Its loop moves its folder at every `cd`
+and `pushd` it meets, in the order they are written, and cuts the command at separators without
+knowing where brackets close. So after `(cd /elsewhere);` it judged the commands after it in the
+other folder (the folder name with the closing bracket still on it, as it happens), and after
+`pushd /elsewhere; popd;` likewise, since it read no `popd` at all. The shell runs those commands
+where the session is. From the root of the primary checkout, a redirect, a remove, a copy and an
+inline script opening a file under `payload/` were each let through with no words, on stand in
+files.
+
+The first question of the issue was whether the shared reader already knows which folder changes
+a shell undoes. It does, for `cd`: `commands()` in `lib/shell-words.py` keeps a folder for each
+shell a command opens (brackets, a substitution, a process substitution) and drops it when that
+shell ends, leaves a `cd` in a pipeline member or a background command unmoved, and says how each
+command ended. It reads no `pushd` and no `popd`. So the gate asks the reader for the shells and
+keeps one rule of its own over them, the list of folders a `pushd` leaves and a `popd` returns to,
+read the way the reader reads a `cd`. Teaching the reader `pushd` would change what every other
+gate that asks it decides, which is not this change.
+
+Three choices. The new reading is added and the old one kept: replacing the folder the loop
+believes with the folder the shell uses would also let through commands the loop refuses today in
+a folder the shell never enters, and a change to this gate may add refusals and never remove one
+(the two above excepted, by Dan's choice). So each command is judged where the loop believed and
+where the shell may be. The loop keeps notes as it reads (which paths a script has already
+placed, which command strings it has already read), and a segment read later sees the notes of
+the ones before it. So everything this change adds (the second reading of the command, the same
+for each command string, and each segment put together for an `xargs`) is held back and read
+only after the whole list as it was, strings found on the way included: the old reading runs in
+the order and with the notes it always had, names every destination it named before, and what is
+read after it can only name more. The step that refuses asks each destination by itself and
+stops at the first one at risk, so a command is refused when any reading names one. A case in
+the suite holds it: after `pushd` into the checkout and its `popd`, the old reading still judges
+a remove in the checkout and the new one judges it where the session is, and the command is
+refused. Second, what the reading gives is every folder the shell MAY be in. A
+shell set to keep every `cd` on its list goes back on a `popd` that a plain shell refuses, and the
+last command of a pipeline runs in the session's shell in zsh and in a shell of its own in bash;
+neither can be read from the command, so both are followed, up to 16 ways. Third, a command the
+reader cannot vouch for (a quote left open, a line it is not sure the shell runs) is judged in
+every folder any `cd` in it names, the session's first, with no `cd` followed: the reading that
+sees more writes. So is a command that reads well and hands a shell a string the reader cannot
+vouch for (`bash -c`, `eval`): the first build caught that failure and read on, so the string was
+judged by nothing new, and the lessons review of the change found it. The added reading cuts where the shell cuts, which the loop's own cut never did
+at a single `&`, so `true & rm payload/x` is now refused too.
+
+The other three shapes the review named were each handed to the gate first. `xargs rm` fed a
+payload path was a real gap: `xargs` is read as a launcher, and the remove it runs was read with
+no words. A pipeline member that is `xargs` running a command that writes is now read once more
+with the words the members before it name, by the same loop and the same test of what writes. A
+link whose target is relative to the link's own folder was a real gap: every word of `ln` was
+read from where the command ran, and the system reads a symbolic link's target from the folder
+the link is in. The target is now read from there as well, for `ln -s`, a link call given two
+quoted words in a script, and both in a script file. `git apply` of a patch file is no gap in
+what the gate promises: no word of the command names what the patch touches, as with any write a
+file makes, and the check after the call names it. A case in the suite applies a patch to a stand
+in checkout between the two halves and sees the file named.
+
+Handed to the gate and let through before and after this change, each recorded as a finding of
+its own: a `cd` the shell may never make (a folder that is not there, a `cd` after `false &&`, one
+inside `if false`), `chdir`, `find` with `-delete` or `-exec`, and a patch typed into the command
+as a heredoc. A `cd` in the body of a function that is never called was let through and is now
+refused, since the shared reader reads no `cd` there. Not handed to the gate: a group in braces
+piped or sent to the background, which the shared reader does not read as a shell of its own. The
+two other gates the issue asked about are answered in the pull request, from a reading of their
+code.
+
+The reading of script files is held to 8 files the gate opens itself (a python, perl, ruby, node,
+php, deno or bun script, a file run by its path whose first line names no shell, and a shell
+script too large for the shared reader); a shell script that reader takes is not counted. What
+counts toward the 8 is a file the gate goes on to open (#3775). As first shipped the count went up for every occurrence of a script being run,
+before anything was known about the file, and the loop stopped at the ninth. A test suite runs
+its hook by a name holding a value (`bash "$HOOK"`) dozens of times, and the gate opens none of
+those, so the stop refused the run for want of reading files it would never have read. Measured
+on 2026-11-26 on the personal MacBook by asking the installed gate about each suite's plain run
+command, one ask each: 85 of 411 refused (84 of the 410 suites, and `run-all-tests.sh`), 1,937
+occurrences counted in them, 1,935 of those a name holding a value, and no file the loop would
+have opened had it gone on. It went live at 12:43 PM ET and was reverted the same afternoon
+(pull request 3776). Three things let it through, and each is now closed. The one test of the
+count typed 9 different files that exist, directly in the command, so the limit fired on the
+shape chosen for it (L48, L147): the suite now holds a name with a value, the same file again, a
+file that is not there, and files run from inside a script file. The count over a month of
+recorded commands ran with the reading of script files switched off, so the loop under test
+never ran in it. And the suites were run under the gate installed at the time, which was the old
+one: `tests/test-suite-runs-pass-write-gate.sh` now asks the gate in the checkout about every
+suite's run command, so a change that refuses one fails before it merges.
+
+Counting only what is opened leaves the limit at 8 and the refusal past it in the same words. A
+file is counted once for each directory it is run in, never once in all: a relative path in it
+lands somewhere else when it is run from somewhere else, so it is read again there. Carrying the
+loop on past the names it cannot open also reads the link commands written after them, which the
+stop had left unread and, in a call naming no payload path, let through with nothing said: a
+script that ran nine scripts and then linked a payload folder was allowed.
+
+A redirection is no word of a link command (#3775). The reading of a script file's link commands
+placed every word that was no option as a file the command writes, a redirection among them, and
+a relative word lands in the folder the command runs in. So `ln -s "$a" "$b" 2>/dev/null` in a
+suite made the gate refuse a run of that suite from inside a payload folder, for a write to a
+file named `2>/dev/null`. The check that asks about every suite's run asks from the root of a
+checkout, where the same word lands outside payload, so it passed. Found by the count over
+recorded commands on 2026-11-27, before the change that added the reading merged. The
+redirections are now taken out first, by the reader every gate shares (`unredirected`, which
+tells a quoted `>` from the operator), in the three places such a command is read: a command of a
+shell script, the text of a script too large for that reader, and an `ln` command a script file
+runs as one string. What a redirection writes is still judged: the file an output redirection
+names is placed, which also refuses `>payload/hooks/x` written with the name against the
+operator, a real write that was let through as a folder called `>payload`. One that reads, or
+copies or closes a descriptor, writes no file. Where the words cannot say what is written (the
+target holds a value, the redirection runs a command, `>|`, which the reader cuts at its `|`)
+they are placed exactly as before.
+
+Inside a payload folder that refusal covered more than the word (found in review on 2026-11-28,
+by asking main's gate, 3808's head and this branch about made up commands). Every script holding
+a link command with a redirection was refused there whatever else it did, so a reading that no
+longer places the word lets through each real write the refusal covered. Some of those are read
+for themselves, each with forms it does not reach. A link command given one name makes the link
+in the folder it runs in, so the last part of that name is placed there, with a redirection or
+without (the folder itself where that part is a value). Three forms of one name are not read so
+and are let through: in a string, a second command written against the redirection
+(`2>/dev/null;true b`) is read into the target, and its word is counted as a second name; a
+value beside the name (`ln $FLAGS a`) is counted as a name; and a name that starts with a dash
+after `--` is dropped as an option. A redirection written against the target
+of the one before it (`</dev/null>out.txt`) is spaced before the redirections are taken out: in
+the two readings of text the second was part of the target of the first, and so a read. A string
+the script cuts into words itself (`"ln -s a <b".split()`) is run with no shell, so each word is
+placed as written; so is a string that stops at a quote mark unlike the one it opened with,
+which is not read to its end. What an output redirection of a command of a shell script file
+writes is placed where its words say it, by the same reading (`echo hi > out.txt` in a script
+run inside a payload folder, which main lets through). Four forms of it are not placed and are
+let through: a target that holds a value, though a relative one (`out.$$`, `"$PWD/out.txt"`)
+still lands in the folder; `>|`, which the reader cuts at its `|`; a redirection of a line that
+opens with a `[[ ]]` test or an arithmetic, which is not read for redirections at all; and a
+relative target after a move the reading follows and the shell does not make (a `cd` that
+fails, one in a branch not taken, one in a stage of a pipe). And a descriptor written as a name
+in braces (`{fd}>/dev/null`) is read as one written as a number.
+
+Two forms of bash and zsh in which a `>` writes nothing are read as such only in a script file
+one of those two shells is named to run: the old arithmetic (`$[ 1 > 0 ]`), where every `<` and
+`>` of the line stands inside one, and the second half of a test whose first half holds its
+`]]` only inside quotes. A shell with neither form runs the same line as a command with a
+redirection, so for a script run by its path, by `sh`, by `source` or by another shell both
+stay refused, as does any line where a real redirection stands beside the form.
+
+A reading of a line's redirections that fails refuses in its own words and is never taken for a
+line with no redirection, but only where the gate speaks of what it could not tell: when the
+command names a payload path or runs inside a payload folder. From the root, in a call that
+names no payload path, a failed reading of a script's line passes with nothing said. No input
+was found that makes the reading fail, so that limit is read from the code and was not run.
+
+That refusal was an accident of one misread word, and it covered any script holding a link
+command with a redirection, whatever else the script did. So no list of rules gives all of it
+back, and the kinds below are what made up cases found, not all there is. The first 355 cases
+found two kinds of real write or link that 3808's head refuses inside a payload folder and this
+reading lets through (16 cases). One is what a program writes by its own arguments: a `touch`,
+a `tee`, a `cp`, an inline script, any line of a script too large for the shared reader, a
+python file that opens a file. The other is a link whose name is a value, which the pull
+request of #3689 left unjudged and which the link commands of this repository's suites are. A
+second review put 271 more cases and found seven more kinds (32 cases): the three forms of one
+name and the four forms of an output redirection named above. Main lets every one of the nine
+through, each needs a script run inside a payload folder, and the report after the call names
+what it changes. The suite pins a case of each kind as let through today, which is no statement
+that it should be: whether any is refused before the call is Dan's choice.
+
+A redirection whose target is a value, its operator a
+word of its own (`2> "$T/err"`), is still placed as before and refused inside a payload folder,
+though written against its operator the same target is let through by every gate: letting the
+spaced spelling through lets a write to a value through that 3808's head refuses.
+
+Two other words of a script are still taken for a write that may be none, and are left as they
+were because no reading of them is right for every script. The text a symbolic link holds
+(`ln -s 999999 "$STATE/lock"`) is placed in the folder the command runs in, though it is read
+from the folder the link is in, which here is a value. And a made up link command handed to a
+function as a quoted string is read as an inline script that makes a link, since the function
+may run it: the write gate's own two suites are refused from a primary checkout for that, and
+are the two refusals `tests/test-suite-runs-pass-write-gate.sh` lists as expected.
+
+The redirection is taken out only where a script file is read. A link command typed directly
+with `2>/dev/null`, or an inline script typed directly that runs one as a string, is judged by
+the reading of a typed command, which places the redirection as before: inside a payload folder
+both are refused, as they always were (asked of main's gate and of this one with made up
+commands on 2026-11-28). Taking it out there lets through commands the gate refuses today, so it
+is a choice of its own and is pinned by two cases until it is made.
+
+The text a symbolic link holds is not a file written (#3775). `ln -s A B` writes one thing, the
+link `B`; `A` is the text `B` holds. The reading of a script file placed `A` as a file the script
+writes, so the rule for a file with more than one name (#3537) refused a script that makes a link
+to such a file, in whatever folder it ran: a test script of another repository that links to a
+system program in a temporary folder, with a watcher live from another clone. Before script files
+were read at all, that run was let through. The text is now carried behind a mark of its own. It
+is still judged by where it is, by its words and by its real path, because a link INTO a payload
+folder is a second name for it and stays refused, and a real path that cannot be read stays
+refused. It is no longer asked how many names the file there has. Which words are text: every
+name of a whole `ln` command but the last where the link is seen to be symbolic, and the one
+name where there is only one (the last name is always placed as written, which is the stricter
+reading where `-t` names the folder first); and the quoted paths beside a
+link call where every such call in the text makes a symbolic link (`os.symlink`, `symlinkSync`,
+`File.symlink`, a list of words starting `"ln", "-s",`). The link's own name is placed as it was.
+
+A link is symbolic only where the words leave no doubt. The program is `ln`, never `link`, which
+makes hard links only. `-s` or `--symbolic` is an option word of its own, with nothing before it
+but options that take no word after them: not after a name, a value, a `--`, or `-t` and `-S`,
+which take the rest of their word or the next one. So a `-s` in a comment, inside a quoted name,
+or written after the names (which the `ln` of macOS reads as a name) does not make the link
+symbolic, in a script of any size or in a string. In a list of words the option is the plain
+quoted word after `"ln"` with a comma after it, never one picked by a condition
+(`"-sf" if soft else "-f"`). Anywhere else the link is judged as the hard link it may be, so the
+cost of a doubt is a refusal and never a hard link let through.
+The reading of the target from the folder the link is in (#3855) is made in the same function,
+after the redirections are taken out, and its paths are text too. A folder written against
+`--target-directory=` is placed as the folder the links are made in: its leading dash had kept it
+out of the names, and the one such command in the made up cases was refused on main only because a
+redirection word was read as a target.
+
+A quoted string of a shell script file is read for a link whatever program the string is handed
+to. The gate cannot tell a function that only prints its words from one that runs them, and no
+list of the programs that run a string is whole: python held in a value, python behind `arch`,
+`xcrun`, `poetry run` or `pnpm exec`, `perl5.34`, `pypy3`, `lua`, `nawk`, a pipe through `tee`
+and a file run two lines later each run a string, and each made a hard link to a file with two
+names that such a list let through. So a hard link in a quoted string is judged for its names
+wherever the string goes, a made up one handed to a function included, and only a symbolic link
+in a string is let off the count of names, by the rule above.
+Not changed: the same commands typed directly (the reading of a typed command refuses a symbolic
+link to a file with more than one name, as it did before script files were read), and a link
+command whose options are a value.
+
+Measured 2026-11-26 on the personal MacBook at a load of about 8 to 10, two rounds of 15 samples
+an arm: a command with no interpreter went from a median of 127 to 128 ms to 133 to 134 ms; a
+copy typed directly from 197 to about 210 ms (the real path step now loads two more modules); an
+inline script running a copy from about 130 ms to 208 to 237 ms, because its string now has
+destinations and so pays for the real path step as the typed copy always did; a command running a
+script file was the same within noise.
 
 The recovery, if it happens again: find the sync commit (`git log --author=claude-config-sync`),
 take the file list it touched, and check those paths out of the commit BEFORE it, keeping
@@ -3124,7 +3485,13 @@ again once the Mac was quiet. The choices:
   is released. `.hook-tests-rerun` is `lib/pid-lock.sh`'s lock, taken with no wait, holding the pid
   of the claude-sync that took it; a second receive names that pid and runs nothing. A claim whose
   pid is gone, or alive but no longer a claude-sync (reused after a restart), is taken over through
-  the lib's break lock. Every write to the record during a rerun is made under the claim, and an
+  the lib's break lock. A claim whose holder the shell can signal but could not read (`ps` failed,
+  is missing or said nothing about a running process) is neither: it is left alone and the receive
+  runs nothing and says so, since taking it would run a second suite beside the first. It is taken
+  over only when the reading before the takeover and the one under the break lock both settle that
+  no claude-sync holds it. A holder the shell may not signal is read as gone by the lib's own
+  `kill -0` and taken over before it is read at all (#3584, in "One watcher, and a leftover loop
+  stops itself"). Every write to the record during a rerun is made under the claim, and an
   amendment (a deferral, a give up) is made only while the record's `at` is still the one read.
 - **It ends in one notification.** Nothing is notified for the first stopped run. A second stopped
   run, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP` (two days, a product choice, so the

@@ -122,6 +122,13 @@
 #             call's own arguments off by hand (a line         eight mods did it by hand in twelve places,
 #             naming both agentId and consent: a destructure   so a key the engine added had to be learned
 #             or a list of the keys)                            by every copy). One key read alone passes.
+#   unanswered-read                                             askedTwice from the copy of hooks/reask.ts
+#             reading by hand that a call to another mod's     kept at hooks/mod-kit/reask.ts (#3673: which
+#             noun went unanswered: a pattern written in       failure is asked again, how often in one
+#             place, or text handed to RegExp or a string      call, and what a silence then says, is
+#             search (written in place, joined by +, or a      decided in one place). Told by trying each
+#             const of the file), that finds Claude Code's     against that sentence, not by a spelling.
+#             sentence and no other sharing its words          Not followed: text built at run time
 #   press  a hooks file with a ui.press hook that names      on('modkit.press', ...): a click and a typed
 #             mod-kit anywhere (any line, or a constant)        /press both raise it, so a button drawn as
 #                                                               "type: /press <mod> <button>" where a click
@@ -337,6 +344,25 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at waits on real time ($what), which a busy Mac stretches toward the 10,000 ms of real time Claude Code gives each hook and the test clock never moves: move the time the mod sees with mock.clock(on) and clock.advance, and wait on the condition itself, never a time (L290)." ;;
     esac
   done <<< "$waits"
+  # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
+  # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
+  # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose
+  # last line lists the files under the rule; exit 1 is a file it could not read.
+  uncounted="$(python3 -I "$TS_SOURCE" uncounted-patterns "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || [[ "$uncounted" != *$'counted\t'* ]]; then
+    failed=1
+    echo "check-mod-shared-parts: $name could not be read for patterns run without counted() (the reader exited $rc), so it was not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    [ "$at" = counted ] && continue
+    failed=1
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it runs a pattern without counted() was not checked." ;;
+      *) echo "check-mod-shared-parts: $name's $at $what, so no test counts the steps it takes: write it on counted(...) where it runs, as every other pattern in that file is." ;;
+    esac
+  done <<< "$uncounted"
   [ "$name" = mod-kit ] && continue
   [ -d "$d/hooks" ] || continue
   sd="$stripped/$name/"
@@ -349,6 +375,29 @@ for d in "$dir"/*/; do
       echo "check-mod-shared-parts: $name keeps its own $label at ${h#"$sd"}: use $remedy from mod-kit instead."
     done <<< "$hits"
   done
+  # unanswered read (#3673): Claude Code fails a call to another mod's noun that got no answer in
+  # the words "<noun>: <mod> did not answer within <n>ms", and which failure is asked again, and how
+  # often in one call, is decided once, in askedTwice. Read by ts_source.py unanswered-readers, not
+  # by a pattern over lines: it tries every pattern and every search text in the mod's hooks against
+  # that sentence and against others that share its words, so a reader is told by what it finds,
+  # however it is spelled, and a mod that only says the words, or reads another service's, passes.
+  # What it does not follow is said where it is written (L400). Exit 1 is a file it could not read,
+  # named among the lines. Exit 1 with no such line is the reader broken, as any other exit is: an
+  # uncaught Python error ends in 1 too and prints no line, and that is no mod with nothing to name.
+  readers="$(python3 -I "$TS_SOURCE" unanswered-readers "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [[ "$readers" != *$'\tcannot be read:'* ]]; }; then
+    failed=1
+    echo "check-mod-shared-parts: $name's hooks could not be read for a reader of an unanswered call of its own (the reader exited $rc), so they were not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    failed=1
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it reads an unanswered call itself was not checked." ;;
+      *) echo "check-mod-shared-parts: $name keeps its own unanswered-read at $at ($what): use askedTwice(() => \$.noun.member(...), mod, call), which asks a read left unanswered once more and gives one call one second ask in all, from the copy of hooks/reask.ts kept at hooks/mod-kit/reask.ts from mod-kit instead." ;;
+    esac
+  done <<< "$readers"
   # copies (#712, #730): each file under the mod's tests/mod-kit is a copy of mod-kit's own, byte for
   # byte, so its tests read with the reader every mod uses.
   if [ -d "$d/tests/mod-kit" ]; then

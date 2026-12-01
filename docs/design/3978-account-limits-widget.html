@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Account limits widget, the settled design</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --dr-bg: #F4F1ED; --dr-text: #1B1613; --dr-muted: #665A51; --dr-border: #DDD5CD;
+    --dr-frame: #FFFFFF; --dr-link: #1D5A96; --dr-target: #F7E3BE; --dr-warn: #A3260F;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --dr-bg: #171412; --dr-text: #EDE6DF; --dr-muted: #ADA197; --dr-border: #3F3731;
+      --dr-frame: #FFFFFF; --dr-link: #8FBDEB; --dr-target: #3D3122; --dr-warn: #F29A80;
+    }
+  }
+  body { margin: 0; background: var(--dr-bg); color: var(--dr-text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .dr-doc { max-width: 1400px; margin: 0 auto; padding: 32px 24px 64px; }
+  .dr-doc h1 { font-size: 28px; margin: 0 0 6px; }
+  .dr-doc h2 { font-size: 18px; margin: 36px 0 10px; }
+  .dr-doc h3 { font-size: 15px; margin: 24px 0 8px; }
+  .dr-meta { color: var(--dr-muted); font-size: 13px; margin: 0; }
+  .dr-decisions li { margin: 0 0 10px; }
+  .dr-how { color: var(--dr-muted); font-size: 13px; }
+  .dr-frame { border: 1px solid var(--dr-border); background: var(--dr-frame); display: block; }
+  .dr-trouble { color: var(--dr-warn); font-weight: 600; max-width: 72ch; margin: 0 0 8px; }
+  .dr-requirements { list-style: none; padding-left: 0; }
+  .dr-requirements li { margin: 0 -6px 10px; padding: 2px 6px; border-radius: 4px; scroll-margin-top: 16px; }
+  .dr-requirements li:target { background: var(--dr-target); outline: none; }
+  .dr-decisions a { color: var(--dr-link); text-decoration: underline; text-underline-offset: 2px; }
+  .dr-decisions a:focus-visible { outline: 2px solid var(--dr-link); outline-offset: 2px; border-radius: 2px; }
+</style></head>
+<body><div class="dr-doc">
+<h1>Account limits widget</h1>
+<p>For Dan, who moves between Claude accounts to stay under their 5 hour and weekly limits. The desktop tile, the menu bar item, the full list, their states, colors and notifications, settled over eleven rounds and approved by Dan on 2026-11-30.</p>
+<p class="dr-meta">The settled design. A new product, whose page does not exist yet. Every frame is drawn at its own width, from the committed fixture the built page renders too. The build is done when it scores 100% against this file on both halves.</p>
+<h2>Requirements</h2>
+<ul class="dr-requirements"><li id="req-5-1" tabindex="-1"><strong>5.1</strong> The desktop widget comes in a medium and a large size, and no small one.</li><li id="req-5-2" tabindex="-1"><strong>5.2</strong> A tile row is one line: the account&#x27;s name, its words after the name, and three gauges (5 hr, Week, Fable) with the percent used written inside each.</li><li id="req-5-3" tabindex="-1"><strong>5.3</strong> The tile&#x27;s heading, its count of the accounts that do not fit, and its starting up, no accounts and not updating states read as the design&#x27;s frames.</li><li id="req-5-4" tabindex="-1"><strong>5.4</strong> The tile is drawn in light and dark with the settled colors, and stays readable when macOS fades it to one tone.</li><li id="req-4-1" tabindex="-1"><strong>4.1</strong> The menu bar item is three small gauges for the account in use, in one tone.</li><li id="req-4-2" tabindex="-1"><strong>4.2</strong> Clicking the menu bar item opens the full list: every account, each row as on the tile, with no reset times beyond the words after a name.</li><li id="req-4-3" tabindex="-1"><strong>4.3</strong> A row&#x27;s words come from one set: current, use by a time, as of a time, back at a time, last seen a date, not read yet, reading, not read with its time, sign in again.</li><li id="req-4-4" tabindex="-1"><strong>4.4</strong> The full list says its own problems: placeholder rows while starting up, no accounts yet, a box at the top for lookups stopped and for a reader that cannot start, and a quiet line at the foot when the app is behind its code.</li><li id="req-4-5" tabindex="-1"><strong>4.5</strong> The full list and the Lookups window are drawn in light and dark with the settled colors: blue for the account in use and the buttons that set something up, red only for what needs fixing.</li><li id="req-4-6" tabindex="-1"><strong>4.6</strong> Four notifications are sent, with the settled words, and no others.</li><li id="req-6-1" tabindex="-1"><strong>6.1</strong> An account that is not live carries a Go live button at the end of its row, an account whose sign in ran out carries Sign in there, and the button column exists only while some row has a button.</li><li id="req-6-2" tabindex="-1"><strong>6.2</strong> A Lookups button under the gauges opens a window listing each live account with Stop live.</li><li id="req-6-3" tabindex="-1"><strong>6.3</strong> While Go live is under way the row says so: waiting with a running clock and Cancel, a sign in that timed out, and a sign in to the wrong account that was signed out again.</li><li id="req-6-4" tabindex="-1"><strong>6.4</strong> A personal plan account read as the list opens says reading, and a failed read keeps the last figures with their time.</li></ul>
+<h2>Decisions</h2>
+<ol class="dr-decisions"><li id="D1"><strong>D1</strong> Each limit is a gauge that fills from the left with the percent used written inside it. Dan, round 1: &quot;I like bars but it&#x27;s not immediately obvious how to read them&quot;; round 2 he chose Number inside. <span class="dr-how"><a href="#req-5-2">Requirement 5.2</a>. Held by the picture half.</span></li><li id="D2"><strong>D2</strong> What a row has to say goes after the name on the same line, in grey. Dan, round 3: &quot;after the name&quot;; every row stays one line, so the large tile fits 10 accounts. <span class="dr-how"><a href="#req-5-2">Requirement 5.2</a>. Checked on f1: every tile row is one line tall and its words follow the account&#x27;s name.</span></li><li id="D3"><strong>D3</strong> The words are the What to do set: current, use by 8:40 PM, as of 9:14 AM, back at 4:10 PM, last seen Nov 20. Dan, round 4, after calling the first words confusing. <span class="dr-how"><a href="#req-4-3">Requirement 4.3</a>. Checked on f1, f5: the rows read current, use by 8:40 PM, as of 9:14 AM, back at 4:10 PM and last seen Nov 20 after their names.</span></li><li id="D4"><strong>D4</strong> The menu bar item is three small gauges for the account in use (5 hr, week, Fable), with no numbers, in one tone. Dan, round 5: Three small gauges. <span class="dr-how"><a href="#req-4-1">Requirement 4.1</a>. Held by the picture half.</span></li><li id="D5"><strong>D5</strong> The full list is the tile with every account on it and nothing added: no reset times beyond the words after a name. Dan, round 6: Same as the tile. <span class="dr-how"><a href="#req-4-2">Requirement 4.2</a>. Checked on f5, f7: the list shows every account and no reset time outside a row&#x27;s words.</span></li><li id="D6"><strong>D6</strong> Only an account that is not live carries a button, Go live, at the end of its row; the button column exists only while some row has a button. Dan, round 7: Go live on the row; then &quot;lookups should be under the bars when there&#x27;s no go live&quot;. <span class="dr-how"><a href="#req-6-1">Requirement 6.1</a>. Checked on f5, f10: a row that is not live ends in Go live, and a list with no button has no button column.</span></li><li id="D7"><strong>D7</strong> A Lookups button sits under the gauges, its right edge on the Fable gauge&#x27;s, and opens a window listing each live account with Stop live. Dan, round 7 and his note on the state frames: &quot;can stay there even when there is&quot;. <span class="dr-how"><a href="#req-6-2">Requirement 6.2</a>. Checked on f5, f19: the Lookups button&#x27;s right edge lines up with the Fable gauge&#x27;s, and the window lists only live accounts, each with Stop live.</span></li><li id="D8"><strong>D8</strong> There is no small tile: the widget is medium (3 accounts) and large (up to 10). Dan chose No small tile: the menu bar item already shows the account in use. <span class="dr-how"><a href="#req-5-1">Requirement 5.1</a>. Checked on f1: the widget offers the medium and large sizes only.</span></li><li id="D9"><strong>D9</strong> Loading is a skeleton: grey placeholder rows in the shape of real rows, and the list counts the seconds at its foot. The layout is known before the figures arrive, so nothing moves when they land; the count shows it is still working, and a stall becomes the reader cannot start box. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f8: before the first figures the list and the tile show three placeholder rows, and the list&#x27;s foot reads reading your accounts with the seconds.</span></li><li id="D10"><strong>D10</strong> No accounts yet is said in words, in the list and on the tile. Empty is not an error and must not look like one. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f9: with no account the list and the tile read No accounts yet and the sentence under it.</span></li><li id="D11"><strong>D11</strong> A personal plan account read as the list opens says reading; a failed read says not read with the time of the figures it keeps. Opening the list is what starts that read, so the row says it started and what came of it. <span class="dr-how"><a href="#req-6-4">Requirement 6.4</a>. Checked on f10, f11: the row reads reading while it is read and not read, as of 9:14 AM after a failed read, with its figures kept.</span></li><li id="D12"><strong>D12</strong> Three gaps have three looks: no figure yet is a dashed box with a dot, a plan with no such limit draws nothing, and an account never read is all dashed and says not read yet. An error, an absence and a wait must not look alike. <span class="dr-how"><a href="#req-5-2">Requirement 5.2</a>. Checked on f12: a limit with no figure is a dashed box, a limit the plan lacks is an empty cell, and an account never read says not read yet.</span></li><li id="D13"><strong>D13</strong> A live account whose sign in ran out says sign in again and carries a Sign in button where Go live sits; the tile shows the words only. Nothing is read for it until Dan acts, and a click on the tile opens the list. <span class="dr-how"><a href="#req-6-1">Requirement 6.1</a>. Checked on f13: the row reads sign in again and ends in Sign in, and the tile row reads sign in again.</span></li><li id="D14"><strong>D14</strong> Go live under way: waiting for sign in with a running clock and Cancel; sign in timed out and wrong account, signed out each offer Go live again. A wait must show it is alive, and each way it can fail says what happened. <span class="dr-how"><a href="#req-6-3">Requirement 6.3</a>. Checked on f14: the rows read waiting for sign in with a clock and Cancel, sign in timed out with Go live, and wrong account, signed out with Go live.</span></li><li id="D15"><strong>D15</strong> Lookups stopped and reader cannot start are a box at the top of the list with what happened, since when, and what to do; rows keep their figures with as of times. They stop the widget doing its job, so they sit first; a failed read never empties a row. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f15, f16: the box reads Lookups stopped at 2:10 PM or Cannot read limits since 1:20 PM with its sentence, and every row keeps its figures.</span></li><li id="D16"><strong>D16</strong> The app being behind its code is a quiet line at the foot of the list. Everything still works, so it does not get the box. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f17: the list&#x27;s foot reads This app is older than its code. Ask a Claude Code session to rebuild it.</span></li><li id="D17"><strong>D17</strong> A tile that is not updating says so in its heading, greys every row, drops the row words, and ends Click to start it again. Old figures must never read as current. <span class="dr-how"><a href="#req-5-3">Requirement 5.3</a>. Checked on f18: the tile&#x27;s heading reads Not updating since 3:40 PM, its rows are greyed with no words, and its last line reads Click to start it again.</span></li><li id="D18"><strong>D18</strong> When more accounts exist than fit, the tile&#x27;s last line counts the accounts it does not show and how many of those are at a limit; the list shows every one. No account is left off without the tile saying so. <span class="dr-how"><a href="#req-5-3">Requirement 5.3</a>. Checked on f3, f7: the large tile shows 9 rows and 3 more, 1 at a limit, the medium tile 3 rows and 9 more, 1 at a limit, and the list all 12.</span></li><li id="D19"><strong>D19</strong> Gauges are blue; a gauge at 90 to 99 is yellow; a gauge at 100 is orange; the use by words are green; no gauge is ever red. Dan, round 10: &quot;combo of one accent and only what matters&quot;, then blue, then Yellow, then orange. <span class="dr-how"><a href="#req-5-4">Requirement 5.4</a>. Held by the picture half.</span></li><li id="D20"><strong>D20</strong> Blue also marks the account in use and the Go live and Sign in buttons; red is kept for what needs fixing: sign in again, a failed Go live, the problem boxes, the not updating heading, and Stop live. Dan: All of it works. Red means something to fix, never a full limit. <span class="dr-how"><a href="#req-4-5">Requirement 4.5</a>. Held by the picture half.</span></li><li id="D21"><strong>D21</strong> Every surface is drawn in light and dark, and the tile stays readable when macOS fades it to one tone. macOS fades a desktop widget while a window is in front, so color there is a bonus and the full gauge and the words carry the meaning. <span class="dr-how"><a href="#req-5-4">Requirement 5.4</a>. Held by the picture half.</span></li><li id="D22"><strong>D22</strong> Four notifications, with these titles and bodies, and no others. Dan: notify only when I must act; he approved the words. <span class="dr-how"><a href="#req-4-6">Requirement 4.6</a>. Checked on f20: the four notifications read Sign in again for Side, Client is not live yet, Limits have not updated since 1:20 PM and Lookups stopped at 2:10 PM, each with its body.</span></li></ol>
+<h2>Exceptions Dan approved</h2>
+<ol><li><strong>X1</strong>, frame f20, 2026-12-01: "The notifications frame is checked by its words, not its picture: macOS draws the banner and the app only supplies the title and body." (https://github.com/danwright32/claude-config/issues/4001#issuecomment-7313278871)</li></ol>
+<h2>Frames</h2>
+<h3>Tiles on an ordinary day, dark <span class="dr-meta">f1, 860 wide</span></h3><iframe class="dr-frame" data-frame="f1" title="Tiles on an ordinary day, dark" style="width:860px;height:452px"></iframe><h3>Tiles on an ordinary day, light <span class="dr-meta">f2, 860 wide</span></h3><iframe class="dr-frame" data-frame="f2" title="Tiles on an ordinary day, light" style="width:860px;height:452px"></iframe><h3>Tiles with more accounts than fit <span class="dr-meta">f3, 860 wide</span></h3><iframe class="dr-frame" data-frame="f3" title="Tiles with more accounts than fit" style="width:860px;height:452px"></iframe><h3>Medium tile while a window is in front, faded by macOS <span class="dr-meta">f4, 860 wide</span></h3><iframe class="dr-frame" data-frame="f4" title="Medium tile while a window is in front, faded by macOS" style="width:860px;height:420px"></iframe><h3>Menu bar item and full list, dark <span class="dr-meta">f5, 860 wide</span></h3><iframe class="dr-frame" data-frame="f5" title="Menu bar item and full list, dark" style="width:860px;height:420px"></iframe><h3>Menu bar item and full list, light <span class="dr-meta">f6, 860 wide</span></h3><iframe class="dr-frame" data-frame="f6" title="Menu bar item and full list, light" style="width:860px;height:420px"></iframe><h3>Full list with twelve accounts <span class="dr-meta">f7, 860 wide</span></h3><iframe class="dr-frame" data-frame="f7" title="Full list with twelve accounts" style="width:860px;height:573px"></iframe><h3>Starting up <span class="dr-meta">f8, 860 wide</span></h3><iframe class="dr-frame" data-frame="f8" title="Starting up" style="width:860px;height:441px"></iframe><h3>No accounts yet <span class="dr-meta">f9, 860 wide</span></h3><iframe class="dr-frame" data-frame="f9" title="No accounts yet" style="width:860px;height:420px"></iframe><h3>Reading a personal plan account as the list opens <span class="dr-meta">f10, 860 wide</span></h3><iframe class="dr-frame" data-frame="f10" title="Reading a personal plan account as the list opens" style="width:860px;height:420px"></iframe><h3>A read on open that failed <span class="dr-meta">f11, 860 wide</span></h3><iframe class="dr-frame" data-frame="f11" title="A read on open that failed" style="width:860px;height:420px"></iframe><h3>Missing figures <span class="dr-meta">f12, 860 wide</span></h3><iframe class="dr-frame" data-frame="f12" title="Missing figures" style="width:860px;height:531px"></iframe><h3>Sign in again <span class="dr-meta">f13, 860 wide</span></h3><iframe class="dr-frame" data-frame="f13" title="Sign in again" style="width:860px;height:566px"></iframe><h3>Go live under way <span class="dr-meta">f14, 860 wide</span></h3><iframe class="dr-frame" data-frame="f14" title="Go live under way" style="width:860px;height:420px"></iframe><h3>Lookups stopped <span class="dr-meta">f15, 860 wide</span></h3><iframe class="dr-frame" data-frame="f15" title="Lookups stopped" style="width:860px;height:429px"></iframe><h3>Reader cannot start <span class="dr-meta">f16, 860 wide</span></h3><iframe class="dr-frame" data-frame="f16" title="Reader cannot start" style="width:860px;height:420px"></iframe><h3>App behind its code <span class="dr-meta">f17, 860 wide</span></h3><iframe class="dr-frame" data-frame="f17" title="App behind its code" style="width:860px;height:420px"></iframe><h3>Tile not updating <span class="dr-meta">f18, 860 wide</span></h3><iframe class="dr-frame" data-frame="f18" title="Tile not updating" style="width:860px;height:420px"></iframe><h3>The Lookups window <span class="dr-meta">f19, 860 wide</span></h3><iframe class="dr-frame" data-frame="f19" title="The Lookups window" style="width:860px;height:462px"></iframe><h3>The four notifications <span class="dr-meta">f20, 860 wide</span></h3><iframe class="dr-frame" data-frame="f20" title="The four notifications" style="width:860px;height:517px"></iframe>
+<h2>Idioms of the medium, to translate rather than copy</h2><ul><li>The page is HTML and CSS standing in for a SwiftUI app and a WidgetKit widget: sizes and spacing are the design, the markup is not.</li><li>The desktop behind the tiles, the menu bar with its other items and clock, the window&#x27;s title bar and the notification banner&#x27;s shape are macOS&#x27;s own and are drawn only as context.</li><li>The faded tile is an approximation of how macOS draws a desktop widget while a window is in front.</li><li>The type is the system font, which macOS supplies.</li></ul>
+</div>
+<script type="application/json" id="decision-map">
+{
+ "requirements": [
+  {
+   "number": "5.1",
+   "text": "The desktop widget comes in a medium and a large size, and no small one."
+  },
+  {
+   "number": "5.2",
+   "text": "A tile row is one line: the account's name, its words after the name, and three gauges (5 hr, Week, Fable) with the percent used written inside each."
+  },
+  {
+   "number": "5.3",
+   "text": "The tile's heading, its count of the accounts that do not fit, and its starting up, no accounts and not updating states read as the design's frames."
+  },
+  {
+   "number": "5.4",
+   "text": "The tile is drawn in light and dark with the settled colors, and stays readable when macOS fades it to one tone."
+  },
+  {
+   "number": "4.1",
+   "text": "The menu bar item is three small gauges for the account in use, in one tone."
+  },
+  {
+   "number": "4.2",
+   "text": "Clicking the menu bar item opens the full list: every account, each row as on the tile, with no reset times beyond the words after a name."
+  },
+  {
+   "number": "4.3",
+   "text": "A row's words come from one set: current, use by a time, as of a time, back at a time, last seen a date, not read yet, reading, not read with its time, sign in again."
+  },
+  {
+   "number": "4.4",
+   "text": "The full list says its own problems: placeholder rows while starting up, no accounts yet, a box at the top for lookups stopped and for a reader that cannot start, and a quiet line at the foot when the app is behind its code."
+  },
+  {
+   "number": "4.5",
+   "text": "The full list and the Lookups window are drawn in light and dark with the settled colors: blue for the account in use and the buttons that set something up, red only for what needs fixing."
+  },
+  {
+   "number": "4.6",
+   "text": "Four notifications are sent, with the settled words, and no others."
+  },
+  {
+   "number": "6.1",
+   "text": "An account that is not live carries a Go live button at the end of its row, an account whose sign in ran out carries Sign in there, and the button column exists only while some row has a button."
+  },
+  {
+   "number": "6.2",
+   "text": "A Lookups button under the gauges opens a window listing each live account with Stop live."
+  },
+  {
+   "number": "6.3",
+   "text": "While Go live is under way the row says so: waiting with a running clock and Cancel, a sign in that timed out, and a sign in to the wrong account that was signed out again."
+  },
+  {
+   "number": "6.4",
+   "text": "A personal plan account read as the list opens says reading, and a failed read keeps the last figures with their time."
+  }
+ ],
+ "decisions": [
+  {
+   "id": "D1",
+   "decision": "Each limit is a gauge that fills from the left with the percent used written inside it",
+   "why": "Dan, round 1: \"I like bars but it's not immediately obvious how to read them\"; round 2 he chose Number inside",
+   "requirement": "5.2",
+   "frames": [
+    "f1",
+    "f5"
+   ],
+   "verify": "picture"
+  },
+  {
+   "id": "D2",
+   "decision": "What a row has to say goes after the name on the same line, in grey",
+   "why": "Dan, round 3: \"after the name\"; every row stays one line, so the large tile fits 10 accounts",
+   "requirement": "5.2",
+   "frames": [
+    "f1"
+   ],
+   "check": "every tile row is one line tall and its words follow the account's name"
+  },
+  {
+   "id": "D3",
+   "decision": "The words are the What to do set: current, use by 8:40 PM, as of 9:14 AM, back at 4:10 PM, last seen Nov 20",
+   "why": "Dan, round 4, after calling the first words confusing",
+   "requirement": "4.3",
+   "frames": [
+    "f1",
+    "f5"
+   ],
+   "check": "the rows read current, use by 8:40 PM, as of 9:14 AM, back at 4:10 PM and last seen Nov 20 after their names"
+  },
+  {
+   "id": "D4",
+   "decision": "The menu bar item is three small gauges for the account in use (5 hr, week, Fable), with no numbers, in one tone",
+   "why": "Dan, round 5: Three small gauges",
+   "requirement": "4.1",
+   "frames": [
+    "f5"
+   ],
+   "verify": "picture"
+  },
+  {
+   "id": "D5",
+   "decision": "The full list is the tile with every account on it and nothing added: no reset times beyond the words after a name",
+   "why": "Dan, round 6: Same as the tile",
+   "requirement": "4.2",
+   "frames": [
+    "f5",
+    "f7"
+   ],
+   "check": "the list shows every account and no reset time outside a row's words"
+  },
+  {
+   "id": "D6",
+   "decision": "Only an account that is not live carries a button, Go live, at the end of its row; the button column exists only while some row has a button",
+   "why": "Dan, round 7: Go live on the row; then \"lookups should be under the bars when there's no go live\"",
+   "requirement": "6.1",
+   "frames": [
+    "f5",
+    "f10"
+   ],
+   "check": "a row that is not live ends in Go live, and a list with no button has no button column"
+  },
+  {
+   "id": "D7",
+   "decision": "A Lookups button sits under the gauges, its right edge on the Fable gauge's, and opens a window listing each live account with Stop live",
+   "why": "Dan, round 7 and his note on the state frames: \"can stay there even when there is\"",
+   "requirement": "6.2",
+   "frames": [
+    "f5",
+    "f19"
+   ],
+   "check": "the Lookups button's right edge lines up with the Fable gauge's, and the window lists only live accounts, each with Stop live"
+  },
+  {
+   "id": "D8",
+   "decision": "There is no small tile: the widget is medium (3 accounts) and large (up to 10)",
+   "why": "Dan chose No small tile: the menu bar item already shows the account in use",
+   "requirement": "5.1",
+   "frames": [
+    "f1"
+   ],
+   "check": "the widget offers the medium and large sizes only"
+  },
+  {
+   "id": "D9",
+   "decision": "Loading is a skeleton: grey placeholder rows in the shape of real rows, and the list counts the seconds at its foot",
+   "why": "The layout is known before the figures arrive, so nothing moves when they land; the count shows it is still working, and a stall becomes the reader cannot start box",
+   "requirement": "4.4",
+   "frames": [
+    "f8"
+   ],
+   "check": "before the first figures the list and the tile show three placeholder rows, and the list's foot reads reading your accounts with the seconds"
+  },
+  {
+   "id": "D10",
+   "decision": "No accounts yet is said in words, in the list and on the tile",
+   "why": "Empty is not an error and must not look like one",
+   "requirement": "4.4",
+   "frames": [
+    "f9"
+   ],
+   "check": "with no account the list and the tile read No accounts yet and the sentence under it"
+  },
+  {
+   "id": "D11",
+   "decision": "A personal plan account read as the list opens says reading; a failed read says not read with the time of the figures it keeps",
+   "why": "Opening the list is what starts that read, so the row says it started and what came of it",
+   "requirement": "6.4",
+   "frames": [
+    "f10",
+    "f11"
+   ],
+   "check": "the row reads reading while it is read and not read, as of 9:14 AM after a failed read, with its figures kept"
+  },
+  {
+   "id": "D12",
+   "decision": "Three gaps have three looks: no figure yet is a dashed box with a dot, a plan with no such limit draws nothing, and an account never read is all dashed and says not read yet",
+   "why": "An error, an absence and a wait must not look alike",
+   "requirement": "5.2",
+   "frames": [
+    "f12"
+   ],
+   "check": "a limit with no figure is a dashed box, a limit the plan lacks is an empty cell, and an account never read says not read yet"
+  },
+  {
+   "id": "D13",
+   "decision": "A live account whose sign in ran out says sign in again and carries a Sign in button where Go live sits; the tile shows the words only",
+   "why": "Nothing is read for it until Dan acts, and a click on the tile opens the list",
+   "requirement": "6.1",
+   "frames": [
+    "f13"
+   ],
+   "check": "the row reads sign in again and ends in Sign in, and the tile row reads sign in again"
+  },
+  {
+   "id": "D14",
+   "decision": "Go live under way: waiting for sign in with a running clock and Cancel; sign in timed out and wrong account, signed out each offer Go live again",
+   "why": "A wait must show it is alive, and each way it can fail says what happened",
+   "requirement": "6.3",
+   "frames": [
+    "f14"
+   ],
+   "check": "the rows read waiting for sign in with a clock and Cancel, sign in timed out with Go live, and wrong account, signed out with Go live"
+  },
+  {
+   "id": "D15",
+   "decision": "Lookups stopped and reader cannot start are a box at the top of the list with what happened, since when, and what to do; rows keep their figures with as of times",
+   "why": "They stop the widget doing its job, so they sit first; a failed read never empties a row",
+   "requirement": "4.4",
+   "frames": [
+    "f15",
+    "f16"
+   ],
+   "check": "the box reads Lookups stopped at 2:10 PM or Cannot read limits since 1:20 PM with its sentence, and every row keeps its figures"
+  },
+  {
+   "id": "D16",
+   "decision": "The app being behind its code is a quiet line at the foot of the list",
+   "why": "Everything still works, so it does not get the box",
+   "requirement": "4.4",
+   "frames": [
+    "f17"
+   ],
+   "check": "the list's foot reads This app is older than its code. Ask a Claude Code session to rebuild it."
+  },
+  {
+   "id": "D17",
+   "decision": "A tile that is not updating says so in its heading, greys every row, drops the row words, and ends Click to start it again",
+   "why": "Old figures must never read as current",
+   "requirement": "5.3",
+   "frames": [
+    "f18"
+   ],
+   "check": "the tile's heading reads Not updating since 3:40 PM, its rows are greyed with no words, and its last line reads Click to start it again"
+  },
+  {
+   "id": "D18",
+   "decision": "When more accounts exist than fit, the tile's last line counts the accounts it does not show and how many of those are at a limit; the list shows every one",
+   "why": "No account is left off without the tile saying so",
+   "requirement": "5.3",
+   "frames": [
+    "f3",
+    "f7"
+   ],
+   "check": "the large tile shows 9 rows and 3 more, 1 at a limit, the medium tile 3 rows and 9 more, 1 at a limit, and the list all 12"
+  },
+  {
+   "id": "D19",
+   "decision": "Gauges are blue; a gauge at 90 to 99 is yellow; a gauge at 100 is orange; the use by words are green; no gauge is ever red",
+   "why": "Dan, round 10: \"combo of one accent and only what matters\", then blue, then Yellow, then orange",
+   "requirement": "5.4",
+   "frames": [
+    "f1",
+    "f2",
+    "f3"
+   ],
+   "verify": "picture"
+  },
+  {
+   "id": "D20",
+   "decision": "Blue also marks the account in use and the Go live and Sign in buttons; red is kept for what needs fixing: sign in again, a failed Go live, the problem boxes, the not updating heading, and Stop live",
+   "why": "Dan: All of it works. Red means something to fix, never a full limit",
+   "requirement": "4.5",
+   "frames": [
+    "f5",
+    "f6",
+    "f13",
+    "f14",
+    "f15",
+    "f18",
+    "f19"
+   ],
+   "verify": "picture"
+  },
+  {
+   "id": "D21",
+   "decision": "Every surface is drawn in light and dark, and the tile stays readable when macOS fades it to one tone",
+   "why": "macOS fades a desktop widget while a window is in front, so color there is a bonus and the full gauge and the words carry the meaning",
+   "requirement": "5.4",
+   "frames": [
+    "f2",
+    "f4",
+    "f6"
+   ],
+   "verify": "picture"
+  },
+  {
+   "id": "D22",
+   "decision": "Four notifications, with these titles and bodies, and no others",
+   "why": "Dan: notify only when I must act; he approved the words",
+   "requirement": "4.6",
+   "frames": [
+    "f20"
+   ],
+   "check": "the four notifications read Sign in again for Side, Client is not live yet, Limits have not updated since 1:20 PM and Lookups stopped at 2:10 PM, each with its body"
+  }
+ ]
+}
+</script>
+<script type="application/json" id="design-frames">
+{
+ "frames": [
+  {
+   "id": "f1",
+   "title": "Tiles on an ordinary day, dark",
+   "width": 860,
+   "height": 452
+  },
+  {
+   "id": "f2",
+   "title": "Tiles on an ordinary day, light",
+   "width": 860,
+   "height": 452
+  },
+  {
+   "id": "f3",
+   "title": "Tiles with more accounts than fit",
+   "width": 860,
+   "height": 452
+  },
+  {
+   "id": "f4",
+   "title": "Medium tile while a window is in front, faded by macOS",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f5",
+   "title": "Menu bar item and full list, dark",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f6",
+   "title": "Menu bar item and full list, light",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f7",
+   "title": "Full list with twelve accounts",
+   "width": 860,
+   "height": 573
+  },
+  {
+   "id": "f8",
+   "title": "Starting up",
+   "width": 860,
+   "height": 441
+  },
+  {
+   "id": "f9",
+   "title": "No accounts yet",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f10",
+   "title": "Reading a personal plan account as the list opens",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f11",
+   "title": "A read on open that failed",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f12",
+   "title": "Missing figures",
+   "width": 860,
+   "height": 531
+  },
+  {
+   "id": "f13",
+   "title": "Sign in again",
+   "width": 860,
+   "height": 566
+  },
+  {
+   "id": "f14",
+   "title": "Go live under way",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f15",
+   "title": "Lookups stopped",
+   "width": 860,
+   "height": 429
+  },
+  {
+   "id": "f16",
+   "title": "Reader cannot start",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f17",
+   "title": "App behind its code",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f18",
+   "title": "Tile not updating",
+   "width": 860,
+   "height": 420
+  },
+  {
+   "id": "f19",
+   "title": "The Lookups window",
+   "width": 860,
+   "height": 462
+  },
+  {
+   "id": "f20",
+   "title": "The four notifications",
+   "width": 860,
+   "height": 517
+  }
+ ],
+ "kind": "new-product"
+}
+</script>
+<script type="application/json" id="design-exceptions">
+{
+ "exceptions": [
+  {
+   "id": "X1",
+   "frame": "f20",
+   "words": "The notifications frame is checked by its words, not its picture: macOS draws the banner and the app only supplies the title and body.",
+   "date": "2026-12-01",
+   "source": "https://github.com/danwright32/claude-config/issues/4001#issuecomment-7313278871"
+  }
+ ]
+}
+</script>
+<script>
+var DR_TEMPLATE = "<!doctype html>\n<html><head><meta charset=\"utf-8\">\n<style>\nhtml, body { margin: 0; }\n<\/style>\n<style>\n/* Themes: every surface (tile, list, window) carries t-dark or t-light and reads its colors from\n   these names. A color scheme on the page root (color-none, color-accent, color-traffic,\n   color-edges) changes only the gauge fills and the use first words. */\n.t-dark { --bg: #1c1c1e; --bg2: #232325; --bar: #2e2e31; --fg: #f2f2f2; --muted: #9a9aa0; --faint: #6e6e73; --stale: #8e8e93;\n  --track: rgba(255,255,255,.12); --bone: rgba(255,255,255,.07); --line: rgba(255,255,255,.08); --dash: rgba(255,255,255,.2);\n  --edge: rgba(255,255,255,.1); --btn: rgba(255,255,255,.55); --btnquiet: rgba(255,255,255,.22); --btnfill: rgba(255,255,255,.16);\n  --quiet: #b4b4ba; --note: #dedee2;\n  --fill: #f2f2f2; --onfill: #1c1c1e;\n  --blue: #409cff; --green: #30d158; --amber: #ffd60a; --orange: #ff9f0a; --red: #ff453a; }\n.t-light { --bg: #ffffff; --bg2: #f4f4f6; --bar: #e6e6e9; --fg: #1c1c1e; --muted: #6e6e73; --faint: #a0a0a6; --stale: #8e8e93;\n  --track: rgba(0,0,0,.08); --bone: rgba(0,0,0,.05); --line: rgba(0,0,0,.09); --dash: rgba(0,0,0,.22);\n  --edge: rgba(0,0,0,.08); --btn: rgba(0,0,0,.5); --btnquiet: rgba(0,0,0,.2); --btnfill: rgba(0,0,0,.07);\n  --quiet: #5c5c62; --note: #3a3a3e;\n  --fill: #1c1c1e; --onfill: #ffffff;\n  --blue: #0a62c9; --green: #1d7f3a; --amber: #9a5b00; --orange: #b34a00; --red: #c62828; }\n.t-dark, .t-light { --fill-ok: var(--fill); --fill-high: var(--fill); --fill-full: var(--fill); --usefirst: var(--muted); }\n.color-accent .t-dark, .color-accent .t-light { --fill-ok: var(--blue); --fill-high: var(--blue); --fill-full: var(--blue); }\n.color-traffic .t-dark, .color-traffic .t-light { --fill-ok: var(--green); --fill-high: var(--amber); --fill-full: var(--red); }\n.color-edges .t-dark, .color-edges .t-light { --fill-full: var(--orange); --usefirst: var(--green); }\n/* The settled use of color: gauges in one accent, a gauge at its limit in orange, use first words in green. */\n.t-dark { --teal: #40c8e0; --purple: #c27bff; }\n.t-light { --teal: #00727f; --purple: #7a3fc4; }\n.accent-blue .t-dark, .accent-blue .t-light { --accent: var(--blue); }\n.accent-teal .t-dark, .accent-teal .t-light { --accent: var(--teal); }\n.accent-purple .t-dark, .accent-purple .t-light { --accent: var(--purple); }\n.color-combo .t-dark, .color-combo .t-light { --fill-ok: var(--accent); --fill-high: var(--accent); --fill-full: var(--orange); --usefirst: var(--green); }\n\n.desk9 { width: 860px; box-sizing: border-box; padding-bottom: 34px; min-height: 420px;\n  background: linear-gradient(160deg, #5a5d63, #3d4046 60%, #2f3136);\n  font-family: -apple-system, \"SF Pro Text\", \"Helvetica Neue\", Arial, sans-serif; color: #f2f2f2; }\n.menubar { height: 26px; background: rgba(20,20,22,.78); display: flex; justify-content: space-between; align-items: center;\n  padding: 0 14px; font-size: 13px; }\n.menubar .left { font-weight: 500; white-space: pre; }\n.right { display: flex; align-items: center; gap: 14px; }\n.other { font-size: 13px; opacity: .9; }\n.clock { font-size: 13px; font-variant-numeric: tabular-nums; }\n.item { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px; background: rgba(255,255,255,.28); }\n.three { display: inline-flex; flex-direction: column; gap: 2px; width: 22px; }\n.mini { display: block; height: 3px; border-radius: 1.5px; background: rgba(255,255,255,.28); overflow: hidden; }\n.minifill { display: block; height: 100%; background: #f2f2f2; }\n\n.block { padding-top: 6px; }\n.caption { color: rgba(255,255,255,.8); font-size: 12px; padding: 14px 30px 8px; }\n.caption.small { padding: 0 0 8px; color: rgba(255,255,255,.7); }\n.listwrap { display: flex; justify-content: flex-end; padding-right: 150px; }\n.winwrap { padding-left: 162px; }\n.tiles { display: flex; gap: 40px; padding: 8px 30px 0; align-items: flex-start; }\n\n/* Shared row */\n.tile, .list, .win { color: var(--fg); }\n.row { display: grid; column-gap: 8px; align-items: center; border-top: 1px solid var(--line); }\n.row.head { border-top: 0; padding-top: 0; color: var(--muted); font-size: 11px; }\n.row.head .cell { text-align: right; }\n.row.head.solo { display: block; padding-bottom: 6px; }\n.who { min-width: 0; }\n.name { font-size: 13px; font-weight: 600; white-space: nowrap; display: flex; align-items: baseline; gap: 6px; line-height: 20px; }\n.name .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }\n.name .after { font-size: 11px; font-weight: 400; color: var(--muted); white-space: nowrap; flex: none; }\n.name .after.usefirst { color: var(--usefirst); }\n.color-edges .name .after.usefirst, .color-combo .name .after.usefirst { font-weight: 600; }\n.dot { font-size: 8px; flex: none; }\n.row.stale .name .label { color: var(--stale); }\n.cell { text-align: right; font-variant-numeric: tabular-nums; }\n.track.inside { position: relative; height: 20px; border-radius: 5px; background: var(--track); overflow: hidden; }\n.track.inside.empty { background: transparent; border: 1px dashed var(--dash); box-sizing: border-box; }\n.track.inside .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--fill-ok); overflow: hidden; z-index: 1; }\n.track.inside.lv-high .fill { background: var(--fill-high); }\n.track.inside.lv-full .fill { background: var(--fill-full); }\n.track.inside .in { position: absolute; left: 0; top: 0; box-sizing: border-box; text-align: right; line-height: 20px;\n  font-size: 13px; font-weight: 600; color: var(--fg); }\n.track.inside .in.over { color: var(--onfill); }\n.track.inside .in.none { color: var(--faint); }\n.bone { height: 10px; width: 62%; border-radius: 4px; background: var(--track); margin: 5px 0; }\n.row.skeleton .track.inside { background: var(--bone); }\n\n/* Tiles */\n.tile { width: 364px; box-sizing: border-box; background: var(--bg); border-radius: 22px; padding: 14px 16px;\n  box-shadow: 0 10px 30px rgba(0,0,0,.35); display: flex; flex-direction: column; }\n.tile.large { height: 382px; }\n.tile.medium { height: 170px; padding-top: 12px; }\n.tile .row { grid-template-columns: 1fr 46px 46px 46px; padding: 5px 0; }\n.tile.medium .row { padding: 3px 0; }\n.tile .row.head { padding-top: 0; }\n.tile .track.inside .in { width: 46px; padding-right: 5px; }\n.more { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }\n.tile.dim .row:not(.head) { opacity: .42; }\n.tile.dim .row.head .who { color: var(--fg); font-weight: 600; }\n/* How macOS draws a desktop widget while a window is in front: one tone, see through. */\n.tile.faded { filter: grayscale(1); opacity: .6; box-shadow: none; }\n\n/* The full list */\n.list { width: 470px; box-sizing: border-box; background: var(--bg); border-radius: 12px; padding: 12px 16px 10px;\n  box-shadow: 0 14px 40px rgba(0,0,0,.45); border: 1px solid var(--edge); }\n.list .row { grid-template-columns: 1fr 66px 66px 66px; column-gap: 10px; padding: 7px 0; align-items: start; }\n.list.acts { width: 548px; }\n.list.acts .row { grid-template-columns: 1fr 66px 66px 66px 68px; }\n.list.acts .foot { padding-right: 78px; }\n.list .row.head { padding-top: 0; }\n.list .track.inside .in { width: 66px; padding-right: 6px; }\n.act { text-align: right; height: 20px; }\n.btn { display: inline-block; box-sizing: border-box; height: 20px; line-height: 18px; padding: 0 8px; border-radius: 5px;\n  font-size: 11px; font-weight: 500; white-space: nowrap; border: 1px solid var(--btn); color: var(--fg); }\n.btn.go, .btn.signin { background: var(--btnfill); }\n.btn.stop, .btn.cancel { border-color: var(--btnquiet); color: var(--quiet); }\n.btn.plain { border-color: var(--btnquiet); }\n.foot { border-top: 1px solid var(--line); padding-top: 8px; display: flex; justify-content: flex-end; align-items: center; gap: 12px; }\n.foot.note { justify-content: flex-start; font-size: 11px; color: var(--muted); }\n.footnote { font-size: 11px; color: var(--quiet); margin-right: auto; }\n.banner { border: 1px solid var(--btn); border-radius: 7px; padding: 7px 10px; margin: 0 0 8px; font-size: 12px; line-height: 1.4; color: var(--note); }\n.banner strong { color: var(--fg); font-weight: 600; }\n.emptystate { padding: 8px 0 6px; }\n.emptytitle { font-size: 13px; font-weight: 600; }\n.emptytext { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.4; max-width: 300px; }\n\n/* The Lookups window */\n.win { width: 320px; background: var(--bg2); border-radius: 10px; border: 1px solid var(--edge); box-shadow: 0 14px 40px rgba(0,0,0,.45); overflow: hidden; }\n.winbar { height: 28px; background: var(--bar); display: flex; align-items: center; position: relative; }\n.lights { display: inline-flex; gap: 6px; padding-left: 10px; }\n.lights i { display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--dash); }\n.wintitle { position: absolute; left: 0; right: 0; text-align: center; font-size: 12px; font-weight: 600; color: var(--note); }\n.winbody { padding: 6px 14px 8px; }\n.winrow { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }\n.winrow:first-child { border-top: 0; }\n.winname { font-size: 13px; font-weight: 600; }\n/* How a very high gauge (90 and up, below 100) is told from a full one. */\n.high-amber .t-dark, .high-amber .t-light { --fill-high: var(--amber); }\n/* On light, a deep amber reads as the orange beside it, so the yellow stays bright and its number goes dark. */\n.high-amber .t-light { --fill-high: #f2b600; --onfill-high: #1c1c1e; }\n.track.inside.lv-high .in.over { color: var(--onfill-high, var(--onfill)); }\n.high-orange .t-dark, .high-orange .t-light { --fill-high: var(--orange); --fill-full: var(--red); }\n/* Color on the controls and the problem states, under the settled scheme: the accent marks the\n   account in use and the buttons that set something up; red is kept for what needs fixing. */\n.color-combo .dot { color: var(--accent); }\n.color-combo .btn.go, .color-combo .btn.signin { background: var(--accent); border-color: var(--accent); color: var(--onfill); font-weight: 600; }\n.color-combo .btn.stop { color: var(--red); }\n.color-combo .name .after.problem { color: var(--red); font-weight: 600; }\n.color-combo .banner { border-color: var(--red); }\n.color-combo .banner strong { color: var(--red); }\n.color-combo .tile.dim .row.head .who { color: var(--red); }\n\n/* Notifications */\n.noticepair { display: flex; gap: 40px; padding: 0 30px; align-items: flex-start; }\n.notice { width: 372px; box-sizing: border-box; display: flex; gap: 10px; padding: 11px 13px; border-radius: 16px; background: var(--bg2);\n  border: 1px solid var(--edge); box-shadow: 0 10px 30px rgba(0,0,0,.35); color: var(--fg); }\n.noticeicon { flex: none; width: 34px; height: 34px; border-radius: 8px; background: #1c1c1e; display: flex; align-items: center; justify-content: center; }\n.noticetext { min-width: 0; flex: 1; }\n.noticetop { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }\n.noticetitle { font-size: 13px; font-weight: 600; }\n.noticewhen { font-size: 11px; color: var(--muted); flex: none; }\n.noticebody { font-size: 12.5px; line-height: 1.35; margin-top: 1px; color: var(--note); }\n\n<\/style>\n<\/head><body><div id=\"dr-slot\"><\/div>\n<script>window.DESIGN_FIXTURE = {\"scenarios\": {\"normal\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"use by 8:40 PM\", \"flag\": \"usefirst\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"as of 9:14 AM\", \"live\": false, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"back at 4:10 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}, {\"name\": \"Archive\", \"stale\": true, \"words\": \"last seen Nov 20\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}]}, \"loading\": {\"loading\": 3, \"foot\": \"reading your accounts, 8 s\"}, \"empty\": {\"empty\": true, \"accounts\": []}, \"opening\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"use by 8:40 PM\", \"flag\": \"usefirst\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"reading\\u2026\", \"live\": true, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"back at 4:10 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}]}, \"openfailed\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"use by 8:40 PM\", \"flag\": \"usefirst\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"not read, as of 9:14 AM\", \"live\": true, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"back at 4:10 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}]}, \"gaps\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": null}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": \"none\"}, {\"name\": \"Pilot\", \"words\": \"not read yet\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}, {\"name\": \"Archive\", \"stale\": true, \"words\": \"last seen Nov 20\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}]}, \"signin\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"sign in again\", \"flag\": \"problem\", \"live\": true, \"action\": \"signin\", \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"\", \"live\": true, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"back at 4:10 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}]}, \"stopped\": {\"banner\": [\"Lookups stopped at 2:10 PM.\", \"One read could not be shown to have sent no message, so none run now. Accounts are read only while in use. Ask a Claude Code session to check the lookups.\"], \"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"as of 1:12 PM\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"as of 9:14 AM\", \"live\": true, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"as of 1:14 PM\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"as of 1:15 PM\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"as of 1:16 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}]}, \"noreader\": {\"banner\": [\"Cannot read limits since 1:20 PM.\", \"The reader did not start: node was not found. Ask a Claude Code session to run the account limits install again.\"], \"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"as of 1:19 PM\", \"live\": true, \"five\": 82, \"week\": 15, \"fable\": 27}, {\"name\": \"Side\", \"words\": \"as of 1:12 PM\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"as of 9:14 AM\", \"live\": true, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"as of 1:14 PM\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"as of 1:15 PM\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"as of 1:16 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}]}, \"behind\": {\"footNote\": \"This app is older than its code. Ask a Claude Code session to rebuild it.\", \"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"use by 8:40 PM\", \"flag\": \"usefirst\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"as of 9:14 AM\", \"live\": false, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"back at 4:10 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}, {\"name\": \"Archive\", \"stale\": true, \"words\": \"last seen Nov 20\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}]}, \"notupdating\": {\"tileHeader\": \"Not updating since 3:40 PM\", \"tileFoot\": \"Click to start it again\", \"dim\": true, \"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"\", \"live\": false, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Client\", \"words\": \"\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}, {\"name\": \"Archive\", \"words\": \"\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}]}, \"many\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Side\", \"words\": \"use by 8:40 PM\", \"flag\": \"usefirst\", \"live\": true, \"five\": 12, \"week\": 35, \"fable\": 20}, {\"name\": \"Personal\", \"words\": \"\", \"live\": true, \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"Lab\", \"words\": \"\", \"live\": true, \"five\": 20, \"week\": 31, \"fable\": 96}, {\"name\": \"user4@example.com\", \"words\": \"\", \"live\": true, \"five\": 31, \"week\": 48, \"fable\": 55}, {\"name\": \"Agency\", \"words\": \"\", \"live\": true, \"five\": 40, \"week\": 52, \"fable\": 38}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}, {\"name\": \"Night\", \"words\": \"as of 11:02 AM\", \"live\": false, \"five\": 70, \"week\": 76, \"fable\": 60}, {\"name\": \"Demo\", \"words\": \"\", \"live\": true, \"five\": 22, \"week\": 88, \"fable\": 91}, {\"name\": \"Pilot\", \"words\": \"not read yet\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}, {\"name\": \"Client\", \"words\": \"back at 4:10 PM\", \"live\": true, \"five\": 100, \"week\": 57, \"fable\": 30}, {\"name\": \"Archive\", \"stale\": true, \"words\": \"last seen Nov 20\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}]}, \"golive\": {\"accounts\": [{\"name\": \"Work\", \"inUse\": true, \"words\": \"current\", \"live\": true, \"five\": 100, \"week\": 17, \"fable\": 30}, {\"name\": \"Personal\", \"words\": \"waiting for sign in, 0:42\", \"live\": false, \"action\": \"cancel\", \"five\": 8, \"week\": 22, \"fable\": 41}, {\"name\": \"Pilot\", \"words\": \"sign in timed out\", \"flag\": \"problem\", \"live\": false, \"five\": null, \"week\": null, \"fable\": null}, {\"name\": \"Night\", \"words\": \"wrong account, signed out\", \"flag\": \"problem\", \"live\": false, \"five\": 70, \"week\": 76, \"fable\": 60}, {\"name\": \"Studio\", \"words\": \"\", \"live\": true, \"five\": 64, \"week\": 71, \"fable\": 12}]}, \"notices\": {\"notices\": [{\"when\": \"A live account's sign in has run out\", \"title\": \"Sign in again for Side\", \"body\": \"Its sign in ran out, so its limits are no longer read. Open the list and press Sign in.\"}, {\"when\": \"An account appeared after the app was installed and is not live\", \"title\": \"Client is not live yet\", \"body\": \"It is read only while you are using it. Open the list and press Go live to have it read every hour.\"}, {\"when\": \"This Mac's reader has failed for over an hour while the Mac was awake\", \"title\": \"Limits have not updated since 1:20 PM\", \"body\": \"The reader did not start: node was not found. Ask a Claude Code session to run the account limits install again.\"}, {\"when\": \"Lookups have stopped themselves\", \"title\": \"Lookups stopped at 2:10 PM\", \"body\": \"One read could not be shown to have sent no message, so none run now. Ask a Claude Code session to check the lookups.\"}]}}};<\/script>\n<script>\n// Draws the account limits widget's surfaces from one fixture: the desktop tiles (large and\n// medium) and the full list under the menu bar item, with the Lookups window when asked. A\n// variant names the blocks to draw, each a surface in one scenario of the fixture.\nvar COLUMNS = [[\"five\", \"5 hr\"], [\"week\", \"Week\"], [\"fable\", \"Fable\"]];\nvar LARGE_ROWS = 10;\n// A gauge this full, and not yet at 100, is \"very high\".\nvar VERY_HIGH = 90;\n\nfunction el(tag, cls, text) {\n  var e = document.createElement(tag);\n  if (cls) e.className = cls;\n  if (text !== undefined) e.textContent = text;\n  return e;\n}\n\n// A limit is a number (percent used), null (no figure yet) or \"none\" (the plan has no such limit).\nfunction cell(v) {\n  var c = el(\"div\", \"cell\");\n  if (v === \"none\") return c;\n  var level = v === null ? \" empty\" : v >= 100 ? \" lv-full\" : v >= VERY_HIGH ? \" lv-high\" : \" lv-ok\";\n  var box = el(\"div\", \"track inside\" + level);\n  if (v !== null) {\n    var fill = el(\"div\", \"fill\");\n    fill.style.width = Math.min(100, v) + \"%\";\n    fill.append(el(\"span\", \"in over\", String(v)));\n    box.append(fill);\n  }\n  box.append(el(\"span\", \"in\" + (v === null ? \" none\" : \"\"), v === null ? \"\u00b7\" : String(v)));\n  c.append(box);\n  return c;\n}\n\nfunction actionOf(account) {\n  if (account.action) return account.action;\n  return account.live ? null : \"go\";\n}\n\nvar ACTION_LABEL = {go: \"Go live\", signin: \"Sign in\", cancel: \"Cancel\", stop: \"Stop live\"};\n\nfunction button(kind) {\n  return el(\"span\", \"btn \" + kind, ACTION_LABEL[kind]);\n}\n\nfunction row(account, opts) {\n  var r = el(\"div\", \"row\" + (account.stale || opts.dim ? \" stale\" : \"\"));\n  var name = el(\"div\", \"name\");\n  if (account.inUse) name.append(el(\"span\", \"dot\", \"\u25cf\"));\n  name.append(el(\"span\", \"label\", account.name));\n  if (account.words) name.append(el(\"span\", \"after\" + (account.flag ? \" \" + account.flag : \"\"), account.words));\n  var who = el(\"div\", \"who\");\n  who.append(name);\n  r.append(who);\n  COLUMNS.forEach(function (c) { r.append(cell(account[c[0]])); });\n  if (opts.buttons) {\n    var act = el(\"div\", \"act\");\n    var kind = actionOf(account);\n    if (kind) act.append(button(kind));\n    r.append(act);\n  }\n  return r;\n}\n\nfunction skeletonRow(buttons) {\n  var r = el(\"div\", \"row skeleton\");\n  var who = el(\"div\", \"who\");\n  who.append(el(\"div\", \"bone\"));\n  r.append(who);\n  COLUMNS.forEach(function () {\n    var c = el(\"div\", \"cell\");\n    c.append(el(\"div\", \"track inside\"));\n    r.append(c);\n  });\n  if (buttons) r.append(el(\"div\", \"act\"));\n  return r;\n}\n\nfunction head(text, buttons) {\n  var h = el(\"div\", \"row head\");\n  h.append(el(\"div\", \"who\", text));\n  COLUMNS.forEach(function (c) { h.append(el(\"div\", \"cell\", c[1])); });\n  if (buttons) h.append(el(\"div\", \"act\"));\n  return h;\n}\n\nfunction emptyState() {\n  var e = el(\"div\", \"emptystate\");\n  e.append(el(\"div\", \"emptytitle\", \"No accounts yet\"));\n  e.append(el(\"div\", \"emptytext\", \"An account shows up here once Claude Code has been used with it on either Mac.\"));\n  return e;\n}\n\n// The tile's last line, counted from the accounts it does not show, so it cannot disagree with them.\nfunction moreLine(hidden) {\n  if (!hidden.length) return null;\n  var full = hidden.filter(function (a) {\n    return COLUMNS.some(function (c) { return typeof a[c[0]] === \"number\" && a[c[0]] >= 100; });\n  }).length;\n  return hidden.length + \" more\" + (full ? \", \" + full + \" at a limit\" : \"\");\n}\n\nfunction tile(size, sc, look) {\n  var t = el(\"div\", \"tile \" + size + (sc.dim ? \" dim\" : \"\") + \" t-\" + ((look && look.theme) || \"dark\") +\n    (look && look.faded ? \" faded\" : \"\"));\n  if (sc.empty) {\n    t.append(el(\"div\", \"row head solo\", \"Claude limits\"));\n    t.append(emptyState());\n    return t;\n  }\n  t.append(head(sc.tileHeader || \"Claude limits, % used\", false));\n  if (sc.loading) {\n    for (var i = 0; i < sc.loading; i++) t.append(skeletonRow(false));\n    return t;\n  }\n  var all = sc.accounts;\n  var fits = size === \"large\" ? LARGE_ROWS : 3;\n  if (all.length > fits && size === \"large\") fits = LARGE_ROWS - 1;\n  all.slice(0, fits).forEach(function (a) { t.append(row(a, {buttons: false, dim: sc.dim})); });\n  var last = sc.tileFoot || moreLine(all.slice(fits));\n  if (last) t.append(el(\"div\", \"more\", last));\n  return t;\n}\n\nfunction mini(v) {\n  var t = el(\"span\", \"mini\");\n  var f = el(\"i\", \"minifill\");\n  f.style.width = Math.min(100, typeof v === \"number\" ? v : 0) + \"%\";\n  t.append(f);\n  return t;\n}\n\nfunction menubar(sc) {\n  var b = el(\"div\", \"menubar\");\n  var right = el(\"div\", \"right\");\n  var item = el(\"span\", \"item open\");\n  var three = el(\"span\", \"three\");\n  var inUse = (sc.accounts || []).filter(function (a) { return a.inUse; })[0] || {};\n  three.append(mini(inUse.five), mini(inUse.week), mini(inUse.fable));\n  item.append(three);\n  right.append(item);\n  [\"\u25d0\", \"\u25a4\", \"\u25ce\"].forEach(function (s) { right.append(el(\"span\", \"other\", s)); });\n  right.append(el(\"span\", \"clock\", \"Mon Nov 30  3:12 PM\"));\n  b.append(el(\"div\", \"left\", \"\uf8ff  Finder  File  Edit  View\"), right);\n  return b;\n}\n\nfunction list(sc, theme) {\n  // The button column exists only while some row has a button, so a list with nothing to press\n  // is no wider than its gauges. The Lookups button sits under the gauges either way.\n  var acts = !sc.empty && !sc.loading && sc.accounts.some(function (a) { return actionOf(a); });\n  var l = el(\"div\", \"list\" + (acts ? \" acts\" : \"\") + \" t-\" + (theme || \"dark\"));\n  if (sc.empty) {\n    l.append(el(\"div\", \"row head solo\", \"Claude limits\"));\n    l.append(emptyState());\n    return l;\n  }\n  l.append(head(\"Claude limits, % used\", acts));\n  if (sc.banner) {\n    var b = el(\"div\", \"banner\");\n    b.append(el(\"strong\", null, sc.banner[0]), document.createTextNode(\" \" + sc.banner[1]));\n    l.append(b);\n  }\n  if (sc.loading) {\n    for (var i = 0; i < sc.loading; i++) l.append(skeletonRow(false));\n    l.append(el(\"div\", \"foot note\", sc.foot));\n    return l;\n  }\n  sc.accounts.forEach(function (a) { l.append(row(a, {buttons: acts})); });\n  var live = sc.accounts.some(function (a) { return a.live; });\n  if (sc.footNote || live) {\n    var foot = el(\"div\", \"foot\");\n    if (sc.footNote) foot.append(el(\"span\", \"footnote\", sc.footNote));\n    if (live) foot.append(el(\"span\", \"btn plain\", \"Lookups\\u2026\"));\n    l.append(foot);\n  }\n  return l;\n}\n\nfunction lookupsWindow(sc, theme) {\n  var w = el(\"div\", \"win t-\" + (theme || \"dark\"));\n  var bar = el(\"div\", \"winbar\");\n  var lights = el(\"span\", \"lights\");\n  lights.append(el(\"i\"), el(\"i\"), el(\"i\"));\n  bar.append(lights, el(\"span\", \"wintitle\", \"Lookups\"));\n  w.append(bar);\n  var body = el(\"div\", \"winbody\");\n  sc.accounts.forEach(function (a) {\n    if (!a.live) return;\n    var r = el(\"div\", \"winrow\");\n    r.append(el(\"span\", \"winname\", a.name), button(\"stop\"));\n    body.append(r);\n  });\n  w.append(body);\n  return w;\n}\n\n// A macOS notification banner. The app's name is not repeated in it: the icon carries it.\nfunction notice(n, theme) {\n  var b = el(\"div\", \"notice t-\" + theme);\n  var icon = el(\"span\", \"noticeicon\");\n  var three = el(\"span\", \"three\");\n  three.append(mini(100), mini(35), mini(60));\n  icon.append(three);\n  var text = el(\"div\", \"noticetext\");\n  var top = el(\"div\", \"noticetop\");\n  top.append(el(\"span\", \"noticetitle\", n.title), el(\"span\", \"noticewhen\", \"now\"));\n  text.append(top, el(\"div\", \"noticebody\", n.body));\n  b.append(icon, text);\n  return b;\n}\n\nfunction block(spec, scenarios) {\n  var sc = scenarios[spec.scenario];\n  var b = el(\"div\", \"block\");\n  if (spec.caption) b.append(el(\"div\", \"caption\", spec.caption));\n  if (spec.surface === \"list\") {\n    var wrap = el(\"div\", \"listwrap\");\n    wrap.append(list(sc, spec.theme));\n    b.append(wrap);\n  } else if (spec.surface === \"notices\") {\n    sc.notices.forEach(function (n) {\n      b.append(el(\"div\", \"caption\", n.when));\n      var pair = el(\"div\", \"noticepair\");\n      pair.append(notice(n, \"dark\"), notice(n, \"light\"));\n      b.append(pair);\n    });\n  } else if (spec.surface === \"window\") {\n    var ww = el(\"div\", \"winwrap\");\n    ww.append(lookupsWindow(sc, spec.theme));\n    b.append(ww);\n  } else {\n    var tiles = el(\"div\", \"tiles\");\n    // A tile is named by its size alone, or as {size, theme, faded, label} when the frame is\n    // about how it is rendered.\n    (spec.sizes || [\"large\", \"medium\"]).forEach(function (t) {\n      var look = typeof t === \"string\" ? {size: t} : t;\n      var slot = el(\"div\", \"slot\");\n      slot.append(el(\"div\", \"caption small\", look.label || (look.size === \"large\" ? \"Large tile\" : \"Medium tile\")));\n      slot.append(tile(look.size, sc, look));\n      tiles.append(slot);\n    });\n    b.append(tiles);\n  }\n  return b;\n}\n\nfunction buildScreen(variant) {\n  var scenarios = window.DESIGN_FIXTURE.scenarios;\n  // The settled use of color is the default; the rounds that chose it name the others.\n  var desk = el(\"div\", \"desk9 color-\" + (variant.color || \"combo\") + \" accent-\" + (variant.accent || \"blue\") + \" high-\" + (variant.high || \"amber\"));\n  var firstList = variant.blocks.filter(function (s) { return s.surface === \"list\"; })[0];\n  if (firstList) desk.append(menubar(scenarios[firstList.scenario]));\n  variant.blocks.forEach(function (spec) { desk.append(block(spec, scenarios)); });\n  return desk;\n}\n\n<\/script>\n<script>\n(function () {\n  \"use strict\";\n  var V = \"__DR_VARIANT__\";\n  var slot = document.getElementById(\"dr-slot\");\n  var report = { built: false, why: \"\" };\n  /* A slot the captured page's text names but its document does not hold (an id inside a comment)\n     is said as that, never as the builder throwing (lessons review of #1364). */\n  if (!slot) {\n    window.DR_FRAME = { built: false, noSlot: true, why: \"the captured page holds no element \" + \"dr-slot\" };\n    return;\n  }\n  try {\n    var node = buildScreen(V);\n    if (!node || !node.nodeType) throw new Error(\"buildScreen returned no element\");\n    slot.replaceChildren(node);\n    report.built = true;\n  } catch (err) {\n    report.why = String(err && err.message ? err.message : err);\n  }\n  window.DR_FRAME = report;\n  if (report.built) report.tell = function () {\n    if (typeof screenShown === \"function\") screenShown(V, slot.firstElementChild);\n  };\n  if (report.tell) {\n    try { report.tell(); } catch (err) { report.shownWhy = String(err && err.message ? err.message : err); }\n  }\n  /* A key pressed while this frame has the focus goes to the page around it, unless the design took\n     it or it was typed into a field, as the switcher's own keys yield (claude-config#356). */\n  document.addEventListener(\"keydown\", function (event) {\n    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;\n    var t = event.target;\n    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(t.tagName || \"\"))) return;\n    if (window.parent && window.parent !== window) window.parent.postMessage({ drKey: event.key }, \"*\");\n  });\n})();\n<\/script>\n<\/body><\/html>\n";
+var DR_VARIANTS = {"f1": "{\"blocks\": [{\"surface\": \"tiles\", \"scenario\": \"normal\", \"sizes\": [{\"size\": \"large\", \"theme\": \"dark\"}, {\"size\": \"medium\", \"theme\": \"dark\"}]}]}", "f2": "{\"blocks\": [{\"surface\": \"tiles\", \"scenario\": \"normal\", \"sizes\": [{\"size\": \"large\", \"theme\": \"light\"}, {\"size\": \"medium\", \"theme\": \"light\"}]}]}", "f3": "{\"blocks\": [{\"surface\": \"tiles\", \"scenario\": \"many\", \"sizes\": [{\"size\": \"large\", \"theme\": \"dark\"}, {\"size\": \"medium\", \"theme\": \"dark\"}]}]}", "f4": "{\"blocks\": [{\"surface\": \"tiles\", \"scenario\": \"many\", \"sizes\": [{\"size\": \"medium\", \"theme\": \"dark\", \"label\": \"Medium tile, faded\", \"faded\": true}]}]}", "f5": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"normal\", \"theme\": \"dark\"}]}", "f6": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"normal\", \"theme\": \"light\"}]}", "f7": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"many\", \"theme\": \"dark\"}]}", "f8": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"loading\", \"theme\": \"dark\"}, {\"surface\": \"tiles\", \"scenario\": \"loading\", \"sizes\": [{\"size\": \"medium\", \"theme\": \"dark\"}]}]}", "f9": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"empty\", \"theme\": \"dark\"}, {\"surface\": \"tiles\", \"scenario\": \"empty\", \"sizes\": [{\"size\": \"medium\", \"theme\": \"dark\"}]}]}", "f10": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"opening\", \"theme\": \"dark\"}]}", "f11": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"openfailed\", \"theme\": \"dark\"}]}", "f12": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"gaps\", \"theme\": \"dark\"}, {\"surface\": \"tiles\", \"scenario\": \"gaps\", \"sizes\": [{\"size\": \"medium\", \"theme\": \"dark\"}]}]}", "f13": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"signin\", \"theme\": \"dark\"}, {\"surface\": \"tiles\", \"scenario\": \"signin\", \"sizes\": [{\"size\": \"medium\", \"theme\": \"dark\"}]}]}", "f14": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"golive\", \"theme\": \"dark\"}]}", "f15": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"stopped\", \"theme\": \"dark\"}]}", "f16": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"noreader\", \"theme\": \"dark\"}]}", "f17": "{\"blocks\": [{\"surface\": \"list\", \"scenario\": \"behind\", \"theme\": \"dark\"}]}", "f18": "{\"blocks\": [{\"surface\": \"tiles\", \"scenario\": \"notupdating\", \"sizes\": [{\"size\": \"medium\", \"theme\": \"dark\"}, {\"size\": \"medium\", \"theme\": \"light\"}]}]}", "f19": "{\"blocks\": [{\"surface\": \"window\", \"scenario\": \"normal\", \"theme\": \"dark\"}, {\"surface\": \"window\", \"scenario\": \"normal\", \"theme\": \"light\"}]}", "f20": "{\"blocks\": [{\"surface\": \"notices\", \"scenario\": \"notices\"}]}"};
+/* A frame's whole document: the captured chrome with the round drawn in it from the fixture. The web
+   adapter of the design match score draws it as a page of its own at the frame's width. The template
+   holds the variant as the quoted token make-settled.py wrote, replaced here by the frame's own. */
+function designFrameDocument(id) {
+  if (!Object.prototype.hasOwnProperty.call(DR_VARIANTS, id)) throw new Error("this design has no frame " + id);
+  return DR_TEMPLATE.split("\"__DR_VARIANT__\"").join(DR_VARIANTS[id]);
+}
+/* What kept a frame of this design from being drawn whole, from the report its document leaves as
+   window.DR_FRAME, or "" when nothing did (claude-config#1539). This page says it beside the frame, and the
+   design match score asks this file for it, so the two never word a frame differently. */
+function designFrameTrouble(report) {
+  if (!report) return "its builder never ran, so nothing of the round is drawn in it";
+  if (report.noSlot) return String(report.why) + ", so there is nowhere in it to draw the round";
+  if (!report.built) return "its builder threw (" + String(report.why) + "), so nothing of the round is drawn in it";
+  if (report.shownWhy) return "its builder's screenShown threw (" + String(report.shownWhy) + "), so whatever that draws once the frame is shown is missing from it";
+  return "";
+}
+/* A frame still loading its page has no root yet, and is left alone: its own load sizes it and tells
+   its builder. Reading the root anyway threw, and the page said the builder's screenShown had, whenever
+   an option was chosen before its frame loaded (claude-config#1467). */
+function drReady(frame) {
+  var doc = frame.contentDocument;
+  return !!(doc && doc.documentElement && !frame.hidden);
+}
+/* The frame is as tall as its page, and follows it (claude-config#1795): sized when the option is shown,
+   and again whenever the page changes height, a step revealing or a list opening after a click, read by
+   a ResizeObserver on the page's root. Before, it was sized only on show, so a page that grew after a
+   click stayed clipped inside its frame and scrolled.
+   The height read is the root's own, not its scroll height, which never reads less than the frame it
+   sits in, so a short screen would keep whatever height its frame started at. A root or body of h-full
+   height (Slate's) is as tall as the frame and never grows with its content, so both are given an
+   automatic height and a minimum of none, and report their content instead.
+   A page can still hold an area as tall as its frame (a min-height: 100vh under a header), which grows
+   each time the frame does, so sizing the frame to it again on every resize grew it for ever. So the
+   page is read again at once at the height just set, and a resize it then reports is that same
+   picture, already answered, and is left alone; only a page that changed since is sized again. Such a
+   page keeps the part its own frame height added scrolled inside the frame, as it would in a window. */
+function drSize(frame) {
+  if (DR_FIXED[frame.dataset.frame] || !drReady(frame)) return;
+  drWatch(frame);
+  var root = frame.contentDocument.documentElement;
+  var tall = Math.ceil(root.getBoundingClientRect().height);
+  var last = frame.drSettled;
+  if (last && last.frame === frame.style.height && last.page === tall) return;
+  frame.style.height = tall + "px";
+  frame.drSettled = { frame: frame.style.height, page: Math.ceil(root.getBoundingClientRect().height) };
+}
+/* Once per loaded page, shown or hidden, before its picture is read: every option's root and body are
+   changed alike, so two options drawing the same thing still read as the same picture (#1512). The
+   observer is the frame's own window's, which is told of its own document's layout, and is kept on the
+   frame so it lives as long as the frame does. */
+function drWatch(frame) {
+  var doc = frame.contentDocument;
+  if (DR_FIXED[frame.dataset.frame] || !doc || !doc.documentElement || frame.drWatching === doc) return;
+  frame.drWatching = doc;
+  [doc.documentElement, doc.body].forEach(function (node) {
+    if (!node) return;
+    node.style.setProperty("height", "auto", "important");
+    node.style.setProperty("min-height", "0", "important");
+  });
+  var Watch = frame.contentWindow && frame.contentWindow.ResizeObserver;
+  if (Watch) { frame.drWatcher = new Watch(function () { drSize(frame); }); frame.drWatcher.observe(doc.documentElement); }
+}
+var DR_FIXED = {"f1": true, "f2": true, "f3": true, "f4": true, "f5": true, "f6": true, "f7": true, "f8": true, "f9": true, "f10": true, "f11": true, "f12": true, "f13": true, "f14": true, "f15": true, "f16": true, "f17": true, "f18": true, "f19": true, "f20": true};
+Array.prototype.forEach.call(document.querySelectorAll("iframe[data-frame]"), function (frame) {
+  frame.addEventListener("load", function () {
+    drSize(frame);
+    var trouble = designFrameTrouble(frame.contentWindow && frame.contentWindow.DR_FRAME);
+    var said = frame.previousElementSibling;
+    if (said && said.classList.contains("dr-trouble")) said.remove();
+    if (!trouble) return;
+    var note = document.createElement("p");
+    note.className = "dr-trouble";
+    note.textContent = "This frame is not the design: " + trouble + ".";
+    frame.before(note);
+  });
+  frame.srcdoc = designFrameDocument(frame.dataset.frame);
+});
+</script>
+</body></html>
+<!-- design-settled sha256:3e2b3335c4be2f1dc89284f901a81a65b2e976656ea296bff958a1a4cc31a166 -->
