@@ -1385,8 +1385,9 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   Where the names of the uncommitted files fit in none of those forms, the branch question and
   the pull request question count them: the state line says how many files are not committed and
   that their names do not fit, and the branch question's "Leave it as it is" says in one sentence
-  that winding down does not wait on this session's files, not named there, while that number
-  or fewer are uncommitted. It names what winding down does not wait on, since beside an open
+  that winding down does not wait on this session's files, not named there, while so many or
+  fewer are uncommitted: the number of them this session wrote, which is smaller than the state
+  line's where another session's files are uncommitted there too. It names what winding down does not wait on, since beside an open
   pull request it follows "This answer settles nothing about pull request #N", which winding
   down does still wait on. (With the longer "does not wait on this session's uncommitted files,
   not named here, while they stay at N or fewer", 2 of the branch question's 70 states in the

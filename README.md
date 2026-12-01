@@ -11872,9 +11872,11 @@ well (35 characters and "...", 38 in all), before any file goes unnamed; the bra
 pull request number are never cut, and neither cut changes what an answer covers or records. Files
 whose names fit in
 none of those forms are counted, not named, in the branch question and the pull request question:
-the state line says how many, and "Leave it as it is" says winding down does not wait on this
-session's files, not named there, while that number or fewer are uncommitted (a sentence of two
-rows at most, so the number of files does not decide whether those two questions are asked). The
+the state line says how many files are uncommitted, and "Leave it as it is" gives the number of
+them this session wrote, which is smaller where another session's files are uncommitted there
+too: winding down does not wait on this session's files, not named there, while that many or
+fewer are uncommitted (a sentence of two rows at most, so the number of files does not decide
+whether those two questions are asked). The
 cleanup question names every file and counts none. In lines, with the state it read, it takes a
 reason of 80 characters up to 9 files of ordinary names in the main folder and 8 in a worktree
 (5 and 4 where neither its folder's branch nor the new branch could be read), and a shorter
