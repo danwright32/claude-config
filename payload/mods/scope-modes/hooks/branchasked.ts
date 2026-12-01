@@ -274,13 +274,14 @@ const lostOnGitHub = (s: BranchState): string => {
   const unmerged = isUnread(s.pr) || s.pr === null || s.pr.state === 'MERGED'
   if (!unmerged || s.unpushed === 'not on GitHub') return ''
   const merged = mergedPr(s)
+  // Only what no other branch holds is said to be lost. The commits GitHub's copy holds that the
+  // branch here lacks can be another branch's too (GitHub's "Update branch" merges main into the
+  // copy), and those stay where they are, so the loss is never said of every commit counted.
   // Not here, or not read, the branch was not compared: a merged pull request kept what it merged, and no more.
   if (s.unpushed === null || isUnread(s.unpushed))
-    return `. Deleting it on GitHub loses ${merged ? `any commit pull request #${merged.number} did not merge` : 'every commit that is only there'}`
-  const there = onlyThere(s)
-  if (!there) return ''
-  const [what, it] = there === 'at least one' ? ['any such commit', 'it'] : there === 1 ? ['it', 'it'] : ['them', 'them']
-  return `: deleting that copy loses ${what}, unless ${merged ? `pull request #${merged.number} merged ${it}` : 'saved first'}`
+    return `. Deleting it on GitHub loses ${merged ? `any commit only there that pull request #${merged.number} did not merge` : 'every commit that is only there'}`
+  if (!onlyThere(s)) return ''
+  return `: deleting that copy loses what only it holds, unless ${merged ? `pull request #${merged.number} merged it` : 'saved first'}`
 }
 /** Said in an answer that deletes the branch on GitHub, or may, where the state line above names what that loses. */
 const LOSS_ABOVE = ', with the loss said above'

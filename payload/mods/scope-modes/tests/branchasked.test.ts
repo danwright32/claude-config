@@ -134,15 +134,15 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     // Only GitHub does, and its commit is on this Mac to count from.
     const github = await read({ ...differs, behind: '1' })
     expect([github.unpushed, github.onlyOnGitHub]).toEqual([0, 1])
-    expect(lines(github)).toContain("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless saved first.\n")
+    expect(lines(github)).toContain("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses what only it holds, unless saved first.\n")
     // Both do.
     const both = await read({ ...differs, ahead: '1', behind: '2' })
     expect([both.unpushed, both.onlyOnGitHub]).toEqual([1, 2])
-    expect(lines(both)).toContain("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless saved first.\n")
+    expect(lines(both)).toContain("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses what only it holds, unless saved first.\n")
     // GitHub's commit is not on this Mac: it holds at least that one, and neither side can be counted.
     const unfetched = await read({ ...differs, unfetched: true, ahead: { fails: 'fatal: Invalid symmetric difference expression' } })
     expect([unfetched.unpushed, unfetched.onlyOnGitHub]).toEqual(['not counted', 'at least one'])
-    expect(lines(unfetched)).toContain("- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first.\n")
+    expect(lines(unfetched)).toContain("- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses what only it holds, unless saved first.\n")
     expect(lines(unfetched)).not.toMatch(/\d+ commits? /)
     // Not known: a read that fails, or an answer that is no pair of counts, is never a count.
     expect(lines(await read({ ...differs, has: { fails: 'fatal: not a git repository' } }))).toContain('- Not pushed: could not be read (fatal: not a git repository).')
@@ -401,14 +401,20 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(cleanUp({ ...UNFETCHED, uncommitted: ['notes.md'] })).toEqual([
       '- On this Mac: the branch is here, with a worktree at /repo/wt.',
       '- Not committed: 1 file (notes.md).',
-      "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first.",
+      "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses what only it holds, unless saved first.",
       '- Pull request: none.',
       `${noPr(ABOVE)} Deleting it loses the 1 file not committed, unless saved first.${NOT_COUNTED}`,
     ])
-    expect(notPushed(BEHIND)).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless saved first.")
+    expect(notPushed(BEHIND)).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses what only it holds, unless saved first.")
     expect(cleanBranchSaid(BEHIND)).toBe(noPr(ABOVE))
-    expect(notPushed(DIVERGED)).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless saved first.")
+    expect(notPushed(DIVERGED)).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses what only it holds, unless saved first.")
     expect(cleanBranchSaid(DIVERGED)).toBe(`${noPr(ABOVE)} Deleting it loses the 1 commit not pushed, unless saved first.`)
+    // The commits counted can be another branch's too (GitHub's "Update branch" merges main into the copy), so the loss is never said of every one of them.
+    for (const s of [UNFETCHED, BEHIND, DIVERGED])
+      for (const pr of [null, MERGED, NO_NETWORK]) {
+        expect(notPushed({ ...s, pr })).toContain(': deleting that copy loses what only it holds, unless ')
+        expect(notPushed({ ...s, pr })).not.toMatch(/loses (it|them|any such commit)\b/)
+      }
     // Leaving a branch with no pull request deletes nothing, so it points at no loss.
     for (const s of [UNFETCHED, BEHIND, DIVERGED]) expect(leaveBranchSaid(s)).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.')
     // The commit's number is said only where it was read.
@@ -417,12 +423,12 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch, where GitHub holds a commit the branch here does not and its pull request is merged: the state line says what deleting the branch on GitHub loses, and both answers point at it', () => {
     expect(notPushed({ ...UNFETCHED, pr: MERGED })).toBe(
-      "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless pull request #40 merged it.",
+      "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses what only it holds, unless pull request #40 merged it.",
     )
     expect(cleanBranchSaid({ ...UNFETCHED, pr: MERGED })).toBe(`${WITH_MERGED}${NOT_COUNTED}`)
-    expect(notPushed({ ...BEHIND, pr: MERGED })).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless pull request #40 merged it.")
+    expect(notPushed({ ...BEHIND, pr: MERGED })).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses what only it holds, unless pull request #40 merged it.")
     expect(cleanBranchSaid({ ...BEHIND, pr: MERGED })).toBe(WITH_MERGED)
-    expect(notPushed({ ...DIVERGED, pr: MERGED })).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless pull request #40 merged them.")
+    expect(notPushed({ ...DIVERGED, pr: MERGED })).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses what only it holds, unless pull request #40 merged it.")
     expect(cleanBranchSaid({ ...DIVERGED, pr: MERGED })).toBe(`${WITH_MERGED} Deleting it loses the 1 commit not pushed, unless saved first.`)
     for (const s of [UNFETCHED, BEHIND, DIVERGED]) expect(leaveBranchSaid({ ...s, pr: MERGED })).toBe(mayStill(ABOVE))
     // Commits only this Mac holds stay on the branch a leaving answer keeps, so none is said to be lost.
@@ -431,7 +437,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
   })
 
   test('leave_branch, where what GitHub holds was not read and no pull request is merged first: the state line says deleting the branch on GitHub loses what is only there, and an answer that may delete it points at that', () => {
-    expect(notPushed({ ...STATE, unpushed: NO_NETWORK, pr: MERGED })).toBe('- Not pushed: could not be read (no network). Deleting it on GitHub loses any commit pull request #40 did not merge.')
+    expect(notPushed({ ...STATE, unpushed: NO_NETWORK, pr: MERGED })).toBe('- Not pushed: could not be read (no network). Deleting it on GitHub loses any commit only there that pull request #40 did not merge.')
     expect(leaveBranchSaid({ ...STATE, unpushed: NO_NETWORK, pr: MERGED })).toBe(
       `Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub if it is there${ABOVE}, as pull request #40 is merged.`,
     )
@@ -445,7 +451,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(leaveBranchSaid({ ...UNFETCHED, pr: NO_NETWORK })).toBe(
       `Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub${ABOVE}, as its pull request could not be read.`,
     )
-    expect(notPushed({ ...BEHIND, pr: NO_NETWORK })).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless saved first.")
+    expect(notPushed({ ...BEHIND, pr: NO_NETWORK })).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses what only it holds, unless saved first.")
     expect(cleanBranchSaid({ ...BEHIND, pr: NO_NETWORK })).toBe(`${LOCAL} The branch on GitHub may be deleted too${ABOVE}, as its pull request could not be read.`)
     // A branch that is not on this Mac was not compared: whatever only GitHub holds goes with the branch there.
     const absent: BranchState = { here: false, worktree: null, uncommitted: [], unpushed: null, pr: null }
@@ -532,7 +538,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         'Read just now, from this Mac and GitHub:',
         '- On this Mac: the branch is not here.',
         '- Not committed: nothing.',
-        '- Not pushed: nothing to compare, as the branch is not on this Mac. Deleting it on GitHub loses any commit pull request #40 did not merge.',
+        '- Not pushed: nothing to compare, as the branch is not on this Mac. Deleting it on GitHub loses any commit only there that pull request #40 did not merge.',
         '- Pull request: #40, merged.',
         'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
         'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. Claude may still delete the branch on GitHub if it is there, with the loss said above, as pull request #40 is merged.',
@@ -540,7 +546,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       ].join('\n'),
     )
     const unseen: BranchState = { here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: merged }
-    expect(stateLines(unseen)[2]).toBe('- Not pushed: could not be read either, for the same reason. Deleting it on GitHub loses any commit pull request #40 did not merge.')
+    expect(stateLines(unseen)[2]).toBe('- Not pushed: could not be read either, for the same reason. Deleting it on GitHub loses any commit only there that pull request #40 did not merge.')
     expect(leaveBranchSaid(unseen)).toBe(
       'Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read. Claude may still delete the branch on GitHub if it is there, with the loss said above, as pull request #40 is merged.',
     )

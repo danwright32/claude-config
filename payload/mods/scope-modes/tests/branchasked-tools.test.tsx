@@ -97,12 +97,12 @@ for (const [state, opts, lines] of [
   [
     'whose commit on GitHub is not on this Mac',
     { branchTip: 'def', githubCommitHere: false },
-    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first.", '- Pull request: none.'],
+    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses what only it holds, unless saved first.", '- Pull request: none.'],
   ],
   [
     'that has diverged from GitHub',
     { branchTip: 'def', ahead: 1, behind: 2 },
-    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless saved first.", '- Pull request: none.'],
+    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses what only it holds, unless saved first.", '- Pull request: none.'],
   ],
   ['never pushed', { branchOnGitHub: false }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: the whole branch, which is not on GitHub.', '- Pull request: none.']],
   ['with an open pull request', { gh: pr40('OPEN') }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: nothing, GitHub has every commit.', '- Pull request: #40, open.']],

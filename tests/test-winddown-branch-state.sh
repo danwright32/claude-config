@@ -147,20 +147,20 @@ git -C "$W/elsewhere" add e.txt
 git -C "$W/elsewhere" commit --quiet -m e
 git -C "$W/elsewhere" push --quiet origin fix-a
 draw "GitHub's branch holds a commit this Mac lacks" fix-a none "Clean it up" "everything on it is pushed"
-has "a commit only GitHub holds is said with what deleting GitHub's copy loses, and nothing is counted from a commit this Mac lacks" "$q" "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first."
+has "a commit only GitHub holds is said with what deleting GitHub's copy loses, and nothing is counted from a commit this Mac lacks" "$q" "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses what only it holds, unless saved first."
 has "and cleaning up, which deletes the branch on GitHub, points at that loss" "$q" "so Claude also deletes the branch on GitHub, with the loss said above, or opens and merges a pull request for it."
 has "and says that the commits only here were not counted" "$q" "Commits only here were not counted, so deleting it may lose some."
 lacks "and gives no number for a commit it did not read" "$q" " 1 commit"
 
 draw "the same, with a merged pull request" fix-a merged "Clean it up" "its pull request is merged"
-has "with a merged pull request the loss is said once, in the line of the commits it is about" "$q" "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless pull request #40 merged it."
+has "with a merged pull request the loss is said once, in the line of the commits it is about" "$q" "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses what only it holds, unless pull request #40 merged it."
 has "leaving a merged branch points at what Claude deleting it on GitHub loses" "$q" "Claude may still delete the branch on GitHub, with the loss said above, as pull request #40 is merged."
 has "and so does cleaning it up" "$q" "The branch on GitHub is deleted too, with the loss said above. Commits only here were not counted, so deleting it may lose some."
 
 # Fetched, GitHub's commit is on this Mac, so the commits each side alone holds are counted.
 git -C "$ROOT" fetch --quiet origin
 draw "fetched: the branch here is one commit behind GitHub's, merged pull request" fix-a merged "Clean it up" "its pull request is merged"
-has "a branch behind GitHub's has nothing to push, and GitHub's commit is counted with what deleting GitHub's copy loses" "$q" "- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless pull request #40 merged it."
+has "a branch behind GitHub's has nothing to push, and GitHub's commit is counted with what deleting GitHub's copy loses" "$q" "- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses what only it holds, unless pull request #40 merged it."
 has "leaving it points at what Claude deleting the branch on GitHub loses" "$q" "Claude may still delete the branch on GitHub, with the loss said above, as pull request #40 is merged."
 has "and so does cleaning it up" "$q" "The branch on GitHub is deleted too, with the loss said above."
 
@@ -168,13 +168,40 @@ printf 'm\n' > "$WT/m.txt"
 git -C "$WT" add m.txt
 git -C "$WT" commit --quiet -m m
 draw "diverged: one commit only here, one only on GitHub, merged pull request" fix-a merged "Clean it up" "its pull request is merged"
-has "a diverged branch shows both sides, and what deleting GitHub's copy loses" "$q" "- Not pushed: 1 commit. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless pull request #40 merged it."
+has "a diverged branch shows both sides, and what deleting GitHub's copy loses" "$q" "- Not pushed: 1 commit. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses what only it holds, unless pull request #40 merged it."
 has "and cleaning up points at the loss on GitHub and names the loss here" "$q" "The branch on GitHub is deleted too, with the loss said above. Deleting it loses the 1 commit not pushed, unless saved first."
 draw "diverged, with an open pull request" fix-a open "Clean it up" "its checks pass"
 has "an open pull request is merged first, so only the commit here is at risk" "$q" "Pull request #40 is merged first, and the branch on GitHub is deleted too. Deleting it loses the 1 commit not pushed, unless saved first."
 has "and GitHub's commit is still shown" "$q" "- Not pushed: 1 commit. GitHub's copy has 1 commit the branch here lacks."
 lacks "and no commit on GitHub is said to be lost" "$q" "deleting that copy loses"
 lacks "and no answer points at a loss that is not said" "$q" "the loss said above"
+
+# GitHub's "Update branch" merges main into a branch's copy there. The commits GitHub's copy then
+# holds that the branch here lacks are the merge and main's own, and main's stay on main whatever
+# becomes of the branch: the line says what deleting loses without claiming every commit counted.
+UP="$W/up"
+git -C "$ROOT" worktree add --quiet -b updated "$UP"
+printf 'u\n' > "$UP/u.txt"
+git -C "$UP" add u.txt
+git -C "$UP" commit --quiet -m u
+git -C "$UP" push --quiet origin updated
+for f in two.txt three.txt; do
+  printf 'x\n' > "$ROOT/$f"
+  git -C "$ROOT" add "$f"
+  git -C "$ROOT" commit --quiet -m "$f"
+done
+git -C "$ROOT" push --quiet origin "$MAIN"
+git -C "$W/elsewhere" fetch --quiet origin
+git -C "$W/elsewhere" checkout --quiet -b updated origin/updated
+git -C "$W/elsewhere" merge --quiet --no-ff -m "Merge branch 'main' into updated" "origin/$MAIN"
+git -C "$W/elsewhere" push --quiet origin updated
+git -C "$ROOT" fetch --quiet origin
+is "the fixture: GitHub's copy holds 3 commits the branch here lacks" "$(git -C "$ROOT" rev-list --count updated..origin/updated)" 3
+is "the fixture: only 1 of them, the merge, is on no other branch" "$(git -C "$ROOT" rev-list --count updated..origin/updated "^origin/$MAIN")" 1
+draw "GitHub's copy was updated from main: 3 commits there, 2 of them main's own" updated none "Clean it up" "nothing is left to do on it"
+has "the commits GitHub's copy holds are counted as read, and deleting it is said to lose only what no other branch holds" "$q" "- Not pushed: nothing. GitHub's copy has 3 commits the branch here lacks: deleting that copy loses what only it holds, unless saved first."
+lacks "and never that all 3 are lost" "$q" "loses them"
+has "and cleaning up points at that line" "$q" "so Claude also deletes the branch on GitHub, with the loss said above, or opens and merges a pull request for it."
 
 git -C "$ROOT" remote set-url origin "$W/gone.git"
 draw "GitHub cannot be reached" fix-a fails "Leave it as it is" "it cannot be checked now"
