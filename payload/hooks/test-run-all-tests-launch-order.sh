@@ -131,6 +131,7 @@ mkdir -p "$ST5"
 for n in lead runnerup q1 q2 q3 q4 q5; do mk_suite "$FX5/suites" "$n"; done
 printf '# %s\n' "$(head -c 400 /dev/zero | tr '\0' 'x')" >> "$FX5/suites/test-runnerup.sh"
 near_zero_run() { # near_zero_run <runnerup> <q1> <q2> <q3> <q4> <q5> -> the launch order
+  local n
   printf '5 1 1\n' > "$ST5/$(key lead)"
   printf '%s 1 1\n' "$1" > "$ST5/$(key runnerup)"; shift
   for n in q1 q2 q3 q4 q5; do printf '%s 1 1\n' "$1" > "$ST5/$(key "$n")"; shift; done
