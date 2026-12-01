@@ -234,6 +234,7 @@ command -v python3 >/dev/null 2>&1 || { check "python3 is here to make the paylo
 # an object through the notice library for one that runs `git describe`, says a line that only
 # opens like an object for one that runs `git blame`, exits 3 for one that runs `git gc`, and for
 # one that runs `git fsck` sleeps in short steps, far longer than any row gives it, and then passes.
+# For one that runs `git prune` it waits for a process it started, which wrote its id.
 # Every run writes which reading it was told it is and what it read. Its time limit is BR_LIMIT
 # where a row names one, and the time it has used is read from the file BR_CLOCK names where a
 # row names one, so no row waits out a real limit. BR_LIB is the library it reads, BR_AFTER the
@@ -255,6 +256,10 @@ if ps__runs_git_sub "\$cmd" status; then echo "a note from the \${PS__READING:-a
 if ps__runs_git_sub "\$cmd" describe; then hook_notice_json "an object from the \${PS__READING:-alone} reading" PostToolUse; fi
 if ps__runs_git_sub "\$cmd" blame; then echo "{an opening brace from the \${PS__READING:-alone} reading"; fi
 if ps_is_git_push "\$cmd"; then echo "refused on the \${PS__READING:-alone} reading" >&2; exit 2; fi
+if ps__runs_git_sub "\$cmd" prune; then
+  sleep 300 & echo \$! >> "\$BR_LOG.ids"
+  wait
+fi
 if ps__runs_git_sub "\$cmd" fsck; then
   i=0; while [ "\$i" -lt 80 ]; do sleep 0.25; i=\$((i + 1)); done
   printf 'finished|%s\\n' "\${PS__READING:-alone}" >> "\$BR_LOG"
@@ -410,6 +415,24 @@ case "$RC:$ERR" in
 esac
 [ "$(judged)" = "first second" ] && ! grep -q '^finished|' "$T/log" && check "there the second run was started and did not reach its end" ok \
   || check "there the second run was started and did not reach its end" "judged [$(judged)], finished [$(grep -c '^finished|' "$T/log")]"
+# What a stopped run started ends with it: a gate waits for its judge in a child, and a run ended
+# alone left that child running after the command was refused.
+# shellcheck source=lib/hang-wait.sh
+. "$DIR/lib/hang-wait.sh"
+rm -f "$T/log.ids"
+run_timed 595 600 "cat <<EOF; git prune${NL}body${NL}EOF"
+case "$RC:$ERR" in
+  2:BLOCKED*"did not finish in the 2 seconds left"*) check "a second run that waits for a process it started is stopped, and the command refused" ok ;;
+  *) check "a second run that waits for a process it started is stopped, and the command refused" "exit $RC, said [${ERR:0:300}]" ;;
+esac
+kid="$(cat "$T/log.ids" 2>/dev/null)"
+case "$kid" in
+  ''|*[!0-9]*) check "and that run had started one process, which wrote its id" "it wrote [$kid]"; kid="" ;;
+  *) check "and that run had started one process, which wrote its id" ok ;;
+esac
+hang_wait '[ -z "$kid" ] || ! kill -0 "$kid" 2>/dev/null'
+if [ -n "$kid" ] && ! kill -0 "$kid" 2>/dev/null; then check "which is not still there after the stop" ok
+else check "which is not still there after the stop" "process [$kid] is still running, or no id was written"; fi
 [ "$ERR" = "${ERR#*Terminated}" ] && [ "$ERR" = "${ERR#*Killed}" ] && check "and the refusal is all that is said, with no line from the shell about the run it stopped" ok \
   || check "and the refusal is all that is said, with no line from the shell about the run it stopped" "said [${ERR:0:300}]"
 run_timed "soon" 600 "$HIDDEN"

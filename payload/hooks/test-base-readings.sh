@@ -611,6 +611,16 @@ is "$RC $LOG" "2 ran one," "a run that hangs with processes of its own beneath i
 is "$(wc -l < "$T/log.ids" 2>/dev/null | tr -d ' ')" 3 "and it had started three processes, each of which wrote its id"
 hang_wait '[ "$(alive "$T/log.ids")" = 0 ]'
 is "$(alive "$T/log.ids")" 0 "none of which is still there after the stop"
+# The stop of one of the two runs leaves nothing of that run behind either: a gate waits for its
+# judge in a child, and a run ended alone left that child running after the push was refused.
+for r in short full; do
+  rm -f "$T/log.ids"; run_hook "$LOCAL" BR_RUN=2 BR_BROOD="$r"
+  is "$RC" 2 "a run by $r names that hangs with processes of its own beneath it is stopped at the time one run may take, and the push refused"
+  has "$ERR" "The reading by $r names did not finish in the 2 seconds one run of this gate may take and was stopped" "and the refusal says the run by $r names was stopped"
+  is "$(wc -l < "$T/log.ids" 2>/dev/null | tr -d ' ')" 3 "and the run by $r names had started three processes, each of which wrote its id"
+  hang_wait '[ "$(alive "$T/log.ids")" = 0 ]'
+  is "$(alive "$T/log.ids")" 0 "none of which is still there after the run by $r names was stopped"
+done
 # The stop's own wait is not whichever sleep is first on the PATH. A suite puts a stand in there
 # that writes down each call and returns at once, to count a gate's waits without waiting: the stop
 # must add no call to that count, and must not spin on a sleep that does not wait.

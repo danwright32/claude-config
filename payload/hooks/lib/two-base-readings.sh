@@ -196,18 +196,8 @@ ps__nap() { command -p sleep 1; }
 # When a process started, as ps says it: with its id, what tells it from a later process handed
 # the same id.
 ps__born() { command -p ps -o lstart= -p "$1" 2>/dev/null; }
-
-# Every process beneath one, from one reading of the process table. A process a hook detached on
-# purpose has no parent in the hook by then and is not among them.
-ps__beneath() {   # $1 = a process id
-  command -p ps -A -o pid= -o ppid= 2>/dev/null | awk -v top="$1" '
-    { kids[$2] = kids[$2] " " $1 }
-    END { walk(top) }
-    function walk(p,   n, a, i) {
-      n = split(kids[p], a, " ")
-      for (i = 1; i <= n; i++) { print a[i]; walk(a[i]) }
-    }'
-}
+# What is beneath a process is listed by ps__beneath, which lib/push-scope.sh holds beside the
+# stop of one of the two runs.
 
 # The stop of a hook that runs once, at the seconds one run of it may take, counted from the
 # hook's start. A watcher signals this shell, which then ends what it started, says what happened

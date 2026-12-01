@@ -5251,7 +5251,9 @@ number (`ps_reading_seconds`); neither is given what the other left, so no push 
 reading goes unjudged, because the first run was slow. A run still going at one run's time is
 stopped and the push refused, naming the reading, unless the other reading had already refused,
 which is how a single run that reaches its limit is answered; inside that time each gate's own
-budget for its judge is unchanged, and is answered as before. Where the base reads one way the
+budget for its judge is unchanged, and is answered as before. What a stopped run had started is
+sent the same signal, by id (`ps__beneath`), so its judge does not run on after the refusal; a
+process beneath it that ignores that signal is left. Where the base reads one way the
 hook runs once, and because Claude Code's limit now holds two runs, the library stops that one run
 itself at one run's time, counted from the hook's start (`ps__one_run_stop`): a watcher signals
 the hook, which ends every process beneath it, refuses in its own words (the lessons advisory

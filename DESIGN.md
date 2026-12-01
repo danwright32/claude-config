@@ -3098,7 +3098,10 @@ registered with while it ran once) and is registered with two of those and 30 se
 (`PS__TWO_RUNS_ROOM`: about 9 seconds measured before the two runs begin and up to 7 of a stop
 landing late, both on the personal MacBook under load on 2026-11-30, 3 kept back for each run's
 stop, and 8 spare). Each run is stopped at one run's time from its own start, and a run stopped
-there is a refusal that says so, which is how a single run at its limit is answered. Raising the
+there is a refusal that says so, which is how a single run at its limit is answered. The stop
+sends its signal to every process beneath the run as well, by id, listed while the run is still
+their parent: a gate waits for its judge in a child, which a run ended alone left running.
+Raising the
 limit alone would have moved the stop of an ordinary checkout's single run from one run's time to
 two (L227), so the library stops a single run itself at one run's time, counted from the hook's
 start: a watcher signals the hook's shell, which ends every process beneath it and refuses in its

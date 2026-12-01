@@ -454,6 +454,18 @@ PS__READING_RESERVE=3
 ps__elapsed() { printf '%s' "$SECONDS"; }   # whole seconds since this hook started
 PS__HIDES='this command runs something a plain reading of it hides (a command after a heredoc opener on the same line, or one written across a backslash and line break inside a string handed to a shell or inside backquotes).'
 PS__WRITE_IT='Write that command on a line of its own, after the heredoc closing line or outside the quoted string, and send the whole command again: a command that hides nothing is judged once, with the whole time limit (claude-config#3739).'
+# Every process beneath one, from one reading of the process table by the system's own ps, never
+# the PATH's. A process a hook detached on purpose has no parent in the hook by then and is not
+# among them.
+ps__beneath() {   # $1 = a process id
+  command -p ps -A -o pid= -o ppid= 2>/dev/null | awk -v top="$1" '
+    { kids[$2] = kids[$2] " " $1 }
+    END { walk(top) }
+    function walk(p,   n, a, i) {
+      n = split(kids[p], a, " ")
+      for (i = 1; i <= n; i++) { print a[i]; walk(a[i]) }
+    }'
+}
 ps__run_reading() {   # $1 = first | second, a reading of the command, or short | full, a reading of the base (ps_base_readings)  $2 = the hook's file  $3 = the working folder  $4 = the seconds it may take, or nothing for no stop
   local rc
   case "$1" in
@@ -475,7 +487,11 @@ ps__run_reading() {   # $1 = first | second, a reading of the command, or short 
       while [ "$n" -lt "$4" ] && [ -d "$3" ] && [ ! -e "$3/over" ]; do sleep 1; n=$((n + 1)); done
       [ -d "$3" ] && [ ! -e "$3/over" ] || exit 0
       : > "$3/late"
-      kill -TERM "$PS__CHILD"; sleep 1
+      # What the run started is ended with it, by id, listed while the run is still its parent:
+      # a gate waits for its judge in a child, which a run ended alone leaves running. They are
+      # signaled once. A second later the run's shell is gone, nothing beneath it can be listed
+      # again, and an id from this list can belong to another process.
+      kill -TERM "$PS__CHILD" $(ps__beneath "$PS__CHILD"); sleep 1
       [ -e "$3/over" ] || kill -KILL "$PS__CHILD"
     ) </dev/null >/dev/null 2>&1 &
     PS__WATCH=$!
