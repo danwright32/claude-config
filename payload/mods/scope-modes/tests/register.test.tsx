@@ -937,11 +937,11 @@ const WHY = "awaiting Denys's review"
 const leave = (pr: number, extra: Record<string, unknown> = {}, id = 'l1') => ({ tool: LEAVE, pr, recommend: 'Leave it open', reason: WHY, tool_use_id: id, ...extra }) as never
 // What Dan reads about a PR whose branch is not on this Mac: each answer's line, then the whole question.
 const OPEN_ANSWERS_SAID = [
-  'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
+  'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
   'Merge it: Claude merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
 ]
 const CLOSED_ANSWERS_SAID = [
-  'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+  'Leave it closed: nothing is merged or deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
   'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
 ]
 const prAsked = (first: string, n: number, state: string, recommends: string, answers: string[]) =>
@@ -6636,9 +6636,9 @@ const cleanupAsked = (branch: string, file: string) =>
     'Read just now, from this Mac:',
     `- Not committed in /repo: ${file}.`,
     '- That folder is on the branch: main.',
-    `- The branch ${branch}: not on this Mac yet.`,
+    '- The new branch: not on this Mac yet.',
     'Claude recommends "Open it": commit the monthly section time reading.',
-    `Open it: Claude makes the branch ${branch} on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.`,
+    'Open it: Claude makes the new branch on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
     'Do not: no branch is made, on this Mac or on GitHub. The file stays uncommitted, and this answer settles nothing about it.',
   ].join('\n')
 const onMainDirty = (extra: Opts = {}): Opts => ({ branch: 'main', dirty: ['/repo'], dirtyFiles: [READINGS], ...extra })
@@ -6980,8 +6980,8 @@ test("uncommitted work this session wrote in the checkout of a branch that is no
       '- Pull request: #2212, merged.',
       'Claude recommends "Leave it as it is": another session\'s work.',
       // The branch is not the session's, so nothing has Claude delete it on GitHub: the answer may say no more than "may".
-      'Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude may still delete the branch on GitHub, as pull request #2212 is merged. This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.',
-      'Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #2212 is merged, so its work is kept.',
+      'Leave it as it is: the branch stays on this Mac, with the main folder on it. Claude may still delete the branch on GitHub, as pull request #2212 is merged. This answer also covers notes.md, and no other file: winding down does not wait for it to be committed.',
+      'Clean it up: Claude moves the main folder to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #2212 is merged, so its work is kept.',
     ].join('\n'),
   ])
   expect(w.askedOptions).toEqual([['Leave it as it is (Recommended)', 'Clean it up']])
@@ -7006,8 +7006,8 @@ test("Dan's answer to leave the session's own merged branch as it is settles the
       '- Not pushed: not compared, as the branch is no longer on GitHub (pull request #12 is merged).',
       '- Pull request: #12, merged.',
       'Claude recommends "Leave it as it is": another session stands on it.',
-      'Leave it as it is: the branch stays on this Mac, and /repo stays on it.',
-      'Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. Pull request #12 is merged, so its work is kept.',
+      'Leave it as it is: the branch stays on this Mac, with the main folder on it.',
+      'Clean it up: Claude moves the main folder to another branch, then deletes this branch on this Mac. Pull request #12 is merged, so its work is kept.',
     ].join('\n'),
   ])
   expect((await stop($ as never)).block).toBeUndefined()

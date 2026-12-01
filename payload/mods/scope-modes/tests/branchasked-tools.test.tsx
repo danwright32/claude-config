@@ -70,7 +70,7 @@ test('leave_branch draws the recommended answer first and marked, its reason, th
       '- Pull request: none.',
       'Claude recommends "Clean it up": nothing is left to do on it.',
       'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.',
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so Claude also deletes the branch on GitHub, or opens and merges a pull request for it.',
     ].join('\n'),
   ])
   expect(w.askedOptions).toEqual([['Clean it up (Recommended)', 'Leave it as it is']])
@@ -87,6 +87,7 @@ test('leave_branch draws the recommended answer first and marked, its reason, th
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'chosen over the recommendation to clean it up' }])
 })
 
+const SAME_REASON = 'could not be read either, for the same reason.'
 const pr40 = (state: string) => ({ pr: { number: 40, state, url: 'https://github.com/o/r/pull/40', headRefName: 'fix-700', closingIssuesReferences: [] }, issues: {} })
 const HERE_LINKED = '- On this Mac: the branch is here, with a worktree at /repo.'
 for (const [state, opts, lines] of [
@@ -96,12 +97,12 @@ for (const [state, opts, lines] of [
   [
     'whose commit on GitHub is not on this Mac',
     { branchTip: 'def', githubCommitHere: false },
-    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac.", '- Pull request: none.'],
+    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first.", '- Pull request: none.'],
   ],
   [
     'that has diverged from GitHub',
     { branchTip: 'def', ahead: 1, behind: 2 },
-    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: 1 commit. GitHub's copy of the branch holds 2 commits that the branch here does not.", '- Pull request: none.'],
+    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless saved first.", '- Pull request: none.'],
   ],
   ['never pushed', { branchOnGitHub: false }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: the whole branch, which is not on GitHub.', '- Pull request: none.']],
   ['with an open pull request', { gh: pr40('OPEN') }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: nothing, GitHub has every commit.', '- Pull request: #40, open.']],
@@ -118,7 +119,12 @@ for (const [state, opts, lines] of [
   [
     'that GitHub cannot be asked about',
     { gh: { pr: null, issues: {}, fails: 'error connecting to api.github.com' }, lsRemoteFails: 'fatal: unable to access origin' },
-    [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: could not be read (fatal: unable to access origin).', '- Pull request: could not be read (error connecting to api.github.com).'],
+    [
+      HERE_LINKED,
+      '- Not committed: nothing.',
+      '- Not pushed: could not be read (fatal: unable to access origin). Deleting it on GitHub loses every commit that is only there.',
+      '- Pull request: could not be read (error connecting to api.github.com).',
+    ],
   ],
 ] as [string, Opts, string[]][])
   test(`leave_branch shows the state it read of a branch ${state}, whatever the reason passed says (#3966 R3)`, withDeps, async ($, on) => {
@@ -134,20 +140,34 @@ test('leave_branch says a branch in another repository could not be read on this
   const { w, clock } = watched(on,{ branch: 'fix-700', worktrees: LINKED, ask: 'Clean it up' })
   await start($ as never, clock)
   await call($ as never, branchAsk({ repo: 'o/other' }))
-  const other = 'could not be read (it is in another repository than this checkout).'
-  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual([`- On this Mac: ${other}`, `- Not committed: ${other}`, `- Not pushed: ${other}`, '- Pull request: none.'])
+  // The reason is written once, and the loss on GitHub is said in the line of the commits it is about.
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual([
+    '- On this Mac: could not be read (it is in another repository than this checkout).',
+    `- Not committed: ${SAME_REASON}`,
+    `- Not pushed: ${SAME_REASON} Deleting it on GitHub loses every commit that is only there.`,
+    '- Pull request: none.',
+  ])
 })
 
 test('leave_branch asks nothing when the question would not reach Dan whole, and says so with what still holds (#3966)', withDeps, async ($, on) => {
-  // The folder is named three times in the question, so one this long passes what the dialog shows whole.
-  const folder = `/${'x'.repeat(600)}`
-  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: `worktree ${folder}\nbranch refs/heads/fix-700\n`, ask: 'Leave it as it is' })
+  // The branch's name is what the answer acts on, so it is never cut: one this long passes what the dialog shows whole.
+  const branch = `fix-${'x'.repeat(1500)}`
+  const { w, clock } = watched(on, { branch, worktrees: `worktree /main\nbranch refs/heads/main\n\nworktree /repo\nbranch refs/heads/${branch}\n`, ask: 'Leave it as it is' })
   await start($ as never, clock)
-  expect(await call($ as never, branchAsk())).toMatch(
-    /^The question would not reach Dan whole \(The question: it is \d+ UTF-16 code units, and the dialog shows text whole only up to 1500\), so he was not asked and nothing was recorded: winding down still waits on the branch fix-700\. A shorter reason may make it fit; if it does not, tell Dan that this question cannot be drawn, and why\.$/,
+  // Compared with the name set aside: a failure would otherwise bury its message under the name.
+  expect(((await call($ as never, branchAsk({ branch }))) as string).split(branch).join('<the branch>')).toBe(
+    'The question would not reach Dan whole (The question: it is 2110 UTF-16 code units, and the dialog shows text whole only up to 1500), so he was not asked and nothing was recorded: winding down still waits on the branch <the branch>. A shorter reason may make it fit; if it does not, tell Dan that this question cannot be drawn, and why.',
   )
   expect(w.asked).toEqual([])
   expect(kept('leftBranch')).toEqual([])
+})
+
+test('leave_branch still asks about a branch in a folder whose path alone passes what the dialog shows whole, with the path shown by its end (#3966)', withDeps, async ($, on) => {
+  const folder = `/${'x'.repeat(1500)}`
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: `worktree /main\nbranch refs/heads/main\n\nworktree ${folder}\nbranch refs/heads/fix-700\n`, ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  expect(await call($ as never, branchAsk())).toBe('Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled.')
+  expect((w.asked[0] as string).split('\n')[2]).toBe(`- On this Mac: the branch is here, with a worktree at ...${'x'.repeat(57)}.`)
 })
 
 // What his "leave" answer records is cut from the question he read: every name it holds is one the
@@ -169,7 +189,7 @@ for (const n of [1, 5, 6])
     expect(await call($ as never, leaveAsk())).toBe(`Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with ${files.join(', ')} uncommitted.`)
     const question = w.asked[0] as string
     expect(question).toContain(`\n- Not committed: ${n} file${n === 1 ? '' : 's'} (${files.join(', ')}).\n`)
-    expect(question).toContain(` This answer also leaves ${files.join(', ')} uncommitted: winding down does not wait for ${n === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`)
+    expect(question).toContain(` This answer also covers ${files.join(', ')}, and no other file: winding down does not wait for ${n === 1 ? 'it' : 'them'} to be committed.`)
     expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files, why: 'the notes are not finished' }])
     // A name the record holds is a name the question showed.
     expect((kept('leftBranch')[0] as { files: string[] }).files.filter(f => !question.includes(f))).toEqual([])
@@ -204,7 +224,7 @@ test('leave_branch names 4 files once where their names do not fit twice, covers
   expect(await call($ as never, leaveAsk())).toBe(`Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with ${files.join(', ')} uncommitted.`)
   const question = w.asked[0] as string
   expect(question).toContain(`\n- Not committed: 4 files (${files.join(', ')}).\n`)
-  expect(question).toContain(' This answer also leaves those 4 files uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.')
+  expect(question).toContain(' This answer also covers those 4 files, and no other file: winding down does not wait for them to be committed.')
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files, why: 'the notes are not finished' }])
   // Recorded by name, so a fifth file is not covered, as the answer said.
   w.o.dirtyFiles = [...files, 'new.ts']
@@ -231,7 +251,7 @@ test("leave_branch covers only the files this session wrote, each by its name, w
   await call($ as never, leaveAsk())
   const question = w.asked[0] as string
   expect(question).toContain('\n- Not committed: 2 files (mine.md, theirs.md).\n')
-  expect(question).toContain(' This answer also leaves mine.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.')
+  expect(question).toContain(' This answer also covers mine.md, and no other file: winding down does not wait for it to be committed.')
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: ['mine.md'], why: 'the notes are not finished' }])
 })
 
@@ -295,7 +315,7 @@ test('leave_pr_open draws the recommended answer first and marked, its reason, t
       '- Not committed: nothing.',
       '- Not pushed: nothing, GitHub has every commit.',
       'Claude recommends "Merge it": its checks pass and nothing waits on a reviewer.',
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
+      'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub and on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
       'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub.',
     ].join('\n'),
   ])
@@ -325,7 +345,7 @@ test('leave_pr_open asks about a closed PR with the answers of that question, an
       '- Not committed: nothing.',
       '- Not pushed: nothing to compare, as the branch is not on this Mac.',
       'Claude recommends "Reopen it": two of its commits never reached #716.',
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
       'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
     ].join('\n'),
   ])
@@ -363,7 +383,7 @@ test('leave_pr_open says the branch of a PR in another repository could not be r
   await start($ as never, clock)
   await call($ as never, prAsk(31, { repo: 'o/other' }))
   const other = 'could not be read (it is in another repository than this checkout).'
-  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open at commit aaa1111, from the branch fix-31.', `- On this Mac: ${other}`, `- Not committed: ${other}`, `- Not pushed: ${other}`])
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open at commit aaa1111, from the branch fix-31.', `- On this Mac: ${other}`, `- Not committed: ${SAME_REASON}`, `- Not pushed: ${SAME_REASON}`])
 })
 
 test('leave_pr_open shows the commit his answer to leave it open is recorded against, and records the commit it showed (#3966)', withDeps, async ($, on) => {
@@ -387,7 +407,7 @@ test("leave_pr_open shows this Mac's side as not read when this session's folder
   await start($ as never, clock)
   w.o.cwdThrows = true
   expect(await call($ as never, prAsk(31))).toBe('Dan said merge it: winding down waits on PR #31 in o/r until it is merged.')
-  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open at commit aaa1111, from the branch fix-31.', `- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${FOLDER_UNREAD}`, `- Not pushed: ${FOLDER_UNREAD}`])
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual(['- Pull request: #31, open at commit aaa1111, from the branch fix-31.', `- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${SAME_REASON}`, `- Not pushed: ${SAME_REASON}`])
 })
 
 test("leave_branch shows this Mac's side as not read when this session's folder cannot be read, and its answer covers no file (#3966)", withDeps, async ($, on) => {
@@ -396,7 +416,12 @@ test("leave_branch shows this Mac's side as not read when this session's folder 
   await wroteFiles($ as never, ['notes.md'])
   w.o.cwdThrows = true
   expect(await call($ as never, leaveAsk())).toBe('Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled.')
-  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual([`- On this Mac: ${FOLDER_UNREAD}`, `- Not committed: ${FOLDER_UNREAD}`, `- Not pushed: ${FOLDER_UNREAD}`, '- Pull request: none.'])
+  expect((w.asked[0] as string).split('\n').slice(2, 6)).toEqual([
+    `- On this Mac: ${FOLDER_UNREAD}`,
+    `- Not committed: ${SAME_REASON}`,
+    `- Not pushed: ${SAME_REASON} Deleting it on GitHub loses every commit that is only there.`,
+    '- Pull request: none.',
+  ])
   expect(w.asked[0]).not.toContain('notes.md')
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], why: 'the notes are not finished' }])
 })
@@ -452,9 +477,9 @@ test('open_cleanup_branch draws the recommended answer first and marked, its rea
       'Read just now, from this Mac:',
       `- Not committed in /repo: ${READINGS}.`,
       '- That folder is on the branch: main.',
-      '- The branch chore/readings: not on this Mac yet.',
+      '- The new branch: not on this Mac yet.',
       'Claude recommends "Do not": the reading is a job of its own, due on the first.',
-      'Open it: Claude makes the branch chore/readings on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
+      'Open it: Claude makes the new branch on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
       'Do not: no branch is made, on this Mac or on GitHub. The file stays uncommitted, and this answer settles nothing about it.',
     ].join('\n'),
   ])
@@ -482,7 +507,7 @@ test('open_cleanup_branch shows the files, the branch they are on and whether th
     'Read just now, from this Mac:',
     `- Not committed in /repo: ${READINGS}, notes.md.`,
     '- That folder is on the branch: main.',
-    '- The branch chore/readings: not on this Mac yet.',
+    '- The new branch: not on this Mac yet.',
   ])
 })
 
@@ -510,7 +535,7 @@ test('open_cleanup_branch asks nothing about a branch already on this Mac, which
   // The same call once no branch has the name is asked.
   w.o.alsoHere = []
   expect(await call($ as never, cleanAsk({}, 'k2'))).toMatch(/^Dan agreed: make the branch chore\/readings now/)
-  expect((w.asked[0] as string).split('\n')[4]).toBe('- The branch chore/readings: not on this Mac yet.')
+  expect((w.asked[0] as string).split('\n')[4]).toBe('- The new branch: not on this Mac yet.')
 })
 
 test('open_cleanup_branch tells the session every file Dan agreed to, as the question named them and the record holds them (#3966)', withDeps, async ($, on) => {

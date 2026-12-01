@@ -18,10 +18,17 @@ import {
   readBranchState,
   readCleanupState,
   recommendFault,
+  SHORT_PATH,
+  SHORT_WHY,
+  shortPaths,
   stateLines,
+  isUnread,
   type BranchState,
+  type Drawn,
   type Run,
 } from '../hooks/branchasked.ts'
+import { MAX_QUESTION_ROWS, rowsAt } from '../hooks/mod-kit/shown.ts'
+import { BEYOND, LENGTHS, LONG_WHY, OWN_FILE, REAL, reasonOf, sidesOf, statesOf, type Lengths } from './branch-question-states.ts'
 
 // #3966: the questions winding down asks about a branch or a pull request. Here git and GitHub answer
 // as each test says; tests/test-winddown-branch-state.sh reads the same states from repositories it
@@ -127,16 +134,16 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     // Only GitHub does, and its commit is on this Mac to count from.
     const github = await read({ ...differs, behind: '1' })
     expect([github.unpushed, github.onlyOnGitHub]).toEqual([0, 1])
-    expect(lines(github)).toContain("- Not pushed: nothing. GitHub's copy of the branch holds 1 commit that the branch here does not.")
+    expect(lines(github)).toContain("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless saved first.\n")
     // Both do.
     const both = await read({ ...differs, ahead: '1', behind: '2' })
     expect([both.unpushed, both.onlyOnGitHub]).toEqual([1, 2])
-    expect(lines(both)).toContain("- Not pushed: 1 commit. GitHub's copy of the branch holds 2 commits that the branch here does not.")
+    expect(lines(both)).toContain("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless saved first.\n")
     // GitHub's commit is not on this Mac: it holds at least that one, and neither side can be counted.
     const unfetched = await read({ ...differs, unfetched: true, ahead: { fails: 'fatal: Invalid symmetric difference expression' } })
     expect([unfetched.unpushed, unfetched.onlyOnGitHub]).toEqual(['not counted', 'at least one'])
-    expect(lines(unfetched)).toContain("- Not pushed: not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac.")
-    expect(lines(unfetched)).not.toMatch(/\d+ commits? that/)
+    expect(lines(unfetched)).toContain("- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first.\n")
+    expect(lines(unfetched)).not.toMatch(/\d+ commits? /)
     // Not known: a read that fails, or an answer that is no pair of counts, is never a count.
     expect(lines(await read({ ...differs, has: { fails: 'fatal: not a git repository' } }))).toContain('- Not pushed: could not be read (fatal: not a git repository).')
     expect(lines(await read({ ...differs, ahead: { fails: 'fatal: bad revision' } }))).toContain('- Not pushed: could not be read (fatal: bad revision).')
@@ -188,7 +195,7 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
     expect(lines(await read({ remote: { sha: 'aaa' }, tip: '' }))).toContain('- Not pushed: could not be read (git named no commit for the branch here).')
     const noTrees = lines(await read({ trees: '\n' }))
     expect(noTrees).toContain('- On this Mac: the branch is here, and whether a worktree is on it could not be read (git listed no worktree at all).')
-    expect(noTrees).toContain('- Not committed: could not be read (git listed no worktree at all).')
+    expect(noTrees).toContain('- Not committed: could not be read either, for the same reason.\n')
     // A git set to color its output even into a pipe is asked for none, so the branch's name is read as it is.
     expect((await read({ colored: true })).here).toBe(true)
     expect((await readCleanupState(runOf({ colored: true }), '/repo', 'fix-a', ON_MAIN)).exists).toBe(true)
@@ -196,8 +203,14 @@ describe('R3: the branch state in the question is read from git and GitHub', () 
 
   test('with no checkout to read, every fact of this Mac says why, and a branch not here has nothing to compare', async () => {
     const s = await readBranchState(runOf(), { unread: 'it is in another repository than this checkout' }, 'o/other', 'fix-a')
+    // The reason is written once: each fact under it that failed the same way points at it.
     expect(lines(s)).toBe(
-      ['- On this Mac: could not be read (it is in another repository than this checkout).', '- Not committed: could not be read (it is in another repository than this checkout).', '- Not pushed: could not be read (it is in another repository than this checkout).', '- Pull request: none.'].join('\n'),
+      [
+        '- On this Mac: could not be read (it is in another repository than this checkout).',
+        '- Not committed: could not be read either, for the same reason.',
+        '- Not pushed: could not be read either, for the same reason. Deleting it on GitHub loses every commit that is only there.',
+        '- Pull request: none.',
+      ].join('\n'),
     )
     const absent = await read({ list: '' }, 'no-such-branch')
     expect(absent.here).toBe(false)
@@ -258,7 +271,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
   test('leave_branch, with no pull request', () => {
     expect(leaveBranchSaid(STATE)).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.')
     expect(cleanBranchSaid(STATE)).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so Claude also deletes the branch on GitHub, or opens and merges a pull request for it.',
     )
   })
 
@@ -273,14 +286,18 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(cleanBranchSaid(gone)).toBe('Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged, so its work is kept.')
     const unknown: BranchState = { ...STATE, unpushed: 'not on GitHub', pr: { unread: 'no network' } }
     expect(stateLines(unknown)[2]).toBe('- Not pushed: the branch is not on GitHub, and whether a pull request merged it could not be read.')
-    expect(cleanBranchSaid(unknown)).toContain(' Deleting it loses every commit on it that was never merged, as none is on GitHub, unless that is saved first.')
+    expect(cleanBranchSaid(unknown)).toContain(' Deleting it loses every commit on it that was never merged, as none is on GitHub, unless saved first.')
     const open: BranchState = { ...STATE, worktree: null, pr: { number: 40, state: 'OPEN' } }
     expect(leaveBranchSaid(open)).toBe(
       'Leave it as it is: the branch stays on this Mac. Winding down does not wait on the branch here. This answer settles nothing about pull request #40: once that is merged, Claude may still delete the branch on GitHub.',
     )
     expect(cleanBranchSaid(open)).toBe('Clean it up: Claude deletes the branch on this Mac. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
-    expect(cleanBranchSaid({ ...STATE, pr: { number: 40, state: 'CLOSED' } })).toContain('Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.')
-    expect(cleanBranchSaid({ ...STATE, pr: { unread: 'no network' } })).toContain('Whether the branch on GitHub is deleted depends on its pull request, which could not be read.')
+    expect(cleanBranchSaid({ ...STATE, pr: { number: 40, state: 'CLOSED' } })).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is reopened and merged first, then the branch on GitHub is deleted.',
+    )
+    expect(cleanBranchSaid({ ...STATE, pr: { unread: 'no network' } })).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch on GitHub may be deleted too, as its pull request could not be read.',
+    )
   })
 
   test('leave_branch, with a pull request open or closed without merging: leaving says what stays on this Mac, and never that nothing is deleted on GitHub, since the merge of a pull request of the session ends with its branch deleted there', () => {
@@ -288,29 +305,30 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const closed = { number: 40, state: 'CLOSED' } as const
     const WAIT = ' Winding down does not wait on the branch here.'
     const OPEN = ' This answer settles nothing about pull request #40: once that is merged, Claude may still delete the branch on GitHub.'
-    const CLOSED = ' This answer settles nothing about pull request #40, closed without merging: if that is reopened and merged, Claude may still delete the branch on GitHub.'
+    // That it is closed without merging is the state line's to say, once.
+    const CLOSED = ' This answer settles nothing about pull request #40: if that is reopened and merged, Claude may still delete the branch on GitHub.'
     expect(leaveBranchSaid({ ...STATE, pr: open })).toBe(`Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${OPEN}`)
     expect(leaveBranchSaid({ ...STATE, pr: closed })).toBe(`Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${CLOSED}`)
-    expect(leaveBranchSaid({ ...STATE, worktree: '/repo', mainFolder: true, pr: open })).toBe(`Leave it as it is: the branch stays on this Mac, and /repo stays on it.${WAIT}${OPEN}`)
+    expect(leaveBranchSaid({ ...STATE, worktree: '/repo', mainFolder: true, pr: open })).toBe(`Leave it as it is: the branch stays on this Mac, with the main folder on it.${WAIT}${OPEN}`)
     expect(leaveBranchSaid({ ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK, pr: closed })).toBe(`Leave it as it is: the branch stays on this Mac, with any worktree on it.${WAIT}${CLOSED}`)
     // A branch that is not here, or was not read here, is not said to be waited on here.
     const absent: BranchState = { here: false, worktree: null, uncommitted: [], unpushed: null, pr: open }
     expect(leaveBranchSaid(absent)).toBe(`Leave it as it is: nothing on this Mac is deleted, and the branch is not here.${OPEN}`)
     // GitHub was not asked for a branch that is not here, and a closed pull request's branch may be gone.
     expect(leaveBranchSaid({ ...absent, pr: closed })).toBe(
-      'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. This answer settles nothing about pull request #40, closed without merging: if that is reopened and merged, Claude may still delete the branch on GitHub if it is there.',
+      'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. This answer settles nothing about pull request #40: if that is reopened and merged, Claude may still delete the branch on GitHub if it is there.',
     )
     expect(leaveBranchSaid({ here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: open })).toBe(
       `Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read.${OPEN}`,
     )
     // Read as not on GitHub, the branch has nothing there to delete.
     expect(leaveBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: closed })).toBe(
-      `Leave it as it is: the branch and its worktree stay on this Mac.${WAIT} This answer settles nothing about pull request #40, closed without merging.`,
+      `Leave it as it is: the branch and its worktree stay on this Mac.${WAIT} This answer settles nothing about pull request #40.`,
     )
     expect(leaveBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: open })).toBe(`Leave it as it is: the branch and its worktree stay on this Mac.${WAIT} This answer settles nothing about pull request #40.`)
     // The files a leave answer covers follow, as with any other pull request.
     expect(leaveBranchSaid({ ...STATE, uncommitted: ['notes.md'], pr: open }, { files: ['notes.md'], unnamed: 0 })).toBe(
-      `Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${OPEN} This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.`,
+      `Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${OPEN} This answer also covers notes.md, and no other file: winding down does not wait for it to be committed.`,
     )
     // In every state with such a pull request, no leaving answer says nothing is deleted on GitHub.
     for (const pr of [open, closed])
@@ -320,17 +338,17 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch names what deleting would lose, from the state read, and the files a leave answer covers', () => {
     const risky: BranchState = { ...STATE, uncommitted: ['notes.md'], unpushed: 3 }
-    expect(cleanBranchSaid(risky)).toContain(' Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.')
-    expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toContain(' Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.')
+    expect(cleanBranchSaid(risky)).toContain(' Deleting it loses the 1 file not committed and the 3 commits not pushed, unless saved first.')
+    expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toContain(' Deleting it loses every commit on it, as none is on GitHub, unless saved first.')
     expect(cleanBranchSaid(STATE)).not.toContain('loses')
-    expect(leaveBranchSaid(risky, { files: ['notes.md'], unnamed: 0 })).toContain(' This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.')
+    expect(leaveBranchSaid(risky, { files: ['notes.md'], unnamed: 0 })).toContain(' This answer also covers notes.md, and no other file: winding down does not wait for it to be committed.')
   })
 
   test('leave_branch, with a pull request: the files sentence says no wait was ended and no file asks again, since the finish check reads uncommitted files only while it holds no pull request for the session', () => {
     for (const state of ['OPEN', 'MERGED', 'CLOSED'] as const) {
       const s: BranchState = { ...STATE, uncommitted: ['notes.md', 'plan.md'], pr: { number: 40, state } }
       const named = leaveBranchSaid(s, { files: ['notes.md', 'plan.md'], unnamed: 0 })
-      expect(named.endsWith(' This answer also leaves notes.md, plan.md uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.')).toBe(true)
+      expect(named.endsWith(' This answer also covers notes.md, plan.md, and no other file: winding down does not wait for them to be committed.')).toBe(true)
       const counted = leaveBranchSaid(s, { files: [], unnamed: 2 })
       expect(
         counted.endsWith(
@@ -357,7 +375,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       '- Not committed: nothing.',
       '- Not pushed: could not be read (no network).',
       '- Pull request: #40, open.',
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first, and the branch on GitHub is deleted too. Whether it holds commits not pushed could not be read, so deleting it may lose them.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first, and the branch on GitHub is deleted too. Its commits not pushed could not be read, so deleting it may lose some.',
     ])
   })
 
@@ -367,79 +385,92 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
   const BEHIND: BranchState = { ...STATE, unpushed: 0, onlyOnGitHub: 1 }
   const DIVERGED: BranchState = { ...STATE, unpushed: 1, onlyOnGitHub: 2 }
   const MERGED = { number: 40, state: 'MERGED' } as const
-  const NOT_COUNTED = ' Commits that are only here could not be counted, so deleting it may lose some.'
-  const NO_PR = 'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.'
-  const WITH_MERGED = 'Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.'
-  const MAY_STILL = 'Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub, as pull request #40 is merged.'
+  const NOT_COUNTED = ' Commits only here were not counted, so deleting it may lose some.'
+  // What deleting the branch on GitHub loses is said once, in the "Not pushed" line, and every
+  // answer that deletes it there, or may, points at that line with these words.
+  const ABOVE = ', with the loss said above'
+  const LOCAL = 'Clean it up: Claude deletes the branch on this Mac and removes its worktree.'
+  const noPr = (loss = '', ifThere = '') => `${LOCAL} It has no pull request, so Claude also deletes the branch on GitHub${ifThere}${loss}, or opens and merges a pull request for it.`
+  const WITH_MERGED = `${LOCAL} The branch on GitHub is deleted too${ABOVE}.`
+  const mayStill = (loss = '') => `Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub${loss}, as pull request #40 is merged.`
+  const notPushed = (s: BranchState) => stateLines(s)[2]
 
-  test('leave_branch, where GitHub holds a commit the branch here does not and no pull request is merged first: cleaning up says deleting the branch on GitHub loses it', () => {
+  test('leave_branch, where GitHub holds a commit the branch here does not and no pull request is merged first: the state line says deleting the branch on GitHub loses it, and cleaning up points at that', () => {
     expect(cleanUp({ ...UNFETCHED, uncommitted: ['notes.md'] })).toEqual([
       '- On this Mac: the branch is here, with a worktree at /repo/wt.',
       '- Not committed: 1 file (notes.md).',
-      "- Not pushed: not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac.",
+      "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless saved first.",
       '- Pull request: none.',
-      `${NO_PR} Deleting it loses the 1 file not committed, unless that is saved first.${NOT_COUNTED} Deleting it on GitHub loses at least one commit that is not on this Mac, unless that is saved first.`,
+      `${noPr(ABOVE)} Deleting it loses the 1 file not committed, unless saved first.${NOT_COUNTED}`,
     ])
-    expect(cleanBranchSaid(BEHIND)).toBe(`${NO_PR} Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless that is saved first.`)
-    expect(cleanBranchSaid(DIVERGED)).toBe(
-      `${NO_PR} Deleting it loses the 1 commit not pushed, unless that is saved first. Deleting it on GitHub loses the 2 commits there that the branch here lacks, unless that is saved first.`,
-    )
+    expect(notPushed(BEHIND)).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless saved first.")
+    expect(cleanBranchSaid(BEHIND)).toBe(noPr(ABOVE))
+    expect(notPushed(DIVERGED)).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless saved first.")
+    expect(cleanBranchSaid(DIVERGED)).toBe(`${noPr(ABOVE)} Deleting it loses the 1 commit not pushed, unless saved first.`)
+    // Leaving a branch with no pull request deletes nothing, so it points at no loss.
+    for (const s of [UNFETCHED, BEHIND, DIVERGED]) expect(leaveBranchSaid(s)).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.')
     // The commit's number is said only where it was read.
-    expect(ask(UNFETCHED)).not.toMatch(/\d+ commits? (there|that|not pushed)/)
+    expect(ask(UNFETCHED)).not.toMatch(/\d+ commits?\b/)
   })
 
-  test('leave_branch, where GitHub holds a commit the branch here does not and its pull request is merged: both answers say what deleting the branch on GitHub loses', () => {
-    expect(cleanBranchSaid({ ...UNFETCHED, pr: MERGED })).toBe(`${WITH_MERGED}${NOT_COUNTED} Deleting it on GitHub loses at least one commit that is not on this Mac, unless pull request #40 merged it.`)
-    expect(cleanBranchSaid({ ...BEHIND, pr: MERGED })).toBe(`${WITH_MERGED} Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless pull request #40 merged it.`)
-    expect(cleanBranchSaid({ ...DIVERGED, pr: MERGED })).toBe(
-      `${WITH_MERGED} Deleting it loses the 1 commit not pushed, unless that is saved first. Deleting it on GitHub loses the 2 commits there that the branch here lacks, unless pull request #40 merged them.`,
+  test('leave_branch, where GitHub holds a commit the branch here does not and its pull request is merged: the state line says what deleting the branch on GitHub loses, and both answers point at it', () => {
+    expect(notPushed({ ...UNFETCHED, pr: MERGED })).toBe(
+      "- Not pushed: not counted, as GitHub's copy has at least one commit this Mac lacks: deleting that copy loses any such commit, unless pull request #40 merged it.",
     )
-    expect(leaveBranchSaid({ ...UNFETCHED, pr: MERGED })).toBe(`${MAY_STILL} Deleting it on GitHub loses at least one commit that is not on this Mac, unless pull request #40 merged it.`)
-    expect(leaveBranchSaid({ ...BEHIND, pr: MERGED })).toBe(`${MAY_STILL} Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless pull request #40 merged it.`)
-    expect(leaveBranchSaid({ ...DIVERGED, pr: MERGED })).toBe(`${MAY_STILL} Deleting it on GitHub loses the 2 commits there that the branch here lacks, unless pull request #40 merged them.`)
+    expect(cleanBranchSaid({ ...UNFETCHED, pr: MERGED })).toBe(`${WITH_MERGED}${NOT_COUNTED}`)
+    expect(notPushed({ ...BEHIND, pr: MERGED })).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless pull request #40 merged it.")
+    expect(cleanBranchSaid({ ...BEHIND, pr: MERGED })).toBe(WITH_MERGED)
+    expect(notPushed({ ...DIVERGED, pr: MERGED })).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks: deleting that copy loses them, unless pull request #40 merged them.")
+    expect(cleanBranchSaid({ ...DIVERGED, pr: MERGED })).toBe(`${WITH_MERGED} Deleting it loses the 1 commit not pushed, unless saved first.`)
+    for (const s of [UNFETCHED, BEHIND, DIVERGED]) expect(leaveBranchSaid({ ...s, pr: MERGED })).toBe(mayStill(ABOVE))
     // Commits only this Mac holds stay on the branch a leaving answer keeps, so none is said to be lost.
-    expect(leaveBranchSaid({ ...STATE, unpushed: 3, pr: MERGED })).toBe(MAY_STILL)
+    expect(notPushed({ ...STATE, unpushed: 3, pr: MERGED })).toBe('- Not pushed: 3 commits.')
+    expect(leaveBranchSaid({ ...STATE, unpushed: 3, pr: MERGED })).toBe(mayStill())
   })
 
-  test('leave_branch, where what GitHub holds was not read and no pull request is merged first: an answer that may delete the branch on GitHub says it may lose commits', () => {
+  test('leave_branch, where what GitHub holds was not read and no pull request is merged first: the state line says deleting the branch on GitHub loses what is only there, and an answer that may delete it points at that', () => {
+    expect(notPushed({ ...STATE, unpushed: NO_NETWORK, pr: MERGED })).toBe('- Not pushed: could not be read (no network). Deleting it on GitHub loses any commit pull request #40 did not merge.')
     expect(leaveBranchSaid({ ...STATE, unpushed: NO_NETWORK, pr: MERGED })).toBe(
-      'Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub if it is there, and with it any commit only GitHub holds, as pull request #40 is merged.',
+      `Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub if it is there${ABOVE}, as pull request #40 is merged.`,
     )
+    expect(notPushed({ ...STATE, unpushed: NO_NETWORK, pr: NO_NETWORK })).toBe('- Not pushed: could not be read (no network). Deleting it on GitHub loses every commit that is only there.')
     expect(leaveBranchSaid({ ...STATE, unpushed: NO_NETWORK, pr: NO_NETWORK })).toBe(
-      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub, and with it any commit only GitHub holds, depends on its pull request, which could not be read.',
+      `Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub if it is there${ABOVE}, as its pull request could not be read.`,
     )
-    expect(cleanBranchSaid({ ...STATE, unpushed: NO_NETWORK })).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub if it is there, or opens a pull request for it and merges that. Its commits not pushed and any commits only GitHub holds could not be read, so deleting it may lose them.',
-    )
+    expect(notPushed({ ...STATE, unpushed: NO_NETWORK })).toBe('- Not pushed: could not be read (no network). Deleting it on GitHub loses every commit that is only there.')
+    expect(cleanBranchSaid({ ...STATE, unpushed: NO_NETWORK })).toBe(`${noPr(ABOVE, ' if it is there')} Its commits not pushed could not be read, so deleting it may lose some.`)
     // The pull request could not be read: the branch on GitHub may be deleted, so what that loses is said.
     expect(leaveBranchSaid({ ...UNFETCHED, pr: NO_NETWORK })).toBe(
-      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. Deleting it on GitHub loses at least one commit that is not on this Mac, unless that is saved first.',
+      `Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub${ABOVE}, as its pull request could not be read.`,
     )
-    expect(cleanBranchSaid({ ...BEHIND, pr: NO_NETWORK })).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Whether the branch on GitHub is deleted depends on its pull request, which could not be read. Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless that is saved first.',
-    )
+    expect(notPushed({ ...BEHIND, pr: NO_NETWORK })).toBe("- Not pushed: nothing. GitHub's copy has 1 commit the branch here lacks: deleting that copy loses it, unless saved first.")
+    expect(cleanBranchSaid({ ...BEHIND, pr: NO_NETWORK })).toBe(`${LOCAL} The branch on GitHub may be deleted too${ABOVE}, as its pull request could not be read.`)
     // A branch that is not on this Mac was not compared: whatever only GitHub holds goes with the branch there.
     const absent: BranchState = { here: false, worktree: null, uncommitted: [], unpushed: null, pr: null }
+    expect(notPushed(absent)).toBe('- Not pushed: nothing to compare, as the branch is not on this Mac. Deleting it on GitHub loses every commit that is only there.')
     expect(cleanBranchSaid(absent)).toBe(
-      'Clean it up: Nothing of it is on this Mac to delete. It has no pull request, so to finish Claude also deletes the branch on GitHub if it is there, or opens a pull request for it and merges that. Deleting it there loses every commit that is only on GitHub.',
+      `Clean it up: Nothing of it is on this Mac to delete. It has no pull request, so Claude also deletes the branch on GitHub if it is there${ABOVE}, or opens and merges a pull request for it.`,
     )
   })
 
   test('leave_branch and leave_pr_open, where GitHub holds a commit the branch here does not and its pull request is open or closed: the pull request is merged first, so no commit on GitHub is said to be lost', () => {
     for (const state of ['OPEN', 'CLOSED'] as const) {
-      const first = state === 'OPEN' ? 'Pull request #40 is merged first, and the branch on GitHub is deleted too.' : 'Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.'
-      expect(cleanBranchSaid({ ...UNFETCHED, uncommitted: ['notes.md'], pr: { number: 40, state } })).toBe(
-        `Clean it up: Claude deletes the branch on this Mac and removes its worktree. ${first} Deleting it loses the 1 file not committed, unless that is saved first.${NOT_COUNTED}`,
-      )
-      expect(cleanBranchSaid({ ...DIVERGED, pr: { number: 40, state } })).toBe(`Clean it up: Claude deletes the branch on this Mac and removes its worktree. ${first} Deleting it loses the 1 commit not pushed, unless that is saved first.`)
-      expect(cleanBranchSaid({ ...BEHIND, pr: { number: 40, state } })).toBe(`Clean it up: Claude deletes the branch on this Mac and removes its worktree. ${first}`)
-      for (const s of [UNFETCHED, BEHIND, DIVERGED]) expect(prAnswersSaid(state, s).join('\n')).not.toMatch(/Deleting it on GitHub|only GitHub holds|lost with it/)
+      const first = state === 'OPEN' ? 'Pull request #40 is merged first, and the branch on GitHub is deleted too.' : 'Pull request #40 is reopened and merged first, then the branch on GitHub is deleted.'
+      expect(cleanBranchSaid({ ...UNFETCHED, uncommitted: ['notes.md'], pr: { number: 40, state } })).toBe(`${LOCAL} ${first} Deleting it loses the 1 file not committed, unless saved first.${NOT_COUNTED}`)
+      expect(cleanBranchSaid({ ...DIVERGED, pr: { number: 40, state } })).toBe(`${LOCAL} ${first} Deleting it loses the 1 commit not pushed, unless saved first.`)
+      expect(cleanBranchSaid({ ...BEHIND, pr: { number: 40, state } })).toBe(`${LOCAL} ${first}`)
+      for (const s of [UNFETCHED, BEHIND, DIVERGED]) {
+        const read: BranchState = { ...s, pr: { number: 40, state } }
+        // No loss is said in the state line, and no answer points at one.
+        expect(notPushed(read)).not.toContain('loses')
+        expect([leaveBranchSaid(read), cleanBranchSaid(read), ...prAnswersSaid(state, s)].join('\n')).not.toMatch(/loss said above|Deleting it on GitHub|only GitHub holds|lost with it/)
+      }
     }
     expect(prAnswersSaid('OPEN', DIVERGED)[1]).toBe(
-      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses the 1 commit not pushed, unless that is saved first.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses the 1 commit not pushed, unless saved first.',
     )
     expect(prAnswersSaid('OPEN', UNFETCHED)[1]).toBe(
-      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Commits that are only here could not be counted, so deleting the branch may lose some.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Commits only here were not counted, so deleting the branch may lose some.',
     )
   })
 
@@ -453,7 +484,8 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('the state line of a pull request question says what only GitHub holds too', () => {
     const d = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', branch: 'fix-31', branchState: DIVERGED, recommend: 'Merge it', reason: 'its checks pass' })
-    expect('question' in d && d.question.split('\n')[5]).toBe("- Not pushed: 1 commit. GitHub's copy of the branch holds 2 commits that the branch here does not.")
+    // Its pull request is merged first, which carries those commits: the line names no loss.
+    expect('question' in d && d.question.split('\n')[5]).toBe("- Not pushed: 1 commit. GitHub's copy has 2 commits the branch here lacks.")
   })
 
   test('leave_branch, where the files not committed could not be read: cleaning up says it may lose them, beside what it is known to lose', () => {
@@ -462,7 +494,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       '- Not committed: could not be read (fatal: not a work tree).',
       '- Not pushed: 2 commits.',
       '- Pull request: none.',
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 2 commits not pushed, unless that is saved first. Whether it holds files not committed could not be read, so deleting it may lose them.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so Claude also deletes the branch on GitHub, or opens and merges a pull request for it. Deleting it loses the 2 commits not pushed, unless saved first. Its files not committed could not be read, so deleting it may lose some.',
     ])
     // The main folder is moved to another branch with its files, read or not, so none of them is at risk.
     expect(cleanBranchSaid({ ...STATE, worktree: '/repo', mainFolder: true, uncommitted: { unread: 'fatal: not a work tree' } })).not.toContain('may lose')
@@ -472,20 +504,20 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const unseen = { unread: 'fatal: not a git repository' }
     expect(cleanUp({ ...STATE, worktree: unseen, uncommitted: unseen })).toEqual([
       '- On this Mac: the branch is here, and whether a worktree is on it could not be read (fatal: not a git repository).',
-      '- Not committed: could not be read (fatal: not a git repository).',
+      '- Not committed: could not be read either, for the same reason.',
       '- Not pushed: nothing, GitHub has every commit.',
       '- Pull request: none.',
-      'Clean it up: Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Whether it holds files not committed could not be read, so deleting it may lose them.',
+      'Clean it up: Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read. It has no pull request, so Claude also deletes the branch on GitHub, or opens and merges a pull request for it. Its files not committed could not be read, so deleting it may lose some.',
     ])
   })
 
   test('leave_branch, where nothing of this Mac could be read: cleaning up says what it deletes if the branch is here, and that it may lose files and commits', () => {
     expect(cleanUp({ here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: NO_NETWORK })).toEqual([
       '- On this Mac: could not be read (it is in another repository than this checkout).',
-      '- Not committed: could not be read (it is in another repository than this checkout).',
-      '- Not pushed: could not be read (it is in another repository than this checkout).',
+      '- Not committed: could not be read either, for the same reason.',
+      '- Not pushed: could not be read either, for the same reason. Deleting it on GitHub loses every commit that is only there.',
       '- Pull request: could not be read (no network).',
-      'Clean it up: Claude deletes the branch on this Mac if it is here, with any worktree on it. Whether it is here could not be read. Whether the branch on GitHub is deleted depends on its pull request, which could not be read. Its files not committed, its commits not pushed and any commits only GitHub holds could not be read, so deleting it may lose them.',
+      'Clean it up: Claude deletes the branch on this Mac if it is here, with any worktree on it. Whether it is here could not be read. The branch on GitHub may be deleted too, if it is there, with the loss said above, as its pull request could not be read. Its files not committed and commits not pushed could not be read, so deleting it may lose either.',
     ])
   })
 
@@ -498,16 +530,17 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         'Read just now, from this Mac and GitHub:',
         '- On this Mac: the branch is not here.',
         '- Not committed: nothing.',
-        '- Not pushed: nothing to compare, as the branch is not on this Mac.',
+        '- Not pushed: nothing to compare, as the branch is not on this Mac. Deleting it on GitHub loses any commit pull request #40 did not merge.',
         '- Pull request: #40, merged.',
         'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
-        'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. Claude may still delete the branch on GitHub if it is there, as pull request #40 is merged. Any commit there that pull request #40 did not merge is lost with it.',
-        'Clean it up: Nothing of it is on this Mac to delete. The branch on GitHub is deleted too, if it is there. Pull request #40 is merged, so its work is kept. Any commit there that pull request #40 did not merge is lost with it.',
+        'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. Claude may still delete the branch on GitHub if it is there, with the loss said above, as pull request #40 is merged.',
+        'Clean it up: Nothing of it is on this Mac to delete. The branch on GitHub is deleted too, if it is there, with the loss said above.',
       ].join('\n'),
     )
     const unseen: BranchState = { here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: merged }
+    expect(stateLines(unseen)[2]).toBe('- Not pushed: could not be read either, for the same reason. Deleting it on GitHub loses any commit pull request #40 did not merge.')
     expect(leaveBranchSaid(unseen)).toBe(
-      'Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read. Claude may still delete the branch on GitHub if it is there, and with it any commit only GitHub holds, as pull request #40 is merged.',
+      'Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read. Claude may still delete the branch on GitHub if it is there, with the loss said above, as pull request #40 is merged.',
     )
     // Here, with a worktree that could not be read: no worktree is said to stay as a fact.
     expect(leaveBranchSaid({ ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK, pr: merged })).toBe(
@@ -517,7 +550,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch, where the pull request could not be read: leaving does not say the branch on GitHub is kept', () => {
     expect(leaveBranchSaid({ ...STATE, pr: NO_NETWORK }, { files: ['notes.md'], unnamed: 0 })).toBe(
-      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.',
+      'Leave it as it is: the branch and its worktree stay on this Mac. Claude may still delete the branch on GitHub, as its pull request could not be read. This answer also covers notes.md, and no other file: winding down does not wait for it to be committed.',
     )
   })
 
@@ -526,22 +559,22 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const closed = { number: 40, state: 'CLOSED' } as const
     // No pull request and never pushed: nothing is on GitHub to delete.
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request and is not on GitHub, so nothing is left there to delete. Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request and is not on GitHub, so nothing is left there to delete. Deleting it loses every commit on it, as none is on GitHub, unless saved first.',
     )
     // No pull request, and GitHub was not asked for the branch, as it is not here to compare.
     expect(cleanBranchSaid(absent)).toBe(
-      'Clean it up: Nothing of it is on this Mac to delete. It has no pull request, so to finish Claude also deletes the branch on GitHub if it is there, or opens a pull request for it and merges that. Deleting it there loses every commit that is only on GitHub.',
+      'Clean it up: Nothing of it is on this Mac to delete. It has no pull request, so Claude also deletes the branch on GitHub if it is there, with the loss said above, or opens and merges a pull request for it.',
     )
     // A closed pull request's branch may be gone from GitHub: it is pushed there again first, and is then there to delete.
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: closed })).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #40, closed without merging, is then reopened and merged, and the branch on GitHub is deleted too. Deleting it loses any commit on it that pull request #40 does not hold, unless that is saved first.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #40 is then reopened and merged, and the branch on GitHub is deleted too. Deleting it loses any commit on it that pull request #40 does not hold, unless saved first.',
     )
     // The same of the answer that reopens it: the branch is pushed first, and is then on GitHub to delete.
     expect(prAnswersSaid('CLOSED', { ...STATE, unpushed: 'not on GitHub' })[1]).toBe(
-      'Reopen it: GitHub reopens no pull request whose branch is gone, so Claude first pushes the branch there again, reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses any commit on it that the pull request does not hold, unless that is saved first.',
+      'Reopen it: Claude first pushes the branch to GitHub again, which reopening needs, then reopens and merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses any commit on it that the pull request does not hold, unless saved first.',
     )
     expect(prAnswersSaid('CLOSED', { ...STATE, worktree: '/repo', mainFolder: true, unpushed: 'not on GitHub' })[1]).toBe(
-      'Reopen it: GitHub reopens no pull request whose branch is gone, so Claude first pushes the branch there again, reopens it and merges it, then moves /repo to another branch and deletes its branch on this Mac and on GitHub. Deleting the branch loses any commit on it that the pull request does not hold, unless that is saved first.',
+      'Reopen it: Claude first pushes the branch to GitHub again, which reopening needs, then reopens and merges it, then moves the main folder to another branch and deletes its branch on this Mac and on GitHub. Deleting the branch loses any commit on it that the pull request does not hold, unless saved first.',
     )
     // A pull request keeps its own commits on GitHub, so no answer about one says every commit on the branch is lost.
     for (const state of ['OPEN', 'CLOSED'] as const) {
@@ -549,30 +582,30 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: { number: 40, state } })).not.toContain('every commit on it')
     }
     expect(prAnswersSaid('OPEN', { ...STATE, unpushed: 'not on GitHub' })[1]).toBe(
-      'Merge it: Claude merges it, then deletes its branch on this Mac and removes its worktree. Deleting the branch loses any commit on it that the pull request does not hold, unless that is saved first.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and removes its worktree. Deleting the branch loses any commit on it that the pull request does not hold, unless saved first.',
     )
     expect(cleanBranchSaid({ ...absent, pr: closed })).toBe(
-      'Clean it up: Nothing of it is on this Mac to delete. Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too, if it is there.',
+      'Clean it up: Nothing of it is on this Mac to delete. Pull request #40 is reopened and merged first, then the branch on GitHub is deleted, if it is there.',
     )
     expect(cleanBranchSaid({ ...absent, pr: { number: 40, state: 'OPEN' } })).toBe('Clean it up: Nothing of it is on this Mac to delete. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
     expect(prAnswersSaid('CLOSED', { ...STATE, worktree: null, unpushed: 'not on GitHub' })[0]).toBe(
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on this Mac, and is not on GitHub. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on this Mac, and is not on GitHub. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
     )
     expect(prAnswersSaid('CLOSED', { ...STATE, unpushed: 'not on GitHub' })[0]).toBe(
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on this Mac, with its worktree, and is not on GitHub. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on this Mac, with its worktree, and is not on GitHub. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
     )
     expect(prAnswersSaid('CLOSED', absent)[0]).toBe(
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
     )
     expect(prAnswersSaid('OPEN', absent)[0]).toBe(
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
+      'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
     )
   })
 
   test('leave_branch, where the branch is read as not on GitHub and its pull request is open: cleaning up does not say the branch on GitHub is deleted', () => {
     const open = { number: 40, state: 'OPEN' } as const
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: open })).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first. The branch is not on GitHub, so nothing is left there to delete. Deleting it loses any commit on it that pull request #40 does not hold, unless that is saved first.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. Pull request #40 is merged first. The branch is not on GitHub, so nothing is left there to delete. Deleting it loses any commit on it that pull request #40 does not hold, unless saved first.',
     )
     // Read as there, the branch on GitHub still goes after the merge.
     expect(cleanBranchSaid({ ...STATE, pr: open })).toContain('Pull request #40 is merged first, and the branch on GitHub is deleted too.')
@@ -585,7 +618,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const s: BranchState = { ...STATE, unpushed: 'not on GitHub', pr: { unread: 'no network' } }
     expect(leaveBranchSaid(s)).toBe('Leave it as it is: the branch and its worktree stay on this Mac. The branch is not on GitHub, so nothing there is deleted.')
     expect(cleanBranchSaid(s)).toBe(
-      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch is not on GitHub, so nothing is left there to delete. Whether it has a pull request could not be read. Deleting it loses every commit on it that was never merged, as none is on GitHub, unless that is saved first.',
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch is not on GitHub, so nothing is left there to delete. Whether it has a pull request could not be read. Deleting it loses every commit on it that was never merged, as none is on GitHub, unless saved first.',
     )
   })
 
@@ -593,36 +626,37 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)
     expect(stateLines(s)[0]).toBe("- On this Mac: the branch is here, checked out in the repository's main folder, /repo.")
-    expect(leaveBranchSaid(s)).toBe('Leave it as it is: the branch stays on this Mac, and /repo stays on it. Claude may still delete the branch on GitHub, as pull request #40 is merged.')
+    // The folder's path is in the state line, so the answers name the folder and not its path again.
+    expect(leaveBranchSaid(s)).toBe('Leave it as it is: the branch stays on this Mac, with the main folder on it. Claude may still delete the branch on GitHub, as pull request #40 is merged.')
     // The files not committed move with the folder, so none is said to be lost.
-    expect(cleanBranchSaid(s)).toBe('Clean it up: Claude moves /repo to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
+    expect(cleanBranchSaid(s)).toBe('Clean it up: Claude moves the main folder to another branch, then deletes this branch on this Mac. The branch on GitHub is deleted too. Pull request #40 is merged, so its work is kept.')
     expect((await read()).mainFolder).toBeUndefined()
   })
 
   test('leave_pr_open: leaving deletes nothing, and merging or reopening ends with the branch deleted in both places, each worded from the branch state read', () => {
     expect(prAnswersSaid('OPEN', { ...STATE, worktree: null })).toEqual([
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
+      'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub and on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
       'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub.',
     ])
     expect(prAnswersSaid('CLOSED', STATE)).toEqual([
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac, with its worktree. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on GitHub and on this Mac, with its worktree. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
       'Reopen it: Claude reopens it and merges it, then deletes its branch on this Mac and on GitHub and removes its worktree.',
     ])
     // A branch that is not here, or could not be read here, is not said to stay or to be deleted here.
     expect(prAnswersSaid('OPEN', { here: false, worktree: null, uncommitted: [], unpushed: null, pr: null })).toEqual([
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
+      'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
       'Merge it: Claude merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
     ])
     expect(prAnswersSaid('OPEN', { here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: null })).toEqual([
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub, and on this Mac, where it could not be read. Winding down does not wait on it as it stands, and the answer covers no later push.',
-      'Merge it: Claude merges it, then deletes its branch on GitHub, and on this Mac if it is here, with any worktree on it. Whether it is here could not be read. Whether the branch holds files not committed or commits not pushed could not be read, so deleting the branch may lose either.',
+      'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub, and on this Mac, where it could not be read. Winding down does not wait on it as it stands, and the answer covers no later push.',
+      'Merge it: Claude merges it, then deletes its branch on GitHub, and on this Mac if it is here, with any worktree on it. Whether it is here could not be read. Its files not committed and commits not pushed could not be read, so deleting the branch may lose either.',
     ])
     expect(prAnswersSaid('OPEN', { ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK })[1]).toBe(
-      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it. Whether the branch holds files not committed could not be read, so deleting the branch may lose them.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes any worktree on it. Its files not committed could not be read, so deleting the branch may lose some.',
     )
     // What deleting the branch loses is said beside the answer that deletes it, as it is for a branch.
     expect(prAnswersSaid('OPEN', { ...STATE, uncommitted: ['notes.md'], unpushed: 3 })[1]).toBe(
-      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
+      'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub and removes its worktree. Deleting the branch loses the 1 file not committed and the 3 commits not pushed, unless saved first.',
     )
   })
 
@@ -638,8 +672,8 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         '- Not committed: 1 file (notes.md).',
         '- Not pushed: nothing, GitHub has every commit.',
         'Claude recommends "Merge it": its checks pass.',
-        'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac, and /repo stays on it. Winding down does not wait on it as it stands, and the answer covers no later push.',
-        'Merge it: Claude merges it, then moves /repo to another branch and deletes its branch on this Mac and on GitHub.',
+        'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub and on this Mac, with the main folder on it. Winding down does not wait on it as it stands, and the answer covers no later push.',
+        'Merge it: Claude merges it, then moves the main folder to another branch and deletes its branch on this Mac and on GitHub.',
       ].join('\n'),
     )
   })
@@ -652,9 +686,9 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         'Read just now, from this Mac:',
         '- Not committed in /repo: readings.csv, log.md.',
         '- That folder is on the branch: main.',
-        '- The branch chore/readings: not on this Mac yet.',
+        '- The new branch: not on this Mac yet.',
         'Claude recommends "Open it": finishing needs the reading committed.',
-        'Open it: Claude makes the branch chore/readings on this Mac, commits only these files on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
+        'Open it: Claude makes the new branch on this Mac, commits only these files on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
         'Do not: no branch is made, on this Mac or on GitHub. The files stay uncommitted, and this answer settles nothing about them.',
       ].join('\n'),
     )
@@ -663,9 +697,11 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
   test('open_cleanup_branch, where whether the branch is already on this Mac could not be read: opening says the branch cannot be made if one is', () => {
     const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: ['readings.csv'], state: { on: 'main', exists: { unread: 'fatal: not a git repository' } }, recommend: 'Open it', reason: 'finishing needs the reading committed' })
     const lines = 'question' in c ? c.question.split('\n') : []
-    expect(lines[4]).toBe('- The branch chore/readings: could not be read (fatal: not a git repository).')
+    // The new branch is named once, whole, in the question's first line.
+    expect(lines[0]).toBe('Open the branch chore/readings to commit 1 file this session wrote, or not?')
+    expect(lines[4]).toBe('- The new branch: could not be read (fatal: not a git repository).')
     expect(lines[6]).toBe(
-      'Open it: Claude makes the branch chore/readings on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made. Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.',
+      'Open it: Claude makes the new branch on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made. Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.',
     )
   })
 
@@ -685,8 +721,8 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         '- Not pushed: 3 commits.',
         '- Pull request: none.',
         'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
-        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.',
-        'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
+        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. This answer also covers notes.md, and no other file: winding down does not wait for it to be committed.',
+        'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so Claude also deletes the branch on GitHub, or opens and merges a pull request for it. Deleting it loses the 1 file not committed and the 3 commits not pushed, unless saved first.',
       ].join('\n'),
     )
   })
@@ -698,6 +734,147 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect('question' in d && d.question).toContain('- Not committed: 5 files, whose names do not fit in this question.')
     const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
     expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units/)
+  })
+})
+
+describe('the questions fit the dialog at the lengths of real names, and are still drawn past them', () => {
+  // The reason every state takes at short and real lengths, and what every state still takes past them.
+  const FLOOR: Record<string, number> = { short: 80, real: 80, beyond: 36 }
+  const UNREAD_NEW = { unread: 'error: cannot lock ref and some more words of a reason that runs to eighty chars' }
+  // Every question of the grid for one set of lengths, each drawn with a reason of `n` characters.
+  const drawnAt = (l: Lengths, n: number): [string, Drawn<unknown>][] => {
+    const reason = reasonOf(n)
+    const branch = statesOf(l).flatMap(([title, state]) =>
+      BRANCH_ANSWERS.map((recommend): [string, Drawn<unknown>] => [
+        `leave_branch, ${title}, recommending "${recommend}"`,
+        branchQuestion({ branch: l.branch, repo: l.repo, state, own: isUnread(state.uncommitted) ? [] : state.uncommitted, recommend, reason }),
+      ]),
+    )
+    const pr = sidesOf(l).flatMap(([title, side]) =>
+      (['OPEN', 'CLOSED'] as const).flatMap(state =>
+        PR_ANSWERS[state].map((recommend): [string, Drawn<unknown>] => [
+          `leave_pr_open, ${state}, ${title}, recommending "${recommend}"`,
+          prQuestion({
+            pr: `PR #${l.pr} in ${l.repo}`,
+            number: l.pr,
+            state,
+            head: 'aaa1111222233334444',
+            branch: l.branch,
+            branchState: { ...side, pr: { number: l.pr, state } },
+            ...(state === 'CLOSED' ? { closedAs: `PR #${l.pr + 1} superseded it` } : {}),
+            recommend,
+            reason,
+          }),
+        ]),
+      ),
+    )
+    const reads: [string, { on: string | { unread: string }; exists: false | { unread: string } }][] = [
+      ['read', { on: 'main', exists: false }],
+      ['the folder not read', { on: LONG_WHY, exists: false }],
+      ['neither read', { on: LONG_WHY, exists: UNREAD_NEW }],
+    ]
+    const cleanup = reads.flatMap(([title, state]) =>
+      CLEANUP_ANSWERS.map((recommend): [string, Drawn<unknown>] => [`open_cleanup_branch, ${title}, recommending "${recommend}"`, cleanupQuestion({ branch: l.branch, root: l.main, files: [OWN_FILE], state, recommend, reason })]),
+    )
+    return [...branch, ...pr, ...cleanup]
+  }
+
+  test('the lengths the grid is drawn at are the ones it names', () => {
+    expect([REAL.main.length, REAL.worktree.length, REAL.branch.length, REAL.repo.length]).toEqual([66, 93, 37, 25])
+    expect([BEYOND.main.length, BEYOND.worktree.length, BEYOND.branch.length]).toEqual([160, 160, 80])
+    expect(LONG_WHY.unread.length).toBe(80)
+  })
+
+  for (const l of LENGTHS) {
+    test(`at ${l.title} lengths every state of the three questions is drawn, in the rows the dialog shows, with a reason of ${FLOOR[l.title]} characters`, () => {
+      const all = drawnAt(l, FLOOR[l.title] ?? 0)
+      expect(all.length).toBeGreaterThan(700)
+      // Named by its title alone: a failing question's own words would bury which state it is.
+      expect(all.filter(([, d]) => !('question' in d)).map(([title]) => title)).toEqual([])
+      expect(all.filter(([, d]) => 'question' in d && rowsAt(d.question) > MAX_QUESTION_ROWS).map(([title]) => title)).toEqual([])
+    })
+  }
+
+  test('at real lengths the M1 states (GitHub ahead, the pull request merged or not read) take a reason of 80 characters in the main folder and in a worktree with a file', () => {
+    const m1 = drawnAt(REAL, 80).filter(([title]) => /^leave_branch, (the main folder|a worktree, 1 file), (GitHub ahead by 1|diverged 1 and 2|GitHub commit not on this Mac), (merged|pull request not read)/.test(title))
+    expect(m1.length).toBe(24)
+    expect(m1.filter(([, d]) => !('question' in d)).map(([title]) => title)).toEqual([])
+  })
+
+  test('past real lengths the branch is named whole and the folder by the end of its path, behind a mark that it is cut', () => {
+    for (const [title, d] of drawnAt(BEYOND, 36)) {
+      const question = 'question' in d ? d.question : ''
+      expect(`${title}: ${question.includes(BEYOND.branch)}`).toBe(`${title}: true`)
+    }
+    const d = branchQuestion({ branch: BEYOND.branch, repo: BEYOND.repo, state: { here: true, worktree: BEYOND.worktree, uncommitted: [OWN_FILE], unpushed: LONG_WHY, pr: LONG_WHY }, own: [OWN_FILE], recommend: 'Clean it up', reason: reasonOf(36) })
+    const shown = /with a worktree at (\S+)\.\n/.exec('question' in d ? d.question : '')?.[1] ?? ''
+    expect(shown.startsWith('.../')).toBe(true)
+    expect(shown.length).toBeLessThanOrEqual(SHORT_PATH)
+    // What follows the mark is the end of the path the tool read, and nothing else.
+    expect(BEYOND.worktree.endsWith(shown.slice('...'.length))).toBe(true)
+  })
+
+  test('a folder whose path fits is shown whole, and one cut short only where the question does not fit whole', () => {
+    const state: BranchState = { here: true, worktree: REAL.worktree, uncommitted: [], unpushed: 0, pr: null }
+    const whole = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state, own: [], recommend: 'Clean it up', reason: reasonOf(80) })
+    expect('question' in whole && whole.question).toContain(`with a worktree at ${REAL.worktree}.`)
+    const tall: BranchState = { ...state, uncommitted: [OWN_FILE], unpushed: LONG_WHY, pr: LONG_WHY }
+    const cut = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state: tall, own: [OWN_FILE], recommend: 'Clean it up', reason: reasonOf(80) })
+    expect('question' in cut && cut.question).toContain('with a worktree at .../Apps/claude-config/.claude/worktrees/fix-3966.')
+    // The file is still named, and still covered by its name: a cut path changes nothing an answer covers.
+    expect('question' in cut && cut.leaves).toEqual({ files: [OWN_FILE], unnamed: 0 })
+  })
+
+  test('two different folders are never cut to the same text: where they would be, both stay whole', () => {
+    const a = `/Users/one/${'a-folder/'.repeat(12)}project`
+    const b = `/Users/two/${'a-folder/'.repeat(12)}project`
+    expect(shortPaths([a])[0]).toBe(shortPaths([b])[0])
+    expect(shortPaths([a, b])).toEqual([a, b])
+    expect(shortPaths([a, a])).toEqual([shortPaths([a])[0], shortPaths([a])[0]])
+    expect(shortPaths(['/repo/wt'])).toEqual(['/repo/wt'])
+    // A last name longer than the room is cut inside the name, behind the same mark.
+    expect(shortPaths([`/Users/${'x'.repeat(200)}`])).toEqual([`...${'x'.repeat(SHORT_PATH - 3)}`])
+  })
+
+  test('a reason that failed read is written out once: a fact under it that failed the same way points at it, and one that fits no other way is cut behind a mark', () => {
+    const why = { unread: 'it is in another repository than this checkout' }
+    expect(stateLines({ here: why, worktree: why, uncommitted: why, unpushed: why, pr: LONG_WHY })).toEqual([
+      '- On this Mac: could not be read (it is in another repository than this checkout).',
+      '- Not committed: could not be read either, for the same reason.',
+      '- Not pushed: could not be read either, for the same reason. Deleting it on GitHub loses every commit that is only there.',
+      `- Pull request: could not be read (${LONG_WHY.unread}).`,
+    ])
+    expect(stateLines({ here: true, worktree: LONG_WHY, uncommitted: LONG_WHY, unpushed: why, pr: LONG_WHY })[3]).toBe('- Pull request: could not be read either, for the reason "On this Mac" gives.')
+    expect(stateLines({ here: true, worktree: null, uncommitted: [], unpushed: 0, pr: LONG_WHY }, true, true)[3]).toBe("- Pull request: could not be read (fatal: unable to access 'https://gi...).")
+  })
+
+  test("a failed read's reason is cut only once the question fits neither whole nor with the folder's path cut, the cut reason ends in the mark, and the answer covers the same file by its name in every form", () => {
+    // Offline at real lengths: GitHub and the pull request each failed for a reason of its own.
+    const offline: BranchState = { here: true, worktree: REAL.worktree, uncommitted: [], unpushed: UNREAD_NEW, pr: LONG_WHY }
+    const cutWhy = (u: { unread: string }) => `could not be read (${u.unread.slice(0, SHORT_WHY - '...'.length).trimEnd()}...)`
+    // The form the question takes with a session's reason of each length there is, each form listed once.
+    const formsOf = (state: BranchState) => {
+      const own = isUnread(state.uncommitted) ? [] : state.uncommitted
+      const forms = Array.from({ length: MAX_REASON }, (_, i) => {
+        const d = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state, own, recommend: 'Clean it up', reason: reasonOf(i + 1) })
+        if (!('question' in d)) return 'not drawn'
+        const path = d.question.includes(`with a worktree at ${REAL.worktree}.`) ? 'whole' : d.question.includes(`with a worktree at ${shortPaths([REAL.worktree])[0]}.`) ? 'cut' : 'in neither form'
+        const whys = [UNREAD_NEW, LONG_WHY].map(u => (d.question.includes(`could not be read (${u.unread})`) ? 'whole' : d.question.includes(cutWhy(u)) ? 'cut' : 'in neither form'))
+        return `the path ${path}, the reasons ${whys.join(' and ')}, covering ${JSON.stringify(d.leaves)}`
+      })
+      return forms.filter((f, i) => f !== forms[i - 1])
+    }
+    // As the session's own reason grows the forms come in this order, each only once the one before it no longer fits.
+    const nothing = `covering ${JSON.stringify({ files: [], unnamed: 0 })}`
+    expect(formsOf(offline)).toEqual([`the path whole, the reasons whole and whole, ${nothing}`, `the path cut, the reasons whole and whole, ${nothing}`, `the path cut, the reasons cut and cut, ${nothing}`])
+    // With a file in the worktree the question is drawn only with both cut, and the answer still covers the file by its name.
+    expect(formsOf({ ...offline, uncommitted: [OWN_FILE] })).toEqual([`the path cut, the reasons cut and cut, covering ${JSON.stringify({ files: [OWN_FILE], unnamed: 0 })}`, 'not drawn'])
+    // The cleanup question hands back the same files to record whichever form its folder is shown in.
+    const c = cleanupQuestion({ branch: BEYOND.branch, root: BEYOND.main, files: [OWN_FILE], state: { on: LONG_WHY, exists: UNREAD_NEW }, recommend: 'Open it', reason: reasonOf(MAX_REASON) })
+    expect('question' in c && c.question.split('\n')[2]).toBe(`- Not committed in ${shortPaths([BEYOND.main])[0]}: ${OWN_FILE}.`)
+    expect('question' in c && c.opens).toEqual({ files: [OWN_FILE] })
+    // The cut reason at its longest takes the room the constant names, mark and all.
+    expect(cutWhy(LONG_WHY).length).toBe('could not be read ()'.length + SHORT_WHY)
   })
 })
 
@@ -716,7 +893,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
       const files = short(n)
       const d = drawnFor({ ...STATE, uncommitted: files }, files)
       expect(shown(d.question)).toEqual(files)
-      expect(leaveLine(d.question)).toContain(` This answer also leaves ${files.join(', ')} uncommitted: winding down does not wait for ${n === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`)
+      expect(leaveLine(d.question)).toContain(` This answer also covers ${files.join(', ')}, and no other file: winding down does not wait for ${n === 1 ? 'it' : 'them'} to be committed.`)
       expect(d.question).not.toContain(' more')
       expect(d.leaves).toEqual({ files, unnamed: 0 })
     })
@@ -749,7 +926,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
       // The answer names every file it covers, or names none and points at the ones named above it.
       const inAnswer = files.filter(f => leaveLine(d.question).includes(f))
       if (inAnswer.length) expect(inAnswer).toEqual(d.leaves.files)
-      else if (d.leaves.files.length) expect(leaveLine(d.question)).toContain(files.length === 1 ? ' This answer also leaves that file uncommitted: ' : ` This answer also leaves those ${files.length} files uncommitted: `)
+      else if (d.leaves.files.length) expect(leaveLine(d.question)).toContain(files.length === 1 ? ' This answer also covers that file, and no other file: ' : ` This answer also covers those ${files.length} files, and no other file: `)
       else expect(leaveLine(d.question)).toContain(` This answer also leaves ${files.length} files this session wrote uncommitted, counted here and not named, `)
     })
 
@@ -758,7 +935,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const d = drawnFor({ ...STATE, uncommitted: files }, files)
     expect(shown(d.question)).toEqual(files)
     expect(leaveLine(d.question)).toBe(
-      'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. This answer also leaves those 4 files uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.',
+      'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. This answer also covers those 4 files, and no other file: winding down does not wait for them to be committed.',
     )
     expect(d.leaves).toEqual({ files, unnamed: 0 })
   })
@@ -770,7 +947,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const len = Array.from({ length: 40 }, (_, i) => (i + 1) * 20).find(l => !leaveLine(at(l).question).includes(name(l))) as number
     const d = at(len)
     expect(shown(d.question)).toEqual([name(len)])
-    expect(leaveLine(d.question)).toContain(' This answer also leaves that file uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.')
+    expect(leaveLine(d.question)).toContain(' This answer also covers that file, and no other file: winding down does not wait for it to be committed.')
     expect(d.leaves).toEqual({ files: [name(len)], unnamed: 0 })
   })
 
@@ -787,7 +964,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
   test('only the files this session wrote are covered, each by its name', () => {
     const d = drawnFor({ ...STATE, uncommitted: ['a.md', 'b.md', 'c.md'] }, ['a.md', 'c.md'])
     expect(shown(d.question)).toEqual(['a.md', 'b.md', 'c.md'])
-    expect(leaveLine(d.question)).toContain(' This answer also leaves a.md, c.md uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.')
+    expect(leaveLine(d.question)).toContain(' This answer also covers a.md, c.md, and no other file: winding down does not wait for them to be committed.')
     expect(d.leaves).toEqual({ files: ['a.md', 'c.md'], unnamed: 0 })
   })
 
@@ -798,13 +975,13 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const unread = drawnFor({ ...STATE, uncommitted: { unread: 'no network' } }, ['notes.md'])
     expect(unread.leaves).toEqual({ files: [], unnamed: 0 })
     expect(unread.question).not.toContain('notes.md')
-    expect(unread.question).not.toContain('This answer also leaves')
+    expect(unread.question).not.toMatch(/This answer also (covers|leaves)/)
   })
 
   test('where the names fit once and are covered as "those 4 files", a fifth file the caller hands in that the state does not hold is not covered', () => {
     const files = long(4)
     const d = drawnFor({ ...STATE, uncommitted: files }, [...files, 'ghost.md'])
-    expect(leaveLine(d.question)).toContain(' This answer also leaves those 4 files uncommitted: ')
+    expect(leaveLine(d.question)).toContain(' This answer also covers those 4 files, and no other file: ')
     expect(shown(d.question)).toEqual(files)
     expect(d.leaves).toEqual({ files, unnamed: 0 })
     expect(d.question).not.toContain('ghost.md')

@@ -189,14 +189,60 @@ const onlyThere = (s: BranchState): number | 'at least one' =>
   s.unpushed === 'not counted' ? 'at least one' : typeof s.unpushed === 'number' ? (s.onlyOnGitHub ?? 0) : 0
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-const notRead = (u: Unread) => `could not be read (${u.unread})`
 const PR_SAID: Record<PrState, string> = { OPEN: 'open', MERGED: 'merged', CLOSED: 'closed without merging' }
 
-const hereLine = (s: BranchState): string =>
+// The reason a read failed is written out once in a list of facts: a fact under it that failed for
+// the same reason points at it, since each reason written again is a row or two of the dialog.
+// With `cut`, a reason is shown by its start alone, behind a mark that it is cut: the fact that the
+// read failed is said whole either way, and so is every warning an answer draws from it.
+type Said = { at: Map<string, string>; last?: string; cut: boolean }
+const noneSaid = (cut = false): Said => ({ at: new Map(), cut })
+const CUT = '...'
+/** The most characters a failed read's reason is shown in where the whole does not fit, its mark counted: its line then takes one row of the dialog. */
+export const SHORT_WHY = 38
+const notRead = (u: Unread, said: Said, line: string): string => {
+  const at = said.at.get(u.unread)
+  const last = said.last
+  said.last = u.unread
+  if (at === undefined) {
+    said.at.set(u.unread, line)
+    return `could not be read (${said.cut && u.unread.length > SHORT_WHY ? `${u.unread.slice(0, SHORT_WHY - CUT.length).trimEnd()}${CUT}` : u.unread})`
+  }
+  return last === u.unread ? 'could not be read either, for the same reason' : `could not be read either, for the reason "${at}" gives`
+}
+
+/** The most characters a folder's path cut short is shown in, its mark counted: less than a row of the dialog. */
+export const SHORT_PATH = 60
+/**
+ * Folders' paths as a question shows them where they do not fit whole: each cut to its end behind
+ * a mark that it is cut, since the end of a path is what tells folders apart, and cut at a slash
+ * where that leaves a name whole. A path short enough already stays whole, and so does every path
+ * where two different ones would be cut to the same text.
+ */
+export const shortPaths = (paths: readonly string[]): string[] => {
+  const cut = paths.map(p => {
+    if (p.length <= SHORT_PATH) return p
+    const tail = p.slice(p.length - (SHORT_PATH - CUT.length))
+    const slash = tail.indexOf('/')
+    return `${CUT}${slash > 0 ? tail.slice(slash) : tail}`
+  })
+  return paths.some((p, i) => paths.some((q, j) => i !== j && p !== q && cut[i] === cut[j])) ? [...paths] : cut
+}
+/**
+ * The forms a question is tried in, in this order, until one fits the dialog: the folder by its
+ * whole path and every reason whole; the folder's path cut short; that, and every reason cut short.
+ */
+type Fit<F> = { folder: F; cut: boolean }
+const fitsOf = <F extends string | null | Unread>(folder: F): Fit<F | string>[] => {
+  const short = typeof folder === 'string' ? (shortPaths([folder])[0] ?? folder) : folder
+  return [{ folder, cut: false }, { folder: short, cut: false }, { folder: short, cut: true }]
+}
+
+const hereLine = (s: BranchState, said: Said): string =>
   `- On this Mac: ${
-    isUnread(s.here) ? notRead(s.here)
+    isUnread(s.here) ? notRead(s.here, said, 'On this Mac')
     : !s.here ? 'the branch is not here'
-    : isUnread(s.worktree) ? `the branch is here, and whether a worktree is on it ${notRead(s.worktree)}`
+    : isUnread(s.worktree) ? `the branch is here, and whether a worktree is on it ${notRead(s.worktree, said, 'On this Mac')}`
     : s.worktree && s.mainFolder ? `the branch is here, checked out in the repository's main folder, ${s.worktree}`
     : s.worktree ? `the branch is here, with a worktree at ${s.worktree}`
     : 'the branch is here, with no worktree'
@@ -210,30 +256,58 @@ const goneSaid = (s: BranchState): string => {
   return isUnread(s.pr) ? 'the branch is not on GitHub, and whether a pull request merged it could not be read' : 'the whole branch, which is not on GitHub'
 }
 // Every file is named or none is: a list cut short would show some of what an answer is about and hide the rest.
-const uncommittedLine = (s: BranchState, names: boolean): string =>
+const uncommittedLine = (s: BranchState, names: boolean, said: Said): string =>
   `- Not committed: ${
-    isUnread(s.uncommitted) ? notRead(s.uncommitted)
+    isUnread(s.uncommitted) ? notRead(s.uncommitted, said, 'Not committed')
     : !s.uncommitted.length ? 'nothing'
     : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : `, whose ${s.uncommitted.length === 1 ? 'name does' : 'names do'} not fit in this question`}`
   }.`
-// Both sides of a difference are shown: what only the branch here holds, and what only GitHub's copy does.
-const unpushedLine = (s: BranchState): string => {
+
+/**
+ * What deleting the branch on GitHub loses where no pull request is merged first to carry its
+ * commits (none, a merged one, one that could not be read): whatever GitHub's copy holds that the
+ * branch here does not. It is said once, in the state line of the commits it is about, and every
+ * answer that deletes the branch there, or may, points at it (LOSS_ABOVE). A number is said only
+ * where it was counted.
+ */
+const lostOnGitHub = (s: BranchState): string => {
+  const unmerged = isUnread(s.pr) || s.pr === null || s.pr.state === 'MERGED'
+  if (!unmerged || s.unpushed === 'not on GitHub') return ''
+  const merged = mergedPr(s)
+  // Not here, or not read, the branch was not compared: a merged pull request kept what it merged, and no more.
+  if (s.unpushed === null || isUnread(s.unpushed))
+    return `. Deleting it on GitHub loses ${merged ? `any commit pull request #${merged.number} did not merge` : 'every commit that is only there'}`
   const there = onlyThere(s)
+  if (!there) return ''
+  const [what, it] = there === 'at least one' ? ['any such commit', 'it'] : there === 1 ? ['it', 'it'] : ['them', 'them']
+  return `: deleting that copy loses ${what}, unless ${merged ? `pull request #${merged.number} merged ${it}` : 'saved first'}`
+}
+/** Said in an answer that deletes the branch on GitHub, or may, where the state line above names what that loses. */
+const LOSS_ABOVE = ', with the loss said above'
+const lossAbove = (s: BranchState) => (lostOnGitHub(s) ? LOSS_ABOVE : '')
+
+// Both sides of a difference are shown: what only the branch here holds, and what only GitHub's copy does.
+const unpushedLine = (s: BranchState, said: Said): string => {
+  const there = onlyThere(s)
+  const loss = lostOnGitHub(s)
   return `- Not pushed: ${
-    isUnread(s.unpushed) ? notRead(s.unpushed)
+    isUnread(s.unpushed) ? notRead(s.unpushed, said, 'Not pushed')
     : s.unpushed === null ? 'nothing to compare, as the branch is not on this Mac'
     : s.unpushed === 'not on GitHub' ? goneSaid(s)
-    : s.unpushed === 'not counted' ? "not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac"
-    : there ? `${s.unpushed ? count(s.unpushed, 'commit', 'commits') : 'nothing'}. GitHub's copy of the branch holds ${there === 'at least one' ? 'at least one commit' : count(there, 'commit', 'commits')} that the branch here does not`
+    : s.unpushed === 'not counted' ? "not counted, as GitHub's copy has at least one commit this Mac lacks"
+    : there ? `${s.unpushed ? count(s.unpushed, 'commit', 'commits') : 'nothing'}. GitHub's copy has ${there === 'at least one' ? 'at least one commit' : count(there, 'commit', 'commits')} the branch here lacks`
     : s.unpushed === 0 ? 'nothing, GitHub has every commit'
     : count(s.unpushed, 'commit', 'commits')
-  }.`
+  }${loss}.`
 }
-const prLine = (s: BranchState, more = ''): string =>
-  `- Pull request: ${isUnread(s.pr) ? notRead(s.pr) : s.pr === null ? 'none' : `#${s.pr.number}, ${PR_SAID[s.pr.state]}${more}`}.`
+const prLine = (s: BranchState, said: Said, more = ''): string =>
+  `- Pull request: ${isUnread(s.pr) ? notRead(s.pr, said, 'Pull request') : s.pr === null ? 'none' : `#${s.pr.number}, ${PR_SAID[s.pr.state]}${more}`}.`
 
 /** The state as Dan reads it, one fact a line. With `names` every file is named; without, they are counted and none is. */
-export const stateLines = (s: BranchState, names = true): string[] => [hereLine(s), uncommittedLine(s, names), unpushedLine(s), prLine(s)]
+export const stateLines = (s: BranchState, names = true, cut = false): string[] => {
+  const said = noneSaid(cut)
+  return [hereLine(s, said), uncommittedLine(s, names, said), unpushedLine(s, said), prLine(s, said)]
+}
 
 const READ_NOW = 'Read just now, from this Mac and GitHub:'
 
@@ -284,7 +358,11 @@ const recommends = (recommend: string, reason: string) => `Claude recommends "${
 export type Drawn<A = Record<never, never>> = ({ question: string } & A) | { fault: string }
 const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''
+  let last = ''
   for (const variant of variants) {
+    // Two forms that come to the same words are judged once.
+    if (variant.question === last) continue
+    last = variant.question
     const bad = askFault({ questions: [{ question: variant.question, header: 'Plugin', options: options.map(label => ({ label, description: '' })), multiSelect: false }] })
     if (!bad) return variant
     fault = `${bad.what}: ${bad.fault}`
@@ -308,31 +386,14 @@ export const coversSaid = (c: Covers): string =>
 // ---- leave_branch ----
 
 type Recommended = { recommend: string; reason: string }
-// What deleting the branch on GitHub loses where no pull request is merged first to carry its
-// commits: whatever GitHub's copy holds that the branch here does not. A number is said only where
-// it was counted. A comparison that could not be read is said by the caller's own sentence
-// (withUnread, or lost's sentence for what could not be read), never here a second time.
-const lostOnGitHub = (s: BranchState): string => {
-  if (s.unpushed === 'not on GitHub' || isUnread(s.unpushed)) return ''
-  const merged = mergedPr(s)
-  // Not here, the branch was not compared: a merged pull request kept what it merged, and no more.
-  if (s.unpushed === null) return merged ? ` Any commit there that pull request #${merged.number} did not merge is lost with it.` : ' Deleting it there loses every commit that is only on GitHub.'
-  const there = onlyThere(s)
-  if (!there) return ''
-  const unless = merged ? `unless pull request #${merged.number} merged ${there === 'at least one' || there === 1 ? 'it' : 'them'}` : 'unless that is saved first'
-  const what = there === 'at least one' ? 'at least one commit that is not on this Mac' : `the ${count(there, 'commit', 'commits')} there that the branch here lacks`
-  return ` Deleting it on GitHub loses ${what}, ${unless}.`
-}
-// Said inside a sentence about Claude deleting the branch on GitHub, where what only GitHub holds could not be read.
-const withUnread = (s: BranchState) => (isUnread(s.unpushed) ? ', and with it any commit only GitHub holds,' : '')
-
 const heldBy = (s: BranchState) => (!isUnread(s.pr) && s.pr && s.pr.state !== 'MERGED' ? `pull request #${s.pr.number}` : '')
 
-// What deleting the branch on this Mac loses, and with `there` what deleting it on GitHub loses too.
-// It never says less than the state lines do: a fact that could not be read, or commits that could
-// not be counted, are said as something that may be lost. `held` names a pull request that is open
-// or closed without merging: GitHub keeps its commits with it, whatever becomes of the branch.
-const lost = (s: BranchState, it: 'it' | 'the branch' = 'it', there = false, held = heldBy(s)): string => {
+// What deleting the branch on this Mac loses; what deleting it on GitHub loses is the state line's
+// to say (lostOnGitHub). It never says less than the state lines do: a fact that could not be read,
+// or commits that could not be counted, are said as something that may be lost. `held` names a
+// pull request that is open or closed without merging: GitHub keeps its commits with it, whatever
+// becomes of the branch.
+const lost = (s: BranchState, it: 'it' | 'the branch' = 'it', held = heldBy(s)): string => {
   const parts: string[] = []
   // Moving the main folder to another branch carries its uncommitted files along: only a removed worktree loses them.
   const filesAtRisk = !s.mainFolder
@@ -340,21 +401,20 @@ const lost = (s: BranchState, it: 'it' | 'the branch' = 'it', there = false, hel
   if (typeof s.unpushed === 'number' && s.unpushed > 0) parts.push(`the ${count(s.unpushed, 'commit', 'commits')} not pushed`)
   if (s.unpushed === 'not on GitHub' && !mergedPr(s))
     parts.push(held ? `any commit on it that ${held} does not hold` : isUnread(s.pr) ? 'every commit on it that was never merged, as none is on GitHub' : 'every commit on it, as none is on GitHub')
-  const known = parts.length ? ` Deleting ${it} loses ${parts.join(' and ')}, unless that is saved first.` : ''
-  const notCounted = s.unpushed === 'not counted' ? ` Commits that are only here could not be counted, so deleting ${it} may lose some.` : ''
+  const known = parts.length ? ` Deleting ${it} loses ${parts.join(' and ')}, unless saved first.` : ''
+  const notCounted = s.unpushed === 'not counted' ? ` Commits only here were not counted, so deleting ${it} may lose some.` : ''
   const files = isUnread(s.uncommitted) && filesAtRisk
   const commits = isUnread(s.unpushed)
-  // Where the branch on GitHub goes too, one sentence holds every commit that could not be read, on
-  // this Mac and on GitHub: said apart, the two took the question past the rows the dialog shows.
   const unread =
-    commits && there ? ` Its ${files ? 'files not committed, its ' : ''}commits not pushed and any commits only GitHub holds could not be read, so deleting ${it} may lose them.`
-    : files && commits ? ` Whether ${it} holds files not committed or commits not pushed could not be read, so deleting ${it} may lose either.`
-    : files ? ` Whether ${it} holds files not committed could not be read, so deleting ${it} may lose them.`
-    : commits ? ` Whether ${it} holds commits not pushed could not be read, so deleting ${it} may lose them.`
+    files && commits ? ` Its files not committed and commits not pushed could not be read, so deleting ${it} may lose either.`
+    : files ? ` Its files not committed could not be read, so deleting ${it} may lose some.`
+    : commits ? ` Its commits not pushed could not be read, so deleting ${it} may lose some.`
     : ''
-  return `${known}${notCounted}${unread}${there ? lostOnGitHub(s) : ''}`
+  return `${known}${notCounted}${unread}`
 }
 const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
+// The main folder's path is in the state line, so the answers name the folder and not its path again.
+const MAIN = 'the main folder'
 // GitHub is asked for the branch only when it is here to compare: otherwise its presence there was not read.
 const onGitHub = (s: BranchState) => (s.unpushed === null || isUnread(s.unpushed) ? ' if it is there' : '')
 
@@ -369,7 +429,7 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
   const kept =
     isUnread(s.here) ? 'nothing on this Mac is deleted, and whether the branch is here could not be read'
     : !s.here ? 'nothing on this Mac is deleted, and the branch is not here'
-    : s.mainFolder ? `the branch stays on this Mac, and ${String(s.worktree)} stays on it`
+    : s.mainFolder ? `the branch stays on this Mac, with ${MAIN} on it`
     : isUnread(s.worktree) ? 'the branch stays on this Mac, with any worktree on it'
     : `the branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
   // Each sentence states the rule the finish check applies to what is recorded, names by name and a
@@ -380,19 +440,19 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
   const those = covers.files.length === 1 ? 'that file' : `those ${covers.files.length} files`
   const covered =
     covers.files.length
-      ? ` This answer also leaves ${above ? those : covers.files.join(', ')} uncommitted: winding down does not wait for ${covers.files.length === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`
+      ? ` This answer also covers ${above ? those : covers.files.join(', ')}, and no other file: winding down does not wait for ${covers.files.length === 1 ? 'it' : 'them'} to be committed.`
       : covers.unnamed
         ? ` This answer also leaves ${count(covers.unnamed, 'file', 'files')} this session wrote uncommitted, counted here and not named, as ${one ? 'its name does' : 'their names do'} not fit: winding down does not wait while no more than ${covers.unnamed} of this session's files ${one ? 'is' : 'are'} uncommitted, and the answer covers no more than that.`
         : ''
   // A branch read as not on GitHub has nothing there to delete, whatever its pull request turns out to be.
   if (isUnread(s.pr) && s.unpushed === 'not on GitHub') return `Leave it as it is: ${kept}. The branch is not on GitHub, so nothing there is deleted.${covered}`
-  if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub${withUnread(s)} depends on its pull request, which could not be read.${lostOnGitHub(s)}${covered}`
+  if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Claude may still delete the branch on GitHub${onGitHub(s)}${lossAbove(s)}, as its pull request could not be read.${covered}`
   // What winding down waits on depends on whose branch this is, which the state read does not
   // hold: it waits on nothing of a branch that is not the session's, and has Claude delete a merged
   // branch on GitHub only where the session's own pull request merged it. So these sentences say
   // what holds either way: that it does not wait, never that a wait ends or goes on, and "may".
   if (pr?.state === 'MERGED')
-    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude may still delete the branch on GitHub${onGitHub(s)}${withUnread(s) || ','} as pull request #${pr.number} is merged.${lostOnGitHub(s)}`}${covered}`
+    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude may still delete the branch on GitHub${onGitHub(s)}${lossAbove(s)}, as pull request #${pr.number} is merged.`}${covered}`
   // An open pull request, or one closed without merging: the answer keeps what is on this Mac and
   // no more. A pull request of the session is still merged, and its branch on GitHub then deleted,
   // so nothing is said to stay there. The merge carries every commit GitHub holds, so none is lost.
@@ -400,7 +460,7 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
     const waits = s.here === true ? ' Winding down does not wait on the branch here.' : ''
     const merge = pr.state === 'OPEN' ? 'once that is merged' : 'if that is reopened and merged'
     const there = s.unpushed === 'not on GitHub' ? '' : `: ${merge}, Claude may still delete the branch on GitHub${pr.state === 'CLOSED' ? onGitHub(s) : ''}`
-    return `Leave it as it is: ${kept}.${waits} This answer settles nothing about pull request #${pr.number}${pr.state === 'CLOSED' ? ', closed without merging' : ''}${there}.${covered}`
+    return `Leave it as it is: ${kept}.${waits} This answer settles nothing about pull request #${pr.number}${there}.${covered}`
   }
   return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.${covered}`
 }
@@ -410,35 +470,36 @@ export const cleanBranchSaid = (s: BranchState): string => {
   const local =
     isUnread(s.here) ? 'Claude deletes the branch on this Mac if it is here, with any worktree on it. Whether it is here could not be read.'
     : !s.here ? 'Nothing of it is on this Mac to delete.'
-    : s.mainFolder ? `Claude moves ${String(s.worktree)} to another branch, then deletes this branch on this Mac.`
+    : s.mainFolder ? `Claude moves ${MAIN} to another branch, then deletes this branch on this Mac.`
     : isUnread(s.worktree) ? 'Claude deletes the branch on this Mac, and removes its worktree if it has one, which could not be read.'
     : `Claude deletes the branch on this Mac${hasWorktree(s) ? ' and removes its worktree' : ''}.`
   // The branch on GitHub is named as deleted only where it was read as there; where GitHub was not
   // asked it is "if it is there". An open pull request's branch can be read as not there too: one
   // opened from a fork has its branch in the fork, which is not the repository that was asked.
   const gone = s.unpushed === 'not on GitHub'
-  const tooIfThere = gone ? '' : `, and the branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}`
+  const ifThere = onGitHub(s) && `,${onGitHub(s)}`
+  // An open or closed pull request is merged first, which carries every commit GitHub's copy holds.
+  // With none, a merged one or one that could not be read, the branch on GitHub goes as it stands,
+  // and the answer points at what the state line says that loses.
+  const loss = lossAbove(s)
   const github = isUnread(s.pr)
     ? gone
       ? ' The branch is not on GitHub, so nothing is left there to delete. Whether it has a pull request could not be read.'
-      : ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'
+      : ` The branch on GitHub may be deleted too${ifThere}${loss}, as its pull request could not be read.`
     : s.pr === null
       ? gone
         ? ' It has no pull request and is not on GitHub, so nothing is left there to delete.'
-        : ` It has no pull request, so to finish Claude also deletes the branch on GitHub${onGitHub(s)}, or opens a pull request for it and merges that.`
+        : ` It has no pull request, so Claude also deletes the branch on GitHub${onGitHub(s)}${loss}, or opens and merges a pull request for it.`
       : s.pr.state === 'MERGED'
-        ? `${gone ? '' : ` The branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}.`} Pull request #${s.pr.number} is merged, so its work is kept.`
+        ? `${gone ? '' : ` The branch on GitHub is deleted too${ifThere}${loss}.`}${loss ? '' : ` Pull request #${s.pr.number} is merged, so its work is kept.`}`
         : s.pr.state === 'OPEN'
           ? gone
             ? ` Pull request #${s.pr.number} is merged first. The branch is not on GitHub, so nothing is left there to delete.`
             : ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
           : gone
-            ? ` GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #${s.pr.number}, closed without merging, is then reopened and merged, and the branch on GitHub is deleted too.`
-            : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first${tooIfThere}.`
-  // An open or closed pull request is merged first, which carries every commit GitHub's copy holds.
-  // With none, a merged one or one that could not be read, the branch on GitHub goes as it stands.
-  const there = isUnread(s.pr) || s.pr === null || s.pr.state === 'MERGED'
-  return `Clean it up: ${local}${github}${lost(s, 'it', there)}`
+            ? ` GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #${s.pr.number} is then reopened and merged, and the branch on GitHub is deleted too.`
+            : ` Pull request #${s.pr.number} is reopened and merged first, then the branch on GitHub is deleted${ifThere}.`
+  return `Clean it up: ${local}${github}${lost(s)}`
 }
 
 /**
@@ -453,20 +514,27 @@ export const branchQuestion = (q: { branch: string; repo: string; state: BranchS
   const allOwn = own.length > 0 && !isUnread(q.state.uncommitted) && own.length === q.state.uncommitted.length
   // The files are named in the state line and again in the answer; named in the state line alone,
   // which fits a longer list; or, where no naming fits, counted in both, and covered as a number.
-  const variant = (how: 'named twice' | 'named above' | 'counted') => {
+  // A path or a reason is cut short (fitsOf) before any file goes unnamed, since that changes
+  // nothing an answer covers.
+  type How = 'named twice' | 'named above' | 'counted'
+  const variant = (how: How, fit: Fit<BranchState['worktree']>) => {
     const names = how !== 'counted'
     const leaves: Covers = names ? { files: own, unnamed: 0 } : { files: [], unnamed: own.length }
+    const state = { ...q.state, worktree: fit.folder }
     const question = [
       `Leave the branch ${q.branch} in ${q.repo} as it is, or clean it up?`,
       READ_NOW,
-      ...stateLines(q.state, names),
+      ...stateLines(state, names, fit.cut),
       recommends(q.recommend, q.reason),
-      leaveBranchSaid(q.state, leaves, how === 'named above'),
-      cleanBranchSaid(q.state),
+      leaveBranchSaid(state, leaves, how === 'named above'),
+      cleanBranchSaid(state),
     ].join('\n')
     return { question, leaves }
   }
-  return drawn([variant('named twice'), ...(allOwn ? [variant('named above')] : []), variant('counted')], optionsFor(BRANCH_ANSWERS, q.recommend))
+  const named: How[] = ['named twice', ...(allOwn ? ['named above' as const] : [])]
+  const fits = fitsOf(q.state.worktree)
+  const forms = [...fits.flatMap(f => named.map(how => variant(how, f))), ...fits.map(f => variant('counted', f))]
+  return drawn(forms, optionsFor(BRANCH_ANSWERS, q.recommend))
 }
 
 /** The question in one line, for the morning report when Dan is asleep. */
@@ -482,7 +550,7 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
   // is, a closed one's may be gone, and one read as not there is said so.
   const github = s.here === true && s.unpushed === 'not on GitHub' ? '' : `on GitHub${state === 'CLOSED' ? onGitHub(s) : ''}`
   const local =
-    s.mainFolder ? `on this Mac, and ${String(s.worktree)} stays on it`
+    s.mainFolder ? `on this Mac, with ${MAIN} on it`
     : isUnread(s.worktree) ? 'on this Mac, with any worktree on it'
     : `on this Mac${hasWorktree(s) ? ', with its worktree' : ''}`
   const stays =
@@ -490,7 +558,7 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
     : !s.here ? `${github}, and is not on this Mac`
     : github ? `${github} and ${local}`
     : `${local}, and is not on GitHub`
-  const kept = `nothing is merged and nothing is deleted. Its branch stays as it is ${stays}.`
+  const kept = `nothing is merged or deleted. Its branch stays as it is ${stays}.`
   // GitHub reopens no pull request whose branch is gone: a closed one's branch, read as here and not
   // on GitHub, is pushed there again before anything else, and so is there to delete once merged.
   const pushedFirst = state === 'CLOSED' && s.here === true && s.unpushed === 'not on GitHub'
@@ -498,15 +566,15 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
   const cleaned = `${
     isUnread(s.here) ? 'then deletes its branch on GitHub, and on this Mac if it is here, with any worktree on it. Whether it is here could not be read.'
     : !s.here ? 'then deletes its branch on GitHub. Nothing of it is on this Mac to delete.'
-    : s.mainFolder ? `then moves ${String(s.worktree)} to another branch and deletes its branch ${both}.`
+    : s.mainFolder ? `then moves ${MAIN} to another branch and deletes its branch ${both}.`
     : isUnread(s.worktree) ? `then deletes its branch ${both} and removes any worktree on it.`
     : `then deletes its branch ${both}${hasWorktree(s) ? ' and removes its worktree' : ''}.`
-  }${lost(s, 'the branch', false, 'the pull request')}`
+  }${lost(s, 'the branch', 'the pull request')}`
   // Winding down waits only on a pull request of the session's, which the state read does not hold:
   // so the leaving answers say it does not wait, never that a wait ends, and what they do not cover.
   return state === 'OPEN'
     ? [`Leave it open: ${kept} Winding down does not wait on it as it stands, and the answer covers no later push.`, `Merge it: Claude merges it, ${cleaned}`]
-    : [`Leave it closed: ${kept} Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.`, `Reopen it: ${pushedFirst ? 'GitHub reopens no pull request whose branch is gone, so Claude first pushes the branch there again, reopens it and merges it' : 'Claude reopens it and merges it'}, ${cleaned}`]
+    : [`Leave it closed: ${kept} Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.`, `Reopen it: ${pushedFirst ? 'Claude first pushes the branch to GitHub again, which reopening needs, then reopens and merges it' : 'Claude reopens it and merges it'}, ${cleaned}`]
 }
 
 const SHORT_COMMIT = 7
@@ -521,20 +589,26 @@ export const prQuestion = (
   const first = q.state === 'OPEN' ? `Leave ${q.pr} open, or merge it?` : `Leave ${q.pr} closed without merging, as ${q.closedAs ?? 'it is'}, or reopen it?`
   const head = q.state === 'OPEN' ? (q.head ?? '') : ''
   const from = `${head ? ` at commit ${head.slice(0, SHORT_COMMIT)}` : ''}${q.branch ? `, from the branch ${q.branch}` : ''}`
-  const variant = (names: boolean) => ({
-    question: [
+  // The branch's state beside this pull request, whatever pull request the caller's read of the branch held.
+  const read: BranchState = { ...q.branchState, pr: { number: q.number, state: q.state } }
+  const variant = (names: boolean, fit: Fit<BranchState['worktree']>) => {
+    const state = { ...read, worktree: fit.folder }
+    const said = noneSaid(fit.cut)
+    const question = [
       first,
       READ_NOW,
-      prLine({ ...q.branchState, pr: { number: q.number, state: q.state } }, from),
-      hereLine(q.branchState),
-      uncommittedLine(q.branchState, names),
-      unpushedLine(q.branchState),
+      prLine(state, said, from),
+      hereLine(state, said),
+      uncommittedLine(state, names, said),
+      unpushedLine(state, said),
       recommends(q.recommend, q.reason),
-      ...prAnswersSaid(q.state, q.branchState),
-    ].join('\n'),
-    leaves: { head },
-  })
-  return drawn([variant(true), variant(false)], optionsFor(PR_ANSWERS[q.state], q.recommend))
+      ...prAnswersSaid(q.state, state),
+    ].join('\n')
+    return { question, leaves: { head } }
+  }
+  // A path or a reason is cut short before the files go unnamed, as in the branch question.
+  const fits = fitsOf(read.worktree)
+  return drawn([...fits.map(f => variant(true, f)), ...fits.map(f => variant(false, f))], optionsFor(PR_ANSWERS[q.state], q.recommend))
 }
 
 // ---- open_cleanup_branch ----
@@ -579,18 +653,24 @@ export const readCleanupState = async (run: Run, root: string, branch: string, a
 // same list back to be recorded.
 export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): Drawn<{ opens: { files: string[] } }> => {
   const these = q.files.length === 1 ? 'this file' : 'these files'
-  const question = [
-    `Open the branch ${q.branch} to commit ${count(q.files.length, 'file', 'files')} this session wrote, or not?`,
-    'Read just now, from this Mac:',
-    `- Not committed in ${q.root}: ${q.files.join(', ')}.`,
-    `- That folder is on the branch: ${isUnread(q.state.on) ? notRead(q.state.on) : q.state.on}.`,
-    `- The branch ${q.branch}: ${isUnread(q.state.exists) ? notRead(q.state.exists) : 'not on this Mac yet'}.`,
-    recommends(q.recommend, q.reason),
-    `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.${
-      isUnread(q.state.exists) ? ' Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.' : ''
-    }`,
-    // Not "winding down keeps waiting": beside a pull request of the session's it reads no uncommitted file.
-    `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and this answer settles nothing about ${q.files.length === 1 ? 'it' : 'them'}.`,
-  ].join('\n')
-  return drawn([{ question, opens: { files: [...q.files] } }], optionsFor(CLEANUP_ANSWERS, q.recommend))
+  // The new branch is named once, whole, in the question's first line, and pointed at after that.
+  const variant = ({ folder: root, cut }: Fit<string>) => {
+    const said = noneSaid(cut)
+    const question = [
+      `Open the branch ${q.branch} to commit ${count(q.files.length, 'file', 'files')} this session wrote, or not?`,
+      'Read just now, from this Mac:',
+      `- Not committed in ${root}: ${q.files.join(', ')}.`,
+      `- That folder is on the branch: ${isUnread(q.state.on) ? notRead(q.state.on, said, 'That folder is on the branch') : q.state.on}.`,
+      `- The new branch: ${isUnread(q.state.exists) ? notRead(q.state.exists, said, 'The new branch') : 'not on this Mac yet'}.`,
+      recommends(q.recommend, q.reason),
+      `Open it: Claude makes the new branch on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.${
+        isUnread(q.state.exists) ? ' Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.' : ''
+      }`,
+      // Not "winding down keeps waiting": beside a pull request of the session's it reads no uncommitted file.
+      `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and this answer settles nothing about ${q.files.length === 1 ? 'it' : 'them'}.`,
+    ].join('\n')
+    return { question, opens: { files: [...q.files] } }
+  }
+  // What is recorded is the caller's own path, whichever form of it the question shows.
+  return drawn(fitsOf(q.root).map(variant), optionsFor(CLEANUP_ANSWERS, q.recommend))
 }
