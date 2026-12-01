@@ -1506,6 +1506,8 @@ export const promptCut = async ($: EngineInterface, e: { tool_name?: unknown; ag
 // so a check that keeps failing never holds an agent for good. Which agents were refused that way
 // is in $.state, by agent id, never in this module: a hooks worker that is replaced starts the
 // module afresh, and a mark lost there would refuse every stop.
+// A stop that goes ahead unchecked is said with the wake mark: the agent is gone with nobody having
+// checked what it left, and a notice left for this conversation's next tool call may never be read.
 // What is kept for an agent is a count that only grows: the catch adds one each time it answers a
 // stop, and a stop the hook judges adds one where the count is odd (forgetCutStop). An odd count is
 // the mark, meaning the agent's last stop was refused unchecked. It is a count and never a flag
@@ -1560,11 +1562,11 @@ const stopCutAnswer = async ($: EngineInterface, agent: string, cut: Cut): Promi
     const { before } = await changeFact(cutStopsFact($), cutStopsOf, all => ({ ...all, [agent]: cutStopCount(all, agent) + 1 }), all => all)
     marked = isCutStopMark(cutStopCount(before, agent))
   } catch (err) {
-    await say($, undefined, `${unchecked}, and could not record that (${message(err)}), so the stop went ahead unchecked. ${ask}`)
+    await say($, undefined, `${unchecked}, and could not record that (${message(err)}), so the stop went ahead unchecked. ${ask}`, true)
     return undefined
   }
   if (!marked) return { block: stopCutRefusal(cut) }
-  await say($, undefined, `${unchecked}, at two stops running, so the second went ahead unchecked. ${ask}`)
+  await say($, undefined, `${unchecked}, at two stops running, so the second went ahead unchecked. ${ask}`, true)
   return undefined
 }
 
@@ -1958,6 +1960,7 @@ export const register: Register = on => {
           held.length
             ? `The background job watcher finished checking ${who} after its stop had gone ahead unchecked: it ended still holding background work it started: ${held.map(t => `${t.id} (${t.what})`).join(', ')}. It will not report on that work now: wait on it here, or stop each with TaskStop.`
             : `The background job watcher finished checking ${who} after its stop had gone ahead unchecked: it held no background work it started.`,
+          held.length ? true : undefined,
         )
       }
       return {}

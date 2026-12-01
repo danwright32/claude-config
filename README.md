@@ -12527,7 +12527,8 @@ Claude Code cut it for time or it threw, is refused once, in words saying the wa
 check and that this is no finding the agent holds anything. The agent's next stop is judged as any
 stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
 this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
-good. Claude Code does not stop a hook it cuts, so the hook's own lines run on after that refusal:
+good. That notice wakes this conversation where it is idle, as a quiet background agent's does,
+rather than waiting for a next tool call that may never come. Claude Code does not stop a hook it cuts, so the hook's own lines run on after that refusal:
 they find the stop already answered, and refuse nothing, count nothing against the agent and leave
 the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
 conversation what the agent held when the late check finished, or that it held nothing. The

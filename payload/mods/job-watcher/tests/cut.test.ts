@@ -67,6 +67,8 @@ const stops = (register: unknown) => {
     gateAt: 'startedBy' as 'startedBy' | 'cutStops',
     reached: () => {},
     notices: () => ((get('notices').value ?? []) as { text: string }[]).map(n => n.text),
+    // Those of the notices that start a turn of this conversation when it is idle.
+    waking: () => ((get('notices').value ?? []) as { text: string; wake?: boolean }[]).filter(n => n.wake === true).map(n => n.text),
     // What the hook itself queued for this conversation, as the engine was asked to store it.
     heard: () => [...heard],
     refusals: () => get('stopRefusals').value ?? {},
@@ -338,6 +340,25 @@ test('#3655: a hook cut twice running whose lines, finishing late, find nothing 
   await second.finish()
   expect(w.notices()).toEqual([WENT_AHEAD, 'The background job watcher finished checking agent "a background agent" (a1) after its stop had gone ahead unchecked: it held no background work it started.'])
   expect(w.beneath).toBe(0)
+})
+
+// The agent is gone when these are said, with nobody having checked what it left, so they are not
+// left for this conversation's next tool call, which may never come: they wake it when it is idle.
+// The all clear asks nothing of it and waits its turn.
+test('#3655: the notice that a stop went ahead unchecked wakes this conversation, as does work the late check then finds held, and an all clear does not', async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  await (await cutAsRegistered(w, 'a1', [shell('mon1', 'gh run watch 99')], 'cutStops')).finish()
+  await (await cutAsRegistered(w, 'a1', [shell('mon1', 'gh run watch 99')], 'cutStops')).finish()
+  expect(w.waking()).toEqual([WENT_AHEAD, STILL_HELD])
+  await (await cutAsRegistered(w, 'a2', [], 'cutStops')).finish()
+  await (await cutAsRegistered(w, 'a2', [], 'cutStops')).finish()
+  expect(w.notices().length).toBe(4)
+  expect(w.waking()).toEqual([WENT_AHEAD, STILL_HELD, WENT_AHEAD.replace('(a1)', '(a2)')])
+  // One that cannot be recorded goes ahead at once, and wakes it too.
+  w.unwritable = true
+  expect((await failed(w, 'a3')).block).toBeUndefined()
+  expect(w.waking().length).toBe(4)
 })
 
 test("#3655: a hook cut once whose next stop it can judge refuses that stop for the work, in its own words, and a cut after that is refused as a first", async ($, on) => {

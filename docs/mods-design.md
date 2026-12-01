@@ -251,8 +251,10 @@ and settles its own surfaces in rounds of its own before it is built.
      the run. A count that cannot be written lets the stop go ahead. It is not keyed on
      `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
      hook failed is replayed, never refused. Each such block costs the subagent one more model
-     turn. The main conversation reads that notice with its next tool result, as it reads the
-     watcher's other notices; it does not start a turn.
+     turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
+     quiet does: the main conversation reads it with its next tool result, and where it is idle
+     the notice starts a turn of its own, since the agent is gone with nobody having checked what
+     it left and a next tool call may never come.
      **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
      stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
      after the catch has answered. With a flag for a mark they took the catch's mark off again
