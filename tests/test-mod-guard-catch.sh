@@ -11,6 +11,11 @@
 # count of each mod's tool hooks is held to the one `claude plugin validate` gives, since the engine
 # lists hooks by what it loads and this tool by what it can read (L96).
 #
+# The same for a hook at a turn's end, a subagent's end, a permission prompt or a refused permission
+# that can refuse (sections 2b, 2c and 7b): each way it can be without a catch of the mod's own or
+# the declared pass fails, the list of hooks owed one can only shrink, and the real job watcher and
+# is it live each fail with theirs taken off.
+#
 # No case writes anywhere but its own scratch folder.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +28,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
 suite_deadline_arm || exit $?
 CHECK="$ROOT/tools/check-mod-guard-catch.sh"
 HOLD="$ROOT/payload/mods/mod-kit/hooks/hold.ts"
+PASS="$ROOT/payload/mods/mod-kit/hooks/cutpass.ts"
 pass=0; fail=0
 check(){   # $1 = name  $2 = "ok" or the evidence of failure
   if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
@@ -36,11 +42,13 @@ mkmod(){   # $1 = mods dir  $2 = name; the hooks module's source on standard inp
   printf '{ "name": "%s", "version": "0.1.0", "description": "t" }\n' "$2" > "$1/$2/.claude-plugin/plugin.json"
   cat > "$1/$2/hooks/register.ts"
   cp "$HOLD" "$1/$2/hooks/mod-kit/hold.ts"
+  [ ! -f "$PASS" ] || cp "$PASS" "$1/$2/hooks/mod-kit/cutpass.ts"
 }
-mkkit(){   # $1 = mods dir: a mod-kit holding the real hold.ts, which each mod's copy is held to
+mkkit(){   # $1 = mods dir: a mod-kit holding the real hold.ts and cutpass.ts, which each mod's copies are held to
   mkdir -p "$1/mod-kit/.claude-plugin" "$1/mod-kit/hooks"
   printf '{ "name": "mod-kit", "version": "0.1.0", "description": "t" }\n' > "$1/mod-kit/.claude-plugin/plugin.json"
   cp "$HOLD" "$1/mod-kit/hooks/hold.ts"
+  [ ! -f "$PASS" ] || cp "$PASS" "$1/mod-kit/hooks/cutpass.ts"
 }
 run(){ out="$(bash "$CHECK" "$1" 2>&1)"; code=$?; }
 has(){ printf '%s\n' "$out" | grep -qF -- "$1"; }
@@ -216,6 +224,229 @@ has "22 mods checked in $BAD, 22 tool.call and tool.check hooks read, 22 not end
   && check "and the count says how many hooks do not end in a shared catch" ok || check "and the count says how many hooks do not end in a shared catch" "$(printf '%s\n' "$out" | tail -n 1)"
 named mod-kit | grep -q . && check "the mod-kit fixture, which registers no tool hook, is not named" "$(named mod-kit)" || check "the mod-kit fixture, which registers no tool hook, is not named" ok
 
+# 2b. Hooks on an event that is not a tool call (#3655): a turn's end, a subagent's end, a
+#     permission prompt, a refused permission. Cut with no catch, such a hook is skipped and what
+#     it would have refused goes on unsaid. One that can refuse ends in a catch of the mod's own
+#     through neverThrows, or in the declared pass; one that only watches is not asked.
+[ -f "$PASS" ] && check "mod-kit's hooks/cutpass.ts is where the fixtures copy it from" ok || check "mod-kit's hooks/cutpass.ts is where the fixtures copy it from" "no $PASS"
+other(){ printf '%s\n' "$out" | grep -F "hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission"; }
+ELSE="$TMP/else"; mkkit "$ELSE"
+mkmod "$ELSE" stop-no-catch <<'TS'
+export const register = on => {
+  on('session.start', async ($, e, next) => next(e))
+  on('classic.SubagentStop', async ($, e, next) => (e.agent_id ? { block: 'you still hold work' } : next(e)))
+}
+TS
+mkmod "$ELSE" turn-no-catch <<'TS'
+export const register = on => {
+  on('classic.Stop', async ($, e, next) => {
+    const r = await next(e)
+    const block = 'a card is owed'
+    return { ...r, block }
+  })
+}
+TS
+mkmod "$ELSE" prompt-no-catch <<'TS'
+export const register = on => { on('classic.PermissionRequest', async ($, e, next) => (e.agent_id ? { decision: { behavior: 'deny', message: 'no' } } : next(e))) }
+TS
+mkmod "$ELSE" denied-no-catch <<'TS'
+export const register = on => {
+  on('classic.PermissionDenied', async ($, e, next) => {
+    const { retry: _retry, ...rest } = await next(e)
+    return rest
+  })
+}
+TS
+mkmod "$ELSE" plain-catch <<'TS'
+export const register = on => { on('classic.SubagentStop', async ($, e, next) => ({ block: 'held' })).catch(($, e, next) => ({ block: 'could not check' })) }
+TS
+mkmod "$ELSE" watcher-blocks <<'TS'
+import { watchesOnly } from './mod-kit/hold.ts'
+export const register = on => { on('classic.Stop', async ($, e, next) => ({ block: 'held' })).catch(watchesOnly) }
+TS
+mkmod "$ELSE" pass-no-why <<'TS'
+import { cutPasses } from './mod-kit/cutpass.ts'
+export const register = on => { on('classic.Stop', async ($, e, next) => ({ block: 'held' })).catch(() => cutPasses('  ')) }
+TS
+mkmod "$ELSE" pass-own-name <<'TS'
+const cutPasses = why => undefined
+export const register = on => { on('classic.Stop', async ($, e, next) => ({ block: 'held' })).catch(() => cutPasses('a block here would cost a turn')) }
+TS
+mkmod "$ELSE" pass-stale-copy <<'TS'
+import { cutPasses } from './mod-kit/cutpass.ts'
+export const register = on => { on('classic.Stop', async ($, e, next) => ({ block: 'held' })).catch(() => cutPasses('a block here would cost a turn')) }
+TS
+printf '\n// changed\n' >> "$ELSE/pass-stale-copy/hooks/mod-kit/cutpass.ts"
+mkmod "$ELSE" never-own-name <<'TS'
+const neverThrows = work => work()
+export const register = on => { on('classic.PermissionRequest', async ($, e, next) => ({ decision: { behavior: 'deny' } })).catch(($, e, next) => neverThrows(() => undefined)) }
+TS
+mkmod "$ELSE" named-lost <<'TS'
+import { holdTurn } from './elsewhere.ts'
+export const register = on => { on('classic.Stop', holdTurn) }
+TS
+run "$ELSE"
+[ "$code" -eq 1 ] && check "a hook that can refuse on another event, with no catch, fails the run" ok || check "a hook that can refuse on another event, with no catch, fails the run" "exit $code: $out"
+fails_with stop-no-catch "/hooks/register.ts:3: the classic.SubagentStop hook can refuse and has no catch" "a subagent end hook that blocks and has no catch is named with its file and line"
+fails_with turn-no-catch "/hooks/register.ts:2: the classic.Stop hook can refuse and has no catch" "a turn end hook that blocks and has no catch fails, with no entry on the owed list to excuse it"
+fails_with prompt-no-catch "the classic.PermissionRequest hook can refuse and has no catch" "a permission prompt hook that decides and has no catch fails"
+fails_with denied-no-catch "the classic.PermissionDenied hook can refuse and has no catch" "a refused permission hook that takes a retry off and has no catch fails"
+fails_with plain-catch "keeps a catch of its own that does not answer through neverThrows" "a hand written catch that is not through neverThrows fails"
+fails_with watcher-blocks "is declared watchesOnly and its own lines can refuse" "a blocking hook declared a watcher fails"
+fails_with pass-no-why "is declared to pass when cut and gives no reason" "a declared pass with no reason fails"
+fails_with pass-own-name "names cutPasses, which this file does not import, under that name, from ./mod-kit/cutpass.ts" "a function of the mod's own with the declared pass's name fails"
+fails_with pass-stale-copy "is not mod-kit's hooks/cutpass.ts byte for byte" "a mod whose cutpass.ts is not mod-kit's fails"
+fails_with never-own-name "names neverThrows, which this file does not import, under that name, from ./mod-kit/hold.ts" "a catch through a neverThrows of the mod's own fails"
+fails_with named-lost "the classic.Stop hook's function could not be found to read" "a hook on these events whose function is not in its file fails, never passed unread"
+
+ELSEOK="$TMP/elseok"; mkkit "$ELSEOK"
+mkmod "$ELSEOK" good <<'TS'
+import { neverThrows, watchesOnly } from './mod-kit/hold.ts'
+import { cutPasses } from './mod-kit/cutpass.ts'
+// on('classic.Stop', async ($, e, next) => ({ block: 'in a comment' }))
+const held = async ($, e, next) => {
+  const r = await next(e)
+  return r.block ? r : { ...r, block: 'a card is owed' }
+}
+export const register = on => {
+  on('classic.Stop', held).catch(() => cutPasses('a card that cannot be made must not hold the turn'))
+  on('classic.SubagentStop', async ($, e, next) => (e.agent_id ? { block: 'held' } : next(e))).catch(($, e, next) => next.called ? next(e) : neverThrows(() => ({ block: 'could not check' }), () => undefined, undefined))
+  on('classic.PermissionRequest', async ($, e, next) => (e.agent_id ? { decision: { behavior: 'deny', message: 'no' } } : next(e)))
+    .catch(async ($, e, next) => neverThrows(() => undefined, () => undefined, undefined))
+  on('classic.PermissionDenied', async ($, e, next) => next(e))
+  on('classic.Stop', async ($, e, next) => next(e)).catch(watchesOnly)
+  on('classic.StopFailure', async ($, e, next) => ({ block: 'not one of the four events' }))
+}
+TS
+run "$ELSEOK"
+[ "$code" -eq 0 ] && check "hooks on the other events ending in a catch through neverThrows or the declared pass pass, and watchers are not asked" ok \
+  || check "hooks on the other events ending in a catch through neverThrows or the declared pass pass, and watchers are not asked" "exit $code: $out"
+other | grep -qF "3 hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read: 2 ending in a catch of the mod's own, 1 declared to pass when cut, 0 owed a catch, 0 with none of those." \
+  && check "and those hooks are counted by what each ends in" ok || check "and those hooks are counted by what each ends in" "$out"
+
+# 2c. The hooks owed a catch (#3655): four whose files open pull requests were rewriting when the
+#     rule was written. The list is inside the check and can only shrink: an entry excuses one bare
+#     hook, an entry whose hook has a catch fails, and so does an entry with no such hook.
+owed_mods(){   # $1 = mods dir  $2 = scope modes' turn end registration
+  mkkit "$1"
+  mkmod "$1" scope-modes <<TS
+import { neverThrows } from './mod-kit/hold.ts'
+export const register = on => {
+  $2
+  on('classic.PermissionRequest', async (\$, e, next) => ({ decision: { behavior: 'allow' } }))
+  on('classic.PermissionDenied', async (\$, e, next) => {
+    const { retry: _retry, ...rest } = await next(e)
+    return rest
+  })
+}
+TS
+  mkmod "$1" manual-steps <<'TS'
+export const register = on => { on('classic.Stop', async ($, e, next) => ({ block: 'a step is left in prose' })) }
+TS
+}
+OWED="$TMP/owed"
+owed_mods "$OWED" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' }))"
+run "$OWED"
+[ "$code" -eq 0 ] && check "the four hooks on the owed list pass with no catch" ok || check "the four hooks on the owed list pass with no catch" "exit $code: $out"
+other | grep -qF "4 owed a catch (#3655: manual-steps classic.Stop, scope-modes classic.PermissionDenied, scope-modes classic.PermissionRequest, scope-modes classic.Stop)" \
+  && check "and each is named as owed, never counted as caught" ok || check "and each is named as owed, never counted as caught" "$out"
+PAID="$TMP/paid"
+owed_mods "$PAID" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })).catch((\$, e, next) => neverThrows(() => undefined, () => undefined, undefined))"
+run "$PAID"
+[ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes's hook at /hooks/register.ts:3: the classic.Stop hook is on the list of hooks owed a catch (#3655) and ends in one: take its entry off CATCH_OWED in tools/lib/ts_source.py" \
+  && check "an entry whose hook already ends in a catch fails, so the list can only shrink" ok || check "an entry whose hook already ends in a catch fails, so the list can only shrink" "exit $code: $out"
+BESIDE="$TMP/beside"
+owed_mods "$BESIDE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })).catch((\$, e, next) => neverThrows(() => undefined, () => undefined, undefined))
+  on('classic.Stop', async (\$, e, next) => ({ block: 'a second one' }))"
+run "$BESIDE"
+[ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes's hook at /hooks/register.ts:3: this classic.Stop hook ends in a catch, and the entry on the list of hooks owed a catch (#3655) still excuses the mod's classic.Stop hook at hooks/register.ts:4, which has none: give that hook a catch too, then take the entry off CATCH_OWED in tools/lib/ts_source.py" \
+  && check "a caught hook beside the bare one its entry excuses fails, in words naming the bare hook as the one still owed" ok \
+  || check "a caught hook beside the bare one its entry excuses fails, in words naming the bare hook as the one still owed" "exit $code: $out"
+! has "ends in one: take its entry off" && other | grep -qF "4 owed a catch" \
+  && check "and nothing there says to take off an entry that still excuses a hook" ok || check "and nothing there says to take off an entry that still excuses a hook" "$out"
+GONE="$TMP/gone"
+owed_mods "$GONE" "on('classic.Stop', async (\$, e, next) => next(e))"
+run "$GONE"
+[ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes: CATCH_OWED in tools/lib/ts_source.py lists its classic.Stop hook as owed a catch (#3655), and it has no hook on that event that can refuse and has no catch: take the entry off" \
+  && check "an entry with no such hook left fails too" ok || check "an entry with no such hook left fails too" "exit $code: $out"
+TWICE="$TMP/twice"
+owed_mods "$TWICE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })); on('classic.Stop', async (\$, e, next) => ({ block: 'a second one' }))"
+run "$TWICE"
+[ "$code" -eq 1 ] && named scope-modes | grep -qF "the classic.Stop hook can refuse and has no catch" \
+  && check "an entry excuses one hook, so a second bare hook on the same event fails" ok || check "an entry excuses one hook, so a second bare hook on the same event fails" "exit $code: $out"
+ELSEWHERE="$TMP/elsewhere"
+owed_mods "$ELSEWHERE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' }))"
+mkmod "$ELSEWHERE" manual-steps <<'TS'
+export const register = on => {
+  on('classic.Stop', async ($, e, next) => ({ block: 'a step is left in prose' }))
+  on('classic.PermissionRequest', async ($, e, next) => ({ decision: { behavior: 'deny', message: 'no' } }))
+}
+TS
+run "$ELSEWHERE"
+[ "$code" -eq 1 ] && named manual-steps | grep -qF "the classic.PermissionRequest hook can refuse and has no catch" && other | grep -qF "4 owed a catch" \
+  && check "an entry excuses only its own event, so a bare hook of the same mod on another of the events fails, and the entry's own hook is still excused" ok \
+  || check "an entry excuses only its own event, so a bare hook of the same mod on another of the events fails, and the entry's own hook is still excused" "exit $code: $out"
+
+# 2d. Which entries the owed list may hold (#3655). The rows above hold what an entry does; a
+#     count of the entries cannot hold which they are, since one taken off makes room for a new
+#     one. OWED_WRITTEN is the list as it was written and is never added to: an entry that is not
+#     one of these is a new exemption, which is Dan's to sign off. An entry naming a mod that is
+#     not in the mods folder excuses nothing and is named by no run, since the check reads the
+#     list one mod at a time. An entry taken off needs no change to OWED_WRITTEN. It does need
+#     one in 2c: owed_mods builds a bare hook for every entry and is judged against the real
+#     list, so it loses that entry's hook in the same change and the rows that count and name
+#     the owed hooks say one fewer.
+OWED_WRITTEN='manual-steps classic.Stop
+scope-modes classic.PermissionDenied
+scope-modes classic.PermissionRequest
+scope-modes classic.Stop'
+owed_pin(){   # $1 = the list, a "mod event" line for each entry  $2 = the mods folder; one line for each fault
+  local mod event
+  while read -r mod event; do
+    [ -n "$mod" ] || continue
+    printf '%s\n' "$OWED_WRITTEN" | grep -qxF -- "$mod $event" || echo "$mod $event is not an entry the list was written with"
+    [ -d "$2/$mod" ] || echo "$mod $event names a mod that is not in the mods folder"
+  done <<EOF
+$1
+EOF
+}
+# The real list, whole, as the library itself prints it: every entry, whichever mods a run reads.
+if listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" owed-list 2>&1)"; then
+  entries="$(printf '%s\n' "$listed" | awk -F '\t' 'NF { print $1, $2 }')"
+  pinned="$(owed_pin "$entries" "$ROOT/payload/mods")"
+  [ -z "$pinned" ] && check "every entry of the real owed list is one the list was written with, and names a mod that is there" ok \
+    || check "every entry of the real owed list is one the list was written with, and names a mod that is there" "$pinned"
+  # Read back against the check's own count on the real mods, so a list the library printed short
+  # cannot pass as a list that shrank.
+  run "$ROOT/payload/mods"
+  said="$(other | sed -n 's/.*, \([0-9][0-9]*\) owed a catch.*/\1/p')"
+  [ -n "$said" ] && [ "$said" = "$(printf '%s\n' "$entries" | awk 'NF' | wc -l | tr -d ' ')" ] \
+    && check "and the list the library prints is as long as the count of hooks the check excuses on the real mods" ok \
+    || check "and the list the library prints is as long as the count of hooks the check excuses on the real mods" "the check excused '${said:-unread}', the list holds: $entries"
+else
+  check "every entry of the real owed list is one the list was written with, and names a mod that is there" "the list could not be read: $listed"
+fi
+mkdir -p "$TMP/listmods/handoff" "$TMP/listmods/scope-modes"
+pinned="$(owed_pin "handoff classic.Stop
+scope-modes classic.PermissionDenied
+scope-modes classic.PermissionRequest
+scope-modes classic.Stop" "$TMP/listmods")"
+[ "$pinned" = "handoff classic.Stop is not an entry the list was written with" ] && check "an entry for another hook is named, in a list no longer than the one written" ok \
+  || check "an entry for another hook is named, in a list no longer than the one written" "the pin said: '$pinned'"
+pinned="$(owed_pin "scope-modes classic.stop" "$TMP/listmods")"
+[ "$pinned" = "scope-modes classic.stop is not an entry the list was written with" ] && check "an entry spelled in another case is not one the list was written with" ok \
+  || check "an entry spelled in another case is not one the list was written with" "the pin said: '$pinned'"
+pinned="$(owed_pin "manual-steps classic.Stop
+scope-modes classic.Stop" "$TMP/listmods")"
+[ "$pinned" = "manual-steps classic.Stop names a mod that is not in the mods folder" ] && check "an entry naming a mod that is not in the mods folder is named" ok \
+  || check "an entry naming a mod that is not in the mods folder is named" "the pin said: '$pinned'"
+pinned="$(owed_pin "scope-modes classic.PermissionDenied
+scope-modes classic.Stop" "$TMP/listmods")"
+[ -z "$pinned" ] && check "a list with entries taken off passes the pin, so the names written here stay as they are when it shrinks" ok \
+  || check "a list with entries taken off passes the pin, so the names written here stay as they are when it shrinks" "the pin said: '$pinned'"
+pinned="$(owed_pin "" "$TMP/listmods")"
+[ -z "$pinned" ] && check "and so does a list with every entry taken off" ok || check "and so does a list with every entry taken off" "the pin said: '$pinned'"
+
 # 3. With no mod-kit in the folder a copy cannot be held to it, and the run says so rather than
 #    reading as a full check.
 LONE="$TMP/lone"
@@ -275,6 +506,37 @@ if [ -d "$ROOT/payload/mods" ]; then
   [ "$code" -eq 1 ] && named style-check | grep -qF "the tool.call hook has no catch, so a call it was judging runs when the hook is cut or throws" \
     && check "the real style check with its catch taken off fails the run" ok \
     || check "the real style check with its catch taken off fails the run" "exit $code: $out"
+
+  # 7b. The hooks on the other events (#3655): the real mods hold some that can refuse, none of them
+  #     ends in neither catch, and no more are owed one than the four the list was written with. Then
+  #     the job watcher's subagent end hook with its catch taken off, and is it live's turn end hook
+  #     with its declared pass taken off, each fail.
+  line="$(printf '%s\n' "$real" | grep -F "hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read")"
+  own="$(printf '%s\n' "$line" | sed -n "s/.* read: \([0-9][0-9]*\) ending in a catch of the mod's own, .*/\1/p")"
+  declared="$(printf '%s\n' "$line" | sed -n "s/.*, \([0-9][0-9]*\) declared to pass when cut, .*/\1/p")"
+  owed="$(printf '%s\n' "$line" | sed -n "s/.*, \([0-9][0-9]*\) owed a catch.*/\1/p")"
+  [ "${own:-0}" -ge 2 ] && [ "${declared:-0}" -ge 1 ] && check "the reader found the mods' refusing hooks on the other events (the job watcher's two catches, is it live's declared pass)" ok \
+    || check "the reader found the mods' refusing hooks on the other events (the job watcher's two catches, is it live's declared pass)" "read '$line'"
+  case "$line" in *", 0 with none of those.") check "and none of them ends in neither catch" ok ;; *) check "and none of them ends in neither catch" "$line" ;; esac
+  [ -n "$owed" ] && [ "$owed" -le 4 ] && check "and no more hooks are owed a catch than the four the list was written with" ok \
+    || check "and no more hooks are owed a catch than the four the list was written with" "owed '${owed:-unread}': $line"
+  BARE="$TMP/bare"; mkdir -p "$BARE"
+  cp -R "$ROOT/payload/mods/mod-kit" "$BARE/mod-kit"
+  cp -R "$ROOT/payload/mods/job-watcher" "$BARE/job-watcher"
+  cp -R "$ROOT/payload/mods/is-it-live" "$BARE/is-it-live"
+  sed 's/^  })\.catch((\$, e, next) => next\.called ? next(e) : neverThrows(() => stopCut(.*$/  })/' "$ROOT/payload/mods/job-watcher/hooks/register.ts" > "$BARE/job-watcher/hooks/register.ts"
+  sed 's/^  })\.catch(() => cutPasses(.*$/  })/' "$ROOT/payload/mods/is-it-live/hooks/register.ts" > "$BARE/is-it-live/hooks/register.ts"
+  [ "$(grep -c 'stopCut(\$, e, next.error)' "$ROOT/payload/mods/job-watcher/hooks/register.ts")" -eq 1 ] && ! grep -qF 'stopCut($, e, next.error)' "$BARE/job-watcher/hooks/register.ts" \
+    && [ "$(grep -c '\.catch(() => cutPasses(' "$ROOT/payload/mods/is-it-live/hooks/register.ts")" -eq 1 ] && ! grep -qF '.catch(() => cutPasses(' "$BARE/is-it-live/hooks/register.ts" \
+    && check "the job watcher's subagent end catch and is it live's declared pass were each found and taken off a copy" ok \
+    || check "the job watcher's subagent end catch and is it live's declared pass were each found and taken off a copy" "not found once each, or still there"
+  run "$BARE"
+  [ "$code" -eq 1 ] && named job-watcher | grep -qF "the classic.SubagentStop hook can refuse and has no catch" \
+    && check "the real job watcher with its subagent end catch taken off fails the run" ok \
+    || check "the real job watcher with its subagent end catch taken off fails the run" "exit $code: $out"
+  named is-it-live | grep -qF "the classic.Stop hook can refuse and has no catch" \
+    && check "and the real is it live with its declared pass taken off fails it" ok \
+    || check "and the real is it live with its declared pass taken off fails it" "exit $code: $out"
 
   # 8. Where Claude Code is installed, its own list of each mod's tool hooks is held against this
   #    tool's count, and every one of them has a catch by the engine's reading too.
