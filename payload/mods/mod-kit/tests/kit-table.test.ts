@@ -379,6 +379,9 @@ const ENTRIES: Entry[] = [
   {"method":"git","input":{"words":["python3","-m","tools.gen","report"]},"want":null},
   {"method":"writes","input":{"command":"python3 -m tools.gen report","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"tools.gen","tool":true,"args":[{"word":"report","path":"/repo/report"}]}]}},
   {"method":"pipeline","input":{"command":"python3 -m tools.gen report","cwd":"/repo","home":""},"want":[{"words":["python3","-m","tools.gen","report"],"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"bash tools/signs-copy.sh check; rm notes.txt"},"want":[["bash","tools/signs-copy.sh","check"],["rm","notes.txt"]]},
+  {"method":"writes","input":{"command":"bash tools/signs-copy.sh check; rm notes.txt","cwd":"/repo","home":""},"want":{"files":[],"changes":[{"word":"notes.txt","path":"/repo/notes.txt","does":"remove"}],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}},
+  {"method":"pipeline","input":{"command":"bash tools/signs-copy.sh check; rm notes.txt","cwd":"/repo","home":""},"want":[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"},{"words":["rm","notes.txt"],"folder":"/repo"}]},
 ]
 
 const ask = (e: Entry): unknown => {
@@ -399,8 +402,8 @@ const ask = (e: Entry): unknown => {
 }
 
 describe("the collision guard's table of mod-kit answers", () => {
-  test('holds 368 entries', () => {
-    expect(ENTRIES.length).toBe(368)
+  test('holds 371 entries', () => {
+    expect(ENTRIES.length).toBe(371)
   })
   for (const e of ENTRIES) {
     test(`${e.method} ${JSON.stringify(e.input)}`, () => {

@@ -530,6 +530,9 @@ const KIT = new Map<string, unknown>([
   ["git {\"words\":[\"python3\",\"-m\",\"tools.gen\",\"report\"]}",null],
   ["writes {\"command\":\"python3 -m tools.gen report\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a python3 module run with -m","script":"tools.gen","tool":true,"args":[{"word":"report","path":"/repo/report"}]}]}],
   ["pipeline {\"command\":\"python3 -m tools.gen report\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["python3","-m","tools.gen","report"],"folder":"/repo"}]],
+  ["commands {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\"}",[["bash","tools/signs-copy.sh","check"],["rm","notes.txt"]]],
+  ["writes {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[{"word":"notes.txt","path":"/repo/notes.txt","does":"remove"}],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"},{"words":["rm","notes.txt"],"folder":"/repo"}]],
 ])
 
 type Judge = string | 'no-answer'
@@ -1531,6 +1534,13 @@ test("a file a redirect of the call's own also names is noted whatever the disk 
   expect(w.edits).toEqual(['/repo/notes.txt'])
   // Noted because the redirect names it, never because a reader failed: the pipeline is not asked.
   expect(w.asks).not.toContain('pipeline')
+})
+
+test("a file a removal of the call's own takes away is noted, and the word beside it that names no file is not (#3606)", withDeps, async ($, on) => {
+  const w = world($, on, { disk: { has: ['/repo/notes.txt'], removes: ['/repo/notes.txt'] } })
+  await $.tool.call(bash(`${SIGNS}; rm notes.txt`))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/notes.txt'])
 })
 
 // A script left running may write the file after the guard has looked, so its words stay noted.
