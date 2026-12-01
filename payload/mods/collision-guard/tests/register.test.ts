@@ -553,11 +553,12 @@ type Send = true | { refused: string } | 'throws'
 type Ran = 'ok' | 'error' | { deny: string } | { moved: string; taskId: string }
 // #3606: the files on the disk, for a test that says: `has` before the call runs, then `makes` added
 // and `removes` taken away once it has run. `links` are links that lead nowhere, there until the
-// call removes them, `linksMade` such links the call makes, and `closed` folders Claude Code may
-// not look into. With `blindAfter` the disk cannot be asked once the call has run, and with
-// `blindBefore` not until it has. A test that names no disk leaves the disk's nouns with nothing to
-// answer them, so the guard cannot tell what is on the disk.
-type Disk = { has?: string[]; makes?: string[]; removes?: string[]; links?: string[]; linksMade?: string[]; closed?: string[]; blindAfter?: true; blindBefore?: true }
+// call removes them, `linksMade` such links the call makes, `closed` folders Claude Code may
+// not look into, and `guarded` folders macOS privacy protection refuses. With `blindAfter` the disk
+// cannot be asked once the call has run, and with `blindBefore` not until it has. A test that names
+// no disk leaves the disk's nouns with nothing to answer them, so the guard cannot tell what is on
+// the disk.
+type Disk = { has?: string[]; makes?: string[]; removes?: string[]; links?: string[]; linksMade?: string[]; closed?: string[]; guarded?: string[]; blindAfter?: true; blindBefore?: true }
 // `unanswered` (#3673): how many of the first asks of a read get no answer in time, by the read: the
 // session list ('list'), or one of mod-kit's readers by its name ('git', 'writes'). Each such ask
 // fails in Claude Code's own words for a noun it cut at 10 seconds, copied from the 12 refusals in
@@ -683,18 +684,21 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
   const disk = o.disk ? new Set(o.disk.has ?? []) : undefined
   const links = new Set(o.disk?.links ?? [])
   const isClosed = (path: string) => (o.disk?.closed ?? []).some(dir => path.startsWith(`${dir}/`))
+  const isGuarded = (path: string) => (o.disk?.guarded ?? []).some(dir => path.startsWith(`${dir}/`))
   let diskBlind = o.disk?.blindBefore === true
   // A disk a test describes answers both nouns as Claude Code 2.1.333's own code reads. Its stat
   // tells three things apart: a path that is not there rejects naming ENOENT, one in a folder it
-  // may not look into rejects naming EACCES, and a link that leads nowhere is answered as a link.
-  // Its exists says false for all three. A deny is how a test rejects a call naming a code; a hook
-  // that throws is skipped, and the call then fails with no code at all.
+  // may not look into rejects naming EACCES (EPERM where macOS privacy protection refuses it), and
+  // a link that leads nowhere is answered as a link. Its exists says false for all of them. A deny
+  // is how a test rejects a call naming a code; a hook that throws is skipped, and the call then
+  // fails with no code at all.
   if (gits || locked || disk) {
     on('fs.stat', ($, e) => {
       const path = (e as unknown as { path: string }).path
       if (disk) {
         if (diskBlind) throw new Error('the disk cannot be read')
         if (isClosed(path)) return { deny: 'EACCES' } as never
+        if (isGuarded(path)) return { deny: 'EPERM' } as never
         if (links.has(path)) return { value: { kind: 'other', size: 0, mtimeMs: 0, isLink: true } } as never
         if (disk.has(path)) return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: false } } as never
         if (!gits?.[path] && !(locked && path.startsWith(locked))) return { deny: 'ENOENT' } as never
@@ -1670,6 +1674,14 @@ test('a word the script makes a link leading nowhere is noted (#3606)', withDeps
 
 test('a word in a folder Claude Code may not look into is noted, since what is in it cannot be told (#3606)', withDeps, async ($, on) => {
   const w = world($, on, { disk: { closed: ['/repo/vault'] } })
+  const r = await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/vault/check'])
+})
+
+test('a word in a folder macOS privacy protection refuses is noted, since what is in it cannot be told (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { guarded: ['/repo/vault'] } })
   const r = await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
   expect((r as { deny?: string }).deny).toBeUndefined()
   expect(w.reached).toEqual(['Bash'])
