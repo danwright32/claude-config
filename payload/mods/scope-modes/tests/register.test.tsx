@@ -937,12 +937,12 @@ const WHY = "awaiting Denys's review"
 const leave = (pr: number, extra: Record<string, unknown> = {}, id = 'l1') => ({ tool: LEAVE, pr, recommend: 'Leave it open', reason: WHY, tool_use_id: id, ...extra }) as never
 // What Dan reads about a PR whose branch is not on this Mac: each answer's line, then the whole question.
 const OPEN_ANSWERS_SAID = [
-  'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
-  'Merge it: Claude merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
+  'Leave it open: nothing is merged or deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
+  'Merge it: Claude merges it, then deletes its branch on GitHub if it is there. Nothing of it is on this Mac to delete.',
 ]
 const CLOSED_ANSWERS_SAID = [
   'Leave it closed: nothing is merged or deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
-  'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
+  'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub if it is there. Nothing of it is on this Mac to delete.',
 ]
 const prAsked = (first: string, n: number, state: string, recommends: string, answers: string[]) =>
   [

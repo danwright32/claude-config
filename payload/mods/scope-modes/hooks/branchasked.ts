@@ -444,7 +444,9 @@ const lost = (s: BranchState, it: 'it' | 'the branch' = 'it', held = heldBy(s)):
 const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 // The main folder's path is in the state line, so the answers name the folder and not its path again.
 const MAIN = 'the main folder'
-// GitHub is asked for the branch only when it is here to compare: otherwise its presence there was not read.
+// GitHub is asked for the branch only when it is here to compare: otherwise its presence there was
+// not read, whatever its pull request. Even an open one's may not be there: one opened from a fork
+// has its branch in the fork, which is not the repository that would be asked.
 const onGitHub = (s: BranchState) => (s.unpushed === null || isUnread(s.unpushed) ? ' if it is there' : '')
 
 /**
@@ -488,7 +490,7 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
   if (pr) {
     const waits = s.here === true ? ' Winding down does not wait on the branch here.' : ''
     const merge = pr.state === 'OPEN' ? 'once that is merged' : 'if that is reopened and merged'
-    const there = s.unpushed === 'not on GitHub' ? '' : `: ${merge}, Claude may still delete the branch on GitHub${pr.state === 'CLOSED' ? onGitHub(s) : ''}`
+    const there = s.unpushed === 'not on GitHub' ? '' : `: ${merge}, Claude may still delete the branch on GitHub${onGitHub(s)}`
     return `Leave it as it is: ${kept}.${waits} This answer settles nothing about pull request #${pr.number}${there}.${covered}`
   }
   return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.${covered}`
@@ -524,7 +526,7 @@ export const cleanBranchSaid = (s: BranchState): string => {
         : s.pr.state === 'OPEN'
           ? gone
             ? ` Pull request #${s.pr.number} is merged first. The branch is not on GitHub, so nothing is left there to delete.`
-            : ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
+            : ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too${ifThere}.`
           : gone
             ? ` GitHub reopens no pull request whose branch is gone, so the branch is pushed there again first: pull request #${s.pr.number} is then reopened and merged, and the branch on GitHub is deleted too.`
             : ` Pull request #${s.pr.number} is reopened and merged first, then the branch on GitHub is deleted${ifThere}.`
@@ -574,9 +576,12 @@ export const shortQuestion = (first: string, r: Recommended): string => `${first
 export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string, string] => {
   // Worded from the branch state read: a branch that is not here, or was not read, is not said to stay
   // or to go on this Mac, and the repository's main folder is moved to another branch, never removed.
-  // The branch is said to stay on GitHub only where it is known to be there: an open pull request's
-  // is, a closed one's may be gone, and one read as not there is said so.
-  const github = s.here === true && s.unpushed === 'not on GitHub' ? '' : `on GitHub${state === 'CLOSED' ? onGitHub(s) : ''}`
+  // The branch is said to stay on GitHub, or to be deleted there, only where it was read as there:
+  // where GitHub was not asked or did not answer it is "if it is there", and one read as not there is said so.
+  const maybe = onGitHub(s)
+  // What follows "if it is there" is set off by a comma, so the condition reads as GitHub's alone.
+  const then = (more: string) => (more && maybe ? `,${more}` : more)
+  const github = s.here === true && s.unpushed === 'not on GitHub' ? '' : `on GitHub${maybe}`
   const local =
     s.mainFolder ? `on this Mac, with ${MAIN} on it`
     : isUnread(s.worktree) ? 'on this Mac, with any worktree on it'
@@ -584,19 +589,19 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
   const stays =
     isUnread(s.here) ? `${github}, and on this Mac, where it could not be read`
     : !s.here ? `${github}, and is not on this Mac`
-    : github ? `${github} and ${local}`
+    : github ? `${github}${then(` and ${local}`)}`
     : `${local}, and is not on GitHub`
   const kept = `nothing is merged or deleted. Its branch stays as it is ${stays}.`
   // GitHub reopens no pull request whose branch is gone: a closed one's branch, read as here and not
   // on GitHub, is pushed there again before anything else, and so is there to delete once merged.
   const pushedFirst = state === 'CLOSED' && s.here === true && s.unpushed === 'not on GitHub'
-  const both = `on this Mac${s.unpushed === 'not on GitHub' && !pushedFirst ? '' : ' and on GitHub'}`
+  const both = `on this Mac${s.unpushed === 'not on GitHub' && !pushedFirst ? '' : maybe ? `, and on GitHub${maybe}` : ' and on GitHub'}`
   const cleaned = `${
-    isUnread(s.here) ? 'then deletes its branch on GitHub, and on this Mac if it is here, with any worktree on it. Whether it is here could not be read.'
-    : !s.here ? 'then deletes its branch on GitHub. Nothing of it is on this Mac to delete.'
+    isUnread(s.here) ? `then deletes its branch on GitHub${maybe}, and on this Mac if it is here, with any worktree on it. Whether it is here could not be read.`
+    : !s.here ? `then deletes its branch on GitHub${maybe}. Nothing of it is on this Mac to delete.`
     : s.mainFolder ? `then moves ${MAIN} to another branch and deletes its branch ${both}.`
-    : isUnread(s.worktree) ? `then deletes its branch ${both} and removes any worktree on it.`
-    : `then deletes its branch ${both}${hasWorktree(s) ? ' and removes its worktree' : ''}.`
+    : isUnread(s.worktree) ? `then deletes its branch ${both}${then(' and removes any worktree on it')}.`
+    : `then deletes its branch ${both}${then(hasWorktree(s) ? ' and removes its worktree' : '')}.`
   }${lost(s, 'the branch', 'the pull request')}`
   // Winding down waits only on a pull request of the session's, which the state read does not hold:
   // so the leaving answers say it does not wait, never that a wait ends, and what they do not cover.
