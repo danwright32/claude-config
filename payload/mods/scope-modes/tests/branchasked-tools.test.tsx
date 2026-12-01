@@ -228,7 +228,7 @@ test('leave_branch counts 40 uncommitted files whose names do not fit, says they
     'Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with 40 files uncommitted that the question counted and did not name: his answer covers no more than 40.',
   )
   const question = w.asked[0] as string
-  expect(question).toContain('\n- Not committed: 40 files, whose names do not fit in this question.\n')
+  expect(question).toContain('\n- Not committed: 40 files, whose names this question does not show.\n')
   expect(question).toContain(COUNTED_LEAVE)
   expect(question).not.toContain('file-number-')
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], unnamed: 40, why: 'the notes are not finished' }])

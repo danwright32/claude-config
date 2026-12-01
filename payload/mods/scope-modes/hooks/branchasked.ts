@@ -260,11 +260,12 @@ const goneSaid = (s: BranchState): string => {
   return isUnread(s.pr) ? 'the branch is not on GitHub, and whether a pull request merged it could not be read' : 'the whole branch, which is not on GitHub'
 }
 // Every file is named or none is: a list cut short would show some of what an answer is about and hide the rest.
+// Names go unshown for their size or for a character the dialog does not show, so the words give neither as the cause.
 const uncommittedLine = (s: BranchState, names: boolean, said: Said): string =>
   `- Not committed: ${
     isUnread(s.uncommitted) ? notRead(s.uncommitted, said, 'Not committed')
     : !s.uncommitted.length ? 'nothing'
-    : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : `, whose ${s.uncommitted.length === 1 ? 'name does' : 'names do'} not fit in this question`}`
+    : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : `, whose ${s.uncommitted.length === 1 ? 'name' : 'names'} this question does not show`}`
   }.`
 
 /**

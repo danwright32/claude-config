@@ -1384,7 +1384,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   it is 75 characters, where a sentence of ordinary words fits to about 115).
   Where the names of the uncommitted files fit in none of those forms, the branch question and
   the pull request question count them: the state line says how many files are not committed and
-  that their names do not fit, and the branch question's "Leave it as it is" says in one sentence
+  that the question does not show their names (true whether they are too long or hold a
+  character the dialog does not show), and the branch question's "Leave it as it is" says in one sentence
   that winding down does not wait on this session's files, not named there, while so many or
   fewer are uncommitted: the number of them this session wrote, which is smaller than the state
   line's where another session's files are uncommitted there too. It names what winding down does not wait on, since beside an open

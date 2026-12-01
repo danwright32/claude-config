@@ -782,7 +782,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const many = Array.from({ length: 5 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
     const reason = 'x'.repeat(MAX_REASON)
     const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state: { ...STATE, uncommitted: many, unpushed: 3, pr: { number: 40, state: 'CLOSED' } }, own: [], recommend: 'Clean it up', reason })
-    expect('question' in d && d.question).toContain('- Not committed: 5 files, whose names do not fit in this question.')
+    expect('question' in d && d.question).toContain('- Not committed: 5 files, whose names this question does not show.')
     // Past the dialog's cut in one sentence too, so in no form of it is every file named.
     const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 60 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
     expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units, and the dialog shows text whole only up to 1500; and as one sentence it is \d+ UTF-16 code units, which the dialog cuts at 2000$/)
@@ -1360,7 +1360,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
   test('40 files that do not fit are counted in the state and in the answer, and the answer covers that number and no name', () => {
     const files = long(40)
     const d = drawnFor({ ...STATE, uncommitted: files }, files)
-    expect(d.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
+    expect(d.question).toContain('- Not committed: 40 files, whose names this question does not show.')
     expect(leaveLine(d.question)).toBe(
       "Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. Winding down does not wait on this session's files, not named here, while 40 or fewer are uncommitted.",
     )
@@ -1425,9 +1425,16 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const files = long(3)
     expect(drawnFor({ ...STATE, uncommitted: files }, files).leaves).toEqual({ files, unnamed: 0 })
     const d = drawnFor({ ...STATE, uncommitted: [...files, 'theirs.md'] }, files)
-    expect(d.question).toContain('- Not committed: 4 files, whose names do not fit in this question.')
+    expect(d.question).toContain('- Not committed: 4 files, whose names this question does not show.')
     expect(leaveLine(d.question)).not.toContain('those')
     expect(d.leaves).toEqual({ files: [], unnamed: 3 })
+  })
+
+  test('a file counted because its name holds a character the dialog does not show is said to be not shown, never not to fit', () => {
+    const odd = `docs/zero${String.fromCodePoint(0x200b)}width.md`
+    const d = drawnFor({ ...STATE, uncommitted: [odd] }, [odd])
+    expect(d.question).toContain('\n- Not committed: 1 file, whose name this question does not show.\n')
+    expect(d.leaves).toEqual({ files: [], unnamed: 1 })
   })
 
   test('only the files this session wrote are covered, each by its name', () => {
@@ -1460,7 +1467,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const head = 'aaa1111bbb2222ccc3333ddd4444eee5555fff66'
     const d = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', head, branch: 'fix-31', branchState: { ...STATE, uncommitted: long(40) }, recommend: 'Merge it', reason: 'its checks pass' })
     if ('fault' in d) throw new Error(d.fault)
-    expect(d.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
+    expect(d.question).toContain('- Not committed: 40 files, whose names this question does not show.')
     expect(d.question.split('\n')[2]).toBe('- Pull request: #31, open at commit aaa1111, from the branch fix-31.')
     expect(d.leaves).toEqual({ head })
   })
@@ -1488,7 +1495,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const fits = pr(short(6))
     expect('question' in fits && shown(fits.question)).toEqual(short(6))
     const not = pr(long(40))
-    expect('question' in not && not.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
+    expect('question' in not && not.question).toContain('- Not committed: 40 files, whose names this question does not show.')
   })
 })
 
