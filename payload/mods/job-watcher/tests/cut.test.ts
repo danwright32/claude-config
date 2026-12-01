@@ -64,7 +64,7 @@ const stops = (register: unknown) => {
     // While set, the hook waits at `gateAt`: its read of who started what, with its first lines
     // run, or its very first read, which is then answered only once the wait is over.
     gate: undefined as Promise<void> | undefined,
-    gateAt: 'startedBy' as 'startedBy' | 'cutStops',
+    gateAt: 'startedBy' as 'startedBy' | 'cutStops' | 'stopRefusals',
     reached: () => {},
     notices: () => ((get('notices').value ?? []) as { text: string }[]).map(n => n.text),
     // Those of the notices that start a turn of this conversation when it is idle.
@@ -342,6 +342,57 @@ test('#3655: a hook cut twice running whose lines, finishing late, find nothing 
   await second.finish()
   expect(w.notices()).toEqual([WENT_AHEAD, 'The background job watcher finished checking agent "a background agent" (a1) after its stop had gone ahead unchecked: it held no background work it started.'])
   expect(w.beneath).toBe(0)
+})
+
+// The hook's last look at whether its stop was answered and its own write of the mark are two
+// steps, and a catch can answer between them. The write itself is then what must hold: it compares
+// the count it read as it started, and asks the hook's run whether a catch has started, in the
+// same change of the stored value.
+test("#3655: a hook that hung through one stop going ahead and a later one being refused takes nothing from that later refusal, though the count it finds is a mark again", async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  const { hook } = registered('classic.SubagentStop')
+  let open = () => {}
+  const reached = new Promise<void>(done => (w.reached = done))
+  w.gateAt = 'stopRefusals'
+  w.gate = new Promise<void>(done => (open = done))
+  const hung = hook(w.$, { hook_event_name: 'SubagentStop', agent_id: 'a1', background_tasks: [shell('mon1', 'gh run watch 99')] }, Object.assign(async () => ({}), { called: false }))
+  await reached
+  // Asked directly, so the hung run is told nothing: the count is all it has.
+  expect((await failed(w, 'a1', 'timeout')).block).toBeUndefined()
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  open()
+  await hung
+  // That refusal stands: the agent's next stop, cut again, goes ahead.
+  expect((await failed(w, 'a1', 'timeout')).block).toBeUndefined()
+})
+
+test("#3655: a hook about to take a mark off when its catch starts leaves it, so the catch, reading the mark after, lets the stop go ahead and never refuses twice running", async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  const { hook, caught } = registered('classic.SubagentStop')
+  const e = { hook_event_name: 'SubagentStop', agent_id: 'a1', background_tasks: [shell('mon1', 'gh run watch 99')] }
+  const next = Object.assign(async () => ({}), { called: false, error: { kind: 'timeout' } })
+  let openHook = () => {}
+  const hookWaits = new Promise<void>(done => (w.reached = done))
+  w.gateAt = 'stopRefusals'
+  w.gate = new Promise<void>(done => (openHook = done))
+  const late = hook(w.$, e, next)
+  await hookWaits
+  // The catch starts, and waits at its own read of the count while the hook's lines finish.
+  let openCatch = () => {}
+  const catchWaits = new Promise<void>(done => (w.reached = done))
+  w.gateAt = 'cutStops'
+  w.gate = new Promise<void>(done => (openCatch = done))
+  const answer = caught(w.$, e, next)
+  await catchWaits
+  openHook()
+  await late
+  openCatch()
+  expect((((await answer) ?? {}) as Stopped).block).toBeUndefined()
+  expect(w.notices()).toContain(WENT_AHEAD)
 })
 
 // The agent is gone when these are said, with nobody having checked what it left, so they are not
