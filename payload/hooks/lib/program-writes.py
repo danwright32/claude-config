@@ -420,7 +420,7 @@ def make(interpreter, shells, awks, senders):
         def named_certain(self, word, name, text):
             """Whether what this library reads a program as writing by its name may be believed of
             the command whose first word, worked out, is word and whose last part is name: the
-            gate's one judgement of that (system_program in lib/exact-output.py, with PATH named in
+            gate's one judgment of that (system_program in lib/exact-output.py, with PATH named in
             the text of a script on disk left out, as for cat and cp, since nothing here marks a file
             in a script on disk). A word the shell runs itself whatever PATH holds, written bare, is
             not looked for on PATH, so of those only a function or an alias of the name is asked:
@@ -433,7 +433,7 @@ def make(interpreter, shells, awks, senders):
             return self.named_doubt(word, name, text) is None
 
         def named_doubt(self, word, name, text):
-            """named_certain's judgement with its reason: None where the reading may be believed,
+            """named_certain's judgment with its reason: None where the reading may be believed,
             else why not, in system_doubt's words, for the refusal to name (not_the_systems).
             note_program asks it only after named_certain has said no, to word the refusal."""
             head = text.lstrip()
