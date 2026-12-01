@@ -804,17 +804,6 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
   return name === undefined ? undefined : `the command names ${name} somewhere other than as a setting on a git command itself, so the guard cannot tell which working folder git writes in`
 }
 
-// `misplaced` (#3337) is why what git itself writes on the line (a checkout or restore of paths, git
-// rm, git mv, which mod-kit's reader places from the command's words alone, asking git nothing) may
-// land somewhere other than where the reader placed it: the command names its repository or working
-// folder apart and git, asked with that naming, cannot say where its files land, or says a folder
-// that is not the one the words give. A repository can keep its own working folder in its settings
-// (core.worktree, as a submodule's does), and named by --git-dir or GIT_DIR alone its files land
-// there, not in the folder the command runs in (measured with git 2.51.1). So is a command that may
-// be told its repository or working folder from elsewhere in the call (toldElsewhere): for both,
-// and for a working folder named by a value it cannot follow, the reader hands on the path in the
-// folder the command runs in, as it did before #3337, so the guards that judge by that path judge
-// the calls they always did, and this guard holds rather than act on the guess.
 // #3990: the commands of a call as the guard looks for a git move in them. A command that only runs
 // other text (rules.ts runsBehind) gives way to the commands that text holds, read by mod-kit's
 // pipeline in the folder the command runs in and with the settings written in front of it, and each
@@ -948,6 +937,17 @@ const wordsSaid = (words: readonly string[]): string => {
 // (`rtk` before `err`), so the refusal shows the command as it was written.
 const wholeSaid = (c: RunCommand): string => wordsSaid([...(c.behind ?? []), ...c.words])
 
+// `misplaced` (#3337) is why what git itself writes on the line (a checkout or restore of paths, git
+// rm, git mv, which mod-kit's reader places from the command's words alone, asking git nothing) may
+// land somewhere other than where the reader placed it: the command names its repository or working
+// folder apart and git, asked with that naming, cannot say where its files land, or says a folder
+// that is not the one the words give. A repository can keep its own working folder in its settings
+// (core.worktree, as a submodule's does), and named by --git-dir or GIT_DIR alone its files land
+// there, not in the folder the command runs in (measured with git 2.51.1). So is a command that may
+// be told its repository or working folder from elsewhere in the call (toldElsewhere): for both,
+// and for a working folder named by a value it cannot follow, the reader hands on the path in the
+// folder the command runs in, as it did before #3337, so the guards that judge by that path judge
+// the calls they always did, and this guard holds rather than act on the guess.
 const movedTargets = async ($: EngineInterface, command: string, at: Where): Promise<{ targets: Target[]; restores: { word: string; path: string }[]; misplaced?: string }> => {
   const targets: Target[] = []
   const restores: { word: string; path: string }[] = []
