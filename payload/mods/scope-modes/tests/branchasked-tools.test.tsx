@@ -591,6 +591,36 @@ test("open_cleanup_branch asks in one sentence naming every file where the files
   expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: TWENTY, why: 'the reading belongs in the committed record' }])
 })
 
+// A file of the session's that becomes uncommitted while Dan reads the question is one he was not asked about.
+const LATE = 'late/added-while-the-question-was-open.md'
+for (const [form, files] of [
+  ['in lines', [READINGS, 'f1.md', 'f2.md']],
+  ['in one sentence', TWENTY],
+] as const)
+  test(`open_cleanup_branch, asking ${form}, records the files its question named and not a file that becomes uncommitted while Dan reads it, so the branch may not start beside that file (#3966)`, withDeps, async ($, on) => {
+    const { w, clock } = watched(on, onMainDirty({ dirtyFiles: [...files] }))
+    await startWrote($ as never, clock)
+    for (const [i, f] of [...files.slice(1), LATE].entries()) expect(await call($ as never, edit(`/repo/${f}`, `e${i}`))).toBe('ran')
+    await command($ as never, 'winddown')
+    // Dan's answer to whatever is asked, given once the late file is uncommitted too.
+    w.o.issueAnswers = new Proxy({} as Record<string, string>, {
+      getOwnPropertyDescriptor: () => ({ configurable: true, enumerable: true, value: '' }),
+      get: () => {
+        w.o.dirtyFiles = [...files, LATE]
+        return 'Open it (Recommended)'
+      },
+    })
+    expect(await call($ as never, cleanAsk())).toBe(
+      `Dan agreed: make the branch chore/readings now, with git switch -c chore/readings in /repo, commit only ${files.join(', ')} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`,
+    )
+    expect(w.asked.map(q => [q.includes('\n') ? 'in lines' : 'in one sentence', q.includes(LATE)])).toEqual([[form, false]])
+    expect(w.o.dirtyFiles).toEqual([...files, LATE])
+    expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: [...files], why: 'the reading belongs in the committed record' }])
+    expect(await call($ as never, bash('git switch -c chore/readings', 's1'))).toMatch(
+      / only, and late\/added-while-the-question-was-open\.md is uncommitted too\. /,
+    )
+  })
+
 test('asleep, the cleanup question in one sentence is noted as it would be asked, its recommendation said once (#3966)', withDeps, async ($, on) => {
   const { w, clock } = watched(on, onMainDirty({ ask: 'Open it', dirtyFiles: TWENTY }))
   await wroteTwenty($ as never, clock)
