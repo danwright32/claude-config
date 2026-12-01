@@ -46,8 +46,8 @@ public struct RunRecord: Equatable, Sendable {
       error = "could not start: \(why)"
     case .exited(let c, _, let stderr):
       code = Int(c)
-      let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty { error = trimmed }
+      let kept = KeptErrorOutput(stderr).text
+      if !kept.isEmpty { error = kept }
     case .timedOut:
       error = "timed out, and its process group was killed"
     }

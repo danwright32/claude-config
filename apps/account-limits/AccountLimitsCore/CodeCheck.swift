@@ -23,8 +23,9 @@ public enum CodeCheck: Equatable, Sendable {
     switch await runner.run(spec, timeout: .seconds(20)) {
     case .exited(0, let out, _):
       return out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .current : .behind
-    case .exited(_, _, let err):
-      return .unknown("git said: \(err.trimmingCharacters(in: .whitespacesAndNewlines))")
+    case .exited(let code, _, let err):
+      let said = err.trimmingCharacters(in: .whitespacesAndNewlines)
+      return .unknown(said.isEmpty ? "git failed with exit code \(code) and said nothing" : "git said: \(said)")
     case .couldNotStart(let why):
       return .unknown("git could not start: \(why)")
     case .timedOut:

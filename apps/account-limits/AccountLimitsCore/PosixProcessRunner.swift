@@ -131,7 +131,7 @@ public struct PosixProcessRunner: ProcessRunning {
     if timedOut { return .timedOut }
     // Without its status the run is not known to have succeeded, so it is never reported as exit 0.
     if let reapError {
-      return .exited(code: -1, stdout: out.text, stderr: err.text + "\nits exit status could not be read: \(reapError)")
+      return .exited(code: -1, stdout: out.text, stderr: err.text + "\n\(unreadStatusPrefix)\(reapError)")
     }
     let signal = status & 0x7f
     let code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
