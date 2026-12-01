@@ -478,7 +478,8 @@ for state in whole $BRF_BROKEN; do
     want_says "Checked 2 assets" "#3906 two readings file whole: control: and the check says what it checked"
   else
     want_says "/brf/$state/lib/two-base-readings.sh, which judges a push under each reading of its base" "#3906 two readings file $state: the refusal names the file"
-    want_says "claude-sync pull" "#3906 two readings file $state: the refusal says how to put the file back"
+    want_says "copying payload/hooks/lib/two-base-readings.sh over it from the clone claude-sync runs from" "#3906 two readings file $state: the refusal says how to put the file back"
+    want_silent_on "Reinstall the hooks with claude-sync pull" "#3906 two readings file $state: a pull, which can leave a file missing or changed here as it is, named as what puts it back"
     want_silent_on "public/dead.svg" "#3906 two readings file $state: a detector's finding from a check that cannot judge under each reading of the base"
     run_hook "$W_ALLOWED" "git push"
     want_code 2 "#3906 two readings file $state: a push the detector allows is refused too"

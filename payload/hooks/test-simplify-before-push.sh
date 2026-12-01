@@ -587,7 +587,11 @@ for state in whole $BRF_BROKEN; do
     want_code 0 "#3906 two readings file whole: control: a push the judge allows is allowed"
   else
     want_stderr "could not load .*/lib/two-base-readings\.sh" "#3906 two readings file $state: the refusal names the file"
-    want_stderr "claude-sync pull" "#3906 two readings file $state: the refusal says how to put the file back"
+    want_stderr "copying payload/hooks/lib/two-base-readings\.sh over it from the clone claude-sync runs from" "#3906 two readings file $state: the refusal says how to put the file back"
+    case "$ERR" in
+      *"Reinstall the hooks with claude-sync pull"*) fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the refusal names a pull, which can leave a file missing or changed here as it is, as what puts it back" ;;
+      *) pass=$((pass+1)) ;;
+    esac
     if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the judge was asked about a push the gate cannot judge under each reading of its base"; fi
     STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W_ALLOWED" "git push"
     want_code 2 "#3906 two readings file $state: a push the judge allows is refused too"

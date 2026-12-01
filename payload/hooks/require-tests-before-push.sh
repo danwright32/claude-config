@@ -158,7 +158,7 @@ HOOK_DIR="$TG_DIR"
   else
     case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; esac
   fi
-  echo "BLOCKED: require-tests-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_TEST_CHECK=1 <the same command>" >&2
+  echo "BLOCKED: require-tests-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Put the file back by copying payload/hooks/lib/two-base-readings.sh over it from the clone claude-sync runs from (~/claude-config-sync). A claude-sync pull can leave it as it is, since it takes a file missing or changed on this Mac for an edit made here. For this one command: SKIP_TEST_CHECK=1 <the same command>" >&2
   exit 2
 }
 # is_test / is_source: the file classifier, shared with simplify-before-push.sh so the two gates
