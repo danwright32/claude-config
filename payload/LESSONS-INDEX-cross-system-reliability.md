@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L881. Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
 - L880. Before changing a setting several projects share, enumerate every project reading it and watch each one's next run.
 - L879. A rerun of only the failed jobs never re-runs the passed ones, so put whatever is owed on the final outcome where a rerun reaches it.
 - L1040. A harness running generated input gives each run a time limit that kills its process group, or one endless input outlives it unseen.
