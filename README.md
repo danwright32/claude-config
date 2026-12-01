@@ -5171,11 +5171,15 @@ is not asked, fails, would be handed a path git printed in quotes, or names none
 and filters set here, every one found is covered as before, under a sentence saying that which
 one has to be unset is not known. One case of the last gets no command: where `git check-attr`
 gives the differing files one of git's own merge drivers (`merge=union`, `merge=binary`,
-`merge=text`, or `-merge`, which hands the file to the binary driver) and none set here,
+`merge=text`, `merge` with no value, which hands the file to the text driver, or `-merge`,
+which hands it to the binary driver) and none set here,
 unsetting what is set here would change nothing. The refusal then says so in one sentence, with
 the attribute as git gave it and each line that holds it in an attributes file git reads for
 those files (at most five, then how many more), or that the rule was not found in a file where
-it comes from a tree. A line is matched as text, so it may be a rule for another file.
+it comes from a tree. A line is matched as text, so it may be a rule for another file. Where a
+file has no merge attribute and `merge.default` names one of git's own drivers, the sentence
+names that setting, not an attribute, and says that unsetting a driver or a filter found here
+would change nothing.
 
 What a refusal says after its first line is in `lib/merge-refusal-words.sh`, which every gate
 that calls `ps_set_apart` loads after `lib/push-scope.sh`, and which `lib/push-changes.sh` loads

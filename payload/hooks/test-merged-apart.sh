@@ -791,6 +791,29 @@ own_case d12 "a merge driver no file uses, and a rule in .git/info/attributes th
 s_d13() { GEN_DRIVER=true gen_keys; printf 'lib/conf.js merge=union\n' > ../ga; git config attr.tree "$(printf '100644 blob %s\t.gitattributes\n' "$(git hash-object -w ../ga)" | git mktree)"; }
 all_case d13 "a merge driver no file uses, and the union driver named by attributes read from a tree" s_d13 0 \
   "*"$'\n'"$OWN_WORDS merge=union, which one of git's own merge drivers handles, by a rule that was not found in an attributes file here, so unsetting what was found here would change nothing."$'\n'"What to do: *"
+# The merge attribute set with no value hands the file to git's text driver, as merge=text does.
+# A merge setting makes the two merges differ here, because the text driver alone would not.
+s_d14() { GEN_DRIVER=true gen_keys; git config merge.conflictStyle diff3; printf 'lib/conf.js merge\n' > .gitattributes; }
+own_case d14 "a merge driver no file uses, a merge setting that changes the merge, and the merge attribute set with no value" s_d14 "merge with no value" ".gitattributes: lib/conf.js merge"
+# Where no attribute names a driver and merge.default names one of git's own, it is that setting
+# and not git check-attr that names it, and the sentence says so.
+s_d15() { GEN_DRIVER=true gen_keys; git config merge.default union; }
+all_case d15 "a merge driver no file uses, and merge.default naming git's union driver" s_d15 0 \
+  "*"$'\n'"No command is given, because none of the merge drivers and filters found here is used for those files: for a file git check-attr gives no merge attribute the setting merge.default names union, which one of git's own merge drivers handles, so unsetting a merge driver or a filter found here would change nothing."$'\n'"What to do: *"
+case "$(ask "$U_W" "${U_VARS[@]}")" in
+  *"git check-attr gives them"*|*"by a rule"*) no "#3939 d15: with merge.default naming git's union driver, the refusal does not say git check-attr gave the files that driver, nor name a rule" ;;
+  *) ok ;;
+esac
+# ours is not one of git's own merge drivers: with no driver registered under that name git uses
+# its text driver, as for any name nothing registers, and every one found is covered. A driver
+# registered under the name is the one the file uses, and the only one covered.
+s_d16() { GEN_DRIVER=true gen_keys; git config merge.conflictStyle diff3; printf 'lib/conf.js merge=ours\n' > .gitattributes; }
+all_case d16 "a merge driver no file uses, a merge setting that changes the merge, and merge=ours with no driver of that name" s_d16 2 \
+  "*"$'\n'"git check-attr merge filter names none of the merge drivers and filters found here for those files*"$'\n'"To unset the merge driver gen for one push*"
+s_d17() { GEN_DRIVER=true gen_keys; git config merge.ours.driver true; printf 'lib/conf.js merge=ours\n' > .gitattributes; }
+all_case d17 "a merge driver no file uses, and merge=ours with a driver registered under that name" s_d17 2 \
+  "*"$'\n'"$ONLY_WORDS*"$'\n'"To unset the merge driver ours for one push*"
+case "$(ask "$U_W" "${U_VARS[@]}")" in *"the merge driver gen"*) no "#3939 d17: no line says how to unset the merge driver gen, which no differing file uses" ;; *) ok ;; esac
 # A driver hands the merge of two merge bases to the driver its recursive key names, so that one
 # is covered with it.
 s_d07() { gen_keys; git config merge.gen.recursive other; git config merge.other.driver "$EVIL"; git config merge.third.driver "$EVIL"; gen_attr; }

@@ -420,19 +420,29 @@ ps__attr_named() {   # $1 = the files, one a line, as paths from the top of the 
 }
 
 # Where git check-attr gives the listed files one of git's own merge drivers (union, binary, text,
-# or binary through -merge), the sentence that says no command is given: the attribute as git
-# gave it, and the lines that hold it in the attributes files git reads for those files. A line
-# is matched as text, so it holds the attribute and may be a rule for another file. Nothing where
-# the files are given none of git's own.
+# text through the attribute set with no value, or binary through -merge), the sentence that says
+# no command is given: the attribute as git gave it, and the lines that hold it in the attributes
+# files git reads for those files. A line is matched as text, so it holds the attribute and may
+# be a rule for another file. Where a file has no merge attribute and merge.default names one of
+# git's own, the sentence names that setting, which is what names the driver. Nothing where the
+# files are given none of git's own.
 ps__own_rule_words() {   # $1 = what ps__attr_named printed  $2 = the files, one a line
-  local s a attrs="" said="" top d p f line list="" rules="" n=0 IFS=$' \t\n'
+  local s a attrs="" said="" dflt="" given="" what="what was found here" top d p f line list="" rules="" n=0 IFS=$' \t\n'
+  case $'\n'"$1"$'\n' in
+    *$'\n'merge.unspecified$'\n'*) dflt="$(git config --get merge.default 2>/dev/null)" || dflt="" ;;
+  esac
+  case "$dflt" in union|binary|text|set) ;; *) dflt="" ;; esac
   while IFS= read -r s; do
     case "$s" in
+      # Named by merge.default, not by an attribute: "set" there is a driver's name like any other.
+      "merge.$dflt") ;;
       merge.union|merge.binary|merge.text) attrs="$attrs merge=${s#merge.}"; said="${said:+$said and }merge=${s#merge.}" ;;
       merge.unset) attrs="$attrs -merge"; said="${said:+$said and }-merge" ;;
+      merge.set) attrs="$attrs merge"; said="${said:+$said and }merge with no value" ;;
     esac
   done <<< "$1"
-  [ -n "$attrs" ] || return 0
+  case "$dflt" in union|binary|text) ;; *) dflt="" ;; esac
+  [ -n "$attrs$dflt" ] || return 0
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
   if [ -n "$top" ]; then
     list="$top/.gitattributes"$'\n'
@@ -460,7 +470,13 @@ ps__own_rule_words() {   # $1 = what ps__attr_named printed  $2 = the files, one
   if [ "$n" -gt 5 ]; then rules="by a rule in an attributes file ($rules; and $((n-5)) more such lines)"
   elif [ "$n" -gt 0 ]; then rules="by a rule in an attributes file ($rules)"
   else rules="by a rule that was not found in an attributes file here"; fi
-  printf '%s\n' "No command is given, because none of the merge drivers and filters found here is used for those files: git check-attr gives them $said, which one of git's own merge drivers handles, $rules, so unsetting what was found here would change nothing."
+  [ -n "$said" ] && given="git check-attr gives them $said, which one of git's own merge drivers handles, $rules"
+  if [ -n "$dflt" ]; then
+    given="${given:+$given, and }for a file git check-attr gives no merge attribute the setting merge.default names $dflt, which one of git's own merge drivers handles"
+    # merge.default is itself among what was found here, and unsetting it would change the merge.
+    what="a merge driver or a filter found here"
+  fi
+  printf '%s\n' "No command is given, because none of the merge drivers and filters found here is used for those files: $given, so unsetting $what would change nothing."
 }
 
 # The commands, or why there are none, for each merge driver and filter set here that the listed
