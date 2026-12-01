@@ -157,7 +157,7 @@ mkdir -p "$S/apps/Lost.app.previous"; printf 'v0\n' > "$S/apps/Lost.app.previous
 fn al_swap "$S/apps/Lost.app"
 exits "a swap with no new copy and only a copy left aside is refused" 1 "$rc" "$out"
 same "the copy left aside is still there" "v0" "$(cat "$S/apps/Lost.app.previous/v" 2>/dev/null)"
-# In the three swaps below the move of the new copy fails, and every other move works.
+# The mv defined beside a swap below fails only for the move of the new copy, and works for every other.
 fn al_stage "$S/built.app" "$S/apps/Lost.app"
 out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Lost.app" 2>&1)"; rc=$?
 exits "a new copy that cannot be put in place is refused" 1 "$rc" "$out"
