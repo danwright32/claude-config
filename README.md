@@ -6633,8 +6633,10 @@ dash in front, and a file `source` is handed by a pattern (`source pos*.sh`,
 `source -- -pos*.sh`, and `source -pos*.sh`, which zsh runs since its `source` reads no
 option) is read too, which no pattern there was before. A pattern after `<` is
 read for every file it matches, since zsh feeds the program each one in turn (`bash < -?.sh`
-ran both files the pattern names; bash stops at more than one match). A pattern glued to `<`
-(`bash <pos*.sh`) is still not read, with or without a dash. Not covered, each measured on
+ran both files the pattern names; bash stops at more than one match). A pattern glued to the
+`<` (`bash <pos*.sh`, `bash 0<-?.sh`) is read as one written apart from it is (`fed_apart`),
+with or without a dash: only after a `<` or `0<` of the input, and never a pattern in quotes,
+which the shell hands on as written. Not covered, each measured on
 2026-11-25 as run and as allowed where the file posts: `sitecustomize.py` and
 `usercustomize.py` in a folder `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`),
 `BASH_ENV`, `ENV` for a shell given `-i`, and `.zshenv` in the folder `ZDOTDIR` names

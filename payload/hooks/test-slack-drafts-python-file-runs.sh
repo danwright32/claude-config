@@ -1375,6 +1375,79 @@ done
 h_pair "a fed pattern with no dash in it, where the last match of three posts" "cd fed3n3600 && bash < ?.sh" "cd fed3ncalm3600 && bash < ?.sh"
 h_run "cd fed3n3600 && wc -l < ?.sh"
 allowed "#3600 that pattern fed to a program that runs nothing from its input passes"
+# A pattern glued to the < is filled in as one written apart from it is: zsh fed the program every
+# match, and bash the file where there is one match (measured with stand in scripts).
+h_pair "a fed pattern glued to the <, where the last match of three posts" "cd fed3n3600 && bash <?.sh" "cd fed3ncalm3600 && bash <?.sh"
+h_pair "a dash named fed pattern glued to the <" "cd fed3c3600 && bash <-?.sh" "cd fed3calm3600 && bash <-?.sh"
+h_pair "that glued pattern where the middle match of three posts" "cd fed3b3600 && bash <-?.sh" "cd fed3calm3600 && bash <-?.sh"
+h_pair "that glued pattern where the first match of three posts" "cd fed3a3600 && bash <-?.sh" "cd fed3calm3600 && bash <-?.sh"
+h_pair "the glued pattern after 0<" "cd fed3c3600 && bash 0<-?.sh" "cd fed3calm3600 && bash 0<-?.sh"
+h_pair "the glued pattern with no space before the < either" "cd fed3n3600 && bash<?.sh" "cd fed3ncalm3600 && bash<?.sh"
+h_pair "a glued pattern that matches one file" "cd fed3c3600 && bash <-[c].sh" "cd fed3calm3600 && bash <-[c].sh"
+h_pair "the glued pattern spelled with braces" "cd fed3n3600 && bash <{c,a}.sh" "cd fed3ncalm3600 && bash <{c,a}.sh"
+h_pair "the glued pattern with a folder in it" "bash <fed3n3600/?.sh" "bash <fed3ncalm3600/?.sh"
+h_pair "the glued pattern after another redirection" "cd fed3n3600 && bash 2>/dev/null <?.sh" "cd fed3ncalm3600 && bash 2>/dev/null <?.sh"
+h_pair "the glued pattern fed to a shell behind env" "cd fed3n3600 && env bash <?.sh" "cd fed3ncalm3600 && env bash <?.sh"
+printf '%s\n' 'cd fed3n3600 && bash <?.sh' > "$H/runfedg3600.sh"
+printf '%s\n' 'cd fed3ncalm3600 && bash <?.sh' > "$H/runfedgcalm3600.sh"
+h_pair "the glued pattern in a shell script on disk" "zsh runfedg3600.sh" "zsh runfedgcalm3600.sh"
+for ext in py js pl rb; do
+  mkdir -p "$H/fed${ext}3600" "$H/fed${ext}calm3600"
+  post="$H/post.$ext"
+  calm="$H/calm.$ext"
+  if [ "$ext" = py ]; then
+    post="$H/posts.py"
+    calm="$H/quiet.py"
+  fi
+  for f in a b c; do
+    cp "$calm" "$H/fed${ext}calm3600/$f.$ext"
+    cp "$calm" "$H/fed${ext}3600/$f.$ext"
+  done
+  cp "$post" "$H/fed${ext}3600/c.$ext"
+done
+h_run "python3 <?.py" "$H/fedpy3600"
+read_refused "#3600 a glued pattern fed to python3, where the last match of three posts, is refused"
+h_run "python3 <?.py" "$H/fedpycalm3600"
+allowed "#3600 a glued pattern fed to python3, where nothing it runs posts, passes"
+h_run "node <?.js" "$H/fedjs3600"
+read_refused "#3600 a glued pattern fed to node, where the last match of three posts, is refused"
+h_run "node <?.js" "$H/fedjscalm3600"
+allowed "#3600 a glued pattern fed to node, where nothing it runs posts, passes"
+h_run "perl <?.pl" "$H/fedpl3600"
+read_refused "#3600 a glued pattern fed to perl, where the last match of three posts, is refused"
+h_run "perl <?.pl" "$H/fedplcalm3600"
+allowed "#3600 a glued pattern fed to perl, where nothing it runs posts, passes"
+h_run "ruby <?.rb" "$H/fedrb3600"
+read_refused "#3600 a glued pattern fed to ruby, where the last match of three posts, is refused"
+h_run "ruby <?.rb" "$H/fedrbcalm3600"
+allowed "#3600 a glued pattern fed to ruby, where nothing it runs posts, passes"
+# What is not a pattern fed on the input stays as it was, in a folder where the first match posts:
+# a pattern in quotes names no file, a here string and a heredoc's end word are text, a process
+# substitution is a command's output, and a redirection of another descriptor or of the output
+# feeds nothing.
+mkdir -p "$H/fed3na3600"
+cp "$IP/post.sh" "$H/fed3na3600/a.sh"
+cp "$IP/calm.sh" "$H/fed3na3600/b.sh"
+cp "$IP/calm.sh" "$H/fed3na3600/c.sh"
+h_pair "a glued fed pattern with no dash in it, where the first match of three posts" "cd fed3na3600 && bash <?.sh" "cd fed3ncalm3600 && bash <?.sh"
+h_run "cd fed3na3600 && bash <'?.sh'"
+allowed "#3600 a glued pattern in quotes, which the shell hands on as written, is not filled in"
+h_run "cd fed3na3600 && bash <<?.sh
+echo hi
+?.sh"
+allowed "#3600 a heredoc whose end word looks like a pattern is not read as a pattern fed with <"
+h_run "cd fed3na3600 && bash 3<?.sh"
+allowed "#3600 a pattern glued to the redirection of another descriptor is not read as fed on the input"
+h_run "cd fed3na3600 && bash >?.sh"
+allowed "#3600 a pattern glued to an output redirection is not read as fed on the input"
+# A here string and a process substitution were refused as input the gate cannot read, and still
+# are, in those words: neither is read as files that post.
+h_run "cd fed3na3600 && bash <<<?.sh"
+says "#3600 a here string that looks like a pattern stays a check that could not be made" "REFUSED: the gate could not check"
+h_run "cd fed3na3600 && bash <(cat ?.sh)"
+says "#3600 a process substitution holding a pattern stays a check that could not be made" "REFUSED: the gate could not check"
+h_run "cd fed3n3600 && wc -l <?.sh"
+allowed "#3600 the glued pattern fed to a program that runs nothing from its input passes"
 # source runs the first file a pattern matches and hands it the rest. Every match is read, and a
 # later one that posts is refused as a check that could not be made: the first was not seen to
 # run what it is handed.
