@@ -952,6 +952,10 @@ def make(py_nodes, unknown_dir):
                     reason = value and self.script(
                         value, d, depth, False, "py",
                         f"the file {value}, which PYTHONSTARTUP has python3 run first when it is given -i,")
+                    if reason and not self.py_startup_runs(words if runs else ()):
+                        return self.unseen_run(
+                            f"{reason}; python3 runs that file only where it is started with -i and nothing "
+                            "else to run, and the gate could not tell whether this command starts one that way")
                     if reason:
                         return reason
                 else:
@@ -967,9 +971,37 @@ def make(py_nodes, unknown_dir):
                 reason = self.imports(PY_WARNED, None, here, f"import {mod}", "py")
                 if reason and not python and any(u in reason for u in self.unfollowed[noted:]):
                     del self.unfollowed[noted:]  # no module the gate found: left to the Python that looks
+                elif reason and self.py_only_beside(mod, here):
+                    return self.unseen_run(
+                        f"{reason}; python3 looks for a warning class's module in the folders PYTHONPATH names "
+                        "and in its own libraries, never in the folder the command runs in, and the gate found "
+                        "this one only there")
                 elif reason:
                     return reason
             return None
+
+        def py_startup_runs(self, words):
+            """Whether the command's own program is a python3 given -i and nothing to run, the one
+            way it was measured to run the file PYTHONSTARTUP names (WHAT RUNS WITHOUT BEING
+            NAMED above). words are the command's, past its assignments."""
+            interp = self.py_cmd.get("interp")
+            if not words or not interp or words[0] != interp:
+                return False
+            kind, at, _, _, _, _, inspect = self.py_cmdline(list(words))
+            return bool(inspect) and kind == "input" and at is None
+
+        def py_only_beside(self, mod, here):
+            """Whether the module mod stands in the folder the command runs in and in no folder
+            its PYTHONPATH names. python3 imports a warning class's module before that folder is
+            on its path (measured: it prints "Invalid -W option ignored"), so one found only
+            there is not one the gate saw it import. A package with no __init__.py is not looked
+            for, and reads as found elsewhere."""
+            top = mod.split(".")[0]
+
+            def holds(folder):
+                return self.is_file(os.path.join(folder, top + ".py")) or \
+                    self.is_file(os.path.join(folder, top, "__init__.py"))
+            return holds(here) and not any(holds(p) for p in self.py_cmd.get("path") or ())
 
         def py_own_reading(self, name, words, text, here, judge, fed=None):
             """The reason a Python command posts when it is read as python3 itself reads its

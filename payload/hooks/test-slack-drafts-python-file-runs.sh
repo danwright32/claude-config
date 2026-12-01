@@ -1317,6 +1317,38 @@ allowed "#3600 that pattern in quotes, which the shell hands on as written, name
 h_run "bash -send*.sh calm3600.sh"
 allowed "#3600 that pattern where the shell still reads its options is not read as a file"
 
+# A refusal claims a post only where the gate saw the command run what posts. python3 runs the file
+# PYTHONSTARTUP names only when it is given -i and nothing to run, and imports a warning class's
+# module from PYTHONPATH and its own libraries, never from the folder the command runs in (both
+# measured): each stays refused, as a check that could not be made.
+h_run "PYTHONSTARTUP=startup3600.py python3 -i"
+says "#3600 a file PYTHONSTARTUP names before python3 -i, which runs it, is refused as a post" "this command posts"
+h_run "PYTHONSTARTUP=startup3600.py python3 quiet.py"
+read_refused "#3600 a file PYTHONSTARTUP names before python3 given a script stays refused"
+says "#3600 and that refusal says the check could not be made, since python3 runs no startup file there" "could not check"
+says "#3600 and says when python3 runs that file" "only where it is started with -i and nothing else to run"
+h_run "PYTHONSTARTUP=startup3600.py python3 -i quiet.py"
+says "#3600 the same before python3 given -i and a script says the check could not be made" "could not check"
+h_run "PYTHONSTARTUP=startnoext3600 mytool3600 go"
+says "#3600 the same in front of a console script says the check could not be made" "could not check"
+h_run "PYTHONPATH=. PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 a PYTHONWARNINGS module in a folder PYTHONPATH names is refused as a post" "this command posts"
+h_run "PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+read_refused "#3600 a PYTHONWARNINGS module found only in the folder the command runs in stays refused"
+says "#3600 and that refusal says the check could not be made, since python3 does not look there" "could not check"
+says "#3600 and says where python3 looks" "never in the folder the command runs in"
+h_run "PYTHONWARNINGS=error::herecalm.Loud python3 quiet.py"
+allowed "#3600 the same where that module posts nothing passes"
+# The note on a dash named file says where the word stood: a package a launcher runs is handed
+# every word after it, and none of them followed --, a lone dash or a script.
+mkdir -p "$H/optfx3600"
+cp "$IP/post.sh" "$H/optfx3600/--flag"
+h_run "cd optfx3600 && npx prettier --flag ."
+read_refused "#3600 a package runner handed a word that names a posting file with a leading dash is refused"
+says "#3600 and the note says the word is an argument the package is handed" "is an argument it is handed"
+h_run "bash -- -sends3600.sh"
+says "#3600 and the note on a script after -- still says where that word stood" "after --, a lone - or its script"
+
 echo
 
 echo "passed: $pass, failed: $fail"
