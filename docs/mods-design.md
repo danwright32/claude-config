@@ -6051,7 +6051,7 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   and `lfs.extension.<name>.clean` and `.smudge`, and `hook.<name>.command`, which a later git
   runs as a hook. Two rules (`plain` in `givesGitSettings`, and `givesGitProgram`).
   Before a word the guard does not know, such a setting holds the command whatever the program
-  is. Before any word, git's own included, it holds where the setting names git in any capitals,
+  is. Before any word, git's own included, it holds where what it names holds git in any capitals,
   holds a value a shell fills in or works out, or names a variable the command does not set
   (`--config-env=core.pager=PAGER`), and so does a setting whose own name cannot be read
   (`-c "$SETTING"`); the same in the text eval runs and in a shell alias. A program written out
@@ -6066,8 +6066,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   (`git -c core.pager="less -p '^(commit|diff --git)'" log -p`); a value a shell fills in
   (`git -c core.sshCommand="ssh -i $HOME/.ssh/id_ed25519" fetch`,
   `git -c core.hooksPath="$PWD/hooks" commit`, `git -c core.editor="$EDITOR" commit`, a helper
-  that holds `$TOKEN` or `$@`); and a setting whose own name holds git after its section
-  (`filter.git-crypt.smudge`), where the refusal says the word is in the name.
+  that holds `$TOKEN` or `$@`). A setting's own name is not searched for the word: git runs no
+  part of a name, so `git -c filter.git-crypt.smudge=cat status`,
+  `git -c diff.git-crypt.textconv=cat diff` and
+  `git -c credential.https://git.example.com.helper=store fetch` run, and
+  `git -c filter.git-crypt.smudge='git-crypt smudge' status` is held for its value.
 - **A setting that holds an address is judged by the address.** `remote.<name>.url`,
   `remote.<name>.pushurl`, `submodule.<name>.url`, and `url.<address>.insteadOf` and
   `.pushInsteadOf`, which carry the address in their middle part (`ADDRESS_SETTINGS`), name no

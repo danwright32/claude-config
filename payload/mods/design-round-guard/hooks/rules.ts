@@ -5473,11 +5473,11 @@ const settingsGiven = (words: readonly string[], lead: number): { option: '-c' |
 
 /**
  * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
- * or `--config-env` setting whose value git runs (namesProgram) where the setting names git, holds
- * a value a shell fills in or works out, or sits in a variable the command does not set, so the
+ * or `--config-env` setting whose value git runs (namesProgram) where that value holds git, holds
+ * what a shell fills in or works out, or sits in a variable the command does not set, so the
  * program may be a git command the guard never reads; the setting that names a remote's helper
  * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
- * address holds `::` or cannot be read, or holds git beside a setting on the same command that
+ * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting on the same command that
  * names or allows a transport; and a setting whose own name it cannot read. Undefined where the
  * command gives none of those: a program written out that names no git runs as it would from
  * git's files, and so does an ordinary address with no transport named beside it. `lead` is how
@@ -5518,10 +5518,8 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
     // git runs `git-remote-<value>` for the remote and hands it the remote's address.
     if (settingShape(key) === 'remote.*.vcs') return `${named}, and git runs the helper program of that name (\`git-remote-${value}\`) with the remote's address, which the guard does not read`
     // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
+    // Judged by the value alone: git runs no part of a setting's name (`filter.git-crypt.smudge`).
     if (/\bgit\b/i.test(value)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
-    // Held on the later parts of the name as well, out of caution. A section's own name
-    // (`git-p4`) says nothing of what the setting names.
-    if (/\bgit\b/i.test(key.slice(key.indexOf('.') + 1))) return `${named}, and the setting's own name holds git, so the guard cannot rule out that it runs a git command it does not read`
   }
   return undefined
 }

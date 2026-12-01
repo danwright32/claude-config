@@ -11433,10 +11433,12 @@ the line after which git cannot be asked about the word (anything but `cd`, a re
 of named paths, and also a read that writes a file through a redirect, which may be a file git
 reads its settings from), or git unable to answer; a `-c` or `--config-env` setting that names a
 program for git to run (`core.fsmonitor`, `core.pager`, `core.editor`, a hooks folder, a helper)
-holds the command whatever its word, git's own included, where the setting names git, holds a
+holds the command whatever its word, git's own included, where what it names holds git, holds a
 value a shell fills in, or cannot be read, told to run without it
 (`git -c core.fsmonitor='git merge x' status` lands a merge), while a program written out that
-names no git runs before a word of git's own (`git -c core.pager=cat log`); a setting that holds
+names no git runs before a word of git's own (`git -c core.pager=cat log`), whatever the
+setting's own name holds, no part of which git runs (`git -c filter.git-crypt.smudge=cat
+status`); a setting that holds
 an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held only where the address holds
 `::`, which is how one names a program for git to run (`ext::`), or cannot be read, and an
 ordinary one runs (`git -c remote.origin.url=https://github.com/o/r.git fetch`); the guard knows

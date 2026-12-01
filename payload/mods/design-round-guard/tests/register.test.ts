@@ -1487,8 +1487,8 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ["git -c lfs.extension.x.smudge='git merge other-branch' status", `(-c lfs.extension.x.smudge) ${NAMES}`, GIT],
     ["git -c hook.x.command='git merge other-branch' commit --allow-empty", `(-c hook.x.command) ${NAMES}`, GIT],
     ["git -c git-p4.port='rsh:git merge other-branch' p4 sync", `(-c git-p4.port) ${NAMES}`, GIT],
-    // The word git in a setting's own name is held too, and said to be in the name.
-    ['git -c filter.git-crypt.smudge=cat status', `(-c filter.git-crypt.smudge) ${NAMES}`, "and the setting's own name holds git, so the guard cannot rule out that it runs a git command it does not read"],
+    // A setting whose own name holds git is held by what it names, like any other.
+    ["git -c filter.git-crypt.smudge='git-crypt smudge' status", `(-c filter.git-crypt.smudge) ${NAMES}`, GIT],
     ["FSM='git merge other-branch #' git --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
     ['git --config-env=core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
     ['git --config-env core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
@@ -1561,6 +1561,16 @@ test('#3990: a setting that names a program for git to run is held before any wo
     'git -c svn.authorsProg=./authors.sh status',
     'git -c help.browser=open help -w log',
     'git -c git-p4.port=perforce:1666 p4 sync',
+    // No part of a setting's name is run, so the word git in the name holds nothing.
+    'git -c filter.git-crypt.smudge=cat status',
+    'git -c filter.git-crypt.smudge=cat -c filter.git-crypt.clean=cat checkout -- docs/notes.md',
+    'git -c filter.GIT-crypt.smudge=cat status',
+    'git -c diff.git-crypt.textconv=cat diff',
+    'git -c diff.git.textconv=cat diff',
+    'git -c merge.git-merge.driver=true status',
+    'git -c mergetool.git-mediate.cmd=true mergetool',
+    'git -c credential.https://git.example.com.helper=store fetch',
+    'git -c credential.git@github.com.helper=store fetch',
     // An ordinary address names git and is no program.
     'git -c url."https://github.com/".insteadOf="git@github.com:" fetch',
     'git -c url."git@github.com:".insteadOf="https://github.com/" submodule update --init',
