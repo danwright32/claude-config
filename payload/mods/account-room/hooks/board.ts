@@ -143,10 +143,12 @@ export const judgment = (a: Account, now: number): Judgment => {
 /** Whether an account has room, by the one judgment. */
 export const hasRoom = (a: Account, now: number): boolean => judgment(a, now).kind === 'room'
 
-type Standing = 'use-first' | 'room' | 'never-read' | 'at-limit' | 'stale'
-const GROUP: Record<Standing, number> = { 'use-first': 0, room: 1, 'never-read': 2, 'at-limit': 3, stale: 4 }
+// A row's group is one thing and its use first flag another, so an account with a limit never read
+// can be flagged without leaving its group.
+type Group = 'room' | 'never-read' | 'at-limit' | 'stale'
+const GROUP: Record<Group, number> = { room: 0, 'never-read': 1, 'at-limit': 2, stale: 3 }
 
-type Ranked = { row: Row; standing: Standing; useFirstReset: number }
+type Ranked = { row: Row; group: Group; useFirst: boolean; useFirstReset: number }
 
 const rank = (a: Account, input: BoardInput, now: number): Ranked => {
   const r = a.reading
@@ -165,7 +167,9 @@ const rank = (a: Account, input: BoardInput, now: number): Ranked => {
   const weekUsed = usedOf(r?.[USE_FIRST_WINDOW], now)
   const soon = weekReset !== null && weekReset > now && weekReset - now <= USE_FIRST_WITHIN_MS && weekUsed !== undefined && weekUsed < USE_FIRST_UNDER
   const inUse = input.inUse !== null && a.id === input.inUse
-  const standing: Standing = judged.kind === 'stale' ? 'stale' : judged.kind === 'at-limit' ? 'at-limit' : judged.kind === 'unread' || neverRead ? 'never-read' : soon ? 'use-first' : 'room'
+  const group: Group = judged.kind === 'stale' ? 'stale' : judged.kind === 'at-limit' ? 'at-limit' : neverRead ? 'never-read' : 'room'
+  // Judged on the limits that were read, as room is: a limit with no figure does not stop the flag.
+  const useFirst = judged.kind === 'room' && soon
   const nickname = own(input.nicknames.names, a.id) ? (input.nicknames.names[a.id]?.name ?? null) : (a.nickname ?? null)
   const room = roomOf(a, now)
   return {
@@ -174,14 +178,15 @@ const rank = (a: Account, input: BoardInput, now: number): Ranked => {
       name: nameOf({ ...a, nickname }),
       room: room ?? null,
       inUse,
-      useFirst: !inUse && standing === 'use-first',
+      useFirst: !inUse && useFirst,
       atLimit,
       neverRead,
       stale,
       notReadSince: judged.kind === 'stale' ? judged.since : null,
       cells,
     },
-    standing,
+    group,
+    useFirst,
     useFirstReset: weekReset ?? Infinity,
   }
 }
@@ -192,17 +197,21 @@ const byName = (a: Row, b: Row) => cmp(a.name.toLowerCase(), b.name.toLowerCase(
 // No read time takes part, so a newer reading of the same figures never moves a row.
 const order = (a: Ranked, b: Ranked): number => {
   if (a.row.inUse !== b.row.inUse) return a.row.inUse ? -1 : 1
-  if (a.standing !== b.standing) return GROUP[a.standing] - GROUP[b.standing]
-  if (a.standing === 'use-first' && a.useFirstReset !== b.useFirstReset) return a.useFirstReset - b.useFirstReset
-  if (a.standing === 'room' && a.row.room !== b.row.room) return (b.row.room ?? -Infinity) - (a.row.room ?? -Infinity)
+  if (a.group !== b.group) return GROUP[a.group] - GROUP[b.group]
+  if (a.group === 'room' || a.group === 'never-read') {
+    if (a.useFirst !== b.useFirst) return a.useFirst ? -1 : 1
+    if (a.useFirst && a.useFirstReset !== b.useFirstReset) return a.useFirstReset - b.useFirstReset
+    if (!a.useFirst && a.row.room !== b.row.room) return (b.row.room ?? -Infinity) - (a.row.room ?? -Infinity)
+  }
   return byName(a.row, b.row)
 }
 
 /**
- * Every account as a row, in order: the account in use; accounts to use first, the soonest weekly
- * reset first; accounts with room on every limit, the most room first; accounts with a limit never
- * read; accounts at a limit; accounts not read for more than STALE_MS. Rows otherwise equal are in
- * name order.
+ * Every account as a row, in order: the account in use; accounts with room on every limit;
+ * accounts with a limit never read; accounts at a limit; accounts not read for more than STALE_MS.
+ * Each of the first two groups runs the same way: accounts to use first, the soonest weekly reset
+ * first, then the most room first, on the limits that were read. Rows otherwise equal are in name
+ * order.
  */
 export const board = (input: BoardInput, now: number): Board => ({
   at: now,

@@ -6211,11 +6211,17 @@ Where this differs from the entries above, this wins.
   at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
   The card offers only an account with room by that judgment, and asks one thing more of it: more
   room than the account in use on each limit that raised the card. A limit with no figure is not
-  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone. The
-  board ranks an account with a limit never read below the accounts with room on every limit, and
-  nothing reads a Fable week yet, so until the lookups exist every account that has figures and is
-  at no limit is in that one group: none is flagged to use first, and they are in name order, not
-  most room first. Accounts at a limit and accounts not read for 8 days still sit below them.
+  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone.
+- **The board's order with a limit never read** (`rank` and `order` in `hooks/board.ts`). An
+  account with a limit that has no figure is still "a limit never read": it says so, and it sits
+  below every account with room on every limit and above the accounts at a limit. Inside that
+  group the order is the one the accounts with room have: accounts to use first, the soonest
+  weekly reset first, then the most room first, then name. Room and the use first flag are judged
+  on the limits that were read, so an account whose week resets within 24 hours under half used is
+  flagged even when another of its limits has no figure, and it leads its own group and is not
+  lifted into the one above. An account with no figure at all is never flagged. Nothing reads a
+  Fable week yet, so until the lookups exist every account read in the last 8 days and at no limit
+  is in that group, shown with the Fable week never read, and ranked most room first.
 - **The no room card's wording**, none of it drawn in a design round and all of it open to Dan
   changing. The lead says "No other account has room" only when no other account has room by that
   judgment. When one has room and no more of it than this account, it says "No other account has
