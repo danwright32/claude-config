@@ -1355,8 +1355,14 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             more, unread = self.patterned([words[0], words[at]], d, False, True)
             if unread:
                 return unread
-            for found in more[1:] if more[1:] != [words[at]] else ():
+            for n, found in enumerate(more[1:] if more[1:] != [words[at]] else ()):
                 reason = read("./" + found if found.startswith("-") else found)
+                if reason and n:
+                    # Not the file the builtin reads: it stays refused, as a check not made.
+                    return self.unseen_run(
+                        f"{reason}; {words[0]} runs the first file the pattern matches and hands it the "
+                        "rest, this one among them, and the gate did not check whether the first runs "
+                        "what it is handed")
                 if reason:
                     return reason
             return None

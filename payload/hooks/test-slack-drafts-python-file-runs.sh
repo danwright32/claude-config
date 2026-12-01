@@ -1369,6 +1369,20 @@ done
 h_pair "a fed pattern with no dash in it, where the last match of three posts" "cd fed3n3600 && bash < ?.sh" "cd fed3ncalm3600 && bash < ?.sh"
 h_run "cd fed3n3600 && wc -l < ?.sh"
 allowed "#3600 that pattern fed to a program that runs nothing from its input passes"
+# source runs the first file a pattern matches and hands it the rest. Every match is read, and a
+# later one that posts is refused as a check that could not be made: the first was not seen to
+# run what it is handed.
+h_run "cd fed2b3600 && source -- -?.sh"
+read_refused "#3600 a sourced pattern whose second match posts is refused, every match being read"
+says "#3600 and that refusal says the check could not be made" "REFUSED: the gate could not check"
+says "#3600 and says what source does with the later matches" "runs the first file the pattern matches and hands it the rest"
+h_run "cd fed3n3600 && source ?.sh"
+read_refused "#3600 a sourced pattern with no dash in it whose third match posts is refused"
+says "#3600 and that refusal says the check could not be made too" "REFUSED: the gate could not check"
+h_run "cd fed2a3600 && source -- -?.sh"
+says "#3600 a sourced pattern whose first match posts is refused as a post" "REFUSED: this command posts"
+h_run "cd fed2calm3600 && source -- -?.sh"
+allowed "#3600 a sourced pattern whose matches post nothing passes"
 
 # A refusal claims a post only where the gate saw the command run what posts. python3 runs the file
 # PYTHONSTARTUP names only when it is given -i and nothing to run, and imports a warning class's
