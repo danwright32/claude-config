@@ -1576,6 +1576,64 @@ test('#3990: a setting that names a program for git to run is held before any wo
   expect(w.ran.length).toBe(runs.length)
 })
 
+// Alone, git takes an address with no `<transport>::` in front as a path or a host. Beside
+// `remote.<name>.vcs=ext`, or an `ext:` the command puts in front of it, git runs it as a command
+// where the ext transport is allowed (measured with git 2.51.1 and a program that calls no git).
+test('#3990: an address in a setting that holds git is held beside a transport on the same command, and a helper named for a remote is held', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  const ADDRESS = 'that names an address for git to reach'
+  const BESIDE = 'and the address holds git, and the same command names or allows a transport ('
+  const MAY_RUN = 'which may have git run an address as a command, so it may run a git command the guard does not read'
+  const HELPER = 'that names a program for git to run, and git runs the helper program of that name (`git-remote-'
+  const wrong: string[] = []
+  for (const [command, ...parts] of [
+    ["git -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`) with the remote's address, which the guard does not read`],
+    ["git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c protocol.allow=always -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.pushurl='git merge other-branch' push o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c remote.o.url='git merge other-branch' -c remote.o.vcs=ext fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c remote.o.vcs)`, MAY_RUN],
+    ['git -c remote.o.vcs=ext fetch o', `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ['git -c remote.o.vcs=foo fetch o', `(-c remote.o.vcs) ${HELPER}foo\`)`],
+    ['git -c Remote.o.VCS=foo status', `(-c Remote.o.VCS) ${HELPER}foo\`)`],
+    ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.ext:.insteadOf)`, MAY_RUN],
+    ["git -c remote.o.url='e:git merge other-branch' -c url.ext:.insteadOf=e fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.ext:.insteadOf)`, MAY_RUN],
+    ["git -c url.EXT:.insteadOf=e -c remote.o.pushurl='e:git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${BESIDE}-c url.EXT:.insteadOf)`, MAY_RUN],
+    ["git -c url.fd:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.fd:.insteadOf)`, MAY_RUN],
+    ["git -c url.e.insteadOf=ext: -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.e.insteadOf)`, MAY_RUN],
+    ["git -c protocol.ext.allow=always -c submodule.s.url='git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${BESIDE}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c protocol.allow=always -c url.x.insteadOf='git merge other-branch' status", `(-c url.x.insteadOf) ${ADDRESS}`, `${BESIDE}-c protocol.allow)`, MAY_RUN],
+    ["git -c protocol.allow=always -c 'url.git merge other-branch.pushInsteadOf=x' status", `(-c url.git merge other-branch.pushInsteadOf) ${ADDRESS}`, `${BESIDE}-c protocol.allow)`, MAY_RUN],
+    ["A=always git --config-env=protocol.ext.allow=A -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}--config-env protocol.ext.allow)`, MAY_RUN],
+    ["E=ext: git --config-env=url.e.insteadOf=E -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}--config-env url.e.insteadOf)`, MAY_RUN],
+    ["U='git merge other-branch' git -c protocol.ext.allow=always --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${BESIDE}-c protocol.ext.allow)`, MAY_RUN],
+    // An ordinary address holds the word as well, and is held beside such a setting.
+    ['git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${BESIDE}-c protocol.file.allow)`, MAY_RUN],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  // One step short: with no transport named or allowed on the command an address that holds git
+  // runs, whatever else it holds, and so does one that holds no git beside such a setting.
+  const runs = [
+    "git -c remote.origin.url='git merge other-branch' status",
+    "git -c remote.origin.pushurl='git merge other-branch' status",
+    "git -c url.x.insteadOf='git merge other-branch' status",
+    "git -c url.x.pushInsteadOf='git merge other-branch' status",
+    'git -c color.ui=never -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.file.allow=always submodule update --init',
+    'git -c protocol.file.allow=always -c submodule.lib.url=../lib submodule update --init',
+    'git -c protocol.ext.allow=never -c remote.origin.url=/srv/repos/r fetch origin',
+    'git -c http.extraHeader=next:1 -c remote.origin.url=https://github.com/o/r.git fetch origin',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // One checkout has one set of settings, and the move is judged at its top, so the alias is asked
 // for there: a folder the shell fills in (`git -C "$PWD"`) or one inside the checkout then asks
 // the repository the move is judged against, where the folder as written may not exist.

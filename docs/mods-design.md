@@ -6071,17 +6071,38 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
 - **A setting that holds an address is judged by the address.** `remote.<name>.url`,
   `remote.<name>.pushurl`, `submodule.<name>.url`, and `url.<address>.insteadOf` and
   `.pushInsteadOf`, which carry the address in their middle part (`ADDRESS_SETTINGS`), name no
-  program, and nearly every GitHub address holds the word git, so they are not searched for it.
-  One is held where the address holds `::`, which is how an address names a program for git to
-  run (`ext::<command>`, and any `<transport>::<address>`, which runs `git remote-<transport>`),
-  where it holds a value a shell fills in, or sits in a variable the command does not set, and
-  the refusal says it names an address.
+  program by themselves, and nearly every GitHub address holds the word git, so alone they are
+  not searched for it. One is held where the address holds `::`, which is how an address names a
+  program for git to run (`ext::<command>`, and any `<transport>::<address>`, which runs
+  `git remote-<transport>`), where it holds a value a shell fills in, or sits in a variable the
+  command does not set, and the refusal says it names an address.
   `git -c url."https://github.com/".insteadOf="git@github.com:" fetch`,
   `git -c remote.origin.url=https://github.com/o/r.git fetch origin`, an `ssh://`, a
   `git@host:` and a file path address run, as on main. A `url.` setting with a value filled in
   (`url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf`) is held as an address the
   guard could not read all of. Before a word the guard does not know each is held as a setting
   not written out in full, as before.
+- **An address that holds git is held beside a transport on the same command.** Alone, git takes
+  an address with no transport in front as a path or a host
+  (`git -c remote.o.url='marker merge x' fetch o` is "does not appear to be a git repository",
+  git 2.51.1). It runs the same address as a command where the remote's helper is ext and the
+  ext transport is allowed:
+  `git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.url='<program> <words>' fetch o`,
+  the same with `pushurl` on a push, and
+  `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:<program> <words>' fetch o`
+  (measured with a program that writes one line and calls no git; never with a value that calls
+  git). So an address setting whose address holds the word git, in any capitals, is held where
+  the same command also gives `remote.<name>.vcs`, `protocol.allow` or `protocol.<name>.allow`
+  (`TRANSPORT_SETTINGS`), or any setting whose name or value holds `ext:` or `fd:`, and the
+  refusal names that setting. `remote.<name>.vcs` itself is held whatever its value: git runs
+  `git-remote-<value>` and hands it the remote's address. This holds an ordinary address beside
+  such a setting too (`git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git
+  submodule update`), told to run without the setting; `git -c protocol.file.allow=always
+  submodule update` and an address that holds no git run. With no such setting on the command,
+  `git -c remote.origin.url='git merge x' status` and the same in `pushurl`, `url.x.insteadOf`
+  and `url.x.pushInsteadOf` run: git reads the value as a path there, unless git's own files
+  already name the ext helper for that remote and allow the transport, which no reading here
+  sees.
 - **What the rule for a program setting does not read.** A form of this
   kind is never tried with real git and a value that runs git: the program is a script that
   writes one line and calls nothing. Not read: what the program does

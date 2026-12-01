@@ -5431,8 +5431,15 @@ const PROGRAM_SECTIONS: ReadonlySet<string> = new Set(['pager', 'sendemail'])
 // #3990: the settings that hold an address git reaches, written the same way. The address is the
 // value, but for `url.<address>.insteadOf` and its kin, where it is the middle part. An address
 // names a program only where it names a transport that runs one (`ext::<command>`), and nearly
-// every ordinary one holds the word git, so these are judged by the address, never by that word.
+// every ordinary one holds the word git, so alone these are judged by the address, never by that
+// word.
 const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*.pushurl', 'url.*.insteadof', 'url.*.pushinsteadof', 'submodule.*.url'])
+// #3990: the settings that name a transport for a remote or say which transports git allows. Beside
+// one of these on the same command, or an `ext:` or `fd:` any setting there holds, git may run an
+// address that names no transport itself as a command (`remote.<name>.vcs=ext`, or
+// `url.ext:.insteadOf` putting the transport in front of it), so there the word git in an address
+// holds the command again.
+const TRANSPORT_SETTINGS: ReadonlySet<string> = new Set(['remote.*.vcs', 'protocol.allow', 'protocol.*.allow'])
 
 // A setting's name as the two lists above hold it.
 const settingShape = (key: string): string => {
@@ -5443,19 +5450,11 @@ const settingShape = (key: string): string => {
 /** Whether a git setting's name is one whose value git runs as a program (#3990), whatever its capitals. */
 export const namesProgram = (key: string): boolean => PROGRAM_SECTIONS.has(key.toLowerCase().split('.')[0] as string) || PROGRAM_SETTINGS.has(settingShape(key))
 
-/**
- * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
- * or `--config-env` setting whose value git runs (namesProgram) where the setting names git, holds
- * a value a shell fills in or works out, or sits in a variable the command does not set, so the
- * program may be a git command the guard never reads; a setting that holds an address
- * (ADDRESS_SETTINGS) where the address holds `::` or cannot be read; and a setting whose own name
- * it cannot read. Undefined where the command gives none of those: a program written out that
- * names no git runs as it would from git's files, and so does an ordinary address. `lead` is how
- * many of the command's words come before its subcommand; a `-c` after that is the subcommand's
- * own option.
- */
-export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): string | undefined => {
-  const filled = (s: string): boolean => s.includes('$') || s.includes('`')
+// The `-c` and `--config-env` settings among a git command's first `lead` words: the option, the
+// setting's name, and what follows the name's `=` (`rest`: the value for `-c`, a variable's name
+// for `--config-env`), which is undefined where the setting holds no `=`.
+const settingsGiven = (words: readonly string[], lead: number): { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] => {
+  const out: { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] = []
   for (let i = 1; i < lead; i++) {
     const w = words[i] as string
     const viaEnv = w === '--config-env' || w.startsWith('--config-env=')
@@ -5463,28 +5462,57 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
     const setting = w.startsWith('--config-env=') ? w.slice('--config-env='.length) : (words[i + 1] ?? '')
     // git takes a `-c` name up to the first `=`, and a `--config-env` name up to the last.
     const cut = viaEnv ? setting.lastIndexOf('=') : setting.indexOf('=')
-    const key = cut < 0 ? setting : setting.slice(0, cut)
-    const option = viaEnv ? '--config-env' : '-c'
+    out.push({ option: viaEnv ? '--config-env' : '-c', key: cut < 0 ? setting : setting.slice(0, cut), rest: cut < 0 ? undefined : setting.slice(cut + 1) })
+  }
+  return out
+}
+
+/**
+ * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
+ * or `--config-env` setting whose value git runs (namesProgram) where the setting names git, holds
+ * a value a shell fills in or works out, or sits in a variable the command does not set, so the
+ * program may be a git command the guard never reads; the setting that names a remote's helper
+ * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
+ * address holds `::` or cannot be read, or holds git beside a setting on the same command that
+ * names or allows a transport; and a setting whose own name it cannot read. Undefined where the
+ * command gives none of those: a program written out that names no git runs as it would from
+ * git's files, and so does an ordinary address with no transport named beside it. `lead` is how
+ * many of the command's words come before its subcommand; a `-c` after that is the subcommand's
+ * own option.
+ */
+export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): string | undefined => {
+  const filled = (s: string): boolean => s.includes('$') || s.includes('`')
+  const given = settingsGiven(words, lead)
+  // What a `--config-env` setting's variable holds, where the command sets it.
+  const fromEnv = (name: string): string | undefined => [...env].reverse().find(e => e.startsWith(`${name}=`))?.slice(name.length + 1)
+  const transport = given.find(s => TRANSPORT_SETTINGS.has(settingShape(s.key)) || /\b(?:ext|fd):/i.test(`${s.key} ${(s.option === '-c' ? s.rest : fromEnv(s.rest ?? '')) ?? ''}`))
+  for (const { option, key, rest } of given) {
+    const viaEnv = option === '--config-env'
     // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
     // settings all carry an address in their middle part.
     if (filled(key) && /^url\./i.test(key)) return `gives git a setting of its own (${option}) that names an address for git to reach, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`
     if (filled(key)) return `gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`
     const address = ADDRESS_SETTINGS.has(settingShape(key))
-    if ((!address && !namesProgram(key)) || (viaEnv && cut < 0)) continue
+    if ((!address && !namesProgram(key)) || (viaEnv && rest === undefined)) continue
     const named = `gives git a setting of its own (${option} ${key}) that names ${address ? 'an address for git to reach' : 'a program for git to run'}`
-    let value = cut < 0 ? '' : setting.slice(cut + 1)
+    let value = rest ?? ''
     if (viaEnv) {
-      const name = value
-      const set = [...env].reverse().find(e => e.startsWith(`${name}=`))
-      if (set === undefined) return `${named} from a variable (${name}) whose value the guard could not read`
-      value = set.slice(name.length + 1)
+      const set = fromEnv(value)
+      if (set === undefined) return `${named} from a variable (${value}) whose value the guard could not read`
+      value = set
     }
     // The value of a setting in single quotes is filled in by the shell git starts, not the call's.
     if (filled(value)) return address ? `${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from` : `${named}, and the guard could not read which, because a shell fills that in as it runs`
     if (address) {
       if (`${key} ${value}`.includes('::')) return `${named}, and the address holds \`::\`, which is how an address names a program for git to run (ext::)`
+      // The address is the value, and for a `url.` setting the middle part of its name as well.
+      const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
+      if (transport !== undefined && parts.some(p => /\bgit\b/i.test(p)))
+        return `${named}, and the address holds git, and the same command names or allows a transport (${transport.option} ${transport.key}), which may have git run an address as a command, so it may run a git command the guard does not read`
       continue
     }
+    // git runs `git-remote-<value>` for the remote and hands it the remote's address.
+    if (settingShape(key) === 'remote.*.vcs') return `${named}, and git runs the helper program of that name (\`git-remote-${value}\`) with the remote's address, which the guard does not read`
     // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
     if (/\bgit\b/i.test(value)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
     // Held on the later parts of the name as well, out of caution. A section's own name
