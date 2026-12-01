@@ -296,6 +296,10 @@ export type Opts = {
   branchTip?: string
   /** How many commits a branch here holds that GitHub lacks, asked only when the two differ (#3966). */
   ahead?: number
+  /** How many commits GitHub's copy of a branch holds that the branch here lacks, asked with `ahead` (#3966). */
+  behind?: number
+  /** False when GitHub's commit for a branch is not among this Mac's commits, so nothing can be counted from it (#3966). */
+  githubCommitHere?: false
   /** Branches on this Mac beside the session's own, each listed when asked for by name (#3966). */
   alsoHere?: string[]
   /** GitHub cannot be asked about a branch: git's own words (#3966). */
@@ -1004,7 +1008,9 @@ export const world = (on: On, o: Opts = {}) => {
     // Answered under the name asked for, as git does: a bare branch name, or its whole reference.
     if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${String(a[a.length - 1]).replace(/^refs\/heads\//, '')}\n`)
     if (cmd === 'git' && a.includes('rev-parse') && a.includes('--verify')) return ok(`${o.branchTip ?? 'abc'}\n`)
-    if (cmd === 'git' && a.includes('rev-list') && a.includes('--count')) return ok(`${o.ahead ?? 0}\n`)
+    // git answers 1, and says nothing, for a commit that is not among this Mac's.
+    if (cmd === 'git' && a.includes('cat-file')) return o.githubCommitHere === false ? fail(1) : ok()
+    if (cmd === 'git' && a.includes('rev-list') && a.includes('--left-right')) return ok(`${o.ahead ?? 0}\t${o.behind ?? 0}\n`)
     if (cmd === 'git' && a.includes('worktree')) return ok(o.worktrees ?? `worktree /repo\nbranch refs/heads/main\n`)
     if (cmd === 'git' && a.includes('stash') && a.includes('show')) {
       const s = o.stash ?? []

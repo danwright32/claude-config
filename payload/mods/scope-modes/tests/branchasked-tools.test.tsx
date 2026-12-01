@@ -93,6 +93,16 @@ for (const [state, opts, lines] of [
   ['committed and pushed, with no pull request', {}, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: nothing, GitHub has every commit.', '- Pull request: none.']],
   ['with files not committed', { dirty: ['/repo'], dirtyFiles: ['notes.md', 'app.ts'] }, [HERE_LINKED, '- Not committed: 2 files (notes.md, app.ts).', '- Not pushed: nothing, GitHub has every commit.', '- Pull request: none.']],
   ['with commits not pushed', { branchTip: 'def', ahead: 2 }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: 2 commits.', '- Pull request: none.']],
+  [
+    'whose commit on GitHub is not on this Mac',
+    { branchTip: 'def', githubCommitHere: false },
+    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac.", '- Pull request: none.'],
+  ],
+  [
+    'that has diverged from GitHub',
+    { branchTip: 'def', ahead: 1, behind: 2 },
+    [HERE_LINKED, '- Not committed: nothing.', "- Not pushed: 1 commit. GitHub's copy of the branch holds 2 commits that the branch here does not.", '- Pull request: none.'],
+  ],
   ['never pushed', { branchOnGitHub: false }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: the whole branch, which is not on GitHub.', '- Pull request: none.']],
   ['with an open pull request', { gh: pr40('OPEN') }, [HERE_LINKED, '- Not committed: nothing.', '- Not pushed: nothing, GitHub has every commit.', '- Pull request: #40, open.']],
   [

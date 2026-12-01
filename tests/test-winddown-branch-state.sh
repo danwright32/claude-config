@@ -146,13 +146,37 @@ git -C "$W/elsewhere" add e.txt
 git -C "$W/elsewhere" commit --quiet -m e
 git -C "$W/elsewhere" push --quiet origin fix-a
 draw "GitHub's branch holds a commit this Mac lacks" fix-a none "Clean it up" "everything on it is pushed"
-has "a branch that differs from GitHub's is said so" "$q" "- Not pushed: the branch on GitHub differs from the one here."
-has "and cleaning up says commits only here may be lost" "$q" "The branch on GitHub differs from the one here, so deleting it may lose commits that are only here."
+has "a commit only GitHub holds is said, and nothing is counted from a commit this Mac lacks" "$q" "- Not pushed: not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac."
+has "and cleaning up says deleting the branch on GitHub loses it" "$q" "Deleting it on GitHub loses at least one commit that is not on this Mac, unless that is saved first."
+has "and that the commits only here could not be counted" "$q" "Commits that are only here could not be counted, so deleting it may lose some."
+lacks "and gives no number for a commit it did not read" "$q" "commit there that the branch here lacks"
+
+draw "the same, with a merged pull request" fix-a merged "Clean it up" "its pull request is merged"
+has "leaving a merged branch says what Claude deleting it on GitHub loses" "$q" "Claude may still delete the branch on GitHub, as pull request #40 is merged. Deleting it on GitHub loses at least one commit that is not on this Mac, unless pull request #40 merged it."
+has "and so does cleaning it up" "$q" "so deleting it may lose some. Deleting it on GitHub loses at least one commit that is not on this Mac, unless pull request #40 merged it."
+
+# Fetched, GitHub's commit is on this Mac, so the commits each side alone holds are counted.
+git -C "$ROOT" fetch --quiet origin
+draw "fetched: the branch here is one commit behind GitHub's, merged pull request" fix-a merged "Clean it up" "its pull request is merged"
+has "a branch behind GitHub's has nothing to push, and GitHub's commit is counted" "$q" "- Not pushed: nothing. GitHub's copy of the branch holds 1 commit that the branch here does not."
+has "leaving it says what Claude deleting the branch on GitHub loses, by its number" "$q" "as pull request #40 is merged. Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless pull request #40 merged it."
+has "and so does cleaning it up" "$q" "so its work is kept. Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless pull request #40 merged it."
+
+printf 'm\n' > "$WT/m.txt"
+git -C "$WT" add m.txt
+git -C "$WT" commit --quiet -m m
+draw "diverged: one commit only here, one only on GitHub, merged pull request" fix-a merged "Clean it up" "its pull request is merged"
+has "a diverged branch shows both sides" "$q" "- Not pushed: 1 commit. GitHub's copy of the branch holds 1 commit that the branch here does not."
+has "and cleaning up names the loss on each side" "$q" "Deleting it loses the 1 commit not pushed, unless that is saved first. Deleting it on GitHub loses the 1 commit there that the branch here lacks, unless pull request #40 merged it."
+draw "diverged, with an open pull request" fix-a open "Clean it up" "its checks pass"
+has "an open pull request is merged first, so only the commit here is at risk" "$q" "Pull request #40 is merged first, and the branch on GitHub is deleted too. Deleting it loses the 1 commit not pushed, unless that is saved first."
+lacks "and no commit on GitHub is said to be lost" "$q" "Deleting it on GitHub loses"
 
 git -C "$ROOT" remote set-url origin "$W/gone.git"
 draw "GitHub cannot be reached" fix-a fails "Leave it as it is" "it cannot be checked now"
 has "an unreachable origin is said as not read" "$q" "- Not pushed: could not be read ("
-has "and cleaning up says commits not pushed may be lost, since none could be counted" "$q" "Whether it holds commits not pushed could not be read, so deleting it may lose them."
+has "and cleaning up says commits may be lost here and on GitHub, since none could be counted" "$q" "Its commits not pushed and any commits only GitHub holds could not be read, so deleting it may lose them."
+has "and leaving says what Claude deleting the branch on GitHub would take with it" "$q" "Whether Claude still deletes the branch on GitHub, and with it any commit only GitHub holds, depends on its pull request, which could not be read."
 has "an unreadable pull request is said as not read" "$q" "- Pull request: could not be read (error connecting to api.github.com)."
 lacks "a failed read is never shown as nothing to push" "$q" "nothing, GitHub has every commit"
 lacks "a failed read is never shown as no pull request" "$q" "Pull request: none"

@@ -30,8 +30,16 @@ export type BranchState = {
   mainFolder?: true
   /** The files not committed in that worktree, none where no worktree is on it. */
   uncommitted: string[] | Unread
-  /** Commits on it here that GitHub lacks; null when the branch is not here to compare. */
-  unpushed: number | 'not on GitHub' | 'differs' | null | Unread
+  /**
+   * Commits on it here that GitHub lacks: their number, or 'not counted' where GitHub's commit is
+   * not on this Mac to count from. Null when the branch is not here to compare.
+   */
+  unpushed: number | 'not counted' | 'not on GitHub' | null | Unread
+  /**
+   * Commits GitHub's copy of it holds that the branch here lacks, set only where it holds any: their
+   * number, or 'at least one' where GitHub's commit is not on this Mac, so they cannot be counted.
+   */
+  onlyOnGitHub?: number | 'at least one'
   pr: PrFact | Unread
 }
 
@@ -129,6 +137,7 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
     uncommitted = status.exitCode === 0 ? porcelainFiles(status.stdout) : { unread: why(status) }
   }
   let unpushed: BranchState['unpushed'] = null
+  let onlyOnGitHub: BranchState['onlyOnGitHub']
   if (isUnread(here)) unpushed = here
   else if (here) {
     const ref = `refs/heads/${branch}`
@@ -143,16 +152,38 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
       else if (!COMMIT.test(mine)) unpushed = { unread: 'git named no commit for the branch here' }
       else if (mine === there) unpushed = 0
       else {
-        const ahead = await git('rev-list', '--count', `${there}..${ref}`)
-        const n = ahead.exitCode === 0 ? Number(ahead.stdout.trim()) : NaN
-        unpushed = Number.isInteger(n) && n > 0 ? n : 'differs'
+        // git answers 1, and says nothing, for a commit that is not among this Mac's.
+        const has = await git('cat-file', '-e', there)
+        if (has.exitCode === 1 && !has.stderr.trim()) {
+          // GitHub holds that commit and this Mac does not, and nothing is counted from a commit not here.
+          unpushed = 'not counted'
+          onlyOnGitHub = 'at least one'
+        } else if (has.exitCode !== 0) unpushed = { unread: why(has) }
+        else {
+          // The commits only the branch here holds, then the commits only GitHub's copy holds.
+          const sides = await git('rev-list', '--count', '--left-right', `${ref}...${there}`)
+          const counted = /^(\d+)\t(\d+)$/.exec(sides.stdout.trim())
+          if (sides.exitCode !== 0) unpushed = { unread: why(sides) }
+          else if (!counted) unpushed = { unread: 'git counted the commits between the branch here and the one on GitHub in a form this tool does not know' }
+          // Two different commits have a commit between them, so none counted is no count.
+          else if (!Number(counted[1]) && !Number(counted[2])) unpushed = { unread: 'git counted no commit between the branch here and a different one on GitHub' }
+          else {
+            unpushed = Number(counted[1])
+            if (Number(counted[2])) onlyOnGitHub = Number(counted[2])
+          }
+        }
       }
     }
   }
   // git lists the repository's own folder first.
   const mainFolder = typeof worktree === 'string' && trees.stdout.split('\n')[0] === `worktree ${worktree}`
-  return { here, worktree, ...(mainFolder ? { mainFolder: true as const } : {}), uncommitted, unpushed, pr }
+  return { here, worktree, ...(mainFolder ? { mainFolder: true as const } : {}), uncommitted, unpushed, ...(onlyOnGitHub ? { onlyOnGitHub } : {}), pr }
 }
+
+/** What GitHub's copy of the branch holds that the branch here does not, where the two were compared: 0 for nothing. */
+const onlyThere = (s: BranchState): number | 'at least one' =>
+  // Never less than the state holds: nothing counted from here means GitHub holds a commit this Mac lacks.
+  s.unpushed === 'not counted' ? 'at least one' : typeof s.unpushed === 'number' ? (s.onlyOnGitHub ?? 0) : 0
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const notRead = (u: Unread) => `could not be read (${u.unread})`
@@ -182,15 +213,19 @@ const uncommittedLine = (s: BranchState, names: boolean): string =>
     : !s.uncommitted.length ? 'nothing'
     : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : `, whose ${s.uncommitted.length === 1 ? 'name does' : 'names do'} not fit in this question`}`
   }.`
-const unpushedLine = (s: BranchState): string =>
-  `- Not pushed: ${
+// Both sides of a difference are shown: what only the branch here holds, and what only GitHub's copy does.
+const unpushedLine = (s: BranchState): string => {
+  const there = onlyThere(s)
+  return `- Not pushed: ${
     isUnread(s.unpushed) ? notRead(s.unpushed)
     : s.unpushed === null ? 'nothing to compare, as the branch is not on this Mac'
     : s.unpushed === 'not on GitHub' ? goneSaid(s)
-    : s.unpushed === 'differs' ? 'the branch on GitHub differs from the one here'
+    : s.unpushed === 'not counted' ? "not counted, as GitHub's copy of the branch holds at least one commit that is not on this Mac"
+    : there ? `${s.unpushed ? count(s.unpushed, 'commit', 'commits') : 'nothing'}. GitHub's copy of the branch holds ${there === 'at least one' ? 'at least one commit' : count(there, 'commit', 'commits')} that the branch here does not`
     : s.unpushed === 0 ? 'nothing, GitHub has every commit'
     : count(s.unpushed, 'commit', 'commits')
   }.`
+}
 const prLine = (s: BranchState, more = ''): string =>
   `- Pull request: ${isUnread(s.pr) ? notRead(s.pr) : s.pr === null ? 'none' : `#${s.pr.number}, ${PR_SAID[s.pr.state]}${more}`}.`
 
@@ -270,9 +305,28 @@ export const coversSaid = (c: Covers): string =>
 // ---- leave_branch ----
 
 type Recommended = { recommend: string; reason: string }
-// What deleting the branch on this Mac loses. It never says less than the state lines do: a fact that
-// could not be read, or a branch that differs from GitHub's, is said as something that may be lost.
-const lost = (s: BranchState, it: 'it' | 'the branch' = 'it'): string => {
+// What deleting the branch on GitHub loses where no pull request is merged first to carry its
+// commits: whatever GitHub's copy holds that the branch here does not. A number is said only where
+// it was counted. A comparison that could not be read is said by the caller's own sentence
+// (withUnread, or lost's sentence for what could not be read), never here a second time.
+const lostOnGitHub = (s: BranchState): string => {
+  if (s.unpushed === 'not on GitHub' || isUnread(s.unpushed)) return ''
+  const merged = mergedPr(s)
+  // Not here, the branch was not compared: a merged pull request kept what it merged, and no more.
+  if (s.unpushed === null) return merged ? ` Any commit there that pull request #${merged.number} did not merge is lost with it.` : ' Deleting it there loses every commit that is only on GitHub.'
+  const there = onlyThere(s)
+  if (!there) return ''
+  const unless = merged ? `unless pull request #${merged.number} merged ${there === 'at least one' || there === 1 ? 'it' : 'them'}` : 'unless that is saved first'
+  const what = there === 'at least one' ? 'at least one commit that is not on this Mac' : `the ${count(there, 'commit', 'commits')} there that the branch here lacks`
+  return ` Deleting it on GitHub loses ${what}, ${unless}.`
+}
+// Said inside a sentence about Claude deleting the branch on GitHub, where what only GitHub holds could not be read.
+const withUnread = (s: BranchState) => (isUnread(s.unpushed) ? ', and with it any commit only GitHub holds,' : '')
+
+// What deleting the branch on this Mac loses, and with `there` what deleting it on GitHub loses too.
+// It never says less than the state lines do: a fact that could not be read, or commits that could
+// not be counted, are said as something that may be lost.
+const lost = (s: BranchState, it: 'it' | 'the branch' = 'it', there = false): string => {
   const parts: string[] = []
   // Moving the main folder to another branch carries its uncommitted files along: only a removed worktree loses them.
   const filesAtRisk = !s.mainFolder
@@ -280,15 +334,18 @@ const lost = (s: BranchState, it: 'it' | 'the branch' = 'it'): string => {
   if (typeof s.unpushed === 'number' && s.unpushed > 0) parts.push(`the ${count(s.unpushed, 'commit', 'commits')} not pushed`)
   if (s.unpushed === 'not on GitHub' && !mergedPr(s)) parts.push(isUnread(s.pr) ? 'every commit on it that was never merged, as none is on GitHub' : 'every commit on it, as none is on GitHub')
   const known = parts.length ? ` Deleting ${it} loses ${parts.join(' and ')}, unless that is saved first.` : ''
-  const differs = s.unpushed === 'differs' ? ` The branch on GitHub differs from the one here, so deleting ${it} may lose commits that are only here.` : ''
+  const notCounted = s.unpushed === 'not counted' ? ` Commits that are only here could not be counted, so deleting ${it} may lose some.` : ''
   const files = isUnread(s.uncommitted) && filesAtRisk
   const commits = isUnread(s.unpushed)
+  // Where the branch on GitHub goes too, one sentence holds every commit that could not be read, on
+  // this Mac and on GitHub: said apart, the two took the question past the rows the dialog shows.
   const unread =
-    files && commits ? ` Whether ${it} holds files not committed or commits not pushed could not be read, so deleting ${it} may lose either.`
+    commits && there ? ` Its ${files ? 'files not committed, its ' : ''}commits not pushed and any commits only GitHub holds could not be read, so deleting ${it} may lose them.`
+    : files && commits ? ` Whether ${it} holds files not committed or commits not pushed could not be read, so deleting ${it} may lose either.`
     : files ? ` Whether ${it} holds files not committed could not be read, so deleting ${it} may lose them.`
     : commits ? ` Whether ${it} holds commits not pushed could not be read, so deleting ${it} may lose them.`
     : ''
-  return `${known}${differs}${unread}`
+  return `${known}${notCounted}${unread}${there ? lostOnGitHub(s) : ''}`
 }
 const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 // GitHub is asked for the branch only when it is here to compare: otherwise its presence there was not read.
@@ -322,13 +379,13 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
         : ''
   // A branch read as not on GitHub has nothing there to delete, whatever its pull request turns out to be.
   if (isUnread(s.pr) && s.unpushed === 'not on GitHub') return `Leave it as it is: ${kept}. The branch is not on GitHub, so nothing there is deleted.${covered}`
-  if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read.${covered}`
+  if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub${withUnread(s)} depends on its pull request, which could not be read.${lostOnGitHub(s)}${covered}`
   // What winding down waits on depends on whose branch this is, which the state read does not
   // hold: it waits on nothing of a branch that is not the session's, and has Claude delete a merged
   // branch on GitHub only where the session's own pull request merged it. So these sentences say
   // what holds either way: that it does not wait, never that a wait ends or goes on, and "may".
   if (pr?.state === 'MERGED')
-    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude may still delete the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
+    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude may still delete the branch on GitHub${onGitHub(s)}${withUnread(s) || ','} as pull request #${pr.number} is merged.${lostOnGitHub(s)}`}${covered}`
   if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch here, and this answer settles nothing about pull request #${pr.number}.${covered}`
   return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.${covered}`
 }
@@ -358,7 +415,10 @@ export const cleanBranchSaid = (s: BranchState): string => {
         : s.pr.state === 'OPEN'
           ? ` Pull request #${s.pr.number} is merged first, and the branch on GitHub is deleted too.`
           : ` Pull request #${s.pr.number}, closed without merging, is reopened and merged first${tooIfThere}.`
-  return `Clean it up: ${local}${github}${lost(s)}`
+  // An open or closed pull request is merged first, which carries every commit GitHub's copy holds.
+  // With none, a merged one or one that could not be read, the branch on GitHub goes as it stands.
+  const there = isUnread(s.pr) || s.pr === null || s.pr.state === 'MERGED'
+  return `Clean it up: ${local}${github}${lost(s, 'it', there)}`
 }
 
 /**
