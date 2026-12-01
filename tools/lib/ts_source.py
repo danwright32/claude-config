@@ -922,7 +922,9 @@ CATCH_OWN = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*
 CATCH_PASS = re.compile(r"\s*\(\s*\)\s*=>\s*cutPasses\s*(\()")
 # The hooks owed such a catch: (mod, event, issue). Each excuses ONE hook of that mod on that event
 # that can refuse and has no catch. An entry whose hook ends in a catch, or that names no such hook,
-# fails the mod, so this can only shrink. tests/test-mod-guard-catch.sh holds both.
+# fails the mod, so this can only shrink. tests/test-mod-guard-catch.sh holds both, and holds which
+# entries the list may carry (the ones it was written with, each naming a mod in the mods folder),
+# which a run cannot: it reads the list one mod at a time.
 CATCH_OWED = (
     ("manual-steps", "classic.Stop", "#3655"),
     ("scope-modes", "classic.PermissionDenied", "#3655"),
@@ -1216,6 +1218,11 @@ if __name__ == "__main__":
         # from a reader that read nothing (L98): `read<TAB>cutCall=2 cutCheck=1 ...`.
         print("\n".join(lines + ["read\t" + " ".join(f"{k.replace(' ', '-')}={v}" for k, v in read.items())]))
         sys.exit(1 if found else 0)
+    if len(sys.argv) == 2 and sys.argv[1] == "owed-list":
+        # The whole list, whichever mods are in the folder a run reads: `mod<TAB>event<TAB>issue`.
+        # tests/test-mod-guard-catch.sh holds which entries it may carry.
+        print("\n".join(f"{name}\t{event}\t{issue}" for name, event, issue in CATCH_OWED))
+        sys.exit(0)
     if len(sys.argv) == 4 and sys.argv[1] == "strip-hooks":
         sys.exit(strip_hooks(sys.argv[2], sys.argv[3]))
     if len(sys.argv) == 3 and sys.argv[1] == "unscreened":

@@ -366,6 +366,60 @@ run "$TWICE"
 [ "$code" -eq 1 ] && named scope-modes | grep -qF "the classic.Stop hook can refuse and has no catch" \
   && check "an entry excuses one hook, so a second bare hook on the same event fails" ok || check "an entry excuses one hook, so a second bare hook on the same event fails" "exit $code: $out"
 
+# 2d. Which entries the owed list may hold (#3655). The rows above hold what an entry does; a
+#     count of the entries cannot hold which they are, since one taken off makes room for a new
+#     one. OWED_WRITTEN is the list as it was written and is never added to: an entry that is not
+#     one of these is a new exemption, which is Dan's to sign off. An entry naming a mod that is
+#     not in the mods folder excuses nothing and is named by no run, since the check reads the
+#     list one mod at a time. An entry taken off needs no change here.
+OWED_WRITTEN='manual-steps classic.Stop
+scope-modes classic.PermissionDenied
+scope-modes classic.PermissionRequest
+scope-modes classic.Stop'
+owed_pin(){   # $1 = the list, a "mod event" line for each entry  $2 = the mods folder; one line for each fault
+  local mod event
+  while read -r mod event; do
+    [ -n "$mod" ] || continue
+    printf '%s\n' "$OWED_WRITTEN" | grep -qxF -- "$mod $event" || echo "$mod $event is not an entry the list was written with"
+    [ -d "$2/$mod" ] || echo "$mod $event names a mod that is not in the mods folder"
+  done <<EOF
+$1
+EOF
+}
+# The real list, whole, as the library itself prints it: every entry, whichever mods a run reads.
+if listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" owed-list 2>&1)"; then
+  entries="$(printf '%s\n' "$listed" | awk -F '\t' 'NF { print $1, $2 }')"
+  pinned="$(owed_pin "$entries" "$ROOT/payload/mods")"
+  [ -z "$pinned" ] && check "every entry of the real owed list is one the list was written with, and names a mod that is there" ok \
+    || check "every entry of the real owed list is one the list was written with, and names a mod that is there" "$pinned"
+  # Read back against the check's own count on the real mods, so a list the library printed short
+  # cannot pass as a list that shrank.
+  run "$ROOT/payload/mods"
+  said="$(other | sed -n 's/.*, \([0-9][0-9]*\) owed a catch.*/\1/p')"
+  [ -n "$said" ] && [ "$said" = "$(printf '%s\n' "$entries" | awk 'NF' | wc -l | tr -d ' ')" ] \
+    && check "and the list the library prints is as long as the count of hooks the check excuses on the real mods" ok \
+    || check "and the list the library prints is as long as the count of hooks the check excuses on the real mods" "the check excused '${said:-unread}', the list holds: $entries"
+else
+  check "every entry of the real owed list is one the list was written with, and names a mod that is there" "the list could not be read: $listed"
+fi
+mkdir -p "$TMP/listmods/handoff" "$TMP/listmods/scope-modes"
+pinned="$(owed_pin "handoff classic.Stop
+scope-modes classic.PermissionDenied
+scope-modes classic.PermissionRequest
+scope-modes classic.Stop" "$TMP/listmods")"
+[ "$pinned" = "handoff classic.Stop is not an entry the list was written with" ] && check "an entry for another hook is named, in a list no longer than the one written" ok \
+  || check "an entry for another hook is named, in a list no longer than the one written" "the pin said: '$pinned'"
+pinned="$(owed_pin "manual-steps classic.Stop
+scope-modes classic.Stop" "$TMP/listmods")"
+[ "$pinned" = "manual-steps classic.Stop names a mod that is not in the mods folder" ] && check "an entry naming a mod that is not in the mods folder is named" ok \
+  || check "an entry naming a mod that is not in the mods folder is named" "the pin said: '$pinned'"
+pinned="$(owed_pin "scope-modes classic.PermissionDenied
+scope-modes classic.Stop" "$TMP/listmods")"
+[ -z "$pinned" ] && check "a list with entries taken off passes, so it can shrink with no change here" ok \
+  || check "a list with entries taken off passes, so it can shrink with no change here" "the pin said: '$pinned'"
+pinned="$(owed_pin "" "$TMP/listmods")"
+[ -z "$pinned" ] && check "and so does a list with every entry taken off" ok || check "and so does a list with every entry taken off" "the pin said: '$pinned'"
+
 # 3. With no mod-kit in the folder a copy cannot be held to it, and the run says so rather than
 #    reading as a full check.
 LONE="$TMP/lone"
