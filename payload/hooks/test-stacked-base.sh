@@ -535,25 +535,17 @@ check "T10 and the refusal says the branch was judged from its base" "stacked on
 # The base is named as a person writes it, as the default branch is on the other route.
 check "T10 and names the base the branch left by its short name" "since it left origin/base/one." "$TG_ERR"
 
-# T11: the gate's time limit holds both runs where the base reads two ways (claude-config#3906). A
-# local branch named origin/main is in the way, so the push is judged under each reading. The
-# seconds the run by short names took are set, never waited for: with 118 of the 120 one run may
-# take, the run by full names is still made, and the gate answers as it does with no time taken.
-# With the limit all but spent, the push is refused, and the refusal says which reading was not
-# judged and that the limit holds two runs.
+# T11: the gate's time limit holds two full runs where the base reads two ways (claude-config#3906).
+# A local branch named origin/main is in the way, so the push is judged under each reading. Each
+# run has the 120 seconds one run may take (a setting, not measured), counted from its own start,
+# and neither is given what the other left, so nothing here depends on how long the first took.
+# test-base-readings.sh holds the gate's numbers and the stop of each run.
 mk_stack t11
 pr_json base/one OPEN "$BASE_TIP"
 G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
 run_tests_gate "git push -u origin child/two"
-t11_rc="$TG_RC"
-check_not "T11 with no time taken, both readings are judged" "was not judged" "$TG_ERR"
-HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=118 run_tests_gate "git push -u origin child/two"
-check_eq "T11 a run by short names that took 118 seconds leaves time for the run by full names: the gate answers as with no time taken" "$t11_rc" "$TG_RC"
-check_not "T11 and nothing is refused for time" "was not judged" "$TG_ERR"
-HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=248 run_tests_gate "git push -u origin child/two"
-check_eq "T11 with the limit spent before the run by full names could start, the push is refused" "2" "$TG_RC"
-check "T11 the refusal says which reading was not judged" "The reading by full names was not judged: by the time it could start" "$TG_ERR"
-check "T11 and that the limit holds two full runs" "seconds this gate has hold two full runs of 120 each, so send the same push again when the Mac is less busy" "$TG_ERR"
+check_not "T11 both readings are judged" "was not judged" "$TG_ERR"
+check_not "T11 and nothing asks for the push again when the Mac is less busy" "less busy" "$TG_ERR"
 
 # ===========================================================================================
 # L. The lessons review before a push, and the review a commit starts.
@@ -619,25 +611,17 @@ payload_of "git commit -m x" PostToolUse | env PATH="$REVIEWBIN:$PATH" bash "$DI
 hang_wait '[ -e "$(review_file "$CHILD_TIP")" ]'
 check_eq "L8 the review a commit starts on a stacked branch reads from the base's head" "$BASE_TIP" "$(meta "$(review_file "$CHILD_TIP")" base)"
 
-# L9: the gate's time limit holds both runs where the base reads two ways (claude-config#3906). A
-# local branch named origin/main is in the way, so the push is judged under each reading. The
-# seconds the run by short names took are set, never waited for: with 148 of the 150 one run may
-# take, the run by full names is still made, and the gate answers as it does with no time taken.
-# With the limit all but spent, the push is refused, and the refusal says which reading was not
-# judged and that the limit holds two runs.
+# L9: the gate's time limit holds two full runs where the base reads two ways (claude-config#3906).
+# A local branch named origin/main is in the way, so the push is judged under each reading. Each
+# run has the 150 seconds one run may take (a setting, not measured), counted from its own start,
+# and neither is given what the other left. test-base-readings.sh holds the gate's numbers and the
+# stop of each run.
 mk_stack l9
 pr_json base/one OPEN "$BASE_TIP"
 G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
 run_review_gate "git push -u origin child/two"
-l9_rc="$RG_RC"
-check_not "L9 with no time taken, both readings are judged" "was not judged" "$RG_OUT"
-HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=148 run_review_gate "git push -u origin child/two"
-check_eq "L9 a run by short names that took 148 seconds leaves time for the run by full names: the gate answers as with no time taken" "$l9_rc" "$RG_RC"
-check_not "L9 and nothing is refused for time" "was not judged" "$RG_OUT"
-HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=308 run_review_gate "git push -u origin child/two"
-check_eq "L9 with the limit spent before the run by full names could start, the push is refused" "2" "$RG_RC"
-check "L9 the refusal says which reading was not judged" "The reading by full names was not judged: by the time it could start" "$RG_OUT"
-check "L9 and that the limit holds two full runs" "seconds this gate has hold two full runs of 150 each, so send the same push again when the Mac is less busy" "$RG_OUT"
+check_not "L9 both readings are judged" "was not judged" "$RG_OUT"
+check_not "L9 and nothing asks for the push again when the Mac is less busy" "less busy" "$RG_OUT"
 
 echo
 echo "passed: $pass, failed: $fail"

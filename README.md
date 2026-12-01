@@ -2920,7 +2920,7 @@ so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/p
 --gate push` before any push of a branch other than the default one. A review still running is
 waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the 150 seconds
 one run of the hook may take, so a slow review can never time the hook out into allowing; its
-registered timeout is 310, which holds two runs where the base of a push reads two ways); past
+registered timeout is 330, which holds two full runs where the base of a push reads two ways); past
 that the push is
 refused with how long it waited, and the review goes on for the next attempt. Unread findings
 refuse the push with their read key, and `PR_REVIEW_READ=<key> <the push command>` goes through; 0
@@ -4141,7 +4141,7 @@ Reading an old checkout is the other half, and that one is said rather than refu
 
 ### What a push actually waits on
 
-Forty-four PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 370 seconds,
+Forty-four PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 630 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -4772,8 +4772,8 @@ Two things the timing showed that no timeout could:
   (#523), and the audit's closing line no longer claims that sections it never judged passed.
 - `require-tests-before-push.sh` declared 120 seconds, a number the settings set, for a model call
   it did not make on either push of 2026-09-21, because the change carried a test. The gate is cheap when the answer is obvious; the
-  declared ceiling is for the case where it asks. It declares 250 since #3906, which holds two runs
-  of 120 where the base of a push reads two ways ("The two model judged push gates, and their
+  declared ceiling is for the case where it asks. It declares 270 since #3906, which holds two full
+  runs of 120 where the base of a push reads two ways ("The two model judged push gates, and their
   record", below).
 
 A scanner that already passed on exactly this tree and these uncommitted files is not run again
@@ -4795,7 +4795,7 @@ push writing at the same moment never loses a pass. A tree's file nobody has add
 removed by the next write. A pass that could not be written is said, and the next push runs it again.
 
 The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 one run of it may take (#1881).
-Its registration declared those 180 until #3906 and declares 370 since, which holds two runs where the base of a push reads two ways.
+Its registration declared those 180 until #3906 and declares 390 since, which holds two full runs where the base of a push reads two ways.
 Claude Code lets a tool call through when it kills a PreToolUse hook at its timeout (its hooks
 documentation says so, and a headless probe on Claude Code 2.1.312 confirmed it on 2026-10-28), and
 on that day the gate was killed at 180 seconds on three of three readings at a load average of about
@@ -4904,7 +4904,7 @@ load averages of 145 measured the day before, now that running out of time refus
 
 `linux-sections-before-push.sh` had no bound of its own on its Linux run, so with the field one
 slow section would have refused every push of that change. It now stops the run at a budget of 240
-seconds, inside the 300 its registration declares (`LINUX_SECTIONS_BUDGET_SECONDS` sets another;
+seconds, inside the 300 one run of the gate may take (`LINUX_SECTIONS_BUDGET_SECONDS` sets another;
 zero, written any way, `00` included, means the default, #1931, read by `lib/whole-number.sh`,
 the one test of a whole number above zero every setting uses, #1948),
 stops the container by the name it gave `tests/run-on-linux.sh` (killing the docker client leaves
@@ -4918,19 +4918,16 @@ either, and is said the same way, UNMEASURED with its exit code, rather than let
 long a Linux run takes is not measured on this Mac, whose docker daemon was not running on
 2026-10-29, so 240 is a setting.
 
-Where the base of a push reads two ways the gate runs once under each reading inside those same
-300 seconds (#3906, described further down). The run by short names is the gate as a single run
-and keeps the 240 second budget, so whatever a single run has time to see fail on Linux is still
-refused. The run by full names comes second and is told what is left
-(`ps_reading_seconds`): its Linux run gets that less the 60 seconds kept for stopping a run and
-saying so (`_ls_after_run`), never more than the budget, and with no room none is started. A run
-cut short or never started stands down UNMEASURED and says so, as a single run past its budget
-does. It is not left to the shared limit to stop, which would refuse a push on which nothing failed
-on Linux. The price is paid only when the run by short names is slow: the run by full names then
-has less than a single run's budget, and a section slower than what is left is not judged here
-under that reading. Two full budgets would need a registered timeout of 600 seconds, and the
-timeout stays at 300. `test-linux-sections-before-push.sh` fails unless the budget and what is kept
-after it add up to the declared timeout. Every number in this paragraph is one the hook or its
+Where the base of a push reads two ways the gate runs once under each reading, and each is a full
+run (#3906, described further down): each has the 300 seconds one run may take and the same 240
+second budget for its Linux run, whatever the other took, so whatever a single run has time to see
+fail on Linux is refused under either reading. A Linux run past its budget stands down UNMEASURED
+and says so, as a single run's does, and no run goes short because the other was slow. The
+registered timeout is 630 seconds for that, two runs of 300 and the 30 the library asks for beside
+them, by Dan's answer of 2026-11-30; Claude Code's hooks page gives 600 as a command hook's
+default and states no maximum. With one reading the gate is stopped at 300, as before.
+`test-linux-sections-before-push.sh` fails unless one run is the budget and 60 seconds past it
+and the declared timeout is two runs and that room. Every number in this paragraph is one the hook or its
 registration sets, not measured.
 
 The readings are of the INSTALLED hooks, which is what a push waits on. A gate edited in this
@@ -5067,8 +5064,8 @@ refused as untested only when every part has been read and none tests it, and th
 many parts it was read in. At most 40 further calls are made (it was three until #2153, when a
 436 KB batch needed 15 and four tested issues in it were refused as untested), up to 16 at once in
 waves, no wave started with fewer than 20 seconds left of the 110 the gate allows itself inside the
-120 one run of it may take (its registration declares 250, which holds two runs where the base of a
-push reads two ways), and no wave started once every change is found tested. The width of
+120 one run of it may take (its registration declares 270, which holds two full runs where the base
+of a push reads two ways), and no wave started once every change is found tested. The width of
 16 holds the 15 further readings of that batch in one wave even if each takes 58 seconds, the
 longest judge call in the gate's record on 2026-11-03; the record held calls running up to 6 at
 once (a median of 10 seconds, at most 26) and none at 16, so the time at 16 at once is unmeasured.
@@ -5235,29 +5232,35 @@ ends the judging, except in a gate that sets `PS_BASE_BOTH=1` because its refusa
 the base it was handed (the Linux sections gate): there the run by full names is always made.
 Whatever a gate keeps of a push (the Linux gate's count, the test and simplify gates' line in the
 push gate ledger) is written through `ps_keep`, which sets a reading's writes aside so that only
-the answering reading's are written: one push, one record. Both runs share the gate's one time
-limit, and a run that cannot be started or does not finish is a refusal that says so, never a pass,
-unless the other reading had already refused. Each run is told where its stop is set
-(`ps_reading_seconds`: what is left of the limit when it starts, or less in a gate that keeps time
-for two runs, below), so a gate with a long wait of its own can end that wait itself
-instead of being stopped in it; the Linux sections gate does. The gates whose one run can take
-most of a limit sized for one are registered with a limit that holds two, by Dan's answer of
-2026-11-30: the test gate and the simplify gate with 250 seconds (two runs of 120), the lessons
-review gate with 310 (two of 150) and the scanners gate with 370 (two of 180), each two runs and 10
-seconds for the gate's own start and what is kept back for stopping a run. Each of those gates says
-how long one run may take (`PS_BASE_RUN`), which is its own budget for one judgement, unchanged,
-and what it keeps past that to say what it found. The run by short names is stopped while that
-much is still left, so the run by full names always starts with a full run's time. The run by full
-names is stopped at a full run's time as well, where that is less than all that is left (and never
-at less than the run by short names had, unless less is left), so one that hangs after a quick run
-by short names is refused in the gate's own words while part of the limit is still to come; stopped
-at all that is left, its refusal fell beside the limit, where Claude Code can end the hook first
-and say only that it timed out. Both
-readings are always judged or the push is refused: a refusal for time says which reading was not
-judged and that the limit holds two full runs, so sending the push again when the Mac is less busy
-can help. The cost is that a push in such a checkout can wait up to twice as long, and that a
-single run which hangs is stopped by Claude Code at the new limit, not the old one.
-`test-base-readings.sh` holds each of those registered limits against the gate's own numbers,
+the answering reading's are written: one push, one record. Each of the two runs is a full run, by
+Dan's answer of 2026-11-30 ("Raise each such check registered time limit so two full runs fit"):
+every hook that can run twice says how long one run of it may take (`PS_BASE_RUN`, the limit it
+was registered with while it only ran once), and is registered with two of those and 30 seconds
+beside them (`PS__TWO_RUNS_ROOM`). The test gate and the simplify gate declare 270 seconds (two
+runs of 120), the lessons review gate 330 (two of 150), the scanners gate 390 (two of 180), the
+Linux sections gate 630 (two of 300), the duplication check and the doc issue references check
+150 (two of 60), and the style guide, grep, asset and deferral checks and the lessons advisory 90
+(two of 30). Each run is stopped at one run's time, counted from its own start, and told that
+number (`ps_reading_seconds`); neither is given what the other left, so no push is refused, and no
+reading goes unjudged, because the first run was slow. A run still going at one run's time is
+stopped and the push refused, naming the reading, unless the other reading had already refused,
+which is how a single run that reaches its limit is answered; inside that time each gate's own
+budget for its judge is unchanged, and is answered as before. Where the base reads one way the
+hook runs once, and because Claude Code's limit now holds two runs, the library stops that one run
+itself at one run's time, counted from the hook's start (`ps__one_run_stop`): a watcher signals
+the hook, which ends every process beneath it, refuses in its own words (the lessons advisory
+gives no advice and holds nothing) and exits, so a hook that hangs is stopped at the second it
+was before. The watcher is no child of the hook, so a hook's wait for its own children is never
+held by it, and it ends by itself within a second of the hook.
+The stop is set where the hook calls `ps_base_readings`, so what a hook does before
+that call is bounded by the registered limit alone. The 30 seconds are a setting sized from two
+measurements on the personal MacBook under load on 2026-11-30: about 9 seconds before the two
+runs begin, and a stop that landed up to 7 seconds late; 3 more are kept back for each run's
+stop, and 8 are spare. The cost
+is that a push in such a checkout can wait up to twice as long at each gate. A command that hides
+another (#3739) still has its two readings share the registered limit, which is now the larger
+one, with each of those runs stopped at one run's time.
+`test-base-readings.sh` holds each of those registered limits against the hook's own numbers,
 and fails a hook that reads a base without the call to `ps_base_readings`. What it costs, only in a checkout where the readings differ: the gate's
 work is done twice, a model judge asked twice included, and that covers the first push of a
 repository nothing has been fetched into. Some questions are asked outside the two runs, by the

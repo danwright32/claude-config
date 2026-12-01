@@ -151,22 +151,34 @@ else fail=$((fail+1)); echo "FAIL: #3906 one record: the push left $once_added l
 if [ "$(tail -n 1 "$LEDGER" | cut -f 4)" = pass ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3906 one record: the line holds [$(tail -n 1 "$LEDGER" | cut -f 4)], not the pass of the reading that judged the change"; fi
 
-# The gate's time limit holds both runs (claude-config#3906). The seconds the run by short names
-# took are set, never waited for: with 118 of the 120 one run may take, the run by full names is
-# still made and judged. With the limit all but spent, the push is refused, and the refusal says
-# which reading was not judged and that the limit holds two runs.
+# Each of the two runs is a full run (claude-config#3906): each is stopped at the 120 seconds one
+# run of the gate may take (a setting, not measured), counted from its own start, and neither is
+# given what the other left.
+# No row waits those seconds. The suite says how many of them a run has spent, which moves its stop
+# nearer, and a stand in for the judge's timeout never answers, so only that stop ends the run.
 W="$(mmf_repo "$TMPROOT/two3906" conflict lib/main_side.py $'def main_side():\n    return 1\n' lib/shared.py $'import sys  # OWN_LINE_3906\n')"
 if mmf_built "$W" lib/main_side.py && sbf_apply "$W" default-branch; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3906 two runs: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full"; fi
 JUDGE_IN="$TMPROOT/judge-stdin-two3906"; rm -f "$JUDGE_IN"
-HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=118 STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
-want_code 0 "#3906 two runs: a run by short names that took 118 seconds leaves time for the run by full names, and the push both allow is allowed"
+STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
+want_code 0 "#3906 two runs: the push both runs allow is allowed"
 if [ -f "$JUDGE_IN" ] && [ "$(tail -n 1 "$LEDGER" | cut -f 4)" = pass ]; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3906 two runs: the judge was not asked, or the record holds [$(tail -n 1 "$LEDGER" | cut -f 4)] and not the pass of the reading by full names"; fi
-HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=248 STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git push"
-want_code 2 "#3906 two runs: with the limit spent before the run by full names could start, the push is refused"
-want_stderr "The reading by full names was not judged: by the time it could start" "#3906 two runs: the refusal says which reading was not judged"
-want_stderr "seconds this gate has hold two full runs of 120 each, so send the same push again when the Mac is less busy" "#3906 two runs: and that the limit holds two full runs"
+case "$ERR" in
+  *"less busy"*|*"was not judged"*) fail=$((fail+1)); echo "FAIL: #3906 two runs: a push both runs allowed was told about time: ${ERR:0:300}" ;;
+  *) pass=$((pass+1)) ;;
+esac
+HANG_DIR="$TMPROOT/timeout-never"; mkdir -p "$HANG_DIR"
+printf '#!/usr/bin/env bash\ncat >/dev/null\nsleep 300\n' > "$HANG_DIR/timeout"; chmod +x "$HANG_DIR/timeout"
+HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=118 run_hook "$W" "git push" "$HANG_DIR:$PATH_STUB"
+want_code 2 "#3906 two runs: a run whose judge never answers is stopped at the time one run may take, and the push refused"
+want_stderr "did not finish in the 120 seconds one run of this gate may take and was stopped, so it was not judged" "#3906 two runs: the refusal says which run was stopped, and at how many seconds"
+# With one reading the gate runs once, and that run is stopped at the same 120 seconds (a setting,
+# not measured), never at the registered limit, which holds two runs.
+W="$(mk_repo)"; seed_source "$W"
+HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=118 run_hook "$W" "git push" "$HANG_DIR:$PATH_STUB"
+want_code 2 "#3906 one run: with one reading, a run whose judge never answers is stopped at the time one run may take, and the push refused"
+want_stderr "this gate did not finish in the 120 seconds one run of it may take and was stopped, so the push was not judged" "#3906 one run: the refusal is the gate's, naming the seconds"
 
 # Reading a push from further back must never judge less than the newest commit alone did
 # (claude-config#3906). The remote holds a source line; one unpushed commit takes it out and the

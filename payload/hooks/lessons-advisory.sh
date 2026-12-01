@@ -105,7 +105,7 @@ COOLDOWN=90
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 30
+ps_both_readings "$payload" 90
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || did_not_run "could not parse its hook payload as JSON (neither jq nor python3 read it)"
 cmd="${parsed%%$'\x1f'*}"
@@ -118,11 +118,13 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# Where the base of this push reads two ways, it is read under each, in a run of this hook per
-# reading sharing the time limit above (claude-config#3906). This hook only advises and says so
-# here, so where one of those runs cannot be made it gives no advice, says that in one line, and
-# holds no push.
-ps_base_readings "$payload" 30 . advice
+# Where the base of this push reads two ways, it is read under each, in a full run of this hook per
+# reading (claude-config#3906). One run may take the seconds set here, where a single run is
+# stopped too, and the registered limit holds two. This hook only advises and says so here, so
+# where one of those runs cannot be made it gives no advice, says that in one line, and holds no
+# push.
+PS_BASE_RUN=30
+ps_base_readings "$payload" 90 . advice
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 
 stamp_dir="${TMPDIR:-/tmp}"

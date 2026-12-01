@@ -283,27 +283,35 @@ cat > "$T/hook.sh" <<'HOOK'
 #!/usr/bin/env bash
 . "$BR_LIB"
 . "${BR_LIB%/*}/two-base-readings.sh"
-# A row about the time limit sets the clock: the seconds spent are what the row says they are,
-# however long the machine took to start this hook, so what is left is the same on every run.
-# BR_ELAPSED is a number that stands still. BR_CLOCK is a file holding the number, which a run
-# named in BR_TAKES moves on in place of taking that long.
-if [ -n "${BR_CLOCK-}" ]; then ps__elapsed() { cat "$BR_CLOCK"; }
-elif [ -n "${BR_ELAPSED-}" ]; then ps__elapsed() { printf '%s' "$BR_ELAPSED"; }; fi
 payload="$(cat)"
 cd "$BR_REPO" || exit 9
 [ -z "${BR_BOTH-}" ] || PS_BASE_BOTH=1
-[ -z "${BR_RUN-}" ] || PS_BASE_RUN="$BR_RUN"
+# One run of this stand in may take 12 seconds and it is registered with 60 (numbers this suite
+# sets, not measured), unless a row says other numbers. BR_NORUN is a hook that does not say how
+# long one run may take.
+[ -n "${BR_NORUN-}" ] || PS_BASE_RUN="${BR_RUN-12}"
 # A hook that loaded lib/hook-notice.sh says a notice through it, and one that did not says it plain.
 [ -z "${BR_NOTICE-}" ] || . "${BR_LIB%/*}/hook-notice.sh" || exit 9
-if [ -n "${BR_NODIR-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-30}" ""
-elif [ -n "${BR_ADVICE-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-30}" . advice
-else ps_base_readings "$payload" "${BR_LIMIT-30}" ${BR_AFTER:+after}; fi
+if [ -n "${BR_NODIR-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" ""
+elif [ -n "${BR_ADVICE-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" . advice
+else ps_base_readings "$payload" "${BR_LIMIT-60}" ${BR_AFTER:+after}; fi
 mode="${PS__BASE_READING:-one}"
 echo "ran $mode" >> "$BR_LOG"
 [ -z "${BR_TOLD-}" ] || echo "$mode $(ps_reading_seconds || echo nothing)" >> "$BR_TOLD"
-# A run that takes time moves the set clock on in place of taking that time, so no row waits for
-# the real one.
-case " ${BR_TAKES:-} " in *" $mode "*) echo "${BR_TOOK:-40}" > "$BR_CLOCK" ;; esac
+# A run that takes real time, for the rows that hold two slow runs both judged.
+case " ${BR_NAP:-} " in *" $mode "*) sleep "${BR_NAPS:-2}" ;; esac
+# A run that hangs in one child it waits for, which is how a gate waits for its judge. The child is
+# the system's sleep, so the row that puts a stand in sleep on the PATH still hangs here.
+case " ${BR_HANG:-} " in *" $mode "*) command -p sleep 300; echo "never stopped $mode" >> "$BR_LOG" ;; esac
+# A run that hangs with processes of its own beneath it, each writing its id: one left in the
+# background, and one it waits for that started another.
+case " ${BR_BROOD:-} " in *" $mode "*)
+  sleep 300 & echo $! >> "$BR_LOG.ids"
+  bash -c 'echo $$ >> "$1"; sleep 300 & echo $! >> "$1"; wait' _ "$BR_LOG.ids"
+  echo "never stopped $mode" >> "$BR_LOG" ;;
+esac
+# A run that waits for every child it has, having started none of its own.
+case " ${BR_WAITS:-} " in *" $mode "*) wait ;; esac
 if [ -n "${BR_KEEP-}" ]; then
   echo "kept $mode" | ps_keep append "$BR_KEEP" || echo "not kept $mode" >> "$BR_LOG"
   echo "count $mode" | ps_keep replace "$BR_KEEP.count" || echo "count not kept $mode" >> "$BR_LOG"
@@ -389,18 +397,17 @@ is "$RC" 0 "and the exit is the one Claude Code reads a denial from"
 run_hook "$LOCAL" BR_LIMIT=abc
 is "$RC $LOG" "2 " "a hook that does not say how long it may take judges nothing, and refuses"
 has "$ERR" "BLOCKED" "and says so"
-run_hook "$LOCAL" BR_LIMIT=6 BR_ELAPSED=1 BR_SLOW=short
-is "$RC" 2 "a reading that does not finish in the time it has is a refusal"
+run_hook "$LOCAL" BR_NORUN=1
+is "$RC $LOG" "2 " "a hook that does not say how long one of its two runs may take judges nothing, and refuses"
+has "$ERR" "did not say how long one of its two runs may take" "and says that is what is missing"
+run_hook "$LOCAL" BR_RUN=2 BR_SLOW=short
+is "$RC" 2 "a reading that does not finish in the time one run may take is a refusal"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
 lacks "$LOG" "never stopped" "and the run was ended by the stop, not by itself"
-run_hook "$LOCAL" BR_LIMIT=8 BR_ELAPSED=1 BR_SLOW=full
+run_hook "$LOCAL" BR_RUN=2 BR_SLOW=full
 is "$RC" 2 "the second reading not finishing is a refusal too"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
 lacks "$LOG" "never stopped" "and that run was ended by the stop too"
-# With the clock set past what a run needs, the run is never started, and the refusal says that.
-run_hook "$LOCAL" BR_LIMIT=6 BR_ELAPSED=5
-is "$RC $LOG" "2 " "a hook with too little of its limit left starts neither reading, and refuses"
-has "$ERR" "By the time the reading by short names could start, 5 of the 6 seconds this gate has were spent" "and the refusal says how much of the limit was spent"
 run_hook "$LOCAL" BR_AFTER=1
 is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is judged once"
 # A gate that hands over the repository's directory and has none hands over nothing: the checkout
@@ -457,7 +464,7 @@ run_hook "$LOCAL" BR_BOTH=1 BR_REFUSE=short BR_ERROR=full
 is "$RC" 2 "both: a short refusal stands over the full reading's error"
 has "$ERR" "refused under short" "both: and the refusal is the short run's own"
 has "$ERR" "the reading by full names ended on an error (exit 1) and refused nothing" "both: and the note says what the full reading did"
-run_hook "$LOCAL" BR_BOTH=1 BR_LIMIT=8 BR_ELAPSED=1 BR_REFUSE=short BR_SLOW=full
+run_hook "$LOCAL" BR_BOTH=1 BR_RUN=2 BR_REFUSE=short BR_SLOW=full
 is "$RC" 2 "both: a short refusal stands where the full reading did not finish"
 has "$ERR" "refused under short" "both: and the refusal is the short run's own"
 has "$ERR" "the reading by full names did not finish" "both: and the note says the full reading did not finish"
@@ -487,61 +494,50 @@ is "$(kept bothshort)" "kept short," "both, the short reading alone refusing: wh
 run_hook "$LOCAL" BR_KEEP="$K/quiet" BR_QUIET=full
 is "$RC $OUT" "0 out short" "where the short reading's output is the answer"
 is "$(kept quiet)" "kept short," "what is kept is the short reading's too"
-run_hook "$LOCAL" BR_KEEP="$K/late" BR_LIMIT=6 BR_ELAPSED=1 BR_SLOW=short
-is "$RC" 2 "a reading stopped at the time limit refuses"
+run_hook "$LOCAL" BR_KEEP="$K/late" BR_RUN=2 BR_SLOW=short
+is "$RC" 2 "a reading stopped at the time one run may take refuses"
 is "$(kept late)" "" "and nothing is kept of a push that no reading answered for"
 run_hook "$LOCAL" BR_KEEP="$K/nowhere/deep/file"
 is "$LOG" "ran short,not kept short,count not kept short,ran full,not kept full,count not kept full," "a record with nowhere to be written fails in the run that keeps it, so the gate can say so"
 
 # ---- 5d. each run is told how long it has ----
-# What is left of the limit when the run starts, which is where its stop is set, so a gate with a
-# wait of its own can size that wait instead of being stopped in it.
+# The seconds one run of the hook may take, which is where its stop is set, counted from the
+# run's own start. It is the same number for both runs and for any limit, since neither run is
+# given what the other left.
 told() { awk -v m="$1" '$1 == m { print $2 }' "$T/told" 2>/dev/null; }
 whole() { case "$1" in ''|*[!0-9]*) printf '%s' -1 ;; *) printf '%s' "$1" ;; esac; }
 rm -f "$T/told"; run_hook "$CONTROL" BR_TOLD="$T/told"
 is "$(told one)" nothing "a run that is not a reading is told no number of seconds"
-# With the clock set, the numbers are exact: each run is told the limit less what is spent when it
-# starts and what the library keeps back. What the run by short names takes is the number the
-# stand in writes to the clock, which is set, not measured.
 back="$(whole "$( . "$LIB"; printf '%s' "$PS__READING_RESERVE" )")"
-rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short
-is "$(told short)" "$(( 1000 - back ))" "of a limit of 1000 seconds with none spent, the run by short names is told all but what is kept back"
-is "$(told full)" "$(( 1000 - 40 - back ))" "the run by full names is told what the run by short names left, the 40 seconds it took fewer"
-# With the hook's own clock, the limit is far past anything the two runs take, so the bounds hold
-# however slowly a run starts.
-rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=1000 BR_TOLD="$T/told"
-ts="$(whole "$(told short)")"; tf="$(whole "$(told full)")"
-if [ "$ts" -ge 600 ] && [ "$ts" -le 997 ]; then ok; else no "of a limit of 1000 seconds the run by short names is told what is left when it starts: got [$(told short)]"; fi
-if [ "$tf" -ge 600 ] && [ "$tf" -le "$ts" ]; then ok; else no "the run by full names is told what the run by short names left, no more than its [$(told short)]: got [$(told full)]"; fi
+room="$(whole "$( . "$LIB"; . "${LIB%/*}/two-base-readings.sh"; printf '%s' "$PS__TWO_RUNS_ROOM" )")"
+rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=1000 BR_RUN=120 BR_TOLD="$T/told"
+is "$(told short)" 120 "of a limit of 1000 seconds the run by short names is told the 120 one run may take, not what is left of the limit"
+is "$(told full)" 120 "and the run by full names is told the same 120, whatever the run by short names took"
 # The hook's own clock is the shell's count of seconds, and moves with it: set to 500, it reads
 # 500 or a little more, with nothing waited for.
 tc="$(whole "$( . "$LIB"; SECONDS=500; ps__elapsed )")"
 if [ "$tc" -ge 500 ] && [ "$tc" -le 800 ]; then ok; else no "the seconds a hook has spent are read from the shell's own clock: with it set to 500, got [$tc]"; fi
 
 # ---- 5e. a gate whose time limit holds two full runs ----
-# Such a gate says how long one run may take (PS_BASE_RUN). The run by short names is then stopped
-# while that much is still left, so the run by full names always starts with a full run's time.
-# The run by full names is stopped at a full run's time too, where that is less than all that is
-# left, so one that hangs is refused in the gate's own words while part of the limit is still to
-# come. A row whose answer turns on the seconds spent sets the clock, except the rows on the
-# suites' own setting further down, which read the hook's clock and hold a bound in place of a
-# number. A row that waits for a stop waits the few seconds the row sets, never a measured time.
-rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=118
-is "$RC $LOG" "0 ran short,ran full," "a run by short names that took 118 of the 120 seconds one run may take leaves the run by full names to be made, and both allowing allows"
-is "$(told short)" "$(( 250 - back - 120 - back ))" "of 250 seconds for two runs of 120, the run by short names is told what is left less what is kept for the other"
-is "$(told full)" "$(( 250 - back - 120 - back ))" "and the run by full names is told as much as the run by short names was, which is more than the 120 a run may take, and not the few seconds more that are left"
-# What a run is told is where its stop is set (5d), so the number is when a run that hangs is
-# refused. After a run by short names that took 85 seconds (set by the row, not measured), all
-# that is left would end with the limit, and a full run's time ends well before it.
-rm -f "$T/told"; echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=85
-is "$(told full)" "$(( 250 - back - 120 - back ))" "after a run by short names that took 85 seconds, the run by full names is stopped at a full run's time, not at the 162 seconds left"
-rm -f "$T/told"; echo 9 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=94
-is "$(told short)" "$(( 250 - 9 - back - 120 - back ))" "a gate that took 9 seconds to start has that much less for its run by short names"
-is "$(told full)" "$(( 120 + back ))" "and its run by full names still has what was kept for it, a full run's time and what is kept back, which is more than the run by short names had"
-# Every gate that keeps time for two, found by the line that says so, with the two numbers read
-# from its own file: started 9 seconds late and after a run by short names that took 85, a run by
-# full names that hangs has a full run's time and is stopped with what is kept back and 20
-# seconds more of the limit still to come (each number set by the row, not measured).
+# Every hook that can run twice says how long one run may take (PS_BASE_RUN), and is registered
+# with a limit that holds two of those and the room the library asks for beside them. Each of the
+# two runs is a full run: it is stopped at that time counted from its own start, never at what the
+# other left. A row that waits for a stop waits the few seconds the row sets, never a measured time.
+#
+# Two slow runs, each taking most of what one run may take, are both judged, and the push is
+# answered by what they said. The seconds are real and small: 3 of the 5 one run may take, twice.
+run_hook "$LOCAL" BR_LIMIT=40 BR_RUN=5 BR_NAP="short full" BR_NAPS=3
+is "$RC $LOG $OUT" "0 ran short,ran full, out full" "a run by short names that took most of one run's time and a run by full names that took as long are both judged, and both allowing allows"
+is "$ERR" "" "and nothing is said about time"
+run_hook "$LOCAL" BR_LIMIT=40 BR_RUN=5 BR_NAP="short full" BR_NAPS=3 BR_REFUSE=full
+is "$RC $LOG" "2 ran short,ran full," "and where the second of two slow runs refuses, the push is refused by what it said"
+has "$ERR" "refused under full" "in the run's own words"
+lacks "$ERR" "less busy" "and nothing asks for the push again when the Mac is less busy"
+# The stop of each run is one run's time, and no part of the limit.
+rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=$(( 240 + room )) BR_RUN=120 BR_TOLD="$T/told"
+is "$(told short) $(told full)" "120 120" "of a limit that holds two runs of 120, each run is told 120"
+# Every hook that says how long one run may take, found by the line that says so, with the two
+# numbers read from its own file: each of its two runs is told one run's time.
 gate_run() { sed -n 's/^PS_BASE_RUN=\([0-9][0-9]*\)$/\1/p' "$1"; }
 gate_handed() { sed -n 's/^\([A-Z_]*= \)*ps_base_readings "\$payload" \([0-9][0-9]*\).*$/\2/p' "$1"; }
 two_run_gates="$(grep -l '^PS_BASE_RUN=[0-9][0-9]*$' "$DIR"/*.sh 2>/dev/null)"
@@ -552,52 +548,96 @@ while IFS= read -r g; do
   case "$grun:$glimit" in
     *[!0-9:]*|:*|*:) no "${g##*/}: its two numbers could not be read: one run [$grun], handed over [$glimit]"; continue ;;
   esac
-  rm -f "$T/told"; echo 9 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT="$glimit" BR_RUN="$grun" BR_TOLD="$T/told" BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=94
-  tf="$(whole "$(told full)")"
-  if [ "$tf" -ge "$grun" ]; then ok; else no "${g##*/}: its run by full names has a full run's time, the $grun seconds one run may take: it was told [$(told full)]"; fi
-  if [ "$tf" -ge 1 ] && [ $(( 94 + tf + back + 20 )) -le "$glimit" ]; then ok; else no "${g##*/}: 94 seconds into its $glimit, a run by full names that hangs is stopped with what is kept back and 20 seconds more still to come: it was told [$(told full)], which ends $(( 94 + tf + back )) seconds in"; fi
+  rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT="$glimit" BR_RUN="$grun" BR_TOLD="$T/told"
+  is "$RC $(told short) $(told full)" "0 $grun $grun" "${g##*/}: each of its two runs is told the $grun seconds one run of it may take, and both are judged"
+  # With one reading, a run that never ends is stopped at the second one run may take, not at the
+  # registered limit. The suite says all but 2 of those seconds are spent, so the row waits 2.
+  t0=$SECONDS; run_hook "$CONTROL" BR_LIMIT="$glimit" BR_RUN="$grun" BR_HANG=one HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=$(( grun - 2 ))
+  is "$RC" 2 "${g##*/}: with one reading, a run that never ends is stopped at the $grun seconds one run may take, and the push refused"
+  has "$ERR" "did not finish in the $grun seconds one run of it may take" "${g##*/}: and the refusal says that number"
+  if [ $(( SECONDS - t0 )) -lt 60 ]; then ok; else no "${g##*/}: the stop came $(( SECONDS - t0 )) seconds after 2 seconds were left, so it was not the stop at one run's time"; fi
 done <<< "$two_run_gates"
-echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=9 BR_RUN=1 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=1 BR_SLOW=full
-is "$RC $LOG" "2 ran short,ran full," "a run by full names that hangs with more left than a full run's time is stopped at a full run's time, and the push refused"
-has "$ERR" "The reading by full names was not judged: it did not finish in the 4 seconds it had and was stopped. The 9 seconds this gate has hold two full runs of 1 each, so send the same push again when the Mac is less busy." "and the refusal says the seconds it had, which are not the 5 that were left, and what the gate has for both"
-lacks "$ERR" "seconds left and was stopped" "and does not call the seconds it had the seconds left"
-echo 0 > "$T/clock"; run_hook "$LOCAL" BR_BOTH=1 BR_LIMIT=9 BR_RUN=1 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=1 BR_REFUSE=short BR_SLOW=full
-is "$RC" 2 "both: a short refusal stands where the run by full names of such a gate was stopped at a full run's time"
-has "$ERR" "the reading by full names did not finish in the 4 seconds it had and was stopped, so it was not judged." "both: and the note says the seconds it had, not the seconds left"
-run_hook "$LOCAL" BR_LIMIT=14 BR_RUN=4 BR_ELAPSED=1 BR_SLOW=short
-is "$RC $LOG" "2 ran short," "a run by short names still going at its share of the limit is stopped there, and the push refused"
-has "$ERR" "The reading by short names was not judged: it did not finish in the 3 seconds it had and was stopped." "and the refusal says which reading was not judged, and the seconds it had"
-has "$ERR" "The 14 seconds this gate has hold two full runs of 4 each, so send the same push again when the Mac is less busy." "and that two full runs fit in the limit, which is why sending it again can help"
-echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=14 BR_RUN=4 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=8 BR_SLOW=full
-is "$RC $LOG" "2 ran short,ran full," "a run by full names that does not finish in what is left is stopped, and the push refused"
-has "$ERR" "The reading by full names was not judged: it did not finish in the 3 seconds left and was stopped, so the two runs did not fit in the 14 seconds this gate has for both." "and the refusal says which reading was not judged and that the two runs did not fit"
-lacks "$ERR" "so it was not judged. Send the same push again" "and not in the words of a gate whose runs share a limit that holds one"
-echo 0 > "$T/clock"; run_hook "$LOCAL" BR_LIMIT=14 BR_RUN=4 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=12
-is "$RC $LOG" "2 ran short," "with the limit spent by the run by short names, the run by full names is not started, and the push refused"
-has "$ERR" "The reading by full names was not judged: by the time it could start, 12 of the 14 seconds this gate has for both runs were spent, so the two runs did not fit." "and the refusal says which reading was not judged and how much was spent"
-run_hook "$LOCAL" BR_LIMIT=14 BR_RUN=4 BR_ELAPSED=9
-is "$RC $LOG" "2 " "with too little left for two runs at the start, neither is started, and the push refused"
-has "$ERR" "Neither reading was judged: by the time the first could start, 9 of the 14 seconds this gate has for both runs were spent" "and the refusal says neither was judged"
-run_hook "$LOCAL" BR_LIMIT=13 BR_RUN=4
-is "$RC $LOG" "2 " "a gate whose limit cannot hold two of the runs it says it keeps time for refuses, and starts neither"
-has "$ERR" "This gate says one run may take 4 seconds and has 13 for two" "and the refusal says the two numbers, as a fault in the gate"
+run_hook "$LOCAL" BR_RUN=2 BR_SLOW=full
+is "$RC $LOG" "2 ran short,ran full," "a run by full names that hangs is stopped at the time one run may take, and the push refused"
+has "$ERR" "The reading by full names did not finish in the 2 seconds one run of this gate may take and was stopped, so it was not judged. A single run of this gate is stopped at the same second." "and the refusal says which reading was not judged and the seconds one run may take"
+lacks "$ERR" "less busy" "and does not ask for the push again when the Mac is less busy"
+lacks "$ERR" "seconds left" "nor speak of seconds left"
+run_hook "$LOCAL" BR_BOTH=1 BR_RUN=2 BR_REFUSE=short BR_SLOW=full
+is "$RC" 2 "both: a short refusal stands where the run by full names was stopped at the time one run may take"
+has "$ERR" "the reading by full names did not finish in the 2 seconds one run may take and was stopped, so it was not judged." "both: and the note says the seconds one run may take"
+run_hook "$LOCAL" BR_RUN=2 BR_SLOW=short
+is "$RC $LOG" "2 ran short," "a run by short names still going at the time one run may take is stopped there, and the push refused"
+has "$ERR" "The reading by short names did not finish in the 2 seconds one run of this gate may take and was stopped, so it was not judged." "and the refusal says which reading was not judged"
+run_hook "$LOCAL" BR_LIMIT=$(( 8 + room - 1 )) BR_RUN=4
+is "$RC $LOG" "2 " "a hook whose limit cannot hold two of its runs and the room beside them refuses, and starts neither"
+has "$ERR" "This gate says one run may take 4 seconds and has $(( 8 + room - 1 )) for two" "and the refusal says the two numbers, as a fault in the gate"
+run_hook "$LOCAL" BR_LIMIT=$(( 8 + room )) BR_RUN=4
+is "$RC $LOG" "0 ran short,ran full," "and a limit that holds exactly two runs and the room is enough"
 run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=two
 is "$RC $LOG" "2 " "a gate that names no number of seconds for one run refuses, and starts neither"
-# A suite that drives a real gate cannot set that gate's clock from inside it, so the library takes
-# the seconds the run by short names took from the suite, under the hooks' test marker alone.
-# The suite says 150: with that many counted, less is left than the full run's time the run by
-# full names is otherwise told, so the number it is told shows whether they were counted.
-rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=150
-tf="$(whole "$(told full)")"
-if [ "$tf" -ge 28 ] && [ "$tf" -le "$(( 250 - 150 - back ))" ]; then ok; else no "under the test marker, the seconds a suite says the run by short names took are counted: of 250 with 150 taken, the run by full names was told [$(told full)]"; fi
-rm -f "$T/told"; run_hook "$LOCAL" BR_LIMIT=250 BR_RUN=120 BR_TOLD="$T/told" HOOK_TESTS_RUNNING= PS_BASE_FIRST_TOOK=150
-tf="$(whole "$(told full)")"
-if [ "$tf" -gt "$(( 250 - 150 - back ))" ]; then ok; else no "without the test marker the same setting moves no clock: the run by full names was told [$(told full)]"; fi
 
-# The gates with a long wait of their own keep time for both runs. For each, read from the
-# gate and from its registration, never written here twice: the registered limit is the number the
-# gate hands over, it holds two runs and what the library keeps back for each, and one run is the
-# gate's own budget for a single judgement and the seconds it keeps past that to say what it found.
+# ---- 5e2. one reading: the run is stopped at one run's time, not at the registered limit ----
+# The registered limit holds two runs, so with one reading Claude Code would let a run that hangs
+# go on for both. The library stops it where a limit sized for one run would have: at the seconds
+# one run may take, counted from the hook's start.
+t0=$SECONDS; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_SLOW=one
+is "$RC $LOG" "2 ran one," "with one reading, a run still going at the time one run may take is stopped, and the push refused"
+has "$ERR" "BLOCKED: hook.sh: this gate did not finish in the 2 seconds one run of it may take" "and the refusal is the gate's, naming the seconds"
+has "$ERR" "so the push was not judged" "and says the push was not judged"
+if [ $(( SECONDS - t0 )) -lt 60 ]; then ok; else no "a run registered with 600 seconds and stopped at 2 took $(( SECONDS - t0 )) seconds to be refused"; fi
+run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_HANG=one
+is "$RC $LOG" "2 ran one," "a run that hangs in one child it waits for is stopped at the same second, and the push refused"
+has "$ERR" "did not finish in the 2 seconds one run of it may take" "in the same words"
+run_hook "$CONTROL" BR_ADVICE=1 BR_LIMIT=600 BR_RUN=2 BR_HANG=one
+is "$RC" 0 "a hook that only advises and hangs with one reading is stopped too, and does not refuse the push"
+has "$OUT" "gives no advice on this push" "and says its advice was not given, on standard output, where Claude Code hears a hook that exits 0"
+has "$ERR" "$OUT" "and on standard error too"
+# The stop leaves nothing of the run behind: what the run started, and what that started, are
+# ended with it. Each wrote its id, and none of those ids is a process a moment after the stop.
+alive() { local p n=0; for p in $(cat "$1" 2>/dev/null); do if kill -0 "$p" 2>/dev/null; then n=$((n + 1)); fi; done; printf '%s' "$n"; }
+# shellcheck source=lib/hang-wait.sh
+. "$DIR/lib/hang-wait.sh"
+rm -f "$T/log.ids"; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_BROOD=one
+is "$RC $LOG" "2 ran one," "a run that hangs with processes of its own beneath it is stopped at the time one run may take"
+is "$(wc -l < "$T/log.ids" 2>/dev/null | tr -d ' ')" 3 "and it had started three processes, each of which wrote its id"
+hang_wait '[ "$(alive "$T/log.ids")" = 0 ]'
+is "$(alive "$T/log.ids")" 0 "none of which is still there after the stop"
+# The stop's own wait is not whichever sleep is first on the PATH. A suite puts a stand in there
+# that writes down each call and returns at once, to count a gate's waits without waiting: the stop
+# must add no call to that count, and must not spin on a sleep that does not wait.
+mkdir -p "$T/napbin"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "%s"\n' "$T/naps" > "$T/napbin/sleep"
+chmod +x "$T/napbin/sleep"
+rm -f "$T/naps"; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_HANG=one PATH="$T/napbin:$PATH"
+is "$RC $LOG" "2 ran one," "with a stand in sleep first on the PATH, a run that hangs is stopped at the time one run may take all the same"
+is "$(cat "$T/naps" 2>/dev/null)" "" "and the stop never ran the sleep on the PATH"
+# The stop is no child of the hook. A hook that waits for all its children, or whose wait for one
+# child is held by any other still running, would otherwise wait out the whole of one run's time
+# and be refused at the end of it.
+run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=20 BR_WAITS=one
+is "$RC $LOG $OUT" "0 ran one, out one" "a run that waits for every child it has is not held by the stop, and is answered as before"
+# A run that ends in time ends as it did: the stop it leaves behind holds nothing of the hook's
+# open, so nothing that reads the hook waits for it.
+t0=$SECONDS; run_hook "$CONTROL" BR_LIMIT=660 BR_RUN=300
+is "$RC $LOG $OUT" "0 ran one, out one" "a run that ends in time is answered as before"
+if [ $(( SECONDS - t0 )) -lt 60 ]; then ok; else no "a run that ended at once was read for $(( SECONDS - t0 )) seconds: the stop it left behind held its output open"; fi
+# A hook that runs after the command, and a run that is one of two, set no such stop of their own.
+run_hook "$CONTROL" BR_AFTER=1 BR_RUN=1 BR_NAP=one BR_NAPS=3
+is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command is not stopped at one run's time"
+# A suite that drives a real gate cannot wait out that gate's seconds, so the library takes the
+# seconds a single run has spent from the suite, under the hooks' test marker alone. That only
+# moves the clock on, which can refuse a push and never let one through.
+t0=$SECONDS; run_hook "$CONTROL" BR_LIMIT=660 BR_RUN=300 BR_HANG=one HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=299
+is "$RC" 2 "under the test marker, the seconds a suite says a single run has spent are counted"
+if [ $(( SECONDS - t0 )) -lt 60 ]; then ok; else no "with 299 of 300 seconds said to be spent, the stop took $(( SECONDS - t0 )) seconds"; fi
+t0=$SECONDS; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=4 BR_HANG=one HOOK_TESTS_RUNNING= PS_BASE_SPENT=4
+is "$RC" 2 "without the test marker the run is stopped all the same"
+if [ $(( SECONDS - t0 )) -ge 3 ]; then ok; else no "without the test marker the same setting moved the clock: a run of 4 seconds was stopped after $(( SECONDS - t0 ))"; fi
+
+# The gates with a long wait of their own. For each, read from the gate and from its registration,
+# never written here twice: the registered limit is the number the gate hands over, it is two runs
+# and the room the library asks for beside them, and one run holds the gate's own budget for a
+# single judgement and the seconds it keeps past that to say what it found.
 two_run_fault() {  # <gate file> <sed program printing its own budget> <seconds kept past it>  ->  why, or nothing
   local name="${1##*/}" run inner handed declared
   run="$(gate_run "$1")"
@@ -608,8 +648,37 @@ two_run_fault() {  # <gate file> <sed program printing its own budget> <seconds 
     *[!0-9:]*|:*|*::*|*:) printf 'its numbers could not all be read: one run [%s], its own budget [%s], handed over [%s], registered [%s]' "$run" "$inner" "$handed" "$declared"; return 0 ;;
   esac
   [ "$handed" -eq "$declared" ] || { printf 'it is registered with %s seconds and hands over %s' "$declared" "$handed"; return 0; }
-  [ "$declared" -ge $(( 2 * run + 2 * back )) ] || { printf 'its registered %s seconds do not hold two runs of %s and the %s kept back for each' "$declared" "$run" "$back"; return 0; }
+  [ "$declared" -eq $(( 2 * run + room )) ] || { printf 'its registered %s seconds are not two runs of %s and the %s seconds of room beside them' "$declared" "$run" "$room"; return 0; }
   [ $(( run - inner )) -ge "$3" ] || { printf 'one run of %s seconds does not hold its own budget of %s and the %s it keeps to say what it found' "$run" "$inner" "$3"; return 0; }
+  return 0
+}
+# What one run of each hook may take: the limit it was registered with while it ran once, which is
+# the second a single run of it is still stopped at. Written here once, so that a hook cannot move
+# its own number and its registration together and pass. A hook this does not name fails below.
+one_run_of() {
+  case "$1" in
+    require-tests-before-push.sh|simplify-before-push.sh) echo 120 ;;
+    pr-review-push-gate.sh) echo 150 ;;
+    scanners-before-push.sh) echo 180 ;;
+    linux-sections-before-push.sh) echo 300 ;;
+    check-duplication.sh|check-doc-issue-refs.sh) echo 60 ;;
+    check-style-guide.sh|check-grep-quiet-invert.sh|check-public-assets.sh|check-deferrals.sh|lessons-advisory.sh) echo 30 ;;
+  esac
+}
+# Every hook that hands ps_base_readings a limit and can run twice (one that runs after the command
+# reads once), found from the tree: it says how long one run may take, that is the number above,
+# and it is registered with, and hands over, two of those and the room.
+caller_fault() {  # <hook file>  ->  why, or nothing
+  local name="${1##*/}" run handed declared want
+  run="$(gate_run "$1")"; handed="$(gate_handed "$1")"; want="$(one_run_of "$name")"
+  declared="$(jq -r --arg n "/$name" '[.hooks[][].hooks[]? | select((.command // "") | endswith($n)) | (.timeout // "none") | tostring] | unique | join(" ")' "$REG" 2>/dev/null)"
+  [ -n "$want" ] || { printf 'the suite does not know what one run of it may take: name it in one_run_of'; return 0; }
+  case "$run:$handed:$declared" in
+    *[!0-9:]*|:*|*::*|*:) printf 'its numbers could not all be read: one run [%s], handed over [%s], registered [%s]' "$run" "$handed" "$declared"; return 0 ;;
+  esac
+  [ "$run" -eq "$want" ] || { printf 'one run of it may take %s seconds, where a single run was stopped at %s' "$run" "$want"; return 0; }
+  [ "$handed" -eq "$declared" ] || { printf 'it is registered with %s seconds and hands over %s' "$declared" "$handed"; return 0; }
+  [ "$declared" -eq $(( 2 * run + room )) ] || { printf 'its registered %s seconds are not two runs of %s and the %s seconds of room beside them' "$declared" "$run" "$room"; return 0; }
   return 0
 }
 REG=""
@@ -624,14 +693,26 @@ else
   is "$(two_run_fault "$DIR/simplify-before-push.sh" 's/^JUDGE_TIMEOUT=\([0-9][0-9]*\)[[:space:]].*$/\1/p' 30)" "" "the simplify gate is registered with time for two full runs"
   is "$(two_run_fault "$DIR/scanners-before-push.sh" 's/^_sc_stop_cap=\([0-9][0-9]*\)$/\1/p' 20)" "" "the scanners gate is registered with time for two full runs"
   is "$(two_run_fault "$DIR/pr-review-push-gate.sh" 's/^WAIT="\${PR_REVIEW_PUSH_WAIT_SECONDS:-\([0-9][0-9]*\)}"$/\1/p' 50)" "" "the lessons review gate is registered with time for two full runs"
+  is "$(two_run_fault "$DIR/linux-sections-before-push.sh" 's/^_ls_budget_default=\([0-9][0-9]*\)$/\1/p' 60)" "" "the Linux sections gate is registered with time for two full runs"
+  callers="$(grep -l '^\([A-Z_]*= \)*ps_base_readings "\$payload" [0-9][0-9]*' "$DIR"/*.sh 2>/dev/null | while IFS= read -r c; do grep -q '^\([A-Z_]*= \)*ps_base_readings "\$payload" [0-9][0-9]* after$' "$c" || printf '%s\n' "$c"; done)"
+  if [ "$(printf '%s\n' "$callers" | grep -c .)" -ge 12 ]; then ok; else no "fewer than the 12 hooks known to run twice were found calling ps_base_readings in $DIR: [$(printf '%s' "$callers" | tr '\n' ' ')]"; fi
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    is "$(caller_fault "$c")" "" "${c##*/} says what one run of it may take, the limit a single run of it had, and is registered with two of those and the room"
+  done <<< "$callers"
   # The check itself, on a gate that gets each part wrong.
   mkdir -p "$T/two/hooks"
-  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "__CLAUDE_HOME__/hooks/gate.sh", "timeout": 250}]}]}}' > "$T/two/settings.json"
+  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "__CLAUDE_HOME__/hooks/gate.sh", "timeout": '"$(( 240 + room ))"'}]}]}}' > "$T/two/settings.json"
   two_gate() { printf '%s\n' "OWN=$1" "PS_BASE_RUN=$2" "ps_base_readings \"\$payload\" $3" > "$T/two/hooks/gate.sh"; REG="$T/two/settings.json" two_run_fault "$T/two/hooks/gate.sh" 's/^OWN=\([0-9][0-9]*\)$/\1/p' 10; }
-  is "$(two_gate 110 120 250)" "" "the check passes a gate whose registered limit holds two runs, each its own budget and what it keeps past it"
-  has "$(two_gate 110 120 120)" "is registered with 250 seconds and hands over 120" "the check fails a gate that hands over another number than its registration"
-  has "$(two_gate 110 123 250)" "do not hold two runs of 123" "the check fails a gate whose registered limit does not hold two of its runs"
-  has "$(two_gate 115 120 250)" "does not hold its own budget of 115 and the 10" "the check fails a gate whose run does not hold its own budget and what it keeps past it"
+  is "$(two_gate 110 120 $(( 240 + room )))" "" "the check passes a gate whose registered limit is two runs and the room, each run its own budget and what it keeps past it"
+  has "$(two_gate 110 120 120)" "is registered with $(( 240 + room )) seconds and hands over 120" "the check fails a gate that hands over another number than its registration"
+  has "$(two_gate 110 123 $(( 240 + room )))" "are not two runs of 123" "the check fails a gate whose registered limit is not two of its runs and the room"
+  has "$(two_gate 110 100 $(( 240 + room )))" "are not two runs of 100" "the check fails a gate whose registered limit holds more than two of its runs and the room, as well as less"
+  has "$(two_gate 115 120 $(( 240 + room )))" "does not hold its own budget of 115 and the 10" "the check fails a gate whose run does not hold its own budget and what it keeps past it"
+  printf '%s\n' 'PS_BASE_RUN=100' "ps_base_readings \"\$payload\" $(( 200 + room ))" > "$T/two/hooks/require-tests-before-push.sh"
+  printf '%s\n' '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "__CLAUDE_HOME__/hooks/require-tests-before-push.sh", "timeout": '"$(( 200 + room ))"'}]}]}}' > "$T/two/moved.json"
+  has "$(REG="$T/two/moved.json" caller_fault "$T/two/hooks/require-tests-before-push.sh")" "one run of it may take 100 seconds, where a single run was stopped at 120" "the check fails a hook that moved its one run's time and its registration together"
+  has "$(REG="$T/two/settings.json" caller_fault "$T/two/hooks/gate.sh")" "name it in one_run_of" "and a hook the suite has no number for"
   printf '%s\n' 'OWN=110' 'ps_base_readings "$payload" 250' > "$T/two/hooks/gate.sh"
   has "$(REG="$T/two/settings.json" two_run_fault "$T/two/hooks/gate.sh" 's/^OWN=\([0-9][0-9]*\)$/\1/p' 10)" "could not all be read" "the check fails a gate that does not say how long one run may take"
 fi
@@ -653,15 +734,15 @@ advice_end() {  # <the state, as a name>, judging RC, OUT and ERR of a run in wh
   lacks "$ERR" " gate" "$1: nor call itself a gate"
   is "$OUT" "$ERR" "$1: the line is on standard output too, where Claude Code hears a hook that exits 0"
 }
-run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=6 BR_ELAPSED=5
-advice_end "the limit spent before a reading could start"
-is "$LOG" "" "the limit spent before a reading could start: neither reading is started"
-has "$ERR" "By the time the reading by short names could start, 5 of the 6 seconds this hook has were spent" "the limit spent before a reading could start: the line says how much of the limit was spent"
-run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=6 BR_ELAPSED=1 BR_SLOW=short
+run_hook "$LOCAL" BR_ADVICE=1 BR_NORUN=1
+advice_end "no time for one run said"
+is "$LOG" "" "no time for one run said: neither reading is started"
+has "$ERR" "This hook did not say how long one of its two runs may take" "no time for one run said: the line says that is what is missing"
+run_hook "$LOCAL" BR_ADVICE=1 BR_RUN=2 BR_SLOW=short
 advice_end "the run by short names stopped"
 has "$ERR" "was stopped, so it was not judged" "the run by short names stopped: the line says it was stopped"
 lacks "$LOG" "never stopped" "the run by short names stopped: the run was ended by the stop, not by itself"
-run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=8 BR_ELAPSED=1 BR_SLOW=full
+run_hook "$LOCAL" BR_ADVICE=1 BR_RUN=2 BR_SLOW=full
 advice_end "the run by full names stopped"
 has "$ERR" "was stopped, so it was not judged" "the run by full names stopped: the line says it was stopped"
 run_hook "$LOCAL" BR_ADVICE=1 TMPDIR="$T/no-such-folder"
@@ -670,9 +751,6 @@ has "$ERR" "No working folder could be made under $T/no-such-folder" "no working
 run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=abc
 advice_end "no time limit said"
 has "$ERR" "This hook did not say how long it may take" "no time limit said: the line says that is what is missing"
-echo 0 > "$T/clock"; run_hook "$LOCAL" BR_ADVICE=1 BR_LIMIT=250 BR_RUN=120 BR_CLOCK="$T/clock" BR_TAKES=short BR_TOOK=248
-advice_end "a limit for two full runs spent by the first"
-has "$ERR" "The 250 seconds this hook has hold two full runs of 120 each. " "a limit for two full runs spent by the first: the line says what the limit holds, and stops there"
 run_hook "$LOCAL" BR_ADVICE=1 BR_NOTICE=1 TMPDIR="$T/no-such-folder"
 is "$RC" 0 "a hook that loaded lib/hook-notice.sh and only advises does not refuse either"
 has "$OUT" '"systemMessage"' "and its line is the notice Claude Code shows"
@@ -686,8 +764,8 @@ has "$ERR" "BLOCKED" "and says so as a refusal"
 has "$ERR" "No working folder could be made under $T/no-such-folder" "naming where none could be made"
 run_hook "$LOCAL" PS__BASE_ADVICE=1 TMPDIR="$T/no-such-folder"
 is "$RC" 2 "advice named in the environment and not in the call is not believed: the gate refuses"
-run_hook "$LOCAL" PS__BASE_ADVICE=1 BR_LIMIT=6 BR_ELAPSED=5
-is "$RC" 2 "nor is it believed where the limit was spent before a reading could start"
+run_hook "$LOCAL" PS__BASE_ADVICE=1 BR_RUN=2 BR_SLOW=short
+is "$RC" 2 "nor is it believed where a reading was stopped"
 # A hook that runs after the command reads once, so it reaches none of these ends.
 run_hook "$LOCAL" BR_AFTER=1 TMPDIR="$T/no-such-folder"
 is "$RC $LOG $OUT" "0 ran one, out one" "a hook that runs after the command needs no working folder, and goes on by itself without one"
@@ -716,24 +794,18 @@ lacks "$OUT$ERR" "gives no advice" "the lessons advisory, both readings made: an
 real_hook lessons-advisory.sh "$LOCAL" TMPDIR="$T/no-such-folder"
 real_advice_end "with nowhere to make its working folder"
 has "$OUT" "No working folder could be made" "the lessons advisory, with nowhere to make its working folder: the notice says so"
-# The suites' own setting moves the clock on after the run by short names, past the hook's limit.
-real_hook lessons-advisory.sh "$LOCAL" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=40
-real_advice_end "with its limit spent before the run by full names"
-has "$OUT" "By the time the reading by full names could start" "the lessons advisory, with its limit spent before the run by full names: the notice says so"
 # A git that stands still while the run by full names is being made, so that run never ends by
-# itself. With 22 of the hook's seconds said to be spent, its stop is a few seconds off. On a
-# machine slow enough to spend those first, the run is never started, which ends the same way.
+# itself. With 22 of the seconds one run may take said to be spent, each run's stop is a few
+# seconds off. On a machine slow enough for the run by short names to pass that, it is the run
+# that is stopped, which ends the same way.
 mkdir -p "$T/shim"
 printf '%s\n' '#!/bin/bash' 'n=0' \
   "while compgen -G '$T/real-tmp/ps-base-readings.*/out.full' >/dev/null && [ \"\$n\" -lt 600 ]; do sleep 0.1; n=\$((n + 1)); done" \
   '[ "$n" -eq 0 ] || exit 1' "exec '$(command -v git)' \"\$@\"" > "$T/shim/git"
 chmod +x "$T/shim/git"
-real_hook lessons-advisory.sh "$LOCAL" HOOK_TESTS_RUNNING=1 PS_BASE_FIRST_TOOK=22 PATH="$T/shim:$PATH"
+real_hook lessons-advisory.sh "$LOCAL" HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=22 PATH="$T/shim:$PATH"
 real_advice_end "with a run by full names that does not end"
-case "$OUT" in
-  *"was stopped, so it was not judged"*|*"By the time the reading by full names could start"*) ok ;;
-  *) no "the lessons advisory, with a run by full names that does not end: the notice says neither that the run was stopped nor that it could not start: [${OUT:0:600}]" ;;
-esac
+has "$OUT" "was stopped, so it was not judged" "the lessons advisory, with a run by full names that does not end: the notice says the run was stopped"
 
 # Every other hook that reads the base of a push before the command is a gate, found by its call and
 # never listed here. Each still refuses where the two readings have nowhere to be made.

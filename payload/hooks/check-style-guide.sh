@@ -53,7 +53,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 30
+ps_both_readings "$payload" 90
 
 # THE DETECTOR'S OWN READER, asked before anything is measured (claude-config#486, L490).
 #
@@ -119,9 +119,11 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
-ps_base_readings "$payload" 30
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take the seconds
+# set here, where a single run is stopped too, and the registered limit holds two.
+PS_BASE_RUN=30
+ps_base_readings "$payload" 90
 
 # The ref to judge against comes from the shared helper, not from a copy here (claude-config#339).
 # A second push gate needed the same answer, and two copies of "what is this push being compared

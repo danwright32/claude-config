@@ -72,7 +72,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 300
+ps_both_readings "$payload" 630
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" linux-sections-before-push.sh SKIP_LINUX_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -89,8 +89,10 @@ ps_is_git_push "$cmd" || exit 0
 repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906). The
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 300 seconds
+# (settings, not measured), the 240 of the Linux run's budget and 60 to stop it and say so. A
+# single run is stopped there too, and the registered limit holds two. The
 # repository is handed over by its top, which is empty when none was found: the shell may then
 # stand in some other checkout, which is not the push's, and the call goes on as one run.
 # It asks for both: a refusal here is the audit's report about the base it was handed, and by short
@@ -100,7 +102,8 @@ if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
 top=""
 [ -z "$repo_dir" ] || top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
 PS_BASE_BOTH=1
-ps_base_readings "$payload" 300 "$top"
+PS_BASE_RUN=300
+ps_base_readings "$payload" 630 "$top"
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote
@@ -381,12 +384,14 @@ _ls_record(){        # $1 = judged | stood-down  -> prints "<judged> of the <tot
 }
 
 # THE RUN'S OWN BUDGET (claude-config#1899). The registration carries onFailure "block", so a run
-# Claude Code kills at the registration's 300 second timeout REFUSES the push, and the Linux run had
-# no bound of its own: one section slow on Linux would have refused every push of that change. A run
-# this gate could not finish is a push nothing judged on Linux, which its design lets through and
-# says so (above), so the gate stops the run itself first, at a budget below the declared timeout,
-# and stands down UNMEASURED. 240 seconds by default, leaving 60 of the 300 to stop the container and
-# say so on a loaded machine; the suite fails if this default ever reaches the declared timeout.
+# that reaches the 300 seconds one run of this gate may take (PS_BASE_RUN above; the registration is
+# 630, which holds two full runs where the base of a push reads two ways) REFUSES the push, and the
+# Linux run had no bound of its own: one section slow on Linux would have refused every push of that
+# change. A run this gate could not finish is a push nothing judged on Linux, which its design lets
+# through and says so (above), so the gate stops the run itself first, at a budget below what one
+# run may take, and stands down UNMEASURED. 240 seconds by default, leaving 60 of the 300 to stop
+# the container and say so on a loaded machine; the suite fails if this default ever reaches what
+# one run may take, or if the declared timeout stops holding two runs.
 # The 240, 300 and 60 here are settings, not measurements: how long a Linux run takes has not been
 # measured on this Mac, whose docker daemon was not running on 2026-10-29.
 #
@@ -400,23 +405,6 @@ _ls_budget="${LINUX_SECTIONS_BUDGET_SECONDS:-$_ls_budget_default}"
 # ran the audit with no bound at all, since perl's alarm reads it as 0. Which values are zero is
 # lib/whole-number.sh's answer (claude-config#1948), loaded at the top.
 _ls_budget="$(whole_above_zero "$_ls_budget")" || _ls_budget=$_ls_budget_default
-# TWO RUNS IN THE ONE LIMIT (claude-config#3906). Where the base of the push reads two ways this
-# gate runs once under each reading and the two runs share the 300 seconds (ps_base_readings). The
-# run by short names is the gate as a single run, so it keeps the single run's budget: with a
-# shorter one, a section a single run has time to see fail would go through as not judged. The run
-# by full names comes second and has what is left, which ps_reading_seconds says. Its Linux run is
-# given that less what the default budget leaves of the limit for stopping a run and saying so,
-# and never more than the budget: left to the shared limit to stop, it would be a reading that was
-# not judged, which refuses the push though nothing failed on Linux. With no room no Linux run is
-# started (below). Cut short or not started, the run stands down UNMEASURED and says so. The 300
-# seconds are the limit this hook is registered with, a number that is set, not measured.
-_ls_after_run=60
-_ls_second=""
-if ! ps_reading_short && _ls_told="$(ps_reading_seconds)"; then
-  _ls_second=" This checkout gives the base of the push two readings and the gate ran once under each (claude-config#3906): this is the run by full names, which came second and was left $_ls_told of the gate's seconds, $_ls_after_run of them kept for stopping a Linux run and saying so."
-  if [ $(( _ls_told - _ls_after_run )) -lt "$_ls_budget" ]; then _ls_budget=$(( _ls_told - _ls_after_run ))
-  else _ls_second=""; fi
-fi
 _ls_docker="${SYNC_DOCKER:-docker}"
 _ls_container="claude-linux-sections-$$-$(date +%s)"
 # A notice a person sees on a push the gate lets through: Claude Code discards a PreToolUse hook's
@@ -435,12 +423,6 @@ if ! . "$HOOK_DIR/lib/bounded-run.sh" 2>/dev/null; then
   _ls_say "linux-sections-before-push: nothing in this push was judged on Linux, UNMEASURED: lib/bounded-run.sh is missing beside the hook, so the Linux run could not be bounded and was not started. Reinstall the hooks with claude-sync pull."
   exit 0
 fi
-if [ "$_ls_budget" -lt 1 ]; then
-  # The run by full names with nothing left once what is kept after a run is taken out.
-  _ls_seen="$(_ls_record stood-down 2>/dev/null || true)"
-  _ls_say "linux-sections-before-push: no Linux run was started, so nothing in this push was judged on Linux under the reading of its base by full names. That is UNMEASURED, not a pass.$_ls_second${_ls_seen:+ Linux has judged $_ls_seen push(es) here that had a section to check.} CI will still ask the question. To ask it here, run the changed sections yourself: AUDIT_ON_LINUX=1 bash tests/audit-changed-sections.sh $base"
-  exit 0
-fi
 bounded_run "$_ls_budget" env AUDIT_ON_LINUX=1 LINUX_RUN_CONTAINER_NAME="$_ls_container" bash tests/audit-changed-sections.sh "$base"
 out="$BOUNDED_OUT"; rc=$BOUNDED_RC
 if [ "$rc" -eq 124 ]; then
@@ -449,7 +431,7 @@ if [ "$rc" -eq 124 ]; then
   # started makes this fail, which is fine: there is nothing to stop.
   bounded_run 20 "$_ls_docker" kill "$_ls_container"
   _ls_seen="$(_ls_record stood-down 2>/dev/null || true)"
-  _ls_say "linux-sections-before-push: the Linux run did not finish in $_ls_budget seconds, so it was stopped and nothing in this push was judged on Linux. That is UNMEASURED, not a pass.$_ls_second${_ls_seen:+ Linux has judged $_ls_seen push(es) here that had a section to check.} CI will still ask the question. To ask it here, run the changed sections yourself: AUDIT_ON_LINUX=1 bash tests/audit-changed-sections.sh $base"
+  _ls_say "linux-sections-before-push: the Linux run did not finish in $_ls_budget seconds, so it was stopped and nothing in this push was judged on Linux. That is UNMEASURED, not a pass.${_ls_seen:+ Linux has judged $_ls_seen push(es) here that had a section to check.} CI will still ask the question. To ask it here, run the changed sections yourself: AUDIT_ON_LINUX=1 bash tests/audit-changed-sections.sh $base"
   exit 0
 fi
 

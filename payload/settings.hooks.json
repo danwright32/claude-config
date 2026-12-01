@@ -43,56 +43,56 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-tests-before-push.sh",
-            "timeout": 250,
+            "timeout": 270,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes include tests"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/simplify-before-push.sh",
-            "timeout": 250,
+            "timeout": 270,
             "onFailure": "block",
             "statusMessage": "Checking pushed source for code that should be simplified"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-style-guide.sh",
-            "timeout": 30,
+            "timeout": 90,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes for style-guide violations"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-grep-quiet-invert.sh",
-            "timeout": 30,
+            "timeout": 90,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes for style-guide violations"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-duplication.sh",
-            "timeout": 60,
+            "timeout": 150,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes for new duplicated code"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-public-assets.sh",
-            "timeout": 30,
+            "timeout": 90,
             "onFailure": "block",
             "statusMessage": "Checking pushed assets are referenced and images are within the size cap"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-deferrals.sh",
-            "timeout": 30,
+            "timeout": 90,
             "onFailure": "block",
             "statusMessage": "Checking pushed changes for a deferral with no issue number"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-doc-issue-refs.sh",
-            "timeout": 60,
+            "timeout": 150,
             "onFailure": "block",
             "statusMessage": "Checking the pushed docs' issue references against GitHub"
           },
@@ -106,7 +106,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/lessons-advisory.sh",
-            "timeout": 30,
+            "timeout": 90,
             "statusMessage": "Checking pushed changes against the recorded lessons"
           },
           {
@@ -138,7 +138,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/pr-review-push-gate.sh",
-            "timeout": 310,
+            "timeout": 330,
             "onFailure": "block",
             "statusMessage": "Waiting for the lessons review of the branch before pushing"
           },
@@ -173,14 +173,14 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/linux-sections-before-push.sh",
-            "timeout": 300,
+            "timeout": 630,
             "onFailure": "block",
             "statusMessage": "Running the changed test sections on Linux"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/scanners-before-push.sh",
-            "timeout": 370,
+            "timeout": 390,
             "onFailure": "block",
             "statusMessage": "Running the scanners that read the whole repository"
           },

@@ -172,6 +172,105 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
   exit 2
 }
 
+# What a registered limit that holds two runs has beside them: the seconds a hook spends before
+# its two runs begin, what is kept back to stop each run, and how late a stop can land on a busy
+# machine. DESIGN.md has the measurements it is sized from, and test-base-readings.sh holds every
+# hook's registration to two runs and this.
+PS__TWO_RUNS_ROOM=30
+
+# The seconds a suite says a run has already spent, under the hooks' test marker alone, and 0
+# anywhere else: a suite that drives a real gate cannot wait out that gate's seconds. The number
+# only moves a stop nearer, which can refuse a push and never let one through.
+ps__suite_spent() {
+  if [ "${HOOK_TESTS_RUNNING-}" = 1 ]; then
+    case "${PS_BASE_SPENT-}" in ''|*[!0-9]*|0*) ;; *) printf '%s' "$PS_BASE_SPENT"; return 0 ;; esac
+  fi
+  printf 0
+}
+
+# What the stop of a single run runs for itself is the system's own, found with `command -p` and
+# never by the PATH: a hook's own waits and readings of the process table are the PATH's to stand
+# in for, and a stand in sleep that returns at once would make the stop spin for the whole run,
+# as one for ps that never returns would hold it for ever.
+ps__nap() { command -p sleep 1; }
+# When a process started, as ps says it: with its id, what tells it from a later process handed
+# the same id.
+ps__born() { command -p ps -o lstart= -p "$1" 2>/dev/null; }
+
+# Every process beneath one, from one reading of the process table. A process a hook detached on
+# purpose has no parent in the hook by then and is not among them.
+ps__beneath() {   # $1 = a process id
+  command -p ps -A -o pid= -o ppid= 2>/dev/null | awk -v top="$1" '
+    { kids[$2] = kids[$2] " " $1 }
+    END { walk(top) }
+    function walk(p,   n, a, i) {
+      n = split(kids[p], a, " ")
+      for (i = 1; i <= n; i++) { print a[i]; walk(a[i]) }
+    }'
+}
+
+# The stop of a hook that runs once, at the seconds one run of it may take, counted from the
+# hook's start. A watcher signals this shell, which then ends what it started, says what happened
+# and ends: a gate refuses, since a push it did not judge is not let through, and a hook that only
+# advises gives no advice and holds nothing.
+#
+# The shell acts on the signal only between commands, so a second later the watcher ends every
+# process beneath the shell itself, which gives the shell its turn, and a second after that ends
+# outright any of them still there. If the shell is still there after that, it is ended too, which
+# a registration that blocks on failure reads as a refusal.
+#
+# The watcher sleeps a second at a time with nothing of the hook's open, so nothing that reads the
+# hook waits for it, and it ends within a second of the hook. It is started from a subshell that
+# ends at once, so it is no child of the hook: a hook that waits for its children, or whose wait
+# for one child bash holds for as long as any other is running, is not held by it. Before each
+# signal it asks whether the process with the hook's id still started when the hook did, because
+# the id of a hook that has ended can by then belong to some other process. A watcher that could
+# not read when the hook started signals nothing.
+PS__ONE_RUN=""; PS__ONE_RUN_AT=""; PS__ONE_RUN_NAME=""; PS__ONE_RUN_KIND=""
+ps__one_run_stop() {   # $1 = the seconds one run may take  $2 = the hook's name  $3 = gate | hook
+  case "${1-}" in ''|*[!0-9]*|0*) return 0 ;; esac
+  PS__ONE_RUN="$1"; PS__ONE_RUN_AT=$(( $1 - $(ps__suite_spent) ))
+  PS__ONE_RUN_NAME="${2-}"; PS__ONE_RUN_KIND="${3:-gate}"
+  trap ps__one_run_over USR2
+  ( (
+    born="$(ps__born "$$")"
+    mine() { [ -n "$born" ] && [ "$(ps__born "$$")" = "$born" ]; }
+    while [ "$SECONDS" -lt "$PS__ONE_RUN_AT" ]; do
+      kill -0 "$$" 2>/dev/null || exit 0
+      ps__nap
+    done
+    mine || exit 0
+    kill -USR2 "$$" 2>/dev/null
+    ps__nap
+    for sig in TERM KILL; do
+      mine || exit 0
+      for p in $(ps__beneath "$$"); do kill "-$sig" "$p" 2>/dev/null; done
+      ps__nap
+    done
+    mine || exit 0
+    kill -TERM "$$" 2>/dev/null
+    ps__nap
+    mine || exit 0
+    kill -KILL "$$" 2>/dev/null
+  ) </dev/null >/dev/null 2>&1 & )
+}
+ps__one_run_over() {
+  local note p
+  # The signal from anywhere but the watcher, before the stop is due, ends nothing.
+  [ "$SECONDS" -ge "${PS__ONE_RUN_AT:-0}" ] || return 0
+  # What this run started ends with the run. The watcher ends by itself once the hook has.
+  for p in $(ps__beneath "$$"); do kill -TERM "$p" 2>/dev/null; done
+  if [ "$PS__ONE_RUN_KIND" != gate ]; then
+    note="NOTICE: $PS__ONE_RUN_NAME: this hook did not finish in the $PS__ONE_RUN seconds one run of it may take and was stopped, so it gives no advice on this push. This hook only advises: the push is not held by it, and nothing here asks for it to be sent again."
+    if declare -F hook_allow_notice >/dev/null 2>&1; then hook_allow_notice "$note"; exit 0; fi
+    printf '%s\n' "$note" >&2
+    printf '%s\n' "$note"
+    exit 0
+  fi
+  printf 'BLOCKED: %s: this gate did not finish in the %s seconds one run of it may take and was stopped, so the push was not judged. A push this gate did not judge is not let through.\n' "$PS__ONE_RUN_NAME" "$PS__ONE_RUN" >&2
+  exit 2
+}
+
 # ps_base_readings <payload> <limit> [after | <directory> [advice]]
 # Called by every hook that reads the base of a push, once it stands in the repository (or handed
 # the repository's directory) and before it reads a base. Returns 0 to carry on as one run: in a run
@@ -180,28 +279,26 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # which has nothing left to refuse and reads by full names, except in a question that answers for
 # both readings in a run that is neither (ps_on_default_branch).
 # Otherwise it runs the hook's own file once under each reading, by short names and then by full
-# names, and never returns. The two share the hook's time limit, each stopped at what is left of
-# it and told that number (ps_reading_seconds), and a run that could not be started or did not
-# finish is a refusal (ps__readings_blocked) unless the other reading had refused already, whose
-# refusal then stands.
+# names, and never returns. Each of the two is a full run: it is stopped at the seconds one run of
+# the hook may take, counted from its own start, and told that number (ps_reading_seconds). Neither
+# is given what the other left. A run that could not be started or did not finish is a refusal
+# (ps__readings_blocked) unless the other reading had refused already, whose refusal then stands.
 #
 # A hook that only advises says so here and nowhere else, with the word advice after the directory.
 # Where a reading cannot be made it then gives no advice, says so in one line, and exits 0
 # (ps__readings_blocked). A caller that does not say it is a gate. The word is read from the call
 # alone, so nothing in the environment turns a gate's refusal into a notice.
 #
-# A gate whose one run can take most of a limit sized for one is registered with a limit that
-# holds two, and sets PS_BASE_RUN before the call to the seconds one run may take: its own budget
-# for a single judgement and what it keeps past that to say what it found. The run by short names
-# is then stopped while that much, and what is kept back for a run, is still left, so the run by
-# full names always starts with a full run's time, and a refusal for time says which reading was
-# not judged and that the limit holds two. The run by full names is stopped at a full run's time
-# as well, where that is less than all that is left (never less than the run by short names had,
-# unless less is left), so one that hangs is refused in the gate's words while part of the limit
-# is still to come, not ended by Claude Code beside it. The limit must hold twice the run and twice what is
-# kept back, or the gate is at fault and the push refused. Only the gate's own line sets the
-# name: lib/push-scope.sh takes it out of the environment when it loads, which is before a gate
-# sets it.
+# Every hook that can run twice sets PS_BASE_RUN before the call to the seconds one run of it may
+# take, which is the limit it would be registered with if it only ever ran once, and is registered
+# with a limit that holds two of those and PS__TWO_RUNS_ROOM beside them. A limit that does not is
+# a fault in the hook, and the push is refused. Only the hook's own line sets the name:
+# lib/push-scope.sh takes it out of the environment when it loads, which is before a hook sets it.
+#
+# The registered limit is the only stop Claude Code keeps, and it holds two runs. So where the
+# hook carries on as one run, that run is stopped here at the seconds one run may take, counted
+# from the hook's start (ps__one_run_stop): a run that hangs is refused at the second a limit sized
+# for one run would have ended it, never at the limit that holds two.
 #
 # One reading is the answer, and these are always that one reading's: the words reported,
 # the note under a refusal naming the reading and saying what the other answered, and whatever the
@@ -220,21 +317,21 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # whatever the run by short names answered. Only the gate's own line sets it:
 # lib/push-scope.sh takes the name out of the environment when it loads.
 ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
-  local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs
-  local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" keep=0 took=0 stop fit="" first=0 one had
-  # What the caller is, and what a sentence about time ends on: a gate asks for the push again,
-  # and a hook that only advises holds no push to send again.
-  local kind=gate again=" Send the same push again when the Mac is less busy."
+  local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc r other said mine theirs
+  local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" stop
+  local kind=gate
   PS__BASE_ADVICE=""
-  if [ "${4-}" = advice ]; then PS__BASE_ADVICE=1; kind=hook; again=""; fi
+  if [ "${4-}" = advice ]; then PS__BASE_ADVICE=1; kind=hook; fi
   [ -z "${PS__BASE_READING-}" ] || return 0
   [ "$dir" != after ] || return 0
-  # A directory handed over empty is the gate saying it found no repository for the push. The
-  # directory the hook stands in is not the push's, so it is not read in its place.
-  [ -n "$dir" ] || return 0
-  [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || return 0
-  ( cd "$dir" 2>/dev/null && ps__readings_agree ) && return 0
   name="${hook##*/}"
+  # One run. A directory handed over empty is the gate saying it found no repository for the
+  # push, and the directory the hook stands in is not the push's, so it is not read in its place.
+  if [ -z "$dir" ] || [ "$(git -C "$dir" rev-parse --is-inside-work-tree 2>/dev/null)" != true ] \
+    || ( cd "$dir" 2>/dev/null && ps__readings_agree ); then
+    ps__one_run_stop "$run" "${name:-a push gate}" "$kind"
+    return 0
+  fi
   how="$(cd "$dir" 2>/dev/null && ps__readings_how)"
   [ -n "$hook" ] && [ -f "$hook" ] \
     || ps__readings_blocked "${name:-a push gate}" "This $kind could not find its own file to run once under each, which is a fault in the $kind and not in the push." "$how"
@@ -243,19 +340,16 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   [ "${PS_BASE_SPLIT_OF-}" != "$hook" ] \
     || ps__readings_blocked "$name" "This run was started beneath a run of the same $kind under one of the two readings and was not told which, so it cannot judge either." "$how"
   case "$limit" in
-    ''|*[!0-9]*|0*) ps__readings_blocked "$name" "This $kind did not say how long it may take (it handed ps_base_readings \"$limit\" where its time limit in seconds belongs), so the two runs could not share it. That is a fault in the $kind and not in the push." "$how" ;;
+    ''|*[!0-9]*|0*) ps__readings_blocked "$name" "This $kind did not say how long it may take (it handed ps_base_readings \"$limit\" where its time limit in seconds belongs), so it is not known to hold two runs. That is a fault in the $kind and not in the push." "$how" ;;
   esac
-  # A gate that keeps time for two full runs: what is kept for the run by full names while the run
-  # by short names is made, and the sentence a refusal for time ends on.
   case "$run" in
-    '') ;;
-    *[!0-9]*|0*) ps__readings_blocked "$name" "This $kind did not say how long one of its two runs may take (it set PS_BASE_RUN to \"$run\" where seconds belong), so the time for the second could not be kept. That is a fault in the $kind and not in the push." "$how" ;;
-    *)
-      [ $(( 2 * run + 2 * PS__READING_RESERVE )) -le "$limit" ] \
-        || ps__readings_blocked "$name" "This $kind says one run may take $run seconds and has $limit for two, which cannot hold both. That is a fault in the $kind and not in the push." "$how"
-      keep=$(( run + PS__READING_RESERVE ))
-      fit="The $limit seconds this $kind has hold two full runs of $run each${again:+, so send the same push again when the Mac is less busy}." ;;
+    ''|*[!0-9]*|0*) ps__readings_blocked "$name" "This $kind did not say how long one of its two runs may take (it set PS_BASE_RUN to \"$run\" where seconds belong), so neither could be given a full run's time. That is a fault in the $kind and not in the push." "$how" ;;
   esac
+  [ $(( 2 * run + PS__TWO_RUNS_ROOM )) -le "$limit" ] \
+    || ps__readings_blocked "$name" "This $kind says one run may take $run seconds and has $limit for two, which cannot hold both and the $PS__TWO_RUNS_ROOM seconds kept beside them. That is a fault in the $kind and not in the push." "$how"
+  # A suite's row about the stop moves the clock in place of waiting, as in ps__one_run_stop.
+  stop=$(( run - $(ps__suite_spent) ))
+  [ "$stop" -ge 1 ] || stop=1
   work="$(mktemp -d "${TMPDIR:-/tmp}/ps-base-readings.XXXXXX" 2>/dev/null)" && [ -d "$work" ] \
     && printf '%s' "$payload" > "$work/in" || {
     [ -z "${work:-}" ] || rm -rf "$work"
@@ -263,56 +357,21 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
   }
   trap 'kill -TERM "$PS__CHILD" 2>/dev/null; [ -z "$PS__WATCH" ] || kill "$PS__WATCH" 2>/dev/null; wait "$PS__CHILD" 2>/dev/null; rm -rf "$work"; exit 143' TERM HUP INT
   for r in short full; do
-    used="$(ps__elapsed)"
-    case "$used" in ''|*[!0-9]*) used="$limit" ;; esac
-    used=$(( 10#$used + took ))
-    left=$(( limit - used - PS__READING_RESERVE ))
-    # Where the run is stopped: at what is left. A gate that keeps time for two has its run by
-    # short names stopped while a whole run's time is still left for the run by full names, and
-    # its run by full names stopped at a whole run's time where less than all that is left: what
-    # was kept for it, or the stop the run by short names had where that was longer. A run by
-    # full names that hangs is then refused here, in words, with the rest of the limit to come,
-    # where a stop at all that is left ends beside the limit and Claude Code can end the hook first.
-    stop="$left"; had="left"
-    if [ "$r" != full ]; then
-      stop=$(( left - keep )); first="$stop"
-    elif [ -n "$fit" ]; then
-      one="$keep"
-      [ "$first" -le "$one" ] || one="$first"
-      [ "$one" -ge "$left" ] || { stop="$one"; had="it had"; }
-    fi
-    if [ "$stop" -lt 1 ]; then
-      if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then unrun="was not run, because the $limit seconds this gate has were spent by then"; break; fi
-      rm -rf "$work"
-      [ -n "$fit" ] || ps__readings_blocked "$name" "By the time the reading by $r names could start, $used of the $limit seconds this $kind has were spent, which leaves too little to judge it in, so it was not judged.$again" "$how"
-      [ "$r" = full ] || ps__readings_blocked "$name" "Neither reading was judged: by the time the first could start, $used of the $limit seconds this $kind has for both runs were spent, which leaves too little for two. $fit" "$how"
-      ps__readings_blocked "$name" "The reading by full names was not judged: by the time it could start, $used of the $limit seconds this $kind has for both runs were spent, so the two runs did not fit. $fit" "$how"
-    fi
+    # Each run has the seconds one run may take, from its own start. What the other took, and how
+    # much of the registered limit is spent, change nothing here: the limit holds both.
     rm -f "$work/over" "$work/late"
     mkdir "$work/kept.$r" 2>/dev/null
     ps__run_reading "$r" "$hook" "$work" "$stop"; rc=$?
     if [ -e "$work/late" ]; then
-      # Stopped at a whole run's time with more of the limit left, the seconds it had are not the
-      # seconds left, and the two runs were not short of room.
       if [ "$r" = full ] && [ "$short_rc" -eq 2 ]; then
-        unrun="did not finish in the $stop seconds left of the $limit this gate has and was stopped, so it was not judged"
-        [ "$had" = left ] || unrun="did not finish in the $stop seconds it had and was stopped, so it was not judged"
+        unrun="did not finish in the $run seconds one run may take and was stopped, so it was not judged"
         break
       fi
       rm -rf "$work"
-      [ -n "$fit" ] || ps__readings_blocked "$name" "Judging the reading by $r names did not finish in the $stop seconds left of the $limit this $kind has and was stopped, so it was not judged.$again" "$how"
-      [ "$r" = full ] || ps__readings_blocked "$name" "The reading by short names was not judged: it did not finish in the $stop seconds it had and was stopped. $fit" "$how"
-      [ "$had" = left ] || ps__readings_blocked "$name" "The reading by full names was not judged: it did not finish in the $stop seconds it had and was stopped. $fit" "$how"
-      ps__readings_blocked "$name" "The reading by full names was not judged: it did not finish in the $stop seconds left and was stopped, so the two runs did not fit in the $limit seconds this $kind has for both. $fit" "$how"
+      ps__readings_blocked "$name" "The reading by $r names did not finish in the $run seconds one run of this $kind may take and was stopped, so it was not judged. A single run of this $kind is stopped at the same second." "$how"
     fi
     if [ "$r" = full ]; then full_rc="$rc"; continue; fi
     short_rc="$rc"
-    # A suite's row about the time limit sets the clock in place of waiting: under the hooks' test
-    # marker alone, it says how many seconds the run by short names took. That only moves the
-    # clock on, which can refuse a push and never let one through.
-    if [ "${HOOK_TESTS_RUNNING-}" = 1 ]; then
-      case "${PS_BASE_FIRST_TOOK-}" in ''|*[!0-9]*|0*) ;; *) took="$PS_BASE_FIRST_TOOK" ;; esac
-    fi
     # A refusal by short names ends the judging, unless the gate asked for both readings.
     if [ "$rc" -eq 2 ] && [ "$whole" != 1 ]; then unrun="was not run"; break; fi
   done

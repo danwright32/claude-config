@@ -64,8 +64,8 @@ TEST_PARTS_MAX=40
 PARTS_AT_ONCE=16
 PART_OVERLAP=4096      # bytes of a file repeated at the start of the next part, so a test cut in two is whole in one
 # The hook's own finish line, inside the 120 seconds one run of it may take (PS_BASE_RUN below; its
-# registration in settings.hooks.json sets 250, which holds two runs where the base of a push reads
-# two ways) (a setting, not measured; these two are settings too): any call, the first included (#2249), is
+# registration in settings.hooks.json sets 270, which holds two full runs where the base of a push
+# reads two ways) (a setting, not measured; these two are settings too): any call, the first included (#2249), is
 # started only with PART_MIN_SECONDS left, and its timeout never runs past this. A hook killed at
 # its timeout refuses with no reason ("onFailure": "block"), so the gate stops first and says why.
 # REQUIRE_TESTS_DEADLINE_SECONDS sets another, for the suite; it can only end the readings sooner.
@@ -179,7 +179,7 @@ gate_clock() {
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 250
+ps_both_readings "$payload" 270
 
 parsed="$(ps_parse_payload "$payload" segmented)" || fail_open "hook payload did not parse"
 cmd="${parsed%%$'\x1f'*}"
@@ -211,13 +211,12 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 120 seconds (settings, not measured), the 110 of the gate's
-# own finish line (TESTS_DEADLINE) and 10 past it to say what it found, and the run by full names
-# always starts with that much left.
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 120 seconds
+# (settings, not measured), the 110 of the gate's own finish line (TESTS_DEADLINE) and 10 past it
+# to say what it found. A single run is stopped there too, and the registered limit holds two.
 PS_BASE_RUN=120
-ps_base_readings "$payload" 250
+ps_base_readings "$payload" 270
 
 # ---------------------------------------------------------------------------
 # 3. The files the push carries: the committed range plus, when the command commits before it

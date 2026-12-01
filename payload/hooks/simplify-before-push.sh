@@ -79,7 +79,7 @@ PC_GATE=simplify
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 250
+ps_both_readings "$payload" 270
 parsed="$(ps_parse_payload "$payload" segmented)" || fail_open "hook payload did not parse"
 cmd="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
@@ -102,13 +102,12 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 120 seconds (settings, not measured), the 90 of the model call
-# (JUDGE_TIMEOUT) and 30 for the rest of the gate, and the run by full names always starts with
-# that much left.
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 120 seconds
+# (settings, not measured), the 90 of the model call (JUDGE_TIMEOUT) and 30 for the rest of the
+# gate. A single run is stopped there too, and the registered limit holds two.
 PS_BASE_RUN=120
-ps_base_readings "$payload" 250
+ps_base_readings "$payload" 270
 
 # ---------------------------------------------------------------------------
 # 3. The files the push carries, from the shared contract (lib/push-changes.sh). Nothing, with an

@@ -116,7 +116,7 @@ DETECTOR="$HOOK_DIR/lib/duplication.py"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 60
+ps_both_readings "$payload" 150
 
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" check-duplication.sh SKIP_DUPLICATION_CHECK "a push" '*push*'
@@ -148,9 +148,11 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree could be found
 [ -n "$repo_dir" ] || skip "no git work tree could be found for this command, so nothing was compared."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was compared."
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906).
-ps_base_readings "$payload" 60
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take the seconds
+# set here, where a single run is stopped too, and the registered limit holds two.
+PS_BASE_RUN=60
+ps_base_readings "$payload" 150
 
 # Does this same command commit before it pushes? Then nothing is in history yet and the pushed
 # side has to be built from what that commit will carry (claude-config#350, #457).

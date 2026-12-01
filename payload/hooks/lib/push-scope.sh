@@ -2175,12 +2175,9 @@ ps__full_pending_base() {   # $1 = the base ref
 # before its call to ps_base_readings.
 #
 # A run that is a reading is also told how many seconds it has, which is where its stop is set:
-# what was left of the hook's time limit when it started, less, for the run by short names of a
-# gate that keeps time for two runs, what is kept for the other, and for that gate's run by full
-# names a full run's time where that is the smaller number (PS_BASE_SECONDS, believed only
-# with the reading). ps_reading_seconds prints the number, and returns 1 in a run that was told none. A
-# gate with a long wait of its own asks it, so that it can end the wait itself and say what it did
-# not judge: stopped in the wait, the run is a reading that was not judged, which refuses the push.
+# the seconds one run of the hook may take, counted from the run's own start and the same for
+# both readings (PS_BASE_SECONDS, believed only with the reading). ps_reading_seconds prints the
+# number, and returns 1 in a run that was told none.
 #
 # ps_base_readings, ps_keep and ps_reading_seconds are in lib/two-base-readings.sh, which a hook
 # sources beside this file. This file does not source it and calls nothing in it: the merge helper

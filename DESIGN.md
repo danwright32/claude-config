@@ -3087,24 +3087,33 @@ places where the code differs by reading all ask one question, `ps_reading_short
 The three objections, answered. Opting in: the call is one line per gate, and the same suite scans
 every hook for a base reader with no such line before it, with that hook's own time limit, so a
 gate added without it fails a test. The judge asked twice: accepted, since it happens only where
-the readings differ. The time limit: the two runs share the gate's one limit, each stopped at what
-is left, and a run that is stopped is a refusal that says so. A hook that only advises (the lessons
+the readings differ. The time limit: each of the two runs is a full run. The first version had the
+two share the gate's one limit, each stopped at what was left, which refused a push whose judge
+was merely slow (the test gate with a 70 second judge passed on main and was refused here) and,
+in the Linux sections gate, left the second run UNMEASURED for lack of room. Dan's answer of
+2026-11-30: "Raise each such check registered time limit so two full runs fit (a push in such a
+checkout can wait up to twice as long; nothing goes unjudged and nothing is refused for time)".
+So every hook that can run twice says how long one run may take (`PS_BASE_RUN`, the limit it was
+registered with while it ran once) and is registered with two of those and 30 seconds beside them
+(`PS__TWO_RUNS_ROOM`: about 9 seconds measured before the two runs begin and up to 7 of a stop
+landing late, both on the personal MacBook under load on 2026-11-30, 3 kept back for each run's
+stop, and 8 spare). Each run is stopped at one run's time from its own start, and a run stopped
+there is a refusal that says so, which is how a single run at its limit is answered. Raising the
+limit alone would have moved the stop of an ordinary checkout's single run from one run's time to
+two (L227), so the library stops a single run itself at one run's time, counted from the hook's
+start: a watcher signals the hook's shell, which ends every process beneath it and refuses in its
+own words. The watcher is started from a subshell that ends at once, so it is no child of the
+hook: the scanners gate's supervisor rests on having its run and its timer as its only children
+(#3333), and a watcher that was a third child left that gate waiting past its own stop. It
+tells the hook from a later process with the same id by the hook's start time. It runs the
+system's own `sleep` and `ps` (`command -p`), never the ones first on the `PATH`, which a suite
+replaces to count a gate's own waits or to hang one. The stop is set at the call to
+`ps_base_readings`, so only what a hook does before
+that call is bounded by the registered limit alone. A hook that only advises (the lessons
 advisory, registered with no `onFailure` block because it never refuses, #1899) says `advice` in
-its call, and where a reading cannot be made it gives no advice, says so in one line and exits 0.
-Each run is told where its stop is set. The gates whose one run can take most of a limit sized
-for one (the test gate, simplify, the scanners gate and the lessons review gate) are registered
-with a limit that holds two full runs, Dan's answer of 2026-11-30, and say how long one run may
-take (`PS_BASE_RUN`): their run by short names is stopped while a full run's time is still left,
-so the run by full names always
-starts with it, and a refusal for time says which reading was not judged and that the limit holds
-two. Their run by full names is stopped at a full run's time too, where that is less than all that
-is left: stopped at all that is left, a run that hung after a quick first run was refused beside
-the limit, and on a loaded Mac Claude Code ended the hook first, so the reader got its bare
-"timed out" in place of the gate's words. The Linux sections gate has a budget of its own for its Linux run, and a budget longer than
-what is left ends in the stop, which refuses a push on which nothing failed, so its run by full
-names takes its budget from that number. Its run by short names keeps the single run's budget: a
-shorter one would let through, as not judged, what a single run has time to see fail. So when the
-run by short names is slow, the run by full names is the one that goes short, and says so. A run
+its call, and where a reading cannot be made, or its run is stopped, it gives no advice, says so in
+one line and exits 0. Claude Code's hooks page gives 600 seconds as a command hook's default
+timeout and states no maximum, which is what the Linux sections gate's 630 rests on. A run
 by short names that ends on an
 error which is not a refusal (any exit but 0 and 2, which Claude Code lets past) does not end the
 judging: the run by full names is still made, and its refusal stands over that error.

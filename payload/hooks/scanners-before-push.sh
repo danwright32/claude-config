@@ -174,7 +174,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 370
+ps_both_readings "$payload" 390
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -216,7 +216,7 @@ fi
 # builtins only, so a machine too busy to start a process still gets the refusal out.
 #
 # WHERE IT STOPS. One run of this gate may take 180 seconds (PS_BASE_RUN below; the registration
-# is 370, which holds two runs where the base of a push reads two ways), and Claude Code's clock
+# is 390, which holds two full runs where the base of a push reads two ways), and Claude Code's clock
 # starts before it has even started this hook's shell (2.1.330: the timeout signal is made before
 # the hook input is prepared and the shell spawned), while this gate's clock starts at its first
 # line. So the stop is at the budget plus 20 seconds for the run to write its own refusal, and never
@@ -514,14 +514,14 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
-# Where the base of this push reads two ways, it is judged under each, in a run of this hook per
-# reading sharing the time limit above, and refused when either refuses (claude-config#3906). That
-# limit holds two runs: one may take 180 seconds (settings, not measured), the 160 of the hard stop
-# over the run and 20 for what happened before its clock started, and the run by full names always
-# starts with that much left. Each of those runs is this gate again, so the marker against a nested push is cleared for
-# them as it is for the supervised run, and each sets it again for what it starts.
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 180 seconds
+# (settings, not measured), the 160 of the hard stop over the run and 20 for what happened before
+# its clock started. A single run is stopped there too, and the registered limit holds two. Each
+# of those runs is this gate again, so the marker against a nested push is cleared for them as it
+# is for the supervised run, and each sets it again for what it starts.
 PS_BASE_RUN=180
-SCANNERS_GATE_RUNNING= ps_base_readings "$payload" 370
+SCANNERS_GATE_RUNNING= ps_base_readings "$payload" 390
 
 # Not this repository, so there is nothing here this hook knows how to run.
 [ -f payload/hooks/run-all-tests.sh ] || exit 0
