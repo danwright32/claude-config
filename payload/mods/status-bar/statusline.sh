@@ -14,7 +14,8 @@
 #
 # Where each fact comes from:
 #   limits, model, effort   the JSON on stdin, as Claude Code has them, except that a full week
-#                           shows the five hour limit full too (see below)
+#                           shows the five hour limit full too (see below); this line shows no
+#                           Fable limit
 #   project                 the repository's GitHub name, else its folder, else the folder itself
 #   Supabase project        SUPABASE_PROJECT_NAME or SUPABASE_URL in the nearest .env, nothing else
 #   cache time left         the mod's facts file for this session, the one thing only the mod knows
