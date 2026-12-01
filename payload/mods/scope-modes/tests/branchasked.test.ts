@@ -1026,6 +1026,8 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     ['a tag between backticks', 'docs/`<b>`.md', '"docs/`\\074b>`.md"'],
     ['half a tag between backticks', 'docs/`<b`.md', '"docs/`\\074b`.md"'],
     ['a quote and a backslash beside a tab', 'say "hi"\\\t.md', '"say \\"hi\\"\\\\\\t.md"'],
+    ['a double quote', 'say "hi".md', '"say \\"hi\\".md"'],
+    ['a backslash', 'back\\slash.md', '"back\\\\slash.md"'],
   ]
   // The class the dialog's check refuses as not seen, written here a second time so the row does not judge by the code's own reader.
   const NOT_SEEN = /[^\P{C}\n]|[^\P{Z} ]|\p{Default_Ignorable_Code_Point}/u
@@ -1053,12 +1055,30 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
       expect(porcelainFiles(`?? ${shown}\n`)).toEqual([odd])
     })
 
-  test('a file name Dan reads as written is shown as it is, in neither quotes nor backslashes, and the question says nothing of quoted names: a bracket that opens no link, an ampersand, a quote, a backslash, backticks, underscores', () => {
-    const plain = ['app/[id]/page.tsx', 'R&D notes.md', 'a<3.md', 'say "hi".md', 'back\\slash.md', 'docs/`code`.md', '__init__.py', 'notes (final) [2].md']
+  test('a file name Dan reads as written is shown as it is, in neither quotes nor backslashes, and the question says nothing of quoted names: a bracket that opens no link, an ampersand, an apostrophe, backticks, underscores', () => {
+    const plain = ['app/[id]/page.tsx', 'R&D notes.md', 'a<3.md', "don't.md", 'docs/`code`.md', '__init__.py', 'notes (final) [2].md']
     for (const files of [plain, [...ownFiles(11), ...plain]]) {
       const d = askOdd(files)
       expect('question' in d && [d.question.includes(files.join(', ')), d.question.includes('double quotes'), d.opens.files]).toEqual([true, false, files])
     }
+  })
+
+  test('a file whose name is spelled like the quoted form of another file is quoted in its turn, so the two are never shown as one name: a double quote, notes, a backslash, n, draft.md, a double quote, beside notes, a line break, draft.md', () => {
+    const spelled = '"notes\\ndraft.md"'
+    const broken = 'notes\ndraft.md'
+    expect([spelled.length, broken.length]).toEqual([17, 14])
+    const shownSpelled = '"\\"notes\\\\ndraft.md\\""'
+    const shownBroken = '"notes\\ndraft.md"'
+    const both = askOdd([spelled, broken])
+    expect('question' in both ? both.question : both).toContain(`\n- Not committed in ${REAL.main}: ${shownSpelled}, ${shownBroken}. ${QUOTED_NOTE}\n`)
+    expect('question' in both && both.opens.files).toEqual([spelled, broken])
+    const alone = [spelled, broken].map(file => {
+      const d = askOdd([file])
+      return 'question' in d ? (d.question.split('\n').find(line => line.startsWith('- Not committed in ')) ?? '') : ''
+    })
+    expect(alone).toEqual([shownSpelled, shownBroken].map(shown => `- Not committed in ${REAL.main}: ${shown}. ${QUOTED_NOTE}`))
+    // Each form is read back by the reader of what git status prints as the file it stands for.
+    expect([shownSpelled, shownBroken].flatMap(shown => porcelainFiles(`?? ${shown}\n`))).toEqual([spelled, broken])
   })
 
   // The sentence with one name quoted: main's, with the name in its quoted form and the note after the question mark.

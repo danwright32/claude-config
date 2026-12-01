@@ -457,6 +457,9 @@ const notShown = (c: string): boolean => c === '\n' || c === '\t' || '<]&'.inclu
 // Printable ASCII without those three markup characters holds no character lineFault refuses, and
 // nearly every name is that, so the files of a long list are not each judged a word at a time.
 const PLAIN_NAME = /^[ -%'-;=-\\^-~]*$/
+// A name left as it is while it holds one of the two characters the quoted form is written with
+// could be spelled exactly like the quoted form of another file.
+const QUOTING_MARK = /["\\]/
 /**
  * A file's name as the cleanup question shows it. A name Dan would read as written stands as it
  * is. Any other is quoted as git quotes a name (gitQuoted), in double quotes with each character
@@ -464,7 +467,8 @@ const PLAIN_NAME = /^[ -%'-;=-\\^-~]*$/
  * files whose names differ only in such a character read as two. The name is judged where it
  * stands in a list, after other text and before a comma, so a tab at its end is no indentation.
  */
-export const shownName = (name: string): string => (PLAIN_NAME.test(name) || lineFault(`.${name},`) === undefined ? name : `"${gitQuoted(name, notShown)}"`)
+export const shownName = (name: string): string =>
+  !QUOTING_MARK.test(name) && (PLAIN_NAME.test(name) || lineFault(`.${name},`) === undefined) ? name : `"${gitQuoted(name, notShown)}"`
 /** Said once in a question that shows a name quoted, so Dan knows how to read it. */
 export const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
 /** The files of a question as it shows them, with the note to say after them where any is quoted, a space before it. */
