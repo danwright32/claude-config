@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # lessons-advisory.sh
-# Claude Code PreToolUse(Bash) hook: ADVISORY. It does not refuse a push through ps_set_apart,
-# the function every push gate refuses from. One route to exit 2 is left: ps_both_readings,
-# for a command whose second reading cannot be judged (claude-config#4035).
+# Claude Code PreToolUse(Bash) hook: ADVISORY. It prints its advice and lets the push go on: it
+# does not refuse a push through ps_set_apart, the function every push gate refuses from. One
+# route that stops a command is left, in the shared library: ps_both_readings, for a command
+# whose second reading cannot be judged (claude-config#4035).
 #
 # When a `git push` introduces code matching a pattern that a past defect was
 # made of, hand Claude the specific lessons from ~/.claude/LESSONS.md that apply,

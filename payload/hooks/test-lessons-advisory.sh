@@ -1126,6 +1126,12 @@ else FAIL=$((FAIL+1)); echo "FAIL: the advisory says it on the non blocking exit
 if [ "$NOPY_RC" != 2 ]; then PASS=$((PASS+1));
 else FAIL=$((FAIL+1)); echo "FAIL: the advisory must not turn into a gate when its reader is missing"; fi
 
+# test-gates-fail-closed.sh reads a hook's whole text, comments included, and takes either of
+# these strings anywhere in it as a refusal, so this hook's text holds neither.
+if grep -q -E 'exit 2|"deny"' "$HOOK"; then
+  FAIL=$((FAIL+1)); echo "FAIL: the advisory's text holds a string the fail closed suite reads as a refusal: $(grep -n -E 'exit 2|"deny"' "$HOOK" | head -3)"
+else PASS=$((PASS+1)); fi
+
 # A push with NOTHING matched stays silent: there was no advice to lose, so there is nothing to
 # report, and an advisory that spoke here would speak on every push on such a machine (L36, L324).
 R=$(make_repo nopyquiet 'Some prose about the feature.' docs/notes.md)
