@@ -1504,9 +1504,29 @@ test('#3990: a refusal names an unknown word as unknown, quotes the whole comman
   const shl = refusalOf(await call($, { tool: 'Bash', command: 'git shl' }))
   expect(shl).toContain(`git's settings make shl a shell command that holds \`git lg\`, ${UNKNOWN}.`)
   expect(shl).not.toContain('may move committed work')
-  // A shell alias whose text hands eval what a command prints is held for the text eval could not be read into.
+  // Text the guard did not read is not called a move: a shell alias whose text hands eval or rtk
+  // what a command prints, and one wrapped deeper than the guard reads, are told what it could not
+  // read and why, in the words the same text gets typed with no alias.
   w.gitSays['/w/slate config --get alias.shx'] = '!eval "$(echo git merge other-branch)"\n'
-  expect(refusalOf(await call($, { tool: 'Bash', command: 'git shx' }))).toContain("git's settings make shx a shell command that holds `eval $(echo git merge other-branch)`, a git command that may move committed work.")
+  w.gitSays['/w/slate config --get alias.unr'] = '!eval "$(git rev-parse --show-toplevel)/run.sh"\n'
+  w.gitSays['/w/slate config --get alias.unq'] = '!rtk err "$(git rev-parse --show-toplevel)/run.sh"\n'
+  w.gitSays['/w/slate config --get alias.dp'] = `!${'eval '.repeat(8)}git status\n`
+  const WORKED_OUT = 'and that text names git behind a word the shell works out as it runs ('
+  const NOT_READ = 'it holds what a command prints), so the guard could not read which command it runs.'
+  const TOO_DEEP = 'which names git inside more commands that each run the next than the guard reads (6), so the guard could not read which command that is.'
+  const unreadWrong: string[] = []
+  for (const [command, ...parts] of [
+    ['git shx', "git's settings make shx a shell command that holds `eval $(echo git merge other-branch)`, in which eval runs its words as text, ", WORKED_OUT, NOT_READ],
+    ['git unr', "git's settings make unr a shell command that holds `eval $(git rev-parse --show-toplevel)/run.sh`, in which eval runs its words as text, ", WORKED_OUT, NOT_READ],
+    ['git unq', "git's settings make unq a shell command that holds `rtk err $(git rev-parse --show-toplevel)/run.sh`, in which rtk err hands its words to a new shell as text, ", WORKED_OUT, NOT_READ],
+    ['git dp', "git's settings make dp a shell command that holds `eval eval git status`, ", TOO_DEEP],
+    [`${'eval '.repeat(7)}"git status"`, 'eval runs its words as text, and that text holds `eval git status`, ', TOO_DEEP],
+    [`${'eval '.repeat(8)}git merge other-branch`, 'eval runs its words as text, and that text holds `eval eval git merge other-branch`, ', TOO_DEEP],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!parts.every(s => said.includes(s)) || said.includes('may move committed work')) unreadWrong.push(`${command}: ${said.slice(0, 700)}`)
+  }
+  expect(unreadWrong).toEqual([])
   // A move in the text is still called one.
   expect(refusalOf(await call($, { tool: 'Bash', command: 'eval git merge other-branch' }))).toContain('that text holds `git merge other-branch`, a git command that may move committed work')
   const deep = refusalOf(await call($, { tool: 'Bash', command: `${'rtk err '.repeat(7)}git merge other-branch` }))
@@ -1695,6 +1715,9 @@ test('#3990: a setting that names a program for git to run is held before any wo
     'git -c remote.origin.url=ssh://[::1]/x fetch origin',
     'git -c remote.origin.url=https://[::1]:8080/r.git fetch origin',
     'git -c remote.origin.url=ssh://[fe80::1%en0]/r.git fetch origin',
+    // A zone is a network interface's name, which may hold a dash or a dot.
+    'git -c remote.origin.url=ssh://[fe80::1%br-lan]/r.git fetch origin',
+    'git -c remote.origin.url=ssh://[fe80::1%eth0.100]/r.git fetch origin',
     "git -c remote.origin.pushurl='[::1]:srv/r.git' push origin main",
     'git -c url."https://[2001:db8::1]/".insteadOf=g: fetch',
     'URL=https://github.com/o/r.git git --config-env=remote.origin.url=URL fetch origin',
@@ -1748,6 +1771,10 @@ test('#3990: an address in a setting that holds git is held beside what has git 
     ["A=always git --config-env=protocol.ext.allow=A -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}--config-env protocol.ext.allow)`, MAY_RUN],
     ["E=e git --config-env=url.ext:.insteadOf=E -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}--config-env url.ext:.insteadOf)`, MAY_RUN],
     ["U='git merge other-branch' git -c protocol.ext.allow=always --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
+    ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:GIT merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c remote.o.vcs=ext -c protocol.ext.allow=always -c remote.o.pushurl='Git merge other-branch' push o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
+    ["git -c url.ext:.insteadOf=e -c remote.o.url='e:/usr/bin/GIT merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
     // An ordinary address holds the word as well, and is held where the ext transport is allowed.
     ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
   ] as string[][]) {

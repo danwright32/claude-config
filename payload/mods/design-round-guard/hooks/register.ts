@@ -82,6 +82,8 @@ import {
   RUNS_BEHIND_MAX,
   evalMoveUnread,
   heldInText,
+  deepUnread,
+  handedUnread,
   type HeldInText,
   EVAL_MOVE_REMEDY,
   EVAL_PROGRAM_REMEDY,
@@ -880,7 +882,8 @@ const programGiven = (c: RunCommand, g: Pick<KitGit, 'sub' | 'args'>): ProgramGi
 // an alias for a move, one wrapped too deep to read, and one inside a further eval.
 const moveIn =async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<HeldInText | undefined> => {
   for (const c of commands) {
-    if (c.deep || c.unreadText) return { said: wholeSaid(c) }
+    if (c.deep) return { said: wholeSaid(c), unread: deepUnread() }
+    if (c.unreadText) return { said: wholeSaid(c), unread: handedUnread(c.unreadText.runner, c.unreadText.word, c.unreadText.redirect) }
     if (c.evals) {
       const inner = await moveIn($, at, c.evals)
       if (inner !== undefined) return inner

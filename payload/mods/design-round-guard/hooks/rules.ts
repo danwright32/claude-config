@@ -5301,11 +5301,15 @@ const joinedBrace = (word: string | undefined): word is string => word !== undef
 /** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
 export const evalMoveUnread = (inner: HeldInText): string => `eval runs its words as text, and that text holds ${heldInText(inner)}`
 
-/** A command found in text the guard does not judge (#3990): its words, its git word where the guard only does not know that word, and the program setting it gives (givesGitProgram) where it is held for that. */
-export type HeldInText = { said: string; unknown?: string; program?: string; address?: true }
-/** What a refusal says of such a command: a move is one, and a word the guard does not know or a program setting is only that. */
+/** A command found in text the guard does not judge (#3990): its words, its git word where the guard only does not know that word, the program setting it gives (givesGitProgram) where it is held for that, and why the guard did not read into it (deepUnread, handedUnread) where it did not. */
+export type HeldInText = { said: string; unknown?: string; program?: string; address?: true; unread?: string }
+/** What a refusal says of such a command: a move is one, and a word the guard does not know, a program setting or a command it did not read into is only that. */
 export const heldInText = (inner: HeldInText): string =>
-  `\`${inner.said}\`, ${inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
+  `\`${inner.said}\`, ${inner.unread !== undefined ? inner.unread : inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
+/** Why the guard did not read into a command wrapped deeper than it reads, as heldInText says it. */
+export const deepUnread = (): string => `which names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX}), so the guard could not read which command that is`
+/** The same for a command whose text eval or rtk hands to a shell behind a word or a redirect the guard cannot read (textUnread). */
+export const handedUnread = (runner: string, word: string, redirect = false): string => `in which ${textUnread(runner, word, redirect)}`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 /** The way on where the command in eval's text is held for a program setting, which would hold it again written alone. */
 export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
@@ -5477,10 +5481,11 @@ const runsAddress = (key: string, value: string | undefined): string | undefined
   if (/^url\.ext:.*\.(?:insteadof|pushinsteadof)$/.test(name)) return 'puts the ext transport, which runs an address as a command, in front of an address'
   return undefined
 }
-// An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none. Its
-// `::` names no transport, and what the brackets hold spells no command: git reads a transport's
-// name before a `::` only at the start of the whole address, where a `url.` setting can put one.
-const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%\w+)?\]/gi
+// An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none: a
+// network interface's name, which may hold a dash or a dot (`%br-lan`, `%eth0.100`). Its `::` names
+// no transport, and what the brackets hold spells no command: git reads a transport's name before
+// a `::` only at the start of the whole address, where a `url.` setting can put one.
+const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%[\w.-]+)?\]/gi
 
 // A setting's name as the two lists above hold it.
 const settingShape = (key: string): string => {
