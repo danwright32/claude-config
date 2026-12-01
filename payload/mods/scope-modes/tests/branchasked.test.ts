@@ -1028,6 +1028,9 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     ['a quote and a backslash beside a tab', 'say "hi"\\\t.md', '"say \\"hi\\"\\\\\\t.md"'],
     ['a double quote', 'say "hi".md', '"say \\"hi\\".md"'],
     ['a backslash', 'back\\slash.md', '"back\\\\slash.md"'],
+    // Judged alone, a name with white space at an end reads as written; it does not where it stands in a list.
+    ['a tab at its end', 'tabend\t', '"tabend\\t"'],
+    ['a tab at its start', '\ttabstart', '"\\ttabstart"'],
   ]
   // The class the dialog's check refuses as not seen, written here a second time so the row does not judge by the code's own reader.
   const NOT_SEEN = /[^\P{C}\n]|[^\P{Z} ]|\p{Default_Ignorable_Code_Point}/u
