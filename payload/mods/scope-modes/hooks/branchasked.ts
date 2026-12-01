@@ -474,7 +474,7 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
     covers.files.length
       ? ` This answer also covers ${above ? those : covers.files.join(', ')}, and no other file: winding down does not wait for ${covers.files.length === 1 ? 'it' : 'them'} to be committed.`
       : covers.unnamed
-        ? ` This answer also leaves ${count(covers.unnamed, 'file', 'files')} this session wrote uncommitted, counted here and not named, as ${one ? 'its name does' : 'their names do'} not fit: winding down does not wait while no more than ${covers.unnamed} of this session's files ${one ? 'is' : 'are'} uncommitted, and the answer covers no more than that.`
+        ? ` Winding down does not wait while this session's uncommitted files, not named here, stay at ${covers.unnamed} or fewer.`
         : ''
   // A branch read as not on GitHub has nothing there to delete, whatever its pull request turns out to be.
   if (isUnread(s.pr) && s.unpushed === 'not on GitHub') return `Leave it as it is: ${kept}. The branch is not on GitHub, so nothing there is deleted.${covered}`

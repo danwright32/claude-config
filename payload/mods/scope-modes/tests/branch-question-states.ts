@@ -40,6 +40,18 @@ const NO_REPO: Unread = { unread: 'this session is in no repository' }
 /** A file this session wrote, with a name of an ordinary length. */
 export const OWN_FILE = 'docs/notes.md'
 
+const REAL_FILES = [
+  'README.md',
+  'docs/mods-design.md',
+  'payload/mods/scope-modes/hooks/branchasked.ts',
+  'payload/mods/scope-modes/hooks/register.ts',
+  'payload/mods/scope-modes/tests/branch-question-states.ts',
+  'payload/mods/scope-modes/tests/branchasked.test.ts',
+  'tests/test-winddown-branch-state.sh',
+]
+/** `n` files a session wrote, each with a name of a length a file of this repository has: 9 to 56 characters. */
+export const ownFiles = (n: number): string[] => Array.from({ length: n }, (_, i) => REAL_FILES[i] ?? `payload/mods/scope-modes/tests/more-${i}.test.ts`)
+
 type Place = Pick<BranchState, 'here' | 'worktree' | 'mainFolder' | 'uncommitted'>
 type Side = Pick<BranchState, 'unpushed' | 'onlyOnGitHub'>
 
@@ -47,9 +59,13 @@ const placesHere = (l: Lengths): [string, Place][] => [
   ['no worktree', { here: true, worktree: null, uncommitted: [] }],
   ['a worktree', { here: true, worktree: l.worktree, uncommitted: [] }],
   ['a worktree, 1 file', { here: true, worktree: l.worktree, uncommitted: [OWN_FILE] }],
+  ['a worktree, 5 files', { here: true, worktree: l.worktree, uncommitted: ownFiles(5) }],
+  ['a worktree, 40 files', { here: true, worktree: l.worktree, uncommitted: ownFiles(40) }],
   ['a worktree, files not read', { here: true, worktree: l.worktree, uncommitted: LONG_WHY }],
   ['the main folder', { here: true, worktree: l.main, mainFolder: true, uncommitted: [] }],
   ['the main folder, 1 file', { here: true, worktree: l.main, mainFolder: true, uncommitted: [OWN_FILE] }],
+  ['the main folder, 5 files', { here: true, worktree: l.main, mainFolder: true, uncommitted: ownFiles(5) }],
+  ['the main folder, 40 files', { here: true, worktree: l.main, mainFolder: true, uncommitted: ownFiles(40) }],
   ['worktree not read', { here: true, worktree: LONG_WHY, uncommitted: LONG_WHY }],
 ]
 const SIDES: [string, Side][] = [

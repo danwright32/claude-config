@@ -28,7 +28,7 @@ import {
   type Run,
 } from '../hooks/branchasked.ts'
 import { MAX_QUESTION_ROWS, rowsAt } from '../hooks/mod-kit/shown.ts'
-import { BEYOND, LENGTHS, LONG_WHY, OWN_FILE, REAL, reasonOf, sidesOf, statesOf, type Lengths } from './branch-question-states.ts'
+import { BEYOND, LENGTHS, LONG_WHY, OWN_FILE, REAL, ownFiles, reasonOf, sidesOf, statesOf, type Lengths } from './branch-question-states.ts'
 
 // #3966: the questions winding down asks about a branch or a pull request. Here git and GitHub answer
 // as each test says; tests/test-winddown-branch-state.sh reads the same states from repositories it
@@ -352,18 +352,14 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       const named = leaveBranchSaid(s, { files: ['notes.md', 'plan.md'], unnamed: 0 })
       expect(named.endsWith(' This answer also covers notes.md, plan.md, and no other file: winding down does not wait for them to be committed.')).toBe(true)
       const counted = leaveBranchSaid(s, { files: [], unnamed: 2 })
-      expect(
-        counted.endsWith(
-          " This answer also leaves 2 files this session wrote uncommitted, counted here and not named, as their names do not fit: winding down does not wait while no more than 2 of this session's files are uncommitted, and the answer covers no more than that.",
-        ),
-      ).toBe(true)
+      expect(counted.endsWith(" Winding down does not wait while this session's uncommitted files, not named here, stay at 2 or fewer.")).toBe(true)
       for (const said of [named, counted]) {
         expect(said).not.toContain('asks again')
         expect(said).not.toContain('stops waiting for')
       }
     }
     expect(leaveBranchSaid({ ...STATE, uncommitted: ['a-name-too-long.md'] }, { files: [], unnamed: 1 })).toContain(
-      " This answer also leaves 1 file this session wrote uncommitted, counted here and not named, as its name does not fit: winding down does not wait while no more than 1 of this session's files is uncommitted, and the answer covers no more than that.",
+      " Winding down does not wait while this session's uncommitted files, not named here, stay at 1 or fewer.",
     )
   })
 
@@ -825,8 +821,14 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
       ['the folder not read', { on: LONG_WHY, exists: false }],
       ['neither read', { on: LONG_WHY, exists: UNREAD_NEW }],
     ]
+    // The cleanup question names every file and counts none, so its states hold the most files it is drawn with at these lengths.
     const cleanup = reads.flatMap(([title, state]) =>
-      CLEANUP_ANSWERS.map((recommend): [string, Drawn<unknown>] => [`open_cleanup_branch, ${title}, recommending "${recommend}"`, cleanupQuestion({ branch: l.branch, root: l.main, files: [OWN_FILE], state, recommend, reason })]),
+      [[OWN_FILE], ownFiles(5)].flatMap(files =>
+        CLEANUP_ANSWERS.map((recommend): [string, Drawn<unknown>] => [
+          `open_cleanup_branch, ${title}, naming ${files.length}, recommending "${recommend}"`,
+          cleanupQuestion({ branch: l.branch, root: l.main, files, state, recommend, reason }),
+        ]),
+      ),
     )
     return [...branch, ...pr, ...cleanup]
   }
@@ -844,6 +846,33 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
       // Named by its title alone: a failing question's own words would bury which state it is.
       expect(all.filter(([, d]) => !('question' in d)).map(([title]) => title)).toEqual([])
       expect(all.filter(([, d]) => 'question' in d && rowsAt(d.question) > MAX_QUESTION_ROWS).map(([title]) => title)).toEqual([])
+    })
+  }
+
+  test("the grid holds 5 and 40 uncommitted files of the session's, named at the lengths real files are, in a worktree and in the main folder: at real lengths every question about them is drawn with a reason of 80 characters", () => {
+    const lengths = ownFiles(40).map(f => f.length)
+    expect([ownFiles(5).length, lengths.length, Math.min(...lengths), Math.max(...lengths)]).toEqual([5, 40, 9, 56])
+    const many = drawnAt(REAL, 80).filter(([title]) => /, (5|40) files, |, naming 5, /.test(title))
+    expect(['leave_branch', 'leave_pr_open', 'open_cleanup_branch'].map(tool => many.filter(([title]) => title.startsWith(`${tool}, `)).length)).toEqual([280, 112, 6])
+    expect(many.filter(([, d]) => !('question' in d)).map(([title]) => title)).toEqual([])
+  })
+
+  for (const l of LENGTHS) {
+    test(`at ${l.title} lengths no branch question of the grid hands back, to be recorded, a name or a number it did not show`, () => {
+      for (const [title, state] of statesOf(l))
+        for (const recommend of BRANCH_ANSWERS) {
+          const own = isUnread(state.uncommitted) ? [] : state.uncommitted
+          const d = branchQuestion({ branch: l.branch, repo: l.repo, state, own, recommend, reason: reasonOf(FLOOR[l.title] ?? 0) })
+          if (!('question' in d)) continue
+          const shown = /^- Not committed: (.*)$/m.exec(d.question)?.[1] ?? ''
+          const said = /, not named here, stay at (\d+) or fewer\./.exec(d.question)?.[1]
+          const faults = [
+            ...d.leaves.files.filter(f => !shown.includes(f)).map(f => `${f} is handed back and not shown`),
+            ...(d.leaves.unnamed !== Number(said ?? 0) ? [`${d.leaves.unnamed} is handed back where the question says ${said ?? 'no number'}`] : []),
+            ...(d.leaves.files.length + d.leaves.unnamed !== own.length ? ["names and number do not come to the session's files"] : []),
+          ]
+          expect(`${title}, recommending "${recommend}": ${faults.join('; ')}`).toBe(`${title}, recommending "${recommend}": `)
+        }
     })
   }
 
@@ -1004,11 +1033,21 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const files = long(40)
     const d = drawnFor({ ...STATE, uncommitted: files }, files)
     expect(d.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
-    expect(leaveLine(d.question)).toContain(
-      " This answer also leaves 40 files this session wrote uncommitted, counted here and not named, as their names do not fit: winding down does not wait while no more than 40 of this session's files are uncommitted, and the answer covers no more than that.",
+    expect(leaveLine(d.question)).toBe(
+      "Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. Winding down does not wait while this session's uncommitted files, not named here, stay at 40 or fewer.",
     )
     expect(d.question).not.toContain('file-number-')
     expect(d.leaves).toEqual({ files: [], unnamed: 40 })
+  })
+
+  test('the sentence that counts the files takes two rows of the dialog at most, whatever the number, and is shorter than the one that points at the files named above', () => {
+    const said = (covers: { files: string[]; unnamed: number }) => leaveBranchSaid(STATE, covers, true).slice(leaveBranchSaid(STATE).length)
+    expect(said({ files: [], unnamed: 1 })).toBe(" Winding down does not wait while this session's uncommitted files, not named here, stay at 1 or fewer.")
+    for (const n of [1, 5, 40, 999]) {
+      const counted = said({ files: [], unnamed: n })
+      expect(rowsAt(counted.trim())).toBeLessThanOrEqual(2)
+      expect(counted.length).toBeLessThan(said({ files: Array.from({ length: n }, (_, i) => `f${i}`), unnamed: 0 }).length)
+    }
   })
 
   for (const [kind, files] of [
@@ -1029,7 +1068,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
       const inAnswer = files.filter(f => leaveLine(d.question).includes(f))
       if (inAnswer.length) expect(inAnswer).toEqual(d.leaves.files)
       else if (d.leaves.files.length) expect(leaveLine(d.question)).toContain(files.length === 1 ? ' This answer also covers that file, and no other file: ' : ` This answer also covers those ${files.length} files, and no other file: `)
-      else expect(leaveLine(d.question)).toContain(` This answer also leaves ${files.length} files this session wrote uncommitted, counted here and not named, `)
+      else expect(leaveLine(d.question)).toContain(` Winding down does not wait while this session's uncommitted files, not named here, stay at ${files.length} or fewer.`)
     })
 
   test('4 names that fit the question once and not twice are named in the state, and the answer covers them as "those 4 files"', () => {

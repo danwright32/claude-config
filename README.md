@@ -11869,7 +11869,13 @@ withdrawn, and the session is told he has not answered, with his words, so it an
 again. A question that does not fit the dialog whole is tried with its folder's path cut to its
 end behind "..." (60 characters at most), then with each failed read's reason cut to its start as
 well (38 characters), before any file goes unnamed; the branch name and the pull request number
-are never cut, and neither cut changes what an answer covers or records. A question the dialog
+are never cut, and neither cut changes what an answer covers or records. Files whose names fit in
+none of those forms are counted, not named, in the branch question and the pull request question:
+the state line says how many, and "Leave it as it is" says winding down does not wait while this
+session's uncommitted files, not named there, stay at that number or fewer (a sentence of two rows
+at most, so the number of files does not decide whether those two questions are asked). The
+cleanup question names every file, so with more than 5 files of ordinary names it takes a shorter
+reason, and with names past what the dialog shows whole it is not asked. A question the dialog
 would still not show whole is not asked, and the session is told why and how many characters of
 its reason fit, or that none does (how long a reason fits depends on the names' lengths, measured
 by the rows under "the questions fit the dialog at the lengths of real names" in
