@@ -276,7 +276,7 @@ const registered = (event: string) => {
     if (name === event) found.hook = rest[rest.length - 1] as Registered
     return { catch: (caught: Registered) => void (name === event && (found.caught = caught)) }
   }
-  register(record as never)
+  register(record as never, undefined as never)
   return found as Required<typeof found>
 }
 const cutAsRegistered = async (w: ReturnType<typeof stops>, agent: string, tasks: unknown[], at: 'startedBy' | 'cutStops') => {
