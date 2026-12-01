@@ -365,6 +365,18 @@ owed_mods "$TWICE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding
 run "$TWICE"
 [ "$code" -eq 1 ] && named scope-modes | grep -qF "the classic.Stop hook can refuse and has no catch" \
   && check "an entry excuses one hook, so a second bare hook on the same event fails" ok || check "an entry excuses one hook, so a second bare hook on the same event fails" "exit $code: $out"
+ELSEWHERE="$TMP/elsewhere"
+owed_mods "$ELSEWHERE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' }))"
+mkmod "$ELSEWHERE" manual-steps <<'TS'
+export const register = on => {
+  on('classic.Stop', async ($, e, next) => ({ block: 'a step is left in prose' }))
+  on('classic.PermissionRequest', async ($, e, next) => ({ decision: { behavior: 'deny', message: 'no' } }))
+}
+TS
+run "$ELSEWHERE"
+[ "$code" -eq 1 ] && named manual-steps | grep -qF "the classic.PermissionRequest hook can refuse and has no catch" && other | grep -qF "4 owed a catch" \
+  && check "an entry excuses only its own event, so a bare hook of the same mod on another of the events fails, and the entry's own hook is still excused" ok \
+  || check "an entry excuses only its own event, so a bare hook of the same mod on another of the events fails, and the entry's own hook is still excused" "exit $code: $out"
 
 # 2d. Which entries the owed list may hold (#3655). The rows above hold what an entry does; a
 #     count of the entries cannot hold which they are, since one taken off makes room for a new
@@ -409,6 +421,9 @@ scope-modes classic.PermissionRequest
 scope-modes classic.Stop" "$TMP/listmods")"
 [ "$pinned" = "handoff classic.Stop is not an entry the list was written with" ] && check "an entry for another hook is named, in a list no longer than the one written" ok \
   || check "an entry for another hook is named, in a list no longer than the one written" "the pin said: '$pinned'"
+pinned="$(owed_pin "scope-modes classic.stop" "$TMP/listmods")"
+[ "$pinned" = "scope-modes classic.stop is not an entry the list was written with" ] && check "an entry spelled in another case is not one the list was written with" ok \
+  || check "an entry spelled in another case is not one the list was written with" "the pin said: '$pinned'"
 pinned="$(owed_pin "manual-steps classic.Stop
 scope-modes classic.Stop" "$TMP/listmods")"
 [ "$pinned" = "manual-steps classic.Stop names a mod that is not in the mods folder" ] && check "an entry naming a mod that is not in the mods folder is named" ok \
