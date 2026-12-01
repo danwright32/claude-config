@@ -6618,7 +6618,11 @@ for the file, is judged spelled without it. A word starting with a dash where th
 still reads its options stays an option. A file named `--` or `-` is read in the same places
 (`bash -- --`, `bash < --`, `ruby -- --`), a dash alone in the script's place for a shell only:
 `bash -- -` ran the file named `-`, where ruby, perl, node and `python3` read their input
-(measured 2026-12-01). Not covered, each measured on 2026-11-25 as run and as
+(measured 2026-12-01). A dash named file given by a pattern the shell fills in
+(`bash -- -pos*.sh`, with `?`, `[ ]` or `{ }` as well) is read as the same pattern is with no
+dash in front, and a file `source` is handed by a pattern (`source pos*.sh`,
+`source -- -pos*.sh`) is read too, which no pattern there was before. A pattern glued to `<`
+(`bash <pos*.sh`) is still not read, with or without a dash. Not covered, each measured on 2026-11-25 as run and as
 allowed where the file posts: `sitecustomize.py` and `usercustomize.py` in a folder
 `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`), `BASH_ENV`, `ENV` for a shell given
 `-i`, and `.zshenv` in the folder `ZDOTDIR` names (claude-config#3675); and a `PYTHONWARNINGS`

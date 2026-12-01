@@ -1287,6 +1287,26 @@ h_run "cd dd3600 && python3 -- - <<'EOF'
 print(1)
 EOF"
 allowed "#3600 a lone dash after -- is python3's input, and the file named - beside it is not read"
+# A file named with a leading dash, given by a pattern the shell fills in before the program starts
+# (measured with stand in scripts: bash and zsh ran the file each of these names). It is read as
+# the same pattern is with no dash in front, and a sourced file given by a pattern is read too.
+h_pair "a dash named script given by a pattern after --" "bash -- -send*.sh" "bash -- -cal*.sh"
+h_pair "that pattern after a lone dash" "bash - -send*.sh" "bash - -cal*.sh"
+h_pair "that pattern handed to sh" "sh -- -send*.sh" "sh -- -cal*.sh"
+h_pair "that pattern sourced after --" "source -- -send*.sh" "source -- -cal*.sh"
+h_pair "that pattern fed on a shell's input" "bash < -send*.sh" "bash < -cal*.sh"
+h_pair "a dash named Python script given by a pattern after --" "python3 -- -pos*.py" "python3 -- -quie*.py"
+h_pair "a dash named ruby script given by a pattern after --" "ruby -- -pos*.rb" "ruby -- -cal*.rb"
+h_pair "the pattern spelled with a question mark" "bash -- -sends3600.s?" "bash -- -calm3600.s?"
+h_pair "the pattern spelled with a bracket" "bash -- -sends3600.s[h]" "bash -- -calm3600.s[h]"
+h_pair "the pattern spelled with braces" "bash -- -sends3600.{sh,sh}" "bash -- -calm3600.{sh,sh}"
+h_pair "a dash named file given by a pattern to a script that runs what it is handed" "bash runs3600.sh -send*.sh" "bash runs3600.sh -cal*.sh"
+h_pair "a script of any name sourced by a pattern" "source send*3600.sh" "source cal*3600.sh"
+h_pair "the same sourced with a dot" ". send*3600.sh" ". cal*3600.sh"
+h_run "bash -- '-send*.sh'"
+allowed "#3600 that pattern in quotes, which the shell hands on as written, names no file and passes"
+h_run "bash -send*.sh calm3600.sh"
+allowed "#3600 that pattern where the shell still reads its options is not read as a file"
 
 echo
 

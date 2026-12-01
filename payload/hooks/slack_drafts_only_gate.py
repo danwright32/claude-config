@@ -6551,6 +6551,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 d, again, wrapper, why, depth, whole, fed_by))
             if reason:
                 return reason
+            # A file given by a pattern the shell fills in is each file the pattern matches
+            # (sourced_pattern in lib/program-runs.py, claude-config#3600), read before the word as
+            # written below, so this can only refuse more.
+            reason = self.sourced_pattern(words, d, lambda found: self.script(found, d, depth, True, sourced=True))
+            if reason:
+                return reason
             # A path built from a variable or a substitution is worked out with the resolver (#2449)
             # and the file it names read (claude-config#2465): `. "$ROOT/lib/x.sh"` was never read, so a
             # sourced helper that posts passed. A literal path is read as it always was, ~ included. One
@@ -6808,7 +6814,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # #3251): the words are read as written, as before, and then again with each pattern
         # replaced by its matches, so the second reading can only refuse more.
         if not expanded:
-            more, unread = self.patterned(words, d, bool(actor))
+            more, unread = self.patterned(words, d, bool(actor), bool(inline or actor))
             if unread:
                 return unread
             if more != words:

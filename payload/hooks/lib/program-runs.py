@@ -1198,7 +1198,7 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
                     return True
             return False
 
-        def patterned(self, words, d, runner=False):
+        def patterned(self, words, d, runner=False, arguments=False):
             """(words with each pattern among them replaced by the files it matches, the reason a
             pattern could not be expanded or None). The shell replaces an unquoted pattern with its
             matches before the program starts, and a runner handed a quoted one expands it itself,
@@ -1211,15 +1211,18 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             "$root/.../repo-files.sh" "$root" '*.md'` had CLAUDE.md read as a script bash may run.
             A pattern is a word holding * ? [ or { that
             names no file as it stands; an option, a word holding a variable and a pattern matching
-            nothing stay as written, as the shell leaves a pattern with no match. So does a word
+            nothing stay as written, as the shell leaves a pattern with no match. A word starting
+            with a dash is an option only where the program still reads its own (dash_pattern, for
+            which arguments says what it says to dash_named, claude-config#3600). So does a word
             holding white space or a parenthesis, which is code or text a program is handed
             (`x[0] = f(*a)`, `SELECT * FROM t`) far more often than a path, and would otherwise
             have the folder listed, and a typed command refused in a very large one, for nothing."""
             if not any(PATTERN_CHARS.search(w) for w in words[1:]):
                 return words, None
+            dashed = self.dash_pattern(words, d, arguments)
             out = [words[0]]
-            for w in words[1:]:
-                if w[:1] in "-+" or not PATTERN_CHARS.search(w) or re.search(r"[$`<>\s()]", w) \
+            for i, w in enumerate(words[1:], 1):
+                if (w[:1] in "-+" and i not in dashed) or not PATTERN_CHARS.search(w) or re.search(r"[$`<>\s()]", w) \
                         or self.is_file(self.resolve(w, d)) or not (runner or self.pattern_bare(w)):
                     out.append(w)
                     continue
@@ -1275,26 +1278,68 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             read their input there (measured 2026-12-01), so a dash alone in the script's
             place is a file for a shell only; among a script's arguments, or fed with <, it is
             one for every program."""
+            out = None
+            for i, at, lone in self.dash_places(words, arguments):
+                if self.dash_file(words[i][at:], d, lone):
+                    out = out or list(words)
+                    out[i] = words[i][:at] + "./" + words[i][at:]
+            return out or words
+
+        def dash_places(self, words, arguments=False):
+            """Each place among words where a word that starts with a dash is no option of the
+            program's (dash_named): (where the word is, where the name starts in it, whether a
+            dash alone is a file there)."""
             slot = None if arguments else self.operands(words)[0]
             shell = self.family(os.path.basename(words[0])) == "shell"
             # past: the script's place is behind, so every word left is an argument.
-            out, over, past, fed, changed = list(words[:1]), arguments, arguments, False, False
-            for w in words[1:]:
+            over, past, fed = arguments, arguments, False
+            for i, w in enumerate(words[1:], 1):
                 m = self.sw.REDIRECT_WORD.match(w)
                 if m:
                     feeds = bool(re.match(r"0?<(?![<>&])", w))
-                    if feeds and m.group(1) and self.dash_file(m.group(1), d):
-                        w, changed = w[:m.start(1)] + "./" + m.group(1), True
+                    if feeds and m.group(1):
+                        yield i, m.start(1), True
                     fed = feeds and not m.group(1)
                 elif fed or over:
-                    if self.dash_file(w, d, fed or past or shell):
-                        w, changed = "./" + w, True
+                    yield i, 0, fed or past or shell
                     past, fed = past or not fed, False
                 elif w in ("--", "-") or w == slot:
                     over = True
                     past = w != "--" and (w == slot or not shell)
-                out.append(w)
-            return out if changed else words
+
+        def dash_pattern(self, words, d, arguments):
+            """The places among words where a word that starts with a dash is a file pattern
+            the shell fills in (patterned): where the program reads no option of its own
+            (dash_places), in a folder holding a name that starts with a dash. A folder holding
+            none has nothing such a pattern matches, so an option that only looks like one
+            (`--include=*.py`) costs one listing and is never refused for the folder's size."""
+            if not any(w[:1] == "-" and PATTERN_CHARS.search(w) for w in words[1:]):
+                return ()
+            try:
+                if not any(n.startswith("-") for n in os.listdir(self.resolve(".", d))):
+                    return ()
+            except OSError:
+                return ()
+            return {i for i, at, _ in self.dash_places(words, arguments) if not at}
+
+        def sourced_pattern(self, words, d, read):
+            """The reason a file `source` or `.` is handed by a pattern posts, or None
+            (claude-config#3600): `source pos*.sh` and `source -- -pos*.sh` ran the file the
+            pattern names in bash and zsh (measured 2026-12-01), and no pattern there was
+            read. The shell fills the pattern in before the builtin starts; the first match is
+            the file it reads and the rest its arguments, and every match is read (read), so
+            more is read than runs. The pattern is the first word, or the one after --, where
+            a name that starts with a dash can stand, and it is expanded as one handed to any
+            other program is (patterned)."""
+            at = 2 if len(words) > 2 and words[1] == "--" else 1
+            more, unread = self.patterned([words[0], words[at]], d, False, at == 2)
+            if unread:
+                return unread
+            for found in more[1:] if more[1:] != [words[at]] else ():
+                reason = read("./" + found if found.startswith("-") else found)
+                if reason:
+                    return reason
+            return None
 
         def source_past_dashes(self, words, text, judge):
             """The reason `source -- FILE` or `. -- FILE` posts, or None (claude-config#3600).
