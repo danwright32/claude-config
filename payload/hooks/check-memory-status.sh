@@ -20,9 +20,10 @@
 # private notes and on the work MacBook names work repositories.
 #
 # WHAT IT READS. Each line is first cleaned: a byte order mark at the very start of a file's first
-# line, and a carriage return at either end of any line, are dropped. Then every line of MEMORY.md and of each other *.md file directly in the folder that
-# holds BOTH a status word from STATUS_WORDS (matched as a whole word, any case) AND a pull request
-# or issue that names its repository: `owner/repo#N` (at the start of the line or after anything
+# line, and a carriage return at either end of any line, are dropped. Then every line of MEMORY.md
+# and of each other *.md file directly in the folder that holds BOTH a status word from
+# STATUS_WORDS (matched as a whole word, any case) AND a pull request or issue that names its
+# repository: `owner/repo#N` (at the start of the line or after anything
 # but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
 # but a letter, digit, underscore or hyphen), or a github.com pull or issues link. What an inline
 # link or an image points at, with its title, is never a reference unless it is a github.com pull
@@ -35,13 +36,16 @@
 # follows the colon nothing on it is sent or printed as a lead. Each such line holding a reference
 # or bare number and a status word (one that would have been checked or skipped had it been read)
 # is counted and listed by line number for a person to read. A list item or a footnote shaped like
-# one is prose, and is read. A label ends at the first bracket not escaped by a backslash. A line indented four spaces or inside a fenced code block is code in
-# Markdown; the check keeps no fence state, so the first is read as prose and the second, when it
-# starts like a definition, is not read.
+# one is prose, and is read. A label ends at the first bracket not escaped by a backslash.
 #
-# A status word with no
-# number, or a number with no status word, is not a pair and is passed over. A status about
-# anything else (a missing file, a vendor's check) is not GitHub's to confirm, yet on a line that
+# KNOWN LIMITS, measured by the suite and not built. It reads one line at a time. A line indented
+# four or more spaces or by a tab, or inside a fenced code block, is code in Markdown; with no fence
+# state, the indented line is read as prose and a fenced line starting like a definition is not
+# read. A definition spread over two lines (a label running on, a target or a title on the next
+# line) has its second line read as prose.
+#
+# A status word with no number, or a number with no status word, is not a pair and is passed
+# over. A status about anything else (a missing file, a vendor's check) is not GitHub's to confirm, yet on a line that
 # also names a reference it is held against that reference, which is one reason a printed line is
 # a lead and not a verdict.
 #

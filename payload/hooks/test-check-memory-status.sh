@@ -559,6 +559,29 @@ d="$(mem deffence '```
 run "$d" "repos/fixture-org/notes/issues/32|0|$MERGED_PR"
 check "a line starting like a definition inside a fence is not read today" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
 check "and is counted and listed" "$(has "$OUT" "(MEMORY.md line 2)")"
+# A tab before the label is code in Markdown too, and is read as prose today.
+d="$(mem deftab $'\t'"[p]: fixture-org/notes#33 pending")"
+run "$d" "repos/fixture-org/notes/issues/33|0|$MERGED_PR"
+check "a line starting like a definition after a tab is read as prose today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/33" ] && echo ok || echo "calls: $CALLS")"
+check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/notes#33 and holds "pending"; GitHub reports it merged.')"
+# Another known limit: a definition spread over two lines. Only a line that itself starts like a
+# definition is left unread, so the second line of each is read as prose today, looked up and printed.
+d="$(mem deflabelwrap "[p
+q]: fixture-org/notes#41 \"pending\"")"
+run "$d" "repos/fixture-org/notes/issues/41|0|$MERGED_PR"
+check "a label running onto the next line: the second line is read today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/41" ] && echo ok || echo "calls: $CALLS")"
+check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/notes#41 and holds "pending"; GitHub reports it merged.')"
+d="$(mem deftargetwrap "[x]:
+fixture-org/notes#42 \"pending\"")"
+run "$d" "repos/fixture-org/notes/issues/42|0|$MERGED_PR"
+check "a target on the line after the label: that line is read today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/42" ] && echo ok || echo "calls: $CALLS")"
+check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/notes#42 and holds "pending"; GitHub reports it merged.')"
+check "and the line holding only the label is not counted" "$(lacks "$OUT" "did not read")"
+d="$(mem deftitlewrap "[x]: fixture-org/notes#43
+\"still pending, see fixture-org/notes#44\"")"
+run "$d" "repos/fixture-org/notes/issues/44|0|$MERGED_PR"
+check "a title on the line after the target: that line is read today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/44" ] && echo ok || echo "calls: $CALLS")"
+check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/notes#44 and holds "pending"; GitHub reports it merged.')"
 # A line that starts with a bracketed word but has no colon after it is prose, and is read.
 d="$(mem bracketprose "[2026-11-01] fixture-org/defs#23 still open")"
 run "$d" "repos/fixture-org/defs/issues/23|0|$MERGED_PR"

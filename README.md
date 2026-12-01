@@ -1449,10 +1449,14 @@ zero included. A list item or a footnote (`[^1]:`) shaped like a definition is p
 Inside a label a backslash and the character after it belong to the label, so the label ends at
 the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket must be followed
 by the colon; a line whose opening bracket never closes before a colon is prose.
-A known limit, not built: Markdown shows a line indented four or more spaces, or a line inside a
-fenced code block, as code. The check reads one line at a time and keeps no fence state, so today
-the indented line is read as prose (looked up, and printed when it does not fit) and a fenced line
-starting like a definition is counted as not read, while any other fenced line is read as prose.
+Known limits, not built, each measured by a row of the suite. The check reads one line at a time.
+Markdown shows a line indented four or more spaces or by a tab, or a line inside a fenced code
+block, as code; the check keeps no fence state, so today the indented line is read as prose (looked
+up, and printed when it does not fit) and a fenced line starting like a definition is counted as
+not read, while any other fenced line is read as prose. A definition can also be spread over two
+lines: a label running onto the next line, `[x]:` with its target on the next line, or a title on
+the next line. Only a line that itself starts like a definition is left unread, so in all three the
+second line is read as prose today, looked up, and printed when it does not fit.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
 each, under the account `gh` is signed in as, and no other text of the line. A path written in the
