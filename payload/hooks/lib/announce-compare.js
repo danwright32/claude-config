@@ -151,7 +151,7 @@ function whereTheyPart(want, got) {
 //   differs   Slack kept a draft (`draftId`) whose words are not the approved wording's: `why` says
 //             where they part.
 //   saved     Slack kept a draft (`draftId`) holding the approved wording, word for word.
-// Whatever cannot be judged throws, since a judgement nobody could make is never "saved" (L98).
+// Whatever cannot be judged throws, since a judgment nobody could make is never "saved" (L98).
 function judgeDraft(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the draft to judge was not given as an object holding the wording, the message and Slack\'s answer');
   if (typeof input.text !== 'string') throw new Error('the approved wording was not given, so there is nothing to compare the draft with');
@@ -264,7 +264,7 @@ module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraf
 //       JSON: {state: approved | changed | unread, why}. It reads the record and writes nothing.
 //       --within-ms is how long the record's listing may take, for a caller cut off sooner than
 //       the 15 seconds it otherwise gets.
-// Every judgement exits 0, so a reader tells a draft that was not kept, or wording that was changed,
+// Every judgment exits 0, so a reader tells a draft that was not kept, or wording that was changed,
 // from a command that failed. An input that cannot be judged prints why on standard error and exits
 // 2, as does any other command.
 if (require.main === module) {
