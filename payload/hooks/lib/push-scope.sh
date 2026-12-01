@@ -2261,7 +2261,7 @@ ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of
 # this file. The first line is printed before that file is asked for anything, so a copy that is
 # not loaded changes what the refusal says and never whether the push is refused.
 ps__refusal_rest() {   # $1 = the function that says it  $2... = its arguments
-  if declare -F "$1" >/dev/null; then "$@"; return 0; fi
+  if declare -F "$1" >/dev/null; then "$@" 2>/dev/null; return 0; fi
   printf '%s\n' "What was found here, and how to take it away for one push, could not be said: $_PS_LIB/merge-refusal-words.sh, which says it, is not loaded. Reinstall the hooks with claude-sync pull, then push again to read it."
 }
 

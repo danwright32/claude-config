@@ -724,6 +724,32 @@ gate_run "$DIR" "$T/work"; with_rc="$G_RC"; with_err="$G_ERR"
 gate_run "$NOWORDS" "$T/work"
 if [ "$G_RC" = "$with_rc" ] && [ "$G_ERR" = "$with_err" ]; then ok
 else no "#3908 a gate with lib/merge-refusal-words.sh gone judges a push with nothing set as it does with the file there (exit $with_rc with it and $G_RC without; said without: ${G_ERR:0:300})"; fi
+# A copy of the file of words that lacks a function it calls. Bash's complaint about the missing
+# function is that file's own noise: it never reaches standard error, where it would stand before
+# the refusal's first line, and the push is refused in the same first line.
+GAPWORDS="$TMPROOT/gapwords"; mkdir -p "$GAPWORDS"
+cp "$DIR/check-style-guide.sh" "$GAPWORDS/" && cp -R "$DIR/lib" "$GAPWORDS/lib"
+awk '/^ps__local_merge_settings\(\) \{/ { skip = 1 } !skip { print } skip && /^\}/ { skip = 0 }' "$DIR/lib/merge-refusal-words.sh" > "$GAPWORDS/lib/merge-refusal-words.sh"
+if [ "$(grep -c '^ps__local_merge_settings()' "$DIR/lib/merge-refusal-words.sh")" = 1 ] \
+   && [ "$(grep -c '^ps__local_merge_settings()' "$GAPWORDS/lib/merge-refusal-words.sh")" = 0 ] \
+   && [ "$(grep -c '^ps__merged_refusal_rest()' "$GAPWORDS/lib/merge-refusal-words.sh")" = 1 ] \
+   && bash -n "$GAPWORDS/lib/merge-refusal-words.sh" 2>/dev/null; then ok
+else no "#3908 w03 fixture: the copy of lib/merge-refusal-words.sh was meant to lack ps__local_merge_settings and nothing else, and still to load"; fi
+fresh w03 s_u01
+ans="$(cd "$U_W" && env "${U_VARS[@]}" bash -c '. "$1" && . "$2" && ps_merged_apart "$3"' _ "$SCOPE_ONLY" "$GAPWORDS/lib/merge-refusal-words.sh" "$START" 2>"$U_ROOT/err")"
+if [ -n "$ans" ] && [ "$(sed -n 1p <<< "$ans")" = "$(ask "$U_W" "${U_VARS[@]}" | sed -n 1p)" ]; then ok
+else no "#3908 w03: with a function gone from lib/merge-refusal-words.sh, the refusal's first line is the one it has with the file whole (got: ${ans:-nothing})"; fi
+if [ -z "$(cat "$U_ROOT/err" 2>/dev/null)" ]; then ok
+else no "#3908 w03: with a function gone from lib/merge-refusal-words.sh, nothing is written on standard error (got: $(cat "$U_ROOT/err"))"; fi
+gate_run "$DIR" "$U_W"; with_err="$G_ERR"
+gate_run "$GAPWORDS" "$U_W"
+if [ "$G_RC" = 2 ] && [ -n "$G_ERR" ] && [ "$(sed -n 1p <<< "$G_ERR")" = "$(sed -n 1p <<< "$with_err")" ]; then ok
+else no "#3908 w03: a gate whose lib/merge-refusal-words.sh lacks a function refuses that push with the same first line on standard error, and nothing before it (exit $G_RC, said: ${G_ERR:0:300})"; fi
+case "$G_ERR" in
+  *"command not found"*) no "#3908 w03: a gate whose lib/merge-refusal-words.sh lacks a function shows none of bash's complaints about it (said: ${G_ERR:0:300})" ;;
+  *) ok ;;
+esac
+
 # Every file that calls ps_set_apart loads the file of words, and loads it as one it carries on
 # without.
 loaders=0; unloaded=""

@@ -5165,7 +5165,9 @@ What a refusal says after its first line is in `lib/merge-refusal-words.sh`, whi
 that calls `ps_set_apart` loads after `lib/push-scope.sh`, and which `lib/push-changes.sh` loads
 for the gates that read the range through it. It decides nothing: the first line is printed
 before the file is asked for anything, so with it gone the push is refused all the same and the
-refusal names the file. So every one of them loads it as a file it carries on without: a gate
+refusal names the file. What its functions write on standard error is dropped, so a damaged
+copy's complaints (bash's "command not found" for a function that is gone) never stand before
+the refusal's first line. So every one of them loads it as a file it carries on without: a gate
 that stopped for a missing file of words, or let a push through unjudged, would be switched off
 by it. It is a file of its own because the merge helper sources
 `lib/push-scope.sh` and never refuses a push, and the Slack drafts gate reads everything the
