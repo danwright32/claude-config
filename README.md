@@ -12533,8 +12533,10 @@ they find the stop already answered, and refuse nothing, count nothing against t
 the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
 conversation what the agent held when the late check finished, or that it held nothing. The
 session's state keeps, by agent id, a count of those answers that only grows, odd while the agent's
-last stop was refused unchecked, and a stop the hook does judge ends the run (#3655). The hook runs
-only while the managed
+last stop was refused unchecked, and a stop the hook does judge ends the run. Nothing prunes those
+counts, one small number for each agent whose stop was ever cut; an agent that never stops again
+after its one unchecked refusal leaves its count odd, so if it is resumed and its first stop is cut,
+that stop goes ahead at once (#3655). The hook runs only while the managed
 settings file is in place (`tools/sec-default-bypassed-hooks.tsv`) (#1326). A dispatched agent's
 command that would wait on a prompt nobody can answer is answered at Claude Code's permission prompt
 (`classic.PermissionRequest`), which comes before every PreToolUse hook: a subagent's Bash request

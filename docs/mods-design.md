@@ -255,7 +255,12 @@ and settles its own surfaces in rounds of its own before it is built.
      the module afresh and a lost mark would refuse every stop. What is kept is a count that only
      grows: the catch adds one each time it answers a stop (it refuses at an even count and lets
      the stop go at an odd one), and a stop the hook judges adds one to an odd count, which ends
-     the run. A count that cannot be written lets the stop go ahead. It is not keyed on
+     the run. A count that cannot be written lets the stop go ahead. Nothing prunes the counts:
+     the session's state keeps one small number for each agent whose stop was ever cut, and the
+     module one small record for each agent that ever stopped. An agent that never stops again
+     after its one unchecked refusal (it was killed, or the session ended) leaves its count odd,
+     so if that agent id is resumed and its first stop is cut, that stop goes ahead at once and
+     is said as the second of two. It is not keyed on
      `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
      hook failed is replayed, never refused. Each such block costs the subagent one more model
      turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
