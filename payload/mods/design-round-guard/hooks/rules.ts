@@ -5276,7 +5276,11 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
   // A name before the brace is a named coprocess where the shell has one (a bash newer than 3.2).
   if (coproc && c.words[i + 1] === '{') i += 2
   else if (coproc && c.words[i] === '{') i++
-  if (c.words[i] === 'eval') return i + 1 < c.words.length ? { text: c.words.slice(i + 1).join(' '), evaled: true } : undefined
+  if (c.words[i] === 'eval') {
+    // eval takes one `--` as the end of its options, as rtk does.
+    const from = c.words[i + 1] === '--' ? i + 2 : i + 1
+    return from < c.words.length ? { text: c.words.slice(from).join(' '), evaled: true } : undefined
+  }
   if (i === 0 || i >= c.words.length) return undefined
   return { text: c.words.slice(i).map(quotedWord).join(' ') }
 }

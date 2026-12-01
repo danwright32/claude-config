@@ -5919,7 +5919,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
 - **`eval` is held, never judged.** mod-kit already marks eval as run as text it cannot read, and
   the guard's move reading never looked at that mark. The shell reads eval's text a second time
   after filling in every value, so the words mod-kit gives are not surely the words that run. The
-  guard reads the joined text only to learn whether it holds a git move (read or not, behind any of
+  guard reads the joined text, past one leading `--` (eval takes it as the end of its options:
+  `eval -- git merge x` merged in zsh 5.9 and bash 3.2, and ran with nothing asked until the first
+  review found it), only to learn whether it holds a git move (read or not, behind any of
   the words above, inside a further eval): if so the call is held as a move it could not read, with
   the way on (run the git command itself, with no eval in front) and nothing asked of Dan or of
   git. Text holding no move runs as before, so `eval "$(ssh-agent -s)"` and `eval "git status"`

@@ -1020,6 +1020,31 @@ test('#3990: a git move run as text by eval is held as a move the guard could no
   expect(w.ran.length).toBe(runs.length)
 })
 
+// eval takes a `--` before its words as the end of its options (zsh 5.9 and bash 3.2 both merge
+// on `eval -- git merge x`), so the text it runs starts after it.
+test('#3990: a git move after eval and a double dash is held like the move after eval alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, inner] of [
+    ['eval -- git merge other-branch', 'git merge other-branch'],
+    ['eval -- "git merge other-branch"', 'git merge other-branch'],
+    ['builtin eval -- git merge other-branch', 'git merge other-branch'],
+    ['nocorrect eval -- git merge other-branch', 'git merge other-branch'],
+    ['eval -- git mg other-branch', 'git mg other-branch'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes('it could not: eval runs its words as text') || !said.includes(`that text holds \`${inner}\``) || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  // One step short: the same form holding no move runs, and a second double dash is the program eval runs, which is no git.
+  const runs = ['eval -- git status', 'eval -- echo hi', 'eval --', 'eval -- -- git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // Two rows that were green before #3990 and hold what it must not move: the programs mod-kit
 // already reads past, and the plain commands that hold the word merge or eval and are no move.
 test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {
