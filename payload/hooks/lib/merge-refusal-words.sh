@@ -226,9 +226,21 @@ ps__written_file() {   # $1 = a settings file's path : the path git writes, or n
   [ -f "$t" ] && printf '%s' "$t"
 }
 
+# Whether other repositories read a settings file too: the user's own and the machine's, and any
+# file that lies under neither this repository's git folder nor its working tree.
+ps__read_elsewhere() {   # $1 = the scope git gives the file's settings  $2 = the file
+  local top common
+  case "$1" in global|system) return 0 ;; esac
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+  common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || common=""
+  case "$2" in "$top"/*) [ -n "$top" ] && return 1 ;; esac
+  case "$2" in "$common"/*) [ -n "$common" ] && return 1 ;; esac
+  return 0
+}
+
 ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's name  $3 = what the refusal calls it
   local kind="$1" name="$2" what="$3" sec="$1.$2" off="$1-$PS_SET_ASIDE.$2" re="^$1\\..+\\..+\$"
-  local scope origin kv key places="" n=0 here="" f="" none all state target
+  local scope origin kv key places="" n=0 here="" f="" none all state target where="" wide=":"
   none="No exact command can be given to unset the $what $name for one push:"
   case "$name" in
     *[[:cntrl:]]*) printf '%s\n' "No exact command can be given to unset a $what for one push: its name holds a character that does not paste on one line."; return 0 ;;
@@ -251,7 +263,7 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     here="$here$key"$'\n'
     case $'\n'"$places" in
       *$'\n'"$origin"$'\n'*) ;;
-      *) places="$places$origin"$'\n'; n=$((n+1)) ;;
+      *) places="$places$origin"$'\n'; n=$((n+1)); where="$scope" ;;
     esac
   done <<< "$all"
   origin="${places%$'\n'}"
@@ -307,7 +319,8 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     printf '%s\n' "$none $sec.* is set in $f, and that file is read only. Git would replace it all the same, and no command is given for a file marked as not to be changed."
     return 0
   fi
-  printf '%s\n' "To unset the $what $name for one push, run this. It moves the keys $sec.* to a section name git gives no meaning, in the file that holds them, and deletes nothing:"
+  ps__read_elsewhere "$where" "$f" && wide=". Until the second command is run, the $what $name is off in every repository that reads that file, not only this one:"
+  printf '%s\n' "To unset the $what $name for one push, run this. It moves the keys $sec.* to a section name git gives no meaning, in the file that holds them, and deletes nothing$wide"
   printf '  git config --file %s --rename-section %s %s\n' "$(ps__sq "$f")" "$(ps__sq "$sec")" "$(ps__sq "$off")"
   printf '%s\n' "Then push again. Afterwards put it back, exactly as it was, with:"
   printf '  git config --file %s --rename-section %s %s\n' "$(ps__sq "$f")" "$(ps__sq "$off")" "$(ps__sq "$sec")"

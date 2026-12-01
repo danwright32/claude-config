@@ -5124,7 +5124,11 @@ holds it, in the one file git says it is set in, to a name git gives no meaning
 back. Unsetting the keys does not serve: a driver's `name` left behind with no command makes
 git's merge die, and once every key is unset git drops the section and writes it again at the
 end of the file. The rename moves every key at once and shows no value, so a command line that
-holds a credential is never printed. A command is printed only where it works as printed and
+holds a credential is never printed. For a settings file other repositories read too (the
+user's, the machine's, or a file under neither the repository's git folder nor its working
+tree), the refusal says before the first command that the driver or filter is off in every
+repository that reads the file until the second command is run. A command is printed only
+where it works as printed and
 leaves the file byte for byte as it was once undone. That needs every line that opens the
 section to be the line git itself writes, `[merge "<name>"]` alone on its line: git's rename
 does not find a header written with a capital (`[Merge "gen"]`) or one that follows another

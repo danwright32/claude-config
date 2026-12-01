@@ -444,11 +444,31 @@ s_u04() { local inc="${PWD%/*}/it's an inc.cfg"; gen_keys --file "$inc"; git con
 ODD='sh -c "git show HEAD:lib/shared.js > \"\$1\" # it'"'"'s a\\b" x %A'
 s_u05() { GEN_DRIVER="$ODD" gen_keys; gen_attr; printf '%s\n' "$PWD/.git/config"; }
 s_u06() { git config merge.renormalize true; git config filter.gen.clean 'git show HEAD:lib/shared.js'; git config filter.gen.smudge cat; git config after.it kept; printf 'lib/shared.js filter=gen\n' > .git/info/attributes; printf '%s\n' "$PWD/.git/config"; }
+# A settings file other repositories read too takes the driver away from every one of them until
+# it is put back, and the refusal says so before the first command. A file this repository alone
+# reads gets no such sentence.
+WIDE_WORDS="is off in every repository that reads that file, not only this one:"
+wide_said() {   # $1 = id  $2 = where the file is  $3 = yes | no : whether the refusal says other repositories lose it too
+  case "$3:$(ask "$U_W" "${U_VARS[@]}")" in
+    yes:*"Until the second command is run, the merge driver gen $WIDE_WORDS"$'\n'"  git config --file "*) ok ;;
+    yes:*) no "#3908 $1: with the driver in $2, the refusal says before the first command that every repository that reads the file loses it until the second is run" ;;
+    no:*"$WIDE_WORDS"*) no "#3908 $1: with the driver in $2, which this repository alone reads, the refusal does not say other repositories lose it" ;;
+    no:*) ok ;;
+  esac
+}
 unset_case u01 "a merge driver in the repository's settings" s_u01 "merge driver gen"
+wide_said u01 "the repository's settings" no
 unset_case u02 "a merge driver in a linked worktree's own settings" s_u02 "merge driver gen"
 case "$U_FILE" in */worktrees/*/config.worktree) ok ;; *) no "#3908 u02 fixture: the driver was meant to be in the linked worktree's own settings file (got: ${U_FILE:-nothing})" ;; esac
+wide_said u02 "a linked worktree's own settings" no
 unset_case u03 "a merge driver in ~/.gitconfig" s_u03 "merge driver gen"
+wide_said u03 "~/.gitconfig" yes
 unset_case u04 "a merge driver in a file include.path names" s_u04 "merge driver gen"
+wide_said u04 "an included file outside the repository" yes
+# An included file inside the git folder is this repository's own.
+s_u10() { gen_keys --file .git/extra.inc; git config include.path extra.inc; gen_attr; printf '%s\n' "$PWD/.git/extra.inc"; }
+unset_case u10 "a merge driver in a file inside the git folder that include.path names" s_u10 "merge driver gen"
+wide_said u10 "an included file inside the git folder" no
 unset_case u05 "a merge driver whose command holds quotes, spaces, a backslash and a percent sign" s_u05 "merge driver gen"
 if [ "$(git -C "$U_W" config --get merge.gen.driver 2>/dev/null)" = "$ODD" ]; then ok
 else no "#3908 u05: the driver's command is the same text after it was unset and put back"; fi
