@@ -2257,8 +2257,8 @@ ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of
 }
 
 # What a refusal says after its first line (what was found here, and how to take it away for one
-# push) is in lib/merge-refusal-words.sh, which every gate that calls ps_set_apart loads beside
-# this file. The first line is printed before that file is asked for anything, so a copy that is
+# push) is in lib/merge-refusal-words.sh, which every gate that refuses through ps_set_apart loads
+# beside this file. The first line is printed before that file is asked for anything, so a copy that is
 # not loaded changes what the refusal says and never whether the push is refused.
 ps__refusal_rest() {   # $1 = the function that says it  $2... = its arguments
   if declare -F "$1" >/dev/null; then "$@" 2>/dev/null; return 0; fi

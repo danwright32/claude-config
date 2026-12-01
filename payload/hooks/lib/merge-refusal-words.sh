@@ -3,8 +3,8 @@
 # does not read the history, as the repository's objects alone do: what was found here that can
 # do that, and how to take it away for one push.
 #
-# Sourced, never executed, after lib/push-scope.sh, by every gate that calls ps_set_apart and by
-# lib/push-changes.sh. Nothing here decides a push: lib/push-scope.sh prints a refusal's first
+# Sourced, never executed, after lib/push-scope.sh, by every gate that refuses through
+# ps_set_apart and by lib/push-changes.sh. Nothing here decides a push: lib/push-scope.sh prints a refusal's first
 # line before it asks this file for anything, so a missing copy changes the words and never the
 # answer. It is a file of its own so that the merge helper, which sources lib/push-scope.sh and
 # never refuses a push, does not carry these words.

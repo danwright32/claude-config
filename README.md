@@ -4846,7 +4846,8 @@ when the lock library or the folder for runs is missing.
 Every other PreToolUse gate that can refuse a call carries `onFailure: "block"` too (#1899), so a
 gate killed at its timeout, or one that crashes or cannot start, refuses the call instead of
 letting it through in silence. Claude Code counts any exit other than 0 or 2 as a failure, so the
-field is left off the hooks that never refuse (`rtk-rewrite.sh`, `lessons-advisory.sh`), where it
+field is left off the advisory hooks (`rtk-rewrite.sh`, which never refuses, and
+`lessons-advisory.sh`, which does not refuse a push but for the route in #4035), where it
 would turn slow advice into blocked work, and `hooks/test-gate-onfailure.sh` holds the list saying
 which hook is which and fails on a PreToolUse hook in neither. The four gates that used to say
 "could not judge, allowed" with exit 1 (`require-tests-before-push.sh`, `simplify-before-push.sh`,
@@ -5182,8 +5183,8 @@ names that setting, not an attribute, and says that unsetting a driver or a filt
 would change nothing.
 
 What a refusal says after its first line is in `lib/merge-refusal-words.sh`, which every gate
-that calls `ps_set_apart` loads after `lib/push-scope.sh`, and which `lib/push-changes.sh` loads
-for the gates that read the range through it. It decides nothing: the first line is printed
+that refuses through `ps_set_apart` loads after `lib/push-scope.sh`, and which
+`lib/push-changes.sh` loads for the gates that read the range through it. It decides nothing: the first line is printed
 before the file is asked for anything, so with it gone the push is refused all the same and the
 refusal names the file. What its functions write on standard error is dropped, so a damaged
 copy's complaints (bash's "command not found" for a function that is gone) never stand before
