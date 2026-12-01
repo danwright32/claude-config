@@ -460,6 +460,9 @@ const PLAIN_NAME = /^[ -%'-;=-\\^-~]*$/
 // A name left as it is while it holds one of the two characters the quoted form is written with
 // could be spelled exactly like the quoted form of another file.
 const QUOTING_MARK = /["\\]/
+// A plain space at either end of a name, or a name of nothing else: left as it is, nobody could
+// see where the name starts or ends in a list.
+const END_SPACE = /^ | $/
 /**
  * A file's name as the cleanup question shows it. A name Dan would read as written stands as it
  * is. Any other is quoted as git quotes a name (gitQuoted), in double quotes with each character
@@ -468,13 +471,17 @@ const QUOTING_MARK = /["\\]/
  * stands in a list, after other text and before a comma, so a tab at its end is no indentation.
  */
 export const shownName = (name: string): string =>
-  !QUOTING_MARK.test(name) && (PLAIN_NAME.test(name) || lineFault(`.${name},`) === undefined) ? name : `"${gitQuoted(name, notShown)}"`
+  !QUOTING_MARK.test(name) && !END_SPACE.test(name) && (PLAIN_NAME.test(name) || lineFault(`.${name},`) === undefined) ? name : `"${gitQuoted(name, notShown)}"`
 /** Said once in a question that shows a name quoted, so Dan knows how to read it. */
 export const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
+/** Said in its place where a name is quoted for a space at an end, which no backslash is written for. */
+export const SPACED_NOTE =
+  'A name in double quotes starts or ends with a space, which the quotes show, or holds a character that might not show here as written: each such character is written with backslashes.'
 /** The files of a question as it shows them, with the note to say after them where any is quoted, a space before it. */
 const shownFiles = (files: readonly string[]): { names: string; note: string } => {
   const shown = files.map(shownName)
-  return { names: shown.join(', '), note: shown.some((s, i) => s !== files[i]) ? ` ${QUOTED_NOTE}` : '' }
+  const quoted = shown.some((s, i) => s !== files[i])
+  return { names: shown.join(', '), note: quoted ? ` ${files.some(f => END_SPACE.test(f)) ? SPACED_NOTE : QUOTED_NOTE}` : '' }
 }
 const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''

@@ -1081,6 +1081,41 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect([shownSpelled, shownBroken].flatMap(shown => porcelainFiles(`?? ${shown}\n`))).toEqual([spelled, broken])
   })
 
+  // What a question says once where a name it shows in double quotes starts or ends with a plain space.
+  const SPACED_NOTE =
+    'A name in double quotes starts or ends with a space, which the quotes show, or holds a character that might not show here as written: each such character is written with backslashes.'
+  const SPACED_NAMES: [string, string, string][] = [
+    ['that is only plain spaces', '   ', '"   "'],
+    ['with a plain space at its start', ' lead.md', '" lead.md"'],
+    ['with a plain space at its end', 'trail.md ', '"trail.md "'],
+  ]
+  for (const [kind, spaced, shown] of SPACED_NAMES)
+    test(`a file name ${kind} is shown in double quotes, so Dan sees where it starts and ends, in lines and in main's one sentence alike, with the note that says what the quotes show, and the name handed back to be recorded is the real one`, () => {
+      const reason = reasonOf(80)
+      const sentence = askOdd([...ownFiles(11), spaced])
+      expect('question' in sentence ? sentence.question : sentence).toBe(
+        `Open the branch ${REAL.branch} to commit ${[...ownFiles(11), shown].join(', ')} (Claude recommends "Open it": ${reason})? ${SPACED_NOTE} Winding down lets it start for these files only, and finishes it like any other PR.`,
+      )
+      expect('question' in sentence && sentence.opens.files).toEqual([...ownFiles(11), spaced])
+      const lines = askOdd([spaced])
+      expect('question' in lines ? lines.question : lines).toContain(`\n- Not committed in ${REAL.main}: ${shown}. ${SPACED_NOTE}\n- That folder is on the branch: main.\n`)
+      expect('question' in lines && lines.opens.files).toEqual([spaced])
+      for (const d of [sentence, lines]) {
+        const q = 'question' in d ? d.question : ''
+        expect([q.split(SPACED_NOTE).length, q.includes(QUOTED_NOTE)]).toEqual([2, false])
+      }
+      // The form is the one git status prints for the name, and its reader reads it back as the real name.
+      expect(porcelainFiles(`?? ${shown}\n`)).toEqual([spaced])
+    })
+
+  test('beside a name quoted for a character behind a backslash, a name quoted for a space at its end gets the one note that is true of both, said once, and a space inside a name quotes nothing', () => {
+    const both = askOdd([' lead.md', 'docs/a\tb.md', 'mid space.md'])
+    expect('question' in both ? both.question : both).toContain(`\n- Not committed in ${REAL.main}: " lead.md", "docs/a\\tb.md", mid space.md. ${SPACED_NOTE}\n`)
+    expect('question' in both && [both.question.split(SPACED_NOTE).length, both.question.includes(QUOTED_NOTE), both.opens.files]).toEqual([2, false, [' lead.md', 'docs/a\tb.md', 'mid space.md']])
+    const inside = askOdd(['mid space.md'])
+    expect('question' in inside && [inside.question.includes(': mid space.md.\n'), inside.question.includes('double quotes')]).toEqual([true, false])
+  })
+
   // The sentence with one name quoted: main's, with the name in its quoted form and the note after the question mark.
   const quotedSentence = (branch: string, shown: readonly string[], said: string) => mainSentence(branch, shown, said).replace(')? ', `)? ${QUOTED_NOTE} `)
   // At real lengths in the main folder, both reads good, a reason of 80: the forms from 1 file to 45 with the screenshot among them.
