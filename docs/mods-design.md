@@ -5063,11 +5063,19 @@ stopped. In a shared checkout that made four stops in one day.
   has run. Not there both times, nothing wrote it, and it is not noted as the session's edit. The
   word is still put to the judge before the call when another session's record lists it.
 - **Still noted.** A file that was on the disk before the call, whether the script changed it, only
-  read it or removed it; a file that is there after the call; a path a redirect, a removal or git
-  in the same call also names, whatever the disk says; and every word of a call that leaves its
-  command running, since that command may write after the guard has looked: a call asked to run
-  in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude Code
-  moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the answer).
+  read it or removed it; a file that is there after the call; and every word of a call that leaves
+  its command running, since that command may write after the guard has looked: a call asked to
+  run in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude
+  Code moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the
+  answer).
+- **Still noted whatever the disk says: a path one of the call's own judged writes names in the
+  same words.** Those writes are the ones `judgedWrites` kept before this change: a file content
+  goes into (a redirect, `tee`, `sed -i`, the target a `cp` or `mv` is given), a removal, a
+  `touch` or `truncate`, and what git itself changes (a checkout of a path, `git restore`,
+  `git rm`, `git mv`). No other git command is one: `git add check; bash x.sh check` leaves
+  `check` a word the script was only handed. Nor is the file a `cp` or `mv` lands at inside a
+  folder that is already there: in `cp a.txt dir; bash x.sh dir/a.txt` the words name `dir`, the
+  guard works out `dir/a.txt` only afterwards, and `dir/a.txt` is taken as handed only.
 - **It fails toward noting.** Only one answer of the disk counts as not there: Claude Code's
   `$.fs.stat` rejecting with ENOENT (`register.ts` `gone`, as the job watcher's `isGone` reads it,
   #2016). A link that leads nowhere is answered as a link, and a path in a folder Claude Code may
@@ -5080,10 +5088,13 @@ stopped. In a shared checkout that made four stops in one day.
 - **Not built: never noting a script's arguments at all.** That would also drop a real write such
   as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
 - **Known limits.** A folder or file a script was handed and only read is still noted, because it
-  was on the disk. A file a script makes and removes again within the same call is not noted. A
-  script that returns while a child it started is still running, with no `&` in the call's own
-  words, is taken as finished, so a word that child writes later is not noted. A record that
-  already lists such a word keeps stopping other sessions until its session ends.
+  was on the disk. A file a script makes and removes again within the same call is not noted, and
+  that includes the file a `cp` or `mv` of the same call lands inside a folder when the script
+  then removes it. A script that returns while a child it started is still running, with no `&`
+  in the call's own words, is taken as finished, so a word that child writes later is not noted.
+  The two looks at the disk are all the guard knows of it: a path stat says is not there both
+  times is taken as never written, whatever happened between them. A record that already lists
+  such a word keeps stopping other sessions until its session ends.
 
 ### What #1576 changed, 2026-10-23
 

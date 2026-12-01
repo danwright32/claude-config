@@ -313,8 +313,12 @@ export const judgedWrites = (w: Written): ShellWrite[] => readWritten(w).writes
 // noted as an edit it stops every other session in that folder that runs a script with the same
 // word. Each is judged before the call like any other write. Only what is noted afterwards turns
 // on it: the hook leaves out one that was not on the disk before the call and is not there after
-// it, which nothing wrote. A path a redirect, a removal or git also names is not one of these, and
-// neither is a word handed only to a program the reader does not know, which is never noted.
+// it, which nothing wrote. A path another write kept above names in the same words is not one of
+// these: content going into a file, a removal, a touch or a truncate, and git's own checkout of a
+// path, restore, rm or mv. A git command that changes no file (git add) names nothing here, and
+// the file a cp or mv lands at inside a folder is worked out later by the hook, so that path stays
+// one. A word handed only to a program the reader does not know is not one either: it is never
+// noted.
 export const handedOnly = (w: Written): string[] => readWritten(w).handed
 
 // #3606: whether a Bash call that has answered may have left its command running, read from what
