@@ -21,8 +21,10 @@
 #     syntax      the file with a function that does not parse added at its end, so every function
 #                 of the file is defined by the time the load fails
 #     cut-after   the file cut where ps_base_readings ends, which loads and lacks what follows it
+#     scope-empty no file, beside a lib/push-scope.sh of no bytes, which loads and defines nothing,
+#                 so the hook has nothing to read a command with
 #
-#   BRF_BROKEN : every state but whole, for a suite to loop over.
+#   BRF_BROKEN : every state of the file alone but whole, for a suite to loop over.
 
 BRF_BROKEN="missing unreadable empty hollow cut-mid syntax cut-after"
 
@@ -60,6 +62,9 @@ brf_copy() {
       # It must load, and be shorter than the file: a cut at the file's own end is the file.
       bash -n "$made" 2>/dev/null || return 1
       ! cmp -s "$real" "$made" || return 1 ;;
+    scope-empty)
+      rm -f "$into/lib/push-scope.sh" || return 1
+      : > "$into/lib/push-scope.sh" || return 1 ;;
     *) return 1 ;;
   esac
   printf '%s' "$into/$hook"

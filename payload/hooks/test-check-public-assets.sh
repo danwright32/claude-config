@@ -496,6 +496,18 @@ if HOOK="$(brf_copy "$DIR" check-public-assets.sh missing "$WORK/brf")"; then
 else
   bad "#3906 two readings file missing: fixture: the state could not be made for the override row"
 fi
+# Beside a lib/push-scope.sh that loads and defines nothing, the call is still read: its text decides.
+if HOOK="$(brf_copy "$DIR" check-public-assets.sh scope-empty "$WORK/brf")"; then
+  run_hook "$W_ALLOWED" "git push"
+  want_code 2 "#3906 two readings file missing beside an empty lib/push-scope.sh: a push is refused"
+  want_says "/brf/scope-empty/lib/two-base-readings.sh, which judges a push under each reading of its base" "#3906 two readings file missing beside an empty lib/push-scope.sh: the refusal names the file"
+  run_hook "$W_ALLOWED" "ls -la"
+  want_code 0 "#3906 two readings file missing beside an empty lib/push-scope.sh: a command that is not a push passes"
+  run_hook "$W_REFUSED" "SKIP_ASSET_CHECK=1 git push"
+  want_code 0 "#3906 two readings file missing beside an empty lib/push-scope.sh: the check's override still passes the push"
+else
+  bad "#3906 two readings file missing beside an empty lib/push-scope.sh: fixture: the state could not be made"
+fi
 HOOK="$REAL_HOOK"
 
 echo

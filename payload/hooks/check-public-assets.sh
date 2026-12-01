@@ -76,8 +76,10 @@ did_not_run() {
   # This one library refuses where the one above allows: without it a push whose base reads two
   # ways would be judged under one reading alone, with nothing said. The command is read from its
   # raw text, as the gates that refuse for any library read it: one naming a push is refused,
-  # naming the file, and any other passes.
-  if declare -F ps_read_payload >/dev/null; then payload="$(ps_read_payload)"; else payload="$(cat)"; fi
+  # naming the file, and any other passes. The text is cleaned as ps_read_payload cleans it,
+  # unless lib/push-scope.sh loaded without that, where it is only searched for words.
+  payload="$(cat)"
+  ! declare -F ps_clean_payload >/dev/null || payload="$(ps_clean_payload "$payload")"
   case "$payload" in *SKIP_ASSET_CHECK=1*) exit 0 ;; esac
   case "$payload" in *push*) ;; *) exit 0 ;; esac
   echo "BLOCKED: check-public-assets.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_ASSET_CHECK=1 <the same command>" >&2

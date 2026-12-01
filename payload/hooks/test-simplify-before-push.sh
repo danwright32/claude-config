@@ -604,6 +604,18 @@ if HOOK="$(brf_copy "$DIR" simplify-before-push.sh missing "$TMPROOT/brf")"; the
 else
   fail=$((fail+1)); echo "FAIL: #3906 two readings file missing: fixture: the state could not be made for the override row"
 fi
+# Beside a lib/push-scope.sh that loads and defines nothing, the call is still read: its text decides.
+if HOOK="$(brf_copy "$DIR" simplify-before-push.sh scope-empty "$TMPROOT/brf")"; then
+  STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W_ALLOWED" "git push"
+  want_code 2 "#3906 two readings file missing beside an empty lib/push-scope.sh: a push is refused"
+  want_stderr "could not load .*/brf/scope-empty/lib/two-base-readings\.sh" "#3906 two readings file missing beside an empty lib/push-scope.sh: the refusal names the file"
+  run_hook "$W_ALLOWED" "ls -la"
+  want_code 0 "#3906 two readings file missing beside an empty lib/push-scope.sh: a command that is not a push passes"
+  STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W_REFUSED" "SKIP_SIMPLIFY_CHECK=1 git push"
+  want_code 0 "#3906 two readings file missing beside an empty lib/push-scope.sh: the gate's override still passes the push"
+else
+  fail=$((fail+1)); echo "FAIL: #3906 two readings file missing beside an empty lib/push-scope.sh: fixture: the state could not be made"
+fi
 HOOK="$REAL_HOOK"
 
 echo
