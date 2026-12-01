@@ -256,7 +256,8 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
   done <<< "$all"
   origin="${places%$'\n'}"
   if [ "$n" -ne 1 ]; then
-    printf '%s\n' "$none its keys ($sec.*) are set in $n places, and each has to be taken out for the push and put back afterwards. The places, as git names them: ${origin//$'\n'/; }."
+    origin="${origin//$'\n'/; }"
+    printf '%s\n' "$none its keys ($sec.*) are set in $n places, and each has to be taken out for the push and put back afterwards. The places, as git names them: ${origin//[[:cntrl:]]/?}."
     return 0
   fi
   case "$origin" in
@@ -266,10 +267,17 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
       printf '%s\n' "$none $sec.* is set on git's command line or in the variables the push gates run with (GIT_CONFIG_COUNT with GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>, or GIT_CONFIG_PARAMETERS), where no git config command reaches it. Take it out of those variables for this push, and put it back afterwards."
       return 0 ;;
   esac
-  case "$f" in *[[:cntrl:]]*) f="" ;; esac
-  if [ -z "$f" ] || [ ! -f "$f" ] \
-     || [ "$(git config --file "$f" --name-only --get-regexp "$re" 2>/dev/null | ps__section_keys "$sec")" != "${here%$'\n'}" ]; then
+  case "$f" in
+    *[[:cntrl:]]*)
+      printf '%s\n' "$none $sec.* is set in ${f//[[:cntrl:]]/?}, a path that holds a character that does not paste on one line (shown here as a question mark)."
+      return 0 ;;
+  esac
+  if [ -z "$f" ] || [ ! -f "$f" ]; then
     printf '%s\n' "$none git says $sec.* is set in $origin, and no file was found there that a git config command can change."
+    return 0
+  fi
+  if [ "$(git config --file "$f" --name-only --get-regexp "$re" 2>/dev/null | ps__section_keys "$sec")" != "${here%$'\n'}" ]; then
+    printf '%s\n' "$none the keys git reads for $sec.* from $f are not the keys that file lists when it is read alone, as happens when a file is included more than once, so no command could be checked against the file."
     return 0
   fi
   case "$name" in

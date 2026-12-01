@@ -493,6 +493,15 @@ none_case n05 "a merge driver beside one set aside before and never put back" s_
 # under the wrong file.
 s_n06() { gen_keys; git config merge.gen.recursive "a"$'\034'"b"; gen_attr; }
 none_case n06 "a merge driver beside a value that holds the character the settings are read apart at" s_n06 "could not be read apart for certain"
+# A path that does not paste on one line gets that reason, and is shown with a question mark where
+# the character is, so the refusal's own line stays one line. A file git reads twice gets its own.
+s_p01() { local inc="${PWD%/*}/a"$'\t'"b.cfg"; gen_keys --file "$inc"; git config include.path "$inc"; gen_attr; }
+s_p02() { local inc="${PWD%/*}/a"$'\n'"b.cfg"; gen_keys --file "$inc"; git config include.path "$inc"; gen_attr; }
+s_p03() { local inc="${PWD%/*}/twice.cfg"; gen_keys --file "$inc"; git config include.path "$inc"; git config --file "$HOME/.gitconfig" include.path "$inc"; gen_attr; }
+none_case p01 "a merge driver in an included file whose path holds a tab" s_p01 "a?b.cfg, a path that holds a character that does not paste on one line"
+case "$(ask "$U_W" "${U_VARS[@]}")" in *$'\t'*) no "#3908 p01: the refusal shows a tab in a path as a question mark, never as the tab" ;; *) ok ;; esac
+none_case p02 "a merge driver in an included file whose path holds a line end" s_p02 "a?b.cfg, a path that holds a character that does not paste on one line"
+none_case p03 "a merge driver in a file included from two places" s_p03 "as happens when a file is included more than once"
 # Git's rename reads a section's name only as far as the first closing bracket, so it never finds
 # a name that holds one.
 s_n07() { git config 'merge.a]b.name' "$GEN_NAME"; git config 'merge.a]b.driver' "$EVIL"; git config after.it kept; printf 'lib/shared.js merge=a]b\n' > .gitattributes; }

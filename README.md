@@ -5136,7 +5136,9 @@ first command would leave it. Where the header is written another way, where the
 `]` (git's rename reads a name only as far as the first one), where the keys are set
 on git's command line or in the variables the gates run with, in more than one place, in a file
 that cannot be found or written (for a link, the file it leads to and that file's folder, where
-git makes its lock file), or beside a section set aside before and never put back, the
+git makes its lock file), in a file whose path holds a character that does not paste on one
+line (shown as a question mark), in a file git reads more than once because it is included from
+two places, or beside a section set aside before and never put back, the
 refusal gives no command, says why, and names the keys and the place. A merge setting, an
 attributes file, a replace ref and a graft keep the words above.
 
