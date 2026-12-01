@@ -953,6 +953,34 @@ test('#3990: a merge run as a coprocess is judged like the merge written alone',
   expect(w.ran.length).toBe(forms.length)
 })
 
+// rtk err, test and summary join their words with spaces and hand the text to `sh -c` (measured,
+// rtk 0.31.0), so one quoted word holding two commands runs both.
+test('#3990: a merge handed to rtk err, test or summary is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = [
+    'rtk err git merge other-branch',
+    'rtk test git merge other-branch',
+    'rtk summary git merge other-branch',
+    'rtk -v err git merge other-branch',
+    'rtk err -- git merge other-branch',
+    "rtk err 'git merge other-branch'",
+    "rtk err 'git status; git merge other-branch'",
+    'rtk err noglob git merge other-branch',
+    'rtk err rtk test git merge other-branch',
+    'cd /w/slate && rtk err git merge other-branch',
+  ]
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
+  expect(refusalOf(await call($, { tool: 'Bash', command: "rtk err 'git fetch origin; git merge other-branch'" }))).toContain('`git fetch origin` runs before it in the same command')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'cd "$X" && rtk test git merge other-branch' }))).toContain('the folder it runs in could not be followed')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+})
+
 // #3333: a cherry-pick or revert whose commits git could not read exited 128 and was always told to
 // fetch first, nothing asked of Dan. 128 is git's code for any fatal error, so a corrupt object or a
 // folder that is no repository got a remedy that does not help. The fetch is named only where git's

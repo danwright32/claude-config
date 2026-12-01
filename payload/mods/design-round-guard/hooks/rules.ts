@@ -5248,6 +5248,10 @@ export const gitMove = (git: { sub: string | undefined; args: readonly string[] 
 // `builtin`, which runs `command` and `eval`. mod-kit's reader names each as the program (#3496).
 const RUNS_NEXT_WORD: ReadonlySet<string> = new Set(['noglob', 'nocorrect', 'builtin', '-'])
 
+// rtk's subcommands that join their words with spaces and hand the text to `sh -c` (measured, rtk
+// 0.31.0). mod-kit's reader looks past `rtk` and `rtk proxy` and names these as the program.
+const RTK_RUNS_TEXT: ReadonlySet<string> = new Set(['err', 'test', 'summary'])
+
 /** One word as a shell reads it back whole, whatever it holds. */
 const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
 
@@ -5256,9 +5260,14 @@ const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
  * a second time where it looks for a git move: the words after noglob, nocorrect, `-` or `builtin`,
  * each as the one word it was, and after `coproc`, which runs them as a coprocess, with the brace a
  * group opens with (mod-kit gives the group's later commands and its close as commands of their
- * own). Undefined for every other command, which is read as it stands.
+ * own); and the words after `rtk err`, `rtk test` or `rtk summary`, joined with spaces as rtk joins
+ * them for a new shell. Undefined for every other command, which is read as it stands.
  */
-export const runsBehind = (c: { words: readonly string[] }): { text: string } | undefined => {
+export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string } | undefined => {
+  if (c.behind?.[c.behind.length - 1] === 'rtk' && RTK_RUNS_TEXT.has(c.words[0] ?? '')) {
+    const rest = c.words.slice(c.words[1] === '--' ? 2 : 1)
+    return rest.length ? { text: rest.join(' ') } : undefined
+  }
   let i = 0
   let coproc = false
   for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) if (c.words[i] === 'coproc') coproc = true

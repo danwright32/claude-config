@@ -5910,6 +5910,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `coproc { git merge x; }` as `coproc { git merge x` and `}`, and a group's later commands as
   commands of their own, which were already read. `coproc NAME { ...; }` is a parse error in zsh
   5.9 and bash 3.2, and `coproc ( ... )` was already read as a merge with a command before it.
+- **`rtk err`, `rtk test` and `rtk summary`.** Measured with rtk 0.31.0: each joins its words with
+  spaces and hands the text to `sh -c` (`rtk err 'touch a; touch b'` made two files), where
+  `rtk proxy` runs its words as they are. mod-kit looks past `rtk` and `rtk proxy` and names `err`,
+  `test` and `summary` as the program. The guard reads the joined text, past a leading `--`, so
+  `rtk err 'git status; git merge x'` is a status and then a merge.
 
 ## Picker manners (#615), built 2026-10-04
 
