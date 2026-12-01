@@ -265,9 +265,9 @@ exits "once gh answers again the next run is clean" 0 "$rc" "$out"
 #     draw from), the account room card and the status line, which shows no Fable week. The figures
 #     are ones a second way of rounding would split (a half goes to the even percent), and the same
 #     reading is shown again once its resets have passed. The card's line for the settled design's
-#     own figures is compared with the design's fixture. While an account's week shows 100 its 5
-#     hour and Fable limits show 100 on every surface as well, until the week resets, and a limit
-#     with no reading stays without a figure.
+#     own figures is compared with the design's fixture. While an account's week shows 100 its
+#     five hour and Fable limits show 100 on every surface as well, until the week resets, and a
+#     limit with no reading stays without a figure.
 STATUSLINE="$ROOT/payload/mods/status-bar/statusline.sh"
 DESIGN_FIXTURE="$ROOT/docs/design/3979-account-room-card-used.fixture.json"
 SURFACES_NOW=2000000000
@@ -330,10 +330,10 @@ if command -v jq >/dev/null 2>&1; then
   same "R3: and on the account room card" "card five=0 week=0 fable=0" "$(printf '%s\n' "$out" | sed -n 2p)"
   same "R3: and on the status line" "five=0 week=0" "$(statusline 67.5 82.5 -1)"
   same "R3: a reset this very second has passed on every surface" "board five=0 week=0 fable=0 / card five=0 week=0 fable=0 / five=0 week=0" "$(surfaces 67.5 82.5 20.4 0 | sed -n '1,2p' | paste -sd/ - | sed 's|/| / |g') / $(statusline 67.5 82.5 0)"
-  # R14, R25: while an account's week shows 100 its 5 hour and Fable limits show 100 on every surface,
+  # R14, R25: while an account's week shows 100 its five hour and Fable limits show 100 on every surface,
   # one table of cases run through the board, the card and the status line. The card draws figures
   # only for an account with room, so a full week leaves its line empty. "-" is a limit never read.
-  # Columns: 5 hour, week, Fable, their resets in seconds from now | board | card | status line.
+  # Columns: five hour, week, Fable, their resets in seconds from now | board | card | status line.
   while IFS='|' read -r case_in want_board want_card want_line; do
     read -r c_five c_week c_fable c_five_in c_week_in c_fable_in <<< "$case_in"
     got="$(full_week "$c_five" "$c_week" "$c_fable" "$c_five_in" "$c_week_in" "$c_fable_in")"

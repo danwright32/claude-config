@@ -149,9 +149,9 @@ fi
 
 five_shown="$(shown "$five_pct" "$five_reset")"
 week_shown="$(shown "$week_pct" "$week_reset")"
-# While the week shows 100 the 5 hour limit cannot be used, so a 5 hour figure under 100 shows 100
-# with the week's time left, as the account limits board shows it (board.ts, showing). A 5 hour limit
-# with no figure stays without one.
+# While the week shows 100 the five hour limit cannot be used, so a five hour figure under 100 shows
+# 100 with the week's time left, as the account limits board shows it (board.ts, showing). A five
+# hour limit with no figure stays without one.
 if [ -n "$five_shown" ] && [ -n "$week_shown" ] && [ "$week_shown" -ge 100 ] && [ "$five_shown" -lt 100 ]; then
   five_shown=100; five_reset="$week_reset"
 fi

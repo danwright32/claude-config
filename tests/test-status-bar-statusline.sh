@@ -225,8 +225,8 @@ case "$out" in *"| 5h 0% | week 91% (4d 14h) |"*) check "a limit whose reset has
 case "$raw" in *$'5h 0% | week \033[33m91%'*) check "a limit past its reset is not painted for the figure it held" ok ;; *) check "a limit past its reset is not painted for the figure it held" "$(printf '%q' "$raw")" ;; esac
 runit "$(input s1 | sed "s/\"resets_at\":$((NOW + 6720))/\"resets_at\":$NOW/")"
 case "$out" in *"| 5h 0% | week"*) check "a reset this very second has passed" ok ;; *) check "a reset this very second has passed" "$out" ;; esac
-# While the week shows 100 the 5 hour limit shows 100 too (R14), painted as any full limit, with the
-# week's time left and none of its own (R38); once the week resets it shows its own figure again.
+# While the week shows 100 the five hour limit shows 100 too (R14), painted as any full limit, with
+# the week's time left and none of its own (R38); once the week resets it shows its own figure again.
 limits(){   # $1 = 5h used  $2 = its reset, in seconds from now  $3 = week used  $4 = its reset
   printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":%s,"resets_at":%s}}}' \
     "$REPO" "$1" "$((NOW + $2))" "$3" "$((NOW + $4))"
