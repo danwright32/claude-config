@@ -203,6 +203,8 @@ type Run = { exitCode: number; stdout: string; stderr: string }
 type World = {
   files: Record<string, string>
   usage: { kind: string; percentUsed: number; resetsAt?: string }[]
+  /** The limits each of the next reads of the session's usage finds, in order, as replies landing between them would leave. */
+  usageNext?: { kind: string; percentUsed: number; resetsAt?: string }[][]
   logout: Run
   check: Run
   authLogin: Run
@@ -252,6 +254,8 @@ type World = {
   phaseAfterReload?: unknown
   /** The session as an earlier build stored it, answered to every read of it from then on. */
   sessionStored?: unknown
+  /** This session's reading as the builds before #3979 stored it, under the key they used. */
+  liveStored?: unknown
   /** How long a read of the live reading takes to answer, on the test clock. */
   liveReadDelayMs?: number
 }
@@ -307,14 +311,15 @@ const world = (on: On, init: Partial<World> = {}) => {
     // The session's state answering a moment late, as it can in a busy session: the value is read,
     // then arrives later, so two pieces of work reading the live reading at once both see it as it
     // was before either wrote.
-    if (w.liveReadDelayMs && at.plugin === 'account-room' && at.key === 'live') {
+    if (w.liveReadDelayMs && at.plugin === 'account-room' && at.key === 'reading') {
       const read = await next(e)
       await clock.sleep(w.liveReadDelayMs)
       return read
     }
     // The session's state answers nothing usable for the live reading.
-    if (w.liveReadFails && at.plugin === 'account-room' && at.key === 'live') return { value: undefined } as never
+    if (w.liveReadFails && at.plugin === 'account-room' && at.key === 'reading') return { value: undefined } as never
     if (w.sessionStored && at.plugin === 'account-room' && at.key === 'session') return { value: { value: w.sessionStored, version: 1 } } as never
+    if (w.liveStored && at.plugin === 'account-room' && at.key === 'live') return { value: { value: w.liveStored, version: 1 } } as never
     // What a reload of the mod leaves: the next read of the stored phase answers this, though
     // nothing in the module instance now loaded is running a Switch.
     if (w.phaseAfterReload && at.plugin === 'account-room' && at.key === 'phase') {
@@ -440,10 +445,18 @@ const world = (on: On, init: Partial<World> = {}) => {
   on('session.id', () => ({ value: 's1' }) as never)
   on('session.usage', () => {
     if (w.usageFails) throw new Error('usage unavailable')
+    const next = w.usageNext?.shift()
+    if (next) w.usage = next
     return { value: { startedAt: T0, context: { window: 200_000 }, rateLimits: w.usage } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.measure', ($, e) => ({ changed: e.changed }) as never)
+  // A turn's start and end and the rows a conversation keeps: how the mod hears a request go and
+  // its reply arrive (#3979).
+  on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
+  on('turn.complete', ($, e) => ({ text: e.answer }) as never)
+  on('session.append', ($, e, next) => next(e))
+  current = w
   on('command.register', () => ({ value: undefined }) as never)
   on('ui.open', ($, e) => {
     if (w.openFails) throw new Error('no surface to open it on')
@@ -472,6 +485,31 @@ const world = (on: On, init: Partial<World> = {}) => {
 }
 
 type Session = { session: { start: (e: never) => Promise<unknown>; measure: (e: never) => Promise<unknown> } }
+type Settles = { settle: () => Promise<void> }
+// The world of the test now running, so a reply can change the limits Claude Code holds.
+let current: World | undefined
+type Loop = { turn: { start: (e: never) => Promise<unknown>; complete: (e: never) => Promise<unknown> }; session: { append: (e: never) => Promise<unknown> } }
+// A loop's steps as Claude Code raises them, main's unless a subagent's id is given: its turn
+// starting (the first request goes out with it), a row stored (a block of a response, or a tool's
+// result, after which the next request goes), and its turn ending.
+const turnStart = async ($: unknown, clock: Settles, agentId?: string) => {
+  await ($ as Loop).turn.start({ text: '', turnId: 't', ...(agentId ? { agentId } : {}) } as never)
+  await clock.settle()
+}
+let rowCount = 0
+const row = async ($: unknown, clock: Settles, door: 'response' | 'tool-result', agentId?: string) => {
+  const message = door === 'response' ? { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'ok' }] } : { type: 'user', role: 'user', content: [{ type: 'text', text: 'ok' }] }
+  await ($ as Loop).session.append({ door, origin: { kind: 'engine' }, uuid: `row-${++rowCount}`, message, ...(agentId ? { agentId } : {}) } as never)
+  await clock.settle()
+}
+const turnEnd = async ($: unknown, clock: Settles, agentId?: string) => {
+  await ($ as Loop).turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', ...(agentId ? { agentId } : {}) } as never)
+  await clock.settle()
+}
+/** The limits Claude Code holds from now on, as the reply to a request under way brings them. */
+const holds = (rateLimits: unknown[]) => {
+  ;(current as World).usage = rateLimits as World['usage']
+}
 const start = async ($: Session, clock: { settle: () => Promise<void> }, isInteractive = true) => {
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive } as never)
   await clock.settle()
@@ -481,9 +519,20 @@ const limits = (five: number, week: number, fiveReset = T0 + 3 * HOUR, weekReset
   { kind: 'five_hour', percentUsed: five, resetsAt: iso(fiveReset) },
   { kind: 'seven_day', percentUsed: week, resetsAt: iso(weekReset) },
 ]
-const measure = async ($: Session, clock: { settle: () => Promise<void> }, rateLimits: unknown[]) => {
-  await $.session.measure({ context: { window: 200_000 }, rateLimits, changed: ['rateLimits'] } as never)
-  await clock.settle()
+// One whole turn whose reply brings these limits: the request goes, a block of the reply is stored,
+// and the turn ends, which is when the mod takes the figures in (#3979).
+const measure = async ($: unknown, clock: Settles, rateLimits: unknown[], agentId?: string) => {
+  await turnStart($, clock, agentId)
+  holds(rateLimits)
+  await row($, clock, 'response', agentId)
+  await turnEnd($, clock, agentId)
+}
+// The same, with nothing waited for once the turn has ended, so a test can watch the reading work
+// that follows against the clock.
+const replyEnds = async ($: unknown, clock: Settles, rateLimits: unknown[]) => {
+  await turnStart($, clock)
+  holds(rateLimits)
+  return ($ as Loop).turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
 }
 
 const band = { plugin: 'mod-kit', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 20, bodyColumns: 120, scroll: { offset: 0, bodyRows: 20 }, view: {} } } as never
@@ -505,7 +554,7 @@ const mountPane = async ($: { ui: { mount: (t: never) => Promise<unknown> } }, s
 // Work, read 2 hours ago on the other Mac, with plenty of room.
 const otherMac = async (fiveUsed = 12, weekUsed = 30) =>
   JSON.stringify({
-    v: 1,
+    v: 2,
     mac: 'Dans-MacBook-Pro',
     accounts: {
       [await accountKey('acct-work', 'org-1')]: {
@@ -522,21 +571,142 @@ const named = async (names: Record<string, string | null>) => {
   return JSON.stringify({ v: 1, names: out })
 }
 
-test("a reading is saved under the session's own account even after the login file names another, until the next prompt", withKit, async ($, on) => {
-  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
+// R25 (#3979): a figure is filed only under the account whose own reply reported it. A login made
+// in another window changes the account between two replies of one session, and the limits held
+// name neither.
+test('when the login file comes to name another account, a reply is filed under neither, and the session moves to the account the file names (R25)', withKit, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }) } })
   await start($, clock)
-  // Another window logs in to Work: the file changes, and a measurement never reads it; the next
-  // prompt or re-read of the context does (#1235, below).
-  w.files[LOGIN] = login('acct-work', 'work@example.com')
   await measure($, clock, limits(40, 50))
-  const saved = JSON.parse(w.files[OWN] as string) as { mac: string; accounts: Record<string, { email: string; reading?: { five?: { used: number } } }> }
-  expect(saved.mac).toBe('Daniels-MacBook-Pro-2')
   const home = await accountKey('acct-home', 'org-1')
-  expect(saved.accounts[home]?.email).toBe('home@example.com')
-  expect(saved.accounts[home]?.reading?.five?.used).toBe(40)
-  expect(saved.accounts[await accountKey('acct-work', 'org-1')]).toBeUndefined()
+  const work = await accountKey('acct-work', 'org-1')
+  expect((JSON.parse(w.files[OWN] as string) as { mac: string }).mac).toBe('Daniels-MacBook-Pro-2')
+  expect(savedIn(w).accounts[home]?.email).toBe('home@example.com')
+  expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
+  // Another window logs in to Work, and mod-kit has not raised it yet: this session's next request
+  // may have gone out on either account. A minute on, so a figure filed under Home now would be
+  // the later one and stand.
+  await clock.advance(MIN)
+  w.files[LOGIN] = login('acct-work', 'work@example.com')
+  await measure($, clock, limits(10, 20))
+  expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
+  expect(savedIn(w).accounts[work]?.reading).toBeUndefined()
+  // The look found Work, so the session is on it from here, and the next reply is Work's own.
+  await measure($, clock, limits(11, 20))
+  expect(savedIn(w).accounts[work]?.reading?.five?.used).toBe(11)
+  expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
   // No account or org id is ever written, only the hashed key.
   expect(w.files[OWN]).not.toContain('acct-home')
+})
+
+test('a reply in the middle of a turn, after the login file changed, is filed under neither account (R25)', withKit, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }) } })
+  await start($, clock)
+  await turnStart($, clock)
+  holds(limits(40, 50))
+  await row($, clock, 'response')
+  // The next request goes a minute later, so a figure it brought would be the later one and stand.
+  await clock.advance(MIN)
+  await row($, clock, 'tool-result')
+  const home = await accountKey('acct-home', 'org-1')
+  // Taken in at the tool's result, before the turn is over.
+  expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
+  w.files[LOGIN] = login('acct-work', 'work@example.com')
+  holds(limits(10, 20))
+  await row($, clock, 'response')
+  await turnEnd($, clock)
+  expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
+  expect(savedIn(w).accounts[await accountKey('acct-work', 'org-1')]?.reading).toBeUndefined()
+})
+
+test('a session whose first request is refused at its limit still shows the card (#3979)', withKit, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  // The request goes and is refused: Claude Code holds the limits the refusal carried, no row of a
+  // reply is stored, and the turn ends.
+  await turnStart($, clock)
+  holds(limits(100, 50))
+  await ($ as unknown as Loop).turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'error' } as never)
+  await clock.settle()
+  expect(await shown(ui)).toMatch(/^This account is low\. Work has room/)
+  expect(savedIn(w).accounts[await accountKey('acct-home', 'org-1')]?.reading?.five?.used).toBe(100)
+  await ui.unmount()
+})
+
+test('a first request cut off before any reply files nothing: the limits held were reported before it went (R25)', withKit, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() } })
+  // Held since before this session looked at its account: whose they are cannot be known.
+  w.usage = limits(100, 50)
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  expect(await shown(ui)).toBe('engine band')
+  await turnStart($, clock)
+  await ($ as unknown as Loop).turn.complete({ answer: '', durationMs: 1, isAborted: true, turnId: 't', reason: 'aborted' } as never)
+  await clock.settle()
+  expect(await shown(ui)).toBe('engine band')
+  expect(savedIn(w).accounts[await accountKey('acct-home', 'org-1')]?.reading).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a figure is dated by when its request went, and the same figures read again keep that time (R1)', withKit, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
+  await start($, clock)
+  const went = clock.now()
+  await turnStart($, clock)
+  // A long reply: the limits it carried were reported some time before the turn is over.
+  await clock.advance(5 * MIN)
+  holds(limits(40, 50))
+  await row($, clock, 'response')
+  await turnEnd($, clock)
+  const first = (await owned(w))?.reading?.takenAt as number
+  expect(first).toBeGreaterThanOrEqual(went)
+  expect(first).toBeLessThan(went + 5 * MIN)
+  // Two hours on, a reply reports the same figures: nothing moved, so nothing claims to be newer.
+  await clock.advance(2 * HOUR)
+  await measure($, clock, limits(40, 50))
+  expect((await owned(w))?.reading?.takenAt).toBe(first)
+})
+
+test('a reading the build before kept for this session is never shown or saved (#3979)', withKit, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() }, liveStored: { takenAt: T0, five: { used: 99, resetsAt: T0 + 3 * HOUR } } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  expect(await shown(ui)).toBe('engine band')
+  // A reply with nothing new to say leaves it unshown and unsaved.
+  await measure($, clock, [])
+  expect(await shown(ui)).toBe('engine band')
+  expect(savedIn(w).accounts[await accountKey('acct-home', 'org-1')]?.reading).toBeUndefined()
+  await ui.unmount()
+})
+
+// A readings file as the builds before version 2 wrote it, with figures filed by the old rules.
+const versionOne = async (mac: string, acct: string, email: string, fiveUsed: number) =>
+  JSON.stringify({ v: 1, mac, accounts: { [await accountKey(acct, 'org-1')]: { email, org: 'Acme', seenAt: T0 - HOUR, reading: { takenAt: T0 - HOUR, five: { used: fiveUsed, resetsAt: T0 + 3 * HOUR }, week: { used: 30, resetsAt: T0 + 4 * DAY } } } } })
+
+test("this Mac's version 1 file is rewritten once at a session's start without its figures, and not again (#3979)", withKit, async ($, on) => {
+  const { w, clock, puts } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }), [OWN]: await versionOne('Daniels-MacBook-Pro-2', 'acct-home', 'home@example.com', 99) } })
+  await start($, clock)
+  const saved = JSON.parse(w.files[OWN] as string) as { v: number; accounts: Record<string, { email: string; reading?: unknown }> }
+  expect(saved.v).toBe(2)
+  const home = await accountKey('acct-home', 'org-1')
+  expect(saved.accounts[home]?.email).toBe('home@example.com')
+  expect(saved.accounts[home]?.reading).toBeUndefined()
+  expect(readingsPuts(puts)).toBe(1)
+  // A second start finds version 2 and drops nothing more: a figure saved since is kept.
+  await measure($, clock, limits(40, 50))
+  await start($, clock)
+  expect(readingsPuts(puts)).toBe(2)
+  expect(savedIn(w).accounts[home]?.reading?.five?.used).toBe(40)
+})
+
+test("another Mac's version 1 figures never reach the card: its accounts are known, and unread (#3979)", withKit, async ($, on) => {
+  const { clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await versionOne('Dans-MacBook-Pro', 'acct-work', 'work@example.com', 12) } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(96, 50))
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM · Work has no reading yet and may have room")
+  await ui.unmount()
 })
 
 // #1202: a /login in THIS session changes this session's account at once, and since #1235 so does a
@@ -555,12 +725,38 @@ const raiser: { name: string; register: Register } = {
 }
 const withRaiser = { plugins: [modKit, raiser], options: REPO_OPTION }
 const raiseLogin = async ($: unknown, clock: { settle: () => Promise<void> }, account: Record<string, string> | null) => {
+  // mod-kit raises what the login file holds, and the room looks at that file again before it
+  // files a figure, so the file says the same: this account, or nothing readable.
+  ;(current as World).files[LOGIN] = account === null ? '{"oauthAcc' : JSON.stringify({ oauthAccount: account })
   await ($ as { tool: { call: (e: never) => Promise<unknown> } }).tool.call({ tool: 'Bash', command: JSON.stringify(account) } as never)
   await clock.settle()
 }
 const acct = (id: string, email: string) => ({ accountUuid: id, organizationUuid: 'org-1', emailAddress: email, organizationName: 'Acme', displayName: 'Dan' })
 type Saved = { accounts: Record<string, { email: string; reading?: { five?: { used: number } } }> }
 const savedIn = (w: { files: Record<string, string> }) => JSON.parse(w.files[OWN] as string) as Saved
+
+test('a request that went before the account was seen to change is never filed, and one that went after it is (R25)', withRaiser, async ($, on) => {
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }) } })
+  on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  await start($, clock)
+  // A subagent's request is under way when the login is raised; its reply may be Home's.
+  await turnStart($, clock, 'agent-1')
+  await raiseLogin($, clock, acct('acct-work', 'work@example.com'))
+  const home = await accountKey('acct-home', 'org-1')
+  const work = await accountKey('acct-work', 'org-1')
+  // The main turn goes after the change, but the subagent's old request can still land its limits.
+  await measure($, clock, limits(60, 70))
+  expect(savedIn(w).accounts[work]?.reading).toBeUndefined()
+  holds(limits(61, 70))
+  await row($, clock, 'response', 'agent-1')
+  await turnEnd($, clock, 'agent-1')
+  expect(savedIn(w).accounts[work]?.reading).toBeUndefined()
+  expect(savedIn(w).accounts[home]?.reading).toBeUndefined()
+  // Every request under way now went after the change.
+  await measure($, clock, limits(62, 70))
+  expect(savedIn(w).accounts[work]?.reading?.five?.used).toBe(62)
+  expect(savedIn(w).accounts[home]?.reading).toBeUndefined()
+})
 
 test('after a login raised in this session, readings are saved under the account it logged in to, and the old one keeps its own (#1202)', withRaiser, async ($, on) => {
   const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }) } })
@@ -629,12 +825,13 @@ test('at 95% on the 5 hour limit the boxed card names the account with room; bel
   await measure($, clock, limits(94, 50))
   expect(await shown(ui)).toBe('engine band')
   await measure($, clock, limits(95, 50))
-  expect(await shown(ui)).toBe('This account is low. Work has room   88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago')
+  expect(await shown(ui)).toBe('This account is low. Work has room   12% of 5 hour used · 30% of week used · as of 6 AM')
   expect((await ui.find({ type: 'Button', key: 'account-room:switch' }))?.props).toMatchObject({ label: 'Switch' })
   expect((await ui.find({ type: 'Button', key: 'account-room:dismiss' }))?.props).toMatchObject({ label: 'Dismiss' })
-  // Back under the trigger because the window reset, so the next window's reset time comes with
-  // it: a lower figure in the same window is an older one and never clears the card (#848).
-  await measure($, clock, limits(3, 50, T0 + 8 * HOUR))
+  // A later reply reports a lower figure in the same window: the limit was raised, or the window
+  // reset early. The later figure stands, so the card goes (R4, #3979).
+  await clock.advance(MIN)
+  await measure($, clock, limits(3, 50))
   expect(await shown(ui)).toBe('engine band')
   await ui.unmount()
 })
@@ -651,7 +848,8 @@ test('at 90% weekly with no other account able to help: the no room card, soones
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(64, 91, Date.UTC(2026, 9, 4, 22, 40)))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5h resets first, at 6:40 PM · Side has no reading yet and may have room")
+  // Work shows 12% and 95% used: it has room, and no more of it than this account on the week.
+  expect(await shown(ui)).toBe("This account is low. No other account has more room  This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room")
   await ui.unmount()
 })
 
@@ -676,12 +874,12 @@ test("this Mac's own readings file that cannot be read is named, and never rewri
   await ui.unmount()
 })
 
-test('GitHub that cannot be reached is named on the card for every other Mac, never read as no readings, and the measurement still goes on (#750, L215)', withKit, async ($, on) => {
+test('GitHub that cannot be reached is named on the card for every other Mac, never read as no readings, and the turn still ends (#750, L215)', withKit, async ($, on) => {
   const { clock, w } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() } })
   await start($, clock)
   const ui = await mountBand($ as never)
   w.ghDown = true
-  await expect($.session.measure({ context: { window: 200_000 }, rateLimits: limits(96, 50), changed: ['rateLimits'] } as never)).resolves.toBeDefined()
+  await expect(replyEnds($, clock, limits(96, 50))).resolves.toBeDefined()
   await clock.settle()
   const card = await shown(ui)
   expect(card).toMatch(/^This account is low\. No other account has room/)
@@ -737,27 +935,32 @@ test('an empty repository is no readings yet, not a fault: nothing is named unav
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(96, 50))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5h resets first, at 11 AM")
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM")
   expect(puts[0]).toEqual({ path: 'readings/Daniels-MacBook-Pro-2.json' })
   expect(JSON.parse(w.files[OWN] as string).mac).toBe('Daniels-MacBook-Pro-2')
   await ui.unmount()
 })
 
-test('a usage read that fails at start is said once, not taken as no readings (L215)', withKit, async ($, on) => {
-  const { clock, logs } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) }, usageFails: true })
+test('rate limits that cannot be read are said once in the transcript, not taken as nothing having changed (L215)', withKit, async ($, on) => {
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) }, usageFails: true })
   await start($, clock)
-  expect(logs.some(l => /could not read this session's rate limits at start: \S/.test(l))).toBe(true)
+  await measure($, clock, limits(96, 50))
+  await measure($, clock, limits(97, 50))
+  expect(transcript.filter(l => /this session's rate limits could not be read, so its figures are not recorded: \S/.test(l))).toHaveLength(1)
 })
 
-test("a measurement that lands before the start reading is not overwritten by it", withKit, async ($, on) => {
+// The limits Claude Code holds as a session starts were reported before the session looked at which
+// account it is on, so no figure is read from them (R25, #3979).
+test('a session start files none of the limits Claude Code already holds, and shows no card from them (R25)', withKit, async ($, on) => {
   const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() } })
-  // The start reading, taken a moment earlier, says there is room; the newer measurement says low.
-  w.usage = limits(10, 10)
-  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
-  await $.session.measure({ context: { window: 200_000 }, rateLimits: limits(97, 50), changed: ['rateLimits'] } as never)
-  await clock.settle()
+  w.usage = limits(97, 50)
+  await start($, clock)
   const ui = await mountBand($ as never)
-  expect(await shown(ui)).toMatch(/^This account is low\. Work has room/)
+  expect(await shown(ui)).toBe('engine band')
+  const home = await accountKey('acct-home', 'org-1')
+  // The account is recorded as seen, with no figure.
+  expect(savedIn(w).accounts[home]?.email).toBe('home@example.com')
+  expect(savedIn(w).accounts[home]?.reading).toBeUndefined()
   await ui.unmount()
 })
 
@@ -872,16 +1075,19 @@ test("Switch's elapsed seconds keep counting while the other Macs are read from 
   await ui.unmount()
 })
 
-test('two measurements arriving together each keep their own window in the live reading (second review of #757, L443)', withKit, async ($, on) => {
+test('two readings arriving together each keep their own window in the live reading (second review of #757, L443)', withKit, async ($, on) => {
   const { clock, w } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home', 'acct-work': 'Work' }), [OTHER]: await otherMac() } })
   await start($, clock)
   const ui = await mountBand($ as never)
   w.liveReadDelayMs = 10
-  // One response reports only the 5 hour window, at 96%; the next only the weekly one, at 50%.
+  // One response reports only the 5 hour window, at 96%; the next only the weekly one, at 50%. The
+  // two steps that find them, a tool's result and the turn's end, come one straight after the other.
   const five = limits(96, 50).filter(l => l.kind === 'five_hour')
   const week = limits(96, 50).filter(l => l.kind === 'seven_day')
-  void $.session.measure({ context: { window: 200_000 }, rateLimits: five, changed: ['rateLimits'] } as never)
-  void $.session.measure({ context: { window: 200_000 }, rateLimits: week, changed: ['rateLimits'] } as never)
+  await turnStart($, clock)
+  w.usageNext = [five, week]
+  void ($ as unknown as Loop).session.append({ door: 'tool-result', origin: { kind: 'engine' }, uuid: 'together', message: { type: 'user', role: 'user', content: [{ type: 'text', text: 'ok' }] } } as never)
+  void ($ as unknown as Loop).turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never)
   await clock.advance(1_000)
   // Both windows are kept, so the 5 hour figure still triggers the card.
   expect(await shown(ui)).toMatch(/^This account is low\. Work has room/)
@@ -970,7 +1176,7 @@ test("the card's first appearance never waits on this Mac's write to GitHub, and
   // was read at start), and reading every Mac is two (the folder, then each file at once): the card
   // is up at 40 seconds, where waiting on the write first would put it at 60.
   w.ghDelayMs = 20_000
-  await $.session.measure({ context: { window: 200_000 }, rateLimits: limits(97, 50), changed: ['rateLimits'] } as never)
+  await replyEnds($, clock, limits(97, 50))
   await clock.advance(45_000)
   expect(await shown(ui)).toMatch(/^This account is low\. Work has room/)
   await clock.advance(30_000)
@@ -985,7 +1191,7 @@ for (const fails of ['down', 'throws'] as const) {
     const ui = await mountBand($ as never)
     let release = () => {}
     w.ghWriteGate = new Promise<void>(r => { release = r })
-    await $.session.measure({ context: { window: 200_000 }, rateLimits: limits(97, 50), changed: ['rateLimits'] } as never)
+    await replyEnds($, clock, limits(97, 50))
     await clock.settle()
     // Drawn while the write is still held: low, with no word yet about the save.
     expect(await shown(ui)).toMatch(/^This account is low\. Work has room/)
@@ -1393,15 +1599,18 @@ test('a card the band refuses is said once, in the transcript, not only in the d
   expect(refused).toHaveLength(1)
 })
 
-test("a session start that fails after this Mac's write began still waits for the write and draws its outcome (L73, L515)", withKit, async ($, on) => {
-  // Low at start, so the card shows. The nickname dialog cannot open, so the start fails after the
-  // write to GitHub was started; the write's failure must still reach the card, never left unawaited.
-  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-work', 'work@example.com'), [OTHER]: await otherMac() }, usage: limits(97, 50), openFails: true, ghWriteFails: 'down' })
+test("a session start that fails after this Mac's write began still says the write's own failure, and the card carries it (L73, L515)", withKit, async ($, on) => {
+  // The nickname dialog cannot open, so the start fails after the write to GitHub was started; the
+  // write's failure must still be said, never left unawaited. A start reads no figure (#3979), so
+  // the card that carries it comes with the first reply that finds the account low.
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-work', 'work@example.com'), [OTHER]: await otherMac() }, openFails: true, ghWriteFails: 'down' })
   await start($, clock)
   await clock.settle()
-  const ui = await mountBand($ as never)
-  expect(await shown(ui)).toContain("Daniels-MacBook-Pro-2's readings could not be saved to GitHub")
   expect(transcript.filter(l => /this session's account could not be set up: \S/.test(l))).toHaveLength(1)
+  expect(transcript.filter(l => /readings could not be saved to GitHub/.test(l))).toHaveLength(1)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(97, 50))
+  expect(await shown(ui)).toContain("Daniels-MacBook-Pro-2's readings could not be saved to GitHub")
   await ui.unmount()
 })
 
@@ -1451,7 +1660,7 @@ test('a figure that moved is written, and one the card cannot show yet is not (#
   await start($, clock)
   await measure($, clock, limits(40, 50))
   const writes = readingsPuts(puts)
-  // 60% left either way: the card reads the same, so nothing is sent.
+  // 40% used either way: the card reads the same, so nothing is sent.
   await measure($, clock, limits(40.3, 50))
   expect(readingsPuts(puts)).toBe(writes)
   await measure($, clock, limits(41, 50))
@@ -1467,11 +1676,13 @@ test('a quiet stretch past 10 minutes writes the newest reading, so the other Ma
   await start($, clock)
   await measure($, clock, limits(40, 50))
   const writes = readingsPuts(puts)
+  // Each reply moves the figure by less than the card can show. The same figure again would be no
+  // newer reading at all: it keeps the time it was first read (R1, #3979).
   await clock.advance(10 * MIN)
-  await measure($, clock, limits(40, 50))
+  await measure($, clock, limits(40.2, 50))
   expect(readingsPuts(puts)).toBe(writes)
   await clock.advance(1_000)
-  await measure($, clock, limits(40, 50))
+  await measure($, clock, limits(40.4, 50))
   expect(readingsPuts(puts)).toBe(writes + 1)
   expect((await owned(w))?.reading?.takenAt).toBe(T0 + 10 * MIN + 1_000)
 })
@@ -1601,16 +1812,21 @@ test('a reload that cut Switch off mid sign out says so: nothing was checked (#7
   await ui.unmount()
 })
 
-test('a rate limit measurement is never held up by the reading work: a held lock or a slow GitHub delays nothing (#736)', withKit, async ($, on) => {
+test("a turn's steps are never held up by the reading work: a held lock or a slow GitHub delays nothing (#736)", withKit, async ($, on) => {
   const { clock, holdLock, w } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named({ 'acct-home': 'Home' }) } })
   await start($, clock)
   // Another session holds the write lock and keeps it, and GitHub takes 20 seconds to answer.
   holdLock()
   w.ghDelayMs = 20_000
-  let answered = false
-  void $.session.measure({ context: { window: 200_000 }, rateLimits: limits(40, 50), changed: ['rateLimits'] } as never).then(() => (answered = true))
+  let answered = 0
+  const heard = () => answered++
+  void ($ as unknown as Loop).turn.start({ text: '', turnId: 't' } as never).then(heard)
   await clock.settle()
-  expect(answered).toBe(true)
+  holds(limits(40, 50))
+  void ($ as unknown as Loop).session.append({ door: 'response', origin: { kind: 'engine' }, uuid: 'held-up', message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'ok' }] } } as never).then(heard)
+  void ($ as unknown as Loop).turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' } as never).then(heard)
+  await clock.settle()
+  expect(answered).toBe(3)
 })
 
 test('reading work that fails after the measurement has gone on is said once, never dropped (#736, L73)', withKit, async ($, on) => {

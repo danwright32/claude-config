@@ -662,6 +662,47 @@ test('#3279: a merge that brings a look changing file into the working tree is h
   expect(w.cards.length).toBe(2)
 })
 
+// A detached head names no branch, so the guard cannot tell what the default branch already holds
+// and holds a test merge of it (#3932). The refusal's words are pinned whole, so the way on is said
+// for that one call and no other refusal moves.
+const UNSURE_DETACHED = (file: string) =>
+  `Blocked: ${file} changes how the screen looks, and the design round guard could not tell which issue or branch it belongs to (a detached head names no branch), so it cannot tell whether Dan settled its design or skipped design rounds for it. Check out the issue's branch (a detached head names none) and try again, or ask Dan. `
+const ROUND_FILES_SAID = "A design round's own working files (its builder, stylesheet, spec and switcher) go in this session's scratchpad, which the guard never holds: if this is one, write it there, naming it by its full path or after a cd there."
+const MERGE_ON_A_NAMED_BRANCH = 'To run this merge, put the worktree on a throwaway named branch first (`git switch -c <name>`) and run the merge there, where the guard can tell what the default branch already holds. '
+const TEST_MERGE = 'git merge --no-ff --no-commit origin/main'
+
+test('#3932: a merge held on a detached head is told to run on a throwaway named branch, and it is still held', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'origin/main', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.branches['/w/slate'] = ''
+  expect(refusalOf(await call($, { tool: 'Bash', command: TEST_MERGE }))).toBe(UNSURE_DETACHED('app/globals.css') + MERGE_ON_A_NAMED_BRANCH + ROUND_FILES_SAID)
+  expect(w.ran).toEqual([])
+  expect(w.cards.length).toBe(1)
+})
+
+test('#3932: an edit held on a detached head, a rebase held there and a merge held on a named branch are told what they were told before', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'origin/main', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.branches['/w/slate'] = ''
+  expect(refusalOf(await call($, PAGE))).toBe(UNSURE_DETACHED('app/page.tsx') + ROUND_FILES_SAID)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git rebase origin/main' }))).toBe(UNSURE_DETACHED('app/globals.css') + ROUND_FILES_SAID)
+  // A branch git cannot read is no detached head: the merge is told what an edit there is.
+  w.branches['/w/slate'] = 'UNREADABLE'
+  expect(refusalOf(await call($, { tool: 'Bash', command: TEST_MERGE }))).not.toContain('throwaway')
+  w.branches['/w/slate'] = '978-design-round-guard'
+  const named = refusalOf(await call($, { tool: 'Bash', command: TEST_MERGE })).replaceAll(lastCallId(), '<id>')
+  expect(named).toBe(
+    'Blocked: app/globals.css changes how the screen looks, and issue #978 in slate has no design round Dan has settled, nor his word to skip one. Dan decides the look, so take one of these two ways on and no other. ' +
+      '1. Start /design-rounds; once Dan answers Settled to its closing question, "Is this design settled?", asked with metadata {"source": "design-settled", "call": "<id>", "contract": 3}, look changing edits on issue #978 in slate go through. ' +
+      '2. Ask Dan one AskUserQuestion, with metadata {"source": "design-round-guard:<id>", "onScreen": "<one plain sentence for Dan: what on screen this edit changes, which control or area on which screen, or that nothing visible changes>", "contract": 3} and the question "Skip design rounds for this issue?"; the guard words the question and its answers itself, leading with your sentence and naming the file after it, and only his own choice of Skip them lets look changing edits on issue #978 in slate go ahead without a round, or his Not a look change, when the look does not change, lets this one edit through. ' +
+      '`git merge --no-ff --no-commit origin/main` names no file: the design round guard asked git which files it brings into the working tree, and judged each one as a checkout of that file from the commit it comes from. ' +
+      `${ROUND_FILES_SAID} Do not make this change to app/globals.css any other way.`,
+  )
+  expect(w.ran).toEqual([])
+})
+
 test('#3279: what a move brings into a screen file is judged by the lines it changes, as a checkout of the file is', withKit, async ($, on) => {
   const PAGE = "import { sum } from './sum'\nexport default function Page({ a, b }: { a: number; b: number }) {\n  const total = a + b\n  return <main className=\"p-4\">{total}</main>\n}\n"
   const w = world($, on, { files: { '/w/slate/app/page.tsx': PAGE } })
