@@ -139,14 +139,21 @@ HOOK_DIR="$TG_DIR"
 # shellcheck source=lib/two-base-readings.sh
 { . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
   # This one library refuses where the others here allow: without it a push whose base reads two
-  # ways would be judged under one reading alone, with nothing said. The command is read from its
-  # raw text, as the gates that refuse for any library read it: one naming a push is refused,
-  # naming the file, and any other passes. The text is cleaned as ps_read_payload cleans it,
-  # unless lib/push-scope.sh loaded without that, where it is only searched for words.
+  # ways would be judged under one reading alone, with nothing said. A push is refused, naming
+  # the file, and any other command passes. What is a push is asked as it is with the file
+  # whole, of each reading of the command, once the text is cleaned as ps_read_payload cleans
+  # it. A call that cannot be asked (its payload does not parse, or lib/push-scope.sh loaded
+  # without what asks) is refused when its text holds the word push.
   payload="$(cat)"
-  ! declare -F ps_clean_payload >/dev/null || payload="$(ps_clean_payload "$payload")"
-  case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; esac
   case "$payload" in *push*) ;; *) exit 0 ;; esac
+  if declare -F ps_clean_payload ps_both_readings ps_parse_payload ps_is_git_push >/dev/null; then
+    payload="$(ps_clean_payload "$payload")"
+    ps_both_readings "$payload" 270
+    if cmd="$(ps_parse_payload "$payload" segmented)" && cmd="${cmd%%$'\x1f'*}" && [ -n "$cmd" ]; then
+      ps_is_git_push "$cmd" || exit 0
+    fi
+  fi
+  case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; esac
   echo "BLOCKED: require-tests-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_TEST_CHECK=1 <the same command>" >&2
   exit 2
 }

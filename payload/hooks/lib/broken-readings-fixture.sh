@@ -25,8 +25,53 @@
 #                 so the hook has nothing to read a command with
 #
 #   BRF_BROKEN : every state of the file alone but whole, for a suite to loop over.
+#
+#   brf_calls <the hook copy> <its state> <a folder to work in>
+#       hands the copy calls that hold the word push and prints a line for each, a verdict and
+#       what the call is with a tab between. The verdict is "ok" where the copy answered as the
+#       gate does with the file whole, taking for a push only what is one (a command that is no
+#       push passes with nothing said, a push in another spelling is refused, naming the file),
+#       and "bad", with what the copy did, where it did not. With the state whole only the
+#       commands that are no push are handed over, as the control: a push there is the judge's.
+#       The last line is "ran" and the number of calls, so a suite can tell a list cut short.
+#       BRF_PATH, where set, is the PATH the copy runs with, for a suite that stands a judge in.
 
 BRF_BROKEN="missing unreadable empty hollow cut-mid syntax cut-after"
+
+brf__call() {   # $1 = pass | refuse  $2 = what the call is  $3 = the command  $4 = its description  $5 = the folder it runs in
+  local said rc
+  BRF__N=$((BRF__N + 1))
+  BRF_CMD="$3" BRF_DESC="$4" BRF_CWD="$5" python3 -c 'import json, os, sys
+call = {"command": os.environ["BRF_CMD"]}
+if os.environ["BRF_DESC"]:
+    call["description"] = os.environ["BRF_DESC"]
+sys.stdout.write(json.dumps({"tool_input": call, "cwd": os.environ["BRF_CWD"]}))' > "$BRF__WORK/call.json" \
+    || { printf 'bad\t%s: fixture: the call could not be written\n' "$2"; return 0; }
+  said="$(cd "$5" && env PATH="${BRF_PATH:-$PATH}" bash "$BRF__HOOK" < "$BRF__WORK/call.json" 2>&1)"; rc=$?
+  said="${said//$'\n'/ }"
+  case "$1:$rc:$said" in
+    pass:0:) printf 'ok\t%s passes with nothing said\n' "$2" ;;
+    pass:*) printf 'bad\t%s should pass with nothing said: exit %s, said: %s\n' "$2" "$rc" "${said:0:200}" ;;
+    refuse:2:*"/lib/two-base-readings.sh, which judges a push under each reading of its base"*) printf 'ok\t%s is refused, naming the file\n' "$2" ;;
+    *) printf 'bad\t%s should be refused, naming the file: exit %s, said: %s\n' "$2" "$rc" "${said:0:200}" ;;
+  esac
+}
+
+brf_calls() {
+  local BRF__HOOK="$1" state="$2" BRF__WORK="$3" BRF__N=0
+  mkdir -p "$BRF__WORK/push-folder" || return 1
+  brf__call pass "a commit whose message holds the word push" 'git commit -m "push later"' "" "$BRF__WORK"
+  brf__call pass "an echo of the word push" "echo push" "" "$BRF__WORK"
+  brf__call pass "a listing whose description holds the word push" "ls -la" "List files before the push" "$BRF__WORK"
+  brf__call pass "a listing in a folder whose name holds the word push" "ls -la" "" "$BRF__WORK/push-folder"
+  brf__call pass "a git stash push" "git stash push -m later" "" "$BRF__WORK"
+  if [ "$state" != whole ]; then
+    brf__call refuse "a push after &&" "true && git push" "" "$BRF__WORK"
+    brf__call refuse "a push with -C" "git -C $BRF__WORK push" "" "$BRF__WORK/push-folder"
+    brf__call refuse "a push on the line of a heredoc opener" "$(printf 'cat <<EOF; git push\nx\nEOF')" "" "$BRF__WORK"
+  fi
+  printf 'ran\t%s\n' "$BRF__N"
+}
 
 brf_copy() {
   local dir="$1" hook="$2" state="$3" into="$4/$3" two=two-base-readings.sh f n real made

@@ -488,6 +488,16 @@ for state in whole $BRF_BROKEN; do
   run_hook "$W_ALLOWED" "ls -la"
   want_code 0 "#3906 two readings file $state: a command that is not a push passes"
   if [ -z "$OUT$ERR" ]; then ok; else bad "#3906 two readings file $state: the check said something on a command that is not a push: [$OUT] [$ERR]"; fi
+  # The check takes for a push only what it takes for one with the file whole.
+  seen=0; told=""
+  while IFS=$'\t' read -r verdict what; do
+    case "$verdict" in
+      ok) ok; seen=$((seen + 1)) ;;
+      bad) bad "#3906 two readings file $state: $what"; seen=$((seen + 1)) ;;
+      ran) told="$what" ;;
+    esac
+  done <<< "$(brf_calls "$HOOK" "$state" "$WORK/brf-calls")"
+  if [ "$seen" -gt 0 ] && [ "$seen" = "$told" ]; then ok; else bad "#3906 two readings file $state: the calls that hold the word push were not all answered: $seen read, and the fixture ran [$told]"; fi
 done
 # The override is read from the command's text there, as the gates that always refused read it.
 if HOOK="$(brf_copy "$DIR" check-public-assets.sh missing "$WORK/brf")"; then
