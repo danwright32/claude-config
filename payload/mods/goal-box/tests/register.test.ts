@@ -1400,7 +1400,9 @@ test('carried steps not yet checked while an end of turn review stands unanswere
   expect(w.pinned).toEqual([])
   expect(w.withdrawn).toEqual([CLOSE_TITLE])
   expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
-  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review is not on record as answered/)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review handed over this turn is not on record as answered/)
+  // While its turn is still the current one the review can be answered on record, and his message ends it too.
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/, so it can be asked once that review is on record as answered before another turn begins, or after Dan's next message once that request has its own Goal accomplished box$/)
   // Held, not spent: a later end of the same turn finds the review answered, and the session is asked.
   w.review = reviewSays('answered')
   await quietEnd($, clock)
@@ -1455,7 +1457,11 @@ test("carried steps not yet checked while a review left unanswered in an earlier
   expect(asksToCheck(submitted)).toEqual([])
   expect(w.pinned).toEqual([])
   expect(w.withdrawn).toEqual([CLOSE_TITLE, CLOSE_TITLE])
-  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review earlier')] })
+  // Only his message ends this hold, so the reason offers no answer on record as a way out.
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review handed over in an earlier turn was left unanswered/)
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/, so it can be asked only after Dan's next message, once that request has its own Goal accomplished box$/)
+  expect(reasonsOf(w)?.reasons[0]).not.toContain('once that review is')
   expect(seen).toEqual([])
   await says($, 'Now make the status bar quieter')
   await workedAndQuiet($, clock, { id: 'b2' })

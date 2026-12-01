@@ -6696,8 +6696,11 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
     made for prompts whose call would show the box behind the review; this prompt asks for no
     box, and is held all the same, which is the side that sends less. It is held, not spent: the
     close step is taken back, the reason says the session was not asked and why, and the session
-    can be asked at a later quiet turn end once that review is answered or Dan has sent a
-    message. Dan is not told the box is waiting, since it has been shown, and a prompt sent over
+    can be asked once that review is on record as answered, but only before another turn begins.
+    Once another turn has begun the review is one of an earlier turn, which nothing on record can
+    answer: the session can then be asked only after Dan's next message, once that request has
+    its own box. The reason has words for each of the two (`review` and `review earlier` in
+    `carriedReason`), chosen by which one `leave` says held the prompt. Dan is not told the box is waiting, since it has been shown, and a prompt sent over
     a record that could not be read is said to him as one about carried steps. This case came
     with the merge of #3869 and was not put to Dan before it was built.
   - *Not pulled here:* a second way out for a prompt that asks for no box, so that an unanswered

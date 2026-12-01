@@ -13118,8 +13118,11 @@ times one quiet period apart, and after that only at a quiet turn end after the 
 turn; each failed try is said in the log as well. The prompt leaves through the mod's one way
 out (`leave`, #3843) like every other, so while an end of turn review stands unanswered it is
 not sent and not spent: the close step is taken back, the reason says the session was not asked
-and why, the line about a waiting box is not said (the box has been shown), and the session can
-be asked at a later quiet turn end once that review is answered or Dan has sent a message. A pin
+and why, and the line about a waiting box is not said (the box has been shown). The session can
+then be asked once that review is on record as answered, but only before another turn begins.
+After another turn has begun nothing on record ends the hold: the session can be asked only
+after Dan's next message, once that request has its own box. The reason written says which of
+the two it is. A pin
 that threw may still have left its step
 on the steps card, so the next turn start takes it back, unless manual steps is not loaded.
 What is expected then, and has not yet been seen in a real session: the session pins the

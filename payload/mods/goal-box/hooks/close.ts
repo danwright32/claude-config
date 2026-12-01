@@ -335,14 +335,18 @@ export const awayReason = (): string =>
  * carried card in manual steps' own words, then says what was done about it. `asked`: the prompt
  * above entered now. `asked before`: it entered earlier under this request and the answer is still
  * held. `failed`: it could not be sent, and why, with whether it is tried again while the session
- * stays idle (`isTriedAgain`) or the tries allowed there are used up. `review`: it was not sent,
- * because an end of turn review found handed over and not answered holds every prompt of the mod
- * until it is answered or Dan types. The asked reason promises the card only under what the code needs for it: each
- * step pinned as it was kept, and Dan at home.
+ * stays idle (`isTriedAgain`) or the tries allowed there are used up. `review` and `review
+ * earlier`: it was not sent, because an end of turn review found handed over and not answered
+ * holds every prompt of the mod. The first is a review of the turn still current, which can yet be
+ * answered on record; the second is one of a turn that has passed, which only a message Dan types
+ * ends, so its reason offers no answer on record as a way out. Either way the next request needs
+ * its own box before the card is due. The asked reason promises the card only under what the code
+ * needs for it: each step pinned as it was kept, and Dan at home.
  */
-export const carriedReason = (how: 'asked' | 'asked before' | 'review' | { failed: string; isTriedAgain: boolean }): string => {
+export const carriedReason = (how: 'asked' | 'asked before' | 'review' | 'review earlier' | { failed: string; isTriedAgain: boolean }): string => {
   const held = `the card could not be shown (${CARRIED_HELD})`
-  if (how === 'review') return `${held}; the session was not asked to check them, since an end of turn review is not on record as answered and the goal box sends no prompt while one is, so it can be asked at a later quiet turn end once that review is answered or Dan has sent a message`
+  if (how === 'review') return `${held}; the session was not asked to check them, since an end of turn review handed over this turn is not on record as answered and the goal box sends no prompt while one is, so it can be asked once that review is on record as answered before another turn begins, or after Dan's next message once that request has its own Goal accomplished box`
+  if (how === 'review earlier') return `${held}; the session was not asked to check them, since an end of turn review handed over in an earlier turn was left unanswered and the goal box sends no prompt until Dan has sent a message, so it can be asked only after Dan's next message, once that request has its own Goal accomplished box`
   if (how === 'asked') return `${held}; the session was asked to check them and pin them again, and the card can follow at a later quiet turn end once they are showing: each pinned under the title and link or place it had, and Dan at home, since manual steps holds every card while he is away`
   if (how === 'asked before') return `${held}; the session was already asked once for this request to check them and pin them again, and they are still held`
   if (how.isTriedAgain) return `${held}; the session could not be asked to check them (${how.failed}), so it is asked again once the session has been quiet for as long again`

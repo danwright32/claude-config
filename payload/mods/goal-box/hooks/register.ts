@@ -1435,17 +1435,22 @@ const askToCheckCarried = async ($: EngineInterface, end: object, prompts: numbe
   // Every prompt of the mod leaves through `leave`, this one too though it asks for no box: a
   // review found unanswered holds it unsent and unclaimed, so it is still to be asked once Dan
   // has typed. `end` is the turn end the quiet period was armed at, whose reading is the one kept.
+  // Which review holds it decides the reason: one of a turn that has passed cannot be answered.
+  let isEarlier = false
   const left = await leave($, {
     end,
     sends: true,
     id: 'check-carried',
     what: 'the prompt asking for the carried steps to be checked',
     text: CHECK_CARRIED,
+    held: async why => {
+      isEarlier = why === UNANSWERED_EARLIER
+    },
     claim: async () => (await $.state.set(askedCarriedRef, prompts, { ifVersion: asked.version })).isSet,
     about: 'steps carried from an earlier session',
   })
   if (left === 'sent') return carriedReason('asked')
-  if (left === 'held') return carriedReason('review')
+  if (left === 'held') return carriedReason(isEarlier ? 'review earlier' : 'review')
   // Nothing else must hold before it is sent, so what is left is a claim another check took.
   if (typeof left === 'string') return carriedReason('asked before')
   for (let i = 0; i < 10; i++) {
