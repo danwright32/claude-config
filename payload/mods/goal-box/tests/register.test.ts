@@ -1422,6 +1422,22 @@ test('the prompt asking for carried steps to be checked, held over an unanswered
   expect(seen).toEqual([])
 })
 
+test("the prompt asking for carried steps to be checked, held over a review that is never answered, is sent once Dan's next message has its own box (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  // His message ends what the turn before it left, and the record reads none for the new turn.
+  w.review = reviewSays('none')
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
 test("the prompt asking for carried steps to be checked, sent when the review's record could not be read, is said to Dan as a prompt about carried steps, never about the box (#3817, #3843)", withAll, async ($, on) => {
   const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
   await start($)
