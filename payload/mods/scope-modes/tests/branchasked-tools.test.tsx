@@ -198,7 +198,7 @@ const wroteFiles = async ($: $T, files: string[]) => {
 }
 const leaveAsk = (id = 'b1') => branchAsk({ recommend: 'Leave it as it is', reason: 'the notes are not finished' }, id)
 const LONG_NAMES = Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
-const COUNTED_LEAVE = " Winding down does not wait while this session's uncommitted files, not named here, stay at 40 or fewer."
+const COUNTED_LEAVE = " Winding down does not wait on this session's files, not named here, while 40 or fewer are uncommitted."
 
 for (const n of [1, 5, 6])
   test(`leave_branch names each of ${n} uncommitted files this session wrote, and records exactly the names it showed (#3966)`, withDeps, async ($, on) => {

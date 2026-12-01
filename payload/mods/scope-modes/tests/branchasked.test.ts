@@ -354,14 +354,14 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
       const named = leaveBranchSaid(s, { files: ['notes.md', 'plan.md'], unnamed: 0 })
       expect(named.endsWith(' This answer also covers notes.md, plan.md, and no other file: winding down does not wait for them to be committed.')).toBe(true)
       const counted = leaveBranchSaid(s, { files: [], unnamed: 2 })
-      expect(counted.endsWith(" Winding down does not wait while this session's uncommitted files, not named here, stay at 2 or fewer.")).toBe(true)
+      expect(counted.endsWith(" Winding down does not wait on this session's files, not named here, while 2 or fewer are uncommitted.")).toBe(true)
       for (const said of [named, counted]) {
         expect(said).not.toContain('asks again')
         expect(said).not.toContain('stops waiting for')
       }
     }
     expect(leaveBranchSaid({ ...STATE, uncommitted: ['a-name-too-long.md'] }, { files: [], unnamed: 1 })).toContain(
-      " Winding down does not wait while this session's uncommitted files, not named here, stay at 1 or fewer.",
+      " Winding down does not wait on this session's files, not named here, while 1 or fewer are uncommitted.",
     )
   })
 
@@ -1047,7 +1047,7 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
           const d = branchQuestion({ branch: l.branch, repo: l.repo, state, own, recommend, reason: reasonOf(FLOOR[l.title] ?? 0) })
           if (!('question' in d)) continue
           const shown = /^- Not committed: (.*)$/m.exec(d.question)?.[1] ?? ''
-          const said = /, not named here, stay at (\d+) or fewer\./.exec(d.question)?.[1]
+          const said = /, not named here, while (\d+) or fewer are uncommitted\./.exec(d.question)?.[1]
           const faults = [
             ...d.leaves.files.filter(f => !shown.includes(f)).map(f => `${f} is handed back and not shown`),
             ...(d.leaves.unnamed !== Number(said ?? 0) ? [`${d.leaves.unnamed} is handed back where the question says ${said ?? 'no number'}`] : []),
@@ -1322,7 +1322,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const d = drawnFor({ ...STATE, uncommitted: files }, files)
     expect(d.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
     expect(leaveLine(d.question)).toBe(
-      "Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. Winding down does not wait while this session's uncommitted files, not named here, stay at 40 or fewer.",
+      "Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch. Winding down does not wait on this session's files, not named here, while 40 or fewer are uncommitted.",
     )
     expect(d.question).not.toContain('file-number-')
     expect(d.leaves).toEqual({ files: [], unnamed: 40 })
@@ -1330,7 +1330,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
 
   test('the sentence that counts the files takes two rows of the dialog at most, whatever the number, and is shorter than the one that points at the files named above', () => {
     const said = (covers: { files: string[]; unnamed: number }) => leaveBranchSaid(STATE, covers, true).slice(leaveBranchSaid(STATE).length)
-    expect(said({ files: [], unnamed: 1 })).toBe(" Winding down does not wait while this session's uncommitted files, not named here, stay at 1 or fewer.")
+    expect(said({ files: [], unnamed: 1 })).toBe(" Winding down does not wait on this session's files, not named here, while 1 or fewer are uncommitted.")
     for (const n of [1, 5, 40, 999]) {
       const counted = said({ files: [], unnamed: n })
       expect(rowsAt(counted.trim())).toBeLessThanOrEqual(2)
@@ -1356,7 +1356,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
       const inAnswer = files.filter(f => leaveLine(d.question).includes(f))
       if (inAnswer.length) expect(inAnswer).toEqual(d.leaves.files)
       else if (d.leaves.files.length) expect(leaveLine(d.question)).toContain(files.length === 1 ? ' This answer also covers that file, and no other file: ' : ` This answer also covers those ${files.length} files, and no other file: `)
-      else expect(leaveLine(d.question)).toContain(` Winding down does not wait while this session's uncommitted files, not named here, stay at ${files.length} or fewer.`)
+      else expect(leaveLine(d.question)).toContain(` Winding down does not wait on this session's files, not named here, while ${files.length} or fewer are uncommitted.`)
     })
 
   test('4 names that fit the question once and not twice are named in the state, and the answer covers them as "those 4 files"', () => {
