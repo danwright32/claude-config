@@ -37,9 +37,9 @@
 <h2>Decisions</h2>
 <ol class="dr-decisions"><li id="D1"><strong>D1</strong> Each limit is a gauge that fills from the left with the percent used written inside it. Dan, round 1: &quot;I like bars but it&#x27;s not immediately obvious how to read them&quot;; round 2 he chose Number inside. <span class="dr-how"><a href="#req-5-2">Requirement 5.2</a>. Held by the picture half.</span></li><li id="D2"><strong>D2</strong> What a row has to say goes after the name on the same line, in grey. Dan, round 3: &quot;after the name&quot;; every row stays one line, so the large tile fits 10 accounts. <span class="dr-how"><a href="#req-5-2">Requirement 5.2</a>. Checked on f1: every tile row is one line tall and its words follow the account&#x27;s name.</span></li><li id="D3"><strong>D3</strong> The words are the What to do set: current, use by 8:40 PM, as of 9:14 AM, back at 4:10 PM, last seen Nov 20. Dan, round 4, after calling the first words confusing. <span class="dr-how"><a href="#req-4-3">Requirement 4.3</a>. Checked on f1, f5: the rows read current, use by 8:40 PM, as of 9:14 AM, back at 4:10 PM and last seen Nov 20 after their names.</span></li><li id="D4"><strong>D4</strong> The menu bar item is three small gauges for the account in use (5 hr, week, Fable), with no numbers, in one tone. Dan, round 5: Three small gauges. <span class="dr-how"><a href="#req-4-1">Requirement 4.1</a>. Held by the picture half.</span></li><li id="D5"><strong>D5</strong> The full list is the tile with every account on it and nothing added: no reset times beyond the words after a name. Dan, round 6: Same as the tile. <span class="dr-how"><a href="#req-4-2">Requirement 4.2</a>. Checked on f5, f7: the list shows every account and no reset time outside a row&#x27;s words.</span></li><li id="D6"><strong>D6</strong> Only an account that is not live carries a button, Go live, at the end of its row; the button column exists only while some row has a button. Dan, round 7: Go live on the row; then &quot;lookups should be under the bars when there&#x27;s no go live&quot;. <span class="dr-how"><a href="#req-6-1">Requirement 6.1</a>. Checked on f5, f10: a row that is not live ends in Go live, and a list with no button has no button column.</span></li><li id="D7"><strong>D7</strong> A Lookups button sits under the gauges, its right edge on the Fable gauge&#x27;s, and opens a window listing each live account with Stop live. Dan, round 7 and his note on the state frames: &quot;can stay there even when there is&quot;. <span class="dr-how"><a href="#req-6-2">Requirement 6.2</a>. Checked on f5, f19: the Lookups button&#x27;s right edge lines up with the Fable gauge&#x27;s, and the window lists only live accounts, each with Stop live.</span></li><li id="D8"><strong>D8</strong> There is no small tile: the widget is medium (3 accounts) and large (up to 10). Dan chose No small tile: the menu bar item already shows the account in use. <span class="dr-how"><a href="#req-5-1">Requirement 5.1</a>. Checked on f1: the widget offers the medium and large sizes only.</span></li><li id="D9"><strong>D9</strong> Loading is a skeleton: grey placeholder rows in the shape of real rows, and the list counts the seconds at its foot. The layout is known before the figures arrive, so nothing moves when they land; the count shows it is still working, and a stall becomes the reader cannot start box. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f8: before the first figures the list and the tile show three placeholder rows, and the list&#x27;s foot reads reading your accounts with the seconds.</span></li><li id="D10"><strong>D10</strong> No accounts yet is said in words, in the list and on the tile. Empty is not an error and must not look like one. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f9: with no account the list and the tile read No accounts yet and the sentence under it.</span></li><li id="D11"><strong>D11</strong> A personal plan account read as the list opens says reading; a failed read says not read with the time of the figures it keeps. Opening the list is what starts that read, so the row says it started and what came of it. <span class="dr-how"><a href="#req-6-4">Requirement 6.4</a>. Checked on f10, f11: the row reads reading while it is read and not read, as of 9:14 AM after a failed read, with its figures kept.</span></li><li id="D12"><strong>D12</strong> Three gaps have three looks: no figure yet is a dashed box with a dot, a plan with no such limit draws nothing, and an account never read is all dashed and says not read yet. An error, an absence and a wait must not look alike. <span class="dr-how"><a href="#req-5-2">Requirement 5.2</a>. Checked on f12: a limit with no figure is a dashed box, a limit the plan lacks is an empty cell, and an account never read says not read yet.</span></li><li id="D13"><strong>D13</strong> A live account whose sign in ran out says sign in again and carries a Sign in button where Go live sits; the tile shows the words only. Nothing is read for it until Dan acts, and a click on the tile opens the list. <span class="dr-how"><a href="#req-6-1">Requirement 6.1</a>. Checked on f13: the row reads sign in again and ends in Sign in, and the tile row reads sign in again.</span></li><li id="D14"><strong>D14</strong> Go live under way: waiting for sign in with a running clock and Cancel; sign in timed out and wrong account, signed out each offer Go live again. A wait must show it is alive, and each way it can fail says what happened. <span class="dr-how"><a href="#req-6-3">Requirement 6.3</a>. Checked on f14: the rows read waiting for sign in with a clock and Cancel, sign in timed out with Go live, and wrong account, signed out with Go live.</span></li><li id="D15"><strong>D15</strong> Lookups stopped and reader cannot start are a box at the top of the list with what happened, since when, and what to do; rows keep their figures with as of times. They stop the widget doing its job, so they sit first; a failed read never empties a row. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f15, f16: the box reads Lookups stopped at 2:10 PM or Cannot read limits since 1:20 PM with its sentence, and every row keeps its figures.</span></li><li id="D16"><strong>D16</strong> The app being behind its code is a quiet line at the foot of the list. Everything still works, so it does not get the box. <span class="dr-how"><a href="#req-4-4">Requirement 4.4</a>. Checked on f17: the list&#x27;s foot reads This app is older than its code. Ask a Claude Code session to rebuild it.</span></li><li id="D17"><strong>D17</strong> A tile that is not updating says so in its heading, greys every row, drops the row words, and ends Click to start it again. Old figures must never read as current. <span class="dr-how"><a href="#req-5-3">Requirement 5.3</a>. Checked on f18: the tile&#x27;s heading reads Not updating since 3:40 PM, its rows are greyed with no words, and its last line reads Click to start it again.</span></li><li id="D18"><strong>D18</strong> When more accounts exist than fit, the tile&#x27;s last line counts the accounts it does not show and how many of those are at a limit; the list shows every one. No account is left off without the tile saying so. <span class="dr-how"><a href="#req-5-3">Requirement 5.3</a>. Checked on f3, f7: the large tile shows 9 rows and 3 more, 1 at a limit, the medium tile 3 rows and 9 more, 1 at a limit, and the list all 12.</span></li><li id="D19"><strong>D19</strong> Gauges are blue; a gauge at 90 to 99 is yellow; a gauge at 100 is orange; the use by words are green; no gauge is ever red. Dan, round 10: &quot;combo of one accent and only what matters&quot;, then blue, then Yellow, then orange. <span class="dr-how"><a href="#req-5-4">Requirement 5.4</a>. Held by the picture half.</span></li><li id="D20"><strong>D20</strong> Blue also marks the account in use and the Go live and Sign in buttons; red is kept for what needs fixing: sign in again, a failed Go live, the problem boxes, the not updating heading, and Stop live. Dan: All of it works. Red means something to fix, never a full limit. <span class="dr-how"><a href="#req-4-5">Requirement 4.5</a>. Held by the picture half.</span></li><li id="D21"><strong>D21</strong> Every surface is drawn in light and dark, and the tile stays readable when macOS fades it to one tone. macOS fades a desktop widget while a window is in front, so color there is a bonus and the full gauge and the words carry the meaning. <span class="dr-how"><a href="#req-5-4">Requirement 5.4</a>. Held by the picture half.</span></li><li id="D22"><strong>D22</strong> Four notifications, with these titles and bodies, and no others. Dan: notify only when I must act; he approved the words. <span class="dr-how"><a href="#req-4-6">Requirement 4.6</a>. Checked on f20: the four notifications read Sign in again for Side, Client is not live yet, Limits have not updated since 1:20 PM and Lookups stopped at 2:10 PM, each with its body.</span></li></ol>
 <h2>Exceptions Dan approved</h2>
-<p>None. A deliberate difference from this design is a new design round, or an exception Dan approves in his own words, recorded here.</p>
+<ol><li><strong>X1</strong>, frame f20, 2026-12-01: "The notifications frame is checked by its words, not its picture: macOS draws the banner and the app only supplies the title and body." (https://github.com/danwright32/claude-config/issues/4001#issuecomment-7313278871)</li></ol>
 <h2>Frames</h2>
-<h3>Tiles on an ordinary day, dark <span class="dr-meta">f1, 860 wide</span></h3><iframe class="dr-frame" data-frame="f1" title="Tiles on an ordinary day, dark" style="width:860px;height:400px"></iframe><h3>Tiles on an ordinary day, light <span class="dr-meta">f2, 860 wide</span></h3><iframe class="dr-frame" data-frame="f2" title="Tiles on an ordinary day, light" style="width:860px;height:400px"></iframe><h3>Tiles with more accounts than fit <span class="dr-meta">f3, 860 wide</span></h3><iframe class="dr-frame" data-frame="f3" title="Tiles with more accounts than fit" style="width:860px;height:400px"></iframe><h3>Medium tile while a window is in front, faded by macOS <span class="dr-meta">f4, 860 wide</span></h3><iframe class="dr-frame" data-frame="f4" title="Medium tile while a window is in front, faded by macOS" style="width:860px;height:400px"></iframe><h3>Menu bar item and full list, dark <span class="dr-meta">f5, 860 wide</span></h3><iframe class="dr-frame" data-frame="f5" title="Menu bar item and full list, dark" style="width:860px;height:400px"></iframe><h3>Menu bar item and full list, light <span class="dr-meta">f6, 860 wide</span></h3><iframe class="dr-frame" data-frame="f6" title="Menu bar item and full list, light" style="width:860px;height:400px"></iframe><h3>Full list with twelve accounts <span class="dr-meta">f7, 860 wide</span></h3><iframe class="dr-frame" data-frame="f7" title="Full list with twelve accounts" style="width:860px;height:400px"></iframe><h3>Starting up <span class="dr-meta">f8, 860 wide</span></h3><iframe class="dr-frame" data-frame="f8" title="Starting up" style="width:860px;height:400px"></iframe><h3>No accounts yet <span class="dr-meta">f9, 860 wide</span></h3><iframe class="dr-frame" data-frame="f9" title="No accounts yet" style="width:860px;height:400px"></iframe><h3>Reading a personal plan account as the list opens <span class="dr-meta">f10, 860 wide</span></h3><iframe class="dr-frame" data-frame="f10" title="Reading a personal plan account as the list opens" style="width:860px;height:400px"></iframe><h3>A read on open that failed <span class="dr-meta">f11, 860 wide</span></h3><iframe class="dr-frame" data-frame="f11" title="A read on open that failed" style="width:860px;height:400px"></iframe><h3>Missing figures <span class="dr-meta">f12, 860 wide</span></h3><iframe class="dr-frame" data-frame="f12" title="Missing figures" style="width:860px;height:400px"></iframe><h3>Sign in again <span class="dr-meta">f13, 860 wide</span></h3><iframe class="dr-frame" data-frame="f13" title="Sign in again" style="width:860px;height:400px"></iframe><h3>Go live under way <span class="dr-meta">f14, 860 wide</span></h3><iframe class="dr-frame" data-frame="f14" title="Go live under way" style="width:860px;height:400px"></iframe><h3>Lookups stopped <span class="dr-meta">f15, 860 wide</span></h3><iframe class="dr-frame" data-frame="f15" title="Lookups stopped" style="width:860px;height:400px"></iframe><h3>Reader cannot start <span class="dr-meta">f16, 860 wide</span></h3><iframe class="dr-frame" data-frame="f16" title="Reader cannot start" style="width:860px;height:400px"></iframe><h3>App behind its code <span class="dr-meta">f17, 860 wide</span></h3><iframe class="dr-frame" data-frame="f17" title="App behind its code" style="width:860px;height:400px"></iframe><h3>Tile not updating <span class="dr-meta">f18, 860 wide</span></h3><iframe class="dr-frame" data-frame="f18" title="Tile not updating" style="width:860px;height:400px"></iframe><h3>The Lookups window <span class="dr-meta">f19, 860 wide</span></h3><iframe class="dr-frame" data-frame="f19" title="The Lookups window" style="width:860px;height:400px"></iframe><h3>The four notifications <span class="dr-meta">f20, 860 wide</span></h3><iframe class="dr-frame" data-frame="f20" title="The four notifications" style="width:860px;height:400px"></iframe>
+<h3>Tiles on an ordinary day, dark <span class="dr-meta">f1, 860 wide</span></h3><iframe class="dr-frame" data-frame="f1" title="Tiles on an ordinary day, dark" style="width:860px;height:452px"></iframe><h3>Tiles on an ordinary day, light <span class="dr-meta">f2, 860 wide</span></h3><iframe class="dr-frame" data-frame="f2" title="Tiles on an ordinary day, light" style="width:860px;height:452px"></iframe><h3>Tiles with more accounts than fit <span class="dr-meta">f3, 860 wide</span></h3><iframe class="dr-frame" data-frame="f3" title="Tiles with more accounts than fit" style="width:860px;height:452px"></iframe><h3>Medium tile while a window is in front, faded by macOS <span class="dr-meta">f4, 860 wide</span></h3><iframe class="dr-frame" data-frame="f4" title="Medium tile while a window is in front, faded by macOS" style="width:860px;height:420px"></iframe><h3>Menu bar item and full list, dark <span class="dr-meta">f5, 860 wide</span></h3><iframe class="dr-frame" data-frame="f5" title="Menu bar item and full list, dark" style="width:860px;height:420px"></iframe><h3>Menu bar item and full list, light <span class="dr-meta">f6, 860 wide</span></h3><iframe class="dr-frame" data-frame="f6" title="Menu bar item and full list, light" style="width:860px;height:420px"></iframe><h3>Full list with twelve accounts <span class="dr-meta">f7, 860 wide</span></h3><iframe class="dr-frame" data-frame="f7" title="Full list with twelve accounts" style="width:860px;height:573px"></iframe><h3>Starting up <span class="dr-meta">f8, 860 wide</span></h3><iframe class="dr-frame" data-frame="f8" title="Starting up" style="width:860px;height:441px"></iframe><h3>No accounts yet <span class="dr-meta">f9, 860 wide</span></h3><iframe class="dr-frame" data-frame="f9" title="No accounts yet" style="width:860px;height:420px"></iframe><h3>Reading a personal plan account as the list opens <span class="dr-meta">f10, 860 wide</span></h3><iframe class="dr-frame" data-frame="f10" title="Reading a personal plan account as the list opens" style="width:860px;height:420px"></iframe><h3>A read on open that failed <span class="dr-meta">f11, 860 wide</span></h3><iframe class="dr-frame" data-frame="f11" title="A read on open that failed" style="width:860px;height:420px"></iframe><h3>Missing figures <span class="dr-meta">f12, 860 wide</span></h3><iframe class="dr-frame" data-frame="f12" title="Missing figures" style="width:860px;height:531px"></iframe><h3>Sign in again <span class="dr-meta">f13, 860 wide</span></h3><iframe class="dr-frame" data-frame="f13" title="Sign in again" style="width:860px;height:566px"></iframe><h3>Go live under way <span class="dr-meta">f14, 860 wide</span></h3><iframe class="dr-frame" data-frame="f14" title="Go live under way" style="width:860px;height:420px"></iframe><h3>Lookups stopped <span class="dr-meta">f15, 860 wide</span></h3><iframe class="dr-frame" data-frame="f15" title="Lookups stopped" style="width:860px;height:429px"></iframe><h3>Reader cannot start <span class="dr-meta">f16, 860 wide</span></h3><iframe class="dr-frame" data-frame="f16" title="Reader cannot start" style="width:860px;height:420px"></iframe><h3>App behind its code <span class="dr-meta">f17, 860 wide</span></h3><iframe class="dr-frame" data-frame="f17" title="App behind its code" style="width:860px;height:420px"></iframe><h3>Tile not updating <span class="dr-meta">f18, 860 wide</span></h3><iframe class="dr-frame" data-frame="f18" title="Tile not updating" style="width:860px;height:420px"></iframe><h3>The Lookups window <span class="dr-meta">f19, 860 wide</span></h3><iframe class="dr-frame" data-frame="f19" title="The Lookups window" style="width:860px;height:462px"></iframe><h3>The four notifications <span class="dr-meta">f20, 860 wide</span></h3><iframe class="dr-frame" data-frame="f20" title="The four notifications" style="width:860px;height:517px"></iframe>
 <h2>Idioms of the medium, to translate rather than copy</h2><ul><li>The page is HTML and CSS standing in for a SwiftUI app and a WidgetKit widget: sizes and spacing are the design, the markup is not.</li><li>The desktop behind the tiles, the menu bar with its other items and clock, the window&#x27;s title bar and the notification banner&#x27;s shape are macOS&#x27;s own and are drawn only as context.</li><li>The faded tile is an approximation of how macOS draws a desktop widget while a window is in front.</li><li>The type is the system font, which macOS supplies.</li></ul>
 </div>
 <script type="application/json" id="decision-map">
@@ -350,102 +350,122 @@
   {
    "id": "f1",
    "title": "Tiles on an ordinary day, dark",
-   "width": 860
+   "width": 860,
+   "height": 452
   },
   {
    "id": "f2",
    "title": "Tiles on an ordinary day, light",
-   "width": 860
+   "width": 860,
+   "height": 452
   },
   {
    "id": "f3",
    "title": "Tiles with more accounts than fit",
-   "width": 860
+   "width": 860,
+   "height": 452
   },
   {
    "id": "f4",
    "title": "Medium tile while a window is in front, faded by macOS",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f5",
    "title": "Menu bar item and full list, dark",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f6",
    "title": "Menu bar item and full list, light",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f7",
    "title": "Full list with twelve accounts",
-   "width": 860
+   "width": 860,
+   "height": 573
   },
   {
    "id": "f8",
    "title": "Starting up",
-   "width": 860
+   "width": 860,
+   "height": 441
   },
   {
    "id": "f9",
    "title": "No accounts yet",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f10",
    "title": "Reading a personal plan account as the list opens",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f11",
    "title": "A read on open that failed",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f12",
    "title": "Missing figures",
-   "width": 860
+   "width": 860,
+   "height": 531
   },
   {
    "id": "f13",
    "title": "Sign in again",
-   "width": 860
+   "width": 860,
+   "height": 566
   },
   {
    "id": "f14",
    "title": "Go live under way",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f15",
    "title": "Lookups stopped",
-   "width": 860
+   "width": 860,
+   "height": 429
   },
   {
    "id": "f16",
    "title": "Reader cannot start",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f17",
    "title": "App behind its code",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f18",
    "title": "Tile not updating",
-   "width": 860
+   "width": 860,
+   "height": 420
   },
   {
    "id": "f19",
    "title": "The Lookups window",
-   "width": 860
+   "width": 860,
+   "height": 462
   },
   {
    "id": "f20",
    "title": "The four notifications",
-   "width": 860
+   "width": 860,
+   "height": 517
   }
  ],
  "kind": "new-product"
@@ -453,7 +473,15 @@
 </script>
 <script type="application/json" id="design-exceptions">
 {
- "exceptions": []
+ "exceptions": [
+  {
+   "id": "X1",
+   "frame": "f20",
+   "words": "The notifications frame is checked by its words, not its picture: macOS draws the banner and the app only supplies the title and body.",
+   "date": "2026-12-01",
+   "source": "https://github.com/danwright32/claude-config/issues/4001#issuecomment-7313278871"
+  }
+ ]
 }
 </script>
 <script>
@@ -522,7 +550,7 @@ function drWatch(frame) {
   var Watch = frame.contentWindow && frame.contentWindow.ResizeObserver;
   if (Watch) { frame.drWatcher = new Watch(function () { drSize(frame); }); frame.drWatcher.observe(doc.documentElement); }
 }
-var DR_FIXED = {"f1": false, "f2": false, "f3": false, "f4": false, "f5": false, "f6": false, "f7": false, "f8": false, "f9": false, "f10": false, "f11": false, "f12": false, "f13": false, "f14": false, "f15": false, "f16": false, "f17": false, "f18": false, "f19": false, "f20": false};
+var DR_FIXED = {"f1": true, "f2": true, "f3": true, "f4": true, "f5": true, "f6": true, "f7": true, "f8": true, "f9": true, "f10": true, "f11": true, "f12": true, "f13": true, "f14": true, "f15": true, "f16": true, "f17": true, "f18": true, "f19": true, "f20": true};
 Array.prototype.forEach.call(document.querySelectorAll("iframe[data-frame]"), function (frame) {
   frame.addEventListener("load", function () {
     drSize(frame);
@@ -539,4 +567,4 @@ Array.prototype.forEach.call(document.querySelectorAll("iframe[data-frame]"), fu
 });
 </script>
 </body></html>
-<!-- design-settled sha256:6903ebabcbc1f858338bb6d8b6f5df9b8c9d1e45acbf04420d80b7997998e26a -->
+<!-- design-settled sha256:3e2b3335c4be2f1dc89284f901a81a65b2e976656ea296bff958a1a4cc31a166 -->

@@ -152,7 +152,38 @@ struct Broken: CustomTestStringConvertible, Sendable {
       #expect(!frame.keys.contains("builtImage"), "\(id) names a picture of the build")
       #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(id)-built.png").path), "\(id) has a picture of the build")
     }
-    #expect(notBuilt == ["f1", "f2", "f3", "f4", "f14", "f18", "f19", "f20"])
+    #expect(notBuilt == ["f1", "f2", "f3", "f4", "f14", "f18", "f19"])
+  }
+
+  @Test func aFrameAnExceptionSkipsWholeGetsNoPictureIsNotCalledNotBuiltAndKeepsItsChecks() throws {
+    let folder = try designOnlyCapture(design.frameIDs)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try DesignScoreAdapter.fill(folder: folder, fixture: fixture, design: design)
+
+    let frames = try #require(try capture(in: folder)["frames"] as? [[String: Any]])
+    var skipped: [String] = []
+    for frame in frames {
+      let id = try #require(frame["id"] as? String)
+      guard designFrameBuilds[id] == .pictureExcepted else { continue }
+      skipped.append(id)
+      #expect(!frame.keys.contains("builtError"), "\(id) is recorded as not built: \(frame["builtError"] as? String ?? "")")
+      #expect(!frame.keys.contains("builtImage"), "\(id) names a picture of the build")
+      #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(id)-built.png").path), "\(id) has a picture of the build")
+    }
+    #expect(skipped == ["f20"])
+    let notifications = try #require(frames.first { $0["id"] as? String == "f20" })
+    let checks = try #require(notifications["checks"] as? [[String: Any]])
+    #expect(checks.map { $0["id"] as? String } == ["D22"])
+    #expect(checks.first?["ok"] as? Bool == true)
+  }
+
+  @Test func theFramesGivenNoPictureAreTheFramesTheDesignExceptsWhole() {
+    let skipped = designFrameBuilds.filter { $0.value == .pictureExcepted }.map(\.key).sorted()
+    #expect(skipped == design.framesExceptedWhole.sorted())
+    #expect(design.framesExceptedWhole == ["f20"])
+    for exception in design.exceptions {
+      #expect(!exception.words.isEmpty && !exception.date.isEmpty && !exception.source.isEmpty, "\(exception.id)")
+    }
   }
 
   @Test func everyBuiltFrameIsDrawnThroughTheSharedHelperAtItsDesignPicturesSizeFromTheTop() throws {
