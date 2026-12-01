@@ -216,15 +216,17 @@ export const SHORT_PATH = 60
 /**
  * A folder's path as a question shows it where it does not fit whole: cut to its end behind a mark
  * that it is cut, since the end of a path is what tells folders apart, and cut at a slash where
- * that leaves a name whole. A path short enough already stays whole. A question shows one folder,
- * so each is cut by its own length: two folders that differ only before the cut read the same,
- * each in its own question, beside the repository and the branch that question names.
+ * that leaves a name whole. A path short enough already stays whole. Where a cut at a slash would
+ * leave the folder's own name alone, the end of its parent's name stays with it, since a last name
+ * like "wt" tells no folder apart. A question shows one folder, so each is cut by its own length:
+ * two folders that differ only before the cut read the same, each in its own question, beside the
+ * repository and the branch that question names.
  */
 export const shortPath = (path: string): string => {
   if (path.length <= SHORT_PATH) return path
   const tail = path.slice(path.length - (SHORT_PATH - CUT.length))
   const slash = tail.indexOf('/')
-  return `${CUT}${slash > 0 ? tail.slice(slash) : tail}`
+  return `${CUT}${slash > 0 && slash < tail.lastIndexOf('/') ? tail.slice(slash) : tail}`
 }
 /**
  * The forms a question is tried in, in this order, until one fits the dialog: the folder by its

@@ -1361,7 +1361,9 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   question that does not fit the dialog whole is tried in two shorter forms before any file goes
   unnamed, since neither changes what an answer covers or records. First the folder's path is
   cut to its end behind "..." (`shortPath`: 60 characters at most, the mark counted, cut at a
-  slash where that leaves a name whole). Then, with that, each failed read's reason is cut to
+  slash where that leaves a name whole; where that would leave the folder's own name alone, as
+  under a parent whose name is longer than the cut, the end of the parent's name stays with it).
+  Then, with that, each failed read's reason is cut to
   its start (38 characters, the mark counted), while the fact that the read failed stays whole. A
   failed read's reason is written out once in either form: a fact under it that failed the same
   way points at it. The branch name and the pull request number are never cut, the main folder's

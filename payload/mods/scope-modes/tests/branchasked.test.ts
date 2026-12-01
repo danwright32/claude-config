@@ -945,6 +945,14 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(shortPath(`/Users/${'x'.repeat(200)}`)).toBe(`...${'x'.repeat(SHORT_PATH - 3)}`)
   })
 
+  test("a folder whose parent's name is longer than the cut keeps the end of that name, never its own name alone", () => {
+    const cut = shortPath('/Folks/someone/Apps/a-folder-with-a-very-long-name-that-runs-past-the-cut-point-of-sixty/wt')
+    expect(cut).toBe('...a-very-long-name-that-runs-past-the-cut-point-of-sixty/wt')
+    expect(cut.length).toBe(SHORT_PATH)
+    // With a whole name before the folder's own in the room, the cut still falls at a slash.
+    expect(shortPath(`/Folks/someone/${'a-folder-with-a-long-name/'.repeat(4)}wt`)).toBe('.../a-folder-with-a-long-name/a-folder-with-a-long-name/wt')
+  })
+
   test('a reason that failed read is written out once: a fact under it that failed the same way points at it, and one that fits no other way is cut behind a mark', () => {
     const why = { unread: 'it is in another repository than this checkout' }
     expect(stateLines({ here: why, worktree: why, uncommitted: why, unpushed: why, pr: LONG_WHY })).toEqual([
