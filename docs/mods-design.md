@@ -1364,7 +1364,7 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   slash where that leaves a name whole; where that would leave the folder's own name alone, as
   under a parent whose name is longer than the cut, the end of the parent's name stays with it).
   Then, with that, each failed read's reason is cut to
-  its start (38 characters, the mark counted), while the fact that the read failed stays whole. A
+  its start (35 characters and "...", 38 in all), while the fact that the read failed stays whole. A
   failed read's reason is written out once in either form: a fact under it that failed the same
   way points at it. The branch name and the pull request number are never cut, the main folder's
   path is in the state alone and the answers say "the main folder". A question shows one folder,
