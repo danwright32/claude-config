@@ -723,10 +723,33 @@ all_case d04 "two merge drivers, the filter lfs, and a git whose check-attr fail
 s_d05() { s_d02 >/dev/null; git config remote.origin.promisor true; }
 all_case d05 "two merge drivers in a clone marked as a partial clone" s_d05 4 \
   "*"$'\n'"$NOT_TOLD*"$'\n'"To unset the merge driver gen for one push*To unset the merge driver other for one push*"
-# A driver that no attribute names, where what differs comes from an attribute naming none set here.
-s_d06() { gen_keys; printf 'lib/conf.js merge=union\n' > .gitattributes; }
-all_case d06 "a merge driver no attribute names, and the union driver named for the file" s_d06 2 \
+# A driver that no attribute names, where what differs comes from a merge setting: git check-attr
+# names none of those set here and none of git's own, so every one found is covered.
+s_d06() { GEN_DRIVER=true gen_keys; git config merge.conflictStyle diff3; }
+all_case d06 "a merge driver no attribute names, and a merge setting that changes the merge" s_d06 2 \
   "*"$'\n'"git check-attr merge filter names none of the merge drivers and filters found here for those files*"$'\n'"To unset the merge driver gen for one push*"
+# Where an attributes file gives the differing files one of git's own merge drivers, and none set
+# here, unsetting what is set here would change nothing: no command is given, and one sentence
+# says which rule it is and in which file. The push is refused as before.
+OWN_WORDS="No command is given, because none of the merge drivers and filters found here is used for those files: git check-attr gives them"
+own_case() {   # $1 = id  $2 = what  $3 = setup  $4 = the attribute as the refusal gives it  $5 = where the refusal says the rule is
+  all_case "$1" "$2" "$3" 0 \
+    "*"$'\n'"$OWN_WORDS $4, which one of git's own merge drivers handles, by a rule in an attributes file ($5), so unsetting what was found here would change nothing."$'\n'"What to do: *"
+  case "$(ask "$U_W" "${U_VARS[@]}")" in
+    *"which one has to be unset is not known"*|*"To unset the "*) no "#3939 $1: with $2, the refusal neither says that which one to unset is not known nor says how to unset one" ;;
+    *) ok ;;
+  esac
+}
+s_d10() { lfs_keys; GEN_DRIVER=true gen_keys; git config merge.other.driver true; printf 'lib/conf.js merge=union\n' > .gitattributes; }
+own_case d10 "two merge drivers and the filter lfs that no file uses, and the union driver named for the file" s_d10 "merge=union" ".gitattributes: lib/conf.js merge=union"
+s_d11() { GEN_DRIVER=true gen_keys; printf '# a note\nconf.js merge=union\n' > lib/.gitattributes; }
+own_case d11 "a merge driver no file uses, and the union driver named in a folder's attributes file" s_d11 "merge=union" "lib/.gitattributes: conf.js merge=union"
+s_d12() { GEN_DRIVER=true gen_keys; printf 'lib/shared.js -merge\n' > .git/info/attributes; }
+own_case d12 "a merge driver no file uses, and a rule in .git/info/attributes that takes the merge attribute away" s_d12 "-merge" ".git/info/attributes: lib/shared.js -merge"
+# The rule can come from a tree, where no file holds it.
+s_d13() { GEN_DRIVER=true gen_keys; printf 'lib/conf.js merge=union\n' > ../ga; git config attr.tree "$(printf '100644 blob %s\t.gitattributes\n' "$(git hash-object -w ../ga)" | git mktree)"; }
+all_case d13 "a merge driver no file uses, and the union driver named by attributes read from a tree" s_d13 0 \
+  "*"$'\n'"$OWN_WORDS merge=union, which one of git's own merge drivers handles, by a rule that was not found in an attributes file here, so unsetting what was found here would change nothing."$'\n'"What to do: *"
 # A driver hands the merge of two merge bases to the driver its recursive key names, so that one
 # is covered with it.
 s_d07() { gen_keys; git config merge.gen.recursive other; git config merge.other.driver "$EVIL"; git config merge.third.driver "$EVIL"; gen_attr; }

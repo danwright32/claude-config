@@ -90,6 +90,21 @@ ps__local_history_settings() {   # $1 = found | remedy
   if [ "$1" = remedy ]; then printf '%s' "$todo"; else printf '%s' "$found"; fi
 }
 
+# The folders whose .gitattributes file can reach the listed files: each folder above one of them,
+# below the top of the working tree, once.
+ps__attr_folders() {   # $1 = files, one a line, as paths from the top of the working tree
+  local n d seen=$'\n'
+  while IFS= read -r n; do
+    d="$n"
+    while case "$d" in */*) true ;; *) false ;; esac; do
+      d="${d%/*}"
+      case "$seen" in *$'\n'"$d"$'\n'*) break ;; esac
+      seen="$seen$d"$'\n'
+      printf '%s\n' "$d"
+    done
+  done <<< "${1:-}"
+}
+
 # What this checkout holds that can change a merge, for the refusal to name: one line, the kinds
 # parted by "; ", or nothing. Read with git config, git var, a listing of refs and tests of files,
 # none of which reads or writes an index, so no program the checkout holds runs for it. It names
@@ -98,7 +113,7 @@ ps__local_history_settings() {   # $1 = found | remedy
 # working tree's .gitattributes files, in the folders above the files the two merges give
 # differently, which are the ones that can reach those files.
 ps__local_merge_settings() {   # $1 = the files the two merges give differently, one a line, or nothing
-  local found="" keys k top p n d seen=$'\n'
+  local found="" keys k top p d
   keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
   while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge driver ($k)"; done <<< "$keys"
   keys="$(git config --name-only --get-regexp '^filter\..+\.(clean|smudge|process)$' 2>/dev/null)" || keys=""
@@ -108,15 +123,9 @@ ps__local_merge_settings() {   # $1 = the files the two merges give differently,
   top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
   if [ -n "$top" ]; then
     [ -s "$top/.gitattributes" ] && found="${found:+$found; }an attributes file (.gitattributes)"
-    while IFS= read -r n; do
-      d="$n"
-      while case "$d" in */*) true ;; *) false ;; esac; do
-        d="${d%/*}"
-        case "$seen" in *$'\n'"$d"$'\n'*) break ;; esac
-        seen="$seen$d"$'\n'
-        [ -s "$top/$d/.gitattributes" ] && found="${found:+$found; }an attributes file ($d/.gitattributes)"
-      done
-    done <<< "${1:-}"
+    while IFS= read -r d; do
+      [ -n "$d" ] && [ -s "$top/$d/.gitattributes" ] && found="${found:+$found; }an attributes file ($d/.gitattributes)"
+    done <<< "$(ps__attr_folders "${1:-}")"
   fi
   p="$(ps__git_file info/attributes)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($(ps__shown "$p"))"
   k="$(git config --get core.attributesfile 2>/dev/null)" || k=""
@@ -394,8 +403,53 @@ ps__attr_named() {   # $1 = the files, one a line, as paths from the top of the 
   printf '%s' "${named#$'\n'}"
 }
 
+# Where git check-attr gives the listed files one of git's own merge drivers (union, binary, text,
+# or binary through -merge), the sentence that says no command is given: the attribute as git
+# gave it, and the lines that hold it in the attributes files git reads for those files. A line
+# is matched as text, so it holds the attribute and may be a rule for another file. Nothing where
+# the files are given none of git's own.
+ps__own_rule_words() {   # $1 = what ps__attr_named printed  $2 = the files, one a line
+  local s a attrs="" said="" top d p f line list="" rules="" n=0 IFS=$' \t\n'
+  while IFS= read -r s; do
+    case "$s" in
+      merge.union|merge.binary|merge.text) attrs="$attrs merge=${s#merge.}"; said="${said:+$said and }merge=${s#merge.}" ;;
+      merge.unset) attrs="$attrs -merge"; said="${said:+$said and }-merge" ;;
+    esac
+  done <<< "$1"
+  [ -n "$attrs" ] || return 0
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+  if [ -n "$top" ]; then
+    list="$top/.gitattributes"$'\n'
+    while IFS= read -r d; do [ -n "$d" ] && list="$list$top/$d/.gitattributes"$'\n'; done <<< "$(ps__attr_folders "$2")"
+  fi
+  p="$(ps__git_file info/attributes)" && list="$list$p"$'\n'
+  p="$(ps__attr_global)" && list="$list$p"$'\n'
+  p="$(ps__attr_system)" && list="$list$p"$'\n'
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ -f "$f" ] && [ -r "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="${line//[[:cntrl:]]/ }"
+      case "${line#"${line%%[![:space:]]*}"}" in "#"*|"") continue ;; esac
+      for a in $attrs; do
+        case " $line " in *[[:space:]]"$a"[[:space:]]*) ;; *) continue ;; esac
+        n=$((n+1))
+        if [ "$n" -le 5 ]; then
+          case "$f" in "$top"/*) p="${f#"$top"/}" ;; *) p="$f" ;; esac
+          rules="${rules:+$rules; }$p: $line"
+        fi
+        break
+      done
+    done < "$f"
+  done <<< "$list"
+  if [ "$n" -gt 5 ]; then rules="by a rule in an attributes file ($rules; and $((n-5)) more such lines)"
+  elif [ "$n" -gt 0 ]; then rules="by a rule in an attributes file ($rules)"
+  else rules="by a rule that was not found in an attributes file here"; fi
+  printf '%s\n' "No command is given, because none of the merge drivers and filters found here is used for those files: git check-attr gives them $said, which one of git's own merge drivers handles, $rules, so unsetting what was found here would change nothing."
+}
+
 # The commands, or why there are none, for each merge driver and filter set here that the listed
-# files use, and for every one set here where that cannot be told or none of them is named.
+# files use, and for every one set here where that cannot be told or none of them is named. Where
+# none of them is named and the files are given one of git's own merge drivers, no command.
 ps__unset_all_words() {   # $1 = the files the two merges give differently, one a line, or nothing
   local keys k name s all="" named use="" told=1
   keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
@@ -421,6 +475,8 @@ ps__unset_all_words() {   # $1 = the files the two merges give differently, one 
   fi
   if [ -z "$use" ]; then
     if [ "$told" = 1 ]; then
+      s="$(ps__own_rule_words "$named" "${1:-}")"
+      if [ -n "$s" ]; then printf '%s\n' "$s"; return 0; fi
       printf '%s\n' "git check-attr merge filter names none of the merge drivers and filters found here for those files, so which one has to be unset is not known, and each one found is covered below."
     else
       printf '%s\n' "Which merge driver or filter is used for the files the two merges give differently could not be told from here, so which one has to be unset is not known, and each one found is covered below."
