@@ -12522,7 +12522,12 @@ read, with the statuses that end a task, through mod-kit's one list of what is i
 whose work is whose comes from the calls the watcher saw each agent make. A stop is refused at most
 twice in a row; the third goes ahead and this conversation is told what the agent left. A list that
 is missing or not a list falls back to the watcher's own record of the agent's Bash jobs and is said
-once. This conversation's own turn end is never refused. The hook runs only while the managed
+once. This conversation's own turn end is never refused. A stop the hook could not judge, because
+Claude Code cut it for time or it threw, is refused once, in words saying the watcher could not
+check and that this is no finding the agent holds anything; the agent's next stop then goes ahead
+and this conversation is told it went unchecked, so a check that keeps failing never holds an agent
+for good. Which agents were refused that way is kept in the session's state by agent id, and a stop
+the hook does judge clears it (#3655). The hook runs only while the managed
 settings file is in place (`tools/sec-default-bypassed-hooks.tsv`) (#1326). A dispatched agent's
 command that would wait on a prompt nobody can answer is answered at Claude Code's permission prompt
 (`classic.PermissionRequest`), which comes before every PreToolUse hook: a subagent's Bash request
@@ -13571,9 +13576,11 @@ catch of its own, a kit name it does not import from `./mod-kit/hold.ts`, a copy
 is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatever it cannot read is
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
-against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Six hooks
-at other events can refuse and still have no catch (three at a turn's end, one at a subagent's, two
-at a permission prompt): none lets a tool call run unjudged, and they are left to #3655. The whole
+against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
+other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's hook
+at a subagent's end has a catch of its own: cut, it refuses the stop once and lets the next go
+ahead. Five more still have no catch (three at a turn's end, two at a permission prompt) and are
+left to #3655. The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 

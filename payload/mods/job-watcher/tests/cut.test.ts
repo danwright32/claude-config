@@ -1,5 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
+import { stopCut } from '../hooks/register.ts'
 
 // #3655: Claude Code skips a tool.call hook that throws, as it skips one cut at its 10 seconds, and
 // with no catch the call then goes on with nothing of this mod's having judged it. Here
@@ -20,3 +21,124 @@ for (const [what, call, words] of CASES)
     expect(r.deny).toBe(words)
     expect(ran).toEqual([])
   })
+
+// #3655: a subagent's stop. The hook at a subagent's end is cut and skipped the same way, and with
+// no catch the subagent then stopped with nothing having checked what it left running. Its catch
+// refuses the stop once, and lets the agent's next stop go ahead, so a check that keeps failing
+// never holds an agent for good.
+// No test can make that hook fail before it answers: each of its engine calls is guarded, the
+// engine hands it the stop as plain data, so a stop cannot carry a reading that throws, and a
+// test's own `$` may not make the watcher's engine calls for it. So what its catch answers
+// (stopCut) is asked here directly, over a store in memory that also answers the engine's reads and
+// writes of the same fact: the stops the hook does judge go through the hook itself, at
+// classic.SubagentStop, and both sides read one record of which agents were refused unchecked.
+// That the catch is on the registration is tools/check-mod-guard-catch.sh's to hold, and a real
+// cut is measured live.
+type Stopped = { block?: string }
+type Keyed = { plugin?: string; key?: string; value?: unknown; ifVersion?: number }
+type Hooks = (event: string, hook: (_$: never, e: Keyed, next: (e: never) => Promise<unknown>) => unknown) => unknown
+const ours = (e: Keyed, key: string) => e.plugin === 'job-watcher' && e.key === key
+const stops = (register: unknown) => {
+  const on = register as Hooks
+  const kept = new Map<string, { value: unknown; version: number }>()
+  const get = (key: string) => kept.get(key) ?? { value: undefined, version: 0 }
+  const set = (key: string, value: unknown, ifVersion?: number) => {
+    const now = get(key)
+    if (ifVersion !== undefined && ifVersion !== now.version) return { isSet: false, version: now.version }
+    kept.set(key, { value, version: now.version + 1 })
+    return { isSet: true, version: now.version + 1 }
+  }
+  const w = {
+    beneath: 0,
+    starters: {} as Record<string, string>,
+    unwritable: false,
+    notices: () => ((get('notices').value ?? []) as { text: string }[]).map(n => n.text),
+    // What stopCut asks of the engine, answered from the store above.
+    $: {
+      state: {
+        get: async (at: Keyed) => get(String(at.key)),
+        set: async (at: Keyed, value: unknown, o?: { ifVersion?: number }) => {
+          if (w.unwritable && at.key === 'cutStops') throw new Error('state store unavailable')
+          return set(String(at.key), value, o?.ifVersion)
+        },
+      },
+      agent: { list: async () => [] },
+      ui: { log: async () => undefined },
+    },
+  }
+  on('classic.SubagentStop', () => {
+    w.beneath += 1
+    return {}
+  })
+  on('state.get', async (_$, e, next) => (ours(e, 'startedBy') ? { value: { value: w.starters, version: 1 } } : ours(e, 'cutStops') ? { value: get('cutStops') } : next(e as never)))
+  on('state.set', async (_$, e, next) => (ours(e, 'cutStops') ? { value: set('cutStops', e.value, e.ifVersion) } : next(e as never)))
+  return w
+}
+// A stop the hook had not answered when it failed: what the catch answers for it.
+const failed = async (w: ReturnType<typeof stops>, agent: string, cut = 'throw') => ((await stopCut(w.$ as never, { agent_id: agent }, { kind: cut })) ?? {}) as Stopped
+// A stop the hook judges.
+const judged = async ($: unknown, agent: string, tasks: unknown[]) =>
+  (await ($ as { classic: { SubagentStop: (e: never) => Promise<unknown> } }).classic.SubagentStop({ hook_event_name: 'SubagentStop', agent_id: agent, agent_type: 'general-purpose', stop_hook_active: false, background_tasks: tasks } as never)) as Stopped
+const shell = (id: string, command: string) => ({ id, type: 'shell', status: 'running', description: command, command })
+const stopCutWords = (why: string) =>
+  `Blocked: the job watcher could not check what background work you still hold (${why}), so this stop was refused, once. This is not a finding that you hold any. Look for yourself: wait in the foreground for any background command, Monitor or agent you started that is still running, or stop it with TaskStop, then hand back your report. Your next stop goes ahead whether or not the watcher can check it.`
+const STOP_CUT = stopCutWords('it failed')
+const HELD = 'You still hold background work you started: mon1 (gh run watch 99).'
+
+test("#3655: a subagent's stop the hook could not answer is refused once, in words saying the watcher could not check, and its next one goes ahead, said to this conversation", async ($, on) => {
+  const w = stops(on)
+  expect((await failed(w,'a1')).block).toBe(STOP_CUT)
+  expect(w.notices()).toEqual([])
+  expect((await failed(w,'a1')).block).toBeUndefined()
+  expect(w.notices()).toEqual([
+    'The background job watcher could not check what agent "a background agent" (a1) left running when it stopped (it failed), at two stops running, so the second went ahead unchecked. If it may have left background work running, ask it, or stop the work with TaskStop.',
+  ])
+  // Once is once a run of failed stops, not once a session: the stop that went ahead ended the run.
+  expect((await failed(w,'a1')).block).toBe(STOP_CUT)
+})
+
+test('#3655: a stop cut for time says it ran out of time, and one with no agent named is never refused', async ($, on) => {
+  const w = stops(on)
+  expect((await failed(w,'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
+  expect((await failed(w,'')).block).toBeUndefined()
+  expect((await failed(w,'')).block).toBeUndefined()
+})
+
+test('#3655: once is kept for each agent, so two subagents whose stops fail at the same time are each refused once', async ($, on) => {
+  const w = stops(on)
+  const [one, two] = await Promise.all([failed(w,'a1'), failed(w,'a2')])
+  expect(one.block).toBe(STOP_CUT)
+  expect(two.block).toBe(STOP_CUT)
+  // The first agent's next stop going ahead takes nothing from the second's.
+  expect((await failed(w,'a1')).block).toBeUndefined()
+  expect((await failed(w,'a2')).block).toBeUndefined()
+})
+
+test('#3655: a subagent refused once for a failed check, that works on and stops holding real work, is refused for the work, never waved through as its second stop', async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  expect((await failed(w,'a1')).block).toBe(STOP_CUT)
+  expect((await judged($, 'a1', [shell('mon1', 'gh run watch 99')])).block).toContain(HELD)
+  expect(w.beneath).toBe(0)
+  // That stop was checked, so the run of failed stops ended there: the next failed one is refused.
+  expect((await failed(w,'a1')).block).toBe(STOP_CUT)
+})
+
+test('#3655: a stop the hook can judge is judged as before: held for work the agent started, let go with none, and never refused for a failed check', async ($, on) => {
+  const w = stops(on)
+  w.starters = { mon1: 'a1' }
+  expect((await judged($, 'a1', [shell('mon1', 'gh run watch 99')])).block).toContain(HELD)
+  expect((await judged($, 'a1', [])).block).toBeUndefined()
+  expect((await judged($, 'a2', [shell('mon1', 'gh run watch 99')])).block).toBeUndefined()
+  expect(w.beneath).toBe(2)
+  expect(w.notices()).toEqual([])
+})
+
+test('#3655: a failed stop that cannot be recorded goes ahead and is said, since a refusal that cannot be counted could hold the agent for good', async ($, on) => {
+  const w = stops(on)
+  w.unwritable = true
+  expect((await failed(w,'a1')).block).toBeUndefined()
+  expect(w.notices()).toEqual([
+    'The background job watcher could not check what agent "a background agent" (a1) left running when it stopped (it failed), and could not record that (state store unavailable), so the stop went ahead unchecked. If it may have left background work running, ask it, or stop the work with TaskStop.',
+  ])
+})

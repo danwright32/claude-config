@@ -223,11 +223,22 @@ and settles its own surfaces in rounds of its own before it is built.
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
      cut at 10 s with no catch, let the turn end unblocked 3 of 3. Three `classic.Stop` hooks (is it
-     live, manual steps, scope modes), the job watcher's `classic.SubagentStop` and two
-     `classic.PermissionRequest` hooks (job watcher, scope modes) can refuse and have no catch.
+     live, manual steps, scope modes) and two `classic.PermissionRequest` hooks (job watcher, scope
+     modes) can refuse and have no catch.
      None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
      loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
      answered, so each is a decision of its own and is left to #3655.
+     The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
+     not answered is refused once ("Blocked: the job watcher could not check what background work
+     you still hold (it ran out of time), so this stop was refused, once. This is not a finding
+     that you hold any. ..."), and the same agent's next stop goes ahead, said to the main
+     conversation, so a check that keeps failing never holds an agent for good. Once is kept in
+     `$.state` (`cutStops`, by agent id), never in the module, since a replaced hooks worker starts
+     the module afresh and a lost mark would refuse every stop; a stop the hook does judge clears
+     the agent's mark, and a mark that cannot be written lets the stop go ahead. It is not keyed on
+     `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
+     hook failed is replayed, never refused. Each such block costs the subagent one more model
+     turn.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does

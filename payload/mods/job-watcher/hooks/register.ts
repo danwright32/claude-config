@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
+import { cutOwn, cutWhy, neverThrows, watchesOnly } from './mod-kit/hold.ts'
+import type { Cut } from './mod-kit/hold.ts'
 import { errorCode, errorText } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import type { AgentSeen, Jobs, JobsEntry, JobWatch, WatchedJob, WatchedJobKept, WatcherNotice } from '../types/index.d.ts'
@@ -105,6 +106,11 @@ const stopRefusalsFact = ($: EngineInterface): Fact<Record<string, number>> => (
   get: () => $.state.get({ plugin: 'job-watcher', key: 'stopRefusals' }),
   set: (value, ifVersion) => $.state.set({ plugin: 'job-watcher', key: 'stopRefusals' }, value, { ifVersion }),
 })
+const cutStopsFact = ($: EngineInterface): Fact<Record<string, true>> => ({
+  key: 'cutStops',
+  get: () => $.state.get({ plugin: 'job-watcher', key: 'cutStops' }),
+  set: (value, ifVersion) => $.state.set({ plugin: 'job-watcher', key: 'cutStops' }, value, { ifVersion }),
+})
 const noticesFact = ($: EngineInterface): Fact<WatcherNotice[]> => ({
   key: 'notices',
   get: () => $.state.get({ plugin: 'job-watcher', key: 'notices' }),
@@ -157,6 +163,7 @@ const recordOf =
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 const startersOf = recordOf<string>('agent that started each background task', x => typeof x === 'string')
 const refusalsOf = recordOf<number>('count of refused stops', x => Number.isInteger(x) && (x as number) >= 0)
+const cutStopsOf = recordOf<true>('mark of a stop refused unchecked', x => x === true)
 const seenOf = recordOf<AgentSeen>('last sign of life of an agent', x => isRecord(x) && typeof x.at === 'number' && typeof x.inFlight === 'number' && typeof x.told === 'boolean')
 const watchesOf = recordOf<JobWatch>(
   'measure of a job',
@@ -1461,6 +1468,46 @@ const stdinDeviceRefusal = async ($: EngineInterface, agent: string, command: st
   }
 }
 
+// #3655: the hook at a subagent's end can be cut for time by Claude Code, or throw, before it has
+// answered, and a hook with no catch is then skipped: the agent stops with nothing having checked
+// what it left running. Its catch refuses that stop once and lets the agent's next stop go ahead,
+// so a check that keeps failing never holds an agent for good. Which agents were refused that way
+// is in $.state, by agent id, never in this module: a hooks worker that is replaced starts the
+// module afresh, and a mark lost there would refuse every stop. A stop the hook does judge takes
+// the agent's mark off (forgetCutStop), so the mark only ever means the agent's last stop.
+const stopCutRefusal = (cut: Cut): string =>
+  `Blocked: the job watcher could not check what background work you still hold (${cutWhy(cut)}), so this stop was refused, once. This is not a finding that you hold any. Look for yourself: wait in the foreground for any background command, Monitor or agent you started that is still running, or stop it with TaskStop, then hand back your report. Your next stop goes ahead whether or not the watcher can check it.`
+const withoutAgent = (all: Record<string, true>, agent: string) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== agent))
+const forgetCutStop = async ($: EngineInterface, agent: string) => {
+  try {
+    await changeFact(cutStopsFact($), cutStopsOf, all => (Object.keys(all).includes(agent) ? withoutAgent(all, agent) : undefined), all => all)
+  } catch (err) {
+    $.ui.log(`job-watcher: could not clear the mark of agent ${agent}'s stop refused unchecked: ${message(err)}`, { to: 'debug' })
+  }
+}
+/**
+ * What the catch of the hook at a subagent's end answers for a stop the hook had not answered: the
+ * refusal for an agent with no mark, and nothing (the stop goes ahead, said to this conversation)
+ * for one whose last stop was refused the same way or whose mark cannot be kept.
+ */
+export const stopCut = async ($: EngineInterface, e: { agent_id?: unknown }, cut: Cut): Promise<{ block: string } | undefined> => {
+  const agent = e.agent_id
+  if (typeof agent !== 'string' || !agent) return undefined
+  const unchecked = `The background job watcher could not check what agent "${await agentName($, agent)}" (${agent}) left running when it stopped (${cutWhy(cut)})`
+  const ask = 'If it may have left background work running, ask it, or stop the work with TaskStop.'
+  let marked: boolean
+  try {
+    const { before } = await changeFact(cutStopsFact($), cutStopsOf, all => (Object.keys(all).includes(agent) ? withoutAgent(all, agent) : { ...all, [agent]: true as const }), all => all)
+    marked = Object.keys(before).includes(agent)
+  } catch (err) {
+    await say($, undefined, `${unchecked}, and could not record that (${message(err)}), so the stop went ahead unchecked. ${ask}`)
+    return undefined
+  }
+  if (!marked) return { block: stopCutRefusal(cut) }
+  await say($, undefined, `${unchecked}, at two stops running, so the second went ahead unchecked. ${ask}`)
+  return undefined
+}
+
 export const register: Register = on => {
   // The job list the status bar (#610) reads: the one source for its running and kept jobs (spec item
   // 4). A clock that cannot be read refuses the list rather than answer without run times.
@@ -1719,9 +1766,19 @@ export const register: Register = on => {
   // What is in flight is Claude Code's list sent with the stop; whose it is, the calls the watcher saw.
   // A refused stop answers here and passes nothing down: no stop happened, so the hooks beneath (the
   // findings harvest) run at the stop that does.
+  // #3655: cut for time or thrown before it answered, the stop is refused once (stopCut). A stop
+  // already passed on when the hook failed had been let go, so its catch replays it, never refuses.
   on('classic.SubagentStop', async ($, e, next) => {
     const agent = e.agent_id
     if (typeof agent !== 'string' || !agent) return next(e)
+    // Every answer about an agent's stop leaves through this, so a stop the hook judged ends any
+    // run of that agent's stops refused unchecked (#3655). An answer that skipped it would leave
+    // the mark, which only lets one later unchecked stop go ahead unrefused.
+    const judged = async <A>(answer: A | Promise<A>): Promise<A> => {
+      const settled = await answer
+      await forgetCutStop($, agent)
+      return settled
+    }
     const raw = (e as { background_tasks?: unknown }).background_tasks
     const listed = inFlight(raw)
     // #1517: what Claude Code says of each job on the record, read whether or not the stop goes
@@ -1819,7 +1876,7 @@ export const register: Register = on => {
     }
     if (!held.length) {
       await forgetRefusals()
-      return next(e)
+      return judged(next(e))
     }
     const named = held.map(t => `${t.id} (${t.what})`).join(', ')
     let refused: number
@@ -1839,14 +1896,14 @@ export const register: Register = on => {
       // A refusal that cannot be counted could hold the agent for good, so the stop goes ahead and
       // this conversation is told what it left.
       await say($, undefined, `Agent "${await agentName($, agent)}" (${agent}) ended still holding background work it started, because the watcher could not count how often its stop was refused (${message(err)}): ${named}. It will not report on that work now: wait on it here, or stop each with TaskStop.`)
-      return next(e)
+      return judged(next(e))
     }
     if (refused >= STOP_REFUSALS_MAX) {
       await say($, undefined, `Agent "${await agentName($, agent)}" (${agent}) ended still holding background work it started, after its stop was refused ${STOP_REFUSALS_MAX} times: ${named}. It will not report on that work now: wait on it here, or stop each with TaskStop.`)
-      return next(e)
+      return judged(next(e))
     }
-    return { block: holdRefusal(held) }
-  })
+    return judged({ block: holdRefusal(held) })
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => stopCut($, e, next.error), () => undefined, undefined))
 
   // This conversation's own turns (#1234): a background agent gone quiet while one runs is read on
   // its next tool call; one left unread when the turn ends, or gone quiet while none runs, wakes it.
