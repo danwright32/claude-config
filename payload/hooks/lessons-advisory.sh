@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # lessons-advisory.sh
-# Claude Code PreToolUse(Bash) hook: ADVISORY, never blocking.
+# Claude Code PreToolUse(Bash) hook: ADVISORY, registered as a hook that never refuses.
 #
 # When a `git push` introduces code matching a pattern that a past defect was
 # made of, hand Claude the specific lessons from ~/.claude/LESSONS.md that apply,
@@ -76,8 +76,8 @@ payload="$(cat)"
 
 # A library this hook cannot load, or a payload it cannot parse, is not a push with no advice
 # (claude-config#1922): it used to stop here in silence, which reads exactly like a push it checked.
-# Said once, and only on a call whose raw text names a push, the one call it advises on. It never
-# refuses: it is advice.
+# Said once, and only on a call whose raw text names a push, the one call it advises on. Nothing
+# is refused here: the hook is registered as one that never refuses, and this is advice.
 did_not_run() {   # $1 = what went wrong, as a clause
   case "$payload" in
     *push*) hook_allow_notice "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh $1, so this push was not checked against the lessons." ;;

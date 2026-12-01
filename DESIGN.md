@@ -3110,8 +3110,9 @@ system's own `sleep` and `ps` (`command -p`), never the ones first on the `PATH`
 replaces to count a gate's own waits or to hang one. The stop is set at the call to
 `ps_base_readings`, so only what a hook does before
 that call is bounded by the registered limit alone. A hook that only advises (the lessons
-advisory, registered with no `onFailure` block because it never refuses, #1899) says `advice` in
-its call, and where a reading cannot be made, or its run is stopped, it gives no advice, says so in
+advisory, registered as a hook that never refuses, with no `onFailure` block, #1899) says
+`advice` in its call, and where a reading cannot be made, or its run is stopped, it gives no
+advice, says so in
 one line and exits 0. Claude Code's hooks page gives 600 seconds as a command hook's default
 timeout and states no maximum, which is what the Linux sections gate's 630 rests on. A run
 by short names that ends on an
