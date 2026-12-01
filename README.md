@@ -1463,9 +1463,12 @@ lines: a label running onto the next line, `[x]:` with its target on the next li
 the next line. Only a line that itself starts like a definition is left unread, so in all three the
 second line is read as prose today, looked up, and printed when it does not fit. A definition
 inside a list item or a block quote is read as prose, which errs toward reading. Only a newline
-ends a line, so a file whose lines end in a carriage return alone is read as one line (every
-reference on it printed under line 1), and a carriage return alone inside a line is not a space, so
-`still<CR>open` holds "open" rather than "still open".
+ends a line, so a file whose lines end in a carriage return alone is read as one line: every
+reference on it is printed under line 1, unless the file starts like a definition (`[label]:`),
+when that one line is not read, so nothing in the file is sent and the line is counted and listed
+as not read. A carriage return alone inside a line is not a space, so `still<CR>open` holds "open"
+rather than "still open". A byte that is not valid UTF-8 inside a number ends the number as any
+character but a digit would, so `owner/repo#30<FF>3` asks GitHub about `owner/repo#30`.
 
 What it sends to GitHub is the owner, repository and number of each reference it finds, one call
 each, under the account `gh` is signed in as, and no other text of the line. A path written in the
