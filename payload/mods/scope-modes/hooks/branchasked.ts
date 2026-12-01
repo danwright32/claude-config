@@ -98,10 +98,13 @@ export const readPr = async (run: Run, repo: string, branch: string): Promise<Pr
 
 const COMMIT = /^[0-9a-f]+$/
 
-/** Whether a branch is in this Mac's copy of the repository. Both questions that ask it ask here. */
-const branchHere = async (git: (...args: string[]) => Promise<Ran>, branch: string): Promise<boolean | Unread> => {
+/**
+ * Whether a branch is in this Mac's copy of the repository. Every read of it goes through here: the
+ * questions that show it, and the finish check. `git` runs git with the arguments given.
+ */
+export const branchHere = async (git: (args: string[]) => Promise<Ran>, branch: string): Promise<boolean | Unread> => {
   // Asked for with no color: a git set to color always would wrap the name, and it would read as not here.
-  const listed = await git('branch', '--no-color', '--list', branch)
+  const listed = await git(['branch', '--no-color', '--list', branch]).catch(thrown)
   // git marks the checked out branch with "* " and one in another worktree with "+ ".
   return listed.exitCode === 0 ? listed.stdout.split('\n').some(l => l.replace(/^[*+]?\s+/, '').trim() === branch) : { unread: why(listed) }
 }
@@ -125,7 +128,7 @@ export const readBranchState = async (run: Run, at: { root: string } | Unread, r
   const pr = known ? known.pr : await readPr(run, repo, branch)
   if (isUnread(at)) return { here: at, worktree: at, uncommitted: at, unpushed: at, pr }
   const git = (...args: string[]) => attempt(run, ['git', '-C', at.root, ...args])
-  const here = await branchHere(git, branch)
+  const here = await branchHere(args => git(...args), branch)
   const trees = await git('worktree', 'list', '--porcelain')
   // git always lists the repository's own folder, so a list with no worktree in it was not read.
   const listsTrees = trees.stdout.split('\n').some(l => l.startsWith('worktree '))
@@ -558,7 +561,7 @@ export type Checkout = { branch: string } | { unreadable: string } | null
 
 /** The cleanup question's state. The caller hands in where the folder stands; whether the new branch exists is read here. */
 export const readCleanupState = async (run: Run, root: string, branch: string, at: Checkout): Promise<CleanupRead> => {
-  const git = (...args: string[]) => attempt(run, ['git', '-C', root, ...args])
+  const git = (args: string[]) => run(['git', '-C', root, ...args])
   // Only a branch that was named is shown as one: everything else is said as what it is.
   const on: CleanupRead['on'] =
     at === null ? { unread: 'the folder is in no repository' }

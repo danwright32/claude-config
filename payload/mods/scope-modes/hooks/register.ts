@@ -122,6 +122,7 @@ import {
   CLEANUP_ANSWERS,
   MAX_REASON,
   PR_ANSWERS,
+  branchHere,
   branchQuestion,
   chosen,
   cleanupAsked,
@@ -3948,13 +3949,10 @@ const DETACHED = 'a detached head names no branch'
 // read that fails is not, and is said (L11).
 type TargetRead = ScopeModesTarget | null | { unreadable: string }
 const readTarget = async ($: EngineInterface): Promise<TargetRead> => {
-  let b
-  try {
-    b = await $.modkit.branch({ path: await $.session.cwd() })
-  } catch (err) {
-    return { unreadable: msg(err) }
-  }
+  const b = await sessionCheckout($)
   if (!b) return null
+  // A read that threw names no checkout at all.
+  if (!('root' in b)) return { unreadable: b.unreadable }
   // The checkout winding down reads (gh's folder, the branch and worktree lists, uncommitted work)
   // is the session's own, mod-kit's `root`, a linked worktree's own folder included (#996): the
   // uncommitted work it must finish is there. The branch and worktree lists and gh's repository are
@@ -4495,8 +4493,7 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
   // left to put in one. Asked here first, so a branch still here costs one git call; a read that fails
   // is never read as gone, so the branch holds as before.
   if (readsPr && !t.pr && r.pr === null && r.branch && !(gone && !main)) {
-    const here = await git(['branch', '--list', r.branch])
-    if (here.exitCode === 0 && here.stdout.trim() === '') {
+    if ((await branchHere(git, r.branch)) === false) {
       if ((await githubBranch(git, 'origin', r.branch)) === 'not on GitHub') r.branchGone = true
     }
   }
@@ -4522,8 +4519,8 @@ const readWind = async ($: EngineInterface, t: ScopeModesTarget, o: WindOpts = {
       const lists: boolean | { unreadable: string } = t.main ? false : { unreadable: `${goneSaid}, and no other checkout of its repository is known to read it in` }
       return { reading: { ...r, branchHere: lists, worktreeOnBranch: lists }, found }
     }
-    const here = await git(['branch', '--list', r.branch])
-    r.branchHere = here.exitCode === 0 ? here.stdout.trim() !== '' : { unreadable: here.stderr.trim() }
+    const here = await branchHere(git, r.branch)
+    r.branchHere = isUnread(here) ? { unreadable: here.unread } : here
     const wt = await git(['worktree', 'list', '--porcelain'])
     r.worktreeOnBranch = wt.exitCode === 0 ? wt.stdout.split('\n').includes(`branch refs/heads/${r.branch}`) : { unreadable: wt.stderr.trim() }
   }

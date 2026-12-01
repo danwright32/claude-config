@@ -1412,7 +1412,8 @@ test('a PR opened through bash -lc is noted like any other', withDeps, async ($,
 
 test("a session on a branch with no PR of its own still finishes the PRs it opened, as the docs say", withDeps, async ($, on) => {
   const pr31 = { number: 31, state: 'MERGED', url: 'https://github.com/o/r/pull/31', headRefName: 'fix-31', closingIssuesReferences: [] }
-  const { clock } = world(on, { branch: 'feature-x', created: 'https://github.com/o/r/pull/31\n', gh: { pr: pr31, issues: {} }, verdict: { state: 'live', at: T0 } })
+  // The merged PR's branch is on this Mac beside the session's own, and git lists it when asked for by name.
+  const { clock } = world(on, { branch: 'feature-x', alsoHere: ['fix-31'], created: 'https://github.com/o/r/pull/31\n', gh: { pr: pr31, issues: {} }, verdict: { state: 'live', at: T0 } })
   await start($ as never, clock)
   await madeOwn($ as never, 'feature-x')
   await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill', tool_use_id: 'g1', agentId: 'a1' } as never)

@@ -591,6 +591,20 @@ test("a merged PR's branch on GitHub under its own name still holds winding down
   expect(await windDown($ as never, clock)).toMatch(/the branch scope-modes-616 still exists on GitHub/)
 })
 
+// Whether a branch is on this Mac has one reader, the questions' (asked of git with no color, and
+// read by the branch's whole name). The finish check asks through it in both places it asks.
+for (const [what, opts, holds] of [
+  ["a merged PR's branch", { gh: merged(), branchOnGitHub: false, verdict: { state: 'live', at: T0 } }, /the branch scope-modes-616 still exists here/],
+  ['a branch with no PR', { branchHere: false, githubRefs: ['refs/heads/main', 'refs/heads/scope-modes-616'] }, /there is no PR for scope-modes-616 yet/],
+] as [string, Opts, RegExp][])
+  test(`the finish check asks whether ${what} is on this Mac as the questions ask it (#3966)`, withDeps, async ($, on) => {
+    const { w, clock } = watched(on, opts)
+    expect(await windDown($ as never, clock)).toMatch(holds)
+    const lists = w.runs.filter(x => x[0] === 'git' && x.includes('--list'))
+    expect(lists.length).toBeGreaterThan(0)
+    for (const x of lists) expect(x.slice(3)).toEqual(['branch', '--no-color', '--list', 'scope-modes-616'])
+  })
+
 // ---- what a session reads before it calls a tool ----
 
 // A registration as the mod hands it over: the description and input schema a session is shown.
