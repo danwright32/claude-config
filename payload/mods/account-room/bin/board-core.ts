@@ -113,8 +113,24 @@ const lastBoard = (text: string | undefined): { lastGoodReadAt: number | null; i
 
 const problemOf = (f: Failure, mac: string | null = null): Problem => ({ kind: f.kind, why: f.why, mac })
 
+/**
+ * A problem as it may be written or said. A problem's text can quote what failed (gh's own error,
+ * a file that would not parse), and that can hold a sign in: one that does has its reason replaced
+ * by a sentence naming the shape it held, never the value, and names no Mac whose name held one.
+ */
+export const withoutSignIn = (p: Problem): Problem => {
+  const inMac = p.mac === null ? undefined : signInIn(p.mac)
+  const inKind = signInIn(p.kind)
+  const shape = signInIn(p.why) ?? inMac ?? inKind
+  if (!shape) return p
+  return { kind: inKind ? 'withheld' : p.kind, why: `the reason was withheld because it held a sign in (${shape})`, mac: inMac ? null : p.mac }
+}
+
+/** Where a run records its problems. Every problem goes in through `push`, so none is kept with a sign in. */
+type Problems = { push: (p: Problem) => void }
+
 /** The account in use, by its key; `known` when the login file could not be read. */
-const accountInUse = async (h: Helper, known: string | null, problems: Problem[]) => {
+const accountInUse = async (h: Helper, known: string | null, problems: Problems) => {
   const a = await h.account()
   if (a === null) {
     problems.push({ kind: 'login-unreadable', why: 'the login file could not be read, so the account in use is the one last known', mac: null })
@@ -126,7 +142,7 @@ const accountInUse = async (h: Helper, known: string | null, problems: Problem[]
   return { key, who: { id: key, email: a.emailAddress ?? '', org: a.organizationName ?? '' } }
 }
 
-const nicknamesOf = async (h: Helper, held: Nicknames | null, problems: Problem[]): Promise<Nicknames> => {
+const nicknamesOf = async (h: Helper, held: Nicknames | null, problems: Problems): Promise<Nicknames> => {
   const fall = (why: string) => {
     problems.push({ kind: 'nicknames-unreadable', why: `the nicknames file ${why}, so the names last read are used`, mac: null })
     return held ?? { names: {} }
@@ -147,7 +163,7 @@ const nicknamesOf = async (h: Helper, held: Nicknames | null, problems: Problem[
  * did. A file that cannot be read or parsed keeps its last good copy. `good` is whether every
  * reading was read; only then is the listing's ETag kept, so a later 304 never hides a failure.
  */
-const readings = async (h: Helper, repo: string, held: Held, deadline: number, problems: Problem[]) => {
+const readings = async (h: Helper, repo: string, held: Held, deadline: number, problems: Problems) => {
   const listed = await listReadingsIfChanged(h.io, repo, held.etag ?? undefined, deadline)
   if (!listed.ok) {
     problems.push(problemOf(listed))
@@ -188,7 +204,13 @@ const readings = async (h: Helper, repo: string, held: Held, deadline: number, p
 
 const WRITERS: Readonly<Record<number, (b: BoardFileV1) => object>> = { 1: b => b }
 
-const writeWhole = async (h: Helper, out: string, text: string) => {
+/**
+ * The board written whole to `out`, or nothing: a text that carries a sign in is refused here,
+ * whoever put it together, and the board there is left as it was.
+ */
+export const writeWhole = async (h: Helper, out: string, text: string) => {
+  const carried = signInIn(text)
+  if (carried) throw new Error(`it would have carried ${carried}`)
   const slash = out.lastIndexOf('/')
   const dir = slash > 0 ? out.slice(0, slash) : slash === 0 ? '/' : '.'
   const base = out.slice(slash + 1)
@@ -215,7 +237,9 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
   }
   const now = await h.io.now()
   const deadline = now + OTHER_MAC_RUN_MAX_MS
-  const problems: Problem[] = []
+  // `recorded` is what the board and the caller are given, and only `problems.push` adds to it.
+  const recorded: Problem[] = []
+  const problems: Problems = { push: p => void recorded.push(withoutSignIn(p)) }
 
   let lastText: string | undefined
   try {
@@ -247,7 +271,7 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
     builtAt: now,
     lastGoodReadAt: read.good ? now : (last?.lastGoodReadAt ?? null),
     inUse: inUse.key,
-    problems,
+    problems: recorded,
     entries: timeline(input, now),
     held: { etag: read.etag, files: read.files, nicknames },
   }
@@ -262,7 +286,7 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
       builtAt: now,
       lastGoodReadAt: kept?.lastGoodReadAt ?? null,
       inUse: kept?.inUse ?? null,
-      problems,
+      problems: recorded,
       entries: kept?.entries ?? [{ ...board({ ...input, accounts: new Map() }, now), notUpdating: true }],
       held: kept?.held ?? { etag: null, files: {}, nicknames: null },
     }
@@ -271,7 +295,8 @@ export const figuresRun = async (h: Helper, ask: Ask): Promise<Outcome> => {
   try {
     await writeWhole(h, ask.out, text)
   } catch (err) {
-    return { wrote: false, problems: [...problems, { kind: 'write-failed', why: `the board could not be written to ${ask.out} (${message(err)}), so the last one stands`, mac: null }] }
+    problems.push({ kind: 'write-failed', why: `the board could not be written to ${ask.out} (${message(err)}), so the last one stands`, mac: null })
+    return { wrote: false, problems: recorded }
   }
-  return { wrote: true, problems }
+  return { wrote: true, problems: recorded }
 }

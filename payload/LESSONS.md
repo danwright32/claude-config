@@ -8385,6 +8385,13 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Codebase hygiene
 
+- **L876. A guard that enumerates repository files by walking the tree counts a worktree inside
+  the repository as a second full copy, so exclude nested checkouts or every declared in exactly
+  one place count doubles while any session holds one.**
+  (project-enrollment-tracker#2095, 2026-11-30)
+  NO CHECK: each project writes its own repository walks, so no shared check can see them
+  SHORT: A guard walking the repository tree counts a nested worktree as a second copy, so exclude nested checkouts or every uniqueness count doubles.
+
 - **L873. Hold a dependency back on purpose and tell the update bot in the same change, or every
   grouped update carrying it fails and blocks the other bumps.**
   (bidspoke#4190, 2026-11-30)

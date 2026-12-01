@@ -80,12 +80,15 @@ limit(){   # $1 = label  $2 = percent  $3 = reset (epoch seconds)  $4 = amber ab
   [ -n "$2" ] || return 0
   local pct reset share
   pct="$(printf '%.0f' "$2" 2>/dev/null)" || return 0
+  reset="${3%%.*}"
+  # A limit whose reset has passed has started again, so the figure held from before it counts as
+  # 0% used, as the account room card and the account limits board count it.
+  if [ -n "$reset" ] && [ "$reset" -le "$now" ] 2>/dev/null; then pct=0; fi
   # Judged on the share as shown, so a 70% that is really 70.4 stays grey, as it reads. The line is
   # one grey run, so a coloured share hands back to grey rather than to the terminal's default.
   share="$pct%"
   if [ "$pct" -ge 100 ]; then share="$RED$pct%$GREY"
   elif [ "$pct" -gt "$4" ]; then share="$AMBER$pct%$GREY"; fi
-  reset="${3%%.*}"
   if [ -n "$reset" ] && [ "$reset" -gt "$now" ] 2>/dev/null; then
     parts+=("$1 $share ($(left $((reset - now))))")
   else
