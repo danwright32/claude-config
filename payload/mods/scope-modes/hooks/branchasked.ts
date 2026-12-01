@@ -13,7 +13,7 @@
 // Pure but for the commands the caller's `run` carries out.
 
 import { MAX_QUESTION, MAX_QUESTION_ROWS, QUESTION_COLUMNS, askFault, rowsAt, shownFault, unseenIn } from './mod-kit/shown.ts'
-import { STATUS_ARGS, porcelainFiles } from './winddown.ts'
+import { STATUS_ARGS, gitQuoted, porcelainFiles } from './winddown.ts'
 
 export type Run = (argv: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 export type Unread = { unread: string }
@@ -446,6 +446,28 @@ const lineFault = (line: string): string | undefined => {
   }
   return undefined
 }
+
+// A character no text Dan reads may hold as it is: one he cannot see, and the three that every
+// markup lineFault refuses is written with.
+const notShown = (c: string): boolean => c === '\n' || c === '\t' || '<]&'.includes(c) || unseenIn(c) !== undefined
+// Printable ASCII without those three markup characters holds no character lineFault refuses, and
+// nearly every name is that, so the files of a long list are not each judged a word at a time.
+const PLAIN_NAME = /^[ -%'-;=-\\^-~]*$/
+/**
+ * A file's name as the cleanup question shows it. A name Dan would read as written stands as it
+ * is. Any other is quoted as git quotes a name (gitQuoted), in double quotes with each character
+ * of notShown behind a backslash, so it is neither left out nor shown as something else, and two
+ * files whose names differ only in such a character read as two. The name is judged where it
+ * stands in a list, after other text and before a comma, so a tab at its end is no indentation.
+ */
+export const shownName = (name: string): string => (PLAIN_NAME.test(name) || lineFault(`.${name},`) === undefined ? name : `"${gitQuoted(name, notShown)}"`)
+/** Said once in a question that shows a name quoted, so Dan knows how to read it. */
+export const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
+/** The files of a question as it shows them, with the note to say after them where any is quoted, a space before it. */
+const shownFiles = (files: readonly string[]): { names: string; note: string } => {
+  const shown = files.map(shownName)
+  return { names: shown.join(', '), note: shown.some((s, i) => s !== files[i]) ? ` ${QUOTED_NOTE}` : '' }
+}
 const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''
   let last = ''
@@ -752,9 +774,11 @@ type CleanupDrawn = Drawn<{ opens: { files: string[] } }>
  * could be read. The reason stands in its parenthesis, behind the answer it is for while that
  * fits, and alone where those words would put the sentence past the cut: the answer recommended is
  * then shown by its mark among the answers only. Past the cut with the reason alone, it is not asked.
+ * Each file is named as shownName shows it, so no name is why the sentence is not asked but by its length.
  */
 const cleanupSentence = (q: { branch: string; files: readonly string[] } & Recommended, lines: NotDrawn): CleanupDrawn => {
-  const sentence = (said: string) => `Open the branch ${q.branch} to commit ${q.files.join(', ')} (${said})? Winding down lets it start for these files only, and finishes it like any other PR.`
+  const { names, note } = shownFiles(q.files)
+  const sentence = (said: string) => `Open the branch ${q.branch} to commit ${names} (${said})?${note} Winding down lets it start for these files only, and finishes it like any other PR.`
   const faultOf = (s: string) => lineFault(s) ?? (s.length > DIALOG_CUT ? `it is ${s.length} UTF-16 code units, which the dialog cuts at ${DIALOG_CUT}` : undefined)
   const alone = (reason: string) => sentence(reason.trimEnd())
   const asked = (reason: string) => [sentence(`Claude recommends "${q.recommend}": ${reason.trimEnd()}`), alone(reason)].find(s => faultOf(s) === undefined)
@@ -786,17 +810,19 @@ export const cleanupRefused = (d: NotDrawn, branch: string, state: CleanupState)
 
 // Every file is named, never counted, and a question that cannot name them all is not asked: his
 // answer lets a branch carry these files, so it is given only to names he read. `opens` hands the
-// same list back to be recorded. Where the names leave the lines no room for any reason, the
-// question is asked in one sentence (cleanupSentence).
+// same list back to be recorded, each file by its real name whatever form the question shows it in
+// (shownName). Where the names leave the lines no room for any reason, the question is asked in one
+// sentence (cleanupSentence).
 export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): CleanupDrawn => {
   const these = q.files.length === 1 ? 'this file' : 'these files'
+  const { names, note } = shownFiles(q.files)
   // The new branch is named once, whole, in the question's first line, and pointed at after that.
   const variant = ({ folder: root, cut }: Fit<string>, reason: string) => {
     const said = noneSaid(cut)
     const question = [
       `Open the branch ${q.branch} to commit ${count(q.files.length, 'file', 'files')} this session wrote, or not?`,
       'Read just now, from this Mac:',
-      `- Not committed in ${root}: ${q.files.join(', ')}.`,
+      `- Not committed in ${root}: ${names}.${note}`,
       `- That folder is on the branch: ${isUnread(q.state.on) ? notRead(q.state.on, said, 'That folder is on the branch') : q.state.on}.`,
       `- The new branch: ${isUnread(q.state.exists) ? notRead(q.state.exists, said, 'The new branch') : 'not on this Mac yet'}.`,
       recommends(q.recommend, reason),

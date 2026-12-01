@@ -630,6 +630,34 @@ test('asleep, the cleanup question in one sentence is noted as it would be asked
   expect(w.appended.map(a => (JSON.parse(a.line) as { questions: string[] }).questions)).toEqual([[TWENTY_ASKED]])
 })
 
+// File names Dan would not read as written: the real name, the name as git status prints it, and
+// the name as a question shows it. The second is under the name macOS gives a screenshot on a 12 hour clock.
+const ODD_FILES: [string, string, string, string][] = [
+  ['a line break', 'notes\ndraft.md', '"notes\\ndraft.md"', '"notes\\ndraft.md"'],
+  ['the narrow no break space of a macOS screenshot name', 'Screenshot 2026-12-01 at 10.48.18 AM.png', '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"', '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"'],
+  ['an HTML tag', 'docs/<b>.md', 'docs/<b>.md', '"docs/\\074b>.md"'],
+]
+const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
+for (const [kind, real, printed, shown] of ODD_FILES)
+  for (const [form, beside] of [
+    ['in lines', [READINGS]],
+    ['in one sentence', TWENTY],
+  ] as const)
+    test(`open_cleanup_branch asks ${form} about a file whose name holds ${kind}, shows the name in double quotes behind backslashes, and records and tells the session the real name (#3966)`, withDeps, async ($, on) => {
+      const { w, clock } = watched(on, onMainDirty({ ask: 'Open it (Recommended)', dirtyFiles: [...beside, printed] }))
+      await startWrote($ as never, clock)
+      for (const [i, f] of [...beside.slice(1), real].entries()) expect(await call($ as never, edit(`/repo/${f}`, `e${i}`))).toBe('ran')
+      await command($ as never, 'winddown')
+      const files = [...beside, real]
+      expect(await call($ as never, cleanAsk())).toBe(
+        `Dan agreed: make the branch chore/readings now, with git switch -c chore/readings in /repo, commit only ${files.join(', ')} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`,
+      )
+      const named = [...beside, shown].join(', ')
+      expect(w.asked[0]).toContain(form === 'in lines' ? `\n- Not committed in /repo: ${named}. ${QUOTED_NOTE}\n` : `to commit ${named} (Claude recommends "Open it": the reading belongs in the committed record)? ${QUOTED_NOTE} Winding down lets it start `)
+      expect([w.asked.length, w.asked[0]?.includes(real), w.asked[0]?.includes('\n') ? 'in lines' : 'in one sentence']).toEqual([1, false, form])
+      expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files, why: 'the reading belongs in the committed record' }])
+    })
+
 test('open_cleanup_branch asks nothing where even one sentence naming every file would be cut by the dialog, records nothing, and names leave_branch for the branch the folder is on, which then ends the wait on the files (#3966)', withDeps, async ($, on) => {
   const files = [READINGS, ...Array.from({ length: 59 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`)]
   const { w, clock } = watched(on, onMainDirty({ ask: 'Open it', dirtyFiles: files }))

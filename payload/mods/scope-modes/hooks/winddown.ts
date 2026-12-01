@@ -411,6 +411,18 @@ const unquoted = (q: string): string => {
   }
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
+const C_LETTERS = new Map(Object.entries(C_ESCAPES).map(([letter, code]) => [code, letter]))
+/**
+ * A name as git quotes one, without the quotes around it, so that `unquoted` reads it back as the
+ * same name: a quote, a backslash and each control git has a letter for by that letter, every
+ * other character `hidden` answers for by the octal of its UTF-8 bytes, and the rest as it is.
+ */
+export const gitQuoted = (name: string, hidden: (c: string) => boolean): string =>
+  Array.from(name, c => {
+    const letter = C_LETTERS.get(c.codePointAt(0) ?? -1)
+    if (letter !== undefined) return `\\${letter}`
+    return hidden(c) ? Array.from(new TextEncoder().encode(c), byte => `\\${byte.toString(8).padStart(3, '0')}`).join('') : c
+  }).join('')
 
 // Files named in a sentence: at most five, then how many more.
 const MAX_NAMED = 5

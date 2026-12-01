@@ -31,6 +31,7 @@ import {
   type Run,
 } from '../hooks/branchasked.ts'
 import { MAX_QUESTION_ROWS, rowsAt } from '../hooks/mod-kit/shown.ts'
+import { porcelainFiles } from '../hooks/winddown.ts'
 import { BEYOND, LENGTHS, LONG_WHY, OWN_FILE, REAL, ownFiles, reasonOf, sidesOf, statesOf, type Lengths } from './branch-question-states.ts'
 
 // #3966: the questions winding down asks about a branch or a pull request. Here git and GitHub answer
@@ -921,10 +922,10 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     `Open the branch ${branch} to commit ${files.join(', ')} (${said})? Winding down lets it start for these files only, and finishes it like any other PR.`
   // The form each cleanup question takes from 1 file to 40, as runs of file counts: in lines, in
   // lines with a shorter reason, in main's one sentence, in that sentence with a shorter reason, not asked.
-  const formsOf = (l: Lengths, root: string, state: (typeof READS)[number][1], recommend: string, reason: string): string => {
+  const formsOf = (l: Lengths, root: string, state: (typeof READS)[number][1], recommend: string, reason: string, filesOf: (n: number) => string[] = ownFiles, to = 40): string => {
     const runs: [string, number, number][] = []
-    for (let n = 1; n <= 40; n++) {
-      const d = cleanupQuestion({ branch: l.branch, root, files: ownFiles(n), state, recommend, reason })
+    for (let n = 1; n <= to; n++) {
+      const d = cleanupQuestion({ branch: l.branch, root, files: filesOf(n), state, recommend, reason })
       const lines = 'question' in d ? d.question.includes('\n') : d.fault.split('; and as one sentence').length === 1
       const form = `${lines ? 'lines' : 'sentence'}${'question' in d ? '' : d.room ? ' shorter' : ' none'}`.replace('sentence none', 'not asked')
       const last = runs.at(-1)
@@ -1002,36 +1003,101 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(drawn).toBeGreaterThan(150)
   })
 
-  test("main's sentence is asked only where Dan would read every character of it: a file name holding a character not shown as written, or markup that hides text, is asked about in no form, and one holding a line break, or markup between backticks, in lines only", () => {
-    const state = { on: 'main', exists: false } as const
-    const ask = (odd: string, beside = 11) => cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: [...ownFiles(beside), odd], state, recommend: 'Open it', reason: reasonOf(80) })
-    // Twelve ordinary names are asked about in the sentence, so each refusal below is the odd name's.
-    expect('question' in ask('docs/plain.md')).toBe(true)
-    for (const [odd, why] of [
-      [`docs/zero${String.fromCodePoint(0x200b)}width.md`, /and as one sentence character \d+ of it is U\+200B, a zero width space$/],
-      // A screenshot under the name macOS gives it on a 12 hour clock.
-      [`Screenshot 2026-12-01 at 10.48.18${String.fromCodePoint(0x202f)}AM.png`, /and as one sentence character \d+ of it is U\+202F, a space that is not the plain one/],
-      ['docs/a\tb.md', /and as one sentence character \d+ of it is U\+0009, a tab$/],
-      ['docs/<b>.md', /and as one sentence in its word "docs\/<b>\.md", it holds "<b>\.md" /],
-      ['docs/a](b).md', /and as one sentence in its word "docs\/a\]\(b\)\.md", it holds "\]\(b\)\.md" /],
-      ['docs/a]:b.md', /and as one sentence in its word "docs\/a\]:b\.md", it holds "\]:" /],
-      ['docs/a&amp;b.md', /and as one sentence in its word "docs\/a&amp;b\.md", it holds "&amp;" /],
-      // In a code span a surface draws markup as written: here no span is made out, toward refusing.
-      ['docs/`<b`.md', /and as one sentence in its word "<b", it holds "<b" /],
-      ['docs/a\nb.md', /and as one sentence it holds a line break$/],
-    ] as const) {
-      const d = ask(odd)
-      expect(`${JSON.stringify(odd)}: ${'fault' in d && why.test(d.fault) ? 'refused, and why' : JSON.stringify(d)}`).toBe(`${JSON.stringify(odd)}: refused, and why`)
-      expect('fault' in d && [d.room, d.any]).toEqual([0, 0])
-      // Alone, where an ordinary name is asked about in lines. The lines are judged as one text: a line
-      // break is ordinary in it, and markup between backticks is drawn as written.
-      const alone = ask(odd, 0)
-      const inLines = odd.includes('\n') || odd.includes('`')
-      expect(`${JSON.stringify(odd)} alone: ${'fault' in alone ? [alone.room, alone.any] : 'asked'}`).toBe(`${JSON.stringify(odd)} alone: ${inLines ? 'asked' : '0,0'}`)
-      if (inLines) expect('question' in alone && alone.question).toContain(`\n- Not committed in ${REAL.main}: ${odd}.\n- That folder is on the branch: main.\n`)
+  // What a question says once where it shows a name in double quotes.
+  const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
+  // Each kind of file name Dan would not read as written, and the form a question shows it in. A
+  // screenshot is under the name macOS gives it on a 12 hour clock.
+  const SCREENSHOT = 'Screenshot 2026-12-01 at 10.48.18 AM.png'
+  const ODD_NAMES: [string, string, string][] = [
+    ['a line break', 'docs/a\nb.md', '"docs/a\\nb.md"'],
+    ['a tab', 'docs/a\tb.md', '"docs/a\\tb.md"'],
+    ['a carriage return', 'docs/a\rb.md', '"docs/a\\rb.md"'],
+    ['the escape character', 'docs/a\u001bb.md', '"docs/a\\033b.md"'],
+    ['a no break space', 'Budget 2026.xlsx', '"Budget\\302\\2402026.xlsx"'],
+    ['the narrow no break space of a macOS screenshot name', SCREENSHOT, '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"'],
+    ['a zero width space', 'docs/zero​width.md', '"docs/zero\\342\\200\\213width.md"'],
+    ['a right to left mark', 'docs/a‏b.md', '"docs/a\\342\\200\\217b.md"'],
+    ['an emoji with a joiner', 'docs/\u{1f468}‍\u{1f469}.png', '"docs/\u{1f468}\\342\\200\\215\u{1f469}.png"'],
+    ['an HTML tag', 'docs/<b>.md', '"docs/\\074b>.md"'],
+    ['a markdown link', 'docs/[a](b).md', '"docs/[a\\135(b).md"'],
+    ['a link definition', 'docs/a]:b.md', '"docs/a\\135:b.md"'],
+    ['a character reference', 'docs/a&amp;b.md', '"docs/a\\046amp;b.md"'],
+    ['a tag between backticks', 'docs/`<b>`.md', '"docs/`\\074b>`.md"'],
+    ['half a tag between backticks', 'docs/`<b`.md', '"docs/`\\074b`.md"'],
+    ['a quote and a backslash beside a tab', 'say "hi"\\\t.md', '"say \\"hi\\"\\\\\\t.md"'],
+  ]
+  // The class the dialog's check refuses as not seen, written here a second time so the row does not judge by the code's own reader.
+  const NOT_SEEN = /[^\P{C}\n]|[^\P{Z} ]|\p{Default_Ignorable_Code_Point}/u
+  const askOdd = (files: string[], reason = reasonOf(80)) => cleanupQuestion({ branch: REAL.branch, root: REAL.main, files, state: { on: 'main', exists: false }, recommend: 'Open it', reason })
+
+  for (const [kind, odd, shown] of ODD_NAMES)
+    test(`a file name holding ${kind} is asked about in lines and in main's one sentence alike, shown in double quotes with what Dan would not read as written behind backslashes, and the name handed back to be recorded is the real one`, () => {
+      const reason = reasonOf(80)
+      // Beside eleven ordinary names, where the lines take no reason: main's sentence, with the name quoted and the note said once.
+      const sentence = askOdd([...ownFiles(11), odd])
+      expect('question' in sentence ? sentence.question : sentence).toBe(
+        `Open the branch ${REAL.branch} to commit ${[...ownFiles(11), shown].join(', ')} (Claude recommends "Open it": ${reason})? ${QUOTED_NOTE} Winding down lets it start for these files only, and finishes it like any other PR.`,
+      )
+      expect('question' in sentence && sentence.opens.files).toEqual([...ownFiles(11), odd])
+      // Alone, in lines.
+      const lines = askOdd([odd])
+      expect('question' in lines ? lines.question : lines).toContain(`\n- Not committed in ${REAL.main}: ${shown}. ${QUOTED_NOTE}\n- That folder is on the branch: main.\n`)
+      expect('question' in lines && lines.opens.files).toEqual([odd])
+      for (const d of [sentence, lines]) {
+        const q = 'question' in d ? d.question : ''
+        expect([NOT_SEEN.test(q), /<[A-Za-z!?\/]|\][(\[:]|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);/.test(q), q.split(QUOTED_NOTE).length]).toEqual([false, false, 2])
+      }
+      expect('question' in sentence && sentence.question.includes('\n')).toBe(false)
+      // The form is git's quoting: the reader of what git status prints reads it back as the file's real name.
+      expect(porcelainFiles(`?? ${shown}\n`)).toEqual([odd])
+    })
+
+  test('a file name Dan reads as written is shown as it is, in neither quotes nor backslashes, and the question says nothing of quoted names: a bracket that opens no link, an ampersand, a quote, a backslash, backticks, underscores', () => {
+    const plain = ['app/[id]/page.tsx', 'R&D notes.md', 'a<3.md', 'say "hi".md', 'back\\slash.md', 'docs/`code`.md', '__init__.py', 'notes (final) [2].md']
+    for (const files of [plain, [...ownFiles(11), ...plain]]) {
+      const d = askOdd(files)
+      expect('question' in d && [d.question.includes(files.join(', ')), d.question.includes('double quotes'), d.opens.files]).toEqual([true, false, files])
     }
-    // A bracket that opens no link, as a route folder is named, is no markup.
-    expect('question' in ask('app/[id]/page.tsx')).toBe(true)
+  })
+
+  // The sentence with one name quoted: main's, with the name in its quoted form and the note after the question mark.
+  const quotedSentence = (branch: string, shown: readonly string[], said: string) => mainSentence(branch, shown, said).replace(')? ', `)? ${QUOTED_NOTE} `)
+  // At real lengths in the main folder, both reads good, a reason of 80: the forms from 1 file to 45 with the screenshot among them.
+  const SCREENSHOT_FORMS = 'lines 1 to 7, lines shorter 8, sentence 9 to 35, sentence shorter 36 to 37, not asked 38 to 45'
+
+  test('with a quoted name the sentence is longer by its backslashes and the note, and the rule of length is the one for ordinary names: asked while it is within the cut, with the reason alone, then with a shorter reason, then not at all, with leave_branch named', () => {
+    const state = { on: 'main', exists: false } as const
+    const reason = reasonOf(80)
+    const filesOf = (n: number) => [...ownFiles(n - 1), SCREENSHOT]
+    const shownOf = (n: number) => [...ownFiles(n - 1), ODD_NAMES.find(([, odd]) => odd === SCREENSHOT)?.[2] ?? '']
+    expect(formsOf(REAL, REAL.main, state, 'Open it', reason, filesOf, 45)).toBe(SCREENSHOT_FORMS)
+    const faults: string[] = []
+    let [asked, alone, shorter, none] = [0, 0, 0, 0]
+    for (let n = 1; n <= 45; n++) {
+      const d = cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: filesOf(n), state, recommend: 'Open it', reason })
+      if ('question' in d ? d.question.includes('\n') : d.fault.split('; and as one sentence').length === 1) continue
+      const named = quotedSentence(REAL.branch, shownOf(n), `Claude recommends "Open it": ${reason}`)
+      const whole = quotedSentence(REAL.branch, shownOf(n), reason)
+      if ('question' in d) {
+        asked++
+        if (named.length > DIALOG_CUT) alone++
+        if (d.question !== (named.length <= DIALOG_CUT ? named : whole)) faults.push(`${n} files: asked in other words than the sentence with the name quoted`)
+        if (JSON.stringify(d.opens.files) !== JSON.stringify(filesOf(n))) faults.push(`${n} files: hands back other files than the real ones`)
+        continue
+      }
+      if (whole.length <= DIALOG_CUT) faults.push(`${n} files: not asked, though the sentence is ${whole.length} characters`)
+      const cut = (r: string) => cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: filesOf(n), state, recommend: 'Open it', reason: r })
+      if (d.room > 0) {
+        shorter++
+        if (!('question' in cut(reason.slice(0, d.room))) || 'question' in cut(reason.slice(0, d.room + 1))) faults.push(`${n} files: the reason cut to ${d.room} is not the longest asked`)
+      } else {
+        none++
+        if (quotedSentence(REAL.branch, shownOf(n), 'x').length <= DIALOG_CUT) faults.push(`${n} files: no reason is said to fit, and one character does`)
+        if (!cleanupRefused(d, REAL.branch, state).includes(' ask Dan with leave_branch about the branch main, ')) faults.push(`${n} files: the refusal does not name leave_branch`)
+      }
+    }
+    expect(faults).toEqual([])
+    expect([asked, alone, shorter, none]).toEqual([27, 1, 2, 8])
   })
 
   test('a cleanup question asked in no form says so with the way on: the files can be left as they are through leave_branch, for the branch their folder is on', () => {
