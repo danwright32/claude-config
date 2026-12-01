@@ -160,7 +160,7 @@ ps__section_keys() {   # $1 = the section, as merge.<name>  stdin = key names, o
 
 ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's name  $3 = what the refusal calls it
   local kind="$1" name="$2" what="$3" sec="$1.$2" off="$1-$PS_SET_ASIDE.$2" re="^$1\\..+\\..+\$"
-  local scope origin kv key places="" n=0 here="" f="" none
+  local scope origin kv key places="" n=0 here="" f="" none all
   none="No exact command can be given to unset the $what $name for one push:"
   case "$name" in
     *[[:cntrl:]]*) printf '%s\n' "No exact command can be given to unset a $what for one push: its name holds a character that does not paste on one line."; return 0 ;;
@@ -169,7 +169,15 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     printf '%s\n' "$none git here could not say which file $sec.* is set in (git config --show-scope needs git 2.26 or later)."
     return 0
   fi
-  while IFS= read -r -d '' scope && IFS= read -r -d '' origin && IFS= read -r -d '' kv; do
+  # git parts its fields with a null byte, which a shell variable cannot hold, so the listing is
+  # read with each one turned into the file separator character. A setting that already holds
+  # that character would part a field in two, so no command is given then.
+  if [ -n "$(git config -z --show-scope --show-origin --get-regexp "$re" 2>/dev/null | LC_ALL=C tr -d -c '\034')" ]; then
+    printf '%s\n' "$none the settings beside $sec.* could not be read apart for certain, because one of them holds a control character (the file separator, byte 28)."
+    return 0
+  fi
+  all="$(git config -z --show-scope --show-origin --get-regexp "$re" 2>/dev/null | LC_ALL=C tr '\0' '\034')"
+  while IFS= read -r -d $'\034' scope && IFS= read -r -d $'\034' origin && IFS= read -r -d $'\034' kv; do
     key="${kv%%$'\n'*}"
     [ "${key%.*}" = "$sec" ] || continue
     here="$here$key"$'\n'
@@ -177,7 +185,7 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
       *$'\n'"$origin"$'\n'*) ;;
       *) places="$places$origin"$'\n'; n=$((n+1)) ;;
     esac
-  done < <(git config -z --show-scope --show-origin --get-regexp "$re" 2>/dev/null)
+  done <<< "$all"
   origin="${places%$'\n'}"
   if [ "$n" -ne 1 ]; then
     printf '%s\n' "$none its keys ($sec.*) are set in $n places, and each has to be taken out for the push and put back afterwards. The places, as git names them: ${origin//$'\n'/; }."

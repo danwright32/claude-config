@@ -489,6 +489,10 @@ if [ "$(id -u)" != 0 ]; then
   chmod u+w "$U_ROOT/work/.git" "$U_ROOT/work/.git/config" 2>/dev/null
 fi
 none_case n05 "a merge driver beside one set aside before and never put back" s_n05 "already holds a section merge-off-for-one-push.gen"
+# The settings are read apart at one control character, so a setting that holds it could put a key
+# under the wrong file.
+s_n06() { gen_keys; git config merge.gen.recursive "a"$'\034'"b"; gen_attr; }
+none_case n06 "a merge driver beside a value that holds the character the settings are read apart at" s_n06 "could not be read apart for certain"
 
 # With the file of words gone the push is refused all the same, in the same first line, and the
 # refusal says which file to put back.
