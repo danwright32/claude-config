@@ -164,6 +164,13 @@ write_record "$CUR" "$WORK/no-such-git"
 out="$(status_with)"
 check "the recorded git is not there: said as unknown" has "$out" "$UNKNOWN, because git, at the path the install record names ($WORK/no-such-git), could not start."
 
+# A git the bound stopped. This one ends itself with the same alarm signal the bound sends, so the
+# real bound's reading of a stopped git is exercised and nothing waits for it.
+printf '#!/bin/sh\nkill -ALRM $$\n' > "$WORK/git-stopped"; chmod +x "$WORK/git-stopped"
+write_record "$CUR" "$WORK/git-stopped"
+out="$(status_with)"
+check "git stopped by the time limit: said as unknown" has "$out" "$UNKNOWN, because git timed out after 20 seconds."
+
 write_record "$CUR" "$GIT" 2
 out="$(status_with)"
 check "a record in a version this does not read: said as unknown" has "$out" "$UNKNOWN, because the install record at $SUPPORT/$BUNDLE/install.json is in version 2, which this check does not read."
@@ -196,6 +203,11 @@ check "own config: the install record is read from the home's Application Suppor
 # a Mac with no app at /Applications this cannot fail, and says nothing about the rule there.
 out="$(env -u SYNC_APP_SUPPORT -u SYNC_ACCOUNT_LIMITS_APP HOME="$FAKEHOME" CLAUDE_HOME="$FAKEHOME/.claude" SYNC_REPO="$REPO" bash "$SCRIPT" status 2>&1)"
 check "own config under a home that is not this account's: reads no app from /Applications (got: $(app_lines "$out"))" lacks "$out" "$APP_WORDS"
+# When the account's own home cannot be looked up, whether to read /Applications is not known, and
+# that is said rather than read as no app installed.
+mkdir -p "$WORK/broken-perl"; printf '#!/bin/sh\nexit 1\n' > "$WORK/broken-perl/perl"; chmod +x "$WORK/broken-perl/perl"
+out="$(env -u SYNC_APP_SUPPORT -u SYNC_ACCOUNT_LIMITS_APP PATH="$WORK/broken-perl:$PATH" HOME="$FAKEHOME" CLAUDE_HOME="$FAKEHOME/.claude" SYNC_REPO="$REPO" bash "$SCRIPT" status 2>&1)"
+check "own config, the account's home cannot be looked up: said as unknown, never as no app" has "$out" "$UNKNOWN, because this account's own home folder could not be looked up, so whether this run may read /Applications/AccountLimits.app is not known."
 
 echo
 echo "passed: $pass, failed: $fail"

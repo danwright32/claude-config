@@ -10124,7 +10124,7 @@ uses (`CodeCheck.check`), so the two never disagree. When there is one, status s
 own words, `The account limits app is older than its code. Ask a Claude Code session to rebuild
 it.`, then which app, which commit and how many commits came after it. A current app says nothing,
 and so does a Mac with no app installed. When it cannot tell (the app carries no commit, there is no
-install record or one the app would refuse, or git fails or takes more than 20 seconds), it says
+install record or one the app would refuse, or git fails or runs past the app's own time limit), it says
 `Whether the account limits app is older than its code could not be checked, because` and the
 reason, and never reads that as current.
 

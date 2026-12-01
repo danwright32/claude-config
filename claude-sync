@@ -291,13 +291,19 @@ launchagents_for_this_home(){ store_for_this_home "${SYNC_LAUNCHAGENTS:-}" "$HOM
 clone_registry_for_this_home(){ store_for_this_home "${SYNC_CLONE_REGISTRY:-}" "$HOME/.claude-sync-clones"; }
 zshrc_for_this_home(){ store_for_this_home "${SYNC_ZSHRC:-}" "$HOME/.zshrc"; }
 # The account limits app and the folder holding its install record, which status reads (#3981).
+ACCOUNT_LIMITS_APP_PATH="/Applications/AccountLimits.app"
+# Prints the app to read, or nothing. Returns 2 when the account's own home could not be looked up,
+# which the caller says, since whether the real app may be read is then not known.
 account_limits_app_for_this_home(){
+  local own
   if [ -n "${SYNC_ACCOUNT_LIMITS_APP:-}" ]; then printf '%s' "$SYNC_ACCOUNT_LIMITS_APP"; return 0; fi
   claude_home_is_users_own || return 0
   # /Applications is not under HOME, so a suite that fakes HOME and runs as that home's own config
   # is still on the real Mac. The real app is read only when HOME is this account's own as well.
-  [ "${HOME%/}" = "$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null)" ] || return 0
-  printf '%s' "/Applications/AccountLimits.app"
+  own="$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null)" || own=""
+  [ -n "$own" ] || return 2
+  [ "${HOME%/}" = "${own%/}" ] || return 0
+  printf '%s' "$ACCOUNT_LIMITS_APP_PATH"
 }
 app_support_for_this_home(){ store_for_this_home "${SYNC_APP_SUPPORT:-}" "$HOME/Library/Application Support"; }
 # launchctl has no seam to point it elsewhere: whatever plist it is handed, it loads into, unloads
@@ -15775,7 +15781,12 @@ account_limits_unknown(){ echo "Whether the account limits app is older than its
 
 report_account_limits_app(){
   local app support facts kind commit checkout git out n rc=0
-  app="$(account_limits_app_for_this_home)"
+  app="$(account_limits_app_for_this_home)" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    account_limits_unknown "this account's own home folder could not be looked up, so whether this run may read $ACCOUNT_LIMITS_APP_PATH is not known"
+    return 0
+  fi
+  rc=0
   # No app here, or a fixture home that names none, is nothing to report.
   [ -n "$app" ] && [ -d "$app" ] || return 0
   support="$(app_support_for_this_home)"
