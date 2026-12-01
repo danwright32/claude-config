@@ -5082,8 +5082,16 @@ stopped. In a shared checkout that made four stops in one day.
   not look into rejects with another code, so both stay noted, and so does a word for which the
   disk gives any other failure or no answer, before the call or after it. `$.fs.exists` is not
   asked, because it says "not there" for a link that leads nowhere and for a closed folder alike.
-  A pipeline reader that does not answer leaves the word noted too, and none of these refuses the
-  call. What stat answers for a link and for a closed folder is read from Claude Code 2.1.333's
+  A pipeline reader that does not answer leaves the word noted too, and none of these failures
+  refuses the call. Running out of time is not one of them. Claude Code 2.1.333 gives a hook
+  10,000 ms of its own time (`HookBudget` in the pinned types), which its `$` calls do not count
+  against, and gives those calls together 1,200,000 ms at `tool.check` and `tool.call` (`opHoldMs`
+  in its own code); a call to mod-kit's pipeline reader is cut on its own at 10 seconds and leaves
+  the word noted. A `tool.check` hook cut as a whole is refused by its catch as not checked, as it
+  was before this change, and a `tool.call` hook cut after the call ran notes nothing more for that
+  call. In the test kit, with the test disk answering, the added looks cost a median of about 1 ms
+  a call for 1 word and about 5 ms for 50, at a load near 200; on a live session it was not
+  measured. What stat answers for a link and for a closed folder is read from Claude Code 2.1.333's
   own code, and the test world answers the same way; it was not measured on a live session.
 - **Not built: never noting a script's arguments at all.** That would also drop a real write such
   as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
