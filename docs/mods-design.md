@@ -252,7 +252,7 @@ and settles its own surfaces in rounds of its own before it is built.
      watcher's other notices; it does not start a turn.
      Seen live on 2026-12-01 on Claude Code 2.1.333, in headless sessions on scratch copies of the
      job watcher with one line added to make that hook sleep 11 s, loaded into a scratch HOME (load
-     average 24 to 30 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent
+     average 24 to 113 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent
      read the refusal saying "it ran out of time", and its second stop, cut the same way, went
      ahead (3 of 3). The main conversation read the notice in the 1 of those runs where it made a
      tool call afterwards. The same slowed copy of the code before this change let the subagent
