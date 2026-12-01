@@ -1375,7 +1375,7 @@ allowed "#3600 that pattern fed to a program that runs nothing from its input pa
 # module from PYTHONPATH and its own libraries, never from the folder the command runs in (both
 # measured): each stays refused, as a check that could not be made.
 h_run "PYTHONSTARTUP=startup3600.py python3 -i"
-says "#3600 a file PYTHONSTARTUP names before python3 -i, which runs it, is refused as a post" "this command posts"
+says "#3600 a file PYTHONSTARTUP names before python3 -i, which runs it, is refused as a post" "REFUSED: this command posts"
 h_run "PYTHONSTARTUP=startup3600.py python3 quiet.py"
 read_refused "#3600 a file PYTHONSTARTUP names before python3 given a script stays refused"
 says "#3600 and that refusal says the check could not be made, since python3 runs no startup file there" "could not check"
@@ -1385,7 +1385,7 @@ says "#3600 the same before python3 given -i and a script says the check could n
 h_run "PYTHONSTARTUP=startnoext3600 mytool3600 go"
 says "#3600 the same in front of a console script says the check could not be made" "could not check"
 h_run "PYTHONPATH=. PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
-says "#3600 a PYTHONWARNINGS module in a folder PYTHONPATH names is refused as a post" "this command posts"
+says "#3600 a PYTHONWARNINGS module in a folder PYTHONPATH names is refused as a post" "REFUSED: this command posts"
 h_run "PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
 read_refused "#3600 a PYTHONWARNINGS module found only in the folder the command runs in stays refused"
 says "#3600 and that refusal says the check could not be made, since python3 does not look there" "could not check"
