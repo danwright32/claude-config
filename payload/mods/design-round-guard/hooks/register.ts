@@ -81,6 +81,8 @@ import {
   runsBehind,
   RUNS_BEHIND_MAX,
   evalMoveUnread,
+  heldInText,
+  type HeldInText,
   EVAL_MOVE_REMEDY,
   mayDollarQuote,
   workedOutWord,
@@ -857,15 +859,16 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
 // The first of the commands a text holds that may move committed work, as its words: a git move,
 // read or not, a git word that may be an alias for one, one wrapped too deep to read, and one
 // inside a further eval.
-const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<string | undefined> => {
+const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<HeldInText | undefined> => {
   for (const c of commands) {
-    if (c.deep || c.unreadText) return wordsSaid(c.words)
+    if (c.deep || c.unreadText) return { said: wholeSaid(c) }
     if (c.evals) {
       const inner = await moveIn($, at, c.evals)
       if (inner !== undefined) return inner
     } else if ((c.words[0] ?? '').split('/').pop() === 'git') {
       const g = await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) })
-      if (gitMove(g ?? undefined) || mayBeAlias(g?.sub)) return wordsSaid(c.words)
+      if (gitMove(g ?? undefined)) return { said: wordsSaid(c.words) }
+      if (mayBeAlias(g?.sub)) return { said: wordsSaid(c.words), unknown: g.sub }
     }
   }
   return undefined
@@ -917,7 +920,7 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
     if (value.startsWith('!')) {
       if (!/\bgit\b/.test(value)) return undefined
       const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[], mayDollarQuote(value)))
-      return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds \`${inner}\`, a git command that may move committed work`, remedy: ALIAS_REMEDY }
+      return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds ${heldInText(inner)}`, remedy: ALIAS_REMEDY }
     }
     const words = splitAlias(value)
     if (words === undefined || !words.length) return { why: `git's settings give ${name} a value the guard cannot split into words`, remedy: ALIAS_REMEDY }
@@ -939,6 +942,9 @@ const wordsSaid = (words: readonly string[]): string => {
   const said = words.join(' ')
   return said.length > 120 ? `${said.slice(0, 117)}...` : said
 }
+// A command the guard did not read into, quoted with the programs mod-kit read past to name it
+// (`rtk` before `err`), so the refusal shows the command as it was written.
+const wholeSaid = (c: RunCommand): string => wordsSaid([...(c.behind ?? []), ...c.words])
 
 const movedTargets = async ($: EngineInterface, command: string, at: Where): Promise<{ targets: Target[]; restores: { word: string; path: string }[]; misplaced?: string }> => {
   const targets: Target[] = []
@@ -980,12 +986,12 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       }
     }
     if (c.deep) {
-      const said = wordsSaid(c.words)
+      const said = wholeSaid(c)
       targets.push({ word: said, unread: `it names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX})`, move: { said, remedy: RUNS_BEHIND_REMEDY } })
       continue
     }
     if (c.unreadText) {
-      const said = wordsSaid([...(c.behind ?? []), ...c.words])
+      const said = wholeSaid(c)
       targets.push({ word: said, unread: textUnread(c.unreadText.runner, c.unreadText.word), move: { said, remedy: TEXT_UNREAD_REMEDY } })
       continue
     }

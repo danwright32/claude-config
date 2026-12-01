@@ -1110,6 +1110,47 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
   expect(w.ran.length).toBe(runs.length)
 })
 
+// A refusal may say of a word only what the guard checked: a word it does not know is not "a git
+// command that may move committed work", a command read through rtk is quoted with rtk, and a
+// setting that can make no alias is no reason to hold.
+test('#3990: a refusal names an unknown word as unknown, quotes the whole command, and a setting that makes no alias holds nothing', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays['/w/slate config --get alias.shl'] = '!git lg\n'
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const UNKNOWN = "whose word lg is not a git command the guard knows as git's own"
+  const lg = refusalOf(await call($, { tool: 'Bash', command: 'eval "git lg"' }))
+  expect(lg).toContain(`eval runs its words as text, and that text holds \`git lg\`, ${UNKNOWN}.`)
+  expect(lg).not.toContain('may move committed work')
+  const shl = refusalOf(await call($, { tool: 'Bash', command: 'git shl' }))
+  expect(shl).toContain(`git's settings make shl a shell command that holds \`git lg\`, ${UNKNOWN}.`)
+  expect(shl).not.toContain('may move committed work')
+  // A move in the text is still called one.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'eval git merge other-branch' }))).toContain('that text holds `git merge other-branch`, a git command that may move committed work')
+  const deep = refusalOf(await call($, { tool: 'Bash', command: `${'rtk err '.repeat(7)}git merge other-branch` }))
+  expect(deep).toContain('for `rtk err git merge other-branch` it could not: it names git inside more commands that each run the next than the guard reads (6)')
+  // A setting that can make no alias: the word is asked about as on the command without it.
+  expect(await merges3990($, ['git -c color.ui=never mg other-branch'], 'git mg other-branch')).toEqual([])
+  expect(await runs3990($, ['git -c color.ui=never lfs ls-files', 'git -c core.pager=cat lg', 'git --config-env=core.pager=PAGER lg'])).toEqual([])
+  const wrong: string[] = []
+  for (const [command, option] of [
+    ['git -c alias.zz=merge zz other-branch', '-c'],
+    ['git -c ALIAS.zz=merge zz other-branch', '-c'],
+    ['git -c include.path=/w/alt.cfg zz other-branch', '-c'],
+    ['git -c includeIf.gitdir:/w/.path=/w/alt.cfg zz other-branch', '-c'],
+    ['git -c help.autocorrect=immediate merg other-branch', '-c'],
+    ['git -c "$SETTING" zz other-branch', '-c'],
+    ['git -c color.ui=never -c alias.zz=merge zz other-branch', '-c'],
+    ['git --config-env=alias.zz=ZZ zz other-branch', '--config-env'],
+    ['git --config-env=include.path=ZZ zz other-branch', '--config-env'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(`and the command gives git a setting of its own (${option}), which the guard does not read`)) wrong.push(`${command}: ${said.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+})
+
 // bash takes a `--` after builtin as the end of its options, so `builtin -- command git merge x`
 // merged in bash 3.2; zsh answers that it has no such builtin, and the merge is asked about all the same.
 test('#3990: a merge behind builtin and a double dash is judged like the merge written alone', withKit, async ($, on) => {

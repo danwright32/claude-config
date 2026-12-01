@@ -5964,7 +5964,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
 - **Where the alias cannot be known, the word is held**, with the way on (run the command under
   git's own name) and nothing asked of Dan: `-c`, `--config-env`, a `GIT_CONFIG` variable or
   `HOME` on the command, which each ran a merge through an alias when measured or change which
-  settings git reads; a repository named apart; a folder that cannot be followed; a command before
+  settings git reads (a `-c` or `--config-env=` setting holds only where it names an alias, a
+  settings file to read in, git's help, or is not written out in full: `-c color.ui=never` can
+  make no alias, so the word is asked about as it is without it); a repository named apart; a folder that cannot be followed; a command before
   it on the line that is not `cd`, a read or a restore of named paths, since
   `git config alias.zz merge; git zz feat` ran the merge; git failing to answer; a value git
   cannot split. A shell alias (`!`) whose text holds a git move is held too, because the shell
@@ -6010,6 +6012,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     last `-C` alone. mod-kit gives the folder the chain leads to (#3398) and the guard has not
     been moved to it.
   - zsh's `repeat 1 git merge x`, and `script -q /dev/null git merge x`.
+  - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
+    git takes the alias (measured in this fix round with `ZZ=version`, which printed git's
+    version; the merge itself was not run), and mod-kit's git reader takes the value for the
+    command's first word, so neither the alias nor a plain move behind it is read.
   - a value the shell fills in: `eval "$CMD"`, `eval "$(cat cmd.txt)"`, `eval git "$SUB" x`,
     `git $AL x`, `zsh -c "$CMD"`.
   - a redirect before the command word (`>out git merge x`, `noglob 2>&1 git merge x`), which

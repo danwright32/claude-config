@@ -5299,7 +5299,13 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
 const joinedBrace = (word: string | undefined): word is string => word !== undefined && word.length > 1 && word.startsWith('{')
 
 /** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
-export const evalMoveUnread = (inner: string): string => `eval runs its words as text, and that text holds \`${inner}\`, a git command that may move committed work`
+export const evalMoveUnread = (inner: HeldInText): string => `eval runs its words as text, and that text holds ${heldInText(inner)}`
+
+/** A command found in text the guard does not judge (#3990): its words, and its git word where the guard only does not know that word. */
+export type HeldInText = { said: string; unknown?: string }
+/** What a refusal says of such a command: a move is one, and a word the guard does not know is only that. */
+export const heldInText = (inner: HeldInText): string =>
+  `\`${inner.said}\`, ${inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
 /**
@@ -5384,7 +5390,13 @@ export const splitAlias = (value: string): string[] | undefined => {
  * or a home folder of its own, where git looks for the person's settings. Undefined where it gives none.
  */
 export const givesGitSettings = (lead: readonly string[], env: readonly string[]): string | undefined => {
-  const option = lead.find(w => w === '-c' || w === '--config-env' || w.startsWith('--config-env='))
+  // A setting written out in full that names no alias, no settings file to read in and nothing of
+  // git's help (which can run a near name) cannot change what a word means, and is no reason to hold.
+  const plain = (setting: string | undefined): boolean => {
+    const key = (setting ?? '').split('=')[0]?.toLowerCase() ?? ''
+    return /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(key) && !['alias', 'include', 'includeif', 'help'].includes(key.split('.')[0] as string)
+  }
+  const option = lead.find((w, i) => ((w === '-c' || w === '--config-env') && !plain(lead[i + 1])) || (w.startsWith('--config-env=') && !plain(w.slice('--config-env='.length))))
   if (option !== undefined) return `gives git a setting of its own (${option.startsWith('--') ? '--config-env' : '-c'}), which the guard does not read`
   const name = env.map(s => s.slice(0, Math.max(0, s.indexOf('=')))).find(n => n.startsWith('GIT_CONFIG') || n === 'HOME' || n === 'XDG_CONFIG_HOME')
   return name === undefined ? undefined : `runs with ${name} set, which changes the settings git reads`
