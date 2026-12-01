@@ -13586,8 +13586,13 @@ ahead; cut at a permission prompt, it denies a subagent's prompt for a command i
 every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
 hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
 `cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
-the hook did before. Three more still have no catch (manual steps' and scope modes' at a turn's
-end, scope modes' at a permission prompt) and are left to #3655. The whole
+the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
+turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
+refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
+pass. Four hooks are owed one and are listed inside the check, an exemption Dan signs off, because
+open pull requests were rewriting their files: manual steps' at a turn's end, and scope modes' at a
+turn's end, a permission prompt and a refused permission. An entry whose hook gets a catch fails
+the check until it is taken off, so the list can only shrink (#3655). The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 

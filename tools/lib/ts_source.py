@@ -44,6 +44,12 @@ As a command:
       `read<TAB>cutCall=N cutCheck=N cutOwn=N watchesOnly=N none-of-them=N`, the tool hooks it read by
       the catch each ends in. Given mod-kit's hold.ts, the copy a catch imports from must match it
       byte for byte. Exit 1 when any hook is named. tools/check-mod-guard-catch.sh is its caller.
+      A hook at a turn's end, a subagent's end, a permission prompt or a refused permission whose
+      own lines can refuse is named the same way when it ends in neither a catch through
+      neverThrows nor the declared pass of mod-kit's hooks/cutpass.ts. One the owed list
+      (CATCH_OWED) excuses is printed as `owed<TAB><event><TAB><issue>`, a fault of that list as
+      `list<TAB><why>`, and before the last line always
+      `other<TAB>own=N pass=N owed=N none=N`, those hooks by what each ends in.
   ts_source.py uncounted-patterns <mod dir>
       Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
       file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
@@ -901,8 +907,28 @@ CATCH_KIT = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*
 CATCH_WATCH = re.compile(r"\s*watchesOnly\s*\)")
 # An answer that refuses or asks, as a hook's own lines spell it: a deny or a decision it builds.
 REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
-# The name as hold.ts exports it: `x as cutCall` brings something else in under the kit's name.
-HOLD_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\./mod-kit/hold(?:\.ts)?['\"]"
+# The name as the kit file exports it: `x as cutCall` brings something else in under the kit's name.
+KIT_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\./mod-kit/%s(?:\.ts)?['\"]"
+
+# A hook on an event that is not a tool call can refuse too (#3655): a turn's end and a subagent's
+# end (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown
+# with no catch it is skipped, and what it would have refused goes on with nothing said. So one
+# whose own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
+# cutPasses, the declared pass of mod-kit's hooks/cutpass.ts. One whose lines never refuse is not asked.
+OTHER_EVENTS = ("classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
+_REFUSING_KEY = r"(?:block|decision|retry|preventContinuation)"
+OTHER_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_REFUSING_KEY, _REFUSING_KEY))
+CATCH_OWN = re.compile(r"\s*(?:async\s+)?\(\s*\$\s*,\s*e\s*,\s*next\s*\)\s*=>\s*(?:next\s*\.\s*called\s*\?\s*next\s*\(\s*e\s*\)\s*:\s*)?neverThrows\s*\(")
+CATCH_PASS = re.compile(r"\s*\(\s*\)\s*=>\s*cutPasses\s*(\()")
+# The hooks owed such a catch: (mod, event, issue). Each excuses ONE hook of that mod on that event
+# that can refuse and has no catch. An entry whose hook ends in a catch, or that names no such hook,
+# fails the mod, so this can only shrink. tests/test-mod-guard-catch.sh holds both.
+CATCH_OWED = (
+    ("manual-steps", "classic.Stop", "#3655"),
+    ("scope-modes", "classic.PermissionDenied", "#3655"),
+    ("scope-modes", "classic.PermissionRequest", "#3655"),
+    ("scope-modes", "classic.Stop", "#3655"),
+)
 
 
 def _same_bytes(a, b):
@@ -910,13 +936,77 @@ def _same_bytes(a, b):
         return f.read() == g.read()
 
 
+def _kit_fault(text, jsx, path, event, name, kit_file, kit_hold):
+    """Why the kit name a catch answers through is not mod-kit's own, or None: it must be imported
+    under that name from ./mod-kit/<kit_file>.ts, and that copy must be mod-kit's byte for byte
+    where the caller has mod-kit (kit_hold, its hooks/hold.ts)."""
+    # The import is read with comments blanked, so one commented out is no import.
+    if not re.search(KIT_IMPORT % (name, kit_file), strip_comments(text, jsx)):
+        return f"the {event} hook's catch names {name}, which this file does not import, under that name, from ./mod-kit/{kit_file}.ts"
+    copy = os.path.join(os.path.dirname(path), "mod-kit", f"{kit_file}.ts")
+    if not os.path.isfile(copy):
+        return f"the {event} hook's catch names {name} from ./mod-kit/{kit_file}.ts, and no such file is beside it: copy mod-kit's hooks/{kit_file}.ts there"
+    if kit_hold is not None:
+        kit = os.path.join(os.path.dirname(kit_hold), f"{kit_file}.ts")
+        if not os.path.isfile(kit) or not _same_bytes(copy, kit):
+            return f"the {event} hook's catch names {name} from a {kit_file}.ts that is not mod-kit's hooks/{kit_file}.ts byte for byte, so it is not the shared catch: copy mod-kit's over it"
+    return None
+
+
+def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
+    """One hook on an event that is not a tool call: (what it ends in, why it fails). What it ends
+    in is "watch" (its own lines never refuse, so it is not asked), "bare" (it can refuse and has no
+    catch), "own" (a catch of the mod's own through neverThrows) or "pass" (the declared pass); the
+    second is None unless the hook cannot be read or its catch is not one of those."""
+    open_at = m.end() - 1
+    end = closing(code, open_at)
+    if end is None:
+        return None, f"the {event} registration could not be read to its end"
+    span = code[open_at:end]
+    handler = re.search(r",\s*([A-Za-z_$][\w$]*)\s*\)$", span)
+    if "=>" not in span and not re.search(r"\bfunction\b", span) and handler:
+        span = function_code(code, handler.group(1), raw_kinds)
+        if span is None:
+            return None, f"the {event} hook's function could not be found to read, so whether it can refuse is not known"
+    refuses = bool(OTHER_REFUSES.search(span))
+    caught = CATCH_OPEN.match(code, end)
+    if not caught:
+        return ("bare" if refuses else "watch"), None
+    passed = CATCH_PASS.match(code, caught.end())
+    if CATCH_WATCH.match(code, caught.end()):
+        if refuses:
+            return None, f"the {event} hook is declared watchesOnly and its own lines can refuse (a block, a decision, a retry): end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why'))"
+        name, kit_file, kind = "watchesOnly", "hold", "watch"
+    elif CATCH_OWN.match(code, caught.end()):
+        name, kit_file, kind = "neverThrows", "hold", "own"
+    elif passed:
+        reason = _first_argument(code, passed.start(1))
+        why = _text_at(text, raw_kinds, reason[0], reason[1], {}) if reason else None
+        if not why or not why.strip():
+            return None, f"the {event} hook is declared to pass when cut and gives no reason: write why as the text handed to cutPasses, .catch(() => cutPasses('why'))"
+        name, kit_file, kind = "cutPasses", "cutpass", "pass"
+    else:
+        return None, f"the {event} hook keeps a catch of its own that does not answer through neverThrows: write it .catch(($, e, next) => neverThrows(...)), or .catch(() => cutPasses('why')) where a cut is to pass"
+    fault = _kit_fault(text, jsx, path, event, name, kit_file, kit_hold)
+    if fault:
+        return None, fault
+    return (kind if refuses else "watch"), None
+
+
 def guard_catches(mod, kit_hold=None):
     """Each tool hook of a mod that does not end in a shared catch: ([rel:line<TAB>why], how many
     tool hooks were read, by the catch each ends in). A hook this cannot read is one of the first,
     never passed over. kit_hold is mod-kit's own hooks/hold.ts where the caller has it: the hold.ts a
-    catch's name is imported from must then be that file, byte for byte."""
+    catch's name is imported from must then be that file, byte for byte. With them, each hook on
+    another event that can refuse and ends in neither catch allowed there (_other_hook); then those
+    hooks counted by what each ends in, and the (event, issue) of each one the owed list excused."""
     found = []
     read = {"cutCall": 0, "cutCheck": 0, "cutOwn": 0, "watchesOnly": 0, "none of them": 0}
+    # The hooks on the other events that can refuse, by what each ends in.
+    other = {"own": 0, "pass": 0, "owed": 0, "none": 0}
+    here = os.path.basename(os.path.normpath(mod))
+    owed = {event: issue for name, event, issue in CATCH_OWED if name == here}
+    excused, paid = set(), set()
     for path in mod_code(mod):
         with open(path, errors="replace") as f:
             text = f.read()
@@ -933,6 +1023,24 @@ def guard_catches(mod, kit_hold=None):
             if event in GUARD_UNBUILT:
                 read["none of them"] += 1
                 found.append(f"{at}\ta {event} hook decides whether a call runs, and hooks/hold.ts has no catch for that event yet: add one there, with its test, before registering this")
+                continue
+            if event in OTHER_EVENTS:
+                ends, why = _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold)
+                if why:
+                    other["none"] += 1
+                    found.append(f"{at}\t{why}")
+                elif ends == "bare" and event in owed and event not in excused:
+                    excused.add(event)
+                    other["owed"] += 1
+                elif ends == "bare":
+                    other["none"] += 1
+                    found.append(f"{at}\tthe {event} hook can refuse and has no catch, so what it would have refused goes on with nothing said when the hook is cut or throws: end it in a catch of its own answered through neverThrows, or in .catch(() => cutPasses('why')) where a cut is to pass")
+                elif ends != "watch" and event in owed:
+                    paid.add(event)
+                    other["none"] += 1
+                    found.append(f"{at}\tthe {event} hook is on the list of hooks owed a catch ({owed[event]}) and ends in one: take its entry off CATCH_OWED in tools/lib/ts_source.py")
+                elif ends != "watch":
+                    other[ends] += 1
                 continue
             if event not in GUARD_CATCH:
                 continue
@@ -971,20 +1079,16 @@ def guard_catches(mod, kit_hold=None):
             else:
                 found.append(f"{at}\tthe {event} hook keeps a catch of its own: end it in .catch(($, e, next) => {GUARD_CATCH[event][0]}(...)) or .catch(watchesOnly)")
                 continue
-            # The import is read with comments blanked, so one commented out is no import.
-            if not re.search(HOLD_IMPORT % name, strip_comments(text, jsx)):
-                found.append(f"{at}\tthe {event} hook's catch names {name}, which this file does not import, under that name, from ./mod-kit/hold.ts")
-                continue
-            hold = os.path.join(os.path.dirname(path), "mod-kit", "hold.ts")
-            if not os.path.isfile(hold):
-                found.append(f"{at}\tthe {event} hook's catch names {name} from ./mod-kit/hold.ts, and no such file is beside it: copy mod-kit's hooks/hold.ts there")
-                continue
-            if kit_hold is not None and not _same_bytes(hold, kit_hold):
-                found.append(f"{at}\tthe {event} hook's catch names {name} from a hold.ts that is not mod-kit's hooks/hold.ts byte for byte, so it is not the shared catch: copy mod-kit's over it")
+            fault = _kit_fault(text, jsx, path, event, name, "hold", kit_hold)
+            if fault:
+                found.append(f"{at}\t{fault}")
                 continue
             read["none of them"] -= 1
             read[name] += 1
-    return found, read
+    # An entry of the owed list that excused no hook names nothing left to fix, so it comes off.
+    for event in sorted(set(owed) - excused - paid):
+        found.append(f"list\tCATCH_OWED in tools/lib/ts_source.py lists its {event} hook as owed a catch ({owed[event]}), and it has no hook on that event that can refuse and has no catch: take the entry off")
+    return found, read, other, [(event, owed[event]) for event in sorted(excused)]
 
 
 # A file that imports counted() hands every pattern it runs through it, where it runs it, so a test
@@ -1102,11 +1206,16 @@ if __name__ == "__main__":
         print("\n".join(lines + ["counted\t" + " ".join(under)]))
         sys.exit(bad)
     if len(sys.argv) in (3, 4) and sys.argv[1] == "guard-catches":
-        lines, read = guard_catches(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
+        found, read, other, owed = guard_catches(sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None)
+        # After the hooks named: each hook the owed list excused (`owed<TAB>event<TAB>issue`), then
+        # the hooks on the other events that can refuse, by what each ends in
+        # (`other<TAB>own=1 pass=0 owed=1 none=0`). Neither is a hook named.
+        lines = found + [f"owed\t{event}\t{issue}" for event, issue in owed]
+        lines.append("other\t" + " ".join(f"{k}={v}" for k, v in other.items()))
         # The last line is always the count of tool hooks read, so a caller can tell a mod with none
         # from a reader that read nothing (L98): `read<TAB>cutCall=2 cutCheck=1 ...`.
         print("\n".join(lines + ["read\t" + " ".join(f"{k.replace(' ', '-')}={v}" for k, v in read.items())]))
-        sys.exit(1 if lines else 0)
+        sys.exit(1 if found else 0)
     if len(sys.argv) == 4 and sys.argv[1] == "strip-hooks":
         sys.exit(strip_hooks(sys.argv[2], sys.argv[3]))
     if len(sys.argv) == 3 and sys.argv[1] == "unscreened":

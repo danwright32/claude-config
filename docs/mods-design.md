@@ -222,12 +222,22 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Two `classic.Stop` hooks (manual
-     steps, scope modes) and scope modes' `classic.PermissionRequest` hook can refuse and have no
-     catch.
-     None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
-     loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
-     answered, so each is a decision of its own and is left to #3655.
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
+     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
+     decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
+     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
+     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
+     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     pass, and fails with neither. A hook there that only watches is not asked. Four hooks are
+     owed one and are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), because
+     pull requests open when the rule was written were rewriting their files: manual steps'
+     `classic.Stop` (to get the declared pass), and scope modes' `classic.Stop` (to block once),
+     `classic.PermissionRequest` (to deny, never approve) and `classic.PermissionDenied` (cut, the
+     retry it takes off would stand). The list is an exemption Dan signs off, and it can only
+     shrink: an entry excuses one hook, and an entry whose hook ends in a catch, or that names no
+     hook left to excuse, fails the check. The check cannot see a hook that refuses through a
+     function it calls, nor whether a mod's own catch refuses, which that mod's tests pin.
      The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
      not answered is refused once ("Blocked: the job watcher could not check what background work
      you still hold (it ran out of time), so this stop was refused, once. This is not a finding
