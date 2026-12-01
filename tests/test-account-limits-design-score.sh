@@ -113,7 +113,7 @@ same "the frames' heights are read" "0" "$?"
 same "every frame declares a height, and it is the height of its own document" "$declared same" \
   "$(grep -c ' same$' "$RUN/heights.txt") same$(grep -v ' same$' "$RUN/heights.txt" | sed 's/^/; /' | tr -d '\n')"
 # The frames an exception in the design file skips whole, read by the score's own reader of it.
-excepted="$(python3 - "$SCORE" "$DESIGN" <<'PY'
+excepted="$(python3 -B - "$SCORE" "$DESIGN" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import design_score
@@ -172,7 +172,7 @@ frames = s["pictures"]["frames"]
 measured = [f for f in frames if f["status"] == "measured"]
 skipped = [f for f in frames if f["status"] == "excepted"]
 if [f["id"] for f in skipped] != excepted:
-    print("PROBLEM the score skips the pictures of %s, and the design file's exceptions skip %s"
+    print("PROBLEM the score skips the pictures of %s, and the exceptions in the design file skip %s"
           % (" ".join(f["id"] for f in skipped) or "no frame", " ".join(excepted) or "no frame"))
 want = {"matched": 0, "not-matched": 1, "unmeasured": 2}.get(verdict)
 if want != rc:
