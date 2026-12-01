@@ -1425,8 +1425,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   what follows the break stands on a line of its own under "Read just now"; the tool asked
   about such a name before these questions were drawn in lines, and `leave_branch` names it
   the same way. Markup between backticks, which a surface draws as written, is likewise asked
-  about in lines and refused in the sentence, where no code span is made out. Past the cut with the reason alone (39 files with a reason of
-  80, 40 with any) it is not asked, since the dialog would cut it and the record would hold
+  about in lines and refused in the sentence, where no code span is made out. Past the cut with the reason alone (40 files with any reason;
+  at 39 a reason of 80 must be cut to 47) it is not asked, since the dialog would cut it and the record would hold
   names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
   whose answer leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
   folder's files only by the branch the folder is on, so on a detached head, or where that
