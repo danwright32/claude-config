@@ -6717,7 +6717,9 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
     taken because unchecked steps would then wait for the session's next turn after he is home.
     The mark is not cleared when he comes home: the card stays held, and answers `away`, until the
     steps are pinned again, which only his press of the held row or the session acting on its
-    standing note asks for. Whether the goal box should ask for that pin once he is home is open.
+    standing note asks for. Whether the goal box should ask for that pin once he is home was put
+    to him next. His answer, as issue #3817 records it (answered 2026-11-28): "One message when I
+    am home (Recommended)". It is not built here and is issue #3902.
   - *The add and the take back write nothing to the store.* Each change to the card used to save
     the session's copy of the carried steps as the folder's kept steps, and the goal box adds its
     step to a held card and takes it back at every quiet turn end with a box. A session whose copy

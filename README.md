@@ -13134,7 +13134,8 @@ not end on a question. When every carried step is found done the close card stan
 While Dan is away (Dan, 2026-11-27, by picker: "Ask only if unchecked"): a card this session
 pinned while he was away or asleep is answered with the other value, `away`, for as long as it
 stays held, which is until the steps are pinned again once he is home and awake. Nothing but his
-press of the held row, or the session acting on its standing note, asks for that pin. For it the
+press of the held row, or the session acting on its standing note, asks for that pin (one
+message from the goal box once he is home is decided and not built: #3902). For it the
 goal box takes its
 close step back, sends no prompt, and writes one reason saying the session has pinned the steps
 already and the card can follow once they are showing. So a session is asked while he is away
