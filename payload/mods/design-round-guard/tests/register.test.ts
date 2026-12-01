@@ -1080,6 +1080,25 @@ test('#3990: a git command in a dollar quoted word handed to eval or rtk err is 
     // bash reads a `$"..."` word into its text the same way.
     ['eval "\\$\\"git\\" merge other-branch"', 'eval runs its words as text'],
     ['eval $"git merge other-branch"', 'eval runs its words as text'],
+    // The dollar or the quote from a value the shell fills in, so the text the guard reads holds
+    // no `$'` side by side (merged, zsh 5.9 and bash 3.2).
+    ['d=\\$; eval "$d\'git\' merge other-branch"', 'eval runs its words as text'],
+    ['d=\\$ eval "$d\'git\' merge other-branch"', 'eval runs its words as text'],
+    ['q=\\\'; eval "\\$${q}git${q} merge other-branch"', 'eval runs its words as text'],
+    ["eval \\$${nope}\\'git\\' merge other-branch", 'eval runs its words as text'],
+    ['d=\\$; eval "${d}\'git\'" merge other-branch', 'eval runs its words as text'],
+    ['eval "${D:-\\$}\'git\' merge other-branch"', 'eval runs its words as text'],
+    ["d=\\$ q=\\'; eval $d${q}git$q merge other-branch", 'eval runs its words as text'],
+    ['d=\\$; rtk err "$d\'git\'" merge other-branch', 'rtk err hands its words to a new shell as text'],
+    ['d=\\$; rtk test "$d\'git\'" merge other-branch', 'rtk test hands its words to a new shell as text'],
+    ['d=\\$; eval "noglob $d\'git\' merge other-branch"', 'eval runs its words as text'],
+    // A value the shell fills in that is the command word or a part of it.
+    ['eval "git${empty} merge other-branch"', 'eval runs its words as text'],
+    ['eval "c${x:-ommand} git merge other-branch"', 'eval runs its words as text'],
+    ["eval 'g=git; $g merge other-branch'", 'eval runs its words as text'],
+    ["eval '${GIT:-git} merge other-branch'", 'eval runs its words as text'],
+    ["rtk err '${GIT:-git}' merge other-branch", 'rtk err hands its words to a new shell as text'],
+    ["eval '$HOME/bin/tool --from git'", 'eval runs its words as text'],
   ] as [string, string][]) {
     const said = refusalOf(await call($, { tool: 'Bash', command }))
     if (![...TEXT_UNREAD_3990, runner, "a $'...' word"].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
@@ -1088,15 +1107,32 @@ test('#3990: a git command in a dollar quoted word handed to eval or rtk err is 
   expect(w.ran).toEqual([])
   expect(w.cards).toEqual([])
   expect(w.gitRuns).toEqual([])
-  // Beside the end of a quoted word that closes on a dollar, a value the shell fills in is held
-  // too, and is not called a dollar quoted word or what a command prints.
-  const filled = refusalOf(await call($, { tool: 'Bash', command: 'grep \'x$\' f.txt; eval "$HOME/bin/deploy.sh --from git"' }))
+  // A value the shell fills in is not called a dollar quoted word or what a command prints.
+  const filled = refusalOf(await call($, { tool: 'Bash', command: 'eval "$HOME/bin/deploy.sh --from git"' }))
   expect(filled).toContain("(`$HOME/bin/deploy.sh`: it holds a `$`, which may begin a $'...' word or a value the shell fills in, and the guard cannot tell which here)")
   expect(filled).not.toContain('what a command prints')
-  // One step short: a dollar quoted word that names no git runs, and so does text that names git
-  // beside a `$'` that is the end of a quoted word and no dollar quote, beside a dollar quoted
-  // word that is no command word, and behind a value the shell fills in with no such word near.
-  const runs = ["eval $'echo hi'", "rtk err $'echo hi'", "eval $'echo a\\tb'", "echo $'a\\tb'; eval \"git status\"", "grep 'x$' notes.md; rtk err git status", "eval '$HOME/bin/tool --from git'", 'eval "echo \\$\'a\' git"', 'echo "5$"; eval "git status"', "rtk err echo \\$\\'git\\'"]
+  // One step short: a dollar quoted word or a value the shell fills in runs as the command word
+  // where the text names no git, and text that names git runs where the `$` is in a later word of
+  // a command or in a setting written in front of it.
+  const runs = [
+    "eval $'echo hi'",
+    "rtk err $'echo hi'",
+    "eval $'echo a\\tb'",
+    "echo $'a\\tb'; eval \"git status\"",
+    "grep 'x$' notes.md; rtk err git status",
+    "eval '$HOME/bin/tool --fast'",
+    'eval "$CMD"',
+    'rtk err "$HOME/bin/tool" --fast',
+    'eval "echo \\$\'a\' git"',
+    'echo "5$"; eval "git status"',
+    "rtk err echo \\$\\'git\\'",
+    'eval "git log --author=$USER"',
+    'eval "echo $HOME; git status"',
+    'rtk err git log --author="$USER"',
+    'eval "GIT_PAGER=$PAGER git log"',
+    "eval 'eval $CMD; git status'",
+    "eval 'noglob npm test; git status'",
+  ]
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
 })

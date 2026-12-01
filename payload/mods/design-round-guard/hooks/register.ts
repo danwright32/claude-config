@@ -84,7 +84,6 @@ import {
   heldInText,
   type HeldInText,
   EVAL_MOVE_REMEDY,
-  mayDollarQuote,
   workedOutWord,
   redirectFirst,
   textUnread,
@@ -818,21 +817,23 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // reads that text again after filling in its values, so a move in it is held, never judged. Text
 // eval or rtk hands to a shell that names git behind a first word the shell works out as it runs
 // (rules.ts workedOutWord), or in a command that begins with a redirect (rules.ts redirectFirst),
-// is kept and marked `unreadText`, which holds it: `dollarQuote` is whether
-// the call's own text, or the text handed over at this depth or above it, may hold a `$'...'`
-// word, which the words mod-kit gives no longer show. That
-// shell works out every word of the text, so the same holds for a first word found behind a
-// further command that runs its words (`eval "noglob $(...)"`): `inText` is who handed over the
-// text the commands being read came from, at whatever depth. The eval or rtk command whose text
+// is kept and marked `unreadText`, which holds it. That shell works out every word of the text, so
+// the same holds for a first word found behind a further command that runs its words
+// (`eval "noglob $(...)"`): `inText` is who handed over the text the commands being read came
+// from, at whatever depth. The eval or rtk command whose text
 // holds such a command takes the mark itself, so the refusal quotes the command as it was written
 // and says the text was not read, never that it holds a move. The marks are named apart from every
 // field mod-kit gives a command, which the spread carries along.
 type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string; redirect?: true } }
-const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], dollarQuote: boolean, depth = 0, inText?: string): Promise<Reread[]> => {
+const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth = 0, inText?: string): Promise<Reread[]> => {
   const out: Reread[] = []
   for (const c of commands) {
     const behind = runsBehind(c)
-    if (behind === undefined || !/\bgit\b/.test(behind.text)) {
+    // The words behind noglob and its kin in text eval or rtk handed over are part of that text,
+    // which names git, and are read again whatever they name alone: mod-kit hands `$d'git'` on as
+    // `$dgit`, which no longer shows the word.
+    const sameText = inText !== undefined && behind !== undefined && !behind.evaled && !behind.joined
+    if (behind === undefined || (!sameText && !/\bgit\b/.test(behind.text))) {
       out.push(c)
       continue
     }
@@ -842,11 +843,8 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
     }
     const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
     const runner = behind.evaled ? 'eval' : behind.joined ? `rtk ${c.words[0]}` : inText
-    // Only the text eval or rtk hands over is text a shell reads as written; the words behind any
-    // other wrapper are quoted again by runsBehind, and those quotes are not the call's.
-    const quoted = dollarQuote || ((behind.evaled || behind.joined) === true && mayDollarQuote(behind.text))
     if (runner !== undefined) {
-      const word = inner.map(r => workedOutWord(r.words[0], quoted)).find(w => w !== undefined)
+      const word = inner.map(r => workedOutWord(r.words[0])).find(w => w !== undefined)
       if (word !== undefined) {
         out.push({ ...c, unreadText: { runner, word } })
         continue
@@ -858,7 +856,7 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
       }
     }
     const placed = inner.map(r => ({ ...r, ...(c.folder === null ? { folder: null } : {}), ...(c.env?.length ? { env: [...c.env, ...(r.env ?? [])] } : {}) }))
-    const read = await rereadCommands($, at, placed, quoted, depth + 1, runner)
+    const read = await rereadCommands($, at, placed, depth + 1, runner)
     const unread = runner === undefined ? undefined : read.find(r => r.unreadText)?.unreadText
     if (unread) out.push({ ...c, unreadText: unread })
     else if (behind.evaled) out.push({ ...c, evals: read })
@@ -937,7 +935,7 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
     const value = r.out.replace(/\n$/, '')
     if (value.startsWith('!')) {
       if (!/\bgit\b/.test(value)) return undefined
-      const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[], mayDollarQuote(value)))
+      const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[]))
       return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds ${heldInText(inner)}`, remedy: ALIAS_REMEDY }
     }
     const words = splitAlias(value)
@@ -980,7 +978,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   const restores: { word: string; path: string }[] = []
   let misplaced: string | undefined
   if (!/\bgit\b/.test(command)) return { targets, restores }
-  const commands = await rereadCommands($, at, (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[], mayDollarQuote(command))
+  const commands = await rereadCommands($, at, (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[])
   const gits: (Awaited<ReturnType<typeof $.modkit.git>> | undefined)[] = []
   // With the settings each command runs with (#3337), which may name its repository (GIT_DIR, GIT_WORK_TREE).
   for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)

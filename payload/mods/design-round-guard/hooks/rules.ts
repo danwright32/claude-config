@@ -5309,24 +5309,15 @@ export const heldInText = (inner: HeldInText): string =>
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
 /**
- * Whether text may hold a `$'...'` word (#3990), or a `$"..."` word, which bash reads into its
- * text the same way. mod-kit hands such a word on with its `$` and without its quotes, so only the
- * text it was read from shows one: the call's own, and the text eval or rtk hands to a shell,
- * where the word may come together only once the shell the call is typed in has taken backslashes
- * and outer quotes away (`eval \$\'git\' merge x`). The end of a quoted word that closes on a `$`
- * (`grep 'x$'`) reads the same, which holds more and passes nothing.
- */
-export const mayDollarQuote = (text: string): boolean => /\$['"]/.test(text)
-
-/**
  * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
- * it runs (#3990), so the guard cannot read which program it is: one that holds a command
- * substitution or backquotes anywhere in it, whose output is part of the text that runs
- * (`c$(echo ommand)` is `command`), and one holding a `$` where the text may hold a `$'...'` word.
- * Undefined for any other first word, a plain `$NAME` among them.
+ * it runs (#3990), so the guard cannot read which program it is: one that holds a `$` or a
+ * backquote anywhere in it. That is a command substitution or backquotes, whose output is part of
+ * the text that runs (`c$(echo ommand)` is `command`); a value the shell fills in (`$g`,
+ * `git${empty}`); and a `$'...'` or `$"..."` word, which mod-kit hands on with its `$` and without
+ * its quotes, and which may come together only as the shell fills values in (`$d'git'` where d
+ * holds a dollar), so no text the guard reads shows it. Undefined for any other first word.
  */
-export const workedOutWord = (first: string | undefined, dollarQuote: boolean): string | undefined =>
-  first !== undefined && (first.includes('$(') || first.includes('`') || (dollarQuote && first.includes('$'))) ? first : undefined
+export const workedOutWord = (first: string | undefined): string | undefined => (first !== undefined && /[$`]/.test(first) ? first : undefined)
 
 /**
  * The redirect a command in the text eval or rtk hands to a shell begins with (#3990), where the
