@@ -5301,11 +5301,11 @@ const joinedBrace = (word: string | undefined): word is string => word !== undef
 /** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
 export const evalMoveUnread = (inner: HeldInText): string => `eval runs its words as text, and that text holds ${heldInText(inner)}`
 
-/** A command found in text the guard does not judge (#3990): its words, and its git word where the guard only does not know that word. */
-export type HeldInText = { said: string; unknown?: string }
-/** What a refusal says of such a command: a move is one, and a word the guard does not know is only that. */
+/** A command found in text the guard does not judge (#3990): its words, its git word where the guard only does not know that word, and the program setting it gives (givesGitProgram) where it is held for that. */
+export type HeldInText = { said: string; unknown?: string; program?: string }
+/** What a refusal says of such a command: a move is one, and a word the guard does not know or a program setting is only that. */
 export const heldInText = (inner: HeldInText): string =>
-  `\`${inner.said}\`, ${inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
+  `\`${inner.said}\`, ${inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
 /**
@@ -5388,6 +5388,62 @@ export const splitAlias = (value: string): string[] | undefined => {
   return out
 }
 
+// #3990: the settings whose value git runs as a program or a shell line, or that say which
+// program it finds or which transport that runs one it allows, in lower case: a setting of two
+// parts as written, and one with a middle part (a driver, a tool, a remote, an address) with `*`
+// in that part's place. git runs most of them from commands that are no move (core.fsmonitor on
+// any read of the index), so the program can be a move the guard never reads.
+const PROGRAM_SETTINGS: ReadonlySet<string> = new Set(
+  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs remote.*.url remote.*.pushurl url.*.insteadof url.*.pushinsteadof web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update'.split(
+    ' ',
+  ),
+)
+// The sections every setting of which names a program or may: `pager.<command>`, and git send-email's.
+const PROGRAM_SECTIONS: ReadonlySet<string> = new Set(['pager', 'sendemail'])
+
+/** Whether a git setting's name is one whose value git runs as a program (#3990), whatever its capitals. */
+export const namesProgram = (key: string): boolean => {
+  const parts = key.toLowerCase().split('.')
+  return PROGRAM_SECTIONS.has(parts[0] as string) || PROGRAM_SETTINGS.has(parts.length > 2 ? `${parts[0]}.*.${parts[parts.length - 1]}` : parts.join('.'))
+}
+
+/**
+ * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
+ * or `--config-env` setting whose value git runs (namesProgram) where the setting names git, holds
+ * a value the shell fills in or works out, or sits in a variable the command does not set, so the
+ * program may be a git command the guard never reads; and a setting whose own name it cannot read.
+ * Undefined where the command gives none of those: a program written out that names no git runs
+ * as it would from git's files. `lead` is how many of the command's words come before its
+ * subcommand; a `-c` after that is the subcommand's own option.
+ */
+export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): string | undefined => {
+  const filled = (s: string): boolean => s.includes('$') || s.includes('`')
+  for (let i = 1; i < lead; i++) {
+    const w = words[i] as string
+    const viaEnv = w === '--config-env' || w.startsWith('--config-env=')
+    if (w !== '-c' && !viaEnv) continue
+    const setting = w.startsWith('--config-env=') ? w.slice('--config-env='.length) : (words[i + 1] ?? '')
+    // git takes a `-c` name up to the first `=`, and a `--config-env` name up to the last.
+    const cut = viaEnv ? setting.lastIndexOf('=') : setting.indexOf('=')
+    const key = cut < 0 ? setting : setting.slice(0, cut)
+    const option = viaEnv ? '--config-env' : '-c'
+    if (filled(key)) return `gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`
+    if (!namesProgram(key) || (viaEnv && cut < 0)) continue
+    const named = `gives git a setting of its own (${option} ${key}) that names a program for git to run`
+    let value = cut < 0 ? '' : setting.slice(cut + 1)
+    if (viaEnv) {
+      const name = value
+      const set = [...env].reverse().find(e => e.startsWith(`${name}=`))
+      if (set === undefined) return `${named} from a variable (${name}) whose value the guard could not read`
+      value = set.slice(name.length + 1)
+    }
+    if (filled(value)) return `${named}, and the guard could not read which, because the shell fills that in as it runs`
+    if (/\bgit\b/.test(`${key} ${value}`)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
+  }
+  return undefined
+}
+export const PROGRAM_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+
 /**
  * How a git command gives git settings the guard does not read (#3990), from the words before its
  * subcommand and the settings written in front of it: `-c`, `--config-env`, a GIT_CONFIG variable,
@@ -5396,10 +5452,12 @@ export const splitAlias = (value: string): string[] | undefined => {
  */
 export const givesGitSettings = (lead: readonly string[], env: readonly string[]): string | undefined => {
   // A setting written out in full that names no alias, no settings file to read in and nothing of
-  // git's help (which can run a near name) cannot change what a word means, and is no reason to hold.
+  // git's help (which can run a near name) cannot change what a word means, and is no reason to
+  // hold, unless its value is a program git runs: the word may be an alias for a command that
+  // starts it.
   const plain = (setting: string | undefined): boolean => {
     const key = (setting ?? '').split('=')[0]?.toLowerCase() ?? ''
-    return /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(key) && !['alias', 'include', 'includeif', 'help'].includes(key.split('.')[0] as string)
+    return /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(key) && !['alias', 'include', 'includeif', 'help'].includes(key.split('.')[0] as string) && !namesProgram(key)
   }
   const option = lead.find((w, i) => ((w === '-c' || w === '--config-env') && !plain(lead[i + 1])) || (w.startsWith('--config-env=') && !plain(w.slice('--config-env='.length))))
   if (option !== undefined) return `gives git a setting of its own (${option.startsWith('--') ? '--config-env' : '-c'}), which the guard does not read`

@@ -91,6 +91,8 @@ import {
   mayBeAlias,
   splitAlias,
   givesGitSettings,
+  givesGitProgram,
+  PROGRAM_SETTING_REMEDY,
   aliasWord,
   unknownWordAfter,
   writesThroughRedirect,
@@ -857,10 +859,14 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
   }
   return out
 }
+// Why a git command is held for a program its own settings name (rules.ts givesGitProgram), from
+// its words before the subcommand mod-kit read, or all of them where it read none.
+const programGiven = (c: RunCommand, g: Pick<KitGit, 'sub' | 'args'>): string | undefined =>
+  givesGitProgram(c.words, g.sub === undefined ? c.words.length : c.words.length - g.args.length - 1, c.env ?? [])
 // The first of the commands a text holds that may move committed work, as its words: a git move,
-// read or not, a git word that may be an alias for one, one wrapped too deep to read, and one
-// inside a further eval.
-const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<HeldInText | undefined> => {
+// read or not, a git command that gives a program setting the guard holds, a git word that may be
+// an alias for a move, one wrapped too deep to read, and one inside a further eval.
+const moveIn =async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<HeldInText | undefined> => {
   for (const c of commands) {
     if (c.deep || c.unreadText) return { said: wholeSaid(c) }
     if (c.evals) {
@@ -868,6 +874,8 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
       if (inner !== undefined) return inner
     } else if ((c.words[0] ?? '').split('/').pop() === 'git') {
       const g = await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) })
+      const program = g ? programGiven(c, g) : undefined
+      if (program !== undefined) return { said: wordsSaid(c.words), program }
       if (gitMove(g ?? undefined)) return { said: wordsSaid(c.words) }
       if (mayBeAlias(g?.sub)) return { said: wordsSaid(c.words), unknown: g.sub }
     }
@@ -1015,6 +1023,14 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
         const said = wordsSaid(c.words)
         targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: EVAL_MOVE_REMEDY } })
       }
+      continue
+    }
+    // A setting that names a program for git to run holds the command whatever its word (#3990):
+    // git starts that program from commands that are no move.
+    const program = g ? programGiven(c, g) : undefined
+    if (program !== undefined) {
+      const said = wordsSaid(c.words)
+      targets.push({ word: said, unread: `the command ${program}`, move: { said, remedy: PROGRAM_SETTING_REMEDY } })
       continue
     }
     let move = gitMove(g ?? undefined)

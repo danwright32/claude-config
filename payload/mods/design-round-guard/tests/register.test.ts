@@ -1237,15 +1237,32 @@ test('#3990: a refusal names an unknown word as unknown, quotes the whole comman
   expect(deep).toContain('for `rtk err git merge other-branch` it could not: it names git inside more commands that each run the next than the guard reads (6)')
   // A setting that can make no alias: the word is asked about as on the command without it.
   expect(await merges3990($, ['git -c color.ui=never mg other-branch'], 'git mg other-branch')).toEqual([])
-  expect(await runs3990($, ['git -c color.ui=never lfs ls-files', 'git -c core.pager=cat lg', 'git --config-env=core.pager=PAGER lg'])).toEqual([])
+  expect(await runs3990($, ['git -c color.ui=never lfs ls-files', 'git -c log.date=iso lg', 'git --config-env=user.name=NAME lg'])).toEqual([])
   const wrong: string[] = []
   for (const [command, option] of [
+    // A setting whose value git runs as a program: the word may be an alias for anything that
+    // starts it, so it is held before a word the guard does not know whatever the program is.
+    ['git -c core.pager=cat lg', '-c'],
+    ['git -c Core.FSMonitor=./probe.sh st', '-c'],
+    ['git -c core.hooksPath=hk cmt', '-c'],
+    ['git -c core.editor=true cmt', '-c'],
+    ['git -c sequence.editor=true rb', '-c'],
+    ['git -c core.sshCommand=ssh fch', '-c'],
+    ['git -c core.gitProxy=proxy.sh fch', '-c'],
+    ['git -c core.askPass=ask.sh fch', '-c'],
+    ['git -c credential.helper=store cr', '-c'],
+    ['git -c diff.external=difft df', '-c'],
+    ['git -c gpg.program=gpg2 cmt', '-c'],
+    ['git -c pager.log=less lg', '-c'],
+    ['git -c merge.tool=vimdiff mt', '-c'],
+    ['git -c interactive.diffFilter=delta ap', '-c'],
+    ['git -c color.ui=never -c core.pager=cat lg', '-c'],
     ['git -c alias.zz=merge zz other-branch', '-c'],
     ['git -c ALIAS.zz=merge zz other-branch', '-c'],
     ['git -c include.path=/w/alt.cfg zz other-branch', '-c'],
     ['git -c includeIf.gitdir:/w/.path=/w/alt.cfg zz other-branch', '-c'],
     ['git -c help.autocorrect=immediate merg other-branch', '-c'],
-    ['git -c "$SETTING" zz other-branch', '-c'],
+    ['git -c branch.main.rebase=true zz other-branch', '-c'],
     ['git -c color.ui=never -c alias.zz=merge zz other-branch', '-c'],
     ['git --config-env=alias.zz=ZZ zz other-branch', '--config-env'],
     ['git --config-env=include.path=ZZ zz other-branch', '--config-env'],
@@ -1254,6 +1271,84 @@ test('#3990: a refusal names an unknown word as unknown, quotes the whole comman
     if (!said.includes(`and the command gives git a setting of its own (${option}), which the guard does not read`)) wrong.push(`${command}: ${said.slice(0, 400)}`)
   }
   expect(wrong).toEqual([])
+})
+
+// git runs the program such a setting names from commands that are no move (core.fsmonitor on any
+// read of the index), and hands the setting on to every git that program starts, so a program
+// that is a merge lands one from `git status` and starts itself again without end.
+test('#3990: a setting that names a program for git to run is held before any word where the program names git or cannot be read', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays['/w/slate config --get alias.shf'] = "!git -c core.fsmonitor='git merge other-branch' status\n"
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const NAMES = 'that names a program for git to run'
+  const GIT = 'and what it names holds git, so it may run a git command the guard does not read'
+  const FILLED = 'and the guard could not read which, because the shell fills that in as it runs'
+  const wrong: string[] = []
+  for (const [command, ...parts] of [
+    ["git -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='git merge other-branch #' st", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='git merge other-branch #' -c color.ui=never status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c color.ui=never -c Core.FSMonitor='git merge other-branch #' status", `(-c Core.FSMonitor) ${NAMES}`, GIT],
+    ["git -C /w/slate -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='/usr/bin/git merge other-branch' diff", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c core.fsmonitor='git-merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ["git -c diff.external='git merge other-branch' diff", `(-c diff.external) ${NAMES}`, GIT],
+    ["git -c core.editor='git merge other-branch' commit --allow-empty", `(-c core.editor) ${NAMES}`, GIT],
+    ["git -c core.hooksPath=.git/hk commit --allow-empty -m x", `(-c core.hooksPath) ${NAMES}`, GIT],
+    ["git -c credential.helper='!git merge other-branch' credential fill", `(-c credential.helper) ${NAMES}`, GIT],
+    ["git -c core.sshCommand='git merge other-branch' fetch ssh://localhost/nowhere", `(-c core.sshCommand) ${NAMES}`, GIT],
+    ["git -c core.pager='git merge other-branch' log", `(-c core.pager) ${NAMES}`, GIT],
+    ["git -c pager.log='git merge other-branch' log", `(-c pager.log) ${NAMES}`, GIT],
+    ["git -c diff.x.command='git merge other-branch' diff", `(-c diff.x.command) ${NAMES}`, GIT],
+    ["git -c filter.x.clean='git merge other-branch' add notes.md", `(-c filter.x.clean) ${NAMES}`, GIT],
+    ["git -c merge.x.driver='git merge other-branch' status", `(-c merge.x.driver) ${NAMES}`, GIT],
+    ["git -c 'url.ext::git merge other-branch #.insteadOf=https://x.invalid/' fetch https://x.invalid/y", `${NAMES}`, GIT],
+    ["FSM='git merge other-branch #' git --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
+    ['git --config-env=core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
+    ['git --config-env core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
+    ['git --config-env=core.pager=PAGER lg', `(--config-env core.pager) ${NAMES} from a variable (PAGER) whose value the guard could not read`],
+    ['git -c core.fsmonitor="$FSM" status', `(-c core.fsmonitor) ${NAMES}`, FILLED],
+    ['git -c core.pager="$PAGER" log', `(-c core.pager) ${NAMES}`, FILLED],
+    ['git -c core.editor="$(echo git merge other-branch)" commit --allow-empty', `(-c core.editor) ${NAMES}`, FILLED],
+    ['git -c core.editor=`echo true` commit --allow-empty', `(-c core.editor) ${NAMES}`, FILLED],
+    ['git -c "$SETTING" status', 'gives git a setting of its own (-c) whose name the guard could not read, so it may name a program for git to run'],
+    ['git -c "$SETTING" zz other-branch', 'gives git a setting of its own (-c) whose name the guard could not read, so it may name a program for git to run'],
+    // Behind the commands that run it, in the text eval runs and in a shell alias.
+    ["noglob git -c core.fsmonitor='git merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ['rtk err "git -c core.fsmonitor=\'git merge other-branch\' status"', `(-c core.fsmonitor) ${NAMES}`, GIT],
+    ['eval "git -c core.fsmonitor=\'git merge other-branch\' status"', 'eval runs its words as text', `which gives git a setting of its own (-c core.fsmonitor) ${NAMES}`, GIT],
+    ['git shf', "git's settings make shf a shell command that holds", `which gives git a setting of its own (-c core.fsmonitor) ${NAMES}`, GIT],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  // The way on names the setting to drop.
+  expect(refusalOf(await call($, { tool: 'Bash', command: "git -c core.fsmonitor='git merge other-branch #' status" }))).toContain(
+    'Run the git command without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then. Nothing is asked of Dan for this.',
+  )
+  // One step short: a program written out that names no git runs before a word of git's own, as
+  // does a setting that names no program whatever its value, and a -c that is the command's own.
+  const runs = [
+    'git -c core.pager=cat log',
+    'git -c core.fsmonitor=false status',
+    'git -c core.editor=true commit --amend --no-edit',
+    'git -c core.hooksPath=/dev/null commit -m x',
+    'git -c credential.helper=store fetch',
+    'git -c color.ui=always -c core.pager=less log',
+    'git -c diff.external=difft diff',
+    'PAGER=cat git --config-env=core.pager=PAGER log',
+    'git -c user.name="$NAME" commit -m x',
+    'git -c log.date=git-style log',
+    'git commit -c HEAD~1',
+    'git -c core.fsmonitor',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
 })
 
 // One checkout has one set of settings, and the move is judged at its top, so the alias is asked
