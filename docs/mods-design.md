@@ -290,6 +290,19 @@ and settles its own surfaces in rounds of its own before it is built.
      skipped, since a catch that answers nothing reads as the hook absent. The catch at a
      permission prompt has not been cut live: it is read only in the test engine, with a hook
      that throws.
+     The late lines, seen live the same day on 2.1.333 the same way. Before the count, with the
+     hook made to sleep 11 s and then find work held, the subagent read the "refused, once"
+     refusal at three stops running, its fourth stop went ahead, and the main conversation was
+     told "two stops running" (1 of 1, load 29). With the count and the catch telling the run
+     (load 9 to 13): the subagent read that refusal once and its second stop, cut again, went
+     ahead, the main conversation read the "two stops running" notice and then "finished checking
+     agent ... after its stop had gone ahead unchecked: it ended still holding background work it
+     started: probe-held (a probe)", and each late run logged "answered before its check
+     finished" one second after its cut (4 of 4: 3 with the sleep before the hook's first read,
+     which only the catch telling the run can hold, and 1 with it after). With the sleep at the
+     agent's first stop only, that stop was refused once by the catch and the next two by the
+     hook for the work it held, in the hook's words, and the fourth went ahead at the hook's own
+     bound of two, said as "ended still holding ... after its stop was refused 2 times" (1 of 1).
      The job watcher's `classic.PermissionRequest` hook has its catch too (`promptCut`). It reads
      the prompt with the hook's own reader (`promptOf`), so the two judge the same prompts: a
      subagent's Bash command naming standard input's device path is denied ("the job watcher could
