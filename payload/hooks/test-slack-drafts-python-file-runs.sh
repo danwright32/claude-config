@@ -858,6 +858,7 @@ cp "$IP/calm.sh" "$O/calm.sh"
 mkdir -p "$O/dashm"
 cp "$IP/posts.py" "$O/dashm/-m"
 cp "$IP/quiet.py" "$O/dashm/quietmod.py"
+cp "$IP/quiet.py" "$O/dashm/quiet.py"
 cp "$IP/quiet.py" "$O/dashm/-quiet.py"
 cp "$IP/posts.py" "$O/-post.py"
 cp "$IP/quiet.py" "$O/-quiet.py"
@@ -920,6 +921,14 @@ o_run "python3 -- -m quietmod" "$O/dashm"
 read_refused "#3539 a script named -m after -- is refused"
 o_run "python3 -- -quiet.py quietmod" "$O/dashm"
 allowed "#3539 a script named -m after --, where nothing it runs posts, passes"
+# Beside that posting file, the word -m where python3 takes it for its own option, or for the value
+# of one, is not the file of the same name.
+o_run "python3 -W -m quiet.py" "$O/dashm"
+allowed "#3539 a script after -W, whose value is the word -m, passes beside a posting file named -m"
+o_run "python3 -X -m quiet.py" "$O/dashm"
+allowed "#3539 a script after -X, whose value is the word -m, passes beside a posting file named -m"
+o_run "python3 -m quietmod" "$O/dashm"
+allowed "#3539 a module given by -m passes beside a posting file named -m"
 o_pair "a script whose name starts with a dash after --" "python3 -- -post.py" "python3 -- -quiet.py"
 o_pair "code on the input by - after --" "python3 -- - <<'EOF'
 import posts
