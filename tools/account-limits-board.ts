@@ -84,6 +84,20 @@ const FIXTURES: Record<string, () => Promise<string>> = {
     })
     return run(makeWorld({ 'mac-one': mac('mac-one', await accounts([weekFull(30), full(10, 30, at), weekFull(100)])) }, login(2)))
   },
+  // Three accounts at a limit, the one in use among them, and one with room: the board names one
+  // reset time, for the account back soonest. That account's 5 hour limit resets inside the
+  // timeline, so a later entry names the next one back, whose full week holds it until another day.
+  'three-at-a-limit': async () => {
+    const at = T0 - 5 * MIN
+    const atLimit = (fiveResetsIn: number, week: number, weekResetsIn: number): Reading => ({
+      takenAt: at,
+      five: { used: 100, resetsAt: T0 + fiveResetsIn },
+      week: { used: week, resetsAt: T0 + weekResetsIn },
+      fable: { used: 25, resetsAt: T0 + 5 * DAY },
+    })
+    const readings = [atLimit(3 * HOUR, 100, 3 * DAY), atLimit(20 * MIN, 60, 4 * DAY), atLimit(HOUR, 100, 2 * DAY + 9 * HOUR + 47 * MIN), full(10, 30, at)]
+    return run(makeWorld({ 'mac-one': mac('mac-one', await accounts(readings)) }, login(1)))
+  },
   'login-unreadable': async () => {
     const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 5 * MIN)])) }, login(1))
     await run(w)

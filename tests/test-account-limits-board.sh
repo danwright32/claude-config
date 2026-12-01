@@ -399,6 +399,17 @@ diffs="$(diff -r "$FIXTURES" "$WORK/fixtures" 2>&1)"
 same "every committed fixture is what the helper writes now (regenerate with: node tools/account-limits-board.ts fixtures tests/fixtures/account-limits-board)" "" "$diffs"
 same "every state the design rounds list has a fixture or a reason" "18" "$(jq 'length' "$FIXTURES/states.json" 2>&1)"
 
+# 12b. The board a figures run writes names the one reset time a surface may show, so the list and
+#      every tile read one answer: of three accounts at a limit, the one whose 5 hour limit resets in
+#      20 minutes, and once that has passed the one whose full week holds it for two more days. Read
+#      from the boards just written, as the account's name, the limit and the time after the build.
+named(){ jq -c '.builtAt as $built | [.entries[] | . as $e | if .soonestReset == null then null else [(.rows[] | select(.key == $e.soonestReset.key) | .name), .soonestReset.window, (.soonestReset.at - $built)] end]' "$WORK/fixtures/$1.json" 2>&1; }
+same "three at a limit: the board names the account back soonest, then the next once that time has passed" \
+  '[["user2@example.com","five",1200000],["user3@example.com (Org A)","week",208020000],["user3@example.com (Org A)","week",208020000]]' "$(named three-at-a-limit)"
+same "no account at a limit: the board names no reset time" '[null,null]' "$(named fresh-figures)"
+same "a full week: the board names the week's reset, then the reset of the limit that itself read full" \
+  '[["user1@example.com (Org B)","week",1200000],["user3@example.com (Org A)","five",10800000],["user3@example.com (Org A)","five",10800000]]' "$(named week-full)"
+
 # 13. The mod turns on erasableSyntaxOnly: TypeScript the stripping node cannot run fails its type check.
 . "$ROOT/tools/lib/pinned-compiler.sh" 2>/dev/null && pinned_compiler_ensure "$ROOT/tools/typescript" >/dev/null 2>&1
 TSC="$ROOT/tools/typescript/node_modules/.bin/tsc"

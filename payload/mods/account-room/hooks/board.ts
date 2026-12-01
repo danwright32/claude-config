@@ -2,11 +2,11 @@ import type { Account, Limit, Offset, Reading } from './room.ts'
 import type { Nicknames } from './store.ts'
 
 // The account limits board's rules, pure: the one list of limit windows, the percent a limit shows,
-// whether an account has room, the order of the accounts, the board at each instant it changes by
-// time alone, and which notifications to send or withdraw. The account room card and the readings
-// store take the list, the percent and the judgment of room from here, so this file takes only
-// types from theirs. Everything here is a structured value; no sentence a person reads is written
-// here.
+// whether an account has room, the order of the accounts, the one reset time a surface may show,
+// the board at each instant it changes by time alone, and which notifications to send or withdraw.
+// The account room card and the readings store take the list, the percent and the judgment of room
+// from here, so this file takes only types from theirs. Everything here is a structured value; no
+// sentence a person reads is written here.
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -136,7 +136,13 @@ export type Row = {
   cells: Cell[]
 }
 export type BoardInput = { accounts: ReadonlyMap<string, Account>; nicknames: Nicknames; inUse: string | null; offset: Offset }
-export type Board = { at: number; notUpdating: boolean; rows: Row[] }
+/** A reset time a surface may show: whose row it is on, which limit's bar it is under, and when. */
+export type SoonestReset = { key: string; window: WindowKey; at: number }
+/**
+ * The board at one instant. `soonestReset` is the one reset time any surface may show: decided
+ * here once, so the list and every tile show the same account, limit and time.
+ */
+export type Board = { at: number; notUpdating: boolean; rows: Row[]; soonestReset: SoonestReset | null }
 
 /** When a window of a reading was read: its own time where it was carried over from another reading. */
 export const readTimeOf = (r: Reading, w: WindowKey): number => r[w]?.takenAt ?? r.takenAt
@@ -172,7 +178,41 @@ export const hasRoom = (a: Account, now: number): boolean => judgment(a, now).ki
 type Group = 'room' | 'never-read' | 'at-limit' | 'stale'
 const GROUP: Record<Group, number> = { room: 0, 'never-read': 1, 'at-limit': 2, stale: 3 }
 
-type Ranked = { row: Row; group: Group; useFirst: boolean; useFirstReset: number }
+type Held = { window: WindowKey; at: number }
+type Ranked = { row: Row; group: Group; useFirst: boolean; useFirstReset: number; held: Held | undefined }
+
+/**
+ * The limit holding an account at a limit back, and when it resets: the last to reset of the limits
+ * that themselves read full, and the earlier of them in the row when two reset together. A gauge
+ * the full week filled resets with the week, so the week is what holds it. None when no limit is
+ * full, and none when a full limit's reset is not known, since no time would be true of the account.
+ */
+const heldBack = (r: Reading | undefined, now: number): Held | undefined => {
+  let held: Held | undefined
+  for (const w of WINDOWS) {
+    const s = showing(r, w, now)
+    if (!s || s.used < 100) continue
+    const filledByTheWeek = (usedOf(r?.[w], now) ?? 0) < 100
+    if (filledByTheWeek) continue
+    if (s.resetsAt === null) return undefined
+    if (!held || s.resetsAt > held.at) held = { window: w, at: s.resetsAt }
+  }
+  return held
+}
+
+/**
+ * The one reset time a surface may show: of the accounts at a limit, the one that can be used again
+ * soonest, and the higher row when two are back together. A row not read for so long that it shows
+ * no figures has no full bar for a time to go under, so it never has it.
+ */
+const soonestOf = (ranked: readonly Ranked[]): SoonestReset | null => {
+  let best: SoonestReset | null = null
+  for (const x of ranked) {
+    if (x.row.stale || !x.held) continue
+    if (!best || x.held.at < best.at) best = { key: x.row.key, window: x.held.window, at: x.held.at }
+  }
+  return best
+}
 
 const rank = (a: Account, input: BoardInput, now: number): Ranked => {
   const r = a.reading
@@ -210,6 +250,7 @@ const rank = (a: Account, input: BoardInput, now: number): Ranked => {
     group,
     useFirst,
     useFirstReset: weekReset ?? Infinity,
+    held: heldBack(r, now),
   }
 }
 
@@ -235,14 +276,10 @@ const order = (a: Ranked, b: Ranked): number => {
  * first, then the most room first, on the limits that were read. Rows otherwise equal are in name
  * order.
  */
-export const board = (input: BoardInput, now: number): Board => ({
-  at: now,
-  notUpdating: false,
-  rows: [...input.accounts.values()]
-    .map(a => rank(a, input, now))
-    .sort(order)
-    .map(x => x.row),
-})
+export const board = (input: BoardInput, now: number): Board => {
+  const ranked = [...input.accounts.values()].map(a => rank(a, input, now)).sort(order)
+  return { at: now, notUpdating: false, rows: ranked.map(x => x.row), soonestReset: soonestOf(ranked) }
+}
 
 /**
  * The rows a tile with `fits` lines shows. When there are more, the last line is the count of the
@@ -253,6 +290,17 @@ export const overflow = (rows: readonly Row[], fits: number): { shown: Row[]; mo
   if (rows.length <= fits) return { shown: [...rows], more: 0, moreAtLimit: 0 }
   const rest = rows.slice(fits - 1)
   return { shown: rows.slice(0, fits - 1), more: rest.length, moreAtLimit: rest.filter(r => r.atLimit).length }
+}
+
+/**
+ * What a tile with `fits` lines shows of a board: the rows and the count `overflow` gives, and the
+ * board's one reset time only when its account is one of those rows. The time never chooses a
+ * tile's rows, so a tile whose rows lack that account shows no time.
+ */
+export const tile = (b: Pick<Board, 'rows' | 'soonestReset'>, fits: number): ReturnType<typeof overflow> & { soonestReset: SoonestReset | null } => {
+  const fitted = overflow(b.rows, fits)
+  const reset = b.soonestReset
+  return { ...fitted, soonestReset: reset && fitted.shown.some(r => r.key === reset.key) ? reset : null }
 }
 
 const offsetAt = (offset: Offset, at: number): number => (typeof offset === 'function' ? offset(at) : offset) ?? 0
@@ -295,6 +343,7 @@ export const timeline = (input: BoardInput, now: number): Board[] => {
     const prev = out[out.length - 1] as Board
     if (t === prev.at) continue
     const next = board(input, t)
+    // The one reset time moves only when a limit stops showing full, which changes a row.
     if (midnights.has(t) || JSON.stringify(next.rows) !== JSON.stringify(prev.rows)) out.push(next)
   }
   out.push({ ...board(input, end), notUpdating: true })
