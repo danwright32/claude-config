@@ -318,6 +318,8 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
       : covers.unnamed
         ? ` This answer also leaves ${count(covers.unnamed, 'file', 'files')} this session wrote uncommitted, counted here and not named, as ${one ? 'its name does' : 'their names do'} not fit: winding down does not wait while no more than ${covers.unnamed} of this session's files ${one ? 'is' : 'are'} uncommitted, and the answer covers no more than that.`
         : ''
+  // A branch read as not on GitHub has nothing there to delete, whatever its pull request turns out to be.
+  if (isUnread(s.pr) && s.unpushed === 'not on GitHub') return `Leave it as it is: ${kept}. The branch is not on GitHub, so nothing there is deleted.${covered}`
   if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read.${covered}`
   if (pr?.state === 'MERGED')
     return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
@@ -338,7 +340,9 @@ export const cleanBranchSaid = (s: BranchState): string => {
   const gone = s.unpushed === 'not on GitHub'
   const tooIfThere = gone ? '' : `, and the branch on GitHub is deleted too${onGitHub(s) && `,${onGitHub(s)}`}`
   const github = isUnread(s.pr)
-    ? ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'
+    ? gone
+      ? ' The branch is not on GitHub, so nothing is left there to delete. Whether it has a pull request could not be read.'
+      : ' Whether the branch on GitHub is deleted depends on its pull request, which could not be read.'
     : s.pr === null
       ? gone
         ? ' It has no pull request and is not on GitHub, so nothing is left there to delete.'

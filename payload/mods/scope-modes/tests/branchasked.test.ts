@@ -379,6 +379,14 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     )
   })
 
+  test('leave_branch, where the branch is read as not on GitHub and its pull request could not be read: no answer makes a deletion there depend on the pull request', () => {
+    const s: BranchState = { ...STATE, unpushed: 'not on GitHub', pr: { unread: 'no network' } }
+    expect(leaveBranchSaid(s)).toBe('Leave it as it is: the branch and its worktree stay on this Mac. The branch is not on GitHub, so nothing there is deleted.')
+    expect(cleanBranchSaid(s)).toBe(
+      'Clean it up: Claude deletes the branch on this Mac and removes its worktree. The branch is not on GitHub, so nothing is left there to delete. Whether it has a pull request could not be read. Deleting it loses every commit on it that was never merged, as none is on GitHub, unless that is saved first.',
+    )
+  })
+
   test("leave_branch, on the repository's main folder: cleaning up moves the folder to another branch, and removes nothing", async () => {
     const s = await read({ list: '* fix-a\n', trees: 'worktree /repo\nHEAD aaa\nbranch refs/heads/fix-a\n', status: ' M notes.md\n', gh: { prs: [{ number: 40, state: 'MERGED' }] } })
     expect(s.mainFolder).toBe(true)
