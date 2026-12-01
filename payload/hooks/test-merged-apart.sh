@@ -475,6 +475,7 @@ none_case() {   # $1 = id  $2 = what  $3 = setup  $4 = words the reason must hol
     *$'\n'"No exact command can be given to unset the merge driver $name for one push: "*"merge.$name.*"*"$4"*$'\n'"What to do: "*) ok ;;
     *) no "#3908 $id: with $what, the refusal says why there is no command, with \"$4\", and names the keys (got: ${ans:-nothing})" ;;
   esac
+  case "$ans" in *"$EVIL"*|*"$GEN_NAME"*) no "#3908 $id: with $what, the refusal shows no value of the driver's keys, which can hold a credential (got: $ans)" ;; *) ok ;; esac
 }
 s_n01() { gen_attr; envfile "GIT_CONFIG_COUNT=1" "GIT_CONFIG_KEY_0=merge.gen.driver" "GIT_CONFIG_VALUE_0=$EVIL"; }
 s_n02() { gen_attr; envfile "GIT_CONFIG_PARAMETERS='merge.gen.driver'='$EVIL'"; }
@@ -493,6 +494,13 @@ if [ "$(id -u)" != 0 ]; then
   none_case n09 "a merge driver in a read only settings file in a folder that can be written" s_n09 "that file is read only"
   case "$(ask "$U_W" "${U_VARS[@]}")" in *"cannot be written"*) no "#3908 n09: a read only settings file in a folder that can be written is not said to be one that cannot be written" ;; *) ok ;; esac
   chmod u+w "$U_ROOT/work/.git/config" 2>/dev/null
+  # Git makes its lock file in the folder, so a file that can be written is no use in a folder
+  # that cannot.
+  s_n10() { gen_keys; gen_attr; chmod a-w .git; }
+  none_case n10 "a merge driver in a settings file that can be written, in a folder that cannot" s_n10 "cannot be written from here"
+  if [ -w "$U_ROOT/work/.git/config" ] && [ ! -w "$U_ROOT/work/.git" ]; then ok
+  else no "#3908 n10 fixture: the settings file was meant to be one that can be written, in a folder that cannot"; fi
+  chmod u+w "$U_ROOT/work/.git" 2>/dev/null
 fi
 none_case n05 "a merge driver beside one set aside before and never put back" s_n05 "already holds a section merge-off-for-one-push.gen"
 # The settings are read apart at one control character, so a setting that holds it could put a key
@@ -512,6 +520,21 @@ none_case p03 "a merge driver in a file included from two places" s_p03 "as happ
 # a name that holds one.
 s_n07() { git config 'merge.a]b.name' "$GEN_NAME"; git config 'merge.a]b.driver' "$EVIL"; git config after.it kept; printf 'lib/shared.js merge=a]b\n' > .gitattributes; }
 none_case n07 "a merge driver whose name holds a closing square bracket" s_n07 "only as far as the first ]" 'a]b'
+# A name that holds a tab would not paste on one line. No attribute can name it, because a tab
+# ends an attribute's value, so it is made the driver for every file through merge.default.
+TAB_NAME="a"$'\t'"b"
+s_n11() { git config "merge.$TAB_NAME.name" "$GEN_NAME"; git config "merge.$TAB_NAME.driver" "$EVIL"; git config merge.default "$TAB_NAME"; git config after.it kept; }
+fresh n11 s_n11
+ans="$(ask "$U_W" "${U_VARS[@]}")"
+case "$ans" in
+  "refuse PUSH BLOCKED: This checkout does not merge as git merges"*) ok ;;
+  *) no "#3908 n11 fixture: with a merge driver whose name holds a tab made the default, the push was meant to be refused for a merge that differs (got: ${ans:-nothing})" ;;
+esac
+if [ -z "$(cmds_of "$ans")" ]; then ok; else no "#3908 n11: with a merge driver whose name holds a tab, the refusal prints no command (got: $(cmds_of "$ans"))"; fi
+case "$ans" in
+  *$'\n'"No exact command can be given to unset a merge driver for one push: its name holds a character that does not paste on one line."$'\n'*) ok ;;
+  *) no "#3908 n11: with a merge driver whose name holds a tab, the refusal says the name does not paste on one line (got: ${ans:-nothing})" ;;
+esac
 # Git writes a settings file that is a link where the link leads, with its lock file beside the
 # file itself, so it is that file's folder that has to take a new file, not the link's.
 s_link() { mkdir -p ../dotfiles; gen_keys --file ../dotfiles/gitconfig; ln -s "${PWD%/*}/dotfiles/gitconfig" "$HOME/.gitconfig"; gen_attr; printf '%s\n' "$HOME/.gitconfig"; }
