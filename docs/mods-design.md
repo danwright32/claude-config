@@ -5927,6 +5927,15 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   git. Text holding no move runs as before, so `eval "$(ssh-agent -s)"` and `eval "git status"`
   are not newly asked. The eval stays in the line as the command it was, so a move after it is
   still told to run alone. Not read: text that names git nowhere in the call (`eval "$CMD"`).
+- **Text behind a word the shell works out is held as unread.** `eval $'git merge x'`,
+  `eval 'git'$' merge x'` and `rtk err $'git merge x'` each merged in zsh 5.9 and bash 3.2 (the
+  first review's measurement) and ran with nothing asked: mod-kit hands a `$'...'` word on with
+  its `$` and without its quotes, so the second reading saw a program named `$git`. Where the
+  call's own text holds `$'` (`mayDollarQuote`), the text eval or rtk hands to a shell names git,
+  and a command in it has a first word holding a `$` (`workedOutWord`), the call is held as text
+  the guard could not read, with the way on (write the git command plainly) and nothing asked of
+  Dan or of git. `eval $'echo hi'` names no git and runs. The end of a quoted word that closes on
+  a `$` (`grep 'x$'`) reads as a `$'` too, which can only hold more.
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
   For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own

@@ -82,6 +82,10 @@ import {
   RUNS_BEHIND_MAX,
   evalMoveUnread,
   EVAL_MOVE_REMEDY,
+  mayDollarQuote,
+  workedOutWord,
+  textUnread,
+  TEXT_UNREAD_REMEDY,
   mayBeAlias,
   splitAlias,
   givesGitSettings,
@@ -815,9 +819,13 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // `deep`, which holds it. mod-kit's own reading is not changed: this is the guard's reading of a
 // move alone, and no other mod's verdict moves with it. An eval stays in its place, as the command
 // that may change what a later move brings in, and carries what its text holds (`evals`): the shell
-// reads that text again after filling in its values, so a move in it is held, never judged.
-type Reread = RunCommand & { deep?: true; evals?: readonly Reread[] }
-const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth = 0): Promise<Reread[]> => {
+// reads that text again after filling in its values, so a move in it is held, never judged. Text
+// eval or rtk hands to a shell that names git behind a first word the shell works out as it runs
+// (rules.ts workedOutWord) is kept and marked `unreadText`, which holds it: `dollarQuote` is whether
+// the call's own text may hold a `$'...'` word, which the words mod-kit gives no longer show. The
+// marks are named apart from every field mod-kit gives a command, which the spread carries along.
+type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string } }
+const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], dollarQuote: boolean, depth = 0): Promise<Reread[]> => {
   const out: Reread[] = []
   for (const c of commands) {
     const behind = runsBehind(c)
@@ -830,8 +838,15 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
       continue
     }
     const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
+    if (behind.evaled || behind.joined) {
+      const word = inner.map(r => workedOutWord(r.words[0], dollarQuote)).find(w => w !== undefined)
+      if (word !== undefined) {
+        out.push({ ...c, unreadText: { runner: behind.evaled ? 'eval' : `rtk ${c.words[0]}`, word } })
+        continue
+      }
+    }
     const placed = inner.map(r => ({ ...r, ...(c.folder === null ? { folder: null } : {}), ...(c.env?.length ? { env: [...c.env, ...(r.env ?? [])] } : {}) }))
-    const read = await rereadCommands($, at, placed, depth + 1)
+    const read = await rereadCommands($, at, placed, dollarQuote, depth + 1)
     if (behind.evaled) out.push({ ...c, evals: read })
     else out.push(...read)
   }
@@ -842,7 +857,7 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
 // inside a further eval.
 const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<string | undefined> => {
   for (const c of commands) {
-    if (c.deep) return wordsSaid(c.words)
+    if (c.deep || c.unreadText) return wordsSaid(c.words)
     if (c.evals) {
       const inner = await moveIn($, at, c.evals)
       if (inner !== undefined) return inner
@@ -897,7 +912,7 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
     const value = r.out.replace(/\n$/, '')
     if (value.startsWith('!')) {
       if (!/\bgit\b/.test(value)) return undefined
-      const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[]))
+      const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[], mayDollarQuote(value)))
       return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds \`${inner}\`, a git command that may move committed work`, remedy: ALIAS_REMEDY }
     }
     const words = splitAlias(value)
@@ -926,7 +941,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   const restores: { word: string; path: string }[] = []
   let misplaced: string | undefined
   if (!/\bgit\b/.test(command)) return { targets, restores }
-  const commands = await rereadCommands($, at, (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[])
+  const commands = await rereadCommands($, at, (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[], mayDollarQuote(command))
   const gits: (Awaited<ReturnType<typeof $.modkit.git>> | undefined)[] = []
   // With the settings each command runs with (#3337), which may name its repository (GIT_DIR, GIT_WORK_TREE).
   for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)
@@ -954,6 +969,11 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     if (c.deep) {
       const said = wordsSaid(c.words)
       targets.push({ word: said, unread: `it names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX})`, move: { said, remedy: RUNS_BEHIND_REMEDY } })
+      continue
+    }
+    if (c.unreadText) {
+      const said = wordsSaid([...(c.behind ?? []), ...c.words])
+      targets.push({ word: said, unread: textUnread(c.unreadText.runner, c.unreadText.word), move: { said, remedy: TEXT_UNREAD_REMEDY } })
       continue
     }
     if (c.evals) {

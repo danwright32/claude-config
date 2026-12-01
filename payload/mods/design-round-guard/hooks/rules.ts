@@ -5265,10 +5265,10 @@ const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
  * shell reads that text again after filling in its values, so what it holds is known only as what
  * it may run. Undefined for every other command, which is read as it stands.
  */
-export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string; evaled?: true } | undefined => {
+export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string; evaled?: true; joined?: true } | undefined => {
   if (c.behind?.[c.behind.length - 1] === 'rtk' && RTK_RUNS_TEXT.has(c.words[0] ?? '')) {
     const rest = c.words.slice(c.words[1] === '--' ? 2 : 1)
-    return rest.length ? { text: rest.join(' ') } : undefined
+    return rest.length ? { text: rest.join(' '), joined: true } : undefined
   }
   let i = 0
   let coproc = false
@@ -5288,6 +5288,25 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
 /** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
 export const evalMoveUnread = (inner: string): string => `eval runs its words as text, and that text holds \`${inner}\`, a git command that may move committed work`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
+
+/**
+ * Whether a call's text may hold a `$'...'` word (#3990). mod-kit hands such a word on with its `$`
+ * and without its quotes, so only the call's own text shows one. The end of a quoted word that
+ * closes on a `$` (`grep 'x$'`) reads the same, which holds more and passes nothing.
+ */
+export const mayDollarQuote = (text: string): boolean => text.includes("$'")
+
+/**
+ * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
+ * it runs (#3990), so the guard cannot read which program it is: one holding a `$` where the call
+ * may hold a `$'...'` word. Undefined for any other first word.
+ */
+export const workedOutWord = (first: string | undefined, dollarQuote: boolean): string | undefined => (first !== undefined && dollarQuote && first.includes('$') ? first : undefined)
+
+/** Why text that names git behind such a word is held (#3990), by who runs the text, and the way on. */
+export const textUnread = (runner: string, word: string): string =>
+  `${runner === 'eval' ? 'eval runs its words as text' : `${runner} hands its words to a new shell as text`}, and that text names git behind a word the shell works out as it runs (\`${word}\`: a $'...' word, or what a command prints), so the guard could not read which command it runs`
+export const TEXT_UNREAD_REMEDY = "Write the git command plainly, as its own command, with no eval or rtk in front and no $'...' word or command output standing for it, and the guard reads it then."
 
 // #3990: commands git ships, the common ones and not all of them. git runs its own command of a
 // name before any alias of that name (measured with git 2.51.1: `git -c alias.status=version

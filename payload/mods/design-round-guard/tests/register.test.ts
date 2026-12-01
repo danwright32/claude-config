@@ -1045,6 +1045,39 @@ test('#3990: a git move after eval and a double dash is held like the move after
   expect(w.ran.length).toBe(runs.length)
 })
 
+// The shell reads a `$'...'` word for itself, and mod-kit hands it on with its `$` and without its
+// quotes, so the text eval or rtk err runs is not the text the guard reads: `eval $'git merge x'`
+// merged in zsh 5.9 and bash 3.2 and was read as a program named `$git`.
+const TEXT_UNREAD_3990 = ["it could not: ", "the shell works out as it runs", 'Write the git command plainly, as its own command', 'Nothing is asked of Dan for this.']
+test('#3990: a git command in a dollar quoted word handed to eval or rtk err is held as text the guard could not read', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ["eval $'git merge other-branch'", 'eval runs its words as text'],
+    ["eval 'git'$' merge other-branch'", 'eval runs its words as text'],
+    ["eval $'git\\x20merge other-branch'", 'eval runs its words as text'],
+    ["noglob eval $'git merge other-branch'", 'eval runs its words as text'],
+    ["builtin eval -- $'git merge other-branch'", 'eval runs its words as text'],
+    ["eval $'git status'", 'eval runs its words as text'],
+    ["rtk err $'git merge other-branch'", 'rtk err hands its words to a new shell as text'],
+    ["rtk test -- $'git merge other-branch'", 'rtk test hands its words to a new shell as text'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner, "a $'...' word"].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // One step short: a dollar quoted word that names no git runs, and so does text that names git
+  // beside a `$'` that is the end of a quoted word and no dollar quote.
+  const runs = ["eval $'echo hi'", "rtk err $'echo hi'", "eval $'echo a\\tb'", "echo $'a\\tb'; eval \"git status\"", "grep 'x$' notes.md; rtk err git status"]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // Two rows that were green before #3990 and hold what it must not move: the programs mod-kit
 // already reads past, and the plain commands that hold the word merge or eval and are no move.
 test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {
