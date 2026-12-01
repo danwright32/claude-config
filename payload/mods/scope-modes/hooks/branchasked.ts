@@ -488,7 +488,7 @@ const drawn = <V extends { question: string }>(variants: readonly V[], options: 
 
 /**
  * The uncommitted files a "Leave it as it is" answer covers, as the question showed them: each by
- * its name, or, where the names do not fit the dialog, their number alone and no name.
+ * its name, or, where the question does not show them, their number alone and no name.
  */
 export type Covers = { files: string[]; unnamed: number }
 const COVERS_NOTHING: Covers = { files: [], unnamed: 0 }

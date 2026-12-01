@@ -4944,7 +4944,7 @@ const askedWhileAsleep = async ($: EngineInterface, sleeping: SleepReading, ques
 // branch's repository and name: winding down then stops waiting for the branch to be deleted here or
 // a worktree on it to go, and, when this session's checkout is on it, for the files this session
 // left uncommitted there as he answered. The question names each of those files while the names fit
-// the dialog, and his answer then covers no other file; where they do not fit it says how many there
+// the dialog, and his answer then covers no other file; where the question does not show them it says how many there
 // are and names none, and his answer covers up to that many. The finish check waits on uncommitted
 // files only while it holds no pull request for the session, so the question says of them only that
 // winding down does not wait, never that a wait ends or that another file asks again. What is recorded is what the
