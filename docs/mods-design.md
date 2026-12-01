@@ -222,12 +222,128 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Three `classic.Stop` hooks (is it
-     live, manual steps, scope modes), the job watcher's `classic.SubagentStop` and two
-     `classic.PermissionRequest` hooks (job watcher, scope modes) can refuse and have no catch.
-     None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
-     loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
-     answered, so each is a decision of its own and is left to #3655.
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
+     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
+     decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
+     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
+     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
+     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     pass, and fails with neither. A hook there that only watches needs no catch and passes with
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
+     hooks are still owed a catch, because pull requests open when the rule was written were
+     rewriting their files. They are listed inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
+     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
+     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
+     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
+     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
+     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
+     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
+     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
+     of the owed hooks loses the same hook in the same change.
+     What the check cannot see at these events, each of which reads to it as a hook that never
+     refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
+     under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
+     hook registered through `on` under another name, and a hook at any other classic event. Nor
+     can it see whether a mod's own catch refuses: a catch through `neverThrows` that answers
+     nothing is a pass with no reason given, and that mod's tests are what pin it.
+     The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
+     not answered is refused once ("Blocked: the job watcher could not check what background work
+     you still hold (it ran out of time), so this stop was refused, once. This is not a finding
+     that you hold any. ..."). The same agent's next stop is judged as any stop is where the hook
+     can judge it, and where it cannot judge that one either the stop goes ahead, said to the main
+     conversation, so a check that keeps failing never holds an agent for good. Once is kept in
+     `$.state` (`cutStops`, by agent id), never in the module, since a replaced hooks worker starts
+     the module afresh and a lost mark would refuse every stop. What is kept is a count that only
+     grows: the catch adds one each time it answers a stop (it refuses at an even count and lets
+     the stop go at an odd one), and a stop the hook judges adds one to an odd count, which ends
+     the run. A count that cannot be written lets the stop go ahead. Nothing prunes the counts:
+     the session's state keeps one small number for each agent whose stop was ever cut, and the
+     module one small record for each agent that ever stopped. An agent that never stops again
+     after its one unchecked refusal (it was killed, or the session ended) leaves its count odd,
+     so if that agent id is resumed and its first stop is cut, that stop goes ahead at once and
+     is said as the second of two. It is not keyed on
+     `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
+     hook failed is replayed, never refused. Each such block costs the subagent one more model
+     turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
+     quiet does: the main conversation reads it with its next tool result, and where it is idle
+     the notice starts a turn of its own, since the agent is gone with nobody having checked what
+     it left and a next tool call may never come.
+     **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
+     stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
+     after the catch has answered. With a flag for a mark they took the catch's mark off again
+     where they found work held, and the agent read the "refused, once" refusal three times
+     running (seen live, below). So the hook reads the count as it starts, and compares it again
+     in the same change of the stored value that would write it: once the catch has written, the
+     count has moved, and the lines write nothing. A count rather than a flag, because a flag set,
+     cleared and set again reads to a hook that hung through all three as never touched. The count
+     cannot help a hook starved of its first read, which then shows it the catch's own mark as one
+     that was there when the stop began, so the catch also tells the hook's run directly, in the
+     module (`stopRuns`): an agent's stops come one at a time and a catch is asked only after its
+     hook has started, so the agent's latest run when the catch starts is the one it answers for.
+     That is module memory by design: it carries nothing past the run it belongs to, and a catch
+     run by another copy of the module leaves the count to do the work. Lines that find their stop
+     answered before they decide refuse nothing, count no refusal against the agent and pass
+     nothing down; where the catch says it let the stop go ahead unchecked they tell the main
+     conversation what the agent held, or that it held nothing, which is the check the first
+     notice said was missing (with the count alone to go by they know the stop was answered, never
+     how, and say nothing). Left as it is: a hook that finishes
+     judging and takes the mark off in the instant before the cut, with its refusal for held work
+     not yet delivered, is followed by a catch that finds no mark and refuses, so that one agent
+     can read the unchecked refusal at two stops running. The stop is refused there as the hook
+     had decided, in the catch's words. Nothing in `$.state` can tell the catch which stop a write
+     belonged to, and the refusal count the hook keeps beside the mark is a second stored value,
+     so a cut that lands between the hook's last read of the mark and that write can still count
+     one refusal the agent never read.
+     Seen live on 2026-12-01 on Claude Code 2.1.333, in headless sessions on scratch copies of the
+     job watcher with one line added to make that hook sleep 11 s, loaded into a scratch HOME (load
+     average 24 to 113 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent
+     read the refusal saying "it ran out of time", and its second stop, cut the same way, went
+     ahead (3 of 3). The main conversation read the notice in the 1 of those runs where it made a
+     tool call afterwards. The same slowed copy of the code before this change let the subagent
+     stop with nothing said (1 of 1), and the copy that was not slowed answered in 70 ms and
+     refused nothing (1 of 1). At the second stop the engine's log still says the hook was
+     skipped, since a catch that answers nothing reads as the hook absent. The catch at a
+     permission prompt has not been cut live: it is read only in the test engine, with a hook
+     that throws.
+     The late lines, seen live the same day on 2.1.333 the same way. Before the count, with the
+     hook made to sleep 11 s and then find work held, the subagent read the "refused, once"
+     refusal at three stops running, its fourth stop went ahead, and the main conversation was
+     told "two stops running" (1 of 1, load 29). With the count and the catch telling the run
+     (load 9 to 13): the subagent read that refusal once and its second stop, cut again, went
+     ahead, the main conversation read the "two stops running" notice and then "finished checking
+     agent ... after its stop had gone ahead unchecked: it ended still holding background work it
+     started: probe-held (a probe)", and each late run logged "answered before its check
+     finished" one second after its cut (4 of 4: 3 with the sleep before the hook's first read,
+     which only the catch telling the run can hold, and 1 with it after). With the sleep at the
+     agent's first stop only, that stop was refused once by the catch and the next two by the
+     hook for the work it held, in the hook's words, and the fourth went ahead at the hook's own
+     bound of two, said as "ended still holding ... after its stop was refused 2 times" (1 of 1).
+     The job watcher's `classic.PermissionRequest` hook has its catch too (`promptCut`). It reads
+     the prompt with the hook's own reader (`promptOf`), so the two judge the same prompts: a
+     subagent's Bash command naming standard input's device path is denied ("the job watcher could
+     not check agent a1's command (it ran out of time). It names standard input's device path, and
+     a subagent's git command that reads that path is left waiting on a prompt nobody can answer,
+     so this prompt was denied unjudged rather than left waiting. For a git commit, write the
+     message to a file and pass -F <file>, or use -F - (claude-config#1765). Any other command
+     naming that path can be sent again as it is."; the catch cannot tell a commit from another
+     command that names the path, which the hook would have passed on), and every other prompt,
+     the main conversation's included, gets no answer from the catch, so it is shown as it would
+     have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
+     judges and Dan could have answered. Nothing is allowed there. On the path that passes a
+     prompt on, the hook's one engine call is a line to the debug log, and the test engine drops a
+     log line that fails rather than throwing it into the hook, so no test can make the hook fail
+     there: what the catch answers for those prompts is asked of `promptCut` directly (the job
+     watcher's `tests/cut.test.ts`), as `stopCut` is.
+     Is it live's `classic.Stop` hook passes when it is cut, by decision: it holds a turn only for
+     a card or a draft it read as owed, and a block on a guess costs a model turn and could hold a
+     sleeping worker. That is declared on the registration with the fifth catch, the declared pass
+     of mod-kit's `hooks/cutpass.ts`, `.catch(() => cutPasses('why'))`. It answers nothing, which
+     the engine reads as the hook absent, so the turn ends as the hooks beneath decided, asked once
+     (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
+     throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
+     `hold.ts`.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
