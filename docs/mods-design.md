@@ -1414,7 +1414,9 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   could be read (R3 in part). Where the words naming the recommended answer would put the
   sentence past the cut, the reason stands alone in the parenthesis, as it did before, and the
   answer recommended is shown by its mark among the answers only: with a reason of 80 characters
-  that is 38 files of these names. The sentence is asked only where Dan would read every
+  that is 38 files of these names. A reason for "Do not" then stands unlabeled in a question
+  about opening, and reads as a reason to open until that mark is seen. The sentence is asked
+  only where Dan would read every
   character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
   time, so that its limits of size hold each word and not the sentence: one word of more than
   1,500 characters is refused, longer than any path macOS takes). The lines are judged as one text (`askFault`), in which a line

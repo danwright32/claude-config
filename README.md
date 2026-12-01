@@ -11886,7 +11886,9 @@ parenthesis, and that winding down lets the branch start for these files only an
 like any other PR. That sentence shows none of the state lines and says nothing of "Do not". It
 is held to the 2,000 characters the dialog cuts a question at, about 38 files of ordinary names;
 where naming the recommended answer beside the reason would pass that, the reason stands alone
-and the answer is marked among the answers only. Past the cut with any reason the question is
+and the answer is marked among the answers only: a reason for "Do not" then stands unlabeled
+in a question about opening, and reads as a reason to open until that mark is seen. Past the
+cut with any reason the question is
 not asked. Nor is it asked, in lines or in the sentence, where a file's name holds markup that
 hides text (a tag, a link, a character code such as `&amp;`) or a character the dialog does not
 show as written: one that cannot be seen, or any space but the plain one, which macOS writes
@@ -11894,8 +11896,8 @@ show as written: one that cannot be seen, or any space but the plain one, which 
 refused in the sentence only: in lines it is asked about, and what follows the break stands on
 a line of its own among the lines read. The
 refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
-leaves the files uncommitted and ends the wait on them. On a detached head, or where the folder's branch could not
-be read, `leave_branch` covers no file, and the refusal says so: Dan turning winding down off is
+leaves the files uncommitted and ends the wait on them. On a detached head, or where the
+folder's branch could not be read, `leave_branch` covers no file, and the refusal says so: Dan turning winding down off is
 what is left. A question the dialog
 would still not show whole is not asked, and the session is told why, how many characters of its
 reason fit and the length at which any reason fits whatever its words, or that none does (how long
