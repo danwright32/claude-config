@@ -11868,8 +11868,9 @@ choice of neither answer: nothing is recorded, an earlier answer about that bran
 withdrawn, and the session is told he has not answered, with his words, so it answers him and asks
 again. A question that does not fit the dialog whole is tried with its folder's path cut to its
 end behind "..." (60 characters at most), then with each failed read's reason cut to its start as
-well (35 characters and "...", 38 in all), before any file goes unnamed; the branch name and the pull request number
-are never cut, and neither cut changes what an answer covers or records. Files whose names fit in
+well (35 characters and "...", 38 in all), before any file goes unnamed; the branch name and the
+pull request number are never cut, and neither cut changes what an answer covers or records. Files
+whose names fit in
 none of those forms are counted, not named, in the branch question and the pull request question:
 the state line says how many, and "Leave it as it is" says winding down does not wait while this
 session's uncommitted files, not named there, stay at that number or fewer (a sentence of two rows
