@@ -232,7 +232,28 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(cleanBranchSaid(risky)).toContain(' Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.')
     expect(cleanBranchSaid({ ...STATE, unpushed: 'not on GitHub' })).toContain(' Deleting it loses every commit on it, as none is on GitHub, unless that is saved first.')
     expect(cleanBranchSaid(STATE)).not.toContain('loses')
-    expect(leaveBranchSaid(risky, { files: ['notes.md'], unnamed: 0 })).toContain(' Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.')
+    expect(leaveBranchSaid(risky, { files: ['notes.md'], unnamed: 0 })).toContain(' This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.')
+  })
+
+  test('leave_branch, with a pull request: the files sentence says no wait was ended and no file asks again, since the finish check reads uncommitted files only while it holds no pull request for the session', () => {
+    for (const state of ['OPEN', 'MERGED', 'CLOSED'] as const) {
+      const s: BranchState = { ...STATE, uncommitted: ['notes.md', 'plan.md'], pr: { number: 40, state } }
+      const named = leaveBranchSaid(s, { files: ['notes.md', 'plan.md'], unnamed: 0 })
+      expect(named.endsWith(' This answer also leaves notes.md, plan.md uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.')).toBe(true)
+      const counted = leaveBranchSaid(s, { files: [], unnamed: 2 })
+      expect(
+        counted.endsWith(
+          " This answer also leaves 2 files this session wrote uncommitted, counted here and not named, as their names do not fit: winding down does not wait while no more than 2 of this session's files are uncommitted, and the answer covers no more than that.",
+        ),
+      ).toBe(true)
+      for (const said of [named, counted]) {
+        expect(said).not.toContain('asks again')
+        expect(said).not.toContain('stops waiting for')
+      }
+    }
+    expect(leaveBranchSaid({ ...STATE, uncommitted: ['a-name-too-long.md'] }, { files: [], unnamed: 1 })).toContain(
+      " This answer also leaves 1 file this session wrote uncommitted, counted here and not named, as its name does not fit: winding down does not wait while no more than 1 of this session's files is uncommitted, and the answer covers no more than that.",
+    )
   })
 
   // An answer's line never claims less loss than the state lines above it show.
@@ -320,7 +341,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
 
   test('leave_branch, where the pull request could not be read: leaving does not say the branch on GitHub is kept', () => {
     expect(leaveBranchSaid({ ...STATE, pr: NO_NETWORK }, { files: ['notes.md'], unnamed: 0 })).toBe(
-      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.',
+      'Leave it as it is: the branch and its worktree stay on this Mac. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read. This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.',
     )
   })
 
@@ -438,7 +459,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         '- Not pushed: 3 commits.',
         '- Pull request: none.',
         'Claude recommends "Clean it up": its work is merged and nothing is left on it.',
-        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. Winding down also stops waiting for notes.md to be committed, and any other file this session leaves uncommitted asks again.',
+        'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.',
         'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that. Deleting it loses the 1 file not committed and the 3 commits not pushed, unless that is saved first.',
       ].join('\n'),
     )
@@ -448,7 +469,7 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const many = Array.from({ length: 5 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
     const reason = 'x'.repeat(MAX_REASON)
     const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state: { ...STATE, uncommitted: many, unpushed: 3, pr: { number: 40, state: 'CLOSED' } }, own: [], recommend: 'Clean it up', reason })
-    expect('question' in d && d.question).toContain('- Not committed: 5 files, too many to name in this question.')
+    expect('question' in d && d.question).toContain('- Not committed: 5 files, whose names do not fit in this question.')
     const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
     expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units/)
   })
@@ -469,7 +490,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
       const files = short(n)
       const d = drawnFor({ ...STATE, uncommitted: files }, files)
       expect(shown(d.question)).toEqual(files)
-      expect(leaveLine(d.question)).toContain(` Winding down also stops waiting for ${files.join(', ')} to be committed, and any other file this session leaves uncommitted asks again.`)
+      expect(leaveLine(d.question)).toContain(` This answer also leaves ${files.join(', ')} uncommitted: winding down does not wait for ${n === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`)
       expect(d.question).not.toContain(' more')
       expect(d.leaves).toEqual({ files, unnamed: 0 })
     })
@@ -477,9 +498,9 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
   test('40 files that do not fit are counted in the state and in the answer, and the answer covers that number and no name', () => {
     const files = long(40)
     const d = drawnFor({ ...STATE, uncommitted: files }, files)
-    expect(d.question).toContain('- Not committed: 40 files, too many to name in this question.')
+    expect(d.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
     expect(leaveLine(d.question)).toContain(
-      ' Winding down also stops waiting for 40 files this session wrote to be committed, which this question counts and does not name, as the names do not fit: it asks again once more than 40 are uncommitted.',
+      " This answer also leaves 40 files this session wrote uncommitted, counted here and not named, as their names do not fit: winding down does not wait while no more than 40 of this session's files are uncommitted, and the answer covers no more than that.",
     )
     expect(d.question).not.toContain('file-number-')
     expect(d.leaves).toEqual({ files: [], unnamed: 40 })
@@ -505,7 +526,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
   test('only the files this session wrote are covered, each by its name', () => {
     const d = drawnFor({ ...STATE, uncommitted: ['a.md', 'b.md', 'c.md'] }, ['a.md', 'c.md'])
     expect(shown(d.question)).toEqual(['a.md', 'b.md', 'c.md'])
-    expect(leaveLine(d.question)).toContain(' Winding down also stops waiting for a.md, c.md to be committed, and any other file this session leaves uncommitted asks again.')
+    expect(leaveLine(d.question)).toContain(' This answer also leaves a.md, c.md uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.')
     expect(d.leaves).toEqual({ files: ['a.md', 'c.md'], unnamed: 0 })
   })
 
@@ -516,7 +537,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const unread = drawnFor({ ...STATE, uncommitted: { unread: 'no network' } }, ['notes.md'])
     expect(unread.leaves).toEqual({ files: [], unnamed: 0 })
     expect(unread.question).not.toContain('notes.md')
-    expect(unread.question).not.toContain('also stops waiting')
+    expect(unread.question).not.toContain('This answer also leaves')
   })
 
   test('the pull request question shows the commit a "Leave it open" answer is recorded against, and hands back that commit', () => {
@@ -542,7 +563,7 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     const fits = pr(short(6))
     expect('question' in fits && shown(fits.question)).toEqual(short(6))
     const not = pr(long(40))
-    expect('question' in not && not.question).toContain('- Not committed: 40 files, too many to name in this question.')
+    expect('question' in not && not.question).toContain('- Not committed: 40 files, whose names do not fit in this question.')
   })
 })
 

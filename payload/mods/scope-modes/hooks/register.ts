@@ -4946,8 +4946,10 @@ const askedWhileAsleep = async ($: EngineInterface, sleeping: SleepReading, ques
 // branch's repository and name: winding down then stops waiting for the branch to be deleted here or
 // a worktree on it to go, and, when this session's checkout is on it, for the files this session
 // left uncommitted there as he answered. The question names each of those files while the names fit
-// the dialog, and then any other file asks again; where they do not fit it says how many there are
-// and names none, and then only more files than that ask again. What is recorded is what the
+// the dialog, and his answer then covers no other file; where they do not fit it says how many there
+// are and names none, and his answer covers up to that many. The finish check waits on uncommitted
+// files only while it holds no pull request for the session, so the question says of them only that
+// winding down does not wait, never that a wait ends or that another file asks again. What is recorded is what the
 // question drew (branchasked.ts's Covers). The branch on GitHub is not covered: it holds no
 // checkout, so deleting it moves nobody's work. Any other answer withdraws an earlier one. Nothing
 // is asked while Dan is asleep (#841).
@@ -5782,7 +5784,7 @@ export const register: Register = on => {
     await $.tool.register({
       name: 'leave_branch',
       description:
-        "Ask Dan whether a branch stays as it is rather than being cleaned up while winding down: kept here, a worktree on it kept, and, when this session's checkout is on it, the files this session wrote that are uncommitted there left uncommitted. For when another session stands on it, or he has said to leave it. Only his \"Leave it as it is\" is recorded; a change to any other uncommitted file asks again, and the branch on GitHub is still deleted once its PR merges. Never call this to end a turn sooner. Pass recommend, the answer you recommend (\"Leave it as it is\" or \"Clean it up\"), and reason, why you recommend it: recommend cleaning up as readily as leaving. The tool reads the branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
+        "Ask Dan whether a branch stays as it is rather than being cleaned up while winding down: kept here, a worktree on it kept, and, when this session's checkout is on it, the files this session wrote that are uncommitted there left uncommitted. For when another session stands on it, or he has said to leave it. Only his \"Leave it as it is\" is recorded; it covers no uncommitted file beyond those his question showed, and the branch on GitHub is still deleted once its PR merges. Never call this to end a turn sooner. Pass recommend, the answer you recommend (\"Leave it as it is\" or \"Clean it up\"), and reason, why you recommend it: recommend cleaning up as readily as leaving. The tool reads the branch itself and shows Dan that state with what each answer does, so the reason need not describe the state. An answer in his own words is a choice of neither answer: answer what he wrote, then ask again.",
       inputSchema: {
         type: 'object',
         properties: {

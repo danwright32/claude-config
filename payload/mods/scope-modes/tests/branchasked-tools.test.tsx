@@ -147,7 +147,8 @@ const wroteFiles = async ($: $T, files: string[]) => {
 }
 const leaveAsk = (id = 'b1') => branchAsk({ recommend: 'Leave it as it is', reason: 'the notes are not finished' }, id)
 const LONG_NAMES = Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
-const COUNTED_LEAVE = ' Winding down also stops waiting for 40 files this session wrote to be committed, which this question counts and does not name, as the names do not fit: it asks again once more than 40 are uncommitted.'
+const COUNTED_LEAVE =
+  " This answer also leaves 40 files this session wrote uncommitted, counted here and not named, as their names do not fit: winding down does not wait while no more than 40 of this session's files are uncommitted, and the answer covers no more than that."
 
 for (const n of [1, 5, 6])
   test(`leave_branch names each of ${n} uncommitted files this session wrote, and records exactly the names it showed (#3966)`, withDeps, async ($, on) => {
@@ -158,7 +159,7 @@ for (const n of [1, 5, 6])
     expect(await call($ as never, leaveAsk())).toBe(`Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with ${files.join(', ')} uncommitted.`)
     const question = w.asked[0] as string
     expect(question).toContain(`\n- Not committed: ${n} file${n === 1 ? '' : 's'} (${files.join(', ')}).\n`)
-    expect(question).toContain(` Winding down also stops waiting for ${files.join(', ')} to be committed, and any other file this session leaves uncommitted asks again.`)
+    expect(question).toContain(` This answer also leaves ${files.join(', ')} uncommitted: winding down does not wait for ${n === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`)
     expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files, why: 'the notes are not finished' }])
     // A name the record holds is a name the question showed.
     expect((kept('leftBranch')[0] as { files: string[] }).files.filter(f => !question.includes(f))).toEqual([])
@@ -174,10 +175,10 @@ test('leave_branch counts 40 uncommitted files whose names do not fit, says they
   await start($ as never, clock)
   await wroteFiles($ as never, LONG_NAMES)
   expect(await call($ as never, leaveAsk())).toBe(
-    'Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with 40 files uncommitted that the question counted and did not name, so he is asked again once more than 40 are uncommitted.',
+    'Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with 40 files uncommitted that the question counted and did not name: his answer covers no more than 40.',
   )
   const question = w.asked[0] as string
-  expect(question).toContain('\n- Not committed: 40 files, too many to name in this question.\n')
+  expect(question).toContain('\n- Not committed: 40 files, whose names do not fit in this question.\n')
   expect(question).toContain(COUNTED_LEAVE)
   expect(question).not.toContain('file-number-')
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: [], unnamed: 40, why: 'the notes are not finished' }])
@@ -203,7 +204,7 @@ test("leave_branch covers only the files this session wrote, each by its name, w
   await call($ as never, leaveAsk())
   const question = w.asked[0] as string
   expect(question).toContain('\n- Not committed: 2 files (mine.md, theirs.md).\n')
-  expect(question).toContain(' Winding down also stops waiting for mine.md to be committed, and any other file this session leaves uncommitted asks again.')
+  expect(question).toContain(' This answer also leaves mine.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.')
   expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files: ['mine.md'], why: 'the notes are not finished' }])
 })
 

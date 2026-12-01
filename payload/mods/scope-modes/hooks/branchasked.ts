@@ -178,7 +178,7 @@ const uncommittedLine = (s: BranchState, names: boolean): string =>
   `- Not committed: ${
     isUnread(s.uncommitted) ? notRead(s.uncommitted)
     : !s.uncommitted.length ? 'nothing'
-    : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : ', too many to name in this question'}`
+    : `${count(s.uncommitted.length, 'file', 'files')}${names ? ` (${s.uncommitted.join(', ')})` : `, whose ${s.uncommitted.length === 1 ? 'name does' : 'names do'} not fit in this question`}`
   }.`
 const unpushedLine = (s: BranchState): string =>
   `- Not pushed: ${
@@ -262,7 +262,7 @@ const COVERS_NOTHING: Covers = { files: [], unnamed: 0 }
 /** What the session is told his answer covers of the uncommitted files. */
 export const coversSaid = (c: Covers): string =>
   c.files.length ? `, with ${c.files.join(', ')} uncommitted`
-  : c.unnamed ? `, with ${count(c.unnamed, 'file', 'files')} uncommitted that the question counted and did not name, so he is asked again once more than ${c.unnamed} are uncommitted`
+  : c.unnamed ? `, with ${count(c.unnamed, 'file', 'files')} uncommitted that the question counted and did not name: his answer covers no more than ${c.unnamed}`
   : ''
 
 // ---- leave_branch ----
@@ -302,12 +302,17 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING)
     : s.mainFolder ? `the branch stays on this Mac, and ${String(s.worktree)} stays on it`
     : isUnread(s.worktree) ? 'the branch stays on this Mac, with any worktree on it'
     : `the branch${hasWorktree(s) ? ' and its worktree stay' : ' stays'} on this Mac`
-  // The rule each sentence states is the one the finish check applies to what is recorded: names by name, a number by number.
+  // Each sentence states the rule the finish check applies to what is recorded, names by name and a
+  // number by number, and only the half of it that holds with or without a pull request: the finish
+  // check waits on uncommitted files only while it holds no pull request for the session, so no
+  // sentence says a wait is ended or that another file asks again.
+  const one = covers.unnamed === 1
   const covered =
-    covers.files.length ? ` Winding down also stops waiting for ${covers.files.join(', ')} to be committed, and any other file this session leaves uncommitted asks again.`
-    : covers.unnamed
-      ? ` Winding down also stops waiting for ${count(covers.unnamed, 'file', 'files')} this session wrote to be committed, which this question counts and does not name, as the names do not fit: it asks again once more than ${covers.unnamed} are uncommitted.`
-      : ''
+    covers.files.length
+      ? ` This answer also leaves ${covers.files.join(', ')} uncommitted: winding down does not wait for ${covers.files.length === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`
+      : covers.unnamed
+        ? ` This answer also leaves ${count(covers.unnamed, 'file', 'files')} this session wrote uncommitted, counted here and not named, as ${one ? 'its name does' : 'their names do'} not fit: winding down does not wait while no more than ${covers.unnamed} of this session's files ${one ? 'is' : 'are'} uncommitted, and the answer covers no more than that.`
+        : ''
   if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read.${covered}`
   if (pr?.state === 'MERGED')
     return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
