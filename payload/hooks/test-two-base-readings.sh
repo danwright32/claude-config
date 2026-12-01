@@ -142,6 +142,9 @@ for h in $HOOKS; do
   [ -z "$(names_in "$h")" ] || via="$h"
   for n in $libs; do
     [ "$n" != "$TWO" ] || continue
+    # A library the merge helper sources that names one has failed by name in section 1, and
+    # would fail here once more for every hook that sources it.
+    case "$WALK" in *" $n "*) continue ;; esac
     [ -z "$(names_in "lib/$n")" ] || { via="${via:+$via and }lib/$n"; THROUGH="$THROUGH $n"; }
   done
   [ -n "$via" ] || continue
