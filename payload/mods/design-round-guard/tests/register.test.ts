@@ -1048,7 +1048,7 @@ test('#3990: a git move after eval and a double dash is held like the move after
 // The shell reads a `$'...'` word for itself, and mod-kit hands it on with its `$` and without its
 // quotes, so the text eval or rtk err runs is not the text the guard reads: `eval $'git merge x'`
 // merged in zsh 5.9 and bash 3.2 and was read as a program named `$git`.
-const TEXT_UNREAD_3990 = ["it could not: ", "the shell works out as it runs", 'Write the git command plainly, as its own command', 'Nothing is asked of Dan for this.']
+const TEXT_UNREAD_3990 = ["it could not: ", "the shell works out as it runs", 'Write the command the text runs plainly, as its own command', 'Nothing is asked of Dan for this.']
 test('#3990: a git command in a dollar quoted word handed to eval or rtk err is held as text the guard could not read', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   knows(w, 'other-branch', C1)
@@ -1088,6 +1088,11 @@ test('#3990: a git command in a dollar quoted word handed to eval or rtk err is 
   expect(w.ran).toEqual([])
   expect(w.cards).toEqual([])
   expect(w.gitRuns).toEqual([])
+  // Beside the end of a quoted word that closes on a dollar, a value the shell fills in is held
+  // too, and is not called a dollar quoted word or what a command prints.
+  const filled = refusalOf(await call($, { tool: 'Bash', command: 'grep \'x$\' f.txt; eval "$HOME/bin/deploy.sh --from git"' }))
+  expect(filled).toContain("(`$HOME/bin/deploy.sh`: it holds a `$`, which may begin a $'...' word or a value the shell fills in, and the guard cannot tell which here)")
+  expect(filled).not.toContain('what a command prints')
   // One step short: a dollar quoted word that names no git runs, and so does text that names git
   // beside a `$'` that is the end of a quoted word and no dollar quote, beside a dollar quoted
   // word that is no command word, and behind a value the shell fills in with no such word near.
@@ -1136,6 +1141,12 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
   expect(w.ran).toEqual([])
   expect(w.cards).toEqual([])
   expect(w.gitRuns).toEqual([])
+  // The refusal says which kind of word it is, and its way on names no git command where the
+  // text runs none (a script found through git).
+  const script = refusalOf(await call($, { tool: 'Bash', command: 'eval "$(git rev-parse --show-toplevel)/run.sh"' }))
+  expect(script).toContain('(`$(git rev-parse --show-toplevel)/run.sh`: it holds what a command prints)')
+  expect(script).not.toContain("a $'...' word")
+  expect(script).not.toContain('Write the git command')
   // One step short: a substitution whose text names no git runs, and so does one that only fills
   // in a word of a git command that is no move, or a later word of a command that is no git.
   const runs = ['eval "$(ssh-agent -s)"', 'eval "$(direnv hook zsh)"', 'eval "$(/opt/homebrew/bin/brew shellenv)"', 'eval `ssh-agent -s`', 'rtk err "$(echo npm test)"', 'eval "git log --since=$(date +%F)"', 'rtk err git log --since="$(date +%F)"', 'eval "./run-$(uname).sh --fast"', 'eval "echo c$(echo x) git"']
@@ -1197,6 +1208,29 @@ test("#3990: a worked out word behind a further wrapper in eval's or rtk's text 
   expect(refusalOf(await call($, { tool: 'Bash', command: 'eval "noglob $(echo git merge other-branch)"' }))).toContain('for `eval noglob $(echo git merge other-branch)` it could not: eval runs')
   expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err noglob "$(echo git merge other-branch)"' }))).toContain('for `rtk err noglob $(echo git merge other-branch)` it could not: rtk err hands')
   expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err rtk err noglob "$(echo git merge other-branch)"' }))).toContain('for `rtk err rtk err noglob $(echo git merge other-branch)` it could not: rtk err hands')
+  // A redirect before the command word in that text: mod-kit names the redirect as the program,
+  // so the command after it is not read (merged, zsh 5.9 and bash 3.2; behind noglob, zsh 5.9).
+  const past: string[] = []
+  for (const command of [
+    'eval ">/dev/null $(echo git merge other-branch)"',
+    'eval "2>&1 $(echo git merge other-branch)"',
+    "eval '<cmd.txt $(echo git merge other-branch)'",
+    'eval ">out git merge other-branch"',
+    'eval "2>err git merge other-branch"',
+    'eval "&>out git merge other-branch"',
+    'eval "{fd}>out git merge other-branch"',
+    'eval "x=1 >out git merge other-branch"',
+    'eval "git status; >out git merge other-branch"',
+    'eval "noglob >/dev/null $(echo git merge other-branch)"',
+    'eval "noglob >out git merge other-branch"',
+    'rtk err ">/dev/null $(echo git merge other-branch)"',
+    "rtk err '>/dev/null' git merge other-branch",
+  ]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!['it could not: ', 'and that text names git and holds a command that begins with a redirect (`', 'which the guard does not read past', 'Write the command the text runs plainly', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) past.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(past).toEqual([])
+  expect(w.ran).toEqual([])
   // One step short: the same wrappers run where the text names no git, where the worked out word
   // only fills in a word of a command that is no move, and where no eval or rtk hands the text to
   // a shell (zsh 5.9 takes the quoted substitution as one word and finds no program of that name).
@@ -1210,6 +1244,11 @@ test("#3990: a worked out word behind a further wrapper in eval's or rtk's text 
     'eval "builtin echo $(git rev-parse --short HEAD)"',
     'rtk err noglob echo "$(git status --short)"',
     'noglob "$(echo git merge other-branch)"',
+    // A redirect that begins a command of its own, or comes after the command word.
+    'eval "> out.txt; git status"',
+    'eval "echo hi >out; git status"',
+    'eval "git status >out"',
+    'rtk err ">/dev/null npm test"',
   ]
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
@@ -1231,6 +1270,9 @@ test('#3990: a refusal names an unknown word as unknown, quotes the whole comman
   const shl = refusalOf(await call($, { tool: 'Bash', command: 'git shl' }))
   expect(shl).toContain(`git's settings make shl a shell command that holds \`git lg\`, ${UNKNOWN}.`)
   expect(shl).not.toContain('may move committed work')
+  // A shell alias whose text hands eval what a command prints is held for the text eval could not be read into.
+  w.gitSays['/w/slate config --get alias.shx'] = '!eval "$(echo git merge other-branch)"\n'
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git shx' }))).toContain("git's settings make shx a shell command that holds `eval $(echo git merge other-branch)`, a git command that may move committed work.")
   // A move in the text is still called one.
   expect(refusalOf(await call($, { tool: 'Bash', command: 'eval git merge other-branch' }))).toContain('that text holds `git merge other-branch`, a git command that may move committed work')
   const deep = refusalOf(await call($, { tool: 'Bash', command: `${'rtk err '.repeat(7)}git merge other-branch` }))

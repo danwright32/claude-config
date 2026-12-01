@@ -86,6 +86,7 @@ import {
   EVAL_MOVE_REMEDY,
   mayDollarQuote,
   workedOutWord,
+  redirectFirst,
   textUnread,
   TEXT_UNREAD_REMEDY,
   mayBeAlias,
@@ -816,7 +817,8 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // that may change what a later move brings in, and carries what its text holds (`evals`): the shell
 // reads that text again after filling in its values, so a move in it is held, never judged. Text
 // eval or rtk hands to a shell that names git behind a first word the shell works out as it runs
-// (rules.ts workedOutWord) is kept and marked `unreadText`, which holds it: `dollarQuote` is whether
+// (rules.ts workedOutWord), or in a command that begins with a redirect (rules.ts redirectFirst),
+// is kept and marked `unreadText`, which holds it: `dollarQuote` is whether
 // the call's own text, or the text handed over at this depth or above it, may hold a `$'...'`
 // word, which the words mod-kit gives no longer show. That
 // shell works out every word of the text, so the same holds for a first word found behind a
@@ -825,7 +827,7 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // holds such a command takes the mark itself, so the refusal quotes the command as it was written
 // and says the text was not read, never that it holds a move. The marks are named apart from every
 // field mod-kit gives a command, which the spread carries along.
-type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string } }
+type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string; redirect?: true } }
 const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], dollarQuote: boolean, depth = 0, inText?: string): Promise<Reread[]> => {
   const out: Reread[] = []
   for (const c of commands) {
@@ -847,6 +849,11 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
       const word = inner.map(r => workedOutWord(r.words[0], quoted)).find(w => w !== undefined)
       if (word !== undefined) {
         out.push({ ...c, unreadText: { runner, word } })
+        continue
+      }
+      const redirect = inner.map(r => redirectFirst(r.words)).find(w => w !== undefined)
+      if (redirect !== undefined) {
+        out.push({ ...c, unreadText: { runner, word: redirect, redirect: true } })
         continue
       }
     }
@@ -1014,7 +1021,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     }
     if (c.unreadText) {
       const said = wholeSaid(c)
-      targets.push({ word: said, unread: textUnread(c.unreadText.runner, c.unreadText.word), move: { said, remedy: TEXT_UNREAD_REMEDY } })
+      targets.push({ word: said, unread: textUnread(c.unreadText.runner, c.unreadText.word, c.unreadText.redirect), move: { said, remedy: TEXT_UNREAD_REMEDY } })
       continue
     }
     if (c.evals) {

@@ -6036,9 +6036,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   - zsh's `repeat 1 git merge x`, and `script -q /dev/null git merge x`.
   - git's own low level commands that move work (`git merge-octopus x`, `git merge-recursive`,
     `git subtree pull`, `git read-tree -m -u`, `git checkout-index`) are not read as moves, here
-    or on main. Before the list of git's own commands was completed, the ones it lacked were held
-    after a command that is no read, as words the guard did not know; they now run there as they
-    do alone. What each brings in was not measured.
+    or on main. They run after a command that is no read as they do alone. What each brings in
+    was not measured.
   - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
     git takes the alias (measured with `ZZ=version`, which printed git's version; the merge
     itself was not run), and mod-kit's git reader takes the value for the
@@ -6047,8 +6046,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git $AL x`, `zsh -c "$CMD"`.
   - a command substitution standing for the command with no eval or rtk around it:
     `noglob $(echo git merge x)` with no quotes, which zsh 5.9 splits into words and merged
-    (measured at this head, not on main). The hold on a worked out word is for text eval or rtk
-    hands to a shell.
+    (measured with real git). The hold on a worked out word is for text eval or rtk hands to a
+    shell.
   - a redirect before the command word (`>out git merge x`, `noglob 2>&1 git merge x`), which
     waits for pull request 3737.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an

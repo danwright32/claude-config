@@ -5328,10 +5328,30 @@ export const mayDollarQuote = (text: string): boolean => /\$['"]/.test(text)
 export const workedOutWord = (first: string | undefined, dollarQuote: boolean): string | undefined =>
   first !== undefined && (first.includes('$(') || first.includes('`') || (dollarQuote && first.includes('$'))) ? first : undefined
 
-/** Why text that names git behind such a word is held (#3990), by who runs the text, and the way on. */
-export const textUnread = (runner: string, word: string): string =>
-  `${runner === 'eval' ? 'eval runs its words as text' : `${runner} hands its words to a new shell as text`}, and that text names git behind a word the shell works out as it runs (\`${word}\`: a $'...' word, or what a command prints), so the guard could not read which command it runs`
-export const TEXT_UNREAD_REMEDY = "Write the git command plainly, as its own command, with no eval or rtk in front and no $'...' word or command output standing for it, and the guard reads it then."
+/**
+ * The redirect a command in the text eval or rtk hands to a shell begins with (#3990), where the
+ * command goes on to name git or a word the shell fills in or works out: mod-kit names the
+ * redirect as the program, so the guard does not read the command after it. Undefined for a
+ * command that begins with none, and for one whose later words hold neither.
+ */
+export const redirectFirst = (words: readonly string[]): string | undefined => {
+  const first = words[0] ?? ''
+  const begins = /^(?:\d*|&)[<>]/.test(first) || (/^\{\w+\}$/.test(first) && /^[<>]/.test(words[1] ?? ''))
+  return begins && words.slice(1).some(w => w.split('/').pop() === 'git' || w.includes('$') || w.includes('`')) ? first : undefined
+}
+
+/**
+ * Why text that names git behind such a word or redirect is held (#3990), by who runs the text,
+ * and the way on. It says of the word only what the guard read: that it holds what a command
+ * prints, or a `$` the guard cannot tell a `$'...'` word from a value the shell fills in by.
+ */
+export const textUnread = (runner: string, word: string, redirect = false): string => {
+  const runs = runner === 'eval' ? 'eval runs its words as text' : `${runner} hands its words to a new shell as text`
+  if (redirect) return `${runs}, and that text names git and holds a command that begins with a redirect (\`${word}\`), which the guard does not read past, so it could not read which command that is`
+  const kind = word.includes('$(') || word.includes('`') ? 'it holds what a command prints' : "it holds a `$`, which may begin a $'...' word or a value the shell fills in, and the guard cannot tell which here"
+  return `${runs}, and that text names git behind a word the shell works out as it runs (\`${word}\`: ${kind}), so the guard could not read which command it runs`
+}
+export const TEXT_UNREAD_REMEDY = "Write the command the text runs plainly, as its own command, with no eval or rtk in front and no $'...' word or command output standing for a word of it, and the guard reads it then."
 
 // #3990: the commands git ships, as git 2.51.1 lists them (`git --list-cmds=main,nohelpers`), but
 // for the one the check that no mod keeps its own branch reader forbids in a mod's code. git runs
@@ -5489,7 +5509,7 @@ const NO_FILE_TARGETS: ReadonlySet<string> = new Set(['/dev/null', '/dev/stdout'
  * (`echo '>' x`) reads the same, which holds more and passes nothing.
  */
 export const writesThroughRedirect = (words: readonly string[]): boolean => words.some((w, i) => /^(?:\d*|&)(?:>>?&?\|?|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? ''))
-export const ALIAS_REMEDY ="Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
+export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
 export const RUNS_BEHIND_MAX = 6
