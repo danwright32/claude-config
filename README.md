@@ -12036,11 +12036,12 @@ the merged PR's stated next step, else the issue's last comment; the note, the `
 and the refusal tell Claude to do it and never to ask Dan whether to turn winding down off or close
 the issue unfinished, since only new work is refused (#1812, after a session held by #1765 offered
 Dan exactly those two ways out). A PR stays open only on Dan's own answer to the `leave_pr_open`
-tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open (why)?" with
-Leave it open or Merge it, and records only his Leave it open, against the repository, number and
-that head; winding down then lists the PR as left open by his choice (in the turn end refusal and
-the finish toast) rather than as outstanding, and a push after his answer makes it outstanding again
-until he is asked again. A PR closed without merging (#1033) is outstanding until it is merged or
+tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open, or merge it?"
+with Leave it open or Merge it, and records only his Leave it open, against the repository, number
+and that head; winding down then lists the PR as left open by his choice (in the turn end refusal
+and the finish toast) rather than as outstanding, and a push after his answer makes it outstanding
+again until he is asked again.
+A PR closed without merging (#1033) is outstanding until it is merged or
 Dan chooses to leave it closed, and since Dan would rather merge it (#1767: "I'd always prefer to
 merge it unless we're never going to merge it"), the refusal tells Claude to reopen it (`gh pr
 reopen`) and finish it. He is asked only on a recorded reason it will never merge: its closing
@@ -12055,9 +12056,10 @@ shared polling budget (#1482) and is asked once a session; one that fails is ask
 minute's check or a turn end only after a minute, then the polling library's doubled wait up to ten
 minutes while it keeps failing, while `leave_pr_open` asks it again at once (#1777). Only then does
 the same tool ask "Leave PR #N in owner/name closed without merging, as its closing comment names
-PR #M ("the comment")?" with Leave it closed or Reopen it, and with no recorded reason it asks
-nothing and says to reopen and finish the PR. It records only his Leave it closed, by repository and
-number with no head (a closed PR merges nothing until reopened), with that reason; winding down then
+PR #M ("the comment"), or reopen it?" with Leave it closed or Reopen it, and with no recorded reason
+it asks nothing and says to reopen and finish the PR.
+It records only his Leave it closed, by repository and number with no head (a closed PR merges
+nothing until reopened), with that reason; winding down then
 lists it as left closed by his choice, and once reopened it is an open PR again, outstanding until
 merged. One answer is kept per PR, so a later one replaces it, and none settles another PR. A closed
 PR whose work merged in another PR is never settled without his answer, since GitHub records no link
@@ -12097,19 +12099,97 @@ branch is the session's own only once it or one of its agents created
 it, committed to it or pushed it (#1074); a branch the checkout merely sat on (a shared primary
 checkout, say) has no PR or cleanup of the session's to finish, and only its uncommitted work
 counts, as on the default branch. The `leave_branch` tool asks Dan "Leave the branch X in owner/name
-as it is (why)?" with Leave it as it is or Clean it up, and records only the first, by repository
-and branch: winding down then stops waiting for that branch to be deleted here or a worktree on it
-to go, and for the uncommitted files his question named, while a change to any other file asks again
-and the branch on GitHub is still deleted. On the session's own branch with no PR, his answer
-settles the question of its PR too (#2533). So does the branch being gone both here and from
+as it is, or clean it up?" with Leave it as it is or Clean it up, and records only the first, by
+repository and branch: winding down then stops waiting for that branch to be deleted here or a
+worktree on it to go, and does not wait for the uncommitted files his question showed (each by name
+while the names fit the question, and by their number alone where they do not), while his answer
+covers no other file and the branch on GitHub is still deleted.
+On the session's own branch with no PR, his answer settles the question of its PR too (#2533).
+So does the branch being gone both here and from
 GitHub, which leaves nothing to put in a PR, and a branch the session pushed into another by
 refspec (`git push origin HEAD:fix-pr` from `fix-local`, recorded as `pushedInto` in its state) is
 finished by that other branch's PR when it has none of its own, while `fix-local` still existing
 here holds as any merged PR's branch does. Uncommitted work is named by its files, and a branch to
-commit it starts only on Dan's answer to `open_cleanup_branch` (#1051), which names the files git
-status lists and records only his Open it: that branch may then start once, by `git switch -c` or
-`git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
-refused. GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
+commit it starts only on Dan's answer to `open_cleanup_branch` (#1051), which names every file git
+status lists that this session wrote (or is not asked), is not asked about a name a branch on this
+Mac already has, and records only his Open it: that branch may then start once, by `git switch -c`
+or `git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
+refused. Each of these three questions (`leave_pr_open`, `leave_branch`, `open_cleanup_branch`) is
+asked only with the session's recommendation (#3966, after one of them took Dan three rounds on
+2026-11-30, two answered in his own words): the call passes `recommend`, one of the question's own
+answers, and `reason`, at most 160 characters, and a call without them is refused in words that
+say what to pass, so cleaning up or merging is recommended as readily as leaving. The question
+shows the state the tool read itself from git and GitHub when it was asked, never the call's account
+of it (whether the branch is on this Mac and where it is checked out, the files not committed, the
+commits not pushed, the commits GitHub's copy of the branch has that the branch here lacks, the
+pull request and its state, and a fact that could not be read said as not read, never as nothing,
+with the reason: where git or gh failed, the first line of its words cut at 80 characters, or
+"exit N" where it said nothing), then the recommended
+answer with its reason, then one line per answer saying what it does to the branch on this Mac,
+its worktree and the branch on GitHub, and what deleting the branch in either place loses. What
+deleting it on GitHub loses is said once, in the state, as "what only it holds" (never every
+commit counted, since some can be on another branch too), and the answers say "with the loss said
+above". GitHub's
+commits are counted only where they are on this Mac; where they are not, the question says "at
+least one commit" of them. A branch GitHub was not asked for is said to stay or be deleted there
+"if it is there". Beside a pull request that is open, or closed without
+merging, "Leave it as it is" says what stays on this Mac and that the pull request's merge may
+still delete the branch on GitHub. The
+recommended answer is drawn first and marked "(Recommended)". An answer in Dan's own words is a
+choice of neither answer: nothing is recorded, an earlier answer about that branch or PR is
+withdrawn, and the session is told he has not answered, with his words, so it answers him and asks
+again. A question that does not fit the dialog whole is tried with its folder's path cut to its
+end behind "..." (60 characters at most), then with each failed read's reason cut to its start as
+well (35 characters and "...", 38 in all), before any file goes unnamed; the branch name and the
+pull request number are never cut, and neither cut changes what an answer covers or records. Files
+whose names fit in
+none of those forms are counted, not named, in the branch question and the pull request question:
+the state line says how many files are uncommitted, and "Leave it as it is" gives the number of
+them this session wrote, which is smaller where another session's files are uncommitted there
+too: winding down does not wait on this session's files, not named there, while that many or
+fewer are uncommitted (a sentence of two rows at most, so the number of files does not decide
+whether those two questions are asked). The
+cleanup question names every file and counts none. In lines, with the state it read, it takes a
+reason of 80 characters up to 9 files of ordinary names in the main folder and 8 in a worktree
+(5 and 4 where neither its folder's branch nor the new branch could be read), and a shorter
+reason with one file more. Past that it is asked in one sentence, as it was before these
+questions were drawn in lines: the branch, every file, the recommendation and its reason in a
+parenthesis, and that winding down lets the branch start for these files only and finishes it
+like any other PR. That sentence shows none of the state lines and says nothing of "Do not". It
+is held to the 2,000 characters the dialog cuts a question at, about 38 files of ordinary names;
+where naming the recommended answer beside the reason would pass that, the reason stands alone
+and the answer is marked among the answers only: a reason for "Do not" then stands unlabeled
+in a question about opening, and reads as a reason to open until that mark is seen. Past the
+cut with any reason the question is
+not asked. A file's name is never why: one that holds a line break, markup that hides text (a
+tag, a link, a character code such as `&amp;`, between backticks or not) or a character the
+dialog does not show as written (one that cannot be seen, or any space but the plain one, which
+macOS writes (U+202F) before AM or PM in the name it gives a screenshot) is asked about like
+any other, in lines and in the sentence. It is shown in double quotes, quoted the way git
+quotes a name, each such character behind a backslash as a letter or the octal of its bytes:
+that screenshot reads `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`, and a name with
+a line break `"notes\ndraft.md"`. A name that holds a double quote or a backslash is quoted
+the same way, so a file whose own name is spelled like the quoted form of another is never
+shown as that other file. So is a name that starts or ends with a plain space, or is nothing
+else, so that the quotes show where it starts and ends (`"trail.md "`). `git status` prints
+both of those kinds in double quotes too. The question then says once that a name in double
+quotes holds a character that might not show as written, or starts or ends with a space where
+one does, and what is recorded is the file's real name. The backslashes and that sentence
+take room: with one such name among ordinary ones the lines take a reason of 80 up to 7 or 8
+files in the main folder (6 or 7 in a worktree), and
+the sentence holds 35 or 36 files where it holds 38 of ordinary names. The
+refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
+leaves the files uncommitted and ends the wait on them. On a detached head, or where the
+folder's branch could not be read, `leave_branch` covers no file, and the refusal says so: Dan
+turning winding down off is what is left. A question the dialog
+would still not show whole is not asked, and the session is told why, how many characters of its
+reason fit and the length at which any reason fits whatever its words, or that none does (how long
+a reason fits depends on the names' lengths, measured
+by the rows under "the questions fit the dialog at the lengths of real names" in
+`tests/branchasked.test.ts`); while
+he is asleep the question is noted in one line with the recommendation. The turn end refusal names
+each tool with "with the answer you recommend and why". The rules are in `hooks/branchasked.ts`.
+GitHub is asked only about what can still change (#1037): a turn end reads afresh, the
 minute's check asks again about a PR once a wait has passed that starts at a minute and doubles to
 ten while its answer has not moved (the doubling is the one polling policy's,
 `hooks/lib/gh-poll.sh`, within winding down's own ten minutes, and each read takes a look from the

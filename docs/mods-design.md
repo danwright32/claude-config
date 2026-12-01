@@ -1314,8 +1314,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   and he chose both times to leave a partner repository's PR for its reviewer, and winding down
   still refused every turn end. The one way a PR stays open is Dan's own answer to the mod's
   `leave_pr_open` tool, never a reading of anything else: it reads the PR's head commit first, asks
-  "Leave PR #N in owner/name open (why)? Winding down stops waiting on it until it is pushed to
-  again." with Leave it open or Merge it, and records only his Leave it open, as `leftOpen` (the
+  "Leave PR #N in owner/name open, or merge it?" (the question as #3966 below draws it) with Leave
+  it open or Merge it, and records only his Leave it open, as `leftOpen` (the
   repository, number, that head and why). The finish check matches each PR it reads against that
   record by repository and number and compares its head: the same head is settled, said apart as
   "Left open by Dan's choice" in the turn end refusal and the finish toast; a new head is
@@ -1385,17 +1385,18 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   sat on is read as the default branch is: no PR is looked up for it, its branch and worktree are
   not asked to go, its uncommitted work still counts, and the check follows the session onto a
   branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch X in owner/name as
-  it is (why)?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
+  it is, or clean it up?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
   branch, and settles the branch here and a worktree on it, and the uncommitted files the question
-  named when the session's checkout is on it; a change to any other file asks again, as a push asks
-  again about a PR left open. The branch on GitHub is not covered, since it holds no checkout. The
+  showed when the session's checkout is on it; it covers no other file, as an answer about a PR left
+  open covers no later push. The branch on GitHub is not covered, since it holds no checkout. The
   turn end refusal and the finish toast list it as left as it is by his choice.
 - A branch for cleanup that finishing needs (#1051). On 2026-10-09 the claude-config checkout held
   one line a monthly job had appended to a committed record; winding down counted it as unfinished
   and refused the branch to commit it on, so it could finish only with Dan turning it off ("we
   should probably have a bypass for situations like this"). Uncommitted work is now named by its
   files, the refusal naming both ways out. The `open_cleanup_branch` tool asks Dan "Open the branch
-  X to commit <every file git status names> (why)?" with Open it or Do not, only while winding down
+  X to commit N files this session wrote, or not?", naming every one of those files below it, with
+  Open it or Do not, only while winding down
   and only when something is uncommitted, and records only Open it, with the checkout and the files.
   That branch may then start once, by `git switch -c` or `git checkout -b` (which carry the changes
   onto it; `git branch` and a new worktree leave them behind, so stay refused), while nothing
@@ -1403,6 +1404,178 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   is used up, and the start toasted, only once the checkout is on that branch after the call ran, so
   a call refused beneath this mod or a switch that failed keeps it. Any other branch is refused as
   before, and one he agreed to with other files changed since is refused naming them.
+- The three questions carry a recommendation and say what each answer does (#3966). On 2026-11-30
+  `leave_branch` asked Dan about a branch that was committed and pushed, with no pull request. The
+  question had no place for a recommendation (its one free text was worded as the reason for
+  leaving), did not say what state the branch was in and did not say what either answer does, so it
+  took him three rounds, two of them answered in his own words ("you should give me a
+  recommendation", "can you commit it without merging to main?"). `leave_pr_open`, `leave_branch`
+  and `open_cleanup_branch` now ask through one module, `hooks/branchasked.ts`. A call passes
+  `recommend`, one of the question's own answers, and `reason` (at most 160 characters); a call
+  without them is refused in words that say what to pass, the stricter of the issue's two choices,
+  so a question never reaches him without one. The tool reads the state itself when it asks (git
+  for the branch on this Mac, its worktree, its uncommitted files and the commits GitHub lacks,
+  asked of GitHub and never of the last fetch; GitHub for the pull request, since a squash merge
+  leaves a merged branch no ancestor of main), and a fact it could not read is said as not read,
+  never as nothing. Each answer's line is worded from that state by the rules the finish check
+  applies, so it names what is deleted and where. The dialog draws a mod's answers with no
+  description under them, so those lines are in the question, and the recommended answer is drawn
+  first with "(Recommended)" in its label. An answer in his own words is a choice of neither
+  answer: it still withdraws an earlier answer (the stricter side for the finish check), and the
+  session is told he has not answered, with his words, where it was once told he "did not choose",
+  which read as a no. Each question hands back, with its text, what its answer records (the files
+  "Leave it as it is" covers, the commit "Leave it open" stands at, the files "Open it" carries),
+  and the tool records that and keeps no list of its own, so a record holds nothing the question
+  did not show. The branch and pull request questions name every uncommitted file while the names
+  fit the dialog's limits. The branch question names them in the state line and again in the leave
+  answer; where that does not fit and every file named is one the answer covers, it names them in
+  the state line alone and the answer says "those N files"; where no naming fits, both it and the
+  pull request question say how many files there are and name none, and a leave answer then
+  records that number and no name, so up to that many of the session's files may stay uncommitted.
+  The cleanup question always names every file, or is not asked: its answer lets a branch carry
+  those files. It is also not asked about a name a branch on this Mac already has, which git
+  cannot make a new branch under. Any question that still does not fit is not asked. No answer
+  that leaves something says a wait ends or goes on, and "Leave it as it is" says Claude "may"
+  still delete a merged branch on GitHub: what winding down waits on depends on whether the
+  branch or pull request is the session's own, which the state the question reads does not hold
+  (it waits on nothing of another session's branch, and reads no uncommitted file beside a pull
+  request of the session's). So those answers say that winding down does not wait, and what the
+  answer does not cover (another file, a later push, the pull request reopened). Beside a pull
+  request that is open, or closed without merging, "Leave it as it is" says what stays on this Mac
+  and that it settles nothing about the pull request, whose merge may still delete the branch on
+  GitHub: it never says nothing is deleted there, which holds only of a branch that is not the
+  session's. A branch and GitHub's copy of it that differ are told apart four ways: only this Mac
+  ahead, only GitHub ahead, both, and not known. Where GitHub's commit is on this Mac each side is
+  counted; where it is not, nothing is counted, and the question says GitHub's copy has "at least
+  one commit" this Mac lacks, never a number it did not read. What deleting the branch on
+  GitHub loses, where no pull request is merged first, is said once, in the state's "Not pushed"
+  line beside the commits it is about, and an answer that deletes the branch there, or says Claude
+  may still delete it, says "with the loss said above" and only where that line says it. Where
+  the two copies were compared the line says "deleting that copy loses what only it holds", never
+  every commit counted: the commits GitHub's copy has that the branch here lacks can be another
+  branch's too (GitHub's "Update branch" merges main into the copy), and those stay where they
+  are. Where the branch is not on this Mac, or the comparison could not be read, it says "every
+  commit that is only there", or beside a merged pull request any commit only there that it did
+  not merge. With an open or closed pull request the pull request is merged first, which carries
+  GitHub's commits, so none is said to be lost. A closed pull request whose branch is read as gone
+  from GitHub is not said to be simply reopened: GitHub reopens none whose branch is gone, so the
+  answers say the branch is pushed there again first. Beside an open pull request, a branch read
+  as not on GitHub (a pull request opened from a fork has its branch in the fork) is not said to
+  be deleted there: "Clean it up" says the pull request is merged first and that nothing is left
+  on GitHub to delete, as the pull request question does. A branch GitHub was not asked for (one
+  that is not on this Mac, or is in another repository) is said to stay or be deleted there "if
+  it is there", in every answer of both questions, an open pull request's included. That a branch
+  is not on GitHub is said of the branch ("Its branch, which is not on GitHub, stays as it is on
+  this Mac, with the main folder on it"), ahead of any folder named, so it cannot read as the
+  folder's. Whether a branch is on this Mac, and where
+  this session's checkout stands, each have one reader that the questions and the finish check
+  share (`branchHere`, `sessionCheckout`), so a read of the branch that fails says the same in
+  both: the first line of git's words cut at 80 characters, or "exit N" where git said nothing.
+  The cleanup question takes the branch its folder is on
+  from mod-kit's `$.modkit.branch`, and shows a detached head, a folder in no repository and a
+  read that failed each as not read, with the reason. The longer sentences cost rows, so a
+  question that does not fit the dialog whole is tried in two shorter forms before any file goes
+  unnamed, since neither changes what an answer covers or records. First the folder's path is
+  cut to its end behind "..." (`shortPath`: 60 characters at most, the mark counted, cut at a
+  slash where that leaves a name whole; where that would leave the folder's own name alone, as
+  under a parent whose name is longer than the cut, the end of the parent's name stays with it).
+  Then, with that, each failed read's reason is cut to
+  its start (35 characters and "...", 38 in all), while the fact that the read failed stays whole. A
+  failed read's reason is written out once in either form: a fact under it that failed the same
+  way points at it. The branch name and the pull request number are never cut, the main folder's
+  path is in the state alone and the answers say "the main folder". A question shows one folder,
+  so each path is cut by its own length: two folders that differ only before the cut are shown
+  as the same text, each in its own question, which also names the repository and the branch.
+  How long a reason a question then takes
+  depends on the lengths of the branch name, the repository name and the folder, so no number is
+  stated here: the rows under "the questions fit the dialog at the lengths of real names, and are
+  still drawn past them" (`tests/branchasked.test.ts`) measure it in every state of the three
+  questions, at short names, at the lengths of real ones and past them. A question that does not
+  fit with the reason passed is not asked, and the refusal says how many characters of that
+  reason fit, or that none does (`fitted`, by trying shorter starts of the reason passed), so a
+  session need not try lengths. How rows wrap depends on the words, so another reason of that
+  length may not fit: the refusal also says the length at which any reason fits, whatever its
+  words, a character outside ASCII counted as two (`anyRoom`, from the least width a line of so
+  many rows can have: with one row left for the reason that is the row's own room, and with two
+  it is 75 characters, where a sentence of ordinary words fits to about 115).
+  Where the names of the uncommitted files fit in none of those forms, the branch question and
+  the pull request question count them: the state line says how many files are not committed and
+  that the question does not show their names (true whether they are too long or hold a
+  character the dialog does not show), and the branch question's "Leave it as it is" says in one sentence
+  that winding down does not wait on this session's files, not named there, while so many or
+  fewer are uncommitted: the number of them this session wrote, which is smaller than the state
+  line's where another session's files are uncommitted there too. It names what winding down does not wait on, since beside an open
+  pull request it follows "This answer settles nothing about pull request #N", which winding
+  down does still wait on. (With the longer "does not wait on this session's uncommitted files,
+  not named here, while they stay at N or fewer", 2 of the branch question's 70 states in the
+  main folder took a reason of 36 where they take 80.) That sentence takes two rows at most and is shorter than the one that
+  points at files named above it, so how many files are uncommitted does not decide whether
+  those two questions are asked: the grid holds states of 5 and of 40 files named at the lengths real files are (9 to 56
+  characters), in a worktree and in the main folder, and at the lengths of real names each is
+  drawn with a reason of 80 characters. The cleanup question names every file and counts none,
+  since its answer lets a branch carry those files, so its room does depend on them. Measured at
+  the lengths of real names, in lines: a reason of 80 characters up to 9 such files in the main
+  folder and 8 in a worktree, where both its folder's branch and the new branch were read; up to
+  8 and 7 where the folder's branch was not; up to 5 and 4 where neither was; and with one file
+  more in each, a reason of 46 or 47. From the next file on its lines take no reason at all.
+  Before these questions were drawn in lines the tool asked one sentence naming every file, at any
+  size, and that was the one way to get such files committed while winding down. So from there
+  the question is asked in that sentence (`cleanupSentence`): "Open the branch B to commit
+  <every file> (Claude recommends "Open it": <reason>)? Winding down lets it start for these
+  files only, and finishes it like any other PR." A paragraph is held to the dialog's cut at
+  2,000 characters alone, never to rows, which is what the tool asked before; the 20 rows stand
+  for text of several lines. The sentence keeps the recommendation and its reason (R1) and says
+  what opening does; it says nothing of "Do not" (R2 in part), and it shows the files the tool
+  read and none of the state lines, neither the folder, its branch nor whether the new branch
+  could be read (R3 in part). Where the words naming the recommended answer would put the
+  sentence past the cut, the reason stands alone in the parenthesis, as it did before, and the
+  answer recommended is shown by its mark among the answers only: with a reason of 80 characters
+  that is 38 files of these names. A reason for "Do not" then stands unlabeled in a question
+  about opening, and reads as a reason to open until that mark is seen. The sentence is asked
+  only where Dan would read every
+  character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
+  time, so that its limits of size hold each word and not the sentence: one word of more than
+  1,500 characters is refused, longer than any path macOS takes). The lines are judged as one text (`askFault`), in which a line
+  break is ordinary. A file's name is never why either form is refused (Dan, 2026-12-01: "Ask
+  main's sentence for odd names too"). A name `lineFault` would refuse where it stands in the
+  list (a line break, a character not seen, any space but the plain one, U+202F in the name
+  macOS gives a screenshot among them, or markup that hides text: a tag, a link, a character
+  code, between backticks or not) is shown by `shownName` in double quotes, quoted as git
+  quotes a name (`gitQuoted`, the writer beside the reader of `git status`, which reads the
+  quoted form back as the real name): a quote, a backslash and each such character behind a
+  backslash, as git's letter or the octal of its UTF-8 bytes, with `<`, `]` and `&` among
+  them, since every markup the check refuses is written with one of those three. So
+  `"notes\ndraft.md"`, `"docs/\074b>.md"` and
+  `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`. Two more kinds of name are quoted,
+  as `git status` quotes them. One holds a double quote or a backslash, the two characters the
+  quoted form is written with: left as it is, a file named `"notes\ndraft.md"`, its quotes part
+  of the name, would be shown exactly as the file with a line break is, and it reads
+  `"\"notes\\ndraft.md\""`. The other has a plain space at its start or its end, or is nothing
+  else, and nobody could see where it starts or ends in a list (`"trail.md "`). The escape was chosen over a plain
+  space with a mark on the name: two files whose names differ only in the kind of space would
+  read as one, and his answer is recorded against real names. Both forms show such a name the
+  same way and say once what a name in double quotes is (in a second wording, `SPACED_NOTE`,
+  where a file's name has a space at an end, which no backslash is written for), and both are judged by the same
+  checks as before, on the text with the name quoted. A name he reads as written is shown as
+  it is. `opens` holds the real names. The quoted form is longer, and the sentence about it is
+  128 characters (183 in its second wording): with one such name among ordinary ones the lines take a reason of 80 up to 7
+  or 8 files in the main folder, and the sentence holds 35 or 36 files, where ordinary names
+  give 9 and 38. At those few counts main's raw sentence is within the cut and this one is
+  past it, and the rule of length is the one for any name: a shorter reason, then the
+  refusal. `leave_branch` and the pull request question are as they were: a file whose name
+  they cannot show is counted, and a line break in a name stands as it is. Past the cut with the reason alone (with the repository's own names: not asked from 40 files,
+  and at 39 only with a shorter reason) it is not asked, since the dialog would cut it and the record would hold
+  names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
+  where his "Leave it as it is" leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
+  folder's files only by the branch the folder is on, so on a detached head, or where that
+  branch could not be read, no tool covers them: the refusal says that and that Dan can turn
+  winding down off. Nothing more is built for that case. A shorter reason that the
+  lines take is the session's to pass, so the lines, which show the state, are asked wherever
+  they can be.
+  Not built: the question reading whose branch it is, so that it could say exactly what winding
+  down then does (#4018, which also holds the pull request Dan already chose to leave closed,
+  which the question does not read before saying it is reopened and merged first); and an answer
+  that deletes a branch on this Mac and keeps it on GitHub when it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,
