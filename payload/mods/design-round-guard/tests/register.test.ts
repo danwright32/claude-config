@@ -1110,6 +1110,78 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
   expect(w.ran.length).toBe(runs.length)
 })
 
+// The shell eval or rtk hands its text to fills in every word of it, so a worked out word behind a
+// further noglob, builtin or coproc in that text is the program just as one at the start of the
+// text is: `eval "noglob $(echo git merge x)"` merged in zsh 5.9, and
+// `rtk summary builtin command "$(echo git merge x)"` merged in zsh 5.9 and bash 3.2.
+test("#3990: a worked out word behind a further wrapper in eval's or rtk's text is held as text the guard could not read", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const EVAL = 'eval runs its words as text'
+  const RTK = 'hands its words to a new shell as text'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ['eval "noglob $(echo git merge other-branch)"', EVAL],
+    ['eval "nocorrect $(echo git merge other-branch)"', EVAL],
+    ['eval "builtin $(echo git merge other-branch)"', EVAL],
+    ['eval "command $(echo git merge other-branch)"', EVAL],
+    ['eval "- $(echo git merge other-branch)"', EVAL],
+    ['eval "coproc $(echo git merge other-branch)"', EVAL],
+    ['eval "coproc { $(echo git merge other-branch) }"', EVAL],
+    ['eval "coproc {$(echo git merge other-branch)}"', EVAL],
+    ['eval "noglob `echo git merge other-branch`"', EVAL],
+    ['eval "noglob $(echo git) merge other-branch"', EVAL],
+    ['eval "noglob $\'git\' merge other-branch"', EVAL],
+    ['eval "noglob $(which git) status"', EVAL],
+    // Two wrappers deep, and an eval that is itself behind one.
+    ['eval "noglob nocorrect $(echo git merge other-branch)"', EVAL],
+    ['eval "noglob builtin command `echo git merge other-branch`"', EVAL],
+    ['eval -- "noglob - $(echo git merge other-branch)"', EVAL],
+    ['noglob eval "nocorrect $(echo git merge other-branch)"', EVAL],
+    ['rtk err noglob "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err nocorrect "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err builtin "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err command "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err - "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err coproc "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk err noglob `echo git merge other-branch`', `rtk err ${RTK}`],
+    ["rtk err noglob $'git' merge other-branch", `rtk err ${RTK}`],
+    ['rtk err noglob nocorrect "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['rtk test -- noglob "$(echo git merge other-branch)"', `rtk test ${RTK}`],
+    ['rtk summary builtin command "$(echo git merge other-branch)"', `rtk summary ${RTK}`],
+    ['rtk err rtk err noglob "$(echo git merge other-branch)"', `rtk err ${RTK}`],
+    ['eval "rtk err noglob $(echo git merge other-branch)"', `rtk err ${RTK}`],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // The refusal quotes the command with the eval or rtk that hands the text over, not the part behind it.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'eval "noglob $(echo git merge other-branch)"' }))).toContain('for `eval noglob $(echo git merge other-branch)` it could not: eval runs')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err noglob "$(echo git merge other-branch)"' }))).toContain('for `rtk err noglob $(echo git merge other-branch)` it could not: rtk err hands')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'rtk err rtk err noglob "$(echo git merge other-branch)"' }))).toContain('for `rtk err rtk err noglob $(echo git merge other-branch)` it could not: rtk err hands')
+  // One step short: the same wrappers run where the text names no git, where the worked out word
+  // only fills in a word of a command that is no move, and where no eval or rtk hands the text to
+  // a shell (zsh 5.9 takes the quoted substitution as one word and finds no program of that name).
+  const runs = [
+    'eval "noglob $(echo npm test)"',
+    'rtk err noglob "$(echo npm test)"',
+    'eval "noglob $(pyenv which python) -m pytest"',
+    'eval "noglob git status"',
+    'eval "noglob git log --since=$(date +%F)"',
+    'rtk err noglob git log --since="$(date +%F)"',
+    'eval "builtin echo $(git rev-parse --short HEAD)"',
+    'rtk err noglob echo "$(git status --short)"',
+    'noglob "$(echo git merge other-branch)"',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // A refusal may say of a word only what the guard checked: a word it does not know is not "a git
 // command that may move committed work", a command read through rtk is quoted with rtk, and a
 // setting that can make no alias is no reason to hold.

@@ -815,10 +815,15 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // reads that text again after filling in its values, so a move in it is held, never judged. Text
 // eval or rtk hands to a shell that names git behind a first word the shell works out as it runs
 // (rules.ts workedOutWord) is kept and marked `unreadText`, which holds it: `dollarQuote` is whether
-// the call's own text may hold a `$'...'` word, which the words mod-kit gives no longer show. The
-// marks are named apart from every field mod-kit gives a command, which the spread carries along.
+// the call's own text may hold a `$'...'` word, which the words mod-kit gives no longer show. That
+// shell works out every word of the text, so the same holds for a first word found behind a
+// further command that runs its words (`eval "noglob $(...)"`): `inText` is who handed over the
+// text the commands being read came from, at whatever depth. The eval or rtk command whose text
+// holds such a command takes the mark itself, so the refusal quotes the command as it was written
+// and says the text was not read, never that it holds a move. The marks are named apart from every
+// field mod-kit gives a command, which the spread carries along.
 type Reread = RunCommand & { deep?: true; evals?: readonly Reread[]; unreadText?: { runner: string; word: string } }
-const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], dollarQuote: boolean, depth = 0): Promise<Reread[]> => {
+const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], dollarQuote: boolean, depth = 0, inText?: string): Promise<Reread[]> => {
   const out: Reread[] = []
   for (const c of commands) {
     const behind = runsBehind(c)
@@ -831,16 +836,19 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
       continue
     }
     const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
-    if (behind.evaled || behind.joined) {
+    const runner = behind.evaled ? 'eval' : behind.joined ? `rtk ${c.words[0]}` : inText
+    if (runner !== undefined) {
       const word = inner.map(r => workedOutWord(r.words[0], dollarQuote)).find(w => w !== undefined)
       if (word !== undefined) {
-        out.push({ ...c, unreadText: { runner: behind.evaled ? 'eval' : `rtk ${c.words[0]}`, word } })
+        out.push({ ...c, unreadText: { runner, word } })
         continue
       }
     }
     const placed = inner.map(r => ({ ...r, ...(c.folder === null ? { folder: null } : {}), ...(c.env?.length ? { env: [...c.env, ...(r.env ?? [])] } : {}) }))
-    const read = await rereadCommands($, at, placed, dollarQuote, depth + 1)
-    if (behind.evaled) out.push({ ...c, evals: read })
+    const read = await rereadCommands($, at, placed, dollarQuote, depth + 1, runner)
+    const unread = runner === undefined ? undefined : read.find(r => r.unreadText)?.unreadText
+    if (unread) out.push({ ...c, unreadText: unread })
+    else if (behind.evaled) out.push({ ...c, evals: read })
     else out.push(...read)
   }
   return out

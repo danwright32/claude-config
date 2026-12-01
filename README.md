@@ -11409,8 +11409,9 @@ eval in front, since the shell reads that text again after filling in its values
 text holding no git move and no git word the guard does not know runs (`eval "git lg"` is held,
 told the guard does not know lg); text `eval` or `rtk err` runs that names git behind a `$'...'`
 word, a command substitution or backquotes is held as text the guard could not read, told to
-write the git command plainly, while `eval "$(ssh-agent -s)"` and every substitution that names
-no git run; a git word
+write the git command plainly, whether that word starts a command of the text or stands behind a
+further word that runs it (`eval "noglob $(echo git merge x)"`), while `eval "$(ssh-agent -s)"`
+and every substitution that names no git run; a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no

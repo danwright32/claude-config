@@ -5950,6 +5950,20 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `eval "$(direnv hook zsh)"` and `eval "git log --since=$(date +%F)"` (a git command that is no
   move, with one word filled in) run as before. Still not read, since the text names git
   nowhere: `eval "$(cat cmd.txt)"`, `eval "$(<cmd.txt)"` and `eval "$CMD"`.
+  The shell that takes the text works out every word of it, so the hold reaches a first word
+  found behind a further word that runs its command, at any depth inside eval's or rtk's text
+  (`rereadCommands` hands down who handed the text over): `eval "noglob $(echo git merge x)"`,
+  the same behind `nocorrect`, `-` and `coproc`, with backquotes, and
+  `eval "noglob $'git' merge x"` each merged in zsh 5.9 with the first word of eval's text read
+  as `noglob` and the word behind it as a program nobody holds, and
+  `rtk summary builtin command "$(echo git merge x)"` merged in both shells. rtk's shell has no
+  `noglob`, `nocorrect`, `-` or `coproc`, so `rtk err noglob "$(echo git merge x)"` merged in
+  neither shell; it is held all the same, as `rtk err noglob git merge x` is judged. The eval or
+  rtk command that hands the text over is the one held and quoted. This newly holds a worked out
+  program behind such a word where the text names git and holds no move
+  (`eval "noglob $(which git) status"`), told to write the git command plainly. The same word
+  with no eval or rtk around it is read as before: `noglob "$(echo git merge x)"` is one word to
+  zsh, which finds no program of that name.
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
   For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
