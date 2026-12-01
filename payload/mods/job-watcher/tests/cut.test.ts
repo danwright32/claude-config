@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { stopCut } from '../hooks/register.ts'
+import { promptCut, stopCut } from '../hooks/register.ts'
 
 // #3655: Claude Code skips a tool.call hook that throws, as it skips one cut at its 10 seconds, and
 // with no catch the call then goes on with nothing of this mod's having judged it. Here
@@ -148,8 +148,11 @@ test('#3655: a failed stop that cannot be recorded goes ahead and is said, since
 // catch it was skipped, and that prompt was left waiting. Its catch denies a subagent's prompt for
 // a command naming that path, which is the only kind the hook judges, and leaves every other
 // prompt as it was: this conversation's is Dan's to answer, and nothing is ever allowed here.
-// This hook does fail in the engine: `fails` names the engine call refused beneath it, which is
-// the first one the path under test awaits unguarded.
+// This hook fails in the engine only on the path that judges, where `fails` names the engine call
+// refused beneath it. On the path that passes a prompt on, its one engine call is a line to the
+// debug log, and the engine drops a log line that fails rather than throwing it into the hook. So
+// what the catch answers for a prompt the hook passes on (promptCut) is asked directly, as stopCut
+// is, and that the catch is on the registration is tools/check-mod-guard-catch.sh's to hold.
 type Asked = { decision?: { behavior: string; message?: string } }
 const HUNG_COMMIT = "git -C /private/tmp/wt commit -q -F /dev/stdin <<'EOF'\nHold the guard\nEOF"
 const PROMPT_CUT =
@@ -173,22 +176,33 @@ test("#3655: a subagent's prompt for a command naming standard input's device pa
   expect(w.beneath).toBe(0)
 })
 
-test("#3655: this conversation's prompt whose hook throws is left as it was, for Dan to answer", async ($, on) => {
+test('#3655: a line to the debug log that fails does not make the hook throw, so a prompt it passes on is still passed on by the hook itself', async ($, on) => {
   const w = prompts(on, 'ui.log')
   expect((await asks($, 'Bash', { command: HUNG_COMMIT })).decision).toBeUndefined()
-  expect(w.beneath).toBe(1)
-})
-
-test("#3655: a subagent's prompt the hook never judges (another tool, a command not naming the path) is passed on when the hook throws, as the hook passes it on", async ($, on) => {
-  const w = prompts(on, 'ui.log')
-  expect((await asks($, 'Write', { file_path: '/dev/stdin', content: 'x' }, 'a1')).decision).toBeUndefined()
   expect((await asks($, 'Bash', { command: 'npm test' }, 'a1')).decision).toBeUndefined()
   expect(w.beneath).toBe(2)
 })
 
-test("#3655: the denial stands when the catch's own line to the debug log fails too", async ($, on) => {
-  // With the log failing, the hook's own denial (the reader cannot run here) throws as it is logged.
-  const w = prompts(on, 'ui.log')
-  expect((await asks($, 'Bash', { command: HUNG_COMMIT }, 'a1')).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT })
-  expect(w.beneath).toBe(0)
+// A prompt the hook had not answered when it failed: what the catch answers for it.
+const quietLog = async () => undefined
+const cutPrompt = async (tool_name: string, tool_input: Record<string, unknown>, agent?: string, log: () => Promise<undefined> = quietLog) =>
+  ((await promptCut({ ui: { log } } as never, { tool_name, tool_input, ...(agent ? { agent_id: agent } : {}) }, { kind: 'throw' })) ?? {}) as Asked
+
+test("#3655: this conversation's prompt the hook could not answer gets no answer from the catch, so it is left as it was, for Dan to answer", async () => {
+  expect((await cutPrompt('Bash', { command: HUNG_COMMIT })).decision).toBeUndefined()
+  expect((await cutPrompt('Write', { file_path: '/dev/stdin', content: 'x' })).decision).toBeUndefined()
+})
+
+test("#3655: a subagent's prompt the hook never judges (another tool, a command not naming the path) gets no answer from the catch, as the hook passes it on", async () => {
+  expect((await cutPrompt('Write', { file_path: '/dev/stdin', content: 'x' }, 'a1')).decision).toBeUndefined()
+  expect((await cutPrompt('Bash', { command: 'npm test' }, 'a1')).decision).toBeUndefined()
+  // Asked the same way, the one kind the hook judges is denied, so the catch asked here is the one that answers.
+  expect((await cutPrompt('Bash', { command: HUNG_COMMIT }, 'a1')).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT })
+})
+
+test("#3655: the denial stands when the catch's own line to the debug log throws", async () => {
+  const brokenLog = async () => {
+    throw new Error('the debug log is unavailable')
+  }
+  expect((await cutPrompt('Bash', { command: HUNG_COMMIT }, 'a1', brokenLog)).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT })
 })

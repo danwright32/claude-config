@@ -1484,7 +1484,7 @@ const promptOf = (e: { tool_name?: unknown; agent_id?: unknown; tool_input?: unk
  * waits on a prompt nobody can answer, and nothing for every other, this conversation's included,
  * which the hook itself passes on. It never allows.
  */
-const promptCut = async ($: EngineInterface, e: { tool_name?: unknown; agent_id?: unknown; tool_input?: unknown }, cut: Cut) => {
+export const promptCut = async ($: EngineInterface, e: { tool_name?: unknown; agent_id?: unknown; tool_input?: unknown }, cut: Cut) => {
   const { tool, agent, isJudged } = promptOf(e)
   if (agent === undefined || !isJudged) return undefined
   try {
