@@ -157,3 +157,48 @@ actor Events {
   private(set) var all: [AppEvent] = []
   func add(_ e: AppEvent) { all.append(e) }
 }
+
+/// Stands in for SMAppService.mainApp, behaving as Apple's documentation for `register()` says: a
+/// service already registered fails with "already registered", and one the person has not approved
+/// (switched off in System Settings) fails with "launch denied by user". It counts every question,
+/// so a test can show the real one would never have been asked.
+final class FakeLoginItems: LoginItemService, @unchecked Sendable {
+  private let lock = NSLock()
+  private var current: LoginItemStatus
+  private var fails: String?
+  private var race = false
+  private var afterRegister = LoginItemStatus.enabled
+  private var reads = 0
+  private var registers = 0
+
+  init(_ status: LoginItemStatus = .notRegistered) { current = status }
+
+  var status: LoginItemStatus { lock.withLock { reads += 1; return current } }
+  var statusReads: Int { lock.withLock { reads } }
+  var registerCalls: Int { lock.withLock { registers } }
+
+  func register() throws {
+    let why: String? = lock.withLock {
+      registers += 1
+      if race { race = false; current = .enabled }
+      if let fails { return fails }
+      switch current {
+      case .enabled: return "already registered"
+      case .requiresApproval: return "launch denied by user"
+      default: current = afterRegister; return nil
+      }
+    }
+    if let why { throw NSError(domain: "SMAppServiceErrorDomain", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
+  }
+
+  /// The next registers fail with this, until it is set back to nil.
+  func failRegister(_ why: String?) { lock.withLock { fails = why } }
+  /// What the status reads after an add that succeeds.
+  func readAfterRegister(_ status: LoginItemStatus) { lock.withLock { afterRegister = status } }
+  /// Another launch's add lands between this launch's status read and its own add.
+  func loseTheRaceOnRegister() { lock.withLock { race = true } }
+  /// The person switches the app off under Login Items in System Settings.
+  func switchOffInSystemSettings() { lock.withLock { current = .requiresApproval } }
+  /// Something outside the app sets the status (a concurrent launch, an undocumented reading).
+  func set(_ status: LoginItemStatus) { lock.withLock { current = status } }
+}
