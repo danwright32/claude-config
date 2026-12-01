@@ -186,6 +186,23 @@ test('leave_branch counts 40 uncommitted files whose names do not fit, says they
   expect((await stop($ as never)).block).toBeUndefined()
 })
 
+test('leave_branch names 4 files once where their names do not fit twice, covers them as "those 4 files", and records their names (#3966)', withDeps, async ($, on) => {
+  const files = LONG_NAMES.slice(0, 4)
+  const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: files, ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  await wroteFiles($ as never, files)
+  expect(await call($ as never, leaveAsk())).toBe(`Dan chose to leave the branch fix-700 in o/r as it is: winding down counts it settled, with ${files.join(', ')} uncommitted.`)
+  const question = w.asked[0] as string
+  expect(question).toContain(`\n- Not committed: 4 files (${files.join(', ')}).\n`)
+  expect(question).toContain(' This answer also leaves those 4 files uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.')
+  expect(kept('leftBranch')).toEqual([{ repo: 'o/r', branch: 'fix-700', files, why: 'the notes are not finished' }])
+  // Recorded by name, so a fifth file is not covered, as the answer said.
+  w.o.dirtyFiles = [...files, 'new.ts']
+  expect(await call($ as never, edit('/repo/new.ts', 'x1'))).toBe('ran')
+  await command($ as never, 'winddown')
+  expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: there are uncommitted changes \(new\.ts\)/)
+})
+
 test('a counted leave answer asks again once more files are uncommitted than it counted (#3966)', withDeps, async ($, on) => {
   const { w, clock } = watched(on, { branch: 'fix-700', worktrees: LINKED, dirty: ['/repo'], dirtyFiles: LONG_NAMES, ask: 'Leave it as it is' })
   await start($ as never, clock)

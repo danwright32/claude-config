@@ -520,8 +520,43 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
       expect(d.leaves.files).toEqual(shown(d.question))
       expect(d.leaves.files.length + d.leaves.unnamed).toBe(files.length)
       expect(Math.min(d.leaves.files.length, d.leaves.unnamed)).toBe(0)
-      expect(files.filter(f => leaveLine(d.question).includes(f))).toEqual(d.leaves.files)
+      // The answer names every file it covers, or names none and points at the ones named above it.
+      const inAnswer = files.filter(f => leaveLine(d.question).includes(f))
+      if (inAnswer.length) expect(inAnswer).toEqual(d.leaves.files)
+      else if (d.leaves.files.length) expect(leaveLine(d.question)).toContain(files.length === 1 ? ' This answer also leaves that file uncommitted: ' : ` This answer also leaves those ${files.length} files uncommitted: `)
+      else expect(leaveLine(d.question)).toContain(` This answer also leaves ${files.length} files this session wrote uncommitted, counted here and not named, `)
     })
+
+  test('4 names that fit the question once and not twice are named in the state, and the answer covers them as "those 4 files"', () => {
+    const files = long(4)
+    const d = drawnFor({ ...STATE, uncommitted: files }, files)
+    expect(shown(d.question)).toEqual(files)
+    expect(leaveLine(d.question)).toBe(
+      'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch. This answer also leaves those 4 files uncommitted: winding down does not wait for them to be committed, and the answer covers no other file.',
+    )
+    expect(d.leaves).toEqual({ files, unnamed: 0 })
+  })
+
+  test('one name that fits the question once and not twice is named in the state, and the answer covers it as "that file"', () => {
+    const name = (len: number) => `${'n'.repeat(len)}.md`
+    const at = (len: number) => drawnFor({ ...STATE, uncommitted: [name(len)] }, [name(len)])
+    // The shortest name the answer no longer repeats.
+    const len = Array.from({ length: 40 }, (_, i) => (i + 1) * 20).find(l => !leaveLine(at(l).question).includes(name(l))) as number
+    const d = at(len)
+    expect(shown(d.question)).toEqual([name(len)])
+    expect(leaveLine(d.question)).toContain(' This answer also leaves that file uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.')
+    expect(d.leaves).toEqual({ files: [name(len)], unnamed: 0 })
+  })
+
+  test('"those files" is said only where every file the state names is one the answer covers: with another\'s file among them, names that do not fit twice are counted', () => {
+    // Three such names alone are named above and covered as "those 3 files"; a fourth file, not the session's, ends that.
+    const files = long(3)
+    expect(drawnFor({ ...STATE, uncommitted: files }, files).leaves).toEqual({ files, unnamed: 0 })
+    const d = drawnFor({ ...STATE, uncommitted: [...files, 'theirs.md'] }, files)
+    expect(d.question).toContain('- Not committed: 4 files, whose names do not fit in this question.')
+    expect(leaveLine(d.question)).not.toContain('those')
+    expect(d.leaves).toEqual({ files: [], unnamed: 3 })
+  })
 
   test('only the files this session wrote are covered, each by its name', () => {
     const d = drawnFor({ ...STATE, uncommitted: ['a.md', 'b.md', 'c.md'] }, ['a.md', 'c.md'])

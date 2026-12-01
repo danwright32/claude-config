@@ -292,8 +292,12 @@ const hasWorktree = (s: BranchState) => typeof s.worktree === 'string'
 // GitHub is asked for the branch only when it is here to compare: otherwise its presence there was not read.
 const onGitHub = (s: BranchState) => (s.unpushed === null || isUnread(s.unpushed) ? ' if it is there' : '')
 
-/** What "Leave it as it is" does, by the pull request read, and what it covers of the uncommitted files. */
-export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING): string => {
+/**
+ * What "Leave it as it is" does, by the pull request read, and what it covers of the uncommitted
+ * files. With `above`, the files it covers are every file the state line above it names, and it
+ * points at them there in place of naming each a second time.
+ */
+export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING, above = false): string => {
   const pr = isUnread(s.pr) ? null : s.pr
   // Only what was read is said to stay: a branch that is not here, or was not read, is not named as kept.
   const kept =
@@ -307,9 +311,10 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING)
   // check waits on uncommitted files only while it holds no pull request for the session, so no
   // sentence says a wait is ended or that another file asks again.
   const one = covers.unnamed === 1
+  const those = covers.files.length === 1 ? 'that file' : `those ${covers.files.length} files`
   const covered =
     covers.files.length
-      ? ` This answer also leaves ${covers.files.join(', ')} uncommitted: winding down does not wait for ${covers.files.length === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`
+      ? ` This answer also leaves ${above ? those : covers.files.join(', ')} uncommitted: winding down does not wait for ${covers.files.length === 1 ? 'it' : 'them'} to be committed, and the answer covers no other file.`
       : covers.unnamed
         ? ` This answer also leaves ${count(covers.unnamed, 'file', 'files')} this session wrote uncommitted, counted here and not named, as ${one ? 'its name does' : 'their names do'} not fit: winding down does not wait while no more than ${covers.unnamed} of this session's files ${one ? 'is' : 'are'} uncommitted, and the answer covers no more than that.`
         : ''
@@ -353,19 +358,25 @@ export const cleanBranchSaid = (s: BranchState): string => {
 export const branchQuestion = (q: { branch: string; repo: string; state: BranchState; own: readonly string[] } & Recommended): Drawn<{ leaves: Covers }> => {
   // Cut from the list the state line shows, so no file the question does not show can be covered.
   const own = isUnread(q.state.uncommitted) ? [] : q.state.uncommitted.filter(f => q.own.includes(f))
-  const variant = (names: boolean) => {
+  // Every file the state line names is one the answer covers: only then can the answer point at
+  // "those files" above it and mean exactly the covered ones.
+  const allOwn = own.length > 0 && !isUnread(q.state.uncommitted) && own.length === q.state.uncommitted.length
+  // The files are named in the state line and again in the answer; named in the state line alone,
+  // which fits a longer list; or, where no naming fits, counted in both, and covered as a number.
+  const variant = (how: 'named twice' | 'named above' | 'counted') => {
+    const names = how !== 'counted'
     const leaves: Covers = names ? { files: own, unnamed: 0 } : { files: [], unnamed: own.length }
     const question = [
       `Leave the branch ${q.branch} in ${q.repo} as it is, or clean it up?`,
       READ_NOW,
       ...stateLines(q.state, names),
       recommends(q.recommend, q.reason),
-      leaveBranchSaid(q.state, leaves),
+      leaveBranchSaid(q.state, leaves, how === 'named above'),
       cleanBranchSaid(q.state),
     ].join('\n')
     return { question, leaves }
   }
-  return drawn([variant(true), variant(false)], optionsFor(BRANCH_ANSWERS, q.recommend))
+  return drawn([variant('named twice'), ...(allOwn ? [variant('named above')] : []), variant('counted')], optionsFor(BRANCH_ANSWERS, q.recommend))
 }
 
 /** The question in one line, for the morning report when Dan is asleep. */
