@@ -914,7 +914,11 @@ KIT_NAME_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\.
 # end (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown
 # with no catch it is skipped, and what it would have refused goes on with nothing said. So one
 # whose own lines can refuse ends in a catch of the mod's own answered through neverThrows, or in
-# cutPasses, the declared pass of mod-kit's hooks/cutpass.ts. One whose lines never refuse is not asked.
+# cutPasses, the declared pass of mod-kit's hooks/cutpass.ts. One whose lines never refuse needs no
+# catch; a catch it keeps all the same must still be one of those two or watchesOnly.
+# What OTHER_REFUSES cannot see: a refusal made in a function the hook calls, one under a computed
+# key ({ ['block']: ... }), and one assigned to a property (r.block = ...). Each reads as a hook
+# that never refuses.
 OTHER_EVENTS = ("classic.Stop", "classic.SubagentStop", "classic.PermissionRequest", "classic.PermissionDenied")
 _REFUSING_KEY = r"(?:block|decision|retry|preventContinuation)"
 OTHER_REFUSES = re.compile(r"\b%s\s*:|[{,]\s*%s\s*[,}]" % (_REFUSING_KEY, _REFUSING_KEY))
@@ -957,7 +961,7 @@ def _kit_fault(text, jsx, path, event, name, kit_file, kit_hold):
 
 def _other_hook(text, code, raw_kinds, jsx, path, m, event, kit_hold):
     """One hook on an event that is not a tool call: (what it ends in, why it fails). What it ends
-    in is "watch" (its own lines never refuse, so it is not asked), "bare" (it can refuse and has no
+    in is "watch" (its own lines never refuse, so it needs no catch), "bare" (it can refuse and has no
     catch), "own" (a catch of the mod's own through neverThrows) or "pass" (the declared pass); the
     second is None unless the hook cannot be read or its catch is not one of those."""
     open_at = m.end() - 1

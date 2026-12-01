@@ -229,15 +229,22 @@ and settles its own surfaces in rounds of its own before it is built.
      `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
      `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
      key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
-     pass, and fails with neither. A hook there that only watches is not asked. Four hooks are
-     owed one and are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), because
-     pull requests open when the rule was written were rewriting their files: manual steps'
-     `classic.Stop` (to get the declared pass), and scope modes' `classic.Stop` (to block once),
-     `classic.PermissionRequest` (to deny, never approve) and `classic.PermissionDenied` (cut, the
-     retry it takes off would stand). The list is an exemption Dan signs off, and it can only
-     shrink: an entry excuses one hook, and an entry whose hook ends in a catch, or that names no
-     hook left to excuse, fails the check. The check cannot see a hook that refuses through a
-     function it calls, nor whether a mod's own catch refuses, which that mod's tests pin.
+     pass, and fails with neither. A hook there that only watches needs no catch and passes with
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
+     hooks are still owed a catch, because pull requests open when the rule was written were
+     rewriting their files. They are listed inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
+     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
+     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
+     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
+     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
+     naming a mod that is in the mods folder, so a new entry fails there until Dan has signed it.
+     What the check cannot see at these events, each of which reads to it as a hook that never
+     refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
+     under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
+     hook registered through `on` under another name, and a hook at any other classic event. Nor
+     can it see whether a mod's own catch refuses: a catch through `neverThrows` that answers
+     nothing is a pass with no reason given, and that mod's tests are what pin it.
      The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
      not answered is refused once ("Blocked: the job watcher could not check what background work
      you still hold (it ran out of time), so this stop was refused, once. This is not a finding
