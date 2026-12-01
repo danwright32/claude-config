@@ -292,6 +292,9 @@ cd "$BR_REPO" || exit 9
 [ -n "${BR_NORUN-}" ] || PS_BASE_RUN="${BR_RUN-12}"
 # A hook that loaded lib/hook-notice.sh says a notice through it, and one that did not says it plain.
 [ -z "${BR_NOTICE-}" ] || . "${BR_LIB%/*}/hook-notice.sh" || exit 9
+# A stand in for when the hook started, as ps says it: one answer, then another, which is how the
+# hook's id reads once it has passed to a later process.
+[ -z "${BR_REBORN-}" ] || ps__born() { if [ -e "$BR_LOG.born" ]; then echo later; else : > "$BR_LOG.born"; echo first; fi; }
 if [ -n "${BR_NODIR-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" ""
 elif [ -n "${BR_FOURTH-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" . "$BR_FOURTH"
 elif [ -n "${BR_ADVICE-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" . advice
@@ -621,6 +624,16 @@ for r in short full; do
   hang_wait '[ "$(alive "$T/log.ids")" = 0 ]'
   is "$(alive "$T/log.ids")" 0 "none of which is still there after the run by $r names was stopped"
 done
+# The stop signals nothing once the process with the hook's id is not the one that started when
+# the hook did, since the id of a hook that has ended can belong to another process by then. A
+# run that takes 5 seconds with its stop due at 2 (numbers this row sets, not measured) is
+# stopped; where the start time reads otherwise by the time the stop is due, it is left to end by
+# itself.
+rm -f "$T/log.born"; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_NAP=one BR_NAPS=5
+is "$RC $LOG" "2 ran one," "control: a run that outlasts the time one run may take is stopped there"
+rm -f "$T/log.born"; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_NAP=one BR_NAPS=5 BR_REBORN=1
+is "$RC $OUT" "0 out one" "a stop that finds another start time under the hook's id signals nothing, and the run ends by itself"
+if [ -e "$T/log.born" ]; then ok; else no "the stop never asked when the hook started, so the row above did not reach the question it holds"; fi
 # The stop's own wait is not whichever sleep is first on the PATH. A suite puts a stand in there
 # that writes down each call and returns at once, to count a gate's waits without waiting: the stop
 # must add no call to that count, and must not spin on a sleep that does not wait.
