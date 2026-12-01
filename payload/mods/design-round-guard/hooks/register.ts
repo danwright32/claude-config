@@ -888,6 +888,9 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
   const sub = g.sub as string
   const held = (why: string, remedy = ALIAS_REMEDY) => ({ why: `${aliasWord(sub)}, and ${why}`, remedy })
   if (c.folder === null) return held('the folder it runs in could not be followed', 'Run it after a cd the guard can follow, or with git -C and the folder written out.')
+  let lead = c.words.slice(0, c.words.length - g.args.length - 1)
+  // git reads each -C from the one before it, and the folder read here is the last one alone.
+  if (lead.filter(w => w === '-C').length > 1) return held('the command names more than one folder with -C, which the guard does not follow from one to the next', 'Run it with one -C and the folder written out, or after a cd the guard can follow, and the guard reads it then.')
   const folder = c.folder ?? at.cwd
   const dir = g.dir === undefined ? folder : resolvePath(g.dir, folder, at.home)
   let tree: string | null
@@ -897,7 +900,6 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
     return held(`the disk could not say which checkout ${dir} is in: ${message(err)}`)
   }
   if (tree === null) return undefined
-  let lead = c.words.slice(0, c.words.length - g.args.length - 1)
   const given = givesGitSettings(lead, c.env ?? [])
   if (given !== undefined) return held(`the command ${given}`)
   if (g.gitDir !== undefined || g.workTree !== undefined || toldElsewhere(g, elsewhere) !== undefined)

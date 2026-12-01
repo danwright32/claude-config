@@ -5276,14 +5276,23 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
   // A name before the brace is a named coprocess where the shell has one (a bash newer than 3.2).
   if (coproc && c.words[i + 1] === '{') i += 2
   else if (coproc && c.words[i] === '{') i++
-  if (c.words[i] === 'eval') {
-    // eval takes one `--` as the end of its options, as rtk does.
-    const from = c.words[i + 1] === '--' ? i + 2 : i + 1
-    return from < c.words.length ? { text: c.words.slice(from).join(' '), evaled: true } : undefined
+  // zsh takes `{git merge x}` as a group with no space after its brace, and mod-kit gives the
+  // brace as part of the first word and the closing one as part of the last. zsh has no named
+  // coprocess, so a word before such a brace is the program and is left as read.
+  let rest = c.words.slice(i)
+  if (coproc && joinedBrace(rest[0])) {
+    const last = rest.length - 1
+    rest = rest.map((w, k) => (k === 0 ? w.slice(1) : w)).map((w, k) => (k === last && w.endsWith('}') ? w.slice(0, -1) : w))
   }
-  if (i === 0 || i >= c.words.length) return undefined
-  return { text: c.words.slice(i).map(quotedWord).join(' ') }
+  if (rest[0] === 'eval') {
+    // eval takes one `--` as the end of its options, as rtk does.
+    const text = rest.slice(rest[1] === '--' ? 2 : 1)
+    return text.length ? { text: text.join(' '), evaled: true } : undefined
+  }
+  if (i === 0 || !rest.length) return undefined
+  return { text: rest.map(quotedWord).join(' ') }
 }
+const joinedBrace = (word: string | undefined): word is string => word !== undefined && word.length > 1 && word.startsWith('{')
 
 /** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
 export const evalMoveUnread = (inner: string): string => `eval runs its words as text, and that text holds \`${inner}\`, a git command that may move committed work`

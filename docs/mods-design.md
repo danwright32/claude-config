@@ -5911,6 +5911,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   commands of their own, which were already read. `coproc NAME { ...; }` is a parse error in zsh
   5.9 and bash 3.2 (measured) and a named coprocess in a newer bash, so the name is read past too
   and the merge judged. `coproc ( ... )` was already read as a merge with a command before it.
+  zsh takes `coproc {git merge x}` as a group with no space after the brace (it merged in zsh
+  5.9, the first review's measurement); mod-kit gives the brace as part of the first word, and
+  the guard reads past it there and at the end of the last word.
 - **`rtk err`, `rtk test` and `rtk summary`.** Measured with rtk 0.31.0: each joins its words with
   spaces and hands the text to `sh -c` (`rtk err 'touch a; touch b'` made two files), where
   `rtk proxy` runs its words as they are. mod-kit looks past `rtk` and `rtk proxy` and names `err`,
@@ -5985,7 +5988,33 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   word outside the list right after a file is written (`echo done > log.txt && git lg`,
   `git log --oneline > /tmp/log.txt; git st`, `echo done > log.txt && git lfs pull`), each told
   to run on its own.
+- **More than one `-C` before an alias word holds it.** git reads each `-C` from the one before
+  it, so `git -C sub -C .. mg feat` runs in the checkout and merged through the alias (the first
+  review), where the guard read the last folder alone, found no checkout and ran it. An alias
+  word behind two or more `-C` is held, told to write one `-C` with the folder written out.
 - **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
+- **Seen and left.** Each of these lands a merge with nothing asked at this head, was measured by
+  the first review with git 2.51.1 under zsh 5.9 and bash 3.2, and also runs on main for the plain
+  command, so it belongs to the reading the mods share and not to the second reading built here:
+  - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
+    them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
+    alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
+    git, and such a call does not. An escape that spells git inside a `$'...'` word is the same
+    case and was not measured.
+  - a program named `git-<word>` on the PATH: `git ext x` with a `git-ext` that merges costs one
+    question to git (it is no alias) and runs. No reading here follows what a program does.
+  - a `$'...'` word in the plain command (`$'git' merge x`, `git $'merge' x`, zsh's
+    `noglob $'git' merge x`), and zsh's `{git merge x}` with no space after the brace.
+  - two `-C` on the move itself (`git -C sub -C .. merge x`): the guard places a move by the
+    last `-C` alone. mod-kit gives the folder the chain leads to (#3398) and the guard has not
+    been moved to it.
+  - zsh's `repeat 1 git merge x`, and `script -q /dev/null git merge x`.
+  - a value the shell fills in: `eval "$CMD"`, `eval "$(cat cmd.txt)"`, `eval git "$SUB" x`,
+    `git $AL x`, `zsh -c "$CMD"`.
+  - a redirect before the command word (`>out git merge x`, `noglob 2>&1 git merge x`), which
+    waits for pull request 3737.
+  The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
+  alias there and would not be asked about.
 
 ## Picker manners (#615), built 2026-10-04
 

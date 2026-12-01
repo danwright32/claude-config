@@ -1110,6 +1110,49 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
   expect(w.ran.length).toBe(runs.length)
 })
 
+// zsh takes `{git merge x}` as a group with no space after its brace, so `coproc {git merge x}`
+// merged in zsh 5.9, and mod-kit gives the brace as part of the first word.
+test('#3990: a merge run as a coprocess in a brace with no space after it is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['coproc {git merge other-branch}', 'coproc {git merge other-branch;}', 'noglob coproc {git merge other-branch}']
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'coproc {eval git merge other-branch}' }))).toContain('eval runs its words as text, and that text holds `git merge other-branch`')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const runs = [...forms, 'coproc {git status}', 'coproc {cat}']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+// git reads each -C from the one before it, so `git -C sub -C .. mg x` runs in the checkout and
+// merged through the alias, where the guard placed it in the last folder alone, outside any checkout.
+test('#3990: a word that may be an alias behind more than one -C is held, with the way on', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n', '/w/slate/sub/s.txt': 's\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, word] of [
+    ['git -C sub -C .. mg other-branch', 'mg'],
+    ['git -C sub -C .. mg2 other-branch', 'mg2'],
+    ['git -C /w/slate -C sub lg', 'lg'],
+    ['noglob git -C sub -C .. mg other-branch', 'mg'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes(`it could not: ${word} is not a git command the guard knows as git's own`) || !said.includes('and the command names more than one folder with -C, which the guard does not follow from one to the next') || !said.includes('Run it with one -C and the folder written out') || !said.includes('Nothing is asked of Dan for this.'))
+      wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.gitRuns.filter(g => / config /.test(g))).toEqual([])
+  // One step short: the way on is read, and a command of git's own behind two -C runs unasked.
+  const runs = ['git -C /w/slate mg other-branch', 'git -C sub -C .. status']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // Two rows that were green before #3990 and hold what it must not move: the programs mod-kit
 // already reads past, and the plain commands that hold the word merge or eval and are no move.
 test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {

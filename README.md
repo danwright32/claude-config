@@ -11417,7 +11417,7 @@ alias, or stands for a command that moves nothing, runs unasked; held instead, t
 command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
 wherever the guard cannot tell what git would take it to mean: a setting given on the command
 (`-c`, `--config-env`, a `GIT_CONFIG` variable, `HOME`), a repository named apart, a folder it
-cannot follow, a command before it on the line after which git cannot be asked about the word
+cannot follow, more than one `-C`, a command before it on the line after which git cannot be asked about the word
 (anything but `cd`, a read and a restore of named paths, and any command that writes a file
 through a redirect, which may be a file git reads its settings from), or git unable to answer;
 the guard
