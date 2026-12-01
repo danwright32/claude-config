@@ -564,7 +564,7 @@ test('a pick that cannot be recorded, and one not kept, are said where the sessi
   expect(leftByChoice({ state: 'CLOSED' }, NOT_KEPT_3749)).toBe(false)
   const said = outstanding(reading('CLOSED', NOT_KEPT_3749))
   expect(said).toEqual([
-    'PR #3749 was closed without merging: reopen it (gh pr reopen 3749) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open) only when he said earlier that another PR superseded it, passing his words as dan_said. Dan answered "3.79.1 Close it unmerged (Recommended)" in a picker naming it, but that answer is not kept as his choice to close it: its picker also named #3692, which is a PR too, so which one he chose to close is not on record',
+    'PR #3749 was closed without merging: reopen it (gh pr reopen 3749) and finish it, as Dan would rather merge it. Ask him whether to leave it closed (mcp__scope-modes__leave_pr_open, with the answer you recommend and why) only when he said earlier that another PR superseded it, passing his words as dan_said. Dan answered "3.79.1 Close it unmerged (Recommended)" in a picker naming it, but that answer is not kept as his choice to close it: its picker also named #3692, which is a PR too, so which one he chose to close is not on record',
   ])
   // With no answer of his at all, the same pull request is sent back in the plain words, as before.
   expect(outstanding(reading('CLOSED', undefined))).toEqual([said[0]?.split(' Dan answered')[0]?.replace(/\.$/, '')])
