@@ -293,6 +293,7 @@ cd "$BR_REPO" || exit 9
 # A hook that loaded lib/hook-notice.sh says a notice through it, and one that did not says it plain.
 [ -z "${BR_NOTICE-}" ] || . "${BR_LIB%/*}/hook-notice.sh" || exit 9
 if [ -n "${BR_NODIR-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" ""
+elif [ -n "${BR_FOURTH-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" . "$BR_FOURTH"
 elif [ -n "${BR_ADVICE-}" ]; then ps_base_readings "$payload" "${BR_LIMIT-60}" . advice
 else ps_base_readings "$payload" "${BR_LIMIT-60}" ${BR_AFTER:+after}; fi
 mode="${PS__BASE_READING:-one}"
@@ -746,6 +747,15 @@ run_hook "$LOCAL" BR_ADVICE=1 BR_NORUN=1
 advice_end "no time for one run said"
 is "$LOG" "" "no time for one run said: neither reading is started"
 has "$ERR" "This hook did not say how long one of its two runs may take" "no time for one run said: the line says that is what is missing"
+# Only the word advice after the directory makes a hook one that only advises. A hook that says
+# any other word there is a gate, and in the same state it refuses the push. BR_FOURTH hands the
+# stand in's call its fourth word, and the second pair shows the setting reaches the call.
+run_hook "$LOCAL" BR_FOURTH=advise BR_NORUN=1
+is "$RC $LOG" "2 " "a fourth word that is not advice leaves the hook a gate, which refuses where a reading cannot be made"
+has "$ERR" "BLOCKED" "and it refuses in a gate's words"
+has "$ERR" "This gate did not say how long one of its two runs may take" "and calls itself a gate"
+run_hook "$LOCAL" BR_FOURTH=advice BR_NORUN=1
+advice_end "the word advice handed in as the fourth word"
 run_hook "$LOCAL" BR_ADVICE=1 BR_RUN=2 BR_SLOW=short
 advice_end "the run by short names stopped"
 has "$ERR" "was stopped, so it was not judged" "the run by short names stopped: the line says it was stopped"
