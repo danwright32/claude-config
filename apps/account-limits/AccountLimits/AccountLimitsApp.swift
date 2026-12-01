@@ -1,19 +1,57 @@
 import AppKit
+import Observation
+import SwiftUI
 import AccountLimitsCore
 
 // The app's wiring: it builds the real collaborators, starts the figures reader and the code check,
-// and keeps AppState by sending every event through `reduce`. The menu bar item here is a bare
-// placeholder; its design, and the full list, draw from `model.state` (#3981, item 11b).
+// keeps AppState by sending every event through `reduce`, and shows what `listModel` makes of it:
+// three gauges in the menu bar, and the full list in a panel under them. No rule lives here.
+
+/// The list the panel is showing.
+@MainActor
+@Observable
+final class ListStore {
+  var model: ListModel
+
+  init(_ model: ListModel) {
+    self.model = model
+  }
+}
+
+struct ListPanelRoot: View {
+  let store: ListStore
+
+  var body: some View {
+    ThemedFullListView(model: store.model)
+  }
+}
+
+/// A panel with no title bar, which can still take the keyboard so Escape closes it.
+final class ListPanel: NSPanel {
+  var onCancel: (() -> Void)?
+
+  override var canBecomeKey: Bool { true }
+
+  override func cancelOperation(_ sender: Any?) {
+    onCancel?()
+  }
+}
 
 @MainActor
-final class AppModel {
+final class AppModel: NSObject, NSWindowDelegate {
   private(set) var state = AppState()
   let info: BuildInfo
   let paths: AppPaths
   private let files = DiskFileStore()
   private let runner = PosixProcessRunner()
+  private let clock = SystemWallClock()
+  private let store: ListStore
   private var tasks: [Task<Void, Never>] = []
+  private var redrawing: Task<Void, Never>?
   private var statusItem: NSStatusItem?
+  private var itemShown = MenuBarItemShown.notYet
+  private var panel: ListPanel?
+  private var monitors: [Any] = []
 
   /// How often the code on disk is compared with the commit this app carries.
   static let codeCheckEvery: Duration = .seconds(600)
@@ -21,16 +59,118 @@ final class AppModel {
   init(info: BuildInfo, home: String) {
     self.info = info
     paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
+    store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent))
+    super.init()
   }
 
   func apply(_ event: AppEvent) {
     state = reduce(state, event)
+    redraw()
+  }
+
+  /// Draws the menu bar item and the list from the state as it is now.
+  private func redraw() {
+    let model = listModel(state, now: clock.nowMs(), zone: .autoupdatingCurrent)
+    if model != store.model { store.model = model }
+    guard let button = statusItem?.button, itemShown.needsDrawing(for: model.menuBar) else { return }
+    let image = menuBarImage(fractions: model.menuBar)
+    itemShown = menuBarItemShown(fractions: model.menuBar, pictureDrawn: image != nil)
+    button.image = image
+    button.title = itemShown.title
+  }
+
+  private var showingList: Bool { panel?.isVisible == true }
+
+  /// Started again whenever the list opens or closes, so the pace changes at once.
+  private func keepRedrawing() {
+    redrawing?.cancel()
+    let every = RedrawPace.interval(listOpen: showingList)
+    redrawing = Task { [weak self] in
+      await repeating(every: every, pause: { try await Task.sleep(for: $0) }) { self?.redraw() }
+    }
+  }
+
+  @objc private func itemPressed() {
+    pressed(.onItem)
+  }
+
+  private func pressed(_ press: ListPress) {
+    let open = listIsOpen(after: press, wasOpen: showingList)
+    if open == showingList { return }
+    if open { openList() } else { closeList() }
+  }
+
+  private func openList() {
+    let panel = self.panel ?? makePanel()
+    self.panel = panel
+    redraw()
+    if let view = panel.contentViewController?.view {
+      view.layoutSubtreeIfNeeded()
+      panel.setContentSize(view.fittingSize)
+    }
+    place(panel)
+    panel.makeKeyAndOrderFront(nil)
+    // Presses in other apps reach only the global monitor, and presses in this app only the local one.
+    let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    let global = NSEvent.addGlobalMonitorForEvents(matching: presses) { [weak self] _ in
+      MainActor.assumeIsolated { self?.pressed(.elsewhere) }
+    }
+    let local = NSEvent.addLocalMonitorForEvents(matching: presses) { [weak self] event in
+      MainActor.assumeIsolated {
+        guard let self, let press = monitoredPress(in: event.window, list: self.panel, item: self.statusItem?.button?.window) else { return }
+        self.pressed(press)
+      }
+      return event
+    }
+    monitors = [global, local].compactMap { $0 }
+    keepRedrawing()
+  }
+
+  private func closeList() {
+    monitors.forEach(NSEvent.removeMonitor)
+    monitors = []
+    panel?.orderOut(nil)
+    keepRedrawing()
+  }
+
+  private func makePanel() -> ListPanel {
+    let panel = ListPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let host = NSHostingController(rootView: ListPanelRoot(store: store))
+    host.sizingOptions = [.preferredContentSize]
+    panel.contentViewController = host
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.level = .popUpMenu
+    panel.isReleasedWhenClosed = false
+    panel.collectionBehavior = [.transient, .ignoresCycle]
+    panel.delegate = self
+    panel.onCancel = { [weak self] in self?.pressed(.escape) }
+    return panel
+  }
+
+  private func place(_ panel: NSPanel) {
+    guard let button = statusItem?.button, let window = button.window else { return }
+    let item = window.convertToScreen(button.convert(button.bounds, to: nil))
+    let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+    panel.setFrameTopLeftPoint(ListPlacement.topLeft(item: item, list: panel.frame.size, visible: visible))
+  }
+
+  // The list grows and shrinks downward from the menu bar, so its top is put back after a resize.
+  func windowDidResize(_ notification: Notification) {
+    guard let panel, showingList else { return }
+    place(panel)
+    panel.invalidateShadow()
   }
 
   func start() {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.button?.image = NSImage(systemSymbolName: "gauge", accessibilityDescription: nil)
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    item.button?.target = self
+    item.button?.action = #selector(itemPressed)
+    item.button?.setAccessibilityLabel("Claude limits")
     statusItem = item
+    apply(.started(at: clock.nowMs()))
+    keepRedrawing()
 
     let record = RunningRecord(pid: ProcessInfo.processInfo.processIdentifier, commit: info.commit, startedAt: SystemWallClock().nowMs())
     do {

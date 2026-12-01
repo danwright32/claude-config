@@ -120,13 +120,16 @@ al_stage(){
     || { rm -rf "$staged"; al_refuse "could not copy the built app to $staged; the installed copy is untouched"; return 1; }
 }
 
-# Puts <installed>.new in place of <installed>. The old copy is moved aside first and deleted only
-# once the new one is in place; when that fails the old one is put back, and the message says what
-# was actually left where.
+# Puts <installed>.new in place of <installed>. Nothing is touched unless the new copy is there. The
+# old copy is moved aside first and deleted only once the new one is in place; when that fails the
+# old one is put back, and the message says what was actually left where. A copy an earlier failed
+# swap left aside is deleted only when an installed copy takes its place, since without one it is
+# the only earlier copy there is.
 al_swap(){
   local installed="$1" staged="$1.new" previous="$1.previous"
-  rm -rf "$previous"
+  [ -e "$staged" ] || { al_refuse "there is no new copy at $staged, so nothing was changed"; return 1; }
   if [ -e "$installed" ]; then
+    rm -rf "$previous"
     mv "$installed" "$previous" || { al_refuse "could not move the installed copy aside; it is untouched, and the new one is at $staged"; return 1; }
   fi
   if ! mv "$staged" "$installed"; then
