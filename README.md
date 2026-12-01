@@ -11902,8 +11902,9 @@ shown as that other file. So is a name that starts or ends with a plain space, o
 else, so that the quotes show where it starts and ends (`"trail.md "`). `git status` prints
 both of those kinds in double quotes too. The question then says once that a name in double
 quotes holds a character that might not show as written, or starts or ends with a space where
-one does, and what is recorded is the file's real name. The backslashes and that sentence take room: with one such name among ordinary ones the
-lines take a reason of 80 up to 7 or 8 files in the main folder (6 or 7 in a worktree), and
+one does, and what is recorded is the file's real name. The backslashes and that sentence
+take room: with one such name among ordinary ones the lines take a reason of 80 up to 7 or 8
+files in the main folder (6 or 7 in a worktree), and
 the sentence holds 35 or 36 files where it holds 38 of ordinary names. The
 refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
 leaves the files uncommitted and ends the wait on them. On a detached head, or where the
