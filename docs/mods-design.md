@@ -1420,14 +1420,28 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
   time, so that its limits of size hold each word and not the sentence: one word of more than
   1,500 characters is refused, longer than any path macOS takes). The lines are judged as one text (`askFault`), in which a line
-  break is ordinary. So a name holding markup that hides text (a tag, a link, a character code)
-  or a character not shown as written is asked about in neither form: that is an unseen
-  character or any space but the plain one, U+202F in the name macOS gives a screenshot among
-  them. A name holding a line break is refused in the sentence and asked about in lines, where
-  what follows the break stands on a line of its own under "Read just now"; the tool asked
-  about such a name before these questions were drawn in lines, and `leave_branch` names it
-  the same way. Markup between backticks, which a surface draws as written, is likewise asked
-  about in lines and refused in the sentence, where no code span is made out. Past the cut with the reason alone (40 files with any reason;
+  break is ordinary. A file's name is never why either form is refused (Dan, 2026-12-01: "Ask
+  main's sentence for odd names too"). A name `lineFault` would refuse where it stands in the
+  list (a line break, a character not seen, any space but the plain one, U+202F in the name
+  macOS gives a screenshot among them, or markup that hides text: a tag, a link, a character
+  code, between backticks or not) is shown by `shownName` in double quotes, quoted as git
+  quotes a name (`gitQuoted`, the writer beside the reader of `git status`, which reads the
+  quoted form back as the real name): a quote, a backslash and each such character behind a
+  backslash, as git's letter or the octal of its UTF-8 bytes, with `<`, `]` and `&` among
+  them, since every markup the check refuses is written with one of those three. So
+  `"notes\ndraft.md"`, `"docs/\074b>.md"` and
+  `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`. The escape was chosen over a plain
+  space with a mark on the name: two files whose names differ only in the kind of space would
+  read as one, and his answer is recorded against real names. Both forms show such a name the
+  same way and say once what a name in double quotes is, and both are judged by the same
+  checks as before, on the text with the name quoted. A name he reads as written is shown as
+  it is. `opens` holds the real names. The quoted form is longer, and the sentence about it is
+  128 characters: with one such name among ordinary ones the lines take a reason of 80 up to 7
+  or 8 files in the main folder, and the sentence holds 35 or 36 files, where ordinary names
+  give 9 and 38. At those few counts main's raw sentence is within the cut and this one is
+  past it, and the rule of length is the one for any name: a shorter reason, then the
+  refusal. `leave_branch` and the pull request question are as they were: a file whose name
+  they cannot show is counted, and a line break in a name stands as it is. Past the cut with the reason alone (40 files with any reason;
   at 39 a reason of 80 must be cut to 47) it is not asked, since the dialog would cut it and the record would hold
   names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
   where his "Leave it as it is" leaves the files uncommitted and ends the wait on them. `leave_branch` covers a

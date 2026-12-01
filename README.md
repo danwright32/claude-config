@@ -11889,12 +11889,18 @@ where naming the recommended answer beside the reason would pass that, the reaso
 and the answer is marked among the answers only: a reason for "Do not" then stands unlabeled
 in a question about opening, and reads as a reason to open until that mark is seen. Past the
 cut with any reason the question is
-not asked. Nor is it asked, in lines or in the sentence, where a file's name holds markup that
-hides text (a tag, a link, a character code such as `&amp;`) or a character the dialog does not
-show as written: one that cannot be seen, or any space but the plain one, which macOS writes
-(U+202F) before AM or PM in the name it gives a screenshot. A name holding a line break is
-refused in the sentence only: in lines it is asked about, and what follows the break stands on
-a line of its own among the lines read. The
+not asked. A file's name is never why: one that holds a line break, markup that hides text (a
+tag, a link, a character code such as `&amp;`, between backticks or not) or a character the
+dialog does not show as written (one that cannot be seen, or any space but the plain one, which
+macOS writes (U+202F) before AM or PM in the name it gives a screenshot) is asked about like
+any other, in lines and in the sentence. It is shown in double quotes, quoted the way git
+quotes a name, each such character behind a backslash as a letter or the octal of its bytes:
+that screenshot reads `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`, and a name with
+a line break `"notes\ndraft.md"`. The question then says once that a name in double quotes
+holds a character that might not show as written, and what is recorded is the file's real
+name. The backslashes and that sentence take room: with one such name among ordinary ones the
+lines take a reason of 80 up to 7 or 8 files in the main folder (6 or 7 in a worktree), and
+the sentence holds 35 or 36 files where it holds 38 of ordinary names. The
 refusal names `leave_branch` for the branch the folder is on: Dan's "Leave it as it is" there
 leaves the files uncommitted and ends the wait on them. On a detached head, or where the
 folder's branch could not be read, `leave_branch` covers no file, and the refusal says so: Dan
