@@ -314,6 +314,14 @@ case " ${BR_BROOD:-} " in *" $mode "*)
   bash -c 'echo $$ >> "$1"; sleep 300 & echo $! >> "$1"; wait' _ "$BR_LOG.ids"
   echo "never stopped $mode" >> "$BR_LOG" ;;
 esac
+# A run that ignores the first signal of its stop and waits for a file nothing writes, so only
+# the stop's second signal ends it. The wait gives up at the ceiling only a hang reaches.
+case " ${BR_DEAF:-} " in *" $mode "*)
+  trap '' TERM
+  . "${BR_LIB%/*}/hang-wait.sh" || exit 9
+  hang_wait '[ -e "$BR_LOG.release" ]'
+  echo "never stopped $mode" >> "$BR_LOG" ;;
+esac
 # A run that waits for every child it has, having started none of its own.
 case " ${BR_WAITS:-} " in *" $mode "*) wait ;; esac
 if [ -n "${BR_KEEP-}" ]; then
@@ -623,6 +631,14 @@ for r in short full; do
   is "$(wc -l < "$T/log.ids" 2>/dev/null | tr -d ' ')" 3 "and the run by $r names had started three processes, each of which wrote its id"
   hang_wait '[ "$(alive "$T/log.ids")" = 0 ]'
   is "$(alive "$T/log.ids")" 0 "none of which is still there after the run by $r names was stopped"
+done
+# The stop outlives its own first signal. That signal goes to the run and to what is beneath the
+# run, never to the stop itself, so a run that ignores it is ended by the second, a second later,
+# and writes nothing more.
+for r in short full; do
+  ran="ran short,"; [ "$r" = short ] || ran="ran short,ran full,"
+  run_hook "$LOCAL" BR_RUN=2 BR_DEAF="$r"
+  is "$RC $LOG" "2 $ran" "a run by $r names that ignores the first signal of its stop is ended by the second, and the push refused"
 done
 # The stop signals nothing once the process with the hook's id is not the one that started when
 # the hook did, since the id of a hook that has ended can belong to another process by then. A
