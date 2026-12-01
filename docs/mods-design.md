@@ -1271,8 +1271,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch X in owner/name as
   it is, or clean it up?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
   branch, and settles the branch here and a worktree on it, and the uncommitted files the question
-  named when the session's checkout is on it; a change to any other file asks again, as a push asks
-  again about a PR left open. The branch on GitHub is not covered, since it holds no checkout. The
+  showed when the session's checkout is on it; it covers no other file, as an answer about a PR left
+  open covers no later push. The branch on GitHub is not covered, since it holds no checkout. The
   turn end refusal and the finish toast list it as left as it is by his choice.
 - A branch for cleanup that finishing needs (#1051). On 2026-10-09 the claude-config checkout held
   one line a monthly job had appended to a committed record; winding down counted it as unfinished
@@ -1307,9 +1307,22 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   first with "(Recommended)" in its label. An answer in his own words is a choice of neither
   answer: it still withdraws an earlier answer (the stricter side for the finish check), and the
   session is told he has not answered, with his words, where it was once told he "did not choose",
-  which read as a no. A question that would pass the dialog's limits counts the files without
-  naming them, and one that still does not fit is not asked. Not built: an answer that deletes a
-  branch on this Mac and keeps it on GitHub when it has no pull request.
+  which read as a no. Each question hands back, with its text, what its answer records (the files
+  "Leave it as it is" covers, the commit "Leave it open" stands at, the files "Open it" carries),
+  and the tool records that and keeps no list of its own, so a record holds nothing the question
+  did not show. The branch and pull request questions name every uncommitted file while the names
+  fit the dialog's limits. The branch question names them in the state line and again in the leave
+  answer; where that does not fit and every file named is one the answer covers, it names them in
+  the state line alone and the answer says "those N files"; where no naming fits, both it and the
+  pull request question say how many files there are and name none, and a leave answer then
+  records that number and no name, so up to that many of the session's files may stay uncommitted.
+  The cleanup question always names every file, or is not asked: its answer lets a branch carry
+  those files. It is also not asked about a name a branch on this Mac already has, which git
+  cannot make a new branch under. Any question that still does not fit is not asked. The leave
+  answer says of the files only that winding down does not wait for them and that it covers no
+  other, since the finish check reads uncommitted files only while it holds no pull request for
+  the session. Not built: an answer that deletes a branch on this Mac and keeps it on GitHub when
+  it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,
