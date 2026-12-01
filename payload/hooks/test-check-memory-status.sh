@@ -417,6 +417,49 @@ def_case "a title holding escaped quotes" \
 def_case "up to three spaces before the label" \
   "   [p]: fixture-org/notes#1 pending" \
   "repos/fixture-org/notes/issues/1|0|$MERGED_PR" "MEMORY.md line 1"
+# Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
+# first line, and a carriage return at either end of any line, are dropped. So nothing invisible
+# before the label turns a line starting like a definition into prose.
+BOM=$'\xef\xbb\xbf'; CR=$'\r'
+def_case "a byte order mark before the label on a file's first line" \
+  "${BOM}[p]: fixture-org/notes#17 \"pending\"" \
+  "repos/fixture-org/notes/issues/17|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a byte order mark and three spaces before the label" \
+  "${BOM}   [p]: fixture-org/notes#34 \"pending\"" \
+  "repos/fixture-org/notes/issues/34|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a carriage return before the label" \
+  "${CR}[p]: fixture-org/notes#19 \"pending\"" \
+  "repos/fixture-org/notes/issues/19|0|$MERGED_PR" "MEMORY.md line 1"
+def_case "a carriage return at the end of the line" \
+  "[p]: fixture-org/notes#20 \"pending\"${CR}" \
+  "repos/fixture-org/notes/issues/20|0|$MERGED_PR" "MEMORY.md line 1"
+# Prose is read the same with CRLF endings as with LF: same calls, same leads, same exit.
+CRLF_TABLE="repos/fixture-org/crlf/issues/1|0|$OPEN_PR
+repos/fixture-org/crlf/issues/2|0|$MERGED_PR
+repos/fixture-org/crlf/issues/3|0|$CLOSED_ISSUE"
+d="$(mem crlflf "# Memory
+- fixture-org/crlf#1 still open
+- https://github.com/fixture-org/crlf/pull/2 pending
+- fixture-org/crlf#3 awaiting triage
+- PR #40 open")"
+run "$d" "$CRLF_TABLE"
+lf_out="$OUT"; lf_rc="$RC"; lf_calls="$CALLS"
+d="$(mem crlfcrlf "# Memory${CR}
+- fixture-org/crlf#1 still open${CR}
+- https://github.com/fixture-org/crlf/pull/2 pending${CR}
+- fixture-org/crlf#3 awaiting triage${CR}
+- PR #40 open${CR}")"
+run "$d" "$CRLF_TABLE"
+check "a CRLF file of prose status lines makes the same calls as with LF endings" "$([ "$CALLS" = "$lf_calls" ] && echo ok || echo "calls: $CALLS against $lf_calls")"
+check "and prints the same output" "$([ "$OUT" = "$lf_out" ] && echo ok || echo "out: $OUT against $lf_out")"
+check "and exits the same" "$([ "$RC" -eq "$lf_rc" ] && echo ok || echo "rc $RC against $lf_rc")"
+check "and that output holds the lead for the merged pull request" "$(has "$OUT" 'MEMORY.md line 3 names fixture-org/crlf#2 and holds "pending"; GitHub reports it merged.')"
+check "and the lead for the closed issue" "$(has "$OUT" 'MEMORY.md line 4 names fixture-org/crlf#3 and holds "awaiting"; GitHub reports it closed.')"
+# A byte order mark before a first line that is prose leaves it read as before.
+d="$(mem bomprose "${BOM}fixture-org/bom#1 still open")"
+run "$d" "repos/fixture-org/bom/issues/1|0|$MERGED_PR"
+check "a byte order mark before a prose first line: the reference is looked up" "$([ "$CALLS" = "repos/fixture-org/bom/issues/1" ] && echo ok || echo "calls: $CALLS")"
+check "and the line printed" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/bom#1 and holds "still open"; GitHub reports it merged.')"
 # Prose after the target does not make the line read: a prose line that starts like a definition
 # is counted and listed like a real one, never looked up and never dropped.
 def_case "prose after a bare target" \

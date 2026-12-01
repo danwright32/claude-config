@@ -1432,6 +1432,11 @@ line: each reference, any other link, what an inline link points at together wit
 a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
 link's own text included, is read as a status.
 
+Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
+first line is dropped, and so is a carriage return at either end of any line. So a file saved with
+Windows line endings reads exactly as one without, and nothing invisible before a line's first
+character changes how it is read.
+
 A line whose first thing, after up to three spaces, is `[label]:` is not read, whatever follows the
 colon. It may be a reference definition (`[label]: target "title"`), which GitHub does not show,
 or prose that only starts that way (`[p]: owner/repo#1 still open`), which it shows as text, and

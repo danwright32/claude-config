@@ -19,7 +19,8 @@
 # Its output goes to the terminal that ran it and nowhere else, because a memory folder holds
 # private notes and on the work MacBook names work repositories.
 #
-# WHAT IT READS. Every line of MEMORY.md and of each other *.md file directly in the folder that
+# WHAT IT READS. Each line is first cleaned: a byte order mark at the very start of a file's first
+# line, and a carriage return at either end of any line, are dropped. Then every line of MEMORY.md and of each other *.md file directly in the folder that
 # holds BOTH a status word from STATUS_WORDS (matched as a whole word, any case) AND a pull request
 # or issue that names its repository: `owner/repo#N` (at the start of the line or after anything
 # but a letter, digit, underscore, dot, slash or hyphen, and with its number followed by anything
@@ -146,6 +147,7 @@ LINK_TARGET_RE='[]][(][^)]*[)]'
 LINK_DEF_RE='^ {0,3}[[][^]^][^]]*[]]:'
 BARE_RE='(#[0-9]+|(^|[^[:alnum:]_])(pr|pull request|issue)s? +#?[0-9]+)'
 B='(^|[^[:alnum:]_])'; E='([^[:alnum:]_]|$)'
+BOM=$'\xef\xbb\xbf'; CR=$'\r'
 
 PAIRS=""      # "<key>|<file name>|<line number>|<status words>|<references on the line>" per pair, in reading order
 KEYS=$'\n'    # each distinct reference once, between newlines
@@ -163,6 +165,10 @@ for f in "${FILES[@]}"; do
   ln=0; file_skips=""; file_notread=""
   while IFS= read -r line || [ -n "$line" ]; do
     ln=$((ln + 1))
+    # Cleaned before anything reads it, so nothing invisible decides how the line is read: a byte
+    # order mark at the very start of the file, and a carriage return at either end of the line.
+    [ "$ln" -eq 1 ] && line="${line#"$BOM"}"
+    line="${line#"$CR"}"; line="${line%"$CR"}"
     is_def=0; [[ "$line" =~ $LINK_DEF_RE ]] && is_def=1
     # Names come out of the line before status words are read, so a word inside one (an
     # organization called open-something) is never read as a status: each reference, any other
