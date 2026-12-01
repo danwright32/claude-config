@@ -605,6 +605,17 @@ d="$(mem deftitlewrap "[x]: fixture-org/notes#43
 run "$d" "repos/fixture-org/notes/issues/44|0|$MERGED_PR"
 check "a title on the line after the target: that line is read today" "$([ "$CALLS" = "repos/fixture-org/notes/issues/44" ] && echo ok || echo "calls: $CALLS")"
 check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/notes#44 and holds "pending"; GitHub reports it merged.')"
+# Only a carriage return at an end of a line is dropped: one alone inside a line is not a space, so
+# "still<CR>open" holds "open" and not "still open".
+d="$(mem loneCR "- fixture-org/lim#176 still${CR}open")"
+run "$d" "repos/fixture-org/lim/issues/176|0|$MERGED_PR"
+check "a carriage return alone inside a line is kept: the line holds open, not still open" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/lim#176 and holds "open"; GitHub reports it merged.')"
+# A byte order mark is dropped only at the very start of a file. On a later line it is a character,
+# as Markdown takes it, so a line it starts does not start like a definition and is read.
+d="$(mem latebom "- intro
+${BOM}[p]: fixture-org/lim#177 \"pending\"")"
+run "$d" "repos/fixture-org/lim/issues/177|0|$MERGED_PR"
+check "a byte order mark on a later line is kept, and the line is read as prose" "$(has "$OUT" 'MEMORY.md line 2 names fixture-org/lim#177 and holds "pending"; GitHub reports it merged.')"
 # A line that starts with a bracketed word but has no colon after it is prose, and is read.
 d="$(mem bracketprose "[2026-11-01] fixture-org/defs#23 still open")"
 run "$d" "repos/fixture-org/defs/issues/23|0|$MERGED_PR"
