@@ -160,7 +160,7 @@ B="$(mktemp -d "$TMPROOT/noup.XXXXXX")"
 if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=a.txt" "$TMPROOT/rc"; then ok
 else no "a push with no upstream and the base at HEAD should carry every file (0, a.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 
-# The same repository under the reading by short names (ps_base_readings in lib/push-scope.sh),
+# The same repository under the reading by short names (ps_base_readings in lib/two-base-readings.sh),
 # with a second commit and a file staged. That reading places the base at the current commit, so
 # it has no range to read. A command that commits before it pushes carries the commit it makes
 # alone. A command that only pushes carries the newest commit, because a push read as carrying

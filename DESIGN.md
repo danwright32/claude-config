@@ -3063,7 +3063,11 @@ of those than two other starts do does not exist in general, so "never less" was
 pushes somebody had thought to try.
 
 So the first way is the one taken. `ps_base_readings` runs the gate's own file once per reading
-and refuses when either run refuses. That a gate making the two runs refuses whenever main's
+and refuses when either run refuses. (It is in `lib/two-base-readings.sh`, a file of its own that
+the hooks source beside `lib/push-scope.sh`: the merge helper sources `lib/push-scope.sh` and judges
+no push, and the Slack drafts gate reads everything the helper sources, within a budget of steps,
+each time a session runs it. `test-two-base-readings.sh` holds that nothing the helper sources names
+the file or calls into it.) That a gate making the two runs refuses whenever main's
 reading refuses now follows from the shape and not from a list of pushes (a question asked outside
 the two runs is taken up further down): the run by short names is a whole gate in
 which the library answers as it did before (`ps__short_*`, the code as it stood, each short name

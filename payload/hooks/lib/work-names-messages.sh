@@ -58,7 +58,7 @@ wnm_push_messages() {   # $1 = the push command
   # Both named in full, so a local branch or tag called origin/<branch> cannot answer for either.
   # An upstream that is a local branch says nothing of what the remote holds, so its commits stay
   # judged, and the phrase says that is why. In a run by short names (ps_base_readings in
-  # lib/push-scope.sh) the upstream is the one git abbreviates and resolves again, a local branch
+  # lib/two-base-readings.sh) the upstream is the one git abbreviates and resolves again, a local branch
   # included, as it was before claude-config#3906.
   local local_up=""
   if ps_reading_short; then

@@ -89,7 +89,7 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   # that is not on the remote (no upstream, and only a local branch to fall back to) is read from
   # the widest start the library gives, which can be the empty tree: every file is then the push's.
   #
-  # In a run by short names (ps_base_readings in lib/push-scope.sh) the range is read as it was
+  # In a run by short names (ps_base_readings in lib/two-base-readings.sh) the range is read as it was
   # before claude-config#3906, with one case of it narrowed. That code read no range at all in the
   # case #736 records: no upstream, and the base fell back to a local branch that IS the current
   # commit. Where the command commits before it pushes, that stands: the commit it makes is judged

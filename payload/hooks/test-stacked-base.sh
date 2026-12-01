@@ -217,7 +217,7 @@ mk_stack s2r
 G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
 G update-ref refs/remotes/origin/main "$BASE_TIP"
 pr_json main OPEN "$BASE_TIP"
-# The one function, asked in a run by short names (lib/push-scope.sh ps_base_readings). A reading
+# The one function, asked in a run by short names (lib/two-base-readings.sh ps_base_readings). A reading
 # is believed only from the process's parent, so a small script names itself as that parent.
 cat > "$ROOT/short.sh" <<'SHORT'
 PS_BASE_READING="short:$$" bash -c '. "$1/lib/stacked-base.sh" && sb_stacked_base "$2" ""' _ "$1" "$2"

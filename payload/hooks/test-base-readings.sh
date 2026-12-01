@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # test-base-readings.sh: the base of a push read two ways, and a push judged under each
-# (lib/push-scope.sh ps_base_readings, claude-config#3906).
+# (lib/two-base-readings.sh ps_base_readings, claude-config#3906).
 #
 #   1. THE SCAN. Every hook that reads the base of a push says, once and at its top level, what it
 #      does where the two readings differ, before it reads a base, with the time limit it gave

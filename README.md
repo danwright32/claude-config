@@ -5207,6 +5207,12 @@ any more. `lib/push-scope.sh` keeps the reading by short names as the code stood
 (`ps__short_default_ref`, `ps__short_base_ref`, `ps__short_merge_base`, `ps__short_pending_base`),
 handing each short name on as the full name git resolves it to, and `ps_base_readings`, which every
 gate that reads a base calls once it stands in the repository, decides how many runs a push gets.
+`ps_base_readings`, and what a reading keeps and is told (`ps_keep`, `ps_reading_seconds`), are in
+`lib/two-base-readings.sh`, which each of those gates sources beside `lib/push-scope.sh`. It is a
+file of its own because the merge helper sources `lib/push-scope.sh` and judges no push: the Slack
+drafts gate reads everything the helper sources, within a budget of steps, each time a session runs
+it, and `test-two-base-readings.sh` fails if anything the helper sources names that file or calls
+into it, or if a hook that uses it does not source it.
 One case of the run by short names is narrowed (`pc_resolve`): with no upstream and a base that is a
 local branch on the pushed commit, a command that only pushes has its newest commit read, where the
 code before read no range and let the push through with a notice.
