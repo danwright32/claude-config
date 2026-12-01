@@ -24,7 +24,8 @@ export type AccountRoomLimit = {
   /** When this window was read, when that differs from its reading's own time (carried over from an earlier one). */
   takenAt?: number
 }
-export type AccountRoomReading = { takenAt: number; five?: AccountRoomLimit; week?: AccountRoomLimit }
+/** One account's figures at one moment: the 5 hour limit, the week for all models, and the Fable week. */
+export type AccountRoomReading = { takenAt: number; five?: AccountRoomLimit; week?: AccountRoomLimit; fable?: AccountRoomLimit }
 
 /**
  * Why a Switch stopped before its sign in page, as measured (#736): no logout route was set up, so

@@ -705,7 +705,7 @@ test("another Mac's version 1 figures never reach the card: its accounts are kno
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(96, 50))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5h resets first, at 11 AM · Work has no reading yet and may have room")
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM · Work has no reading yet and may have room")
   await ui.unmount()
 })
 
@@ -825,7 +825,7 @@ test('at 95% on the 5 hour limit the boxed card names the account with room; bel
   await measure($, clock, limits(94, 50))
   expect(await shown(ui)).toBe('engine band')
   await measure($, clock, limits(95, 50))
-  expect(await shown(ui)).toBe('This account is low. Work has room   88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago')
+  expect(await shown(ui)).toBe('This account is low. Work has room   12% of 5 hour used · 30% of week used · as of 6 AM')
   expect((await ui.find({ type: 'Button', key: 'account-room:switch' }))?.props).toMatchObject({ label: 'Switch' })
   expect((await ui.find({ type: 'Button', key: 'account-room:dismiss' }))?.props).toMatchObject({ label: 'Dismiss' })
   // A later reply reports a lower figure in the same window: the limit was raised, or the window
@@ -848,7 +848,8 @@ test('at 90% weekly with no other account able to help: the no room card, soones
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(64, 91, Date.UTC(2026, 9, 4, 22, 40)))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5h resets first, at 6:40 PM · Side has no reading yet and may have room")
+  // Work shows 12% and 95% used: it has room, and no more of it than this account on the week.
+  expect(await shown(ui)).toBe("This account is low. No other account has more room  This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room")
   await ui.unmount()
 })
 
@@ -934,7 +935,7 @@ test('an empty repository is no readings yet, not a fault: nothing is named unav
   await start($, clock)
   const ui = await mountBand($ as never)
   await measure($, clock, limits(96, 50))
-  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5h resets first, at 11 AM")
+  expect(await shown(ui)).toBe("This account is low. No other account has room  This account's 5 hour resets first, at 11 AM")
   expect(puts[0]).toEqual({ path: 'readings/Daniels-MacBook-Pro-2.json' })
   expect(JSON.parse(w.files[OWN] as string).mac).toBe('Daniels-MacBook-Pro-2')
   await ui.unmount()
@@ -1659,7 +1660,7 @@ test('a figure that moved is written, and one the card cannot show yet is not (#
   await start($, clock)
   await measure($, clock, limits(40, 50))
   const writes = readingsPuts(puts)
-  // 60% left either way: the card reads the same, so nothing is sent.
+  // 40% used either way: the card reads the same, so nothing is sent.
   await measure($, clock, limits(40.3, 50))
   expect(readingsPuts(puts)).toBe(writes)
   await measure($, clock, limits(41, 50))
