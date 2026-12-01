@@ -260,11 +260,18 @@ and settles its own surfaces in rounds of its own before it is built.
      running (seen live, below). So the hook reads the count as it starts, and compares it again
      in the same change of the stored value that would write it: once the catch has written, the
      count has moved, and the lines write nothing. A count rather than a flag, because a flag set,
-     cleared and set again reads to a hook that hung through all three as never touched. Lines
-     that find the count moved before they decide refuse nothing, count no refusal against the
-     agent and pass nothing down; where their stop had gone ahead unchecked (the count was odd as
-     they started) they tell the main conversation what the agent held, or that it held nothing,
-     which is the check the first notice said was missing. Left as it is: a hook that finishes
+     cleared and set again reads to a hook that hung through all three as never touched. The count
+     cannot help a hook starved of its first read, which then shows it the catch's own mark as one
+     that was there when the stop began, so the catch also tells the hook's run directly, in the
+     module (`stopRuns`): an agent's stops come one at a time and a catch is asked only after its
+     hook has started, so the agent's latest run when the catch starts is the one it answers for.
+     That is module memory by design: it carries nothing past the run it belongs to, and a catch
+     run by another copy of the module leaves the count to do the work. Lines that find their stop
+     answered before they decide refuse nothing, count no refusal against the agent and pass
+     nothing down; where the catch says it let the stop go ahead unchecked they tell the main
+     conversation what the agent held, or that it held nothing, which is the check the first
+     notice said was missing (with the count alone to go by they know the stop was answered, never
+     how, and say nothing). Left as it is: a hook that finishes
      judging and takes the mark off in the instant before the cut, with its refusal for held work
      not yet delivered, is followed by a catch that finds no mark and refuses, so that one agent
      can read the unchecked refusal at two stops running. The stop is refused there as the hook
