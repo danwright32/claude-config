@@ -178,11 +178,17 @@ enum DesignScoreAdapter {
               .frame(maxHeight: .infinity, alignment: .top))
         },
         checks: { found[$0] ?? [] })
+      try putBack(ids: ids, frames: frames, found: found, at: captureURL)
     } catch {
+      // Whatever stopped it, the capture is left whole rather than holding the built frames alone.
       try original.write(to: captureURL, options: .atomic)
       throw error
     }
+  }
 
+  /// Writes the capture with every frame in its place: the helper's for a built frame, and a record
+  /// that it is not built for the rest.
+  private static func putBack(ids: [String], frames: [[String: Any]], found: [String: [DesignScoreCheck]], at captureURL: URL) throws {
     guard var written = try JSONSerialization.jsonObject(with: Data(contentsOf: captureURL)) as? [String: Any],
           let drawn = written["frames"] as? [[String: Any]] else {
       throw DesignScoreAdapterError.unreadable("the helper left no capture at \(captureURL.path)")

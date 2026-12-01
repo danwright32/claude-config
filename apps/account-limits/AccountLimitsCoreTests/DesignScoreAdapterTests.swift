@@ -162,7 +162,8 @@ struct Broken: CustomTestStringConvertible, Sendable {
 
     let written = try capture(in: folder)
     #expect(written["platform"] as? String == "swiftui")
-    #expect(written["commit"] as? String == "0000000")
+    // The commit the design side recorded is kept, unless the run names one of its own.
+    #expect(written["commit"] as? String == ProcessInfo.processInfo.environment["DESIGN_SCORE_COMMIT"] ?? "0000000")
     let frames = try #require(written["frames"] as? [[String: Any]])
     var built: [String] = []
     for frame in frames {
@@ -189,6 +190,17 @@ struct Broken: CustomTestStringConvertible, Sendable {
     }
     #expect(try Data(contentsOf: folder.appendingPathComponent("capture.json")) == before)
     #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("f5-built.png").path))
+  }
+
+  @Test func aCaptureThatCannotBeDrawnIsLeftAsItWasWithEveryFrameStillInIt() throws {
+    let folder = try designOnlyCapture(["f1", "f5"])
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try FileManager.default.removeItem(at: folder.appendingPathComponent("f5-design.png"))
+    let before = try Data(contentsOf: folder.appendingPathComponent("capture.json"))
+    #expect(throws: DesignScoreCaptureError.self) {
+      try DesignScoreAdapter.fill(folder: folder, fixture: fixture, design: design)
+    }
+    #expect(try Data(contentsOf: folder.appendingPathComponent("capture.json")) == before)
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {

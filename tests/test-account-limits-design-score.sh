@@ -37,7 +37,7 @@ DESIGN="$ROOT/docs/design/3978-account-limits-widget.html"
 PROJECT="$ROOT/apps/account-limits/AccountLimits.xcodeproj"
 # The tests the adapter's suite holds when the one that fills the capture runs; fewer means a test was
 # lost or that one was skipped, not passed (L288).
-MIN_TESTS=11
+MIN_TESTS=12
 
 pass=0; fail=0
 same(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected: ${2:0:1500}"; echo "  actual:   ${3:0:1500}"; fi; }
