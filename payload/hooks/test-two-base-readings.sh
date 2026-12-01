@@ -14,8 +14,8 @@
 #      defines is defined in or called from anything the merge helper sources.
 #   2. Every hook that calls one of its functions, itself or through a library it sources, sources
 #      it. Which hooks those are is derived from the tree.
-#   3. Each of those hooks, run with the file missing, answers as it answers with
-#      lib/push-scope.sh missing, and names the file.
+#   3. Each of those hooks, run with the file missing or with a copy of it that loads and defines
+#      nothing, answers as it answers with lib/push-scope.sh missing, and names the file.
 # The step budget itself is not measured here.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -160,11 +160,12 @@ done
 case " $USERS " in *" simplify-before-push.sh "*) ok ;; *) no "the derivation does not find simplify-before-push.sh, which calls ps_base_readings: it found [$USERS]" ;; esac
 case " $THROUGH " in *" push-changes.sh "*) ok ;; *) no "the derivation does not find lib/push-changes.sh, which writes its record through ps_keep: it found [$THROUGH]" ;; esac
 
-# ---- 3. with the file missing, each of those hooks answers as with lib/push-scope.sh missing ----
-# Two copies of the hooks, each beside a lib folder that lacks one library. A hook is handed a
-# push and must end the same way under both, naming the library it could not load.
+# ---- 3. with the file missing or hollow, each of those hooks answers as with lib/push-scope.sh missing ----
+# The hooks are copied beside a lib folder that lacks lib/push-scope.sh, and beside one that lacks
+# this file. A hook is handed a push and must end the same way under both, naming the library it
+# could not load.
 #
-# A third copy holds a file of that name that loads and defines nothing, as a copy cut short
+# A further copy holds a file of that name that loads and defines nothing, as a copy cut short
 # would. A hook that only asked whether the file loaded would reach its first call into it, end
 # that call on a command the shell cannot find, and go on under one reading with nothing said.
 mkdir -p "$T/gone-two/lib" "$T/gone-scope/lib" "$T/hollow-two/lib" "$T/cwd" "$T/home"

@@ -3091,7 +3091,7 @@ the readings differ. The time limit: the two runs share the gate's one limit, ea
 is left, and a run that is stopped is a refusal that says so. A hook that only advises (the lessons
 advisory, registered with no `onFailure` block because it never refuses, #1899) says `advice` in
 its call, and where a reading cannot be made it gives no advice, says so in one line and exits 0.
-Each run is told where its stop is set. Four gates whose one run can take most of a limit sized for one (the test gate, simplify,
+Each run is told where its stop is set. The gates whose one run can take most of a limit sized for one (the test gate, simplify,
 the scanners gate and the lessons review gate) are registered with a limit that holds two full
 runs, Dan's answer of 2026-11-30, and say how long one run may take (`PS_BASE_RUN`): their run by
 short names is stopped while a full run's time is still left, so the run by full names always
@@ -3116,7 +3116,7 @@ One push, one answer, one record. The first version of the two runs let each run
 the gate keeps of a push, so the Linux sections gate counted one push twice and the test and
 simplify gates left two lines in the push gate ledger, and it reported whichever run refused first,
 so the Linux gate's refusal showed the audit of the base the short reading handed it, against
-which nothing had changed. Now one reading is the answer and three things are always that one
+which nothing had changed. Now one reading is the answer and these are always that one
 reading's: the words reported, the note naming the reading and saying what the other answered, and
 what the gate keeps. The order is a refusal by full names, then one by short names, then a refusal
 answered on standard output, then an error exit, and where both allow, the run by full names. A
@@ -3130,7 +3130,7 @@ the refusal of the answering run, and under it which reading that was, what the 
 what differs in this
 checkout, and the repair where one applies (a local branch or tag that answers for a short name
 is named with the command that renames or deletes it; `git remote set-head origin --auto` is named
-only where `origin/HEAD` is what differs). Three questions that are yes or no are answered inside
+only where `origin/HEAD` is what differs). The questions that are yes or no are answered inside
 the library with no second run: `ps_on_default_branch` is yes only when both readings say so, since
 yes there means less is reviewed, and `ps_pending_merge_of_default` and `ps_push_to_held_branch`
 refuse when either reading does. A hook that runs after the command cannot refuse and makes no

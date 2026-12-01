@@ -200,9 +200,10 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # unless less is left), so one that hangs is refused in the gate's words while part of the limit
 # is still to come, not ended by Claude Code beside it. The limit must hold twice the run and twice what is
 # kept back, or the gate is at fault and the push refused. Only the gate's own line sets the
-# name, which is taken out of the environment when this library loads.
+# name: lib/push-scope.sh takes it out of the environment when it loads, which is before a gate
+# sets it.
 #
-# One reading is the answer, and three things are always that one reading's: the words reported,
+# One reading is the answer, and these are always that one reading's: the words reported,
 # the note under a refusal naming the reading and saying what the other answered, and whatever the
 # gate keeps of the push (ps_keep). Which one, the first of these that holds:
 #   1. the run by full names refused (exit 2): it is the answer, since it is the one that reads
@@ -216,8 +217,8 @@ ps__readings_blocked() {   # $1 = the hook's name  $2 = why, as a sentence  $3 =
 # push is refused whatever that run would say. A gate sets PS_BASE_BOTH=1 before the call when that
 # is not enough for it: its refusal is another program's report about the base it was handed, so
 # the report is of the push only when both readings were run. Then the run by full names is made
-# whatever the run by short names answered. Only the gate's own line sets it: the name is taken out
-# of the environment when this library loads.
+# whatever the run by short names answered. Only the gate's own line sets it:
+# lib/push-scope.sh takes the name out of the environment when it loads.
 ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory
   local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc used left r other said mine theirs
   local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" keep=0 took=0 stop fit="" first=0 one had

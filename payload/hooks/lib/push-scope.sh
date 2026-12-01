@@ -1996,7 +1996,7 @@ LOOP_INPUT
 # tracking reference holds was built on, or the id of the EMPTY TREE when there is no such commit.
 # So an answer is a commit or the empty tree: a caller diffs from it, and asks git for commits only
 # after checking it names one. That is the reading by full names. In a run by short names
-# (ps_base_readings, below) both entry points answer as they did before claude-config#3906.
+# (ps_base_readings in lib/two-base-readings.sh) both entry points answer as they did before claude-config#3906.
 
 # The merge base of the base ref with HEAD, corrected for a REWRITTEN branch (claude-config#456).
 # After a rebase onto a newer main, the upstream still names the pre rebase tip, which is no longer
@@ -2166,7 +2166,7 @@ ps__full_pending_base() {   # $1 = the base ref
 # reading. Every place the two readings differ asks ps_reading_short.
 #
 # A hook that makes no two runs (push-scope-notice.sh), and a gate before it makes them, still ask
-# where the default branch is, and nothing asks them again under the other reading. So the three
+# where the default branch is, and nothing asks them again under the other reading. So the
 # questions they ask answer for both readings in a run that is neither: ps_on_default_branch, where
 # yes means less is reviewed, is yes only when both say yes, and ps_pending_merge_of_default and
 # ps_push_to_held_branch refuse when either reading does (ps__default_refs). Beside those and what

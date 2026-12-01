@@ -253,7 +253,7 @@ is "$(under "$W" full ps_merge_base "")" "$(git -C "$W" hash-object -t tree /dev
 
 # ---- 4. which reading a run is ----
 W="$T/agree-control/work"
-# Four small scripts, written out so that every command this suite runs stands in a file: ask.sh
+# Small scripts, written out so that every command this suite runs stands in a file: ask.sh
 # says which reading its process is; tell.sh names its own process as the parent of a run by short
 # names and starts the script it is handed; pass.sh starts ask.sh without loading the library;
 # load.sh loads the library and then starts ask.sh.

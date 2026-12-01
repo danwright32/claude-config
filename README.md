@@ -5181,7 +5181,7 @@ the checked out commit. It is not placed when there is none at all, when it is t
 it shares no history with what is being pushed. Before, most of those were read as the newest commit
 alone (an upstream set to a local branch further back was read from that branch), and the test and
 simplify gates let a push with no upstream and a local base on the pushed
-commit through with a notice that they were blind (#736). Three local commands reached that state
+commit through with a notice that they were blind (#736). These local commands reached that state
 from any branch: unset the upstream, delete the remote tracking references, move the local `main`
 onto the commit. Now `ps_merge_base` hands back the widest start (`ps__unplaced_start`): the commit
 that everything no remote tracking reference holds was built on, and the id of the empty tree when
@@ -5192,7 +5192,7 @@ whole history rather than its newest commit. A caller that needs commits from th
 (`pc_messages`, the stacked base lookup) checks that it names one first. The commit message check
 in `lib/work-names-messages.sh` no longer sets apart the commits on an upstream that is a local
 branch, and `linux-sections-before-push.sh` hands the audit that widest start in place of a local
-base. The same fixture makes three such shapes for every gate's suite: no remote tracking reference
+base. The same fixture makes these shapes for every gate's suite: no remote tracking reference
 with the local `main` on the pushed commit, the same with no local `main` or `master`, and an
 upstream that is a local branch.
 
@@ -5240,7 +5240,7 @@ limit, and a run that cannot be started or does not finish is a refusal that say
 unless the other reading had already refused. Each run is told where its stop is set
 (`ps_reading_seconds`: what is left of the limit when it starts, or less in a gate that keeps time
 for two runs, below), so a gate with a long wait of its own can end that wait itself
-instead of being stopped in it; the Linux sections gate does. Four gates whose one run can take
+instead of being stopped in it; the Linux sections gate does. The gates whose one run can take
 most of a limit sized for one are registered with a limit that holds two, by Dan's answer of
 2026-11-30: the test gate and the simplify gate with 250 seconds (two runs of 120), the lessons
 review gate with 310 (two of 150) and the scanners gate with 370 (two of 180), each two runs and 10
@@ -5257,10 +5257,10 @@ readings are always judged or the push is refused: a refusal for time says which
 judged and that the limit holds two full runs, so sending the push again when the Mac is less busy
 can help. The cost is that a push in such a checkout can wait up to twice as long, and that a
 single run which hangs is stopped by Claude Code at the new limit, not the old one.
-`test-base-readings.sh` holds each of the four registered limits against the gate's own numbers,
+`test-base-readings.sh` holds each of those registered limits against the gate's own numbers,
 and fails a hook that reads a base without the call to `ps_base_readings`. What it costs, only in a checkout where the readings differ: the gate's
 work is done twice, a model judge asked twice included, and that covers the first push of a
-repository nothing has been fetched into. Three questions are asked outside the two runs, by the
+repository nothing has been fetched into. Some questions are asked outside the two runs, by the
 push notice hook, which makes none, and by a gate before it makes them, and each answers for both
 readings: `ps_on_default_branch` answers yes only when both readings do, and
 `ps_pending_merge_of_default` and `ps_push_to_held_branch` refuse when either does. The same suite
@@ -5280,7 +5280,7 @@ the test gate refuses untested source on a branch with no upstream where it let 
 notice, the deferral gate judges a repository with one commit where it skipped with a notice, and a
 branch cut from a local `main` carries the files under that `main` too. In a repository that has
 remote tracking references, a push is now judged from where the branch leaves the remote, where
-before only its newest commit was read, in five states: the upstream is a local branch; the
+before only its newest commit was read, in these states: the upstream is a local branch; the
 upstream branch was deleted on the remote (after its pull request merged, say), so more commits
 pushed from the same local branch are judged together with everything the branch held; the
 upstream shares no history with the branch; there is no upstream and origin holds neither `HEAD`,
