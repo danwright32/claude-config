@@ -454,6 +454,12 @@ if [ "$(git -C "$U_W" config --get merge.gen.driver 2>/dev/null)" = "$ODD" ]; th
 else no "#3908 u05: the driver's command is the same text after it was unset and put back"; fi
 case "$(ask "$U_W" "${U_VARS[@]}")" in *"$ODD"*|*"$GEN_NAME"*) no "#3908 u05: the refusal shows no value of the driver's keys, which can hold a credential" ;; *) ok ;; esac
 unset_case u06 "a clean filter in the repository's settings" s_u06 "filter gen"
+# A driver no attribute names changes no merge: the push is judged as with nothing set, and the
+# answer says nothing about unsetting it.
+s_u07() { gen_keys; printf '%s\n' "$PWD/.git/config"; }
+fresh u07 s_u07
+if [ "$(ask "$U_W" "${U_VARS[@]}")" = "apart $PLAIN $M" ]; then ok
+else no "#3908 u07: with a merge driver registered that no attribute names, the push is judged from the plain merge and nothing else is said (got: $(ask "$U_W" "${U_VARS[@]}"))"; fi
 
 # Where no command would work as printed the refusal gives none, says why, and names the keys.
 none_case() {   # $1 = id  $2 = what  $3 = setup  $4 = words the reason must hold
