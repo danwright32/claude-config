@@ -1338,6 +1338,7 @@ test('#3990: a refusal names an unknown word as unknown, quotes the whole comman
     ['git -c svn.authorsProg=./authors.sh svnup', '-c'],
     ['git -c SVN.AuthorsProg=./authors.sh svnup', '-c'],
     ['git -c instaweb.modulePath=/w/mods iw', '-c'],
+    ['git -c git-p4.port=rsh:./p4d.sh psync', '-c'],
     ['git -c color.ui=never -c core.pager=cat lg', '-c'],
     ['git -c alias.zz=merge zz other-branch', '-c'],
     ['git -c ALIAS.zz=merge zz other-branch', '-c'],
@@ -1396,7 +1397,9 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ["git -c lfs.extension.x.clean='git merge other-branch' add notes.md", `(-c lfs.extension.x.clean) ${NAMES}`, GIT],
     ["git -c lfs.extension.x.smudge='git merge other-branch' status", `(-c lfs.extension.x.smudge) ${NAMES}`, GIT],
     ["git -c hook.x.command='git merge other-branch' commit --allow-empty", `(-c hook.x.command) ${NAMES}`, GIT],
-    ["git -c 'url.ext::git merge other-branch #.insteadOf=https://x.invalid/' fetch https://x.invalid/y", `${NAMES}`, GIT],
+    ["git -c git-p4.port='rsh:git merge other-branch' p4 sync", `(-c git-p4.port) ${NAMES}`, GIT],
+    // The word git in a setting's own name is held too, and said to be in the name.
+    ['git -c filter.git-crypt.smudge=cat status', `(-c filter.git-crypt.smudge) ${NAMES}`, "and the setting's own name holds git, so the guard cannot rule out that it runs a git command it does not read"],
     ["FSM='git merge other-branch #' git --config-env=core.fsmonitor=FSM status", `(--config-env core.fsmonitor) ${NAMES}`, GIT],
     ['git --config-env=core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
     ['git --config-env core.fsmonitor=FSM status', `(--config-env core.fsmonitor) ${NAMES} from a variable (FSM) whose value the guard could not read`],
@@ -1416,13 +1419,32 @@ test('#3990: a setting that names a program for git to run is held before any wo
     const said = refusalOf(await call($, { tool: 'Bash', command }))
     if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 600)}`)
   }
+  // A setting that names an address is held only where the address may name a program for git
+  // to run (`ext::`) or cannot be read, and is never said to name a program.
+  const ADDRESS = 'that names an address for git to reach'
+  const TRANSPORT = 'and the address holds `::`, which is how an address names a program for git to run (ext::)'
+  const UNREAD = 'and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from'
+  for (const [command, ...parts] of [
+    ["git -c 'url.ext::git merge other-branch #.insteadOf=https://x.invalid/' fetch https://x.invalid/y", ADDRESS, TRANSPORT],
+    ["git -c 'url.ext::sh -c x #.pushInsteadOf=https://x.invalid/' push https://x.invalid/y main", ADDRESS, TRANSPORT],
+    ["git -c remote.origin.url='ext::git merge other-branch' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ["git -c Remote.origin.URL='ext::git merge other-branch' fetch origin", `(-c Remote.origin.URL) ${ADDRESS}`, TRANSPORT],
+    ["git -c remote.origin.pushurl='ext::sh -c x' push origin main", `(-c remote.origin.pushurl) ${ADDRESS}`, TRANSPORT],
+    ["git -c submodule.lib.url='ext::sh -c x' submodule update --init", `(-c submodule.lib.url) ${ADDRESS}`, TRANSPORT],
+    ["URL='ext::sh -c x' git --config-env=remote.origin.url=URL fetch origin", `(--config-env remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ['git -c remote.origin.url="$URL" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
+    ['git -c remote.origin.url="https://x-access-token:${TOKEN}@github.com/o/r.git" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
+    ['git --config-env=remote.origin.url=URL fetch origin', `(--config-env remote.origin.url) ${ADDRESS} from a variable (URL) whose value the guard could not read`],
+  ] as string[][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s)) || said.includes(NAMES)) wrong.push(`${command}: ${said.slice(0, 600)}`)
+  }
   expect(wrong).toEqual([])
   expect(w.ran).toEqual([])
   expect(w.cards).toEqual([])
   // The way on names the setting to drop.
-  expect(refusalOf(await call($, { tool: 'Bash', command: "git -c core.fsmonitor='git merge other-branch #' status" }))).toContain(
-    'Run the git command without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then. Nothing is asked of Dan for this.',
-  )
+  const WAY_ON = 'as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then. Nothing is asked of Dan for this.'
+  expect(refusalOf(await call($, { tool: 'Bash', command: "git -c core.fsmonitor='git merge other-branch #' status" }))).toContain(`Run the git command without that setting, ${WAY_ON}`)
   // One step short: a program written out that names no git runs before a word of git's own, as
   // does a setting that names no program whatever its value, and a -c that is the command's own.
   const runs = [
@@ -1435,6 +1457,18 @@ test('#3990: a setting that names a program for git to run is held before any wo
     'git -c diff.external=difft diff',
     'git -c svn.authorsProg=./authors.sh status',
     'git -c help.browser=open help -w log',
+    'git -c git-p4.port=perforce:1666 p4 sync',
+    // An ordinary address names git and is no program.
+    'git -c url."https://github.com/".insteadOf="git@github.com:" fetch',
+    'git -c url."git@github.com:".insteadOf="https://github.com/" submodule update --init',
+    'git -c url."ssh://git@github.com/".pushInsteadOf="https://github.com/" push origin main',
+    'git -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c remote.origin.url=ssh://git@github.com/o/r.git fetch origin',
+    'git -c remote.origin.url=git@github.com:o/r.git fetch origin',
+    'git -c remote.origin.url=/srv/git/r.git fetch origin',
+    'git -c remote.origin.pushurl=../r.git push origin main',
+    'git -c submodule.lib.url=https://github.com/o/lib.git submodule update --init',
+    'URL=https://github.com/o/r.git git --config-env=remote.origin.url=URL fetch origin',
     'PAGER=cat git --config-env=core.pager=PAGER log',
     'git -c user.name="$NAME" commit -m x',
     'git -c log.date=git-style log',

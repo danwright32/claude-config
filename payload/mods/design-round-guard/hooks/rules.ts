@@ -5307,7 +5307,6 @@ export type HeldInText = { said: string; unknown?: string; program?: string }
 export const heldInText = (inner: HeldInText): string =>
   `\`${inner.said}\`, ${inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
-
 /**
  * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
  * it runs (#3990), so the guard cannot read which program it is: one that holds a `$` or a
@@ -5404,30 +5403,40 @@ export const splitAlias = (value: string): string[] | undefined => {
 // parts as written, and one with a middle part (a driver, a tool, a remote, an address) with `*`
 // in that part's place. git runs most of them from commands that are no move (core.fsmonitor on
 // any read of the index), so the program can be a move the guard never reads. The tools that run
-// as git commands read theirs from the same settings (git svn, and git lfs, whose settings have
-// two middle parts).
+// as git commands read theirs from the same settings (git svn, git p4, whose port may be a
+// command to run, and git lfs, whose settings have two middle parts).
 const PROGRAM_SETTINGS: ReadonlySet<string> = new Set(
-  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path mergetool.*.layout difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook hook.*.command interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser instaweb.modulepath init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs remote.*.url remote.*.pushurl url.*.insteadof url.*.pushinsteadof help.browser web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update svn.authorsprog lfs.*.path lfs.*.clean lfs.*.smudge'.split(
+  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path mergetool.*.layout difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook hook.*.command interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser instaweb.modulepath init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs help.browser web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update svn.authorsprog git-p4.port lfs.*.path lfs.*.clean lfs.*.smudge'.split(
     ' ',
   ),
 )
 // The sections every setting of which names a program or may: `pager.<command>`, and git send-email's.
 const PROGRAM_SECTIONS: ReadonlySet<string> = new Set(['pager', 'sendemail'])
+// #3990: the settings that hold an address git reaches, written the same way. The address is the
+// value, but for `url.<address>.insteadOf` and its kin, where it is the middle part. An address
+// names a program only where it names a transport that runs one (`ext::<command>`), and nearly
+// every ordinary one holds the word git, so these are judged by the address, never by that word.
+const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*.pushurl', 'url.*.insteadof', 'url.*.pushinsteadof', 'submodule.*.url'])
+
+// A setting's name as the two lists above hold it.
+const settingShape = (key: string): string => {
+  const parts = key.toLowerCase().split('.')
+  return parts.length > 2 ? `${parts[0]}.*.${parts[parts.length - 1]}` : parts.join('.')
+}
 
 /** Whether a git setting's name is one whose value git runs as a program (#3990), whatever its capitals. */
-export const namesProgram = (key: string): boolean => {
-  const parts = key.toLowerCase().split('.')
-  return PROGRAM_SECTIONS.has(parts[0] as string) || PROGRAM_SETTINGS.has(parts.length > 2 ? `${parts[0]}.*.${parts[parts.length - 1]}` : parts.join('.'))
-}
+export const namesProgram = (key: string): boolean => PROGRAM_SECTIONS.has(key.toLowerCase().split('.')[0] as string) || PROGRAM_SETTINGS.has(settingShape(key))
 
 /**
  * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
  * or `--config-env` setting whose value git runs (namesProgram) where the setting names git, holds
- * a value the shell fills in or works out, or sits in a variable the command does not set, so the
- * program may be a git command the guard never reads; and a setting whose own name it cannot read.
- * Undefined where the command gives none of those: a program written out that names no git runs
- * as it would from git's files. `lead` is how many of the command's words come before its
- * subcommand; a `-c` after that is the subcommand's own option.
+ * a value a shell fills in or works out, or sits in a variable the command does not set, so the
+ * program may be a git command the guard never reads; a setting that holds an address
+ * (ADDRESS_SETTINGS) where the address holds `::` or cannot be read; and a setting whose own name
+ * it cannot read. Undefined where the command gives none of those: a program written out that
+ * names no git runs as it would from git's files, and so does an ordinary address. `lead` is how
+ * many of the command's words come before its subcommand; a `-c` after that is the subcommand's
+ * own option.
  */
 export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): string | undefined => {
   const filled = (s: string): boolean => s.includes('$') || s.includes('`')
@@ -5441,8 +5450,9 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
     const key = cut < 0 ? setting : setting.slice(0, cut)
     const option = viaEnv ? '--config-env' : '-c'
     if (filled(key)) return `gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`
-    if (!namesProgram(key) || (viaEnv && cut < 0)) continue
-    const named = `gives git a setting of its own (${option} ${key}) that names a program for git to run`
+    const address = ADDRESS_SETTINGS.has(settingShape(key))
+    if ((!address && !namesProgram(key)) || (viaEnv && cut < 0)) continue
+    const named = `gives git a setting of its own (${option} ${key}) that names ${address ? 'an address for git to reach' : 'a program for git to run'}`
     let value = cut < 0 ? '' : setting.slice(cut + 1)
     if (viaEnv) {
       const name = value
@@ -5450,9 +5460,16 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
       if (set === undefined) return `${named} from a variable (${name}) whose value the guard could not read`
       value = set.slice(name.length + 1)
     }
-    if (filled(value)) return `${named}, and the guard could not read which, because the shell fills that in as it runs`
+    if (filled(value)) return address ? `${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from` : `${named}, and the guard could not read which, because the shell fills that in as it runs`
+    if (address) {
+      if (`${key} ${value}`.includes('::')) return `${named}, and the address holds \`::\`, which is how an address names a program for git to run (ext::)`
+      continue
+    }
     // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
-    if (/\bgit\b/i.test(`${key} ${value}`)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
+    if (/\bgit\b/i.test(value)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
+    // Held on the later parts of the name as well, out of caution. A section's own name
+    // (`git-p4`) says nothing of what the setting names.
+    if (/\bgit\b/i.test(key.slice(key.indexOf('.') + 1))) return `${named}, and the setting's own name holds git, so the guard cannot rule out that it runs a git command it does not read`
   }
   return undefined
 }
