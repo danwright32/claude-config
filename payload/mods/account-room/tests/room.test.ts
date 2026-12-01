@@ -231,6 +231,17 @@ test('on the card a limit whose reset has passed reads 0% used, and a figure is 
   expect(figuresOf(halves)).toBe('12% of 5 hour used · 36% of week used · 20% of Fable week used · as of 3:09 PM')
 })
 
+test('on the card a full week shows the 5 hour and Fable limits full too, dated by when the week was read (R14, R38)', () => {
+  const best = sideAt(READ, {
+    five: { used: 12, resetsAt: EVENING + 3 * HOUR, takenAt: READ - 2 * HOUR },
+    week: { used: 100, resetsAt: EVENING + HOUR },
+    fable: { used: 20, resetsAt: EVENING + 5 * DAY },
+  })
+  const here = account('here', 'This', { takenAt: EVENING - MIN, five: { used: 10, resetsAt: EVENING + HOUR }, week: { used: 95, resetsAt: EVENING + DAY } })
+  const c = card({ verdict: { kind: 'room', here, best }, phase: { kind: 'idle' }, now: EVENING, offset: ET, unavailable: [] })
+  expect(text(c.lines as Line[])[1]).toBe('100% of 5 hour used · 100% of week used · 100% of Fable week used · as of 3:09 PM')
+})
+
 test('while Switch works the lead is the progress with elapsed seconds, and the buttons go', () => {
   const v = verdict(account('here', 'This', reading(10, 95)), [account('work', 'Work', reading(12, 30))], NOW)
   const c = card({ verdict: v, phase: { kind: 'working', step: 'logout', since: NOW - 25_000 }, now: NOW, offset: ET, unavailable: [] })
