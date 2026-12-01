@@ -8,6 +8,7 @@ import {
   branchQuestion,
   chosen,
   cleanBranchSaid,
+  cleanupAsked,
   cleanupQuestion,
   leaveBranchSaid,
   notAnswered,
@@ -447,6 +448,21 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
         'Do not: no branch is made, on this Mac or on GitHub. The files stay uncommitted, and winding down keeps waiting on them.',
       ].join('\n'),
     )
+  })
+
+  test('open_cleanup_branch, where whether the branch is already on this Mac could not be read: opening says the branch cannot be made if one is', () => {
+    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: ['readings.csv'], state: { on: 'main', exists: { unread: 'fatal: not a git repository' } }, recommend: 'Open it', reason: 'finishing needs the reading committed' })
+    const lines = 'question' in c ? c.question.split('\n') : []
+    expect(lines[4]).toBe('- The branch chore/readings: could not be read (fatal: not a git repository).')
+    expect(lines[6]).toBe(
+      'Open it: Claude makes the branch chore/readings on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made. Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.',
+    )
+  })
+
+  test('a branch already on this Mac is a fault of the cleanup call, in words that say what to pass, and one not here or not read is none', () => {
+    expect(cleanupAsked('chore/readings', { on: 'main', exists: true })).toEqual({ fault: 'The branch chore/readings is already on this Mac, so it cannot be opened as a new branch: pass a name no branch has yet.' })
+    expect(cleanupAsked('chore/readings', { on: 'main', exists: false })).toEqual({ state: { on: 'main', exists: false } })
+    expect(cleanupAsked('chore/readings', { on: 'main', exists: { unread: 'no git' } })).toEqual({ state: { on: 'main', exists: { unread: 'no git' } } })
   })
 
   test('the whole leave_branch question, as drawn', () => {

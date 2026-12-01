@@ -444,14 +444,23 @@ export const prQuestion = (
 
 // ---- open_cleanup_branch ----
 
-export type CleanupState = {
+export type CleanupRead = {
   /** The branch the checkout holding the files is on. */
   on: string | Unread
   /** Whether the branch asked about is already on this Mac. */
   exists: boolean | Unread
 }
+/** What the question can be asked about: a branch read as already here is refused (cleanupAsked), never asked about. */
+export type CleanupState = CleanupRead & { exists: false | Unread }
 
-export const readCleanupState = async (run: Run, root: string, branch: string): Promise<CleanupState> => {
+/** The state a cleanup call is asked about, or why it cannot be asked as it is, in words that say what to pass. */
+export const cleanupAsked = (branch: string, read: CleanupRead): { state: CleanupState } | { fault: string } =>
+  // The answer "Open it" makes the branch, and git makes none under a name a branch already has.
+  read.exists === true
+    ? { fault: `The branch ${branch} is already on this Mac, so it cannot be opened as a new branch: pass a name no branch has yet.` }
+    : { state: { on: read.on, exists: read.exists } }
+
+export const readCleanupState = async (run: Run, root: string, branch: string): Promise<CleanupRead> => {
   const git = (...args: string[]) => attempt(run, ['git', '-C', root, ...args])
   const current = await git('branch', '--show-current')
   return {
@@ -470,9 +479,11 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     'Read just now, from this Mac:',
     `- Not committed in ${q.root}: ${q.files.join(', ')}.`,
     `- That folder is on the branch: ${isUnread(q.state.on) ? notRead(q.state.on) : q.state.on}.`,
-    `- The branch ${q.branch}: ${isUnread(q.state.exists) ? notRead(q.state.exists) : q.state.exists ? 'already on this Mac' : 'not on this Mac yet'}.`,
+    `- The branch ${q.branch}: ${isUnread(q.state.exists) ? notRead(q.state.exists) : 'not on this Mac yet'}.`,
     recommends(q.recommend, q.reason),
-    `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.`,
+    `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.${
+      isUnread(q.state.exists) ? ' Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.' : ''
+    }`,
     `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and winding down keeps waiting on ${q.files.length === 1 ? 'it' : 'them'}.`,
   ].join('\n')
   return drawn([{ question, opens: { files: [...q.files] } }], optionsFor(CLEANUP_ANSWERS, q.recommend))

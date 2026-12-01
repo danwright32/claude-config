@@ -474,10 +474,20 @@ test('open_cleanup_branch shows the files, the branch they are on and whether th
     '- That folder is on the branch: main.',
     '- The branch chore/readings: not on this Mac yet.',
   ])
-  // A branch of that name already here is said, read from git.
+})
+
+test('open_cleanup_branch asks nothing about a branch already on this Mac, which cannot be opened as a new one, and says to pass another name (#3966)', withDeps, async ($, on) => {
+  const { w, clock } = watched(on, onMainDirty({ ask: 'Open it' }))
+  await startWrote($ as never, clock)
+  await command($ as never, 'winddown')
   w.o.alsoHere = ['chore/readings']
-  await call($ as never, cleanAsk(claim, 'k2'))
-  expect((w.asked[1] as string).split('\n')[4]).toBe('- The branch chore/readings: already on this Mac.')
+  expect(await call($ as never, cleanAsk())).toBe('The branch chore/readings is already on this Mac, so it cannot be opened as a new branch: pass a name no branch has yet. Dan was not asked.')
+  expect(w.asked).toEqual([])
+  expect(kept('cleanup')).toEqual([])
+  // The same call once no branch has the name is asked.
+  w.o.alsoHere = []
+  expect(await call($ as never, cleanAsk({}, 'k2'))).toMatch(/^Dan agreed: make the branch chore\/readings now/)
+  expect((w.asked[0] as string).split('\n')[4]).toBe('- The branch chore/readings: not on this Mac yet.')
 })
 
 test('open_cleanup_branch tells the session every file Dan agreed to, as the question named them and the record holds them (#3966)', withDeps, async ($, on) => {

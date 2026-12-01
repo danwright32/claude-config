@@ -124,6 +124,7 @@ import {
   PR_ANSWERS,
   branchQuestion,
   chosen,
+  cleanupAsked,
   cleanupQuestion,
   coversSaid,
   githubBranch,
@@ -5011,7 +5012,8 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
 // with the files git status names in this session's checkout that this session wrote (#1108), the
 // answer the session recommends and its reason for it; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
 // carry the changes onto it), once, while nothing else this session wrote is uncommitted. Any other
-// branch is still refused.
+// branch is still refused. A name a branch on this Mac already has is refused before he is asked:
+// his "Open it" would have that branch made, and git makes none under a taken name.
 const openCleanupBranch = async ($: EngineInterface, input: Record<string, unknown>): Promise<string> => {
   if ((await scopeOf($)) !== 'WINDING DOWN') return "Winding down is not on, so no branch needs Dan's answer: make it as usual. He was not asked."
   const branch = String(input.branch ?? '').trim()
@@ -5030,7 +5032,9 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   if (!files.length && split.others.length)
     return `Nothing this session wrote is uncommitted in ${t.root} (${filesSaid(split.others)} ${split.others.length === 1 ? 'is' : 'are'} not its own), so there is no cleanup for a branch to commit. Dan was not asked.`
   if (!files.length) return `Nothing is uncommitted in ${t.root}, so there is no cleanup for a branch to commit. Dan was not asked.`
-  const state = await readCleanupState(stateRun($), t.root, branch)
+  const asked = cleanupAsked(branch, await readCleanupState(stateRun($), t.root, branch))
+  if ('fault' in asked) return `${asked.fault} Dan was not asked.`
+  const state = asked.state
   const still = `winding down still refuses the branch ${branch}`
   const drawn = cleanupQuestion({ branch, root: t.root, files, state, ...rec })
   if ('fault' in drawn) return notWhole(drawn, still)
@@ -5803,7 +5807,7 @@ export const register: Register = on => {
       inputSchema: {
         type: 'object',
         properties: {
-          branch: { type: 'string', description: 'The branch to start' },
+          branch: { type: 'string', description: 'The branch to start: a name no branch on this Mac has yet' },
           recommend: { type: 'string', enum: [...CLEANUP_ANSWERS], description: 'The answer you recommend to Dan: "Open it" or "Do not"' },
           reason: { type: 'string', description: `Why you recommend it, in one or two plain sentences of at most ${MAX_REASON} characters, shown to Dan beside the answers ("the reading belongs in the committed record")` },
         },
