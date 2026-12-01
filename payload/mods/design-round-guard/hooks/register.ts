@@ -884,7 +884,10 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
   const given = givesGitSettings(lead, c.env ?? [])
   if (given !== undefined) return held(`the command ${given}`)
   if (g.gitDir !== undefined || g.workTree !== undefined || toldElsewhere(g, elsewhere) !== undefined)
-    return held('the command names its repository or working folder apart from the folder it runs in, whose settings the guard does not read')
+    return held(
+      'the command names its repository or working folder apart from the folder it runs in, whose settings the guard does not read',
+      "Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE, under git's own name for the command, and the guard reads it then.",
+    )
   if (before !== undefined) return { why: `\`${before.words.slice(0, 6).join(' ')}\` runs before it in the same command and may change what git takes ${sub} to mean`, remedy: MOVE_ALONE_REMEDY }
   let name = sub
   let args: readonly string[] = g.args
