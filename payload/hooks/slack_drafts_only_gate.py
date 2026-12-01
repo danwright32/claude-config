@@ -1615,6 +1615,9 @@ SH_GLUED_NAME = re.compile(r"""((?:[^\s'"\\<>&|;()`$]|\\.|'[^']*'|"(?:[^"\\$`]|\
 SH_GLUED_INPUT = re.compile(r"(?<!<)<(?![<(&>\s])")
 # The redirections that give a command its input (Judge.input_redirs).
 SH_INPUT_OP = re.compile(r"0?(<<<|<<-|<<|<>|<&|<)")
+# What a line must hold for any of its text to reach a command's input: a redirection of the input,
+# a pipe, a process substitution or a coprocess (Judge.nothing_fed).
+SH_MAY_FEED = re.compile(r"[<|]|>\(|\bcoproc\b")
 # The programs whose output is exactly their words or the files they name (Judge.sh_prints).
 SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 # A directory the resolver does not know (claude-config#2465): where a command runs when that is not
@@ -2703,6 +2706,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if lang == "py" and is_body and not reason:
             reason = self.py_fed_runs(f"the code {name} reads from its input", fed, here, d, depth, fed_by)
         return reason
+
+    def nothing_fed(self, text, whole, fed_by):
+        """Whether nothing the line writes can reach this command's input (claude-config#3600):
+        what is around it hands it no pipe or file (held_input), it is not after a pipe or inside
+        a process substitution, and neither it nor the line it is in holds an input redirection,
+        a pipe, a process substitution or a coprocess anywhere (SH_MAY_FEED). The line is then
+        not what a program that goes on to run its input is fed (fed), so an endpoint the line
+        only mentions, in a comment or in another command, is no script that program runs. Any
+        doubt answers no, and the line is read as what feeds it, as it was: so does a line of
+        a script on disk, whose commands read what the command that runs the script is fed."""
+        if self.sh_in_script() or self.shell.get("after_pipe") or self.shell.get("in_proc") \
+                or self.held_input(whole) is not None:
+            return False
+        return not SH_MAY_FEED.search("\n".join((text, whole, fed_by)))
 
     def pieces_reason(self, name, pieces, d, depth, shell_hint, lang, file_how="runs what it reads on its input",
                       text_how="runs commands from its input", unread=None):
@@ -6460,6 +6477,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             operand, inline, stdin = self.operands(words)
             lang = "js" if JS_RUNTIME.match(name) else "py" if PY_RUNTIME.match(name) else "php" if name == "php" else None
             here = os.path.abspath(d or os.getcwd())
+
+            # What a program that goes on to run its input once what it was given ends (python3 -i,
+            # node -i, perl -d) is fed, read as its script: nothing where nothing feeds it.
+            def run_on():
+                return None if self.nothing_fed(text, whole, fed_by) else \
+                    self.input_script(name, d, text, whole, depth, lang, here, fed_by)
+
             if name == "perl":
                 # A name perl's <> runs as a command, written out or from a glob (#2912).
                 reason = self.perl_pipe_names(words, {inline[1]} if inline else set(), d, depth, text)
@@ -6474,8 +6498,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # Given -i it goes on to run its input, read as its script is (claude-config#3600).
                 reason = self.py_own_reading(
                     name, words, text, here,
-                    lambda again: self.judge_written(d, again, wrapper, why, depth, whole, fed_by),
-                    lambda: self.input_script(name, d, text, whole, depth, lang, here, fed_by))
+                    lambda again: self.judge_written(d, again, wrapper, why, depth, whole, fed_by), run_on)
                 if reason:
                     return reason
             if inline:
@@ -6502,9 +6525,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                         break
                 # node given -i and perl given -d go on to run their input once the code ends
                 # (input_after_code in lib/code-loaders.py, claude-config#3600).
-                reason = reason or self.input_after_code(
-                    name, [w for w in words[1:] if w is not code],
-                    lambda: self.input_script(name, d, text, whole, depth, lang, here, fed_by))
+                reason = reason or self.input_after_code(name, [w for w in words[1:] if w is not code], run_on)
                 if reason:
                     return reason
                 # The files after it are the code's arguments, never a script the program runs: each is
