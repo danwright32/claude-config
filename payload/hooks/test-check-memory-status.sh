@@ -475,6 +475,20 @@ check "and prints the same output" "$([ "$OUT" = "$lf_out" ] && echo ok || echo 
 check "and exits the same" "$([ "$RC" -eq "$lf_rc" ] && echo ok || echo "rc $RC against $lf_rc")"
 check "and that output holds the lead for the merged pull request" "$(has "$OUT" 'MEMORY.md line 3 names fixture-org/crlf#2 and holds "pending"; GitHub reports it merged.')"
 check "and the lead for the closed issue" "$(has "$OUT" 'MEMORY.md line 4 names fixture-org/crlf#3 and holds "awaiting"; GitHub reports it closed.')"
+# The carriage return at the end is dropped, not only passed over by the patterns: a reference at the
+# end of the line is matched with the character after it, and each match is taken out of the line
+# where its text first occurs. With the carriage return kept, the match at the end would be taken out
+# there, and with it gone the same text earlier in the line, "fixture-org/crlf#4open", is taken out
+# instead, freeing "open". So a line whose reading depends on that is read the same either way.
+d="$(mem crlfendlf "- fixture-org/crlf#4open then fixture-org/crlf#4")"
+run "$d" "repos/fixture-org/crlf/issues/4|0|$MERGED_PR"
+endlf_out="$OUT"; endlf_rc="$RC"; endlf_calls="$CALLS"
+check "a line whose reading depends on its last character is read with LF endings: the reference is looked up" "$([ "$CALLS" = "repos/fixture-org/crlf/issues/4" ] && echo ok || echo "calls: $CALLS")"
+d="$(mem crlfendcrlf "- fixture-org/crlf#4open then fixture-org/crlf#4${CR}")"
+run "$d" "repos/fixture-org/crlf/issues/4|0|$MERGED_PR"
+check "and with a CRLF ending it makes the same calls" "$([ "$CALLS" = "$endlf_calls" ] && echo ok || echo "calls: $CALLS against $endlf_calls")"
+check "and prints the same output" "$([ "$OUT" = "$endlf_out" ] && echo ok || echo "out: $OUT against $endlf_out")"
+check "and exits the same" "$([ "$RC" -eq "$endlf_rc" ] && echo ok || echo "rc $RC against $endlf_rc")"
 # A byte order mark before a first line that is prose leaves it read as before.
 d="$(mem bomprose "${BOM}fixture-org/bom#1 still open")"
 run "$d" "repos/fixture-org/bom/issues/1|0|$MERGED_PR"
@@ -507,6 +521,21 @@ if bad_byte_measured regex "a memory line holding a byte that is not UTF-8"; the
   run "$d" "repos/fixture-org/bad/issues/163|0|$MERGED_PR" "$U8"
   check "an invalid byte at the very start of the file: the reference is still looked up" "$([ "$CALLS" = "repos/fixture-org/bad/issues/163" ] && echo ok || echo "calls: $CALLS")"
   check "and the line printed as a lead" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/bad#163 and holds "still open"; GitHub reports it merged.')"
+  # The locale is put back after a line with such a byte, so a valid line after it is read as it is
+  # alone: in UTF-8 an e-acute is a letter, so "<e-acute>open" holds no status word.
+  EA=$'\xc3\xa9'
+  d="$(mem badthenvalid "- fixture-org/bad#164 ${FF} still open
+- fixture-org/bad#165 ${EA}open")"
+  run "$d" "repos/fixture-org/bad/issues/164|0|$MERGED_PR
+repos/fixture-org/bad/issues/165|0|$MERGED_PR" "$U8"
+  check "a valid line after a line with an invalid byte is read as it is alone: only the first line's reference is looked up" "$([ "$CALLS" = "repos/fixture-org/bad/issues/164" ] && echo ok || echo "calls: $CALLS")"
+  check "and only the first line is printed" "$(lacks "$OUT" "fixture-org/bad#165")"
+  # A known limit: the byte ends a number as any character but a digit would, so the number before
+  # it is the one sent, as under the C locale.
+  d="$(mem badnumber "- fixture-org/bad#30${FF}3 still open")"
+  run "$d" "repos/fixture-org/bad/issues/30|0|$MERGED_PR" "$U8"
+  check "an invalid byte inside a number cuts the number there today: fixture-org/bad#30 is the one looked up" "$([ "$CALLS" = "repos/fixture-org/bad/issues/30" ] && echo ok || echo "calls: $CALLS")"
+  check "and printed as a lead" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/bad#30 and holds "still open"; GitHub reports it merged.')"
 fi
 # Prose after the target does not make the line read: a prose line that starts like a definition
 # is counted and listed like a real one, never looked up and never dropped.
@@ -627,6 +656,14 @@ repos/fixture-org/lim/issues/175|0|$MERGED_PR"
 check "a file with carriage return line endings is read as one line today: both references are looked up" "$([ "$(calls_to repos/fixture-org/lim/issues/174)" -eq 1 ] && [ "$(calls_to repos/fixture-org/lim/issues/175)" -eq 1 ] && echo ok || echo "calls: $CALLS")"
 check "and both are printed under line 1" "$(has "$OUT" "MEMORY.md line 1 names 2 references")"
 check "and nothing is counted as not read" "$(lacks "$OUT" "did not read")"
+# When such a file starts like a definition, its one line starts like one too, so nothing in the file
+# is read: nothing is sent, and the line is counted and listed as not read.
+d="$(mem cronlydef "[p]: fixture-org/lim#177 \"pending\"${CR}${CR}- fixture-org/lim#178 still open${CR}")"
+run "$d" "repos/fixture-org/lim/issues/177|0|$MERGED_PR
+repos/fixture-org/lim/issues/178|0|$MERGED_PR"
+check "a file with carriage return line endings that starts like a definition is not read today: nothing is sent" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and its one line is counted and listed as not read" "$(has "$OUT" "did not read 1 line(s) starting like a Markdown link definition, [label]:, that pair a number with a status word (MEMORY.md line 1)")"
+check "and exit 4" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
 # Only a carriage return at an end of a line is dropped: one alone inside a line is not a space, so
 # "still<CR>open" holds "open" and not "still open", a known limit.
 d="$(mem loneCR "- fixture-org/lim#176 still${CR}open")"
