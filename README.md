@@ -11407,10 +11407,13 @@ and hand the text to a new shell, read as that text; a git move in the text `eva
 past a `--` before it, is held without asking git, told to run the git command itself with no
 eval in front, since the shell reads that text again after filling in its values, and eval of
 text holding no git move and no git word the guard does not know runs (`eval "git lg"` is held,
-told the guard does not know lg); text `eval` or `rtk err` runs that names git behind a `$'...'`
-word, a command substitution or backquotes is held as text the guard could not read, told to
+told the guard does not know lg); text that `eval`, `rtk err`, `rtk test` or `rtk summary` runs
+and that names git behind a `$'...'` word, bash's `$"..."` word, a command substitution or
+backquotes is held as text the guard could not read, told to
 write the command plainly, whether the dollar and its quote sit side by side in the call or come
-together once the shell has taken backslashes away (`eval \$\'git\' merge x`), whether the
+together once the shell has taken backslashes away (`eval \$\'git\' merge x`) or filled a value
+in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds any `$` is held
+(`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), whether the
 substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
 whether that word starts a command of the text or stands behind a
 further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
@@ -11431,9 +11434,12 @@ of named paths, and also a read that writes a file through a redirect, which may
 reads its settings from), or git unable to answer; a `-c` or `--config-env` setting that names a
 program for git to run (`core.fsmonitor`, `core.pager`, `core.editor`, a hooks folder, a helper)
 holds the command whatever its word, git's own included, where the setting names git, holds a
-value the shell fills in, or cannot be read, told to run without it
+value a shell fills in, or cannot be read, told to run without it
 (`git -c core.fsmonitor='git merge x' status` lands a merge), while a program written out that
-names no git runs before a word of git's own (`git -c core.pager=cat log`); the guard knows
+names no git runs before a word of git's own (`git -c core.pager=cat log`); a setting that holds
+an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held only where the address holds
+`::`, which is how one names a program for git to run (`ext::`), or cannot be read, and an
+ordinary one runs (`git -c remote.origin.url=https://github.com/o/r.git fetch`); the guard knows
 every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
 does not know the word; one wrapped more than six deep is held, told to run the git command on
