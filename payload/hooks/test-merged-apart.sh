@@ -571,6 +571,87 @@ HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge-off-for-one-push   "gen"]\n' no
 # keys indented with spaces and a comment after a value.
 HDR='[merge "gen"]\n    driver = '"$EVIL"' ; a comment\n[between]\n\tit = kept\n[merge "gen"]\n    name = x\n' unset_case u08 "a merge driver whose section is written twice by hand, each header as git writes one" s_hdr "merge driver gen"
 
+# ---- commands only for the driver or filter the differing files use (claude-config#3908) -------------
+# Setting aside a filter in the user's settings turns it off for every repository, so one that no
+# attribute of the differing files names gets no command. Where git check-attr cannot say which
+# is used, or names none of those set here, every one found is covered and the refusal says so.
+ONLY_WORDS="Only the merge drivers and filters those files use"
+lfs_keys() { git config --file "$HOME/.gitconfig" filter.lfs.clean 'git-lfs clean -- %f'; git config --file "$HOME/.gitconfig" filter.lfs.smudge 'git-lfs smudge -- %f'; git config --file "$HOME/.gitconfig" filter.lfs.process 'git-lfs filter-process'; }
+s_d01() { lfs_keys; gen_keys; gen_attr; printf '%s\n' "$PWD/.git/config"; }
+unset_case d01 "a merge driver the file uses, and the filter lfs in ~/.gitconfig that no file uses" s_d01 "merge driver gen"
+d_ans="$(ask "$U_W" "${U_VARS[@]}")"
+case "$d_ans" in
+  *"a filter (filter.lfs.clean)"*$'\n'"$ONLY_WORDS"*$'\n'"To unset the merge driver gen for one push"*) ok ;;
+  *) no "#3908 d01: the refusal still names the filter lfs as found, and says commands are given only for what the files use (got: ${d_ans:-nothing})" ;;
+esac
+case "$d_ans" in *"the filter lfs"*) no "#3908 d01: no line says how to unset the filter lfs, which no differing file uses (got: $d_ans)" ;; *) ok ;; esac
+s_d02() { gen_keys; git config merge.other.driver "$EVIL"; gen_attr; printf '%s\n' "$PWD/.git/config"; }
+unset_case d02 "two merge drivers, one of them named by the file's attribute" s_d02 "merge driver gen"
+case "$(ask "$U_W" "${U_VARS[@]}")" in *"the merge driver other"*) no "#3908 d02: no line says how to unset the merge driver other, which no differing file uses" ;; *) ok ;; esac
+# The listed files are paths from the top of the working tree, so git is asked there wherever
+# the push is typed.
+s_d03() { s_d02; printf '%s\n' "$PWD/lib" > ../askin; }
+unset_case d03 "those two merge drivers, with the push typed in a folder below the top" s_d03 "merge driver gen"
+# A git whose check-attr fails: nothing says which is used, so every one found is covered.
+NOCA="$TMPROOT/noca"; mkdir -p "$NOCA"
+cat > "$NOCA/git" <<FAKE
+#!/bin/bash
+for a in "\$@"; do [ "\$a" = check-attr ] && { echo "fatal: check-attr is made to fail here" >&2; exit 128; }; done
+exec "$REAL_GIT" "\$@"
+FAKE
+chmod +x "$NOCA/git"
+all_case() {   # $1 = id  $2 = what  $3 = setup  $4 = how many commands  $5 = a pattern the refusal must match
+  local id="$1" what="$2" ans
+  fresh "$id" "$3"
+  ans="$(ask "$U_W" "${U_VARS[@]}")"
+  case "$ans" in
+    "refuse PUSH BLOCKED: This checkout does not merge as git merges"*) ok ;;
+    *) no "#3908 $id fixture: with $what, the push was meant to be refused for a merge that differs (got: ${ans:-nothing})" ;;
+  esac
+  if [ "$(cmds_of "$ans" | grep -c .)" = "$4" ]; then ok
+  else no "#3908 $id: with $what, the refusal gives $4 commands (got: ${ans:-nothing})"; fi
+  case "$ans" in
+    $5) ok ;;
+    *) no "#3908 $id: with $what, the refusal says which are covered and why (got: ${ans:-nothing})" ;;
+  esac
+}
+NOT_TOLD="Which merge driver or filter is used for the files the two merges give differently could not be told from here"
+s_d04() { s_d01 >/dev/null; git config merge.other.driver "$EVIL"; envfile "PATH=$NOCA:$PATH_BASE"; }
+all_case d04 "two merge drivers, the filter lfs, and a git whose check-attr fails" s_d04 6 \
+  "*"$'\n'"$NOT_TOLD*each one found is covered below."$'\n'"To unset the merge driver gen for one push*To unset the merge driver other for one push*To unset the filter lfs for one push*"
+# In a partial clone git check-attr fetches an attributes file the clone lacks, so it is not asked.
+s_d05() { s_d02 >/dev/null; git config remote.origin.promisor true; }
+all_case d05 "two merge drivers in a clone marked as a partial clone" s_d05 4 \
+  "*"$'\n'"$NOT_TOLD*"$'\n'"To unset the merge driver gen for one push*To unset the merge driver other for one push*"
+# A driver that no attribute names, where what differs comes from an attribute naming none set here.
+s_d06() { gen_keys; printf 'lib/conf.js merge=union\n' > .gitattributes; }
+all_case d06 "a merge driver no attribute names, and the union driver named for the file" s_d06 2 \
+  "*"$'\n'"git check-attr merge filter names none of the merge drivers and filters found here for those files*"$'\n'"To unset the merge driver gen for one push*"
+# A driver hands the merge of two merge bases to the driver its recursive key names, so that one
+# is covered with it.
+s_d07() { gen_keys; git config merge.gen.recursive other; git config merge.other.driver "$EVIL"; git config merge.third.driver "$EVIL"; gen_attr; }
+all_case d07 "a merge driver the file uses, the driver its recursive key names, and a third" s_d07 4 \
+  "*"$'\n'"$ONLY_WORDS*"$'\n'"To unset the merge driver gen for one push*To unset the merge driver other for one push*"
+case "$(ask "$U_W" "${U_VARS[@]}")" in *"the merge driver third"*) no "#3908 d07: no line says how to unset the merge driver third, which nothing names" ;; *) ok ;; esac
+# Asking git which driver a file uses reads the index, and git runs the program core.fsmonitor
+# names when it reads one. The refusal's words run no program the checkout holds.
+fresh d08 s_d01
+mmf_index_watcher "$U_W"; git -C "$U_W" status >/dev/null 2>&1
+if [ "$(mmf_index_hook_runs "$U_W")" -gt 0 ]; then ok
+else no "#3908 d08 fixture: the program core.fsmonitor names was meant to run when git reads the index in the checkout"; fi
+mmf_index_hook_forget "$U_W"; d_sum="$(shasum "$U_W/.git/index" 2>/dev/null)"
+d_ans="$(ask "$U_W" "${U_VARS[@]}")"
+if [ "$(cmds_of "$d_ans" | grep -c .)" = 2 ]; then ok
+else no "#3908 d08: with a program core.fsmonitor names, commands are still given only for the driver the file uses (got: ${d_ans:-nothing})"; fi
+if [ "$(mmf_index_hook_runs "$U_W")" = 0 ] && [ -n "$d_sum" ] && [ "$(shasum "$U_W/.git/index" 2>/dev/null)" = "$d_sum" ]; then ok
+else no "#3908 d08: asking which driver the files use runs no program core.fsmonitor names, and leaves the index as it was (ran $(mmf_index_hook_runs "$U_W") times)"; fi
+# A path git printed in quotes is not the path's own text, and no list is no question: neither
+# is asked, where a plain path is.
+named_in() { ( cd "$U_W" && env "${U_VARS[@]}" bash -c '. "$1" && ps__attr_named "$2"' _ "$LIB" "$1" 2>/dev/null ); }   # $1 = the files
+case $'\n'"$(named_in lib/shared.js)"$'\n' in *$'\n'"merge.gen"$'\n'*) ok ;; *) no "#3908 d09 fixture: asked for lib/shared.js alone, the driver gen is named (got: $(named_in lib/shared.js))" ;; esac
+if named_in 'lib/shared.js'$'\n''"lib/caf\303\251.js"' >/dev/null; then no "#3908 d09: a list holding a path git printed in quotes is not asked"; else ok; fi
+if named_in '' >/dev/null; then no "#3908 d09: an empty list of files is not asked"; else ok; fi
+
 # With the file of words gone the push is refused all the same, in the same first line, and the
 # refusal says which file to put back.
 fresh w01 s_u01

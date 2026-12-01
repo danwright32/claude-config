@@ -313,25 +313,89 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
   printf '  git config --file %s --rename-section %s %s\n' "$(ps__sq "$f")" "$(ps__sq "$off")" "$(ps__sq "$sec")"
 }
 
-# The commands, or why there are none, for every merge driver and every filter set here.
-ps__unset_all_words() {
-  local keys k name seen=$'\n'
+# The sections the listed files use, one a line: merge.<name> for the value of a file's merge
+# attribute, for merge.default where a file has none, and for the driver a named one hands the
+# merge of two merge bases to, and filter.<name> for the value of a file's filter attribute. Fails
+# where that cannot be told, and the caller then leaves nothing out.
+#
+# git check-attr reads the index, and reading it runs the program core.fsmonitor names, so it is
+# asked with that setting off. In a partial clone it fetches a .gitattributes file the clone
+# lacks, which runs whatever the remote's settings name, so there it is not asked at all. A path
+# git printed in quotes is not the path's own text, so a list that holds one is not asked either.
+ps__attr_named() {   # $1 = the files, one a line, as paths from the top of the working tree
+  local top out path attr val got=0 want=0 named=$'\n' dflt=0 s r
+  [ -n "${1:-}" ] || return 1
+  case $'\n'"$1" in *$'\n"'*|*$'\034'*) return 1 ;; esac
+  [ -z "$(git config --name-only --get-regexp '^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$' 2>/dev/null)" ] || return 1
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ] || return 1
+  while IFS= read -r path; do want=$((want+2)); done <<< "$1"
+  out="$(printf '%s\n' "$1" | LC_ALL=C tr '\n' '\0' | git --no-pager -C "$top" -c core.fsmonitor=false check-attr -z --stdin merge filter 2>/dev/null | LC_ALL=C tr '\0' '\034')"
+  # Two answers a file, each a path, an attribute and a value: any other shape is a git that
+  # failed part way or a value that holds the character the answers are read apart at.
+  while IFS= read -r -d $'\034' path && IFS= read -r -d $'\034' attr && IFS= read -r -d $'\034' val; do
+    got=$((got+1))
+    case "$attr" in
+      merge) [ "$val" = unspecified ] && dflt=1 ;;
+      filter) ;;
+      *) return 1 ;;
+    esac
+    case "$named" in *$'\n'"$attr.$val"$'\n'*) ;; *) named="$named$attr.$val"$'\n' ;; esac
+  done <<< "$out"
+  [ "$got" -eq "$want" ] || return 1
+  if [ "$dflt" = 1 ]; then
+    val="$(git config --get merge.default 2>/dev/null)" || val=""
+    [ -n "$val" ] && named="${named}merge.$val"$'\n'
+  fi
+  out="$named"
+  while IFS= read -r s; do
+    case "$s" in merge.*) ;; *) continue ;; esac
+    r="$(git config --get "$s.recursive" 2>/dev/null)" || r=""
+    [ -n "$r" ] && named="${named}merge.$r"$'\n'
+  done <<< "$out"
+  printf '%s' "${named#$'\n'}"
+}
+
+# The commands, or why there are none, for each merge driver and filter set here that the listed
+# files use, and for every one set here where that cannot be told or none of them is named.
+ps__unset_all_words() {   # $1 = the files the two merges give differently, one a line, or nothing
+  local keys k name s all="" named use="" told=1
   keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
   while IFS= read -r k; do
     [ -n "$k" ] || continue
     name="${k#merge.}"; name="${name%.driver}"
-    case "$seen" in *$'\n'"merge.$name"$'\n'*) continue ;; esac
-    seen="${seen}merge.$name"$'\n'
-    ps__unset_words merge "$name" "merge driver"
+    case $'\n'"$all" in *$'\n'"merge.$name"$'\n'*) continue ;; esac
+    all="${all}merge.$name"$'\n'
   done <<< "$keys"
   keys="$(git config --name-only --get-regexp '^filter\..+\.(clean|smudge|process)$' 2>/dev/null)" || keys=""
   while IFS= read -r k; do
     [ -n "$k" ] || continue
     name="${k#filter.}"; name="${name%.*}"
-    case "$seen" in *$'\n'"filter.$name"$'\n'*) continue ;; esac
-    seen="${seen}filter.$name"$'\n'
-    ps__unset_words filter "$name" "filter"
+    case $'\n'"$all" in *$'\n'"filter.$name"$'\n'*) continue ;; esac
+    all="${all}filter.$name"$'\n'
   done <<< "$keys"
+  [ -n "$all" ] || return 0
+  named="$(ps__attr_named "${1:-}")" || told=0
+  if [ "$told" = 1 ]; then
+    while IFS= read -r s; do
+      case $'\n'"$named"$'\n' in *$'\n'"$s"$'\n'*) use="$use$s"$'\n' ;; esac
+    done <<< "${all%$'\n'}"
+  fi
+  if [ -z "$use" ]; then
+    if [ "$told" = 1 ]; then
+      printf '%s\n' "git check-attr merge filter names none of the merge drivers and filters found here for those files, so which one has to be unset is not known, and each one found is covered below."
+    else
+      printf '%s\n' "Which merge driver or filter is used for the files the two merges give differently could not be told from here, so which one has to be unset is not known, and each one found is covered below."
+    fi
+    use="$all"
+  elif [ "$use" != "$all" ]; then
+    printf '%s\n' "Only the merge drivers and filters those files use, as git check-attr merge filter and merge.default give them, are covered below. The others found here are left as they are."
+  fi
+  while IFS= read -r s; do
+    case "$s" in
+      merge.*) ps__unset_words merge "${s#merge.}" "merge driver" ;;
+      filter.*) ps__unset_words filter "${s#filter.}" "filter" ;;
+    esac
+  done <<< "${use%$'\n'}"
   return 0
 }
 
@@ -342,7 +406,7 @@ ps__merged_refusal_rest() {   # $1 = the files the two merges give differently, 
   if [ -n "$found" ]; then printf 'Found here, each of which can do that: %s.\n' "$found"
   else printf 'Which setting it is could not be told from here.\n'; fi
   [ -n "$names" ] && printf 'Files the two merges give differently: %s\n' "$(tr '\n' ' ' <<< "$names")"
-  ps__unset_all_words
+  ps__unset_all_words "$names"
   printf '%s\n' "What to do: remove or disable what does it for this push, then push again, and put it back afterwards if you use it. To look: git config --show-origin --get-regexp '^(merge|diff|filter|attr)\\.' lists merge drivers, filters, merge settings and attr.tree with the file each is set in; git check-attr -a -- <file> shows the attributes a file is given. $(ps__attr_places) $(ps__history_places)"
 }
 

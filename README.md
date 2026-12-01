@@ -5143,6 +5143,18 @@ two places, or beside a section set aside before and never put back, the
 refusal gives no command, says why, and names the keys and the place. A merge setting, an
 attributes file, a replace ref and a graft keep the words above.
 
+Commands are given only for the merge drivers and filters the differing files use. The words
+file asks `git check-attr merge filter` about the files the refusal lists, takes `merge.default`
+for a file with no merge attribute, and adds the driver that a named driver's `recursive` key
+hands the merge of two merge bases to. A filter such as git-lfs in the user's settings, which no
+differing file uses, is still named as found and gets no command, because setting it aside
+there would turn it off for every repository. `git check-attr` reads the index, and reading it
+runs the program `core.fsmonitor` names, so it is asked with `-c core.fsmonitor=false`; in a
+partial clone it fetches an attributes file the clone lacks, so there it is not asked. Where it
+is not asked, fails, would be handed a path git printed in quotes, or names none of the drivers
+and filters set here, every one found is covered as before, under a sentence saying that which
+one has to be unset is not known.
+
 What a refusal says after its first line is in `lib/merge-refusal-words.sh`, which every gate
 that calls `ps_set_apart` loads after `lib/push-scope.sh`, and which `lib/push-changes.sh` loads
 for the gates that read the range through it. It decides nothing: the first line is printed
