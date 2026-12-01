@@ -1121,7 +1121,8 @@ esac
 if [ "$NOPY_RC" = 1 ]; then PASS=$((PASS+1));
 else FAIL=$((FAIL+1)); echo "FAIL: the advisory says it on the non blocking exit 1 rather than blocking or vanishing (exited $NOPY_RC)"; fi
 
-# It stays an advisory: it never refuses, and it never decides the permission.
+# It stays an advisory: with its reader missing it does not refuse, and it never decides the
+# permission.
 if [ "$NOPY_RC" != 2 ]; then PASS=$((PASS+1));
 else FAIL=$((FAIL+1)); echo "FAIL: the advisory must not turn into a gate when its reader is missing"; fi
 
@@ -1196,7 +1197,7 @@ if mmf_driver_answers "$M" scripts/shared.sh; then PASS=$((PASS+1)); else FAIL=$
 # its stamps go first, or silence here would be the cooldown's.
 rm -f "$WORK/tmp"/.claude-lessons-advisory-*
 # The checkout's merge is then not the one worked out alone, so nothing is read from either. This
-# hook advises and never ends a push: it says in one line that the push got no advice, and the
+# hook advises and does not end the push for it: it says in one line that the push got no advice, and the
 # gates on the same push are what refuse it (claude-config#3939).
 NOT_ADVISED="LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not tell what this push merges of the default branch from what the branch itself changed (the push gates refuse such a push and say what to do), so this push was not checked against the lessons."
 not_advised() {   # $1 = what the push is  $2 = the work tree  $3... = variables for the hook's process

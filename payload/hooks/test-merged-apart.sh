@@ -1388,7 +1388,7 @@ case "$rc $out" in
   "0 $START||"*"knows no default branch"*"|REACHED") ok ;;
   *) no "#3939 ps_set_apart, no default branch known: the range is judged whole from the start, with the reason (exit $rc, got: ${out:-nothing})" ;;
 esac
-# The hook that advises never ends a push, so it hands a second word, advice. Where the answer is
+# The hook that advises must not end a push here, so it hands a second word, advice. Where the answer is
 # the refusal the function then says nothing, ends nothing, names no start and answers with status
 # 1; any other answer is the one a gate reads. Any other second word is a gate's call.
 set_apart_word() {   # $1 = a repository  $2 = the start  $3 = the second word : prints the status and what the caller would read, then REACHED

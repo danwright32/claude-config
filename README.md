@@ -1797,7 +1797,10 @@ last pushed.
 
 ### The lessons advisory on every push
 
-`lessons-advisory.sh` runs before every `git push` in every project and never blocks one. It scans
+`lessons-advisory.sh` runs before every `git push` in every project to advise, not to refuse:
+it does not refuse a push through `ps_set_apart`, the function every push gate refuses from,
+and the one route by which it can still end with exit 2, `ps_both_readings` for a command whose
+second reading cannot be judged, is #4035. It scans
 only the lines the push ADDS (merge base to head, plus what a `git commit` in the same command is
 about to take), never whole files, so a pattern that already lived in a file is not raised again
 each time that file is touched. When one of its triggers matches it hands Claude a `LESSONS CHECK`
@@ -5207,8 +5210,9 @@ of its own to leave out. `test-merged-apart.sh` scans `payload/` and fails on a 
 the shared answer any other way. The test and simplify gates read the range before they read
 their override, so an override typed on the command does not lift this refusal there.
 
-`lessons-advisory.sh` advises and never refuses, so it alone hands the function a second word,
-`advice`. Where the answer is the refusal the function then prints nothing and returns status 1,
+`lessons-advisory.sh` advises, and must not refuse a push here, so it alone hands the function
+a second word, `advice` (it can still end with exit 2 by another route, `ps_both_readings`,
+for a command whose second reading cannot be judged: #4035). Where the answer is the refusal the function then prints nothing and returns status 1,
 and the hook exits 0 after one line, `LESSONS ADVISORY DID NOT RUN`, saying it could not tell
 what the push merges of the default branch from what the branch itself changed and that the push
 gates say what to do. A second word can be handed over in ways no pattern for one reads (all

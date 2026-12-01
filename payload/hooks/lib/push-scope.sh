@@ -2298,7 +2298,7 @@ ps__history_compared() {   # $1 = the start  $2 = HEAD  $3 = the commit of main 
 # variables. Where the answer is the refusal, this says it on standard error and ends the hook
 # with exit 2 itself: a gate has no branch of its own to leave out, and none gets a start to
 # misread. Never called in a command substitution, a subshell or a pipe, where the exit would end
-# only that (test-merged-apart.sh scans for both). The hook that advises never ends a push, so it
+# only that (test-merged-apart.sh scans for both). The hook that advises must not end a push here, so it
 # alone hands a second word, advice: the refusal is then not said, no start is named, and the
 # answer is status 1, with the push left to the gates (the same suite fails on any line under
 # payload that names this function and is neither a gate's call with its one word nor that hook's).
