@@ -8,7 +8,7 @@ name: account limits app
 # its Swift tests decode, the two suites below, or this file. No other pull request gets a check from
 # it, and the merge flow waits for the checks a pull request has, never for one by name, so it holds
 # up nothing else. It must stay out of any list of required checks on GitHub: a required check that
-# a path filter skips never reports, and the pull request waits for it for ever.
+# a path filter skips never reports, and the pull request waits for it forever.
 # tests/test-ci-workflow.sh holds the trigger, the paths and the rules the job below keeps.
 on:
   pull_request:
