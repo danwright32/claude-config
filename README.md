@@ -10134,6 +10134,17 @@ account's own home, since `/Applications` is not under `HOME` and a suite that f
 on the real Mac. A suite points it elsewhere with `SYNC_ACCOUNT_LIMITS_APP` and `SYNC_APP_SUPPORT`;
 a fixture home that names neither reads no app.
 
+Status says nothing about whether the app starts at login. The installed copy adds itself to macOS
+Login Items once, the first time it runs, and never again by its own choice (`settleLoginItem` in
+`AccountLimitsCore`), so it comes back after every restart. To stop that, switch it off in System
+Settings, General, Login Items: the app has recorded that it added itself
+(`login-item-added.json` in its Application Support folder) and leaves the switch alone on every
+later launch and reinstall. A Debug build, a copy run from anywhere but `/Applications`, and the tests
+never add it. Each launch writes one line to `login-item.log` beside it, and
+`tools/build-account-limits.sh` ends by saying, from that line, whether the app is set to start at
+login and why not when it is not; a switch Dan turned off never fails the install. Nothing in this
+repository removes the app, so nothing removes its login item either.
+
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
 the end of its turn when busy. When one delivery changes mod-kit and
