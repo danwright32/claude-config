@@ -1367,7 +1367,7 @@ test('#3990: a setting that names a program for git to run is held before any wo
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
   const NAMES = 'that names a program for git to run'
   const GIT = 'and what it names holds git, so it may run a git command the guard does not read'
-  const FILLED = 'and the guard could not read which, because the shell fills that in as it runs'
+  const FILLED = 'and the guard could not read which, because a shell fills that in as it runs'
   const wrong: string[] = []
   for (const [command, ...parts] of [
     ["git -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
@@ -1442,9 +1442,13 @@ test('#3990: a setting that names a program for git to run is held before any wo
   expect(wrong).toEqual([])
   expect(w.ran).toEqual([])
   expect(w.cards).toEqual([])
-  // The way on names the setting to drop.
+  // The way on names the setting to drop, in eval's text as well, where dropping eval alone
+  // would lead to this refusal.
   const WAY_ON = 'as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then. Nothing is asked of Dan for this.'
   expect(refusalOf(await call($, { tool: 'Bash', command: "git -c core.fsmonitor='git merge other-branch #' status" }))).toContain(`Run the git command without that setting, ${WAY_ON}`)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'eval "git -c core.fsmonitor=\'git merge other-branch\' status"' }))).toContain(`Run the git command itself, with no eval in front and without that setting, ${WAY_ON}`)
+  // A value in single quotes is filled in by the shell git starts, so the refusal names no one shell.
+  expect(refusalOf(await call($, { tool: 'Bash', command: "git -c credential.helper='!aws codecommit credential-helper $@' fetch" }))).toContain(`(-c credential.helper) ${NAMES}, ${FILLED}.`)
   // One step short: a program written out that names no git runs before a word of git's own, as
   // does a setting that names no program whatever its value, and a -c that is the command's own.
   const runs = [
@@ -1596,8 +1600,8 @@ test('#3990: a word that may be an alias behind more than one -C is held, with t
   expect(w.ran.length).toBe(runs.length)
 })
 
-// Two rows that were green before #3990 and hold what it must not move: the programs mod-kit
-// already reads past, and the plain commands that hold the word merge or eval and are no move.
+// What #3990 must leave as it was: a merge behind a program mod-kit already reads past is held,
+// and a plain command that holds the word merge or eval and is no move runs unasked.
 test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   knows(w, 'other-branch', C1)

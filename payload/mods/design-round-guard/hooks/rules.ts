@@ -5307,6 +5307,8 @@ export type HeldInText = { said: string; unknown?: string; program?: string }
 export const heldInText = (inner: HeldInText): string =>
   `\`${inner.said}\`, ${inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
+/** The way on where the command in eval's text is held for a program setting, which would hold it again written alone. */
+export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
 /**
  * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
  * it runs (#3990), so the guard cannot read which program it is: one that holds a `$` or a
@@ -5460,7 +5462,8 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
       if (set === undefined) return `${named} from a variable (${name}) whose value the guard could not read`
       value = set.slice(name.length + 1)
     }
-    if (filled(value)) return address ? `${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from` : `${named}, and the guard could not read which, because the shell fills that in as it runs`
+    // The value of a setting in single quotes is filled in by the shell git starts, not the call's.
+    if (filled(value)) return address ? `${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from` : `${named}, and the guard could not read which, because a shell fills that in as it runs`
     if (address) {
       if (`${key} ${value}`.includes('::')) return `${named}, and the address holds \`::\`, which is how an address names a program for git to run (ext::)`
       continue

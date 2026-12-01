@@ -84,6 +84,7 @@ import {
   heldInText,
   type HeldInText,
   EVAL_MOVE_REMEDY,
+  EVAL_PROGRAM_REMEDY,
   workedOutWord,
   redirectFirst,
   textUnread,
@@ -1026,7 +1027,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       const inner = await moveIn($, at, c.evals)
       if (inner !== undefined) {
         const said = wordsSaid(c.words)
-        targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: EVAL_MOVE_REMEDY } })
+        targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: inner.program === undefined ? EVAL_MOVE_REMEDY : EVAL_PROGRAM_REMEDY } })
       }
       continue
     }
