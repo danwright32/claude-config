@@ -6834,26 +6834,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # #3251): the words are read as written, as before, and then again with each pattern
         # replaced by its matches, so the second reading can only refuse more.
         if not expanded:
-            rest = (d, depth, shell_hint, lang, inline, held_code, actor, True)
-            how = (d, bool(actor), bool(inline or actor))
-            # A pattern glued to the < that feeds the program is filled in as one written apart
-            # from it is (fed_apart in lib/program-runs.py, claude-config#3600): read so first,
-            # and then as written, so this can only refuse more.
-            apart, glued = self.fed_apart(words)
-            for ws, bare in ((apart, glued), (words, ())) if glued else ((words, ()),):
-                more, unread = self.patterned(ws, *how, bare)
-                if unread:
-                    return unread
-                if more != ws:
-                    reason = (None if bare else self.every_file(ws, *rest)) or self.every_file(more, *rest)
-                    # And once more for each later match of a pattern after <, as the one file fed
-                    # on the input (fed_patterned in lib/program-runs.py, claude-config#3600).
-                    for fed in () if reason else self.fed_patterned(ws, *how, bare):
-                        reason = self.every_file(fed, *rest)
-                        if reason:
-                            break
-                    if reason or not bare:
-                        return reason
+            more, unread = self.patterned(words, d, bool(actor), bool(inline or actor))
+            if unread:
+                return unread
+            if more != words:
+                rest = (d, depth, shell_hint, lang, inline, held_code, actor, True)
+                reason = self.every_file(words, *rest) or self.every_file(more, *rest)
+                # And once more for each later match of a pattern after <, as the one file fed on
+                # the input (fed_patterned in lib/program-runs.py, claude-config#3600).
+                for fed in () if reason else self.fed_patterned(words, d, bool(actor), bool(inline or actor)):
+                    reason = self.every_file(fed, *rest)
+                    if reason:
+                        break
+                return reason
         # A word that starts with a dash and names a file, where the program reads no option of its
         # own, is that file (dash_named in lib/program-runs.py, claude-config#3600): the words are
         # read with ./ in front of each, and then as written below, so this can only refuse more.

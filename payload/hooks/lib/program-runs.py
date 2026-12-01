@@ -135,6 +135,9 @@ NATIVE_FILES = 2000
 DASH_NAME_MAX = 1024
 # A redirection that feeds a program a file on its input (`<`, `0<`), with or without the name glued on.
 FEEDS = re.compile(r"0?<(?![<>&])")
+# The text before a word glued to such a redirection (pattern_bare): a `<` that ends no longer
+# operator, with no descriptor in front of it but 0. Digits that end a word are that word's.
+FED_GLUED = re.compile(r"(?:(?<![<\d])|(?<![^\s;&|(])0+|[^\s;&|(<\d]\d+)<\Z")
 # A word that may be a file pattern (claude-config#3251), how many files one pattern is expanded to,
 # and how many directory entries its walk looks at. Past either the pattern is unread: refused where
 # typed, left alone in a script on disk.
@@ -1188,7 +1191,15 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             starts. Told by what stands right around it: a quote on either side, or no such word
             in the text at all (a value a variable carried), is not bare. A word after a package
             script's name counts as bare however it was typed: the package manager adds it to the
-            script's command for a shell to read, quoted by some and not by others."""
+            script's command for a shell to read, quoted by some and not by others.
+
+            A word glued to the `<` that feeds a program is bare too (claude-config#3600): the
+            shell fills in `<?.sh` as it does `< ?.sh`, zsh feeding the program every match and
+            bash the file where there is one (measured with stand in scripts), and the command
+            is read once more with a space each side of its redirections (the gate's
+            judge_unglued), where the pattern is a word of its own. Only a `<` or `0<` of the
+            input: a here string, a heredoc's end word and another descriptor's redirection
+            feed it no file the pattern matches."""
             handed = self.shell.get("handed")
             if handed and word in handed[-1]:
                 return True
@@ -1196,11 +1207,11 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             for m in re.finditer(re.escape(word), text):
                 before = text[m.start() - 1] if m.start() else " "
                 after = text[m.end()] if m.end() < len(text) else " "
-                if before in " \t\n;&|(" and after in " \t\n;&|)<>":
+                if after in " \t\n;&|)<>" and (before in " \t\n;&|(" or FED_GLUED.search(text[:m.start()])):
                     return True
             return False
 
-        def patterned(self, words, d, runner=False, arguments=False, bare=()):
+        def patterned(self, words, d, runner=False, arguments=False):
             """(words with each pattern among them replaced by the files it matches, the reason a
             pattern could not be expanded or None). The shell replaces an unquoted pattern with its
             matches before the program starts, and a runner handed a quoted one expands it itself,
@@ -1218,15 +1229,14 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             which arguments says what it says to dash_named, claude-config#3600). So does a word
             holding white space or a parenthesis, which is code or text a program is handed
             (`x[0] = f(*a)`, `SELECT * FROM t`) far more often than a path, and would otherwise
-            have the folder listed, and a typed command refused in a very large one, for nothing.
-            bare holds the places of words already known to stand outside quotes (fed_apart)."""
+            have the folder listed, and a typed command refused in a very large one, for nothing."""
             if not any(PATTERN_CHARS.search(w) for w in words[1:]):
                 return words, None
             dashed = self.dash_pattern(words, d, arguments)
             out = [words[0]]
             for i, w in enumerate(words[1:], 1):
                 if (w[:1] in "-+" and i not in dashed) or not PATTERN_CHARS.search(w) or re.search(r"[$`<>\s()]", w) \
-                        or self.is_file(self.resolve(w, d)) or not (runner or i in bare or self.pattern_bare(w)):
+                        or self.is_file(self.resolve(w, d)) or not (runner or self.pattern_bare(w)):
                     out.append(w)
                     continue
                 got = self.pattern_matches(w, d)
@@ -1245,56 +1255,17 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             m = self.sw.REDIRECT_WORD.match(word)
             return bool(m and not m.group(1) and FEEDS.match(word))
 
-        def fed_patterned(self, words, d, runner, arguments, bare=()):
+        def fed_patterned(self, words, d, runner, arguments):
             """words once for each match, after the first, of a pattern that follows `<`, with
             that match alone in the pattern's place. zsh feeds the program every match in turn
             (measured with stand in scripts: `bash < -?.sh` ran each file the pattern names),
             and once a pattern is filled in only its first match stands where a fed file is
             looked for: the rest read as the program's options or arguments. So each later
-            match is read as the one file fed, which the first already is. bare is patterned's."""
+            match is read as the one file fed, which the first already is."""
             for i, w in enumerate(words[1:], 1):
                 if PATTERN_CHARS.search(w) and self.feeds_next(words[i - 1]):
-                    known = (2,) if i in bare else ()
-                    for found in self.patterned([words[0], words[i - 1], w], d, runner, arguments, known)[0][3:]:
+                    for found in self.patterned([words[0], words[i - 1], w], d, runner, arguments)[0][3:]:
                         yield words[:i] + [found] + words[i + 1:]
-
-        def fed_apart(self, words):
-            """(words with each pattern glued to a `<` that feeds the program written apart from
-            it, the places of those patterns), or (words, ()) where there is none
-            (claude-config#3600). The shell fills in `<?.sh` as it does `< ?.sh`: zsh fed the
-            program every match, and bash the file where there is one (measured with stand in
-            scripts), and a glued target is one word with its operator, which no reading of
-            patterns looked inside. Only a `<` or `0<` of the input: a here string, a heredoc's
-            end word, `<&`, `<>` and another descriptor's redirection are not files fed on it.
-            Only where the glued word stands in the text as it is, so outside quotes
-            (pattern_bare): the shell hands on a quoted pattern as written, and the name it
-            then looks for is no file the pattern matches."""
-            out, places = [], []
-            for i, w in enumerate(words):
-                m = self.sw.REDIRECT_WORD.match(w) if i else None
-                target = m.group(1) if m and FEEDS.match(w) else ""
-                if PATTERN_CHARS.search(target) and not re.search(r"[$`<>\s()]", target) and self.glued_bare(w):
-                    out += [w[:len(w) - len(target)], target]
-                    places.append(len(out) - 1)
-                else:
-                    out.append(w)
-            return (out, tuple(places)) if places else (words, ())
-
-        def glued_bare(self, word):
-            """Whether a redirection glued to its target stands in the text being read as written,
-            outside quotes, as pattern_bare asks of a word: not as the tail of a longer operator
-            (`<<?.sh`) or of another descriptor's redirection (`3<?.sh`)."""
-            text = self.shell.get("text") or ""
-            for m in re.finditer(re.escape(word), text):
-                before = text[:m.start()]
-                after = text[m.end()] if m.end() < len(text) else " "
-                if after not in " \t\n;&|)<>" or before.endswith("<"):
-                    continue
-                digits = len(before) - len(before.rstrip("0123456789"))
-                if digits and before[:-digits][-1:] in ("", " ", "\t", "\n", ";", "&", "|", "("):
-                    continue
-                return True
-            return False
 
         # ---- A file whose name starts with a dash (#3600) -----------------------------------------
         #
