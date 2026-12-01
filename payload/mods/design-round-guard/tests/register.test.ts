@@ -1435,6 +1435,10 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ['git -c remote.origin.url="$URL" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
     ['git -c remote.origin.url="https://x-access-token:${TOKEN}@github.com/o/r.git" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
     ['git --config-env=remote.origin.url=URL fetch origin', `(--config-env remote.origin.url) ${ADDRESS} from a variable (URL) whose value the guard could not read`],
+    // A `url.` setting carries its address in its name, so a value a shell fills in there is a
+    // part of the address the guard could not read, whatever it holds.
+    ['git -c url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf=https://github.com/ fetch', `(-c) ${ADDRESS}`, UNREAD],
+    ['git -c "url.$BASE.insteadOf=https://github.com/" fetch', `(-c) ${ADDRESS}`, UNREAD],
   ] as string[][]) {
     const said = refusalOf(await call($, { tool: 'Bash', command }))
     if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s)) || said.includes(NAMES)) wrong.push(`${command}: ${said.slice(0, 600)}`)

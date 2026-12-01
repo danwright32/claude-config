@@ -5451,6 +5451,9 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
     const cut = viaEnv ? setting.lastIndexOf('=') : setting.indexOf('=')
     const key = cut < 0 ? setting : setting.slice(0, cut)
     const option = viaEnv ? '--config-env' : '-c'
+    // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
+    // settings all carry an address in their middle part.
+    if (filled(key) && /^url\./i.test(key)) return `gives git a setting of its own (${option}) that names an address for git to reach, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`
     if (filled(key)) return `gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`
     const address = ADDRESS_SETTINGS.has(settingShape(key))
     if ((!address && !namesProgram(key)) || (viaEnv && cut < 0)) continue
