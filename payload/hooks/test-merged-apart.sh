@@ -521,6 +521,8 @@ if [ "$(id -u)" != 0 ]; then
   if [ -w "$U_ROOT/work/.git/config" ] && [ ! -w "$U_ROOT/work/.git" ]; then ok
   else no "#3908 n10 fixture: the settings file was meant to be one that can be written, in a folder that cannot"; fi
   chmod u+w "$U_ROOT/work/.git" 2>/dev/null
+else
+  echo "SUITE-PART-UNMEASURED #3908 n04, n09 and n10 (no command for a settings file, or its folder, that cannot be written), because this run is root's, which can write both"
 fi
 none_case n05 "a merge driver beside one set aside before and never put back" s_n05 "already holds a section merge-off-for-one-push.gen"
 # Which of the two sections to keep is the person's to judge, so the refusal says what to compare
@@ -576,6 +578,8 @@ if [ "$(id -u)" != 0 ]; then
   chmod u+w "$U_ROOT/dotfiles" 2>/dev/null
   unset_case u09 "a merge driver in a settings file that is a link, in a folder that cannot be written, to a file in a folder that can" s_u09 "merge driver gen"
   chmod u+w "$U_ROOT/home" 2>/dev/null
+else
+  echo "SUITE-PART-UNMEASURED #3908 n08 and u09 (a settings file that is a link, with the link's folder or the file's folder one that cannot be written), because this run is root's, which can write both"
 fi
 
 # A command is printed only where the section is opened by the line git itself writes, alone on

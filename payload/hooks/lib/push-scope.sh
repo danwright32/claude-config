@@ -2413,7 +2413,7 @@ ps__alone_close() {   # $1 = the folder ps__alone_open made
 }
 
 # One git command asked alone. The variables are the whole of what git is handed: PATH to find
-# git, the throwaway folder as its repository and its home, the repository's objects, and four
+# git, the throwaway folder as its repository and its home, the repository's objects, and those
 # that switch off what git would still read from outside a repository (the system config, the
 # user's config, the system attributes file, replace refs).
 ps__alone() {   # $1 = the folder ps__alone_open made  $2 = the repository's objects folder  $3... = git's arguments
