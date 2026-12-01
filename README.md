@@ -11849,9 +11849,14 @@ answers, and `reason`, at most 160 characters, and a call without them is refuse
 say what to pass, so cleaning up or merging is recommended as readily as leaving. The question
 shows the state the tool read itself from git and GitHub when it was asked, never the call's account
 of it (whether the branch is on this Mac and where it is checked out, the files not committed, the
-commits not pushed, the pull request and its state, and a fact that could not be read said as not
-read, never as nothing), then the recommended answer with its reason, then one line per answer
-saying what it does to the branch on this Mac, its worktree and the branch on GitHub. The
+commits not pushed, the commits only GitHub's copy of the branch holds, the pull request and its
+state, and a fact that could not be read said as not read, never as nothing), then the recommended
+answer with its reason, then one line per answer saying what it does to the branch on this Mac,
+its worktree and the branch on GitHub, and what deleting the branch in either place loses. GitHub's
+commits are counted only where they are on this Mac; where they are not, the question says "at
+least one commit that is not on this Mac". Beside a pull request that is open, or closed without
+merging, "Leave it as it is" says what stays on this Mac and that the pull request's merge may
+still delete the branch on GitHub. The
 recommended answer is drawn first and marked "(Recommended)". An answer in Dan's own words is a
 choice of neither answer: nothing is recorded, an earlier answer about that branch or PR is
 withdrawn, and the session is told he has not answered, with his words, so it answers him and asks

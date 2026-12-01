@@ -1324,10 +1324,32 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   branch or pull request is the session's own, which the state the question reads does not hold
   (it waits on nothing of another session's branch, and reads no uncommitted file beside a pull
   request of the session's). So those answers say that winding down does not wait, and what the
-  answer does not cover (another file, a later push, the pull request reopened). Not built: the
-  question reading whose branch it is, so that it could say exactly what winding down then does;
-  and an answer that deletes a branch on this Mac and keeps it on GitHub when it has no pull
-  request.
+  answer does not cover (another file, a later push, the pull request reopened). Beside a pull
+  request that is open, or closed without merging, "Leave it as it is" says what stays on this Mac
+  and that it settles nothing about the pull request, whose merge may still delete the branch on
+  GitHub: it never says nothing is deleted there, which holds only of a branch that is not the
+  session's. A branch and GitHub's copy of it that differ are told apart four ways: only this Mac
+  ahead, only GitHub ahead, both, and not known. Where GitHub's commit is on this Mac each side is
+  counted; where it is not, nothing is counted, and the question says GitHub holds "at least one
+  commit that is not on this Mac", never a number it did not read. An answer that deletes the
+  branch on GitHub with no pull request merged first, or says Claude may still delete it, says
+  what that loses (the counted commits, at least one commit, any commit only GitHub holds where
+  the comparison could not be read, every commit that is only there where the branch is not on
+  this Mac); with an open or closed pull request the pull request is merged first, which carries
+  GitHub's commits, so none is said to be lost. A closed pull request whose branch is read as gone
+  from GitHub is not said to be simply reopened: GitHub reopens none whose branch is gone, so the
+  answers say the branch is pushed there again first. Whether a branch is on this Mac, and where
+  this session's checkout stands, each have one reader that the questions and the finish check
+  share (`branchHere`, `sessionCheckout`); the cleanup question takes the branch its folder is on
+  from mod-kit's `$.modkit.branch`, and shows a detached head, a folder in no repository and a
+  read that failed each as not read, with the reason. The loss sentences cost rows in the two
+  tallest states: a branch in another repository whose pull request could not be read is drawn
+  with a reason of up to 42 characters where it took 117, and one with a merged pull request with
+  up to 117 where it took 160 (measured; every other state measured still takes all 160).
+  Not built: the question reading whose branch it is, so that it could say exactly what winding
+  down then does (#4018, which also holds the pull request Dan already chose to leave closed, which the
+  question does not read before saying it is reopened and merged first); and an answer that
+  deletes a branch on this Mac and keeps it on GitHub when it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,
