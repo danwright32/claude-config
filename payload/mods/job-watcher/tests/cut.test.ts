@@ -117,10 +117,10 @@ const shell = (id: string, command: string) => ({ id, type: 'shell', status: 'ru
 // A stop whose hook has run its first lines and waits, as a hook Claude Code cut does: the engine
 // does not stop a hook it cuts, so the catch answers while the hook's own lines are still to run.
 // `finish` lets them run to their end, after whatever the test had the catch answer meanwhile.
-const slowed = async ($: unknown, w: ReturnType<typeof stops>, agent: string, tasks: unknown[]) => {
+const slowed = async ($: unknown, w: ReturnType<typeof stops>, agent: string, tasks: unknown[], at: 'startedBy' | 'stopRefusals' = 'startedBy') => {
   let open = () => {}
   const reached = new Promise<void>(done => (w.reached = done))
-  w.gateAt = 'startedBy'
+  w.gateAt = at
   w.gate = new Promise<void>(done => (open = done))
   const late = judged($, agent, tasks)
   await reached
@@ -352,18 +352,13 @@ test("#3655: a hook that hung through one stop going ahead and a later one being
   const w = stops(on)
   w.starters = { mon1: 'a1' }
   expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
-  const { hook } = registered('classic.SubagentStop')
-  let open = () => {}
-  const reached = new Promise<void>(done => (w.reached = done))
-  w.gateAt = 'stopRefusals'
-  w.gate = new Promise<void>(done => (open = done))
-  const hung = hook(w.$, { hook_event_name: 'SubagentStop', agent_id: 'a1', background_tasks: [shell('mon1', 'gh run watch 99')] }, Object.assign(async () => ({}), { called: false }))
-  await reached
-  // Asked directly, so the hung run is told nothing: the count is all it has.
+  // Held after its last look at whether its stop was answered, at its read of the refusal count.
+  const hung = await slowed($, w, 'a1', [shell('mon1', 'gh run watch 99')], 'stopRefusals')
+  // The catch is asked directly, in another copy of the module than the hook's, so the hung run is
+  // told nothing: the count is all its write has to go by.
   expect((await failed(w, 'a1', 'timeout')).block).toBeUndefined()
   expect((await failed(w, 'a1', 'timeout')).block).toBe(stopCutWords('it ran out of time'))
-  open()
-  await hung
+  await hung.finish()
   // That refusal stands: the agent's next stop, cut again, goes ahead.
   expect((await failed(w, 'a1', 'timeout')).block).toBeUndefined()
 })
