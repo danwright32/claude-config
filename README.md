@@ -11406,7 +11406,7 @@ verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which
 and hand the text to a new shell, read as that text; a git move in the text `eval` runs is held
 without asking git, told to run the git command itself with no eval in front, since the shell reads
 that text again after filling in its values, and eval of text holding no move runs; a git word
-that is no command git ships may be an alias, so the guard asks git for it in the folder the
+the guard does not know as git's own may be an alias, so it asks git for it in the folder the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no
 alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git

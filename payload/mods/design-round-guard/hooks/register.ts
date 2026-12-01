@@ -854,8 +854,8 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
   return undefined
 }
 
-// #3990: what git's settings make of a git command whose first word is no command of git's own
-// (rules.ts mayBeAlias), asked of git in the folder the command runs in with
+// #3990: what git's settings make of a git command whose first word the guard does not know as a
+// command of git's own (rules.ts mayBeAlias), asked of git in the folder the command runs in with
 // `git config --get alias.<word>`, which changes nothing: exit 0 with the value, exit 1 and no
 // message where there is no such alias (measured with git 2.51.1). An alias for a git command is
 // read as that command, its words in the word's place, through mod-kit's git reader again, and one

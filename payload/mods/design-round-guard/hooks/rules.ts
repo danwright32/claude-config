@@ -5285,12 +5285,14 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
 export const evalMoveUnread = (inner: string): string => `eval runs its words as text, and that text holds \`${inner}\`, a git command that may move committed work`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
-// #3990: commands git ships. git runs its own command of a name before any alias of that name
-// (measured with git 2.51.1: `git -c alias.status=merge status` is a status), so none of these is
-// ever an alias. Read, never copied: a name missing here only costs one question to git.
+// #3990: commands git ships, the common ones and not all of them. git runs its own command of a
+// name before any alias of that name (measured with git 2.51.1: `git -c alias.status=version
+// status` is a status), so none of these is ever an alias. A name missing here costs one question
+// to git, and is held where that question cannot settle it, so no refusal may call such a word
+// "not git's own".
 const GIT_OWN_COMMANDS: ReadonlySet<string> = new Set(
   (
-    'add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref format-patch fsck gc grep hash-object help index-pack init interpret-trailers log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-refs prune pull push range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-ref sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
+    'add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref format-patch fsck gc grep hash-object help index-pack init interpret-trailers log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-refs prune pull push range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-ref sparse-checkout stage stash status stripspace submodule switch tagunpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
   ).split(' '),
 )
 
@@ -5349,7 +5351,7 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
 }
 
 /** What a refusal says of a git word that may be an alias (#3990), before the reason it could not be read. */
-export const aliasWord = (sub: string): string => `${sub} is not a command of git's own, so git's settings may make it another name for one that moves committed work`
+export const aliasWord = (sub: string): string => `${sub} is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work`
 export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */

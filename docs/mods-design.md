@@ -5927,8 +5927,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   still told to run alone. Not read: text that names git nowhere in the call (`eval "$CMD"`).
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
-  For a first word that is no command git ships (`mayBeAlias`: git runs its own command before an
-  alias of the same name, measured with `git -c alias.status=version status`), `aliasRead` asks
+  For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
+  command before an alias of the same name, measured with `git -c alias.status=version status`;
+  the list holds the common commands and leaves out `symbolic-ref`, a word the check that no mod
+  keeps its own branch reader forbids in a mod's code, so a refusal says only that the guard does
+  not know the word), `aliasRead` asks
   `git -C <folder> config --get alias.<word>`: exit 0 with the value, exit 1 and no message for no
   alias, anything else held. The value is split as git splits it (`splitAlias`, git's own
   split_cmdline rules), put in the word's place and read by `$.modkit.git` again, five names deep

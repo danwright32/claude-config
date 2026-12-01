@@ -1115,7 +1115,8 @@ test('#3990: a git alias is read from the settings of the checkout it runs in, a
   // word that is no alias, an alias for a command that moves nothing, and a shell alias holding no move.
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
   w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = 'M\0docs/notes.md\0'
-  const runs = [...forms.map(f => f[0]), 'git lg', 'git st', 'git nosuchword', 'git lfs pull', 'git merg other-branch', 'git hi', 'git fn -3', 'git status && git lg', 'cd /w/nowhere && git mg other-branch']
+  // A command of git's own that the guard's list leaves out costs one question to git and runs.
+  const runs = [...forms.map(f => f[0]), 'git lg', 'git st', 'git nosuchword', 'git lfs pull', 'git merg other-branch', 'git hi', 'git fn -3', 'git status && git lg', 'cd /w/nowhere && git mg other-branch', 'git bugreport', 'git replay --onto main a..b']
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
 })
@@ -1127,7 +1128,8 @@ test('#3990: a word that may be an alias for a move is held, with the way on, wh
   // Even where the move would bring in nothing that changes the look.
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
   w.gitSays['/w/slate config --get alias.broken'] = { fails: 'fatal: bad config line 3 in file .git/config' }
-  const OWN = "is not a command of git's own, so git's settings may make it another name for one that moves committed work"
+  // The guard's list of git's own commands is short on purpose, so the refusal claims only that the guard does not know the word.
+  const OWN = "is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work"
   const WRITTEN = "Run the git command itself, under git's own name for it and with no setting given on the command"
   const ALONE = 'Run it as its own command, with nothing before it on the line but cd and commands that only read'
   const wrong: string[] = []
