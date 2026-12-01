@@ -272,6 +272,27 @@ test("a session's own reading has moved only when a figure or a window differs, 
   expect(moved({ takenAt: T, five: { used: 40, resetsAt: W2 } }, { takenAt: T + H, week: { used: 1, resetsAt: null } })).toBe(true)
 })
 
+test('the Fable week is a window like the others: it moves a reading, is read from a file alone, and is sent when its figure changes', () => {
+  const fable = { used: 20, resetsAt: W2 + 100 * H }
+  const cur: Reading = { takenAt: T, five: { used: 40, resetsAt: W2 }, fable }
+  expect(moved(cur, { takenAt: T + H, fable })).toBe(false)
+  expect(moved(cur, { takenAt: T + H, fable: { ...fable, used: 21 } })).toBe(true)
+  expect(moved({ takenAt: T, five: { used: 40, resetsAt: W2 } }, { takenAt: T + H, fable })).toBe(true)
+  // A reading holding only a Fable figure is a reading, and one whose Fable figure is not a limit is not.
+  const only = file('m', { a: { email: who.email, org: who.org, seenAt: T, reading: { takenAt: T, fable } } })
+  expect(parseMacFile(serialize(only))).toEqual(only)
+  const bad = parseMacFile(JSON.stringify({ v: 2, mac: 'm', accounts: { a: { email: who.email, org: who.org, seenAt: T, reading: { takenAt: T, five: { used: 4, resetsAt: W2 }, fable: { used: 'most' } } } } }))
+  expect(typeof bad === 'object' && Object.keys(bad.accounts)).toEqual([])
+  // A Fable figure that moved is something the other Macs act on, and one read again is not.
+  const f = file('m', { a: { email: who.email, org: who.org, seenAt: T, reading: cur } })
+  const after = (r: Reading, now: number) => isWorthWriting(f, withSighting(f, 'm', who, r, now), now)
+  expect(after({ takenAt: T + 60_000, fable }, T + 60_000)).toBe(false)
+  expect(after({ takenAt: T + 60_000, fable: { ...fable, used: 21 } }, T + 60_000)).toBe(true)
+  // The file's newest reading counts a Fable figure's time: past the quiet stretch it is what is sent.
+  const late = T + 11 * 60_000
+  expect(isWorthWriting(f, { v: 2, mac: 'm', accounts: { a: { email: who.email, org: who.org, seenAt: T, reading: { ...cur, fable: { ...fable, takenAt: late } } } } }, late)).toBe(true)
+})
+
 test('a readings file that does not parse is refused with why, never read as no readings (L215)', () => {
   expect(parseMacFile('{"v":2,"mac":"m","accounts":{}}')).toEqual({ v: 2, mac: 'm', accounts: {} })
   expect(parseMacFile('{"v":2,"mac":"m","acc')).toMatch(/^not readable JSON/)
@@ -307,7 +328,7 @@ test("this Mac's file is rewritten only when a figure the card shows moved, an a
   expect(isWorthWriting(undefined, cur, T)).toBe(true)
   // The same figures a minute later: nothing to send.
   expect(after(r(40, T + MIN), T + MIN)).toBe(false)
-  // A move the card cannot show (60% left either way) waits for the next one it can.
+  // A move the card cannot show (40% used either way) waits for the next one it can.
   expect(after(r(40.4, T + MIN), T + MIN)).toBe(false)
   expect(after(r(41, T + MIN), T + MIN)).toBe(true)
   // A reset time that moved is a figure that moved.

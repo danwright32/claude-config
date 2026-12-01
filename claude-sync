@@ -290,6 +290,22 @@ store_for_this_home(){   # $1 = the seam's value  $2 = the real location
 launchagents_for_this_home(){ store_for_this_home "${SYNC_LAUNCHAGENTS:-}" "$HOME/Library/LaunchAgents"; }
 clone_registry_for_this_home(){ store_for_this_home "${SYNC_CLONE_REGISTRY:-}" "$HOME/.claude-sync-clones"; }
 zshrc_for_this_home(){ store_for_this_home "${SYNC_ZSHRC:-}" "$HOME/.zshrc"; }
+# The account limits app and the folder holding its install record, which status reads (#3981).
+ACCOUNT_LIMITS_APP_PATH="/Applications/AccountLimits.app"
+# Prints the app to read, or nothing. Returns 2 when the account's own home could not be looked up,
+# which the caller says, since whether the real app may be read is then not known.
+account_limits_app_for_this_home(){
+  local own
+  if [ -n "${SYNC_ACCOUNT_LIMITS_APP:-}" ]; then printf '%s' "$SYNC_ACCOUNT_LIMITS_APP"; return 0; fi
+  claude_home_is_users_own || return 0
+  # /Applications is not under HOME, so a suite that fakes HOME and runs as that home's own config
+  # is still on the real Mac. The real app is read only when HOME is this account's own as well.
+  own="$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null)" || own=""
+  [ -n "$own" ] || return 2
+  [ "${HOME%/}" = "${own%/}" ] || return 0
+  printf '%s' "$ACCOUNT_LIMITS_APP_PATH"
+}
+app_support_for_this_home(){ store_for_this_home "${SYNC_APP_SUPPORT:-}" "$HOME/Library/Application Support"; }
 # launchctl has no seam to point it elsewhere: whatever plist it is handed, it loads into, unloads
 # from or restarts THIS Mac's launchd, under the real agents' labels. So it runs only for this
 # user's own config, and a fixture that names SYNC_LAUNCHAGENTS gets its plists written there and
@@ -15680,6 +15696,135 @@ report_mods_lag_line(){   # $1 = the lag records  $2 = the window in seconds
   return 0
 }
 
+# ---------- the account limits app against its code (claude-config#3981) ----------
+#
+# The app carries the commit it was built from (AccountLimitsCommit in its Info.plist), and the
+# install record tools/build-account-limits.sh writes names the checkout it was built from and the
+# git to ask. The app is behind when that git, asked in that checkout, lists a commit to
+# apps/account-limits after the one the app carries.
+#
+# The rule's other home is CodeCheck.check in apps/account-limits/AccountLimitsCore/CodeCheck.swift,
+# which the app's own list runs. Shell cannot call it, so this asks the same question with the same
+# git arguments, environment and 20 second bound, and reads the install record as InstallRecord.load
+# does, so the list and this line never disagree. A change to either is made to both.
+#
+# Behind is said in the list's own words (ListWords.behind), naming the app. Current and not
+# installed say nothing, as the rest of status does for a healthy part. A state that could not be
+# checked is said with its reason and is never read as current (L11, L98).
+ACCOUNT_LIMITS_FOLDER="apps/account-limits"
+ACCOUNT_LIMITS_BEHIND="The account limits app is older than its code. Ask a Claude Code session to rebuild it."
+
+# One line: "check<TAB>commit<TAB>checkout<TAB>git", or "unknown<TAB>why".
+account_limits_app_facts(){   # $1 = the app  $2 = the Application Support folder, empty when not read
+  python3 -I -c '
+import json, plistlib, re, sys
+
+app, support, not_read = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def say(*fields):
+    print("\t".join(str(f).replace("\t", " ").replace("\n", " ") for f in fields))
+    sys.exit(0)
+
+def why(e):
+    return e.strerror if isinstance(e, OSError) and e.strerror else (str(e) or type(e).__name__)
+
+info = app + "/Contents/Info.plist"
+try:
+    with open(info, "rb") as f:
+        plist = plistlib.load(f)
+except Exception as e:
+    say("unknown", "its Info.plist at %s could not be read: %s" % (info, why(e)))
+if not isinstance(plist, dict):
+    say("unknown", "its Info.plist at %s holds no dictionary" % info)
+commit = plist.get("AccountLimitsCommit")
+# Only a full commit, as BuildInfo accepts: anything else would reach git as something else.
+if not (isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit)):
+    say("unknown", "this build carries no commit")
+bundle = plist.get("CFBundleIdentifier")
+if not isinstance(bundle, str) or not bundle or "/" in bundle:
+    say("unknown", "its Info.plist names no bundle id, so its install record cannot be found")
+if not support:
+    say("unknown", "its install record was not read: %s" % not_read)
+
+path = support + "/" + bundle + "/install.json"
+try:
+    with open(path, "rb") as f:
+        data = f.read()
+except FileNotFoundError:
+    say("unknown", "there is no install record at %s; tools/build-account-limits.sh writes it" % path)
+except Exception as e:
+    say("unknown", "the install record at %s could not be read: %s" % (path, why(e)))
+try:
+    record = json.loads(data)
+except Exception as e:
+    say("unknown", "the install record at %s could not be read: it is not JSON (%s)" % (path, why(e)))
+if not isinstance(record, dict):
+    say("unknown", "the install record at %s could not be read: it holds no object" % path)
+# Every field InstallRecord requires, so a record the app refuses is refused here too.
+v = record.get("v")
+if not isinstance(v, int) or isinstance(v, bool):
+    say("unknown", "the install record at %s could not be read: it has no v" % path)
+for key in ("node", "gh", "claude", "git", "helper", "checkout", "repo"):
+    if not isinstance(record.get(key), str):
+        say("unknown", "the install record at %s could not be read: it has no %s" % (path, key))
+if v != 1:
+    say("unknown", "the install record at %s is in version %s, which this check does not read" % (path, v))
+# An empty path would make git run wherever status happens to be, and answer for that instead.
+for key in ("git", "checkout"):
+    if not record[key]:
+        say("unknown", "the install record at %s names no %s" % (path, key))
+say("check", commit, record["checkout"], record["git"])
+' "$1" "$2" "$(not_users_own_home)"
+}
+
+account_limits_unknown(){ echo "Whether the account limits app is older than its code could not be checked, because $1."; }
+
+report_account_limits_app(){
+  local app support facts kind commit checkout git out n rc=0
+  app="$(account_limits_app_for_this_home)" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    account_limits_unknown "this account's own home folder could not be looked up, so whether this run may read $ACCOUNT_LIMITS_APP_PATH is not known"
+    return 0
+  fi
+  rc=0
+  # No app here, or a fixture home that names none, is nothing to report.
+  [ -n "$app" ] && [ -d "$app" ] || return 0
+  support="$(app_support_for_this_home)"
+  if ! command -v python3 >/dev/null 2>&1; then
+    account_limits_unknown "python3, which reads the app's Info.plist and install record, is not on PATH"
+    return 0
+  fi
+  facts="$(account_limits_app_facts "$app" "$support" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    account_limits_unknown "reading the app's Info.plist and install record failed with exit code $rc: $(printf '%s\n' "$facts" | tail -n 1)"
+    return 0
+  fi
+  IFS=$'\t' read -r kind commit checkout git <<< "$facts"
+  case "$kind" in
+    check) ;;
+    unknown) account_limits_unknown "$commit"; return 0 ;;
+    *) account_limits_unknown "reading the app's Info.plist and install record gave no answer"; return 0 ;;
+  esac
+  if [ -d "$git" ] || [ ! -x "$git" ]; then
+    account_limits_unknown "git, at the path the install record names ($git), could not start"
+    return 0
+  fi
+  out="$(run_bounded 20 env -i PATH=/usr/bin:/bin "$git" -C "$checkout" log --format=%H "$commit..HEAD" -- "$ACCOUNT_LIMITS_FOLDER" 2>&1)" || rc=$?
+  case "$rc" in
+    0) ;;
+    124) account_limits_unknown "git timed out after 20 seconds"; return 0 ;;
+    *)
+      out="$(printf '%s\n' "$out" | awk 'NF' | paste -sd ';' - | sed 's/;/; /g')"
+      if [ -n "$out" ]; then account_limits_unknown "git said: $out"; else account_limits_unknown "git failed with exit code $rc and said nothing"; fi
+      return 0 ;;
+  esac
+  n="$(printf '%s\n' "$out" | grep -cE '^[0-9a-f]{40}$' || true)"
+  [ "$n" -gt 0 ] || return 0
+  echo "$ACCOUNT_LIMITS_BEHIND"
+  echo "  $app was built from commit ${commit:0:12}, and $n commit(s) to $ACCOUNT_LIMITS_FOLDER in $checkout came after it."
+  return 0
+}
+
 # Where the OTHER clones on this Mac stand against the shared repo (claude-config#266).
 #
 # `pull` reports what changed in the deployed copy under ~/.claude, and rule-files-changed.sh
@@ -16254,6 +16399,8 @@ payload/$rel
     report_watcher_hold
     report_mods_behind_main
   fi
+  # Run on a retired Mac too: the app is built from a checkout on this Mac, not sent or received.
+  report_account_limits_app
   report_automatic_jobs
   report_hook_suite_result
   report_mod_checks_unfinished

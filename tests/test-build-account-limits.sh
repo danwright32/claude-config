@@ -123,6 +123,30 @@ exits "a record written by an earlier launch is refused" 1 "$rc" "$out"
 fn al_read_back "$WORK/nothing.json" 101 "$C"
 exits "no record is refused" 1 "$rc" "$out"
 
+# --- Saying whether the app starts at login, from the line the running copy wrote in login-item.log
+# (settleLoginItem in AccountLimitsCore). It never fails the install, whatever the line says.
+L="$WORK/login-item.log"
+printf '%s\n' '{"at":1,"decision":"add","pid":101,"says":"yes, it added itself to Login Items on this launch","startsAtLogin":true,"status":"enabled"}' > "$L"
+printf '%s\n' '{"at":2,"decision":"leave","pid":1011,"says":"no, written by another pid","startsAtLogin":false,"status":"requiresApproval"}' >> "$L"
+fn al_login_item "$L" 101
+exits "an added login item is reported, not refused" 0 "$rc" "$out"
+check "it says what the running copy recorded" "starts at login: yes, it added itself to Login Items on this launch" "$out"
+absent "a pid that only starts with the running one is not read" "another pid" "$out"
+printf '%s\n' '{"at":3,"decision":"leave","pid":202,"says":"no, macOS says it waits to be allowed under Login Items in System Settings, and the app leaves that to you","startsAtLogin":false,"status":"requiresApproval"}' >> "$L"
+fn al_login_item "$L" 202
+exits "a login item switched off by the person does not fail the install" 0 "$rc" "$out"
+check "it says it is not set to start at login, and why" "starts at login: no, macOS says it waits to be allowed under Login Items in System Settings" "$out"
+printf '%s\n' '{"at":4,"decision":"add","error":"Operation not permitted","pid":303,"says":"no, adding it to Login Items failed (Operation not permitted), and the next launch tries again","startsAtLogin":false,"status":"notRegistered"}' >> "$L"
+fn al_login_item "$L" 303
+exits "a failed add does not fail the install" 0 "$rc" "$out"
+check "it gives the failure's reason" "failed (Operation not permitted)" "$out"
+fn al_login_item "$L" 404
+exits "no line from the running copy does not fail the install" 0 "$rc" "$out"
+check "it says it does not know, and where it looked" "starts at login: not known, the running copy wrote no line about it in $L" "$out"
+fn al_login_item "$WORK/no-such.log" 101
+exits "no log at all does not fail the install" 0 "$rc" "$out"
+check "it says it does not know" "starts at login: not known" "$out"
+
 # --- Installing: the new copy is made whole first, and the old one is gone only once it is in place.
 S="$WORK/swap"
 mkdir -p "$S/built.app" "$S/apps/Old.app"; printf 'v2\n' > "$S/built.app/v"; printf 'v1\n' > "$S/apps/Old.app/v"
@@ -140,15 +164,42 @@ same "the new copy is in place" "v2" "$(cat "$S/apps/Old.app/v")"
 same "nothing is left beside it" "Old.app" "$(ls "$S/apps")"
 fn al_swap "$S/apps/Old.app"
 exits "a swap with no new copy is refused" 1 "$rc" "$out"
-check "it says the previous copy is back, which it measured" "the previous one is back" "$out"
-same "the copy that was installed is back in place" "v2" "$(cat "$S/apps/Old.app/v")"
+check "it says there is no new copy and nothing was changed" "there is no new copy at $S/apps/Old.app.new, so nothing was changed" "$out"
+same "the installed copy was never moved" "v2" "$(cat "$S/apps/Old.app/v")"
+same "and nothing was put beside it" "Old.app" "$(ls "$S/apps")"
 fn al_stage "$S/built.app" "$S/apps/First.app"
 fn al_swap "$S/apps/First.app"
 exits "a first install, with no earlier copy, succeeds" 0 "$rc" "$out"
 same "the first install is in place" "v2" "$(cat "$S/apps/First.app/v")"
 fn al_swap "$S/apps/Never.app"
 exits "a swap with neither copy is refused" 1 "$rc" "$out"
+check "it says there is no new copy" "there is no new copy" "$out"
+
+# A copy an earlier failed swap left aside can be the only one there is, so it is checked for before
+# anything is deleted, and kept until a new copy is in place.
+mkdir -p "$S/apps/Lost.app.previous"; printf 'v0\n' > "$S/apps/Lost.app.previous/v"
+fn al_swap "$S/apps/Lost.app"
+exits "a swap with no new copy and only a copy left aside is refused" 1 "$rc" "$out"
+same "the copy left aside is still there" "v0" "$(cat "$S/apps/Lost.app.previous/v" 2>/dev/null)"
+# The mv defined beside a swap below fails only for the move of the new copy, and works for every other.
+fn al_stage "$S/built.app" "$S/apps/Lost.app"
+out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Lost.app" 2>&1)"; rc=$?
+exits "a new copy that cannot be put in place is refused" 1 "$rc" "$out"
+check "it says the previous copy is back, which it measured" "the previous one is back" "$out"
+same "the copy left aside is the one put back" "v0" "$(cat "$S/apps/Lost.app/v" 2>/dev/null)"
+mkdir -p "$S/apps/Both.app" "$S/apps/Both.app.previous"; printf 'v1\n' > "$S/apps/Both.app/v"; printf 'v0\n' > "$S/apps/Both.app.previous/v"
+fn al_stage "$S/built.app" "$S/apps/Both.app"
+out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Both.app" 2>&1)"; rc=$?
+exits "with an installed copy and an older one aside, a failed swap is refused" 1 "$rc" "$out"
+same "the installed copy is the one put back, not the older one" "v1" "$(cat "$S/apps/Both.app/v" 2>/dev/null)"
+fn al_stage "$S/built.app" "$S/apps/Alone.app"
+out="$(ACCOUNT_LIMITS_BUILD_SOURCE_ONLY=1 bash -c ". '$SCRIPT'; "'mv(){ case "$*" in *.new\ *) return 1 ;; *) command mv "$@" ;; esac; }; al_swap "$1"' _ "$S/apps/Alone.app" 2>&1)"; rc=$?
+exits "a first install whose new copy cannot be put in place is refused" 1 "$rc" "$out"
 check "it says there was no earlier copy" "there was no earlier copy" "$out"
+fn al_swap "$S/apps/Both.app"
+exits "a swap over an installed copy and an older one aside succeeds" 0 "$rc" "$out"
+same "the new copy is in place over both" "v2" "$(cat "$S/apps/Both.app/v")"
+same "and the older copies are gone" "" "$(ls -d "$S/apps/Both.app.previous" "$S/apps/Both.app.new" 2>/dev/null)"
 
 # --- The whole script in --dry-run, against made up tools: says every step, does none of them.
 H="$WORK/dryhome"
@@ -166,6 +217,7 @@ check "it says it would build" "would build" "$out"
 check "it says it would quit the running copy" "would quit" "$out"
 check "it says it would open the installed copy by path" "would open /Applications/AccountLimits.app" "$out"
 check "it says it would read back the running commit" "would read back" "$out"
+check "it says it would say whether the app starts at login" "would say whether the app starts at login" "$out"
 same "the dry run started no build, install or launch" "" "$(cat "$WORK/forbidden.log" 2>/dev/null)"
 same "the dry run wrote nothing in the home folder's Library" "" "$(ls -A "$H/Library" 2>/dev/null)"
 absent "the team id is never printed" "ABCDE12345" "$out"

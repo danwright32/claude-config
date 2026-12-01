@@ -46,8 +46,8 @@ public struct RunRecord: Equatable, Sendable {
       error = "could not start: \(why)"
     case .exited(let c, _, let stderr):
       code = Int(c)
-      let trimmed = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty { error = trimmed }
+      let kept = KeptErrorOutput(stderr).text
+      if !kept.isEmpty { error = kept }
     case .timedOut:
       error = "timed out, and its process group was killed"
     }
@@ -84,6 +84,9 @@ public struct AppPaths: Equatable, Sendable {
   public let install: String
   public let runs: String
   public let running: String
+  /// What the notifications remember: those sent and not yet cleared, and the accounts already seen.
+  /// Nothing from a sign in is ever written here.
+  public let notices: String
 
   public init(home: String, bundleID: String) {
     self.home = home
@@ -92,6 +95,7 @@ public struct AppPaths: Equatable, Sendable {
     install = folder + "/install.json"
     runs = folder + "/runs.log"
     running = folder + "/running.json"
+    notices = folder + "/notices.json"
   }
 }
 

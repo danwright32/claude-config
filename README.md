@@ -1396,6 +1396,101 @@ bash ~/claude-config-sync/tools/install-lessons-core-rerank-schedule.sh
 It runs at 11:07 local time (a run missed while asleep happens on wake) and logs to
 `~/.claude-lessons-core-rerank.log`. `--remove` takes it out.
 
+## Memory status checked against GitHub (built, not wired in)
+
+`hooks/check-memory-status.sh` reads one memory folder, its `MEMORY.md` and every other `.md` file
+directly beside it, for lines that pair a pull request or issue with a status word (open, still
+open, pending, awaiting, not merged), asks GitHub for the real state, and prints each line where a
+status word does not fit that state (claude-config#3552). It only prints: it writes no file and
+changes no memory file, and its output goes to the terminal that ran it. Run it by hand with the
+folder as its one argument:
+
+```bash
+bash ~/.claude/hooks/check-memory-status.sh ~/.claude/projects/<project>/memory
+```
+
+A printed line is a lead for a person to read, not a verdict. It states only what was measured, for
+example `MEMORY.md line 3 names owner/repo#12 and holds "open"; GitHub reports it closed.`, and when
+the line names more than one reference it says how many. It never says the line claims that state,
+because the check cannot tell which reference a word is about, or whether the line denies it ("no
+longer open"), puts it in the past ("was open"), quotes it, uses "open" as a verb or inside
+"open-source", or means something else on the line (a vendor's check still pending).
+
+A line counts only when it names its repository (`owner/repo#N`, or a github.com pull or issues
+link). A short reference starts the line or follows a character that cannot be part of a path
+(anything but a letter, digit, underscore, dot, slash or hyphen: a space, bracket, quote,
+parenthesis, comma or colon all count), so the tail of a longer path (`payload/hooks/x#5`,
+`notes.d/x#5`) is not one. Its number ends the line or is followed by anything but a letter, digit,
+underscore or hyphen, so a heading anchor (`decisions#3-rollout`) is not number 3. Outside a link,
+a status line whose only number is such a path tail or anchor is still counted as skipped (exit
+4), since what is left of it is a bare `#N`. What an inline link or an image points at (a file, a
+page, an anchor), with its title, is never a reference (`[text](target "title")`), unless it is a
+github.com pull or issues link, which is a reference wherever it stands. An inline link's text is
+read like the rest of the line. Anything else shaped like `owner/repo#N` is taken for a reference,
+printed, and looked up. A bare `#N`, `PR N` or `repo#N` is never looked up in a guessed repository:
+those lines are skipped and listed by number. Status words are read with names taken out of the
+line: each reference, any other link, what an inline link points at together with its title, and
+a link's text that is the `repo#N` of a reference on the line. A word anywhere else, an inline
+link's own text included, is read as a status.
+
+Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
+first line is dropped, and so is a carriage return at either end of any line. So a file saved with
+Windows line endings reads exactly as one without, and nothing invisible before the file's first
+line changes how it is read. A byte order mark anywhere else is kept, as Markdown keeps it. A line
+holding a byte that is not valid UTF-8 is read byte by byte, so it is read or counted like any
+other line rather than passed over.
+
+A line whose first thing, after up to three spaces, is `[label]:` is not read, whatever follows the
+colon. It may be a reference definition (`[label]: target "title"`), which GitHub does not show,
+or prose that only starts that way (`[p]: owner/repo#1 still open`), which it shows as text, and
+telling the two apart takes Markdown's whole grammar for targets and titles, which a print only
+check has no need to carry. So nothing on such a line is sent to GitHub or printed as a
+lead. It is not passed over in silence either: each one that holds a reference or a bare number
+and a status word, the lines that would have been checked or skipped had they been read, is counted
+and listed by file and line number for a person to read. The closing line gives that count, zero
+included, whenever it prints its counts; a run that read every file and found no line pairing a
+number with a status word, read or not, prints only that there was nothing to check. A footnote
+(`[^1]:`) is shown as text and is read. A definition inside a list item or a block quote
+(`- [p]:`, `> [p]:`) does not start its line with the label, so it is read as prose too, a known
+limit below. Inside a label a backslash and the character after it belong to the label, so the
+label ends at the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket
+must be followed by the colon; a line whose opening bracket never closes before a colon is prose.
+Known limits, not built, each measured by a row of the suite. The check reads one line at a time.
+Markdown shows a line indented four or more spaces or by a tab, or a line inside a fenced code
+block, as code; the check keeps no fence state, so today the indented line is read as prose (looked
+up, and printed when it does not fit) and a fenced line starting like a definition is counted as
+not read, while any other fenced line is read as prose. A definition can also be spread over two
+lines: a label running onto the next line, `[x]:` with its target on the next line, or a title on
+the next line. Only a line that itself starts like a definition is left unread, so in all three the
+second line is read as prose today, looked up, and printed when it does not fit. A definition
+inside a list item or a block quote is read as prose, which errs toward reading. Only a newline
+ends a line, so a file whose lines end in a carriage return alone is read as one line: every
+reference on it is printed under line 1, unless the file starts like a definition (`[label]:`),
+when that one line is not read, so nothing in the file is sent and the line is counted and listed
+as not read. A carriage return alone inside a line is not a space, so `still<CR>open` holds "open"
+rather than "still open". A byte that is not valid UTF-8 inside a number ends the number as any
+character but a digit would, so `owner/repo#30<FF>3` asks GitHub about `owner/repo#30`.
+
+What it sends to GitHub is the owner, repository and number of each reference it finds, one call
+each, under the account `gh` is signed in as, and no other text of the line. A path written in the
+shape `owner/repo#N` is taken for a reference, so its two parts are sent as an owner and a
+repository. Each distinct
+reference is asked about once, each call bounded by `MEMORY_STATUS_CALL_SECONDS` (15) and all of
+them by `MEMORY_STATUS_TOTAL_SECONDS` (120). The exit code says what happened: 0 every named
+reference agrees (or no line pairs one with a status word, which it says), 1 at least one line was
+printed as a lead, 2 nothing could be read (or a time limit is not a number above zero), 3
+something could not be checked (gh missing, not signed in, no network, a repository this account
+cannot see, an organization requiring single sign on, a rate limit, a timeout), 4 everything
+checked agrees but some lines were skipped or, starting like a definition, not read. A reference
+that could not be checked is never counted as agreeing.
+
+Its output names repositories and memory file names, which for a work memory folder are private.
+Never paste output from a work memory folder into this public repository, an issue or a pull
+request.
+
+Nothing runs it yet. Whether it belongs in the session start notice, in `claude-sync status` or in
+both is still open on #3552.
+
 ## When a merge cannot be done
 
 The other Mac's version is applied and yours is kept beside it as `<file>.conflict-<host>`, with one
@@ -6770,8 +6865,9 @@ personal MacBook, ten readings each taken in turn at a load of 37 to 103: 5.61 s
 before, 5.33 s and 53.7 after (the middle readings, a unit 0.100 s). No limit was changed with it.
 The limits were set again on 2026-11-23, to 67 units on macOS and 91 off it (Dan's choice, the
 highest reading on each platform plus 15 percent; the comment above them in the gate's suite
-holds the readings). Since 2026-11-26 the Linux limit is 83.2 units of the median yardstick sample
-rather than 91 of the least (#3406, below); macOS keeps 67 of the least.
+holds the readings). From 2026-11-26 the Linux limit was 83.2 units of the median yardstick sample
+rather than 91 of the least (#3406, below), and since #3863 it follows the runner's speed, by the
+same median (below); macOS keeps 67 of the least.
 Suite: `test-slack-drafts-held-once.sh`, which holds each reading by a count and saw each count
 fail on the gate as it was.
 
@@ -6863,6 +6959,61 @@ through that run, and that run's `part-unmeasured-<n>` records, whose retention 
 parts, is skipped and never read as measured; fewer than 5 readable trees in main's newest 20 is a
 warning that the streak was not measured, never a pass. Suite: `tools/test-ci-cold-cost-streak.sh`.
 
+The same tool, on the same walk, asks a second question of those trees (#3863): has the case run
+slow across them. One run is held to a limit that follows its runner's speed (below), with room for
+one run's scatter, so a steady rise smaller than that room passes on every run. Each part that ran
+the drafts suite keeps the line its log printed for the case and hands it on as
+`part-cold-cost-<part>`, kept 7 days. The tool takes each run's first reading as a share of the
+limit that run printed, over main's newest 9 trees that have one (`DRIFT_RUNS`), and turns `suite`
+red when the middle share is past 0.930 (`DRIFT_LIMIT`). The limit a run printed is the suite's own
+figure for that runner, so the rule lives in one place. A run the suite called unmeasured printed
+its step clock readings and is counted by them: it is read as the slow run it may be, never as a
+pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
+looking. A tree whose note the reader (`tools/gate-cost-rows.py`) fails on is not called a tree
+with no reading: it is named apart, with the reader's exit status and what it printed, and counts
+toward the same four. With fewer than 9 readings the answer is unmeasured, and on that push main's
+`suite` check stays green with a warning on the run's page. The same suite holds it, on notes
+written as a part's log holds them.
+
+Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
+the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
+no green or red answer. Up to 19 of them each stay green with the warning, which now gives the
+count; on the 20th (`DRIFT_UNANSWERED`) the answer is red and `suite` turns red, saying the count,
+what that push found and what to read. A green or red answer puts the count back to nothing. Each
+way the readings can stop is counted alike:
+
+- A part whose keep step finds no line, or whose upload fails. The newest trees then have no
+  reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
+  pushes after the readings stop. The red names the trees and the two steps to read.
+- A reader that fails on the notes of new runs: the same 23, naming what the reader said (one
+  that fails on every note, old ones too, is red on the 20th push).
+- A runner with no python3, or main's history not being readable: red on the 20th push.
+- A walk that exits non zero or runs past the time limit the workflow's step sets for it.
+  `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
+- Fewer than nine pushes in the seven days the readings are kept: red on the 20th of them.
+
+The count is one file, carried from push to push in the Actions cache under
+`claude-config-cold-drift-main-<run>-<attempt>`: the newest is fetched before the walk and the new
+one saved straight after `settle`. It is a cache and not a record uploaded beside the readings, so
+an upload that fails takes the readings and leaves the count. `settle` asks GitHub nothing and runs
+outside the walk's time limit. Where the cache hands nothing back (the first push after the check
+arrives, or no push to main in the seven days an unread cache entry lasts) the count starts at one
+and the answer says so. If `settle` itself exits non zero that push was not counted, and the step
+answers red at once.
+
+The same count is the check that the first verdict arrives. After the check merges its answer is
+honestly unmeasured until nine of main's trees have a reading, and if it has still given no green
+or red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
+the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
+(the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
+request's run; each more is a push that ran the suites itself, whose reading arrived some 23
+minutes later (10 of the 109). Twenty is twice the longest fill measured, the room being for what
+that record does not hold: a red push leaves no reading, and none of the 109 was red. At main's 13
+to 42 pushes a day over that week, 20 pushes is half a day to a day and a half. One thing it does
+not hold: if the cache step fails on every push while the check is also unanswered, each push
+counts as the first and main stays green. The warning says each time that nothing was kept.
+
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
 "3.65.1 Median, limit 83.2, Linux only (Recommended)" and "3.71.1 Whole run median
@@ -6885,6 +7036,94 @@ took. The suite replays CI's own records of that day through `cost.py`
 pass, greens stay green, and a made up record 20 percent dearer than the median passing reading
 fails. Each is replayed by the least sample and 91 too, and must give CI's own verdict. The
 unmeasured rule above and the streak are unchanged.
+
+Since #3863 the Linux limit is no longer one number: it follows the runner's speed (Dan's choice of
+2026-11-27 from a picker, "Limit follows machine speed (Recommended)"). On the same gate work the
+reading moves with the processor GitHub gives the job. The first readings of 34 pull request run
+attempts of 2026-11-27 had a middle of 80.5 units on fast runners (a yardstick unit under 0.100 s),
+73.3 on middle ones and 66.2 on slow ones (0.140 s and over), so 83.2 sat 3 percent over a fast
+runner's ordinary reading and 26 percent over a slow one's. Both failures of that day were fast
+runners, on a pull request that touched nothing the gate reads (run 46080507399, 83.8 and 84.1
+units). The judgement's seconds follow a straight line against the runner's unit, 2.25 s plus 53.5
+units, and each reading is now held to 1.178 times that line, the headroom 83.2 had over the median
+reading, at the whole run's median unit as before. In units the limit is 63.0 plus 2.65 s over the
+unit: 95.3 at 0.0822 s a unit, 83.2 at 0.1314 s, where the line reads the 70.6 that 83.2 was set
+from, and 79.9 at 0.1574 s. So a runner faster than 0.1314 s a unit has a higher limit than it had
+and a slower one a lower limit. A runner faster than the fastest the line was fitted on (0.0768 s a
+unit) is held to that runner's 97.5 units, because the line was not measured past it and would only
+rise there. A yardstick that reads no time at all, or a time below zero, fails the check in words:
+it is never a pass and never unmeasured. The limit is written in `cost_limit` as
+`line:1.178:2.25:53.5:0.0768` (headroom, seconds, units, fastest unit) and `cost.py` reads it,
+refusing a line with a number missing, at or below zero, or read as inf or nan; each record prints
+the limit its runner got as `ceiling`, and the line after its yardstick figures.
+
+Replayed over the 173 recorded run attempts (those 34 and the 139 above), the line gives 173 green,
+where 83.2 gives 169 green, 2 red and 2 that cannot be told. No run that passed 83.2 fails, and the
+two that now pass are the fast runners above. No recorded run holds a real cost rise, so the suite
+shows the limit failing on planted readings: a judgement 20 percent over the line fails on a fast,
+an ordinary and a slow runner, 18.5 percent fails and 17 passes, and 83.3 units still fails at
+0.1314 s a unit and on every slower runner. The suite's CI records, with run 46080507399's two
+attempts added, are replayed three ways, by the line, by the median and 83.2, and by the least
+sample and 91, and each must give the verdict and the readings of its own rule.
+
+What the line gives up. About half the recorded runs get a looser limit than 83.2: 83 of the 173,
+every runner faster than 0.1314 s a unit, 31 of them by over 10 percent and the fastest by 17.2
+(97.5 units). From 0.100 to 0.1314 s a unit the limit is 7.6 percent over 83.2 down to nothing over
+it. A rise under about 18 percent on a fast runner now passes, where 83.2 sat 3 to 5 percent over a
+fast runner's ordinary reading and failed unchanged work with it.
+
+With every run recorded from 2026-11-25 to 2026-11-27 made dearer by one share, and a run counted
+as caught when no reading it recorded is inside the limit, the line catches 11 of the 173 at 10
+percent where 83.2 catches 42 (32 of them fast runners), 34 against 64 at 15 percent, 84 against 90
+at 20, 118 against 106 at 25 and 139 against 128 at 30. The larger counts at 25 and 30 percent are
+not more slowdowns caught.
+They come from slow runners alone (0.140 s a unit and over: 50 against 24 at 25 percent, 60 against
+44 at 30), and on a slow runner a reading past the limit is a judgement that does not finish inside
+the gate's 11 seconds. No judgement recorded as finishing took more than 11.67 s of processor time,
+and the line allows more than that from a unit of 0.1432 s up, which is 79 of the 173 runs (83.2
+allowed more than that from 0.1403 s up, so this is older than the line). Where every judgement of
+the case runs out and the least is past the limit, the case answers unmeasured (above), which
+counts as no failure and leaves the run green. The planted readings of 20 percent over the line on
+a slow runner fail in the suite only because they are written as judgements that finished. On the
+other 94 runs, where the check can fail, the line catches fewer at every size of rise: 6 against 41
+at 10 percent, 23 against 58 at 15, 58 against 80 at 20, 69 against 83 at 25 and 82 against 85 at
+30. So a large rise on a slow runner is not caught on its pull request. It is caught on main, by
+`tools/ci-cold-cost-streak.sh` above, once the case has been unmeasured on five trees in a row. A
+rise of 10 to 15 percent passes on most runs at every speed (139 of the 173 stay green at 15
+percent), each run judged alone. The streak reads only whether the case was unmeasured, so what
+notices such a rise is the check over main's last nine runs, above.
+
+That check's limit was measured on 2026-11-28 from the same 173 run attempts (2026-11-25 to
+2026-11-27), in the order they ran. One run's first reading took 0.606 to 1.124 of its limit, and
+the middle one of nine runs in a row 0.762 to 0.903. 0.930 is the mean of the middles of the 19
+windows of nine that share no run (0.838) plus 3.29 of their standard deviations (0.028), the point
+a normal curve passes once in 2,000, the rate the streak's five in a row was set at. Started at
+another run the same rule gives 0.908 to 0.941, so the third place is not measured. With no rise,
+none of the 165 windows is past it (the two attempts of run 46080507399 sit in windows of 0.841 to
+0.878), and one run made three times as dear moves no window past it.
+
+With every run made dearer by one share, the windows past 0.930 are 11 of the 165 at 5 percent, 54
+at 10, 141 at 15, 161 at 20 and all 165 at 25. Counting a run when no reading it recorded is inside
+its own limit, or the nine runs ending at it are past the limit, the two checks together count 60
+of the 173 at 10 percent (the line alone 11, 83.2 alone 42), 145 at 15 (34 and 64) and 166 at 20
+(84 and 90). Those counts include slow runs whose reading past the limit stays green as unmeasured
+(above), so the line alone's figures there are not failures. On the 94 runs where the per run check
+can fail the two checks catch 42, 81 and 93 (the line alone 6, 23 and 58; 83.2 caught 41, 58 and
+80). A rise that starts at one run and stays turns it red within 9 runs
+from 59 of the 157 runs it could start at for 10 percent, 140 for 15 and 153 for 20.
+
+What the second check does not do. It runs on pushes to main, so it names a slowdown after it has
+merged, never on the pull request that brought it. A rise under about 11 percent passes more
+windows than it fails. It answers nothing until 9 trees on main have handed a reading back. The
+recorded runs are pull request attempts in the order they ran, standing in for main's trees, which
+it has never yet read. After a fix it stays red until five of the newest nine trees are healthy.
+
+The line is two numbers measured on one day (on the two days before, the middle run
+sits within 1 percent of it). When the gate's work for this command or GitHub's processors change
+a lot, fit it again from the notes a passing run prints. macOS keeps 67 by the least sample. Of
+those 173 records the fixtures file above held 15 on 2026-11-28. The per run samples of the rest
+were read from GitHub's logs and are not in the repository, and issue #3406 holds their totals
+only, so the replay cannot be redone from the repository alone.
 
 Some CI runners still read a few cost cases over their limits with the gate unchanged (#3170: 4 of
 127 runs from 2026-11-20 to 2026-11-21), and the logs could not say why: they held each case's
@@ -10019,6 +10258,37 @@ Measured on Daniels-MacBook-Pro-2 on 2026-10-22, with 370 installed mod files of
 behind, one reading each and so only an order of size: status took 12.5 seconds with the comparison
 and 10.8 without it. A first version that hashed one file per process took 28.5.
 
+### status says when the account limits app is older than its code (#3981)
+
+The account limits app carries the commit it was built from (`AccountLimitsCommit` in its
+Info.plist), and the install record `tools/build-account-limits.sh` writes beside its other files
+names the checkout it was built from. `status` asks git, in that checkout, for commits to
+`apps/account-limits` after the one the app carries, which is the same rule the app's own list
+uses (`CodeCheck.check`), so the two never disagree. When there is one, status says, in the list's
+own words, `The account limits app is older than its code. Ask a Claude Code session to rebuild
+it.`, then which app, which commit and how many commits came after it. A current app says nothing,
+and so does a Mac with no app installed. When it cannot tell (the app carries no commit, there is no
+install record or one the app would refuse, or git fails or runs past the app's own time limit), it says
+`Whether the account limits app is older than its code could not be checked, because` and the
+reason, and never reads that as current.
+
+It reads `/Applications/AccountLimits.app` and `~/Library/Application Support/<the app's bundle
+id>/install.json` only for this user's own config, and the app only when `HOME` is also this
+account's own home, since `/Applications` is not under `HOME` and a suite that fakes `HOME` is still
+on the real Mac. A suite points it elsewhere with `SYNC_ACCOUNT_LIMITS_APP` and `SYNC_APP_SUPPORT`;
+a fixture home that names neither reads no app.
+
+Status says nothing about whether the app starts at login. The installed copy adds itself to macOS
+Login Items once, the first time it runs, and never again by its own choice (`settleLoginItem` in
+`AccountLimitsCore`), so it comes back after every restart. To stop that, switch it off in System
+Settings, General, Login Items: the app has recorded that it added itself
+(`login-item-added.json` in its Application Support folder) and leaves the switch alone on every
+later launch and reinstall. A Debug build, a copy run from anywhere but `/Applications`, and the tests
+never add it. Each launch writes one line to `login-item.log` beside it, and
+`tools/build-account-limits.sh` ends by saying, from that line, whether the app is set to start at
+login and why not when it is not; a switch Dan turned off never fails the install. Nothing in this
+repository removes the app, so nothing removes its login item either.
+
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
 the end of its turn when busy. When one delivery changes mod-kit and
@@ -10712,10 +10982,12 @@ The grey status line under the prompt and the amber needs-a-look line above it. 
 the mod's folder is the classic status line command: project (with its Supabase project,
 `SB <name>`, from `SUPABASE_PROJECT_NAME` or `SUPABASE_URL` in the nearest `.env`, where it has
 one), 5 hour and weekly limits (the share amber over 70% on the 5 hour or 85% on the weekly, red at
-100%), cache time left, model and effort, account and org, then the plan ("Team plan", from the
-login's `organizationType`, the account room's table in `hooks/plan.ts`; an unknown value as it
-came, #1156) when the account has no nickname (or the account room's nickname for the account, when
-one is set), read from Claude Code's JSON, from the session's own account as the mod read the login
+100%, and 0% once the limit's reset time has passed, as the account room's card and the account
+limits board count it, #3979), cache time left, model and effort, account and org, then the plan
+("Team plan", from the login's `organizationType`, the account room's table in `hooks/plan.ts`;
+an unknown value as it came, #1156) when the account has no nickname (or the account room's
+nickname for the account, when one is set), read from Claude Code's JSON, from the session's own
+account as the mod read the login
 file at session start (#815; a facts file from before falls back to the login file as it stands) and
 as mod-kit raises each login after it: this session's `/login` at once, and one made in another
 session or by the account room's Switch at the next prompt or re-read of the context, since Claude
@@ -12371,7 +12643,10 @@ A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
 at a screen, or any two of ticks, Copy buttons and such a thing to do, make it a page of steps for
-Dan, while a report of numbered facts is not. A turn that published one does not end until the
+Dan. So does a numbered list with an item that opens with a thing to do at a screen or with a
+command word such as "Set", "Check" or "Send" (#1824, measured on a month of both MacBooks'
+pages). A report of numbered facts is not one, and neither is a report whose bulleted items open
+with a command word. A turn that published one does not end until the
 `steps` tool was called in it, refused once per chain of turn ends with the page's file name, unless
 a card pinned for that page still shows unfinished steps (a page republished to fix a typo asks
 nothing). Claude saying "None of these steps are yours to do now." (or "none of them", "nothing here
@@ -12381,8 +12656,8 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 
 </td><td>
 
-#614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1955, #3652, #3842,
-#3860
+#614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
+#3842, #3860
 
 </td></tr>
 <tr><td>
@@ -12505,7 +12780,22 @@ read, with the statuses that end a task, through mod-kit's one list of what is i
 whose work is whose comes from the calls the watcher saw each agent make. A stop is refused at most
 twice in a row; the third goes ahead and this conversation is told what the agent left. A list that
 is missing or not a list falls back to the watcher's own record of the agent's Bash jobs and is said
-once. This conversation's own turn end is never refused. The hook runs only while the managed
+once. This conversation's own turn end is never refused. A stop the hook could not judge, because
+Claude Code cut it for time or it threw, is refused once, in words saying the watcher could not
+check and that this is no finding the agent holds anything. The agent's next stop is judged as any
+stop is where the hook can judge it; where it cannot judge that one either, the stop goes ahead and
+this conversation is told it went unchecked, so a check that keeps failing never holds an agent for
+good. That notice wakes this conversation where it is idle, as a quiet background agent's does,
+rather than waiting for a next tool call that may never come. Claude Code does not stop a hook it
+cuts, so the hook's own lines run on after that refusal:
+they find the stop already answered, and refuse nothing, count nothing against the agent and leave
+the record of the refusal alone. Where the stop had gone ahead unchecked, they tell this
+conversation what the agent held when the late check finished, or that it held nothing. The
+session's state keeps, by agent id, a count of those answers that only grows, odd while the agent's
+last stop was refused unchecked, and a stop the hook does judge ends the run. Nothing prunes those
+counts, one small number for each agent whose stop was ever cut; an agent that never stops again
+after its one unchecked refusal leaves its count odd, so if it is resumed and its first stop is cut,
+that stop goes ahead at once (#3655). The hook runs only while the managed
 settings file is in place (`tools/sec-default-bypassed-hooks.tsv`) (#1326). A dispatched agent's
 command that would wait on a prompt nobody can answer is answered at Claude Code's permission prompt
 (`classic.PermissionRequest`), which comes before every PreToolUse hook: a subagent's Bash request
@@ -12517,7 +12807,11 @@ main session's prompts included, is passed on unchanged, and nothing is ever all
 it sees is written to the debug log with its tool and whether an agent id came with it, never the
 command, which is what the next live check reads to learn whether the event fires for a subagent's
 prompt and carries its id; that hook too runs only while the managed settings file is in place
-(#1765).
+(#1765). When Claude Code cuts that hook for time, or it throws, before it has answered, a
+subagent's prompt for a command naming that path is denied, saying the watcher could not check the
+command, that such a prompt would be left waiting, how to write a git commit so it does not, and
+that any other command naming the path can be sent again; every other prompt, this conversation's
+included, is left as it was, and nothing is allowed (#3655).
 
 </td><td>
 
@@ -12616,8 +12910,16 @@ account that can see the repository. Whatever GitHub could not give (a file, the
 Mac's own save) is named in the card in gh's words, never dropped. At 95% on the 5 hour limit or 90%
 weekly, a boxed card in the band names the account with the most weekly room among those with more
 room on the limit that triggered it, with Switch (sign claude.ai out in the browser, confirmed, then
-`claude auth login --email`) and Dismiss (this session only); or says no account has room, with the
-soonest reset and every account with no reading yet. The first session on an account asks once for a
+`claude auth login --email`) and Dismiss (this session only). Under the name it gives each limit
+that has a figure as percent used, the Fable week among them, and the clock time they were read
+("12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", #3979). An
+account is offered only when it has room by the one judgment the account limits board ranks with
+(`hasRoom` in `hooks/board.ts`): read within the last 8 days, and no limit showing 100%. A limit
+with no figure is not judged, and nothing reads a Fable week yet, so until the lookups exist the
+card judges on the 5 hour and the week. Otherwise the card says no other account has room, or that
+none has more room when one has room and no more of it than this account, with the soonest reset,
+every account with no reading yet and every account not read for 8 days ("was last seen" and the
+date). The first session on an account asks once for a
 nickname, naming it by email, org and plan (Team, Max, Pro or Enterprise from the login's
 `organizationType`, an unknown value shown as it came, #1156); `/accounts rename` changes one.
 Nicknames are `mods/account-room-nicknames.json` in the payload, so both Macs share them; each entry
@@ -13546,9 +13848,22 @@ catch of its own, a kit name it does not import from `./mod-kit/hold.ts`, a copy
 is not mod-kit's, or `watchesOnly` on a hook whose own lines refuse), and whatever it cannot read is
 a failure, never a pass. `tests/test-mod-guard-catch.sh` runs it in every full suite run on a
 fixture for each of those, on `payload/mods`, on the real style check with its catch taken off, and
-against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Six hooks
-at other events can refuse and still have no catch (three at a turn's end, one at a subagent's, two
-at a permission prompt): none lets a tool call run unjudged, and they are left to #3655. The whole
+against Claude Code's own list of each mod's tool hooks where Claude Code is installed. Hooks at
+other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
+have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
+ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
+every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
+hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
+`cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
+the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
+turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
+refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
+pass. Some hooks are still owed one, because open pull requests were rewriting their files when the
+rule was written. They are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), an
+exemption Dan signs off: every run prints the ones it excused, and
+`python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
+fails the check until it is taken off, and the check's suite holds the list to the entries it was
+written with, so the list can only shrink (#3655). The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 
