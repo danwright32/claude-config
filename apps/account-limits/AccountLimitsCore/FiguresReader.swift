@@ -84,6 +84,8 @@ public struct AppPaths: Equatable, Sendable {
   public let install: String
   public let runs: String
   public let running: String
+  /// The notifications sent and not yet cleared. Nothing from a sign in is ever written here.
+  public let notices: String
 
   public init(home: String, bundleID: String) {
     self.home = home
@@ -92,6 +94,7 @@ public struct AppPaths: Equatable, Sendable {
     install = folder + "/install.json"
     runs = folder + "/runs.log"
     running = folder + "/running.json"
+    notices = folder + "/notices.json"
   }
 }
 

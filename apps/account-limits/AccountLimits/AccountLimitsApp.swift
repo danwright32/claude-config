@@ -1,11 +1,36 @@
 import AppKit
 import Observation
 import SwiftUI
+import UserNotifications
 import AccountLimitsCore
 
 // The app's wiring: it builds the real collaborators, starts the figures reader and the code check,
 // keeps AppState by sending every event through `reduce`, and shows what `listModel` makes of it:
-// three gauges in the menu bar, and the full list in a panel under them. No rule lives here.
+// three gauges in the menu bar, and the full list in a panel under them. After every event it offers
+// what it knows to the notifier, which decides whether a notification is due. No rule lives here.
+
+/// Shows a notice through macOS. The notification center is first touched when a notice is due, so
+/// the person is asked whether the app may notify then and never at launch.
+final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCenterDelegate {
+  func mayNotify() async throws -> Bool {
+    let center = UNUserNotificationCenter.current()
+    center.delegate = self
+    return try await center.requestAuthorization(options: [.alert])
+  }
+
+  func show(_ notice: Notice) async throws {
+    let content = UNMutableNotificationContent()
+    content.title = notice.title
+    content.body = notice.body
+    try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice.problem.id, content: content, trigger: nil))
+  }
+
+  // Without this a notice that arrives while the app is the active one is put in Notification Center
+  // with no banner.
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    [.banner, .list]
+  }
+}
 
 /// The list the panel is showing.
 @MainActor
@@ -45,6 +70,8 @@ final class AppModel: NSObject, NSWindowDelegate {
   private let files = DiskFileStore()
   private let runner = PosixProcessRunner()
   private let clock = SystemWallClock()
+  private let awake = SystemAwakeClock()
+  private let notifier: Notifier
   private let store: ListStore
   private var tasks: [Task<Void, Never>] = []
   private var redrawing: Task<Void, Never>?
@@ -58,7 +85,9 @@ final class AppModel: NSObject, NSWindowDelegate {
 
   init(info: BuildInfo, home: String) {
     self.info = info
-    paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
+    let paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
+    self.paths = paths
+    notifier = Notifier(sender: SystemNoticeSender(), files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent)
     store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent))
     super.init()
   }
@@ -66,6 +95,7 @@ final class AppModel: NSObject, NSWindowDelegate {
   func apply(_ event: AppEvent) {
     state = reduce(state, event)
     redraw()
+    notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs()))
   }
 
   /// Draws the menu bar item and the list from the state as it is now.
@@ -183,6 +213,7 @@ final class AppModel: NSObject, NSWindowDelegate {
       await self?.apply(event)
     }
     tasks.append(Task { await reader.loop(clock: ContinuousClock()) })
+    tasks.append(Task { [notifier] in await notifier.run() })
 
     let files = self.files, runner = self.runner, paths = self.paths, commit = info.commit
     tasks.append(Task { [weak self] in

@@ -13,6 +13,21 @@ struct DesignFixture: Decodable {
     let empty: Bool?
     let banner: [String]?
     let footNote: String?
+    let notices: [SettledNotice]?
+  }
+
+  /// A notification as the design settled it: when it is sent, and its words.
+  struct SettledNotice: Decodable {
+    let when: String
+    let title: String
+    let body: String
+  }
+
+  /// The settled notification whose `when` holds these words.
+  func notice(_ words: String) throws -> SettledNotice {
+    guard let all = scenarios["notices"]?.notices else { throw DesignFixtureError.noScenario("notices") }
+    guard let one = all.first(where: { $0.when.contains(words) }) else { throw DesignFixtureError.noNotice(words) }
+    return one
   }
 
   /// A limit in the fixture: a percent, null for no figure yet, or "none" for a plan without it.
@@ -91,6 +106,7 @@ struct DesignFixture: Decodable {
 enum DesignFixtureError: Error {
   case noScenario(String)
   case wordsOutsideTheSet(String)
+  case noNotice(String)
 }
 
 /// The frames of the settled design that show the full list, each with the scenario it draws. The

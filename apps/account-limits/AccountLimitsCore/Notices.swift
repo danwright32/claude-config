@@ -1,0 +1,259 @@
+import Foundation
+
+// The app's notifications. Which are sent, when, and in what words is decided here by one function,
+// from facts handed to it and what it remembers. Nothing here reads a clock, a file or the system.
+
+/// What a notification is about. One notification is sent per problem until that problem clears.
+public enum NoticeProblem: Hashable, Sendable {
+  /// A live account's sign in has run out.
+  case signIn(account: String)
+  /// An account that appeared after the app was installed is not live.
+  case notLive(account: String)
+  /// This Mac's reader has failed for over an hour while the Mac was awake.
+  case reader
+  /// Lookups have stopped themselves.
+  case lookupsStopped
+
+  static let signInPrefix = "signin:"
+
+  /// The problem's name in the kept record, and the notification's identifier.
+  public var id: String {
+    switch self {
+    case .signIn(let account): "\(Self.signInPrefix)\(account)"
+    case .notLive(let account): "notlive:\(account)"
+    case .reader: "reader"
+    case .lookupsStopped: "lookups"
+    }
+  }
+}
+
+public struct Notice: Equatable, Sendable {
+  public let problem: NoticeProblem
+  public let title: String
+  public let body: String
+
+  public init(problem: NoticeProblem, title: String, body: String) {
+    self.problem = problem
+    self.title = title
+    self.body = body
+  }
+}
+
+public enum NoticeWords {
+  public static func signInTitle(_ name: String) -> String { "Sign in again for \(name)" }
+  public static let signInBody = "Its sign in ran out, so its limits are no longer read. Open the list and press Sign in."
+  public static func notLiveTitle(_ name: String) -> String { "\(name) is not live yet" }
+  public static let notLiveBody = "It is read only while you are using it. Open the list and press Go live to have it read every hour."
+  public static func notUpdatedTitle(since: String) -> String { "Limits have not updated since \(since)" }
+  public static func lookupsStoppedTitle(at: String) -> String { "Lookups stopped at \(at)" }
+  public static let lookupsStoppedBody = "One read could not be shown to have sent no message, so none run now. Ask a Claude Code session to check the lookups."
+}
+
+/// This Mac's reader, judged by its own runs and never by how old the board is.
+public enum ReaderHealth: Equatable, Sendable {
+  case working
+  /// `since` is when the limits stopped being read, where that is known; `body` is the sentence the
+  /// full list's box says for the same failure.
+  case failing(since: Int64?, body: String)
+}
+
+public enum LookupState: Equatable, Sendable {
+  /// Read only while in use.
+  case notLive
+  /// A lookup reads it every hour.
+  case live
+  /// Live, and its lookup's sign in has run out.
+  case signInRanOut
+}
+
+public struct AccountFact: Equatable, Sendable {
+  /// The account's key on the board.
+  public let key: String
+  public let name: String
+  public let lookup: LookupState
+
+  public init(key: String, name: String, lookup: LookupState) {
+    self.key = key
+    self.name = name
+    self.lookup = lookup
+  }
+}
+
+public enum LookupsFact: Equatable, Sendable {
+  case running
+  case stopped(at: Int64)
+}
+
+/// What is known as a notification is decided. A fact left nil is not known now, and everything
+/// remembered about it is left as it was: nil never reads as the problem having cleared.
+public struct NoticeFacts: Equatable, Sendable {
+  public var now: Int64
+  /// A clock that stops while the Mac is asleep, in milliseconds.
+  public var awakeMs: Int64
+  /// Nil until a reader run has finished since the app started.
+  public var reader: ReaderHealth?
+  /// Every account on this Mac's board with its lookup. Nil until a board has been read, so the
+  /// accounts of the first board are never taken for new ones.
+  public var accounts: [AccountFact]?
+  public var lookups: LookupsFact?
+
+  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil) {
+    self.now = now
+    self.awakeMs = awakeMs
+    self.reader = reader
+    self.accounts = accounts
+    self.lookups = lookups
+  }
+}
+
+/// What is kept in notices.json, so a restart of the app sends nothing a second time.
+public struct NoticeRecord: Codable, Equatable, Sendable {
+  public var v: Int
+  /// The problems a notification was sent for and which have not cleared, by `NoticeProblem.id`.
+  public var sent: Set<String>
+  /// The accounts that are not new: those of the first sight, and each one since as it was first
+  /// seen, which is when it is told if it is not live. Nil until accounts were first known.
+  public var knownAccounts: Set<String>?
+
+  public static let version = 1
+
+  public init(sent: Set<String> = [], knownAccounts: Set<String>? = nil) {
+    v = Self.version
+    self.sent = sent
+    self.knownAccounts = knownAccounts
+  }
+
+  public enum Load: Equatable, Sendable {
+    /// The record in the file, or an empty one when there is no file.
+    case record(NoticeRecord)
+    /// The file was written by another version of the app, and is left as it is.
+    case anotherVersion(Int)
+    case unreadable(String)
+  }
+
+  public static func load(files: any FileStore, path: String) -> Load {
+    let data: Data?
+    do {
+      data = try files.read(path)
+    } catch {
+      return .unreadable(error.localizedDescription)
+    }
+    guard let data else { return .record(NoticeRecord()) }
+    struct Version: Decodable { let v: Int }
+    do {
+      let version = try JSONDecoder().decode(Version.self, from: data).v
+      guard version == Self.version else { return .anotherVersion(version) }
+      return .record(try JSONDecoder().decode(NoticeRecord.self, from: data))
+    } catch {
+      return .unreadable(BoardDecoder.describe(error))
+    }
+  }
+}
+
+/// The reader's failures in a row, as seen by this run of the app.
+public struct FailingStreak: Equatable, Sendable {
+  /// The time awake since the first of them.
+  public var awakeMs: Int64
+  /// The awake clock when it was last read.
+  public var lastAwake: Int64
+  /// The wall clock at the first of them.
+  public var began: Int64
+}
+
+public struct NoticeMemory: Equatable, Sendable {
+  public var kept: NoticeRecord
+  /// Not kept in the file: a clock that stops in sleep also starts again from nothing at a restart of
+  /// the Mac, so its readings mean nothing to a later run.
+  public var failing: FailingStreak?
+
+  public init(kept: NoticeRecord = NoticeRecord(), failing: FailingStreak? = nil) {
+    self.kept = kept
+    self.failing = failing
+  }
+
+  /// The memory as if `notice` had never been decided, for one that could not be shown.
+  public func forgetting(_ notice: Notice) -> NoticeMemory {
+    var memory = self
+    memory.kept.sent.remove(notice.problem.id)
+    if case .notLive(let account) = notice.problem { memory.kept.knownAccounts?.remove(account) }
+    return memory
+  }
+}
+
+public struct NoticeDecision: Equatable, Sendable {
+  public let memory: NoticeMemory
+  public let send: [Notice]
+}
+
+/// The reader must have failed for longer than this, awake, before its notification.
+public let readerFailingLimitMs: Int64 = 60 * 60 * 1000
+/// The most awake time one step may add. The reader runs every minute while the Mac is awake, so a
+/// longer step is a clock that counted a sleep, and it is not believed.
+public let awakeStepLimitMs: Int64 = 5 * 60 * 1000
+
+/// Every notification to send now, and what to remember. A problem is told once and then stays in
+/// `sent` until its fact says it has cleared, so a retry, a restart of the app or the same facts
+/// again send nothing more.
+public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: TimeZone) -> NoticeDecision {
+  let when = WhenWords(zone: zone, now: facts.now)
+  var memory = memory
+  var send: [Notice] = []
+  /// Sends a notice for `problem` unless it was already told and has not cleared.
+  func tell(_ problem: NoticeProblem, title: @autoclosure () -> String, body: String) {
+    if memory.kept.sent.insert(problem.id).inserted { send.append(Notice(problem: problem, title: title(), body: body)) }
+  }
+
+  if let accounts = facts.accounts {
+    let ranOut = accounts.filter { $0.lookup == .signInRanOut }
+    let stillOut = Set(ranOut.map { NoticeProblem.signIn(account: $0.key).id })
+    memory.kept.sent = memory.kept.sent.filter { !$0.hasPrefix(NoticeProblem.signInPrefix) || stillOut.contains($0) }
+    for account in ranOut {
+      tell(.signIn(account: account.key), title: NoticeWords.signInTitle(account.name), body: NoticeWords.signInBody)
+    }
+    // The accounts of the first sight are the ones that were there before the app, so none is new.
+    if let known = memory.kept.knownAccounts {
+      for account in accounts where account.lookup == .notLive && !known.contains(account.key) {
+        send.append(Notice(problem: .notLive(account: account.key), title: NoticeWords.notLiveTitle(account.name), body: NoticeWords.notLiveBody))
+      }
+    }
+    memory.kept.knownAccounts = (memory.kept.knownAccounts ?? []).union(accounts.map(\.key))
+  }
+
+  switch facts.reader {
+  case nil:
+    break
+  case .working?:
+    memory.failing = nil
+    memory.kept.sent.remove(NoticeProblem.reader.id)
+  case .failing(let since, let body)?:
+    var streak = memory.failing ?? FailingStreak(awakeMs: 0, lastAwake: facts.awakeMs, began: facts.now)
+    streak.awakeMs += min(max(0, facts.awakeMs - streak.lastAwake), awakeStepLimitMs)
+    streak.lastAwake = facts.awakeMs
+    memory.failing = streak
+    if streak.awakeMs > readerFailingLimitMs {
+      tell(.reader, title: NoticeWords.notUpdatedTitle(since: when.time(since ?? streak.began)), body: body)
+    }
+  }
+
+  switch facts.lookups {
+  case nil:
+    break
+  case .running?:
+    memory.kept.sent.remove(NoticeProblem.lookupsStopped.id)
+  case .stopped(let at)?:
+    tell(.lookupsStopped, title: NoticeWords.lookupsStoppedTitle(at: when.time(at)), body: NoticeWords.lookupsStoppedBody)
+  }
+  return NoticeDecision(memory: memory, send: send)
+}
+
+/// The facts the app has today. Nothing yet says whether an account is live or whether lookups have
+/// stopped (#3983), so those two are left unknown.
+public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64) -> NoticeFacts {
+  let reader: ReaderHealth?
+  if let failure = readerFailure(state) {
+    reader = .failing(since: failure.since, body: failure.body)
+  } else {
+    reader = state.lastRun == nil ? nil : .working
+  }
+  return NoticeFacts(now: now, awakeMs: awakeMs, reader: reader)
+}

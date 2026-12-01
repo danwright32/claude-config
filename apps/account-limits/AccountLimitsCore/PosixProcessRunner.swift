@@ -182,3 +182,9 @@ public struct SystemWallClock: WallClock {
   public init() {}
   public func nowMs() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
 }
+
+/// The system's uptime clock, which does not move while the Mac is asleep.
+public struct SystemAwakeClock: AwakeClock {
+  public init() {}
+  public func awakeMs() -> Int64 { Int64(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000) }
+}

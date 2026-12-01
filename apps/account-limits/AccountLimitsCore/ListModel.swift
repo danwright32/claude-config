@@ -126,12 +126,26 @@ public func listModel(_ state: AppState, now: Int64, zone: TimeZone) -> ListMode
 /// or a board so old the helper marked it as not updating. One failed run between two good ones
 /// draws no box.
 private func problemBox(_ state: AppState, showing board: Board?, when: WhenWords) -> ProblemBox? {
+  guard let failure = readerFailure(state), failure.onEveryStart || board == nil || board?.notUpdating == true else { return nil }
+  return ProblemBox(title: ListWords.cannotReadTitle(since: failure.since.map(when.time)), body: failure.body)
+}
+
+/// What is stopping this Mac's reader, from its own runs and the board it wrote. The box and the
+/// notification both say `body` and count from `since`, so the two never tell it differently.
+public struct ReaderFailure: Equatable, Sendable {
+  /// When the limits stopped being read, where that is known.
+  public let since: Int64?
+  public let body: String
+  /// The reader cannot start, which fails the same way on every later start.
+  public let onEveryStart: Bool
+}
+
+public func readerFailure(_ state: AppState) -> ReaderFailure? {
   if let why = state.couldNotStart {
-    return ProblemBox(title: ListWords.cannotReadTitle(since: state.couldNotStartSince.map(when.time)), body: ListWords.didNotStart(why))
+    return ReaderFailure(since: state.couldNotStartSince, body: ListWords.didNotStart(why), onEveryStart: true)
   }
-  guard board == nil || board?.notUpdating == true, let reason = failure(state) else { return nil }
-  let since = state.board?.builtAt ?? state.startedAt
-  return ProblemBox(title: ListWords.cannotReadTitle(since: since.map(when.time)), body: "\(reason) \(ListWords.checkTheApp)")
+  guard let reason = failure(state) else { return nil }
+  return ReaderFailure(since: state.board?.builtAt ?? state.startedAt, body: "\(reason) \(ListWords.checkTheApp)", onEveryStart: false)
 }
 
 private func failure(_ state: AppState) -> String? {
