@@ -400,6 +400,14 @@ has "$ERR" "BLOCKED" "and says so"
 run_hook "$LOCAL" BR_NORUN=1
 is "$RC $LOG" "2 " "a hook that does not say how long one of its two runs may take judges nothing, and refuses"
 has "$ERR" "did not say how long one of its two runs may take" "and says that is what is missing"
+# How long one run may take, and whether both readings are wanted, are the hook's to say after it
+# loads the library, which takes both names out of the environment it was started with: a value
+# carried in from outside is not the hook's.
+run_hook "$LOCAL" BR_NORUN=1 PS_BASE_RUN=12
+is "$RC $LOG" "2 " "seconds for one run that the environment carried in are not the hook saying them, and it refuses"
+has "$ERR" "did not say how long one of its two runs may take" "and says that is what is missing, as with no such value"
+run_hook "$LOCAL" BR_REFUSE=short PS_BASE_BOTH=1
+is "$RC $LOG" "2 ran short," "a gate that did not ask for both readings is not made to run both by the environment it was started with"
 run_hook "$LOCAL" BR_RUN=2 BR_SLOW=short
 is "$RC" 2 "a reading that does not finish in the time one run may take is a refusal"
 has "$ERR" "was stopped, so it was not judged" "and the refusal says it was stopped"
