@@ -1129,7 +1129,7 @@ else FAIL=$((FAIL+1)); echo "FAIL: the advisory must not turn into a gate when i
 # test-gates-fail-closed.sh reads a hook's whole text, comments included, and takes either of
 # these strings anywhere in it as a refusal, so this hook's text holds neither.
 if grep -q -E 'exit 2|"deny"' "$HOOK"; then
-  FAIL=$((FAIL+1)); echo "FAIL: the advisory's text holds a string the fail closed suite reads as a refusal: $(grep -n -E 'exit 2|"deny"' "$HOOK" | head -3)"
+  FAIL=$((FAIL+1)); echo "FAIL: the advisory's text holds a string the fail closed suite reads as a refusal: $(grep -n -m 3 -E 'exit 2|"deny"' "$HOOK")"
 else PASS=$((PASS+1)); fi
 
 # A push with NOTHING matched stays silent: there was no advice to lose, so there is nothing to
