@@ -1511,7 +1511,7 @@ test('#3990: a setting that names a program for git to run is held before any wo
   // A setting that names an address is held only where the address may name a program for git
   // to run (`ext::`) or cannot be read, and is never said to name a program.
   const ADDRESS = 'that names an address for git to reach'
-  const TRANSPORT = 'and the address holds `::`, which is how an address names a program for git to run (ext::)'
+  const TRANSPORT = 'and the address holds `::` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)'
   const UNREAD = 'and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from'
   for (const [command, ...parts] of [
     ["git -c 'url.ext::git merge other-branch #.insteadOf=https://x.invalid/' fetch https://x.invalid/y", ADDRESS, TRANSPORT],
@@ -1521,6 +1521,12 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ["git -c remote.origin.pushurl='ext::sh -c x' push origin main", `(-c remote.origin.pushurl) ${ADDRESS}`, TRANSPORT],
     ["git -c submodule.lib.url='ext::sh -c x' submodule update --init", `(-c submodule.lib.url) ${ADDRESS}`, TRANSPORT],
     ["URL='ext::sh -c x' git --config-env=remote.origin.url=URL fetch origin", `(--config-env remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ['git -c remote.origin.url=fd::3 fetch origin', `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    // A `url.` setting can put the transport's name in front of a `::` further along.
+    ["git -c url.ext.insteadOf=q/ -c remote.origin.url='q/::sh -c x' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    // Square brackets around anything but an IPv6 address hide no `::`.
+    ["git -c url.ext.insteadOf=[ -c remote.origin.url='[::sh -c x]' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
+    ["git -c remote.origin.url='https://[::1]/r.git::x' fetch origin", `(-c remote.origin.url) ${ADDRESS}`, TRANSPORT],
     ['git -c remote.origin.url="$URL" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
     ['git -c remote.origin.url="https://x-access-token:${TOKEN}@github.com/o/r.git" fetch origin', `(-c remote.origin.url) ${ADDRESS}`, UNREAD],
     ['git --config-env=remote.origin.url=URL fetch origin', `(--config-env remote.origin.url) ${ADDRESS} from a variable (URL) whose value the guard could not read`],
@@ -1565,6 +1571,13 @@ test('#3990: a setting that names a program for git to run is held before any wo
     'git -c remote.origin.url=/srv/git/r.git fetch origin',
     'git -c remote.origin.pushurl=../r.git push origin main',
     'git -c submodule.lib.url=https://github.com/o/lib.git submodule update --init',
+    // The `::` of an IPv6 address in square brackets names no transport.
+    'git -c remote.origin.url=https://[2001:db8::1]/repo.git fetch origin',
+    'git -c remote.origin.url=ssh://[::1]/x fetch origin',
+    'git -c remote.origin.url=https://[::1]:8080/r.git fetch origin',
+    'git -c remote.origin.url=ssh://[fe80::1%en0]/r.git fetch origin',
+    "git -c remote.origin.pushurl='[::1]:srv/r.git' push origin main",
+    'git -c url."https://[2001:db8::1]/".insteadOf=g: fetch',
     'URL=https://github.com/o/r.git git --config-env=remote.origin.url=URL fetch origin',
     'PAGER=cat git --config-env=core.pager=PAGER log',
     'git -c user.name="$NAME" commit -m x',

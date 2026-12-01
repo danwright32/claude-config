@@ -5440,6 +5440,10 @@ const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*
 // `url.ext:.insteadOf` putting the transport in front of it), so there the word git in an address
 // holds the command again.
 const TRANSPORT_SETTINGS: ReadonlySet<string> = new Set(['remote.*.vcs', 'protocol.allow', 'protocol.*.allow'])
+// An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none. Its
+// `::` names no transport, and what the brackets hold spells no command: git reads a transport's
+// name before a `::` only at the start of the whole address, where a `url.` setting can put one.
+const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%\w+)?\]/gi
 
 // A setting's name as the two lists above hold it.
 const settingShape = (key: string): string => {
@@ -5504,7 +5508,7 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
     // The value of a setting in single quotes is filled in by the shell git starts, not the call's.
     if (filled(value)) return address ? `${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from` : `${named}, and the guard could not read which, because a shell fills that in as it runs`
     if (address) {
-      if (`${key} ${value}`.includes('::')) return `${named}, and the address holds \`::\`, which is how an address names a program for git to run (ext::)`
+      if (`${key} ${value}`.replace(IPV6_IN_BRACKETS, '[]').includes('::')) return `${named}, and the address holds \`::\` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)`
       // The address is the value, and for a `url.` setting the middle part of its name as well.
       const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
       if (transport !== undefined && parts.some(p => /\bgit\b/i.test(p)))

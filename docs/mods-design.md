@@ -6075,7 +6075,12 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   not searched for it. One is held where the address holds `::`, which is how an address names a
   program for git to run (`ext::<command>`, and any `<transport>::<address>`, which runs
   `git remote-<transport>`), where it holds a value a shell fills in, or sits in a variable the
-  command does not set, and the refusal says it names an address.
+  command does not set, and the refusal says it names an address. The `::` of an IPv6 address
+  in square brackets is not counted (`https://[2001:db8::1]/repo.git`, `ssh://[::1]/x`): git
+  reads a transport's name only before a `::` at the start of the whole address, and brackets
+  that hold only hex digits, colons, dots and a zone spell no command. A `::` anywhere else
+  stays held, since a `url.` setting can put the transport's name in front of it
+  (`-c url.ext.insteadOf=q/ -c remote.o.url='q/::<command>'`).
   `git -c url."https://github.com/".insteadOf="git@github.com:" fetch`,
   `git -c remote.origin.url=https://github.com/o/r.git fetch origin`, an `ssh://`, a
   `git@host:` and a file path address run, as on main. A `url.` setting with a value filled in
