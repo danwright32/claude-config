@@ -1514,6 +1514,13 @@ test('the same from a session outside any repository, whose root is its own fold
   expect(w.edits).toEqual([])
 })
 
+test('a script that fails, handed a word that names no file, does not note it either (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {}, ran: 'error' })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
+})
+
 test('two words handed to a script, neither a file it makes, note nothing (#3606)', withDeps, async ($, on) => {
   const w = world($, on, { disk: {} })
   await $.tool.call(bash('bash tools/signs-copy.sh save draft.txt'))
