@@ -257,10 +257,47 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     expect(stateLines(unknown)[2]).toBe('- Not pushed: the branch is not on GitHub, and whether a pull request merged it could not be read.')
     expect(cleanBranchSaid(unknown)).toContain(' Deleting it loses every commit on it that was never merged, as none is on GitHub, unless that is saved first.')
     const open: BranchState = { ...STATE, worktree: null, pr: { number: 40, state: 'OPEN' } }
-    expect(leaveBranchSaid(open)).toBe('Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch here, and this answer settles nothing about pull request #40.')
+    expect(leaveBranchSaid(open)).toBe(
+      'Leave it as it is: the branch stays on this Mac. Winding down does not wait on the branch here. This answer settles nothing about pull request #40: once that is merged, Claude may still delete the branch on GitHub.',
+    )
     expect(cleanBranchSaid(open)).toBe('Clean it up: Claude deletes the branch on this Mac. Pull request #40 is merged first, and the branch on GitHub is deleted too.')
     expect(cleanBranchSaid({ ...STATE, pr: { number: 40, state: 'CLOSED' } })).toContain('Pull request #40, closed without merging, is reopened and merged first, and the branch on GitHub is deleted too.')
     expect(cleanBranchSaid({ ...STATE, pr: { unread: 'no network' } })).toContain('Whether the branch on GitHub is deleted depends on its pull request, which could not be read.')
+  })
+
+  test('leave_branch, with a pull request open or closed without merging: leaving says what stays on this Mac, and never that nothing is deleted on GitHub, since the merge of a pull request of the session ends with its branch deleted there', () => {
+    const open = { number: 40, state: 'OPEN' } as const
+    const closed = { number: 40, state: 'CLOSED' } as const
+    const WAIT = ' Winding down does not wait on the branch here.'
+    const OPEN = ' This answer settles nothing about pull request #40: once that is merged, Claude may still delete the branch on GitHub.'
+    const CLOSED = ' This answer settles nothing about pull request #40, closed without merging: if that is reopened and merged, Claude may still delete the branch on GitHub.'
+    expect(leaveBranchSaid({ ...STATE, pr: open })).toBe(`Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${OPEN}`)
+    expect(leaveBranchSaid({ ...STATE, pr: closed })).toBe(`Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${CLOSED}`)
+    expect(leaveBranchSaid({ ...STATE, worktree: '/repo', mainFolder: true, pr: open })).toBe(`Leave it as it is: the branch stays on this Mac, and /repo stays on it.${WAIT}${OPEN}`)
+    expect(leaveBranchSaid({ ...STATE, worktree: NO_NETWORK, uncommitted: NO_NETWORK, pr: closed })).toBe(`Leave it as it is: the branch stays on this Mac, with any worktree on it.${WAIT}${CLOSED}`)
+    // A branch that is not here, or was not read here, is not said to be waited on here.
+    const absent: BranchState = { here: false, worktree: null, uncommitted: [], unpushed: null, pr: open }
+    expect(leaveBranchSaid(absent)).toBe(`Leave it as it is: nothing on this Mac is deleted, and the branch is not here.${OPEN}`)
+    // GitHub was not asked for a branch that is not here, and a closed pull request's branch may be gone.
+    expect(leaveBranchSaid({ ...absent, pr: closed })).toBe(
+      'Leave it as it is: nothing on this Mac is deleted, and the branch is not here. This answer settles nothing about pull request #40, closed without merging: if that is reopened and merged, Claude may still delete the branch on GitHub if it is there.',
+    )
+    expect(leaveBranchSaid({ here: OTHER_REPO, worktree: OTHER_REPO, uncommitted: OTHER_REPO, unpushed: OTHER_REPO, pr: open })).toBe(
+      `Leave it as it is: nothing on this Mac is deleted, and whether the branch is here could not be read.${OPEN}`,
+    )
+    // Read as not on GitHub, the branch has nothing there to delete.
+    expect(leaveBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: closed })).toBe(
+      `Leave it as it is: the branch and its worktree stay on this Mac.${WAIT} This answer settles nothing about pull request #40, closed without merging.`,
+    )
+    expect(leaveBranchSaid({ ...STATE, unpushed: 'not on GitHub', pr: open })).toBe(`Leave it as it is: the branch and its worktree stay on this Mac.${WAIT} This answer settles nothing about pull request #40.`)
+    // The files a leave answer covers follow, as with any other pull request.
+    expect(leaveBranchSaid({ ...STATE, uncommitted: ['notes.md'], pr: open }, { files: ['notes.md'], unnamed: 0 })).toBe(
+      `Leave it as it is: the branch and its worktree stay on this Mac.${WAIT}${OPEN} This answer also leaves notes.md uncommitted: winding down does not wait for it to be committed, and the answer covers no other file.`,
+    )
+    // In every state with such a pull request, no leaving answer says nothing is deleted on GitHub.
+    for (const pr of [open, closed])
+      for (const s of [STATE, { ...STATE, worktree: null }, { ...STATE, unpushed: 3 }, { ...STATE, unpushed: NO_NETWORK }, { ...STATE, unpushed: 'not on GitHub' as const }, absent, UNFETCHED, DIVERGED])
+        expect(leaveBranchSaid({ ...s, pr })).not.toMatch(/nothing is deleted, on this Mac or on GitHub|on GitHub is kept|stays on GitHub/)
   })
 
   test('leave_branch names what deleting would lose, from the state read, and the files a leave answer covers', () => {

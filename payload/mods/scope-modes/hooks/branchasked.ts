@@ -386,7 +386,15 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
   // what holds either way: that it does not wait, never that a wait ends or goes on, and "may".
   if (pr?.state === 'MERGED')
     return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude may still delete the branch on GitHub${onGitHub(s)}${withUnread(s) || ','} as pull request #${pr.number} is merged.${lostOnGitHub(s)}`}${covered}`
-  if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch here, and this answer settles nothing about pull request #${pr.number}.${covered}`
+  // An open pull request, or one closed without merging: the answer keeps what is on this Mac and
+  // no more. A pull request of the session is still merged, and its branch on GitHub then deleted,
+  // so nothing is said to stay there. The merge carries every commit GitHub holds, so none is lost.
+  if (pr) {
+    const waits = s.here === true ? ' Winding down does not wait on the branch here.' : ''
+    const merge = pr.state === 'OPEN' ? 'once that is merged' : 'if that is reopened and merged'
+    const there = s.unpushed === 'not on GitHub' ? '' : `: ${merge}, Claude may still delete the branch on GitHub${pr.state === 'CLOSED' ? onGitHub(s) : ''}`
+    return `Leave it as it is: ${kept}.${waits} This answer settles nothing about pull request #${pr.number}${pr.state === 'CLOSED' ? ', closed without merging' : ''}${there}.${covered}`
+  }
   return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.${covered}`
 }
 

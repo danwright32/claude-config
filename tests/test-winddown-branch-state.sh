@@ -100,7 +100,8 @@ git -C "$WT" push --quiet origin fix-a
 
 draw "an open pull request" fix-a open "Leave it as it is" "a reviewer has it"
 has "an open pull request is read from GitHub" "$q" "- Pull request: #40, open."
-has "leaving the branch settles nothing about that pull request" "$q" "Winding down does not wait on the branch here, and this answer settles nothing about pull request #40."
+has "leaving the branch settles nothing about that pull request, whose merge may still delete the branch on GitHub" "$q" "Leave it as it is: the branch and its worktree stay on this Mac. Winding down does not wait on the branch here. This answer settles nothing about pull request #40: once that is merged, Claude may still delete the branch on GitHub."
+lacks "and never says nothing is deleted on GitHub" "$q" "nothing is deleted, on this Mac or on GitHub"
 
 draw "a merged pull request" fix-a merged "Clean it up" "its pull request is merged"
 has "a merged pull request is read from GitHub, not from the branch's history" "$q" "- Pull request: #40, merged."
