@@ -87,7 +87,7 @@ Dan says yes. Skip the offer when the feature has one moving part.
 
 Show it as a published artifact with the Artifact tool, loading the artifact-diagramming skill first,
 never only as a file or a file card in the chat, which Dan cannot see. Keep it small: one box per
-part and one labelled arrow per flow of data, named in Dan's words rather than the code's. If
+part and one labeled arrow per flow of data, named in Dan's words rather than the code's. If
 drawing it shows a part or a flow the interview never covered, ask about it before moving on.
 
 ### Write down what must always be true

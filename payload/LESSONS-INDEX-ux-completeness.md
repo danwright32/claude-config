@@ -13,7 +13,7 @@ which is NOT loaded into the session.
 - L341. A curve assembled from piecewise segments must be checked for continuity of its RATE OF CHANGE, not only its value; the step in the rate is what shows.
 - L20. Accessibility is part of building each control.
 - L560. An ARIA role that names a STRUCTURE (menu, tablist, list, radiogroup, table) is a promise about the element's CHILDREN
-- L149. A colour token clearing the level for an icon or border does not clear it for TEXT, which needs 4.5:1 against an interface component's 3:1.
+- L149. A color token clearing the level for an icon or border does not clear it for TEXT, which needs 4.5:1 against an interface component's 3:1.
 - L21. Read every new user-facing sentence cold, rendered, in the state that produces it.
 - L118. One word must name one unit across the product, and a qualifier is not enough to separate two: each sentence reads right and only the pair is wrong.
 - L22. Walk the whole flow as the user before calling it done.
@@ -39,12 +39,12 @@ which is NOT loaded into the session.
 - L180. A confirmation's consequence sentence must be derived from the state it is about to change, or it reads the same taking one row or a subtree of ten.
 - L187. A control gated on a collection holding MORE THAN ONE member is absent in the commonest case, which is one member.
 - L568. Replacing a native form control drops submission by name, keyboard operation, type ahead, screen reader semantics, and freedom from being clipped.
-- L596. A custom control inside a form INHERITS the platform's form behaviours, so every key it handles must decide whether that key still reaches the form.
+- L596. A custom control inside a form INHERITS the platform's form behaviors, so every key it handles must decide whether that key still reaches the form.
 - L508. A control rendering a value the BROWSER validates shows NOTHING when handed one it rejects, so the message and the empty control contradict each other.
 - L207. A constraint imposed by the surface your output is DISPLAYED on leaves no trace in the artifact or any check, so it is only found on a real device.
 - L221. A limit calibrated against the DEVICE somebody owns is looser than the same device turned down, so calibrate against its most constrained SETTING.
 - L569. A surface token is one half of a pair with the surface BEHIND it, so checking only what sits ON it says nothing about whether the surface is visible.
-- L213. A colour token meaningful only as a PAIR must be overridden as a pair, or a call site swapping one keeps the other and the content becomes invisible.
+- L213. A color token meaningful only as a PAIR must be overridden as a pair, or a call site swapping one keeps the other and the content becomes invisible.
 - L231. A container's background stops being the background once something painting its OWN is placed inside, so every call site can be right and still differ.
 - L232. A minimum reserved for one part of a shared space is SUBTRACTED from whatever shares it, so check it for being too LARGE as much as too small.
 - L238. A modal driven by a single flag on shared state is presented once per SURFACE, so a second window puts up a second copy and dismissing one leaves it.
@@ -55,7 +55,7 @@ which is NOT loaded into the session.
 - L526. A store collecting items for a PERSON to act on is only as useful as the rate they can be taken out of it, so size the drain against the rate it fills.
 - L279. A record's usefulness depending on a COMBINATION of optional inputs is stated nowhere, so name it on the form and label the partly filled state.
 - L287. A notice computed over a WIDER scope than the screen it sits on inherits that screen's scope, so state the scope inside the message.
-- L330. An acknowledgement a person gives must be consulted by EVERY rule raising that question, or a second rule asks on with nothing able to satisfy it.
+- L330. An acknowledgment a person gives must be consulted by EVERY rule raising that question, or a second rule asks on with nothing able to satisfy it.
 - L545. A set of values whose meaning is their ORDER is broken by changing ONE member for an unrelated reason, so assert the ordering itself, not each value.
 - L546. A screen no navigation links to works perfectly for whoever built it, and is invisible to every test, review and build until somebody needs it.
 - L619. Every destination a navigation OFFERS must be asserted to resolve to a real screen, enumerated from the navigation rather than from the list of screens.
@@ -68,7 +68,7 @@ which is NOT loaded into the session.
 - L579. An explanation added because ONE record was confusing attaches to the record TEMPLATE, so it becomes a wall of identical text at the real count.
 - L587. A key and the THING it describes are two consumers of one style record, so a field only ONE reads makes the key describe a treatment the thing lacks.
 - L590. A display gated on a derived identifier being PRESENT hides it on the record where the input is still choosing it, and shows it where it cannot change.
-- L591. Vertically centring text centres its LINE BOX, which reserves descender space an all-caps label never uses, so the capitals sit visibly high.
+- L591. Vertically centering text centers its LINE BOX, which reserves descender space an all-caps label never uses, so the capitals sit visibly high.
 - L597. When markup carries BOTH outcomes of a choice a script will make, the default must be the one correct if that script never runs.
 - L408. A control acting on the TOP of a shared stack is redirected to an unrelated entry by any action that records nothing, so either all record or it blocks.
 - L410. An automatic pass beside a manual control hides every case the control's gate cannot express, so compare the two predicates before removing the pass.
@@ -84,9 +84,9 @@ which is NOT loaded into the session.
 - L424. An action taken from ONE row whose write reaches a whole population must say whether THAT row changed, or a truthful count reads as success on it.
 - L623. A banner announcing a DANGEROUS mode must use a treatment found nowhere else, because one built from the ordinary palette reads as chrome.
 - L626. A rule that conditionally OMITS a label does not remove the SPACE it occupied, so the surface shows a gap that reads as a layout fault.
-- L627. A transient indicator INSIDE a row takes its width from the flow, so feedback for the thing clicked is delivered by making its neighbours jump.
+- L627. A transient indicator INSIDE a row takes its width from the flow, so feedback for the thing clicked is delivered by making its neighbors jump.
 - L628. An incidental dismissal must not share a handler with an explicit Cancel: dismissing a surface is not a decision to discard what is in it.
-- L634. A heading separated from its content by WEIGHT alone reads as an emphasised sentence, and each element's own classes look reasonable in isolation.
+- L634. A heading separated from its content by WEIGHT alone reads as an emphasized sentence, and each element's own classes look reasonable in isolation.
 - L639. A compensating offset applied to a CONTAINER aligns whichever child comes FIRST, so it stops holding when a component may lead with an icon or badge.
 - L426. An item held on screen past its own removal must be reinserted at its OWN position, or anything anchored to it follows it to the end.
 - L648. When a quantity can be wrong in two directions and one hides content, never aim for the exact value: bias hard toward the harmless side and say why.
@@ -101,7 +101,7 @@ which is NOT loaded into the session.
 - L500. A jump addressing a row by a key is dropped by any list whose rows carry a DIFFERENT identity, so prove it lands on every list the target can be on.
 - L717. A screen that refreshes only when an action SUCCEEDS contradicts its message on outcomes where the record may have changed, so decide per outcome.
 - L722. A guard hiding a surface because the person ALREADY did that action must compare its marker against the CURRENT request, never only a time window.
-- L1007. An action word derived from a STATE must name something the rules PERMIT in that state, or honouring it later means building the forbidden action.
+- L1007. An action word derived from a STATE must name something the rules PERMIT in that state, or honoring it later means building the forbidden action.
 - L1008. A control that records a value is gated on its absence, so unless some surface shows and edits the recorded value, a wrong answer is permanent.
 - L1009. A gate on a collection being non-empty must not hold the only way to create its first member, or empty is a state nothing can leave.
 - L729. Safari ignores a button's own gap, so space an icon or cue from its label on an inner span and check customer controls in WebKit.

@@ -157,12 +157,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Before fixing a defect, name what its output was incidentally recording, because the fix removes the only evidence the diagnosis was made from.
 
 - **L284. A test that sets some of a script's seams runs every unset collaborator for real, and
-  the real ones are the slow and the dangerous ones, so enumerate every seam the script honours
+  the real ones are the slow and the dangerous ones, so enumerate every seam the script honors
   beside the test and assert each is either set once for the whole suite or deliberately left real
   by a section that tests it.** A seam that exists is not a seam that is set: the test author
   stubs the collaborators they were thinking about, and the one they were not stays live, where it
   is both the time (a real process list walk, a real registration dump) and the write nobody
-  authorised (L2, L52, L196). The check is mechanical: list the seams the script reads, list the
+  authorized (L2, L52, L196). The check is mechanical: list the seams the script reads, list the
   ones the test sets, and refuse the difference.
   (claude-config#220, 2026-08-29: 65 of 343 tool invocations in the sync suite carry no
   SYNC_NO_NOTIFY on a Mac where the notifier is installed, found clean only by sampling; the same
@@ -262,21 +262,21 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A cause inferred from two things co-occurring is not established until you find a case where the suspected cause is present and the effect is ABSENT.
 
 - **L681. A defect report whose CAUSE was inferred by reading code side by side, rather
-  than by driving the behaviour, must have that cause REPRODUCED before it is fixed,
+  than by driving the behavior, must have that cause REPRODUCED before it is fixed,
   because the symptom can be real while the named code is structurally unable to produce
   it, and a fix aimed there is untestable while the real fault goes on shipping.**
   (pet#501, pet#1442, 2026-09-10: an audit compared two class reset lists in the same file,
-  found one a class shorter, and filed the shorter one as the cause of mis-coloured volume
+  found one a class shorter, and filed the shorter one as the cause of mis-colored volume
   cells. Driving the real click cycle showed that painter's output never survives: every
   call site runs a full re-render a moment later that rewrites the whole table body, so the
-  stacking it described could not occur and no test could ever fail on it. The mis-coloured
+  stacking it described could not occur and no test could ever fail on it. The mis-colored
   cell was real and came from somewhere else entirely, one precedence rule written four
   times with two copies inverted, which the same reading had walked straight past. Fixing
   the filed mechanism would have shipped a green change that left the defect untouched)
   SHORT: A defect whose cause was inferred by reading code must have it REPRODUCED before the fix, or the fix is untestable and the real fault ships on.
 
 - **L205. A test that touches a shared mutable object other tests also touch can pass
-  purely because its own fixture is SLOW enough to outlive a neighbour's reset, so making
+  purely because its own fixture is SLOW enough to outlive a neighbor's reset, so making
   that fixture faster is what exposes it: remove the dependency on the shared object
   rather than serializing around it, and re-check any such test after speeding its
   fixture.**
@@ -378,7 +378,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L182. A ratchet or violation count driven to ZERO stops being read as a measurement and starts
   being read as proof the thing cannot occur, so nobody re-examines it.** Prove the detector
-  recognises every form of what it bans before letting the count reach zero, because a zero produced
+  recognizes every form of what it bans before letting the count reach zero, because a zero produced
   by a narrow detector certifies only the spellings it happens to match. Distinct from L96, where
   the guard is blind because its registry omits an entry: here the blindness is the same, and what
   is new is that a zero forecloses the re-reading a non-zero count invites.
@@ -454,11 +454,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   test bundle, so the refusal would break the build for a legitimate caller)
 
 - **L322. Isolation set through an ENVIRONMENT VARIABLE is only real if the tool being isolated
-  actually honours it, so measure where the writes LAND rather than trusting the variable.** A tool
+  actually honors it, so measure where the writes LAND rather than trusting the variable.** A tool
   that ignores it sends the work somewhere else entirely, and any guard inspecting the isolated
   location then reports clean while seeing none of its subjects, which is worse than no guard because
   everyone believes it. The guard's own test is no help: it is usually written with a subject shaped
-  so the rule fires (L48), which is exactly the shape that honours the variable.
+  so the rule fires (L48), which is exactly the shape that honors the variable.
   (overture#3249, measured 2026-08-30. macOS `mktemp` ignores `TMPDIR` unless the path is spelled out:
   `TMPDIR=$H mktemp -d` and even `TMPDIR=$H mktemp -d -t probe` land in the real shared folder, only
   `mktemp -d "$TMPDIR/tpl.XXXXXX"` lands in $H. The fixture runner scoped `TMPDIR` per fixture and then
@@ -466,7 +466,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   to it, on every path. Giving the check its sight back exposed three real leaks that had each been
   running once per run for months. The issue's own proposed remedy, scoping `TMPDIR` on source, would
   have shipped a no-op for the same reason)
-  SHORT: Isolation set through an ENVIRONMENT VARIABLE is only real if the tool honours it, so measure where the writes LAND rather than trusting the variable.
+  SHORT: Isolation set through an ENVIRONMENT VARIABLE is only real if the tool honors it, so measure where the writes LAND rather than trusting the variable.
 
 - **L323. A duration compared against its own history measures the SYSTEM only while the
   workload is constant, so a job whose cost varies with its input must be divided by a measure of
@@ -541,7 +541,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (new-agent-onboarding#516: four in one session, an engines range pinned as `>=22 <23` in two files
   that forbade stating the more precise floor a dependency required, a typecheck command pinned as
   `tsc --noEmit` that forbade it checking a second thing, and two assertions that had passed for
-  months on the comment explaining the behaviour they asserted had been deleted)
+  months on the comment explaining the behavior they asserted had been deleted)
   SHORT: A guard asserting a value's exact rendering rather than the rule behind it breaks on the first refinement, and over file text a comment ABOUT it passes.
 - **L48. A test fixture that claims to come from real data must be measured from it, never
   shaped so the rule under test fires.** An invented shape makes a test appear to cover a
@@ -554,15 +554,15 @@ for reference; L6 was reviewed and deliberately not adopted.
   will happily accept the wrong identifier, field, or shape and stay green.
   (2026-07-29, milestone gate: 128 passing tests still had a milestone passed by number
   to a command that matches only by name)
-- **L420. Two artefacts describing ONE run (its results and its logs, an artifact and its
+- **L420. Two artifacts describing ONE run (its results and its logs, an artifact and its
   metadata) must be paired by the run's own identifier, never by each being the newest of its
   kind in its own directory**, because the store holds several runs and a mismatched pair
-  produces a confident number that is pure artefact and reads as a finding. Pairing a check
+  produces a confident number that is pure artifact and reads as a finding. Pairing a check
   run's results with another run's event streams reported "83 of 83 named people never had
   their own site looked up", which was caught only by comparing the two files' session ids;
   the correctly paired run read 0 of 9.
   (overture#3345)
-  SHORT: Two artefacts describing ONE run must be paired by that run's own identifier, never by each being the newest of its kind in its own directory.
+  SHORT: Two artifacts describing ONE run must be paired by that run's own identifier, never by each being the newest of its kind in its own directory.
 - **L472. A test rig that wraps the subject in something the product never uses is measuring the
   wrapper as much as the subject, and the risk is worst where that wrapper defeats the very mechanism
   under test.** Enumerate every structural difference between the rig and the shipped composition, and
@@ -613,7 +613,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   itself, because the guard then falls silent exactly when that source fails and the unrefused
   reading is at its least trustworthy.** Give it an independent second signal, or the failure it
   exists for is the one case it cannot see. The shape is a validity check that reads the same file,
-  response or API as the data it judges: it looks like defence in depth and is a single point of
+  response or API as the data it judges: it looks like defense in depth and is a single point of
   failure wearing two hats.
   (overture#3385, 2026-08-31: a check added so a truncated test run would state no size and name the
   test that killed it read the run's result bundle, and the count it would have refused fell back to
@@ -664,7 +664,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#1147, probed both ways 2026-09-04. A pg_cron rollup was being killed at the cluster
   default statement_timeout of 120s, and the obvious fix was a SET LOCAL statement_timeout inside
   the refresh function. A probe function setting it to 1s and then sleeping 3s slept the full 3s;
-  the same pair written as two separate statements cancelled at 1s. The budget went into the cron
+  the same pair written as two separate statements canceled at 1s. The budget went into the cron
   command instead, and the guard asserts the PLACEMENT rather than that the setting appears
   somewhere, because a grep for the setting cannot tell the working form from the inert one)
   SHORT: A limit governing an operation already under way cannot be set from INSIDE it: the mechanism was armed at the start, so it applies only to the next one.
@@ -825,8 +825,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Check who is actually in a fallback channel, inbox or queue on production: one set up for testing accepts every message and reaches nobody.
 
 - **L173. A fallback added because a lookup failed must be reachable on EVERY way that lookup can
-  fail, not only the flavour that was observed, because the remedy gets scoped to the symptom named
-  in the incident report and is then absent in the neighbouring, worse failure.** The tell is a
+  fail, not only the flavor that was observed, because the remedy gets scoped to the symptom named
+  in the incident report and is then absent in the neighboring, worse failure.** The tell is a
   fallback consulted only when the primary ANSWERS: a route that requires the primary to succeed is
   not a fallback, and the code reads as having two routes while having one. Distinct from L119,
   which is the lesson that PRODUCES such a fallback, and from L93, where the fallback fires and
@@ -839,7 +839,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   discarded it, failing every merge to main and paging on each one. The 403 itself turned out to be
   transient, measured against a controlled permission experiment, which makes the point sharper: a
   blip is precisely what the second route was for)
-  SHORT: A fallback added because a lookup failed must be reachable on EVERY way that lookup can fail, not only the flavour named in the incident report.
+  SHORT: A fallback added because a lookup failed must be reachable on EVERY way that lookup can fail, not only the flavor named in the incident report.
 
 - **L214. A fallback written for a source being ABSENT must not be reached when that source is
   PRESENT but EMPTY, because those are different situations: taking the absent branch on empty
@@ -882,7 +882,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: An operation that finds its target by matching text reports SUCCESS when it matches NOTHING, so the next step acts on a state nobody created.
 - **L143. A test double that selects what it intercepts by PATTERN (a route glob, a URL matcher, a
   path prefix) silently becomes NO double at all when the pattern misses, so the test talks to the
-  real dependency and reports whatever that produces as the behaviour under test.** Assert that every
+  real dependency and reports whatever that produces as the behavior under test.** Assert that every
   declared double actually fired at least once, because a stub that matched nothing is
   indistinguishable from one that worked, and is worse than having none, since you believe the case
   is covered. Distinct from L84, where the dependency was never faked at all, and from L100, which is
@@ -916,7 +916,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   measured on the day of the fix not one folder in the library carried one, so Dan published a
   two week old render of the broken layout with nothing to warn him)
   SHORT: A check keyed on a marker cannot see records written before that marker shipped, which is the population it exists to find, so use dates the store has.
-- **L101. A code path that switches behaviour on the SIZE of its input will always take the
+- **L101. A code path that switches behavior on the SIZE of its input will always take the
   small branch under test, because a fixture is minimal by construction, so the mode that
   actually ships is the one never exercised and the suite is green the whole time.** Size
   the fixture past the threshold, and assert the run did not report taking the degraded
@@ -924,7 +924,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (PostRoll#319: every Thursday reel test rendered ten photos, below the point where the
   strip is taller than the frame, so the generator collapsed the scroll to a still and each
   test checked a reel that never moved)
-  SHORT: A path that switches behaviour on input SIZE always takes the small branch under test, so the mode that ships is the one never exercised.
+  SHORT: A path that switches behavior on input SIZE always takes the small branch under test, so the mode that ships is the one never exercised.
 
 
 - **L102. A cost or latency measured while the expensive path is switched off measures the
@@ -1038,17 +1038,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A harness measuring whether content is VISIBLE must be checked against its renderer's placeholders: a placeholder is a mark and measures as presence.
 - **L141. A visibility check that measures ink over a whole surface is answered by whatever that
   surface paints for ITSELF, a fill, a border, a panel, so the words it exists to check can be
-  drawn in the background colour while the measurement barely moves.** Assert the contrast between
-  the text colour and the colour behind it, read from the values the view actually draws with
+  drawn in the background color while the measurement barely moves.** Assert the contrast between
+  the text color and the color behind it, read from the values the view actually draws with
   rather than a copy of them, and prove it by making the text invisible and watching the check go
   red. The sibling of L115, where the renderer's own substitute measures as presence: here nothing
   is substituted and the surface's legitimate decoration is what answers for the missing type.
   (PostRoll#559: the Insights staleness notice measured 0.0799 against a 0.01 threshold with its
-  sentence drawn in the colour of its own panel, because the panel and its rose gold border were
+  sentence drawn in the color of its own panel, because the panel and its rose gold border were
   what the check was reading. A filled button was worse still at 0.2475, almost all of it the
   button's own background. Found by mutation, not by review: the first guard written for it
   SURVIVED)
-  SHORT: A visibility check measuring ink over a whole surface is answered by what the surface paints for itself, so words can be drawn in the background colour.
+  SHORT: A visibility check measuring ink over a whole surface is answered by what the surface paints for itself, so words can be drawn in the background color.
 - **L535. Code behind a flag that shipped OFF has never run, so turning it on is shipping
   untested code, and its ERROR paths are the least exercised part of it because the observe
   phase existed precisely to stop them executing.** Audit the disabled half as NEW code at the
@@ -1090,7 +1090,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A per-item ceiling judged against a POOLED total cannot see one item running away: it is paid for out of the cheap ones' headroom.
 
 - **L130. A test fixture whose meaning is the RELATIONSHIP between a stored date and the clock (a show
-  still ahead, a licence not yet expired, a record inside its retention window) must pin BOTH ends,
+  still ahead, a license not yet expired, a record inside its retention window) must pin BOTH ends,
   because pinning only the fixture lets real time walk the pair into a different state and the test then
   passes while asserting about a case nobody chose.** The tell is a literal date sitting beside a bare
   read of now, and it fails silently in both directions: one such test had spent months asserting that a
@@ -1150,7 +1150,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (overture#2726: a guard asserting the Reached Out list drew a quiet exit row searched the whole of
   QueueView.swift, and the date-grouped list draws that same row from another function, so it passed
   unchanged on a mutation deleting the Reached Out branch's entire conditional. Two more guards failed
-  the same session for the neighbouring reasons, a searched substring surviving a rewrite that inverted
+  the same session for the neighboring reasons, a searched substring surviving a rewrite that inverted
   the rule, and a fallback defended against a state no writer can produce)
   SHORT: A guard matching source text over a WHOLE FILE is satisfied by any occurrence, so a second use elsewhere answers it while the guarded region is broken.
 
@@ -1159,7 +1159,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   other, so an observe phase that never exercises the dangerous path buys confidence about the wrong
   thing.** Split the phases along the axis of BLAST RADIUS rather than along the axis of what is
   easiest to watch. Distinct from L56, which asks for one observed cycle before a validator blocks,
-  and from L3, which asks that a guard be proven to execute: here both are honoured and the rollout is
+  and from L3, which asks that a guard be proven to execute: here both are honored and the rollout is
   still blind, because the phase boundary was drawn in the wrong place.
   (project-enrollment-tracker#1036: a plan to derive PET's access list phased it as compute-then-use,
   so phase one watched the computation, which was pure and unit tested, while the thing that could take
@@ -1185,7 +1185,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L146. To check that content reached a rendered surface, measure the surface WITHOUT that content and
   take the difference, because any quantity computed over the whole surface (ink, coverage, a pixel
   count) also counts the fill, the border and the controls, and can even RISE when the content is
-  removed, since removing it changes what the commonest colour is.** Keep the with-content side
+  removed, since removing it changes what the commonest color is.** Keep the with-content side
   uninstrumented: an instrument added to both sides can change the path the content takes and dissolve
   the very defect being looked for, which is how a probe reported every screen healthy while measuring a
   screen the product never draws. The remedy L141 reaches for, asserting contrast between the type and
@@ -1296,7 +1296,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   assertion that does no waiting as a measurement of the FILE rather than a fault in that assertion.
 
   A suite went red with `Test timed out in 5000ms` on a date formatting test whose whole body was
-  three synchronous calls. The issue filed against it theorised about the one unusual thing that test
+  three synchronous calls. The issue filed against it theorized about the one unusual thing that test
   did, and that theory was measured and disproved twice, on two operating systems. The real cause was
   in a different file entirely: it rebuilt a whole TypeScript parse of the app thirteen times, several
   of them inside one test, and had grown from 4450ms to 5841ms that same day as tests were added to
@@ -1370,7 +1370,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A list like a gitignore is read by every other tool as a different instruction, so a guard built on it inherits an exclusion nobody chose for it.
 
 - **L252. A test asserting a decision that has since been REVERSED stops being coverage and becomes the
-  guard DEFENDING the rejected behaviour, so a reversal must hunt those tests down across every file
+  guard DEFENDING the rejected behavior, so a reversal must hunt those tests down across every file
   and DELETE them rather than adjust them, because their whole content is the thing being removed.**
   (overture#3163: Dan reversed the rule so a show dismissed after being emailed owes no nudge. Two
   tests asserted the opposite, in two different files, and both had been written the SAME DAY, one of
@@ -1380,22 +1380,22 @@ for reference; L6 was reviewed and deliberately not adopted.
   what it exists to prove is exactly what was rejected. The cost here was one wasted suite run; the
   risk is the reversed assertion sitting in a file nobody re-runs, quietly becoming the authority for
   the old rule)
-  SHORT: A test asserting a decision since REVERSED becomes the guard defending the rejected behaviour, so a reversal must DELETE such tests, not adjust them.
+  SHORT: A test asserting a decision since REVERSED becomes the guard defending the rejected behavior, so a reversal must DELETE such tests, not adjust them.
 
 - **L430. A test that has started failing because the code moved underneath it is a claim that one of
   the two is wrong, and deleting or rewriting it to match the code silently rules that the code is
   right. Before doing either, find the decision that test was written to defend and confirm it was
-  actually reversed, because a behaviour lost by accident and one removed on purpose produce the
+  actually reversed, because a behavior lost by accident and one removed on purpose produce the
   identical red.**
-  (overture#3639, overture#3642: #133 gave a cancelled show two behaviours, hide it if Dan never
+  (overture#3639, overture#3642: #133 gave a canceled show two behaviors, hide it if Dan never
   triaged it, strike it through if he was pursuing it. The hiding half was enforced in
   `QueueModel.queueOrder`. #1567 moved queue membership to `StageNavigation`, which does not ask that
   question, so the hiding stopped happening with no error and no red anywhere except the one test
   asserting it. #2348 then deleted that test and wrote a comment recording the NEW answer as what
-  Overture does, citing the live behaviour as the authority. Both steps read as tidying: the test
+  Overture does, citing the live behavior as the authority. Both steps read as tidying: the test
   genuinely was asserting something untrue of the code. What nobody asked was whether the code had
   become wrong. Dan saw the result on 2026-09-07, two struck-through cards asking him to triage shows
-  the app already believed were cancelled, and said they should not be there, which is what #133 had
+  the app already believed were canceled, and said they should not be there, which is what #133 had
   built and #1567 had removed. This is the INVERSE of L252, and the two are easy to confuse: there,
   somebody deliberately reversed a rule and the old tests had to be hunted down; here nobody reversed
   anything, and the deletion is what performed the reversal. The tell is that the test is older than
@@ -1470,7 +1470,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   scheme or reporter), which is the moment the half run appears.** The failures are the visible
   half of a run and the absences are the half that matters (L98, L11): nothing in a summary naming
   twelve failures says three thousand tests never ran. A zero check is the special case that is
-  easy to write and does not generalise, because the runs that lose part of a suite are exactly the
+  easy to write and does not generalize, because the runs that lose part of a suite are exactly the
   ones that changed how the suite is divided. (postroll#1017: `suite_counts.py` refuses a leg that
   ran zero tests and passes one that ran half, and the CI Swift step never reads a count at all,
   in the same milestone that queues a switch to parallel execution. overture#3233: the parallel
@@ -1528,7 +1528,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   or synthetic monitor writes into them, so check whether the canary ALONE can satisfy its
   floor before trusting any verdict it reaches.** A threshold sitting near the canary's own per
   run volume makes the detector conclude on the canary's schedule rather than on customer
-  behaviour, and that conclusion then reads as evidence about production.
+  behavior, and that conclusion then reads as evidence about production.
   (slate#1616, 2026-08-31: the booking failure rate check needs 20 attempts in a
   rolling hour, and every attempt Slate has before cutover is the canary's. One full canary pass
   records exactly 16 of them inside about two minutes, four short of the floor, so a pass never
@@ -1566,8 +1566,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   ZERO, and every file it cleared was in the target the scheme never touched. The wrong number was
   already written into the issue as a measured finding before the full build was run)
 
-- **L350. An optimisation that lets work be SKIPPED also removes that work's observations from
-  every instrument whose rate is computed over them, so the sample shrinks as the optimisation
+- **L350. An optimization that lets work be SKIPPED also removes that work's observations from
+  every instrument whose rate is computed over them, so the sample shrinks as the optimization
   succeeds and a threshold calibrated on the old sample turns into noise while still reading as a
   measurement.** When adding a skip, count what still reports and re-measure any threshold judged
   over it, because the instrument goes on printing a percentage either way.
@@ -1576,7 +1576,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   were push runs, because nursedex#812's merged tree proof lets a main run satisfy itself without
   running the suite. The verdict came back 4 of 10, exactly the 40% threshold, so one flake either
   way decided it, and the four bad runs it was counting were a single fixed defect.)
-  SHORT: An optimisation that lets work be SKIPPED shrinks the sample every rate over it is computed from, so a calibrated threshold becomes noise as it works.
+  SHORT: An optimization that lets work be SKIPPED shrinks the sample every rate over it is computed from, so a calibrated threshold becomes noise as it works.
 
 - **L352. A validator that compares a step's output against the PREVIOUS step's output can only
   see damage that step did, so anything broken before it becomes the baseline every later guard
@@ -1797,7 +1797,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   that verifies the Mac app at all, since CI does not run the Swift suite. The half of the same suite
   that is still live, asserting the two columns Dan chose to KEEP are still there holding their values,
   was unreadable behind it. Note this is not L252: that is a decision REVERSED, where the test defends
-  the rejected behaviour, and this is a decision CARRIED OUT, where the test defends a precondition
+  the rejected behavior, and this is a decision CARRIED OUT, where the test defends a precondition
   that was true only until the work was done)
   SHORT: A test whose premise is that a change has NOT yet been made is CONSUMED when it ships, so retire or invert it in the same commit or it stands red.
 
@@ -2052,7 +2052,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L413. A test runner that DISCOVERS its suites by glob, directory walk or naming
   convention can only invoke each one ONE way, so any suite taking a parameter runs for
   ever in its DEFAULT mode while its other cases never run at all, and its name still
-  appears in every green report.** Give the runner a way to enumerate a parameterised
+  appears in every green report.** Give the runner a way to enumerate a parameterized
   suite's cases, or split it into files the discovery can see, and never let one file
   stand for several subjects. (ovation#25, 2026-09-06: `run-tests.sh` runs
   `scripts/test-*.sh` with no arguments, and `test-built-bundle-identity.sh` takes the
@@ -2086,7 +2086,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   the OTHER side of the pair, asserting the same properties against the resolved build
   settings, which need no build and are never stale)
   SHORT: A build product's mtime records when it was WRITTEN, not built, so a freshness check against source mtimes is red on a healthy tree in both directions.
-- **L621. A behaviour each call site must OPT INTO cannot be enforced by any scan, because a
+- **L621. A behavior each call site must OPT INTO cannot be enforced by any scan, because a
   site that never opts in is indistinguishable from one where the condition never arises, so it
   must be owned by a shared component that makes omission impossible rather than written as a rule
   each site is asked to follow.** Consolidating existing copies (L613) does not help here: the
@@ -2095,7 +2095,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   into the design document, and it appears only on a control that marks itself busy. One button in
   the product did. Every slow action still to be built has to remember, a forgetting one looks
   entirely normal, and no test can tell a button that is never busy from one that never says so)
-  SHORT: A behaviour each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
+  SHORT: A behavior each call site must OPT INTO cannot be enforced by a scan, so own it in a shared component that makes omission impossible.
 - **L614. A freshness window between a job that PRODUCES a measurement and a job that ACTS on it
   must be derived from the worst-case gap between their two schedules at the instant of use, and
   proved by a test that evaluates the predicate at the consumer's scheduled instant against a row
@@ -2163,7 +2163,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   contacts, so on 24 of those 37 the stored reason was never rendered at all: measured through the
   app's own predicate, 31 of 1,153 shows drew the sentence and not one held a route. The tell is a
   field whose reader RECOMPUTES rather than reads back, which is ordinary wherever a value is
-  derived at display time (a computed property, a denormalised status, a cached count), and the
+  derived at display time (a computed property, a denormalized status, a cached count), and the
   stored copy then goes on reading as a current measurement to anything that queries it.
   (overture#3345, overture#3598)
   SHORT: A count over a STORED field is a claim about the store, not about what anybody sees, so measure through the predicate the surface itself uses.
@@ -2179,7 +2179,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   surviving a round trip, while the field could not reach 10, 11 or 12, because the accumulate
   versus replace rule lived in a keydown handler that no case touched: Dan found it in seconds.
   Rewriting the same logic as a testable function and mutating it back to what had shipped failed
-  66 of 87 cases. An hour later the same shape again: a control labelled "Set it" for an unrecorded
+  66 of 87 cases. An hour later the same shape again: a control labeled "Set it" for an unrecorded
   tax status silently recorded "not exempt", which is the one assumption the requirement forbids by
   name, and again no case touched the handler.)
   SHORT: A control has two testable surfaces, the VALUE it computes and the INPUT PATH a person drives, so drive every control as a person does before shipping.
@@ -2215,11 +2215,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   when Slate offers somebody cal.com never lists, and stays silent when cal.com lists somebody it
   never chooses. Note the API could not be asked either way, since per user attribute values
   answer 404, so the narrowing had to be read from the routing forms' own conditions or from the
-  `assignmentReason` each booking carries. L620 is the neighbouring rule for replicating a
-  system's behaviour; this is the rule for CHECKING you match it.)
+  `assignmentReason` each booking carries. L620 is the neighboring rule for replicating a
+  system's behavior; this is the rule for CHECKING you match it.)
 
 - **L645. A tool reached through a shell FUNCTION is not the tool it is named after**, so a
-  flag combination's behaviour has to be measured through the name the script actually calls
+  flag combination's behavior has to be measured through the name the script actually calls
   rather than read from the real tool's manual, because a shim can answer a DIFFERENT question
   while every other flag behaves identically.
   (claude-config, 2026-09-08: `grep` in Dan's shells is a function shimming to ugrep, and
@@ -2360,7 +2360,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   the commit that adds it. Enumerate from the working tree, or state which population the verdict
   is about.** Deriving the list rather than maintaining it by hand (L41, L96) is not enough on its
   own: the derivation itself decides what the guard can see, and one keyed on committed state is a
-  claim about the committed state (L418) while the change under judgement is by definition not in
+  claim about the committed state (L418) while the change under judgment is by definition not in
   it yet.
   (claude-config#376, 2026-09-11: test-pipefail-shortcircuit.sh lists its subjects with
   `git ls-files`. Two new suites were written with real short circuiting pipelines in them, the
@@ -2483,18 +2483,18 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A subject in a monitor's registry but never instrumented reads as a FAILING one, so it is accused for ever with a remedy aimed at the wrong thing.
 
 - **L475. A test that discards the result of a step its final assertion depends on reports that
-  step's refusal as the final behaviour failing, so the red names the wrong defect.** Assert every
+  step's refusal as the final behavior failing, so the red names the wrong defect.** Assert every
   intermediate outcome the last line relies on, before asserting the last line, so a step that
   stopped early fails on its own line with its own detail. This is the reverse of L140 and L159,
   where a check passes for the wrong reason: here it fails for the wrong reason, and the
-  investigation goes to the behaviour that never got the chance to run.
+  investigation goes to the behavior that never got the chance to run.
   (ovation#279, 2026-09-13: a store launch test ran the launch sequence twice with `_ = await` and
   then asserted a notice had cleared. It failed twice on a busy Mac, once in 265 whole suite runs
   and once in 50 under heavy load, with "the notice is still open", which reads as the clearing
   logic being broken. The suspected cause is the second launch refusing at its checkpoint before it
   ever reached the step that clears the notice, and nothing in the failure could say which, so the
   cause is still unknown.)
-  SHORT: A test that discards a middle step's result reports that step failing as the final behaviour failing; assert each outcome the last line relies on.
+  SHORT: A test that discards a middle step's result reports that step failing as the final behavior failing; assert each outcome the last line relies on.
 
 - **L699. A residual computed by subtracting an inner span from an outer one lies on BOTH sides of
   that inner span, so attributing it to one side is a guess.** Measure each side from its own
@@ -2534,12 +2534,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   the complaint green while removing the coverage, and from the checker's output
   the two outcomes are indistinguishable.** (PET#1496: the state-contrast sweep
   refuses any element carrying a background-image, because it cannot reduce a
-  gradient to one colour, and it fails rather than claiming it checked. A striped
+  gradient to one color, and it fails rather than claiming it checked. A striped
   band for an unmeasurable dimension was therefore refused. Moving the stripes
   onto a ::before turned the sweep green, not because the text became measurable
   but because the sweep reads each element's OWN computed style and never looks
   at pseudo-elements, so the visible paint left its field of view entirely. It
-  was safe there, both colours being light, and it was verified by eye and by a
+  was safe there, both colors being light, and it was verified by eye and by a
   test asserting the band keeps a flat measurable background underneath. Nothing
   about the green said any of that: a dark ::before beneath light text would have
   passed identically, and the escape is invisible at the call site, since nobody
@@ -2594,7 +2594,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   because an absence of recorded replies is exactly what both produce (L98). The
   denominators were fine and the arithmetic was fine, which is what made it
   convincing. Answering it at all needs a second source, a Gmail search for messages
-  from those organisations after each send, which is a measurement outside the
+  from those organizations after each send, which is a measurement outside the
   system whose gap is in question.)
   SHORT: A rate compared across groups is only comparable where each group's outcome is DETECTED the same way, or a detection gap reads as poor performance.
 
@@ -2724,7 +2724,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   question is why that screen failed them, not what happened next**, because a cause that fits the
   second event will be found, will feel complete, and will stop the search while the first event
   stays unexplained. The clicked element text in analytics answers it in one query, so pull it before
-  theorising.
+  theorizing.
   (slate#2593, 2026-09-22: a lead booked a call, the confirmation page crashed because cal.com
   returned no phone number and the page required one, they clicked Reload three times and Back home,
   redid the five minute form ninety seconds later, and were then bounced by a 14 day block. I had the
@@ -2733,7 +2733,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   Reload clicks sitting in my first autocapture pull. The redirect fitted the NEXT event exactly, so I
   stopped there. The vendor found the crash from the recording in minutes. Nobody who has just seen
   a success screen redoes the form; that alone should have sent me to the screen.)
-  SHORT: Somebody redoing an action right after its SUCCESS screen means the screen failed them: ask that first, and pull the clicked text before theorising.
+  SHORT: Somebody redoing an action right after its SUCCESS screen means the screen failed them: ask that first, and pull the clicked text before theorizing.
 
 - **L730. A component test in jsdom cannot see the React server and client boundary, so a server
   component that CALLS a function exported from a `use client` module passes every test and fails
@@ -2809,7 +2809,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   temp and rename, keep the prior version until the new one is confirmed, defer physical
   deletes until undo expires, and never let a blank value beat real data in a merge.
   (16 issues, 2 repos)
-- **L567. A stored verification result that AUTHORISES an irreversible action (a backup proved
+- **L567. A stored verification result that AUTHORIZES an irreversible action (a backup proved
   complete, a lock confirmed free, a health check passed) must be refused on its AGE at the point
   of use, because a truthful measurement of a past state is indistinguishable from a current one
   and the record says nothing about when it stopped being true.** Give the staleness refusal its
@@ -2817,17 +2817,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   do not read alike. L331 is the completeness twin, whether the run that produced the number did
   the work; this is the age of a number whose run did everything right.
   (bidspoke#1137: the execution archive's deletion gate writes a per day measurement that
-  `verified_purgeable_days` will read to authorise truncating a partition, and the gate's own pass
+  `verified_purgeable_days` will read to authorize truncating a partition, and the gate's own pass
   dies partway when its caller disconnects, leaving some days measured today and others carrying
   readings up to six days old with nothing recording that the pass was cut short. The spec requires
   a "fresh" row and defines fresh nowhere)
-  SHORT: A stored verification that AUTHORISES an irreversible action must be refused on its AGE at use: a past measurement looks exactly like a current one.
+  SHORT: A stored verification that AUTHORIZES an irreversible action must be refused on its AGE at use: a past measurement looks exactly like a current one.
 - **L95. Adding a WRITE to an error path re-audits every error that can reach it**, because a
   misclassification that was harmless while the path only reported becomes data loss the
   moment it persists. The classification was never checked against the new consequence, and
   the branch reads as long-settled code, so review skips it.
   (PostRoll#262: a salvage branch added to the failure path merged a half-finished run over
-  hand-edited captions on Cancel, because cancelling surfaces as an ordinary script failure,
+  hand-edited captions on Cancel, because canceling surfaces as an ordinary script failure,
   which had never mattered while that path only showed a message)
 - **L7. User data gets a rotating backup and a restore path from day one.** A single
   .bak copied from the possibly-bad current file is not a backup. Rehearse every
@@ -2901,7 +2901,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L174. Shortening a retention or expiry window makes every later step keyed to a longer
   window unreachable, and that step goes on reading as an active safeguard rather than as
   dead code.** When you tighten a window, re-check every cleanup, scrub or archive that
-  fires after it, because the one that no longer runs is usually the defence in depth
+  fires after it, because the one that no longer runs is usually the defense in depth
   someone will later cite as the reason the shorter window is safe. Distinct from L29,
   which asks that dead code be wired or deleted: here nothing looks dead, the job runs
   nightly and reports success, and only the arithmetic between two windows shows it can
@@ -2910,7 +2910,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   payloads at 14 days has matched nothing every night since. Its own migration comment still
   says it exists so payloads are scrubbed before their partition is dropped, and the
   write-time redaction that would otherwise limit exposure is switched off, so the second
-  line of defence anyone would cite is the one that stopped firing)
+  line of defense anyone would cite is the one that stopped firing)
   SHORT: Shortening a retention or expiry window makes every later step keyed to a longer one unreachable, while it still reads as an active safeguard.
 - **L191. A write into a CAPPED or rolling store (a log with a maximum, a ring buffer, a
   recent list) does not merely add noise, it EVICTS the oldest real records, so a cheap
@@ -2973,7 +2973,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   Asked against the default instead, the same columns came back with 505 rows really marked
   `uncertain` by a retired classifier and two marked reviewed by the owner, which is the opposite
   finding and the one that changed what the change was allowed to delete: the issue had described
-  those columns as "read and written by nothing" and they held records of his own judgement. The
+  those columns as "read and written by nothing" and they held records of his own judgment. The
   third column in the same change was an optional nothing ever wrote, where null genuinely does mean
   empty, so one query shape could not answer for both. Make the default a required argument of
   whatever asks, so the easier question cannot be asked by accident)
@@ -3081,7 +3081,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   re runs when that state ends, so either correct them anyway or make leaving that state
   re apply the rule.**
   (nursedex#912, #948, 2026-09-03: verification could be granted before a nurse had finished
-  signing up, and 29 of 32 verified home health aides held the badge with no licence number.
+  signing up, and 29 of 32 verified home health aides held the badge with no license number.
   A backfill sent 25 of them back and asked for the number, deliberately skipping four whose
   accounts were hidden, deleted or suspended, on the correct grounds that nothing of theirs is
   shown to families and no email should go to a deleted account. The exclusion is right on the
@@ -3119,7 +3119,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   reading three weeks ahead, no alert, and the daily hydration rotation 67 calendars away, so
   roughly 8 hours during which the booker offered that agent's whole working day as free. A
   brand new agent is unaffected and heals correctly, because they have no token to retain, which
-  is why the neighbouring issue read as if this repaired itself)
+  is why the neighboring issue read as if this repaired itself)
   SHORT: Deleting cached content must clear the marker recording its coverage, a cursor, sync token or last refreshed stamp, in the same write.
 
 - **L592. Two datasets meant to be read TOGETHER must be retained on the same boundary**,
@@ -3232,11 +3232,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   so put the check at the first step that can answer it and keep the late one only for the
   state changing underneath.**
   (paperboi#203, 2026-09-09: storeInvoiceFile runs three steps in a crash safe order, record the
-  file row as uploading, put the bytes in the bucket, then attach_file finalises, precisely so a
+  file row as uploading, put the bytes in the bucket, then attach_file finalizes, precisely so a
   crash leaves a visible uploading row rather than a silent orphan. #140 put the new settled
   invoice refusal into lifecycle_gate, which attach_file reaches at step three, so attaching to a
   paid invoice now writes the row, stores the bytes and THEN refuses. What had been a rare crash
-  artefact became one produced reliably by an ordinary action, and a person who tries twice leaves
+  artifact became one produced reliably by an ordinary action, and a person who tries twice leaves
   two. begin_file_upload could have answered the same question before anything was written)
   SHORT: Put a refusal at the first step that can answer it: added to a LATE step it makes the rare leftover happen on every ordinary refused attempt.
 
@@ -3320,6 +3320,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L875. Never mark a call cacheable or memoize it when the caller wants its SIDE EFFECT rather than its return value, because the platform serves a repeat call from the cache without running it and the skipped run is indistinguishable from a successful one. Deliberate deduplication is the opposite case: it belongs in an idempotency key, which records that the effect happened, never in a cache, which records what a call returned.** (sfdc-logic#1, 2026-11-30)
+  NO CHECK: the marking and the side effect sit in different files and languages in each project, and the Apex here lives in no repository to scan.
+  SHORT: Never cache or memoize a call wanted for its SIDE EFFECT: the repeat is served without running and looks like success; dedupe with an idempotency key.
+
 - **L857. An error or refusal that quotes the input it rejects must cap how much it quotes and
   how many items it lists, because an answer that grows with the input can be far larger than
   the input, and the error path then fails with no reason shown.**
@@ -3329,8 +3333,8 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L855. Any code that reads text a person can paste or upload (a script, a template, a setting, a file) gets a limit on that text's length before the first reading, and a test that the reading's work grows in step with the length. Without both, one long or oddly shaped input exhausts the process with no message, and no ordinary test ever feeds it one.** (bidspoke#3734, 2026-11-14)
   SHORT: Limit the length of any text a person can paste before reading it, and test that the reading's work grows in step with length, or one input kills it.
 
-- **L847. A deliberate refusal expressed as a failed build, job or deploy is read by every watcher of that thing as breakage, so they retry it and alert with the wrong cause; give the refusal a marker those watchers recognise, in the same change that introduces it.** (project-enrollment-tracker#2023, 2026-11-06)
-  SHORT: A refusal shipped as a failed build is retried and misreported by every watcher; give it a marker they recognise in the same change.
+- **L847. A deliberate refusal expressed as a failed build, job or deploy is read by every watcher of that thing as breakage, so they retry it and alert with the wrong cause; give the refusal a marker those watchers recognize, in the same change that introduces it.** (project-enrollment-tracker#2023, 2026-11-06)
+  SHORT: A refusal shipped as a failed build is retried and misreported by every watcher; give it a marker they recognize in the same change.
 - **L838. A component that runs inside someone else's page (an embed, a widget, a script tag) must report its own failures, timeouts and slow loads included and not only thrown errors, back to your own system, because a failure surfaced only to the host page lands in the host's analytics, which nobody on your side watches.** (slate#4456, 2026-11-01)
   SHORT: An embed reports its own failures, timeouts included, to your system: one surfaced only to the host lands in analytics nobody of yours watches.
 - **L837. An alert raised about one part of a subject must clear when that part recovers: a part that cannot be measured yet (past a horizon, not synced) is 'could not tell' for itself only, because letting it hold the whole subject's alert open means the alert never clears and its all clear never posts.** (slate#4449, 2026-11-01)
@@ -3338,7 +3342,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L831. A limit meant to stop a runaway must be sized well above the busiest real use and must alert when it is hit, because a limit sized to the busiest day seen so far blocks the next busier legitimate day while reporting nothing wrong.** (project-enrollment-tracker#1978, 2026-10-30)
   SHORT: Size a runaway limit well above the busiest real use and alert when hit; one sized to the busiest day seen blocks the next busier real day.
 
-- **L821. A deadline raced against work must report a timeout only when the deadline actually won, because a timer that resolves when cancelled runs every .then attached to it, so a timeout message or side effect hung there fires on the path where the work answered in time and reads as a failure that never happened.** (bidspoke#2968, 2026-10-28)
+- **L821. A deadline raced against work must report a timeout only when the deadline actually won, because a timer that resolves when canceled runs every .then attached to it, so a timeout message or side effect hung there fires on the path where the work answered in time and reads as a failure that never happened.** (bidspoke#2968, 2026-10-28)
   SHORT: Report a raced deadline's timeout only if it won; a timer resolving on cancel runs its .then on the path that answered in time.
 
 - **L800. A monitor warning that an operation is nearing its limit must not read only what is recorded when an operation finishes, because one killed at the limit never finishes and so never appears, and the failure the warning exists for reads as absent; count the kills from a source that sees them.** (bidspoke#2651, 2026-10-22)
@@ -3396,13 +3400,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   case and check it directly, because the population that suffers the defect is exactly the one nobody
   observes.
   SHORT: A gap the NEXT occurrence repairs is invisible on every occurrence but the last and reads as working, so check the LAST occurrence directly.
-  (slate#2476, 2026-09-16. A concurrency rule cancels a superseded CI run, and a cancelled run never
+  (slate#2476, 2026-09-16. A concurrency rule cancels a superseded CI run, and a canceled run never
   reaches its deploy job, so that merge is not deployed by its own run. Main is linear, so the next
-  merge's run deploys the tip and carries the earlier commits with it, which rescues every cancelled
+  merge's run deploys the tip and carries the earlier commits with it, which rescues every canceled
   run except the LAST of a burst. That one sits merged and undeployed while the pull request reads as
   merged, the issue reads as closed and the health endpoint is green, because the previous version is
   serving perfectly well (L4). Measured during a run of nineteen merges: three runs on main were
-  cancelled with deploy absent, and nothing was left behind only because more merges followed. The
+  canceled with deploy absent, and nothing was left behind only because more merges followed. The
   shape is not specific to CI: it is any catch up mechanism where each run repairs the previous one's
   gap, such as a retry sweep, a rolling sync or a backfill that resumes from a cursor. Related to L671,
   which says to decide a concurrency rule per workflow by what the job WRITES, and to L4; neither says
@@ -3559,10 +3563,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   200 shell. (16 issues, 3 repos)
 - **L199. A marker meant to be READ BY CODE (a prefix, an error code, a sentinel) must reach its
   reader unwrapped**, because a sentence composed around it for a person defeats every check that
-  recognises it, and a test that feeds the check the bare marker never sees the wrapped form that
+  recognizes it, and a test that feeds the check the bare marker never sees the wrapped form that
   actually ships.
   (PostRoll#730: the Friday clip pipeline reports too few usable clips as `insufficient_clips: ...`,
-  and the review card recognises that prefix to offer the only two ways out of a state that will
+  and the review card recognizes that prefix to offer the only two ways out of a state that will
   fail identically on every retry. The screen wraps the day's error as "Friday regeneration failed:
   <the marker>" before the card sees it, so the prefix check never matches and the escape hatch
   cannot appear. Its unit test passes the predicate the bare marker and has always been green)
@@ -3645,8 +3649,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   line it was aimed at)
   SHORT: Literal text handed to an interpolating evaluator can lose a sigil prefixed span silently, so the tool acts on text nobody wrote.
 
-- **L230. A redaction or anonymisation step that changes the CONTAINER while leaving the identity
-  inside it has anonymised nothing, and a guard written the same way passes every real person
+- **L230. A redaction or anonymization step that changes the CONTAINER while leaving the identity
+  inside it has anonymized nothing, and a guard written the same way passes every real person
   wearing a safe container.** Redact the identity, and check for the identity. Distinct from L104,
   which is about a shape filter OVER matching: this is a safe shape carrying real data straight
   through. The container is the domain half of an address, a masked account number, a test account
@@ -3657,7 +3661,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   the sweep never looked at. The guard written afterwards judged an address by its TLD, so
   realpersonsname.example passes it cleanly, and two such were already in the tree from an earlier
   partial scrub: the identical mistake made twice, independently, six days apart. overture#3110)
-  SHORT: Redaction that changes the CONTAINER while leaving the identity inside anonymises nothing, and a guard written the same way passes every real person.
+  SHORT: Redaction that changes the CONTAINER while leaving the identity inside anonymizes nothing, and a guard written the same way passes every real person.
 
 - **L152. A change is usually reported by the surfaces that show what is still OUTSTANDING (a badge, a
   waiting list, a standing question), so an operation that RESOLVES everything silences every one of
@@ -3679,7 +3683,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   returns a value or null, and map null to the fail-safe side at each call site.
   (slate#1169, slate#1171)
 - **L71. A watchdog's own liveness must never depend on the health of what it watches**, in
-  either direction. It must not share the abort-on-error behaviour of the work, because an
+  either direction. It must not share the abort-on-error behavior of the work, because an
   incidental failure then kills the watchdog silently and leaves the work running unobserved,
   which looks exactly like a healthy system. And it must not be judged by the same instrument
   it applies to that work: a watchdog that REPORTS BY FAILING, and that reads its own last
@@ -3738,7 +3742,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   it twice on the strength of a fresh heartbeat, while the results file's CONTENT had not changed)
   SHORT: A liveness signal on a timer proves only its EMITTER is alive, so a live signal over dead work is indistinguishable from a healthy run.
 
-- **L108. A check that validates a value's recognisable PREFIX or shape, but not its
+- **L108. A check that validates a value's recognizable PREFIX or shape, but not its
   completeness, accepts a truncated paste and then stays silent, and that silence reads as
   confirmation the whole value is good.** Validate length and shape together for anything
   copied by hand (keys, tokens, account numbers, ids), and refuse rather than warn, because
@@ -3756,7 +3760,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   disagree.
   (overture#2544: the manual prep sheet computed a refusal naming the missing field on every
   keystroke, kept only the boolean, and disabled Save draft; the four sentences it discarded were
-  reachable only through the save path that button opens, so Dan met a greyed out button with an
+  reachable only through the save path that button opens, so Dan met a grayed out button with an
   empty Subject box and nothing on screen connecting the two)
   SHORT: A refusal only an action can speak, while the same predicate disables that action, is never spoken, leaving a dead control and no reason.
 
@@ -3860,7 +3864,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   arithmetic runs.
   (bidspoke#744, bidspoke#777: an email drop alert judged each lead source on a 5% rate above a 20
   lead floor, so a source sending twelve leads with all twelve addresses rejected was never judged at
-  all, which Dan spotted immediately on reading the shipped behaviour)
+  all, which Dan spotted immediately on reading the shipped behavior)
   SHORT: A minimum volume floor that stops a RATE being noisy also silences SATURATION: a proportion cannot tell one bad in two from twelve bad in twelve.
 
 - **L716. A rate that is RANKED against peers needs a minimum denominator before it counts as
@@ -3941,7 +3945,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A value resolving to undefined is DROPPED from a serialized payload, so a wrong field reference looks exactly like a field nobody meant to send.
 
 - **L218. A policy with a defined fallback chain (a CSP directive, a CSS cascade, an
-  inherited config) treats an OMITTED rule as a NEIGHBOURING rule rather than as no rule,
+  inherited config) treats an OMITTED rule as a NEIGHBORING rule rather than as no rule,
   so the omission silently applies a restriction written for different content.** Name
   every directive the thing actually needs, because the only place this surfaces is a
   runtime console on a real page, never in the source and never in any test that reads it.
@@ -3951,7 +3955,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   replay was degraded, while privacy work on that same replay shipped the same week on the
   assumption it was recording. Nothing in the source looked wrong: the omitted directive
   reads as unrestricted)
-  SHORT: A policy with a fallback chain treats an OMITTED rule as a NEIGHBOURING one, not as no rule, silently applying a restriction written for other content.
+  SHORT: A policy with a fallback chain treats an OMITTED rule as a NEIGHBORING one, not as no rule, silently applying a restriction written for other content.
 
 - **L516. A repair that BACKFILLS a field after the fact (a duration from a child record, a
   finish time from the last known activity) writes the value the work would have had if
@@ -3959,12 +3963,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   query measuring lateness from that field then returns the same answer on a fully broken
   system as on a healthy one, so measure from state the repair does not touch and prove the
   query can tell the two apart before trusting a zero.
-  (bidspoke#1005: both stranded-execution finalisers set duration_ms from the last completed
+  (bidspoke#1005: both stranded-execution finalizers set duration_ms from the last completed
   step, so an execution rescued 26 hours late records a few seconds. The obvious question
   "how many finalised more than 2 hours after they started" was asked as duration_ms >
   2 hours and returned zero over 704,253 executions, which is exactly what it would return
   if every one of them had been stranded. The real answer came from state the repair does
-  not write: rows still marked running, and rows carrying the finaliser's own outcome marker)
+  not write: rows still marked running, and rows carrying the finalizer's own outcome marker)
   SHORT: A repair that BACKFILLS a field writes the value the work would have had if nothing went wrong, erasing the evidence of the delay it repaired.
 - **L520. A failure message built only from a response BODY says nothing when the request
   could not carry a body (an HTTP HEAD, a 204), and the empty payload then reads as no
@@ -4067,7 +4071,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Making a reader that returned a benign default THROW re-audits every caller: the same refusal right behind an error screen strands a control mid-action.
 
 - **L344. A counter that ACCUSES once it passes a threshold (N consecutive misses means
-  cancelled, N failures means dead) has no upper bound, so an input that merely stopped
+  canceled, N failures means dead) has no upper bound, so an input that merely stopped
   MATCHING goes on incrementing and the verdict reads as more certain the more broken the
   match is.** Give it a ceiling past which it reports the matcher rather than the thing, and
   a share based signature (most of one source's items accused at once) that says the same.
@@ -4173,7 +4177,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L550. A component that omits a state because of an assumption about ALL its callers (every
   action redirects with an outcome, every parent supplies the context, every input was validated
   upstream) is correct only while that assumption holds, and nothing enforces it, so it breaks at
-  the first caller that does not honour it.** Enforce the assumption in the type or a guard,
+  the first caller that does not honor it.** Enforce the assumption in the type or a guard,
   because the comment explaining the omission makes the gap read as a considered decision and
   nobody re-examines it.
   (slate#1769, 2026-09-02: SubmitButton reports started, still alive, and stalled, and
@@ -4197,7 +4201,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   page. Every value was right: `formatLeadTime` measures notice given relative to THE APPOINTMENT,
   and each reschedule had moved the appointment later, so the notice period grew while the
   recording clock stayed inside one minute. Dan read it as a defect. The phrase also named no
-  object at all, and the reader's only available guess, that it was relative to the neighbouring
+  object at all, and the reader's only available guess, that it was relative to the neighboring
   entry, is wrong. Two fixes, and the second is the one nobody thinks of: state the anchor, and
   state which value of it)
   SHORT: A relative time must name what it is relative TO, and which anchor it used where that can move, or a truthful history reads as corrupt.
@@ -4328,7 +4332,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   is still one valid row, so a reader who is not permitted, or whose session has expired,
   receives a plausible number instead of an error.** Make the function refuse on the permission
   check itself, and assert that refusal with a positive control proving a permitted reader still
-  gets the figure. This is the neighbouring case to L215, where the empty answer comes from an
+  gets the figure. This is the neighboring case to L215, where the empty answer comes from an
   accessor that THREW; here nothing throws and nothing is wrong, which is what makes it worse.
   (paperboi#95, 2026-09-07: `public.owed_right_now()` is one ungrouped aggregate over a
   `security_invoker` view, written deliberately as the single definition of what the company owes
@@ -4343,7 +4347,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   row of six zeros with `error: null`, the reader passes all four of its own checks, and the home
   screen says everything is settled. The plan's own test, "owed_right_now() refuses", was
   unwritable as specified, so the likely outcome was an implementer asserting zero and recording
-  the disaster as expected behaviour. Two independent reviews, given different briefs, both led
+  the disaster as expected behavior. Two independent reviews, given different briefs, both led
   with it, and neither the function's author nor the plan's author had seen it)
   SHORT: An aggregate over rows hidden by row level security returns a confident zero rather than refusing, so an unpermitted reader gets a plausible number.
 
@@ -4353,7 +4357,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   the detail: the reader needs the reason and the remedy, not the haystack.
   (overture#3701, 2026-09-08: 126 guards in one test target assert `#expect(!source.contains(needle))`
   over a whole source file. Hit twice in one session, on two unrelated changes, and worked around by
-  hand both times before it was recognised as a class. The message each of those guards carries is
+  hand both times before it was recognized as a class. The message each of those guards carries is
   where the reason and the remedy live, and Swift Testing prints thousands of words of source above
   it. Distinct from L351, where a reporter TRUNCATES the message, and from L148, where it is written
   to a surface that dies: here the message survives intact and is simply buried by the assertion's
@@ -4399,7 +4403,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   Distinct from L12, which is about claiming success before a write lands: here every write that ran
   succeeded, and the loss is in a field no write was ever asked to carry.
   (slate#2164, 2026-09-09: the pilot booking for the parallel run. A lead booked, came back on the
-  same link with a different email and phone, was correctly recognised by Salesforce id as a strong
+  same link with a different email and phone, was correctly recognized by Salesforce id as a strong
   match and offered the Move (#1337). The Move goes through the lead reschedule endpoint, which
   changes the time and nothing else, so the booking kept the original contact, Google rewrote the
   invite for the original address, and Regal received the reschedule against the original profile.
@@ -4419,7 +4423,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   executions, and had fallen outside the candidate window, so the age could never be refreshed and
   the refusal could never clear. Because a step partition for day D may only go once day D-1 is
   verified, the permanently refused 08-15 stranded 2026-08-16's step partition for good: 17
-  execution days authorised against 16 step days. Nothing reported it, because a correctly refused
+  execution days authorized against 16 step days. Nothing reported it, because a correctly refused
   day and a permanently refused day are the same row.)
   SHORT: A refusal cleared only by re-running a process with a moving window becomes permanent once the refused item falls outside that window.
 - **L679. A consequence sentence that ENUMERATES what an action touches is a second copy of the
@@ -4506,8 +4510,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   field is carrying values now, so it paged again on the 12th and the 13th, four days after the
   outage ended, and would have gone on until the zeros aged out on the 17th. Eight consecutive
   daily pages about a condition that ended on the fourth. It is the same complaint #1119 was raised
-  and fixed for, in its second form: #1119 recognises a reference that was DELETED, and nothing
-  recognises one that simply started working again)
+  and fixed for, in its second form: #1119 recognizes a reference that was DELETED, and nothing
+  recognizes one that simply started working again)
   SHORT: An alert judged by one aggregate over a fixed trailing window cannot stand down until the window clears, so decide recovery on recent samples instead.
 
 - **L696. A predicate about the NEWEST bucket of a time series is a predicate about an
@@ -4531,7 +4535,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L703. User-facing copy shipped with one phase of a staged feature must describe only what
   that phase actually does, never the finished feature it belongs to, because the sentence
   reads as true to whoever is holding the whole design in mind and is false to every reader
-  until the last phase lands.** The tell is a sentence in the present tense about behaviour
+  until the last phase lands.** The tell is a sentence in the present tense about behavior
   that lives in a different issue. It survives review because the author is the one person
   who knows the destination, and it survives the suite because a copy test asserts a phrase
   is PRESENT rather than that its claim is TRUE, which is L347's failure in the opposite
@@ -4611,7 +4615,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   "command not found" once, and the check then reported examining one workflow and holding
   0 check scripts against the inventory, exit 0. In the origin the libraries are present, so
   it had never fired and nothing would have reported it until the day it mattered.)
-  SHORT: A script SOURCING a library without set -e carries on when the file is MISSING, so guard the source site to refuse, or it summarises and exits 0.
+  SHORT: A script SOURCING a library without set -e carries on when the file is MISSING, so guard the source site to refuse, or it summarizes and exits 0.
 - **L492. A report that ENRICHES each finding before printing any of them loses the ENTIRE
   report when the enrichment runs out of time, and that enrichment is costliest on exactly the run
   with the most findings, so print what was found first and treat every lookup that decorates it as
@@ -4645,7 +4649,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L720. User-facing copy explaining how a number is DERIVED must name the field the code
   actually keys on, and be tested against that rule rather than for its own wording, because a
-  derivation that picks its population by one date and judges the outcome by a neighbouring one
+  derivation that picks its population by one date and judges the outcome by a neighboring one
   reads just as plausibly with either, so the wrong field is only ever caught by a reader who
   already knows the answer.** The tell is a sentence that is true of the metric beside it: the
   numerator's field described under the denominator's label, or a growth clause naming the event
@@ -4654,7 +4658,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   survives the suite because copy tests assert a phrase is PRESENT, never that its claim matches
   the rule (L703, L347). The cheapest catch is reading every label on one screen together: the
   contradiction sits between two columns, not inside either.
-  SHORT: Copy explaining a derived number must name the field the code KEYS on, since a neighbouring date reads just as plausibly and passes every review.
+  SHORT: Copy explaining a derived number must name the field the code KEYS on, since a neighboring date reads just as plausibly and passes every review.
   (project-enrollment-tracker#1530, 2026-09-21: the commission board's Top-out Units column
   explained itself as "enrollments whose first payment date falls in this month", while the cohort
   is keyed on Original_Scheduled_First_Draft_Date__c and the payment date decides only whether a
@@ -4665,7 +4669,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   a July sale counted in August.)
 
 - **L1006. A value persisted as an enum's RAW STRING is read back through an initializer that DROPS
-  what it no longer recognises, so renaming a case, or opening the store with an older build, deletes
+  what it no longer recognizes, so renaming a case, or opening the store with an older build, deletes
   that setting silently while the record still reads as correct in the UI. Renaming such a case is a
   DATA MIGRATION and ships with one, in the same change.** The read is lossy by design, which is why
   nothing reports it: a `compactMap` over raw values cannot tell a value that was never set from one
@@ -4760,6 +4764,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#4880, 2026-11-13)
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
+
+- **L874. A code a person receives in a message gets retyped and gets sentence punctuation stuck to
+  it, so mint it without case or look alike pairs and strip trailing punctuation before matching. A
+  miss that falls back to a generic page reads as working, so count the misses.**
+  (slate#5481, 2026-11-30)
+  NO CHECK: each project mints and matches its own codes
+  SHORT: A code sent to a person gets retyped and punctuated: mint it without case or look alike pairs, strip trailing punctuation, count misses.
 
 - **L872. A field recording a fact about who originated a record (their IP address, device or ad
   attribution ID) must be written once, by the action that creates the record, never by code that
@@ -4900,7 +4911,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   identical request is the case a first walk never tries, so it ships looking correct.
   (overture#1774, overture#1927)
   SHORT: A one-shot trigger must carry an event with its own identity, never the destination value, or a repeat request for the same target is silently dropped.
-- **L83. A fact that could sit at either of two levels (the organisation or the contact, the order
+- **L83. A fact that could sit at either of two levels (the organization or the contact, the order
   or its line, the show or the person on it) must have ONE declared home, and every writer and
   reader must use it.** A fact written at one level and read at the other goes missing in exactly
   one direction, so the writing file and the reading file each look correct alone and only somebody
@@ -4908,7 +4919,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   excluding a whole segment from a per item rule that was already enforcing the same thing.
   (overture#2225 wrote the booking on the show and read it per contact, overture#2226 wrote it on
   the contact and read it on the show, overture#2223 skipped booking detection for every past
-  client on an organisation level flag)
+  client on an organization level flag)
   SHORT: A fact that could sit at either of two levels must have ONE declared home, and every writer and reader must use it.
 - **L86. A short lived component that registers actions, observers or callbacks into a longer
   lived shared host (an undo stack, a notification center, an event target, a subscription
@@ -4922,7 +4933,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A short lived component registering into a longer lived shared host must own a private instance or deregister on teardown; such hosts outlive it.
 - **L89. When two controls can write the same stored field, their option lists are one
   vocabulary and must be reconciled against each other, not each against some third
-  reference.** A list trimmed carefully against one neighbour still duplicates a second one
+  reference.** A list trimmed carefully against one neighbor still duplicates a second one
   sitting beside it, and the duplicate reads to the person as two different outcomes while
   the report counts one.
   (overture#2388: a close-out menu deliberately trimmed against the Archive card's menu,
@@ -4981,7 +4992,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   never asks it. Two live conversations were in that state when it was found)
   SHORT: A completion flag written only by actions INSIDE your product is permanently wrong for anyone doing the work in the tool it really lives in.
 
-- **L163. When the model has no field for a fact, never express that fact by NEGATING a neighbouring
+- **L163. When the model has no field for a fact, never express that fact by NEGATING a neighboring
   one, because the negated field goes on being read as its own fact everywhere else and the system
   then confidently asserts the opposite of what happened.** Add the field, since a missing column is
   a day's work and a corrupted one is a number nobody can tell is wrong. Distinct from L136, where
@@ -4992,7 +5003,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   answered says so by setting `replied = false`. `InquiryReporting` branches on that exact flag, so a
   hire inquiry where somebody really wrote and he really answered is filed permanently as "Dan
   replied, they never answered". The same shape as overture#2401, arriving by a different route)
-  SHORT: When the model has no field for a fact, never express it by NEGATING a neighbouring one, which is still read as its own fact everywhere else.
+  SHORT: When the model has no field for a fact, never express it by NEGATING a neighboring one, which is still read as its own fact everywhere else.
 
 - **L166. An action that carries out a decision must be addressed by every attribute the decision was
   made over, because an instruction scoped by fewer names a FAMILY where the decision named one
@@ -5065,7 +5076,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   `Name of Referring Group's Concert: <<photoshootName>>`, so the booking's own client is the
   referrer and the field holds the new group they referred IN. Found only because a questionnaire
   import was about to fill it from "Referral program (BK Treble Choir)", where that group is the
-  referrer, which would have put the wrong organisation into a task Dan then acts on)
+  referrer, which would have put the wrong organization into a task Dan then acts on)
   SHORT: A field name asserting a ROLE or DIRECTION must be checked against the code that RENDERS it, or a backwards name recruits every future writer.
 
 - **L185. A statement that NORMALIZES a value on the way in (a COALESCE, a lowercase, a trim, a
@@ -5087,7 +5098,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   changed claim hash identically, so the guard stays silent while the message goes on asserting
   something that has stopped being true.** Build the stamp from the same payload the message is
   handed, and where a field is deliberately left out because it varies without meaning, record
-  that the message may then not claim it. The nearest neighbours cover the other two ways a key
+  that the message may then not claim it. The nearest neighbors cover the other two ways a key
   fails: L186 a stamp that does not survive a restart, L405 one so broad it fires every run.
   (project-enrollment-tracker#1371, and #1107 which hit this in four consecutive review rounds
   with a different field each time: the stored id, the applied team, then whether the promotion
@@ -5123,7 +5134,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A value INFERRED from content, a name pulled from a caption or a type read off a filename, must never be presented as the recorded fact it stands for.
 
 - **L200. A record that permanently EXCLUDES something on the grounds that another record covers
-  it (a night another card holds, a task another job owns, an item another order fulfils) must
+  it (a night another card holds, a task another job owns, an item another order fulfills) must
   re-check that other record at read time, because deleting it leaves the exclusion standing over
   nothing and the gap is invisible on both sides.** The exclusion reads as a decision somebody
   made, and the surface that would have shown the thing simply never shows it, so nothing anywhere
@@ -5144,7 +5155,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   every check passes, and the gap surfaces only the first time somebody asks WHICH ones. Distinct
   from L194, where the sender holds the value and reduces it to a flag: here nothing ever held it.
   (project-enrollment-tracker#1094: commission cohorts push a Salesforce id onto clearedIds for a
-  cleared deal and benignIds for a recognised miss, while pending is the remainder and is
+  cleared deal and benignIds for a recognized miss, while pending is the remainder and is
   deliberately never stored. On a closed month that remainder is permanently full of Achieve rows
   the upstream stopped updating, so a click-to-expand drill-down resolves every other count down to
   real clients and dead-ends on the one bucket that most needs explaining)
@@ -5246,18 +5257,18 @@ for reference; L6 was reviewed and deliberately not adopted.
   chain falls through to create a duplicate. List what each arm actually depends on, and keep at
   least one keyed on something the source does not restate (its own id, a stored relationship, an
   overlap in time).
-  (overture#3278: five ways to recognise a stored show, the natural key of title plus date plus
+  (overture#3278: five ways to recognize a stored show, the natural key of title plus date plus
   venue, two URL arms, a production-id arm and a stable-source arm, and one source changing its
   listing URLs and dropping a subtitle from every title on 2026-08-09 defeated all five in a single
   sweep. Ten duplicate rows were minted, the orphans then accrued a miss per scout and rendered as
   "No longer in the feed, may be cancelled" on shows still playing: 13 of the 31 warnings on screen
   were wrong, and Dan dismissed three shows twice.)
 
-- **L261. Several behaviours a design treats as ONE condition (this run is not real, this
+- **L261. Several behaviors a design treats as ONE condition (this run is not real, this
   tenant is internal, this build is disposable) must all read ONE predicate**, because separate
   predicates drift into disagreement in silence and the safety reasoning written for one then
   ships attached to the other. (downbeat#436: "this launch is not a real one" drove two
-  behaviours. The database asked `isRunningUnderTests()` and the Ovation invoice queue asked
+  behaviors. The database asked `isRunningUnderTests()` and the Ovation invoice queue asked
   `isDebugBuild`, and nothing anywhere put the two side by side. A Debug run from Xcode is not a
   test process, so it opens the REAL database while its invoice records go to a throwaway
   directory the consumer never reads: a real booking, with real folders, real tasks and real
@@ -5267,7 +5278,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   true of any build. Nothing could have caught it, because each gate is correct read alone and
   the contradiction exists only between two files. L32 covers a doc that has gone stale and L204
   an invariant a change removed; this is neither, the two gates were never the same)
-  SHORT: Several behaviours a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
+  SHORT: Several behaviors a design treats as ONE condition, this run is not real or this tenant is internal, must all read ONE predicate.
 
 - **L327. When a record's identifier is minted from whichever route it happens to carry (an
   email, else a prefixed URL, else a generated handle), any sort that breaks ties on that
@@ -5376,17 +5387,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A unique user count from client side analytics counts identities it ISSUED, and any isolated storage turns one person into several, always inflating.
 
 - **L359. A URL that carries a freshly minted credential (a signed storage URL, a presigned
-  link, a tokenised CDN path) is a NEW cache key on every render, so every cache downstream of
-  it, the CDN, the image optimiser and the visitor's own browser, MISSES forever while still
+  link, a tokenized CDN path) is a NEW cache key on every render, so every cache downstream of
+  it, the CDN, the image optimizer and the visitor's own browser, MISSES forever while still
   returning the correct bytes. Re-sign on a schedule and reuse the URL, or put a stable path in
   front of the signing, and prove it with a cache HIT on a second load rather than by reading
   the code.**
   (nursedex#871, 2026-09-01: nurse photos live in a private Supabase bucket, and
   `getSignedPhotoUrl` minted a fresh signed URL per render. The token was good for four hours
-  but a new one was issued every request, so Vercel's image optimiser saw a new source URL every
+  but a new one was issued every request, so Vercel's image optimizer saw a new source URL every
   time: `x-vercel-cache` was MISS on 30 of 30 photo requests, and two loads seconds apart
   produced different URLs for the same nurse. A phone downloaded only 6 KB of images and spent
-  5,247 ms waiting for 7 of them, 928 ms for a single 1 KB avatar, because the optimiser refetched
+  5,247 ms waiting for 7 of them, 928 ms for a single 1 KB avatar, because the optimizer refetched
   and re-encoded each one from scratch; on LTE the directory sat on skeletons for about thirty
   seconds. Nothing was broken, every byte was correct, and it was invisible for months: it
   surfaced only when Dan opened the page on his own phone. Vercel also bills per transformation,
@@ -5437,7 +5448,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   stripping, and the change that IMPROVES the search is what exposes it.
   (slate#1791, 2026-09-03: the roster search built `${name} ${email}` and substring
   matched a trimmed, lowercased query against it. Dan asked for a trailing space to mean end of
-  word, so "John " would find John Kite and not Andrew Johnson. Honouring the space makes the
+  word, so "John " would find John Kite and not Andrew Johnson. Honoring the space makes the
   invented join space reachable too, so "kite jkite" would have matched John Kite across the gap
   between his name and his address. The two other search boxes in the same app already matched
   name and email separately, so the joined one was the outlier and nothing compared them)
@@ -5521,7 +5532,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   over an empty set, so the whole feature reads as working while producing nothing. Measure
   how much of the store the writer can never reach before building anything that depends on
   it.** Forward only is usually the right default for the writer itself: it fills each record
-  as it is worked on, with no launch sweep and no wasted calls (L332 is the neighbouring
+  as it is worked on, with no launch sweep and no wasted calls (L332 is the neighboring
   mistake, a pass wired to startup that never sees the newest rows; this is the mirror, a pass
   wired to new rows that never sees the oldest). What is easy to miss is that the population
   which predates it is not a small remainder, it is EVERYTHING, because the store was complete
@@ -5717,10 +5728,10 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L692. A rule that applies to ONE consumer must be written into that consumer's own field, never
   expressed by zeroing or clearing a shared quantity, because the shared field records nothing about
-  whose rule it is and every other reader silently changes behaviour with no symptom at any of
+  whose rule it is and every other reader silently changes behavior with no symptom at any of
   them.** The tell is a justification naming one partner, one product or one screen attached to a
   write into a value several of them read. Distinct from L163, where no field existed for the fact
-  and a neighbouring flag was negated: here the consumer specific field was already there and went
+  and a neighboring flag was negated: here the consumer specific field was already there and went
   untouched.
   (bidspoke#1329: Discover cannot be a sole creditor for Achieve enrollment, so the rule was
   expressed by setting Salesforce's `EngineDebt__c` to 0 for those leads. That field is what every
@@ -5729,12 +5740,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   Tripoint or AmOne. `AchieveEligibleDebt__c` and `AchieveUnsecuredDebt__c`, the fields the rule was
   actually about, were both still 31,397. The same zero then reached the Achieve node's own debt
   figure and was written back over `EnrolledPennieDebt__c` in Salesforce, so three consumers changed
-  behaviour and none of them reported anything: bidspoke#1328, bidspoke#1330)
+  behavior and none of them reported anything: bidspoke#1328, bidspoke#1330)
   SHORT: A rule specific to ONE consumer must live in that consumer's own field, never in a zeroed shared quantity every other reader silently acts on.
 
 - **L700. Excluding somebody from a ranking means removing them from the COHORT the scores are
   computed over, never only blanking their own row, because any percentile, curve or score
-  normalised across a cohort moves every other member when one is left in it.** The tell is a
+  normalized across a cohort moves every other member when one is left in it.** The tell is a
   hold-out implemented where the row is RENDERED (a null goal, a dash, an unranked label) while the
   cohort the statistics are built from is untouched. It reads as working, because the excluded
   member's own row is exactly right and the damage lands entirely on everybody else's number, where
@@ -5766,7 +5777,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L1003. A cache invalidated by ANY change to the whole collection it was derived from is discarded by
   every write, so it never survives the one moment it exists for, which is the edit that just happened.
   Scope the invalidation to the members the value actually depends on, and prove the cache still HITS
-  while a write is in flight.** (Overture#4110, 2026-09-21: the follow ups due badge memoises its count,
+  while a write is in flight.** (Overture#4110, 2026-09-21: the follow ups due badge memoizes its count,
   but its build runs under `withObservationTracking` over every prospect, so editing one card sets the
   stale flag, and the key it compares is a fingerprint recomputed over the whole store on every access.
   A quiet Mac, one genre change, 6.81s and 6.45s stalls with the main thread 100% busy across 4,382
@@ -5812,7 +5823,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: each project needs its own route test
   SHORT: A key in a page address is read by every script on the page and by an in-app browser, so swap it for a cookie and redirect before rendering.
 - **L864. A filter that removes data by its shape must run on the text in the form it will be
-  output in, after every squeeze, join, unescape and normalisation, because reshaping text after
+  output in, after every squeeze, join, unescape and normalization, because reshaping text after
   the filter can rebuild a shape the filter had passed. Prove it with one test over every caller:
   filtering the output a second time changes nothing, and nothing the previous version removed is
   readable now.**
@@ -5935,7 +5946,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#914: three Snowflake identities were split so that only one could delete 13 months of
   archived identity data. The roles and users were read back and confirmed, the grants never
   were, and the archiver never deletes, so an excessive DELETE on the writer or reader would have
-  sat unnoticed for the life of the archive. Found while checking a neighbouring setting that had
+  sat unnoticed for the life of the archive. Found while checking a neighboring setting that had
   silently applied to only one of the three)
 
 - **L123. Declining to PROVISION someone is not declining to AUTHENTICATE them**, so a signup
@@ -5977,10 +5988,10 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L155. An issue or plan written with REAL measured evidence becomes the source whoever implements
   it copies into fixtures, so redact people's identities where the evidence is RECORDED rather than
-  trusting the implementer to anonymise it later.** The evidence-rich issue is the right habit and is
+  trusting the implementer to anonymize it later.** The evidence-rich issue is the right habit and is
   exactly what carries a real person's name, address and their own words into test data, and a
-  reviewer cannot tell an invented contact from a real one by reading a fixture, so the only defence
-  is somebody recognising a name. Distinct from L19, which says PII is never committed: this names
+  reviewer cannot tell an invented contact from a real one by reading a fixture, so the only defense
+  is somebody recognizing a name. Distinct from L19, which says PII is never committed: this names
   the ROUTE it travels, out of the evidence you were right to gather and into a file you were right
   to write.
   (overture#2833, 2026-08-16: #2815 documented a real defect with a real Gmail thread, quoting the
@@ -6027,7 +6038,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   viewer. Bio was safe by accident, being the profile page's public meta description, but the care
   philosophy is hidden from anyone who has not signed up, and 30 listed nurses had written one. The
   same change had correctly gated LAST NAMES on exactly this reasoning, so the rule was understood
-  and applied to one field and not to its neighbour in the same clause)
+  and applied to one field and not to its neighbor in the same clause)
   SHORT: A search matching a field the viewer cannot READ hands its content back one guess at a time through the result count, without ever displaying it.
 
 - **L616. A product whose access model is a fixed list of named users needs, from the first
@@ -6083,7 +6094,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (bidspoke#1222, 2026-09-09: the execution archive reads `execution_steps` and
   `workflow_executions` with `.select('*')` and writes the rows into a store with 13 month
   retention, while Postgres keeps them 7 days. Any column added to either table therefore begins
-  copying into long term storage on the next hourly run, unreviewed and unsignalled, and the
+  copying into long term storage on the next hourly run, unreviewed and unsignaled, and the
   erasure path and the data classification map both depend on a stated list of what the archive
   holds. L637 was recorded the day before, from a view frozen at creation, and its stated fix is
   to derive the list at read time, which is exactly the construct producing this defect.)
@@ -6113,7 +6124,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   hold all of them with one test, because a guard written only against the route somebody happened
   to think of passes while the others leak.
   (overture#3655/#3732, 2026-09-09: measured on Swift 6.3.3 / Xcode 26.6 before shipping a
-  searchable contact value. `#expect`'s failure diff and string interpolation both honoured the
+  searchable contact value. `#expect`'s failure diff and string interpolation both honored the
   redacting `CustomStringConvertible`; `dump()` printed `<contact redacted>` as the node's own
   header and then reflected the stored properties underneath it, emitting the full name and the
   full email local part one line below the word "redacted". The issue's own proposed escape, a
@@ -6212,8 +6223,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   needs an exemption with its reason instead. Distinct from L230, where the sweep changed too little:
   here it changed too much.
   (downbeat#504. Commit 04d6bba replaced the two real venue names in a launch migration that INSERTS
-  those venues with a photo ID behaviour, so a fresh install now gains two venues that do not exist and
-  the real ones never get the behaviour. Every identity guard passed, and the same file was later
+  those venues with a photo ID behavior, so a fresh install now gains two venues that do not exist and
+  the real ones never get the behavior. Every identity guard passed, and the same file was later
   exempted by path for exactly this reason, #296, without anyone restoring the names.)
   SHORT: Before a privacy sweep swaps a real name for an invented one, check whether code matches on or writes it; if so, exempt it instead.
 
@@ -6251,7 +6262,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   a URL's query string percent-encodes the @ and the brackets. So strip query strings and
   fragments from any URL before it is logged or alerted, rather than trusting a pattern scrub to
   catch what is inside.** Distinct from L653, where the redaction never looked at the field: here
-  it looked and could not recognise what it saw.
+  it looked and could not recognize what it saw.
   (slate#3046, 2026-10-02: a harmless ResizeObserver warning on /book carried the page
   address as its source file, the scrub matched neither `%40gmail.com` nor `%28201%29`, and a
   lead's name, email and phone reached Slack.)
@@ -6313,7 +6324,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Write workflow logs and artifacts as if public: a repo made public exposes every past log, artifact and issue, which no history scan reads.
 
 - **L807. A secret scanner's planted canary proves the scanner ran, never that its rules
-  recognise the credential shapes the project actually holds, and a pinned scanner version
+  recognize the credential shapes the project actually holds, and a pinned scanner version
   ages while its green stays the same, so plant one canary per credential shape the project
   stores and fail when any goes unreported.**
   (bidspoke#2777, 2026-10-25)
@@ -6409,7 +6420,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   role its content actually has, or make the children the items the role requires.
   (slate#1816: the header account menu was marked role="menu" while holding an email, a
   calendar status line and a theme fieldset, with only sign out as a menuitem.)
-- **L149. A colour token that clears the level for an icon or a border does not thereby clear
+- **L149. A color token that clears the level for an icon or a border does not thereby clear
   it for TEXT, because an interface component needs 3:1 and body text needs 4.5:1, so an accent
   reused for a label ships under the line while every check that measures whether it DREW
   reports it as fine.** Measure each token in every role it is used in, and let the strictest
@@ -6417,7 +6428,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (PostRoll#580: roseGold measured 4.31:1 on the page and 3.68:1 on the deeper panel, under the
   floor in roughly 50 places where it is type, and over the 3:1 it needs in the 240-odd places
   where it is a rule or an icon)
-  SHORT: A colour token clearing the level for an icon or border does not clear it for TEXT, which needs 4.5:1 against an interface component's 3:1.
+  SHORT: A color token clearing the level for an icon or border does not clear it for TEXT, which needs 4.5:1 against an interface component's 3:1.
 - **L21. Read every new user-facing sentence cold, rendered, in the state that produces
   it.** Copy is a contract: limits, prices, labels, and promises must match what the
   code does, and a control labeled as navigation must never trigger a paid operation.
@@ -6437,7 +6448,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L44. A request to stop, cancel, or undo gets its own acknowledged state the instant it
   is accepted, distinct from both running and stopped.** A control that keeps offering
   itself after being pressed reads as broken, so the person presses it again, and the work
-  meanwhile may already be honoured, already finished, or still costing money.
+  meanwhile may already be honored, already finished, or still costing money.
   (overture#1684)
 - **L45. When filtered views are the only way to reach records, the filters must cover the
   whole state space between them.** Every record must match at least one view, and no state
@@ -6552,12 +6563,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#1412: a bucket with no bookable times because its agents were genuinely booked
   whispered on the info channel, while the booker told every lead "all times are taken")
 
-- **L113. A lookup table keyed by a vocabulary (a colour by status, an icon by type, a label
+- **L113. A lookup table keyed by a vocabulary (a color by status, an icon by type, a label
   by code) must have its completeness enforced by the type system or a test, because a missing
   key silently takes the default branch, and a default is indistinguishable from a deliberate
   choice.** The entry most likely to be missing is the one written by a second set of writers
   that arrived after the table was built.
-  (new-agent-onboarding#554: the audit ledger's colour table was built for provisioning
+  (new-agent-onboarding#554: the audit ledger's color table was built for provisioning
   outcomes, the settings routes later became a second writer of the same ledger, and every
   audited config change rendered in the muted fallback for months, two lines under a comment
   warning that the fallback renders the most consequential row as the quietest on the screen)
@@ -6603,7 +6614,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   that the new one renders.
   (slate#1849)
   SHORT: Replacing a native form control drops submission by name, keyboard operation, type ahead, screen reader semantics, and freedom from being clipped.
-- **L596. A custom control placed inside a form also INHERITS the platform's form behaviours, so
+- **L596. A custom control placed inside a form also INHERITS the platform's form behaviors, so
   every key the control handles for its own purposes must decide explicitly whether that key still
   reaches the form.** Handling it on only some branches makes one keystroke mean "commit this
   field" sometimes and "save everything" the rest of the time, with nothing on screen saying
@@ -6612,7 +6623,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#1968: Enter in a typeable time field called preventDefault only when a dropdown row
   happened to be highlighted, so pressing it after typing a time submitted the whole business
   hours form and wrote the org's opening hours to live data, twice, before anybody noticed)
-  SHORT: A custom control inside a form INHERITS the platform's form behaviours, so every key it handles must decide whether that key still reaches the form.
+  SHORT: A custom control inside a form INHERITS the platform's form behaviors, so every key it handles must decide whether that key still reaches the form.
 - **L508. A control that renders a value the BROWSER itself validates (a date input, a number
   input, a select) shows NOTHING when it is handed a value it rejects, so a message refusing that
   value stands beside an empty control and the two halves of the screen contradict each other
@@ -6661,18 +6672,18 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L569. A surface token (a hover tint, a zebra stripe, a card, a header row) is one half of a pair
   with the surface BEHIND it, so a contrast check that only measures what sits ON it proves the
   text is readable while saying nothing about whether the surface is visible at all.** A one point
-  colour difference then ships under a green suite, and every place relying on that surface to
+  color difference then ships under a green suite, and every place relying on that surface to
   separate content separates nothing, so measure each surface against its parent as well as
   against its contents.
   (slate#1851)
   SHORT: A surface token is one half of a pair with the surface BEHIND it, so checking only what sits ON it says nothing about whether the surface is visible.
-- **L213. A colour token that only has meaning as one half of a PAIR (a foreground against its
+- **L213. A color token that only has meaning as one half of a PAIR (a foreground against its
   background, a border against its fill) must be overridden as a pair, because a call site that
   swaps only the background silently keeps the base variant's foreground, the two can land on the
   same value, and the result is content that is present in the DOM, correctly named to a screen
   reader, and invisible on screen.** Every check that reads the DOM agrees it is fine: an
   accessible name assertion passes, and a visibility assertion passes too, since text drawn in the
-  background colour still has a non empty box. Assert the two computed colours differ, or that the
+  background color still has a non empty box. Assert the two computed colors differ, or that the
   pair clears its contrast threshold. Distinct from L509, where the override LOSES to a merge
   order: here it wins and simply covers half of what it had to cover. The DOM side sibling of
   L141, which is the same failure seen by a harness measuring ink.
@@ -6681,28 +6692,28 @@ for reference; L6 was reviewed and deliberately not adopted.
   "Continue with Google" shipped as #fbf9f7 on #fbf9f7, a contrast ratio of 1.0 to 1, on both
   /login and /signup. A unit test asserting the accessible name and a Playwright `toBeVisible`
   both stayed green, and the only report was a screenshot from Dan)
-  SHORT: A colour token meaningful only as a PAIR must be overridden as a pair, or a call site swapping one keeps the other and the content becomes invisible.
+  SHORT: A color token meaningful only as a PAIR must be overridden as a pair, or a call site swapping one keeps the other and the content becomes invisible.
 
 - **L231. A container's background is only the background until something that paints its OWN is
   placed inside it (a platform list or table, a text view, an embedded frame, a third party
   widget), so every call site can name the correct token and still render differently, and any
   check that reads the declaration passes while the screen disagrees.** The value is not what
-  differs, the child is, which is why consolidating the call sites onto one shared colour changes
+  differs, the child is, which is why consolidating the call sites onto one shared color changes
   nothing on screen. Put the fill and the suppression of the child's own background in ONE shared
-  container every such pane is built from, rather than a colour constant plus a convention, or the
+  container every such pane is built from, rather than a color constant plus a convention, or the
   next surface gets one half and not the other.
   (downbeat#395: five Settings tabs all end their sidebar with `.background(DBColor.canvas)`. Task
   Templates fills its pane with a transparent `ScrollView` and reads as canvas; Clients, Venues,
   Calendar Events and Email Templates fill theirs with a SwiftUI `List`, which paints over it and
-  which `.listStyle(.plain)` does not stop, so they read as the ordinary grey. The header strip is
+  which `.listStyle(.plain)` does not stop, so they read as the ordinary gray. The header strip is
   a sibling of the list rather than a row in it, so the split was visible INSIDE one pane, canvas
-  above the rule and grey below it, and was reported by Dan from a screenshot)
+  above the rule and gray below it, and was reported by Dan from a screenshot)
   SHORT: A container's background stops being the background once something painting its OWN is placed inside, so every call site can be right and still differ.
 
 - **L232. A minimum reserved for one part of a shared space (a pane's floor, a sidebar's minimum
   width, a gutter, a buffer) is SUBTRACTED from whatever shares that space, so it must be checked
   for being too LARGE as much as too small, because over reserving breaks nothing and fails no
-  test: the neighbour simply cannot grow, and the number goes on reading as prudence.**
+  test: the neighbor simply cannot grow, and the number goes on reading as prudence.**
   (Downbeat #394, 2026-08-22. The Settings detail pane reserved 480 points, a constant whose own
   doc comment REASONED about the pane rather than deriving anything. The tree pane's ceiling is
   `available - 480`, and Dan's Settings window gives that tab 664 points, so the tree was pinned at
@@ -6712,7 +6723,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   straight off the pane beside it. Nothing could have caught this: every test asked whether the
   floor was big enough, which it emphatically was, and the failure has no error, no exception and
   no visual defect in the pane that over reserves. It is only visible from the OTHER side, as a
-  neighbour that will not grow. Note also that the first fix, lowering the floor to the measured
+  neighbor that will not grow. Note also that the first fix, lowering the floor to the measured
   225 plus headroom, bought Dan almost nothing on its own: the real gain came from making the
   reserving side REFLOW, wrapping its button rows and tightening its gutters when narrow, which
   took the requirement from 385 to 225. So the question to ask of a reserved minimum is not only
@@ -6736,7 +6747,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   silently ignores every request past the first, so attaching several independent presenters to
   one surface means all but one of those conditions can vanish with nothing said.** Route them
   through one piece of state that names which is showing, so a second request is a decision
-  (queue it, refuse it, replace it) rather than whichever one the framework happens to honour.
+  (queue it, refuse it, replace it) rather than whichever one the framework happens to honor.
   The mirror of L238: that one is a single condition reaching many surfaces and being shown many
   times, this one is many conditions reaching one surface and all but one being shown never. Both
   come from the same unexamined assumption, that the count of conditions and the count of surfaces
@@ -6781,7 +6792,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L272. A check that can DERIVE the correct value it is demanding must APPLY it rather than
   report it, because a panel of findings the system could have fixed itself is work handed back to
   the person, and it teaches them to skim the panel where the findings that genuinely need their
-  judgement live.**
+  judgment live.**
   (postroll#962, 2026-08-29: one blog post came back with 23 checks to fix. Seven markers naming a
   file that was never sent, the same seven photos reported as never placed, seven alt texts over
   the app's own 25 word cap, one repeated opening, one stacked pair. Not one needed Dan's
@@ -6836,10 +6847,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   so it was read as a claim about photographs that do not exist)
   SHORT: A notice computed over a WIDER scope than the screen it sits on inherits that screen's scope, so state the scope inside the message.
 
-- **L330. An acknowledgement a person gives must be consulted by EVERY rule that raises the
+- **L330. An acknowledgment a person gives must be consulted by EVERY rule that raises the
   question it answers, not only the one whose control recorded it, because a second rule
   computing that question from raw state goes on asking after it has been answered, and no
-  action is then left that could ever satisfy it.** L269 is the neighbouring failure, a finding
+  action is then left that could ever satisfy it.** L269 is the neighboring failure, a finding
   with no way to say it was dealt with; this is worse, because the way to say it EXISTS, the
   person used it, and the answer was written durably to a field the second rule never reads. The
   tell is a surface that shows a settled state and an open question about the same fact side by
@@ -6850,12 +6861,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   rows went on being counted as work he owed. Reading it again cannot help, since every read of
   such a page is another confirmed empty read, and the control that recorded his answer is not
   drawn on the row any more, so there was nothing left to press)
-  SHORT: An acknowledgement a person gives must be consulted by EVERY rule raising that question, or a second rule asks on with nothing able to satisfy it.
+  SHORT: An acknowledgment a person gives must be consulted by EVERY rule raising that question, or a second rule asks on with nothing able to satisfy it.
 
-- **L545. A set of values whose meaning is their ORDER relative to each other (medal colours,
+- **L545. A set of values whose meaning is their ORDER relative to each other (medal colors,
   severity tints, tier sizes, ranked weights) is broken by changing ONE member for an unrelated
   reason such as a contrast fix, because every member stays individually valid and nothing
-  compares them, so assert the ordering itself rather than each value.** L213 is the neighbouring
+  compares them, so assert the ordering itself rather than each value.** L213 is the neighboring
   failure for a PAIR, where the two halves have to be overridden together; this is the N member
   version, and it is quieter, because what breaks it is a correct accessibility fix applied to
   exactly one member for a good reason. The tell is a palette or scale whose members are each
@@ -6865,7 +6876,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   third place at #B08050 was left at luminance 0.252 against first place's 0.151 and second
   place's 0.153. Dan read it off the screen as first place looking bronze and third place looking
   gold, which is exactly what the numbers say. The size ordering, 28 then 26 then 22px, still
-  descended, so the row asserted one hierarchy by size and the opposite by colour)
+  descended, so the row asserted one hierarchy by size and the opposite by color)
   SHORT: A set of values whose meaning is their ORDER is broken by changing ONE member for an unrelated reason, so assert the ordering itself, not each value.
 - **L546. A screen that no navigation links to works perfectly for whoever built it, because
   they have the address, so it is invisible to every test, review and build and is found only by
@@ -6875,7 +6886,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   an unrelated page and measures nothing.
   (slate#1751, slate#1750, slate#1742, 2026-09-02: the PII erasure worklist, the agent pool
   drain, booking outcomes and booking reasons were reachable only through /admin/settings, whose
-  own only entry point was a card labelled "Alert settings" because #1297 moved the business
+  own only entry point was a card labeled "Alert settings" because #1297 moved the business
   hours onto that page and renamed the page but not the door. Slate was offering times on Labor
   Day and the person who needed to close the date could not find the screen that does it)
   SHORT: A screen no navigation links to works perfectly for whoever built it, and is invisible to every test, review and build until somebody needs it.
@@ -6926,7 +6937,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   control.
   (project-enrollment-tracker#1242, 2026-09-03: ten tables across PET each decided header
   alignment independently, three conventions shipping side by side, and the All Teams
-  leaderboard rendered a centred Units header over a right aligned column of numbers because
+  leaderboard rendered a centered Units header over a right aligned column of numbers because
   its `sortableTh()` omitted the `th-metric` class the team board's renderer applies. Dan
   reported it from a screenshot of the column edges)
   SHORT: A column's header alignment and its cells' alignment are ONE fact set at two declaration sites, so they diverge while each site reads as correct alone.
@@ -6985,7 +6996,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#1760 then #1896, 2026-09-04: two numbers on the bucket editor did not say what
   they measured, one being the bucket's depth and the other the whole org roster, so #1760 added two
   clarifying paragraphs. They went inside the per bucket form. Against the live 3 digit XBC matrix
-  that is about sixty forms in one scroll, so the page carries roughly 120 lines of the same grey
+  that is about sixty forms in one scroll, so the page carries roughly 120 lines of the same gray
   text, and Dan's report was that the section is "unreadable and ugly and just unpleasant". The
   content of the fix was right and only its level was wrong. Related to L558, which is duplication
   WITHIN one row; this is duplication ACROSS rows)
@@ -7001,7 +7012,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   `swatchExtra`, and only the LEGEND applies `swatchExtra`. The Closed state is `cell:
   "bg-transparent"` with `mark: ""`, so its key showed a bordered empty box while the grid cell
   drew no fill, no border and no glyph, indistinguishable from a cell that failed to render. Dan
-  reported it as "make closed a grey, more inert than just white", which is a colour request about
+  reported it as "make closed a grey, more inert than just white", which is a color request about
   a cell that had no treatment at all. The `?` state had the same split, and its dashed border in
   the key reached no cell either. Related to L370, which is about duplicating the code that applies
   shared data; this is one field of the shared data being applied by one consumer only)
@@ -7022,17 +7033,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   the codes were not needed, which is true of the rows that had them)
   SHORT: A display gated on a derived identifier being PRESENT hides it on the record where the input is still choosing it, and shows it where it cannot change.
 
-- **L591. Vertically centring text centres its LINE BOX, which reserves descender space that an
-  all-caps label never uses, so the capitals sit visibly high and any dot or icon centred beside
+- **L591. Vertically centering text centers its LINE BOX, which reserves descender space that an
+  all-caps label never uses, so the capitals sit visibly high and any dot or icon centered beside
   them appears to sit low.** Symmetric padding and `align-items: center` both read as correct at
   every place a reader looks, and the error is under a pixel, so it survives review and is only
   ever reported as the thing next to the text looking wrong. Rebalance the padding until the
-  MEASURED centre of the letters matches the container's, keeping the total unchanged so the
+  MEASURED center of the letters matches the container's, keeping the total unchanged so the
   element's height does not move, and re-derive those numbers if the typeface or size changes.
-  (pet#1288, 2026-09-04: the Power Rankings status badges centred a 7px dot exactly while the
+  (pet#1288, 2026-09-04: the Power Rankings status badges centered a 7px dot exactly while the
   uppercase label sat 0.7px high, in all seven statuses including the two with no dot. Dan
-  reported it as the dot being centred and the words not being)
-  SHORT: Vertically centring text centres its LINE BOX, which reserves descender space an all-caps label never uses, so the capitals sit visibly high.
+  reported it as the dot being centered and the words not being)
+  SHORT: Vertically centering text centers its LINE BOX, which reserves descender space an all-caps label never uses, so the capitals sit visibly high.
 
 - **L597. When markup carries BOTH outcomes of a choice a client script will make, the state
   rendered by default must be the one that is correct if that script never runs, because a script
@@ -7041,8 +7052,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   both branches and letting the browser pick is often the only design available; what is optional
   is which branch the markup ships in. Pick the one that is safe to be stuck on, and have the
   script promote rather than demote, so the degraded page is correct instead of corrupt.
-  (pet#1293, 2026-09-04: the Power Rankings bar renders each number inside its colour band and
-  again in the bar's grey tail, and a browser pass hides whichever does not fit. With scripts
+  (pet#1293, 2026-09-04: the Power Rankings bar renders each number inside its color band and
+  again in the bar's gray tail, and a browser pass hides whichever does not fit. With scripts
   off, 9 of 15 bands showed their number clipped mid-figure and no tail copy appeared at all,
   while the rest of the board, which is baked, rendered perfectly. The fix is to default to the
   tail, which always has room)
@@ -7132,7 +7143,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   where to start with it"), thirty rows of page for ten numbers. And by eye under green suites:
   #1851 a hover tint at 1.009:1, #1881 a badge fill at 1.08:1 against its header, #1958 muted text
   at 13.70:1 beside primary at 13.73:1 in dark, #1821 a pill 9px off its header, #1945 no gap
-  between a textarea and its button, #1921 a digit optically off centre. Dan found every one of
+  between a textarea and its button, #1921 a digit optically off center. Dan found every one of
   those in one afternoon)
 
 - **L607. The browser's native control and the framework's default surface are what SHIP when
@@ -7255,7 +7266,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L424. An action taken from ONE row whose write reaches a whole population must say whether
   THAT row was among the ones it changed, because a truthful count of the others is
-  indistinguishable from success on the one the person was looking at.** The acknowledgement is
+  indistinguishable from success on the one the person was looking at.** The acknowledgment is
   never wrong, which is what makes it so convincing: the write really did land, the number really
   is the number, and the only thing missing is the one fact the person is standing there checking.
   It bites hardest where the control is offered on a WIDER set of rows than the write can reach,
@@ -7277,8 +7288,8 @@ for reference; L6 was reviewed and deliberately not adopted.
   (impersonating somebody, a staging or test store, a dry run, an admin override) must be drawn
   in a treatment that appears nowhere else in the product, because one built from the ordinary
   palette reads as chrome and is looked past by exactly the person it is warning.** Reserve that
-  treatment before spending the palette's one alarm colour on an everyday condition, since a
-  colour a routine state already uses cannot make the rare one stand out and may end up stacked
+  treatment before spending the palette's one alarm color on an everyday condition, since a
+  color a routine state already uses cannot make the rare one stand out and may end up stacked
   beside it.
   (slate#2037, 2026-09-07: the "Viewing as <name>. Actions you take happen as them."
   banner was bg-pennie-navy with a pn-btn--primary sky button, and navy also drew the login hero,
@@ -7288,7 +7299,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   too well. It should be jarring and obvious. Not anything that exists somewhere else in slate."
   Making it red was not available either: the calendar-not-syncing banner directly below it in
   the same header slot was already bg-[var(--error)], so the routine condition had spent the one
-  alarm colour and the two would have stacked as matching red bars)
+  alarm color and the two would have stacked as matching red bars)
   SHORT: A banner announcing a DANGEROUS mode must use a treatment found nowhere else, because one built from the ordinary palette reads as chrome.
 
 - **L626. A rule that conditionally OMITS a label (a group heading, a caption, a legend) does not
@@ -7319,7 +7330,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   Dan: "I don't like that the loader pushes other nav items out of the way." The obvious remedy,
   positioning it absolutely, has its own catch on the second surface: the sidebar nav is a
   horizontal scroller below lg, which clips an absolutely positioned child (L566))
-  SHORT: A transient indicator INSIDE a row takes its width from the flow, so feedback for the thing clicked is delivered by making its neighbours jump.
+  SHORT: A transient indicator INSIDE a row takes its width from the flow, so feedback for the thing clicked is delivered by making its neighbors jump.
 
 - **L628. An incidental dismissal (a click outside, a page scroll, a resize) must not be wired to
   the same handler as an explicit Cancel, because dismissing a surface is not a decision to discard
@@ -7334,7 +7345,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: An incidental dismissal must not share a handler with an explicit Cancel: dismissing a surface is not a decision to discard what is in it.
 
 - **L634. A heading separated from the content beneath it by WEIGHT alone, or rendered smaller or
-  lighter than that content, reads as an emphasised sentence rather than a level, and the fault is
+  lighter than that content, reads as an emphasized sentence rather than a level, and the fault is
   invisible at the declaration site because each element's own classes are individually
   reasonable.** Give the level a treatment the content cannot have (a size step, small capitals, a
   rule) and check it against the content it heads rather than on its own.
@@ -7342,12 +7353,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   they're supposed to be headers but it's not clear". Five hand rolled group labels across the
   admin area, every one a real `h3` so every accessibility check passed, all five styled
   `text-xs font-semibold`: on the alerts page over rows at that same 12px, so weight was the only
-  difference, and on three other sections over 14px content in a lighter colour, so the heading was
+  difference, and on three other sections over 14px content in a lighter color, so the heading was
   smaller and fainter than the thing it headed. The rows around them carried separators while the
   headings carried none, leaving the one element that marks a boundary drawn without one. The one
   site that worked used small capitals plus letter spacing, a treatment nothing else on its page
   had, and the design system's own heading classes were reached for by none of the five)
-  SHORT: A heading separated from its content by WEIGHT alone reads as an emphasised sentence, and each element's own classes look reasonable in isolation.
+  SHORT: A heading separated from its content by WEIGHT alone reads as an emphasized sentence, and each element's own classes look reasonable in isolation.
 
 - **L639. A compensating offset applied to a CONTAINER aligns whichever child comes FIRST, never a
   named one, so a cancellation written to line up a component's LABEL stops holding the moment that
@@ -7356,7 +7367,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   the composed screen shows the drift.
   (slate#2082, 2026-09-08: `Pill` gained `alignToColumn` in #1821 to put a table cell's
   pill label under its column header rather than 9px right of it, implemented as `-ml-[9px]`
-  cancelling the pill's own border plus padding. `BookablePill` then led with an 8px status dot, so
+  canceling the pill's own border plus padding. `BookablePill` then led with an 8px status dot, so
   the nudge lined the header up with the dot and left the word Yes/No about 12px right of it, while
   the Role column beside it, whose pill leads with its label, lined up correctly. Two columns
   starting their text at different offsets is the exact drift the mechanism was written to remove,
@@ -7469,7 +7480,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   outcome is the refusal that identification would have avoided. The fallback is silent because
   the anonymous path is the default and works perfectly, and the re-collected form reads as
   ordinary product rather than as a fault.
-  (slate#2203, 2026-09-10: the booker recognises a lead from the Salesforce id in the landing URL
+  (slate#2203, 2026-09-10: the booker recognizes a lead from the Salesforce id in the landing URL
   and names the call they already have. Pressing "Pick another time" ran setExistingCall(null),
   so they were handed the empty Name, Email and Phone form, retyped all three, and were declined
   with a 409 that returned the very call the page had shown them two clicks earlier. The form
@@ -7482,7 +7493,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   also made possible, so before removing one, enumerate everything reachable ONLY through it. The
   removal is usually right, and the loss reads as nothing at all: the step is gone, so the control
   it carried has no empty space to leave behind.
-  (slate#2207, 2026-09-10: the booker's details form was taken off the path a recognised lead
+  (slate#2207, 2026-09-10: the booker's details form was taken off the path a recognized lead
   takes to move a call, because it collected nothing they had not already been identified by. It
   was also the ONLY place they could correct a wrong phone number or email, which slate#2164 had
   put there deliberately, applying the correction before the move so the rewritten invite and the
@@ -7565,7 +7576,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   `booked_time` value out of browser storage and replaces the page with an info screen carrying no
   calendar whenever anything was booked in the last 14 days. A lead who had booked four minutes
   earlier re-submitted the form with a higher debt amount, which correctly re-scored them from Very
-  High to Ultra High, and they were moved off the correctly parameterised `xbc=512` page 342 ms after
+  High to Ultra High, and they were moved off the correctly parameterized `xbc=512` page 342 ms after
   landing on it. They then booked twice through a surface carrying no routing values, and cal.com's
   catch-all put them with Low tier agents both times. Roughly 20 to 30 sessions a day meet that
   bounce and it only harms the ones whose situation changed, which is why it read as working.)
@@ -7574,13 +7585,13 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L1007. An action offered because of a STATE must name something the product's own rules
   PERMIT in that state, checked against the rule rather than against the data**, because a word
   derived correctly from a state can still name the one thing the design forbids, and the only
-  way to honour it later is to build the forbidden action.
+  way to honor it later is to build the forbidden action.
   (ovation#471: an invoice whose send could not be settled lands in a band whose row action word
   is `Mark sent`, derived correctly from the state and counted correctly by the sidebar card,
   while `SentStatus.swift` and ovation#45 both rule in as many words that Dan may never mark an
   invoice sent by hand, because sent is only ever observed from Gmail. The one state that needs a
   person is therefore the one whose only offered action cannot be built.)
-  SHORT: An action word derived from a STATE must name something the rules PERMIT in that state, or honouring it later means building the forbidden action.
+  SHORT: An action word derived from a STATE must name something the rules PERMIT in that state, or honoring it later means building the forbidden action.
 
 - **L1008. A control that RECORDS a value for the first time is normally gated on that value
   being absent, so if every surface offering it is gated the same way the value becomes write
@@ -7622,7 +7633,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (Slate#2636, #2684, #2685: the third loading dot touched the "M" of "Moving your call…" on Dan's
   iPhone while the gap BETWEEN the dots, on an ordinary span, was intact. WebKit's RenderButton
   builds the inner box with createAnonymousBlockWithStyle and copies only flex-grow, a minimum size
-  and centring margins onto it.)
+  and centering margins onto it.)
   SHORT: Safari ignores a button's own gap, so space an icon or cue from its label on an inner span and check customer controls in WebKit.
 
 - **L732. A browser reload restores form controls the user changed, so a settings form rendered
@@ -7777,17 +7788,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   internal threadId and Spark showed two unrelated conversations)
   SHORT: An identifier you SUPPLY to an external system is a request, never a fact, so read back the one it assigned before storing it as a key.
 
-- **L157. An atomic operation guarantees only its own span, so acting on a judgement formed
+- **L157. An atomic operation guarantees only its own span, so acting on a judgment formed
   BEFORE it (remove this lock because it was stale, revoke this token because it had expired,
   evict this entry because it was cold) reintroduces the race the atomicity appears to close,
-  and reads as rigorous precisely because the primitive really is atomic.** Put the judgement
+  and reads as rigorous precisely because the primitive really is atomic.** Put the judgment
   and the action in one critical section, and prove it by holding two callers at the decision
   point rather than hoping the interleaving reproduces. Distinct from L70, where both sides of
   a check come from one lookup: here the two sides are correct and merely separated in time.
   (downbeat#218: claim-stale-lock.sh renamed away whatever sat at the lock path, citing L70 in
   its own header, so a waiter acting on a stale owner it had read seconds earlier removed a
   LIVE lock and both suites ran at once)
-  SHORT: An atomic operation guarantees only its own span, so acting on a judgement formed BEFORE it reintroduces the race the atomicity appears to close.
+  SHORT: An atomic operation guarantees only its own span, so acting on a judgment formed BEFORE it reintroduces the race the atomicity appears to close.
 
 - **L159. A test asserting that something did NOT happen is satisfied by a fixture in which it
   COULD not happen, so prove the positive case fires in the SAME fixture before trusting the
@@ -7818,13 +7829,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   array index, an nth child selector, a row number) measures whatever currently OCCUPIES that
   position, so prove the thing you named is the thing there, and refuse when you cannot.** A
   reading taken from the wrong place looks exactly like a correct one, and it fails in the
-  reassuring direction: neighbouring things usually resemble each other, so the check passes on the
+  reassuring direction: neighboring things usually resemble each other, so the check passes on the
   wrong target rather than returning nonsense somebody would notice. Distinct from L190, which is
   about reading the wrong STORE, and from L84, where a baseline defends whatever was on screen when
   it was recorded: here the address itself is the thing that cannot be trusted.
   (downbeat#403, 2026-08-22: the Settings pixel checker asked System Events where the Settings
   window was and handed those coordinates to screencapture, so with the booking window on top it
-  measured the booking window and reported its colours as the Settings panes; it was caught only
+  measured the booking window and reported its colors as the Settings panes; it was caught only
   because two different tabs came back byte identical)
   SHORT: Addressing something by its POSITION measures whatever currently occupies that position, so prove the thing you named is there, and refuse if not.
 
@@ -7959,7 +7970,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   access token rather than a database or a file) emits whatever the server currently produces,
   and the pin, the comment explaining it, and every check built on comparing the result character
   for character go on reading as reproducibility. Pin the thing that PRODUCES the artifact, or
-  normalise what you cannot pin.** The pin being HONOURED is what makes this invisible: the
+  normalize what you cannot pin.** The pin being HONORED is what makes this invisible: the
   version really is the one named, so measuring that it is in force passes, and the output changes
   anyway. This is the case L188 and L322 do not reach, because there the control was overridden.
   (bidspoke#1105 and #1115, 2026-09-03: `supabase gen types --project-id` generates on Supabase's
@@ -8123,7 +8134,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   The failure is quiet in both directions it touches: a monitor meant to alert only on what still
   exists cries wolf about what is gone, and a write meant to skip a gone record edits it instead.
   Decide gone in ONE reader every caller shares, and test it with a deleted record and a live
-  control. (slate#3281, 2026-10-05: proving the reroute live, two test calls were cancelled, the
+  control. (slate#3281, 2026-10-05: proving the reroute live, two test calls were canceled, the
   cancel's `gcal_delete` step was done, and a read straight after returned `found: true,
   status: "cancelled"` with `eventExists` true. Slate's creation orphan check alerts only when an
   orphan's event "still exists", and two invite readers documented "null when the event is gone"
@@ -8238,7 +8249,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (overture#2983: the contact check's work list derived `onlyTheActIsNamed` from the stored
   `presenter` and dropped the name, so a check on a show credited to Underbelly Theatre Company was
   told a producer existed, never told which, spent 22 web calls drifting onto a different production
-  of a similarly titled show, and recorded `nothing_published` about an organisation publishing its
+  of a similarly titled show, and recorded `nothing_published` about an organization publishing its
   address on its own contact page. 12 of the 23 no-email cards on the live store were in that state)
   SHORT: A payload reducing a stored fact to a FLAG ABOUT ITSELF tells its reader the fact exists while denying it the value, and the rediscovery can fail.
 - **L28. Treat a detached AI run as an untrusted subprocess.** Pin its model per task,
@@ -8255,7 +8266,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   declining is indistinguishable from an answer.
   (overture#2641, from #2622's contact tier and #2612's social route, both instructions added to the
   prep runbook with no way to notice a run that skips them)
-  SHORT: A field whose only writer is an AI prompt, and whose ABSENCE is a legitimate value, cannot tell an ignored instruction from a considered judgement.
+  SHORT: A field whose only writer is an AI prompt, and whose ABSENCE is a legitimate value, cannot tell an ignored instruction from a considered judgment.
 
 - **L161. When an AI writes a fact the system ALREADY HOLDS the true value for (a date, a venue, a
   price, a name), check what it wrote AGAINST that value rather than merely checking that something
@@ -8264,7 +8275,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   deterministic check) nor L108 (a value validated for shape but not completeness) covers it: both are
   about a value being absent or partial, where this one is present, well formed, and contradicts a
   source of truth sitting in the same record.
-  (overture#2864: a pitch that had already been SENT told a theatre Dan wanted to photograph their
+  (overture#2864: a pitch that had already been SENT told a theater Dan wanted to photograph their
   show "on July 18" when the stored performanceDate for it was July 25, and the check being specified
   asked only whether a date appeared anywhere in the subject or body, which that draft passes. Found
   by measuring the live store rather than by reading the code: 6 of 19 drafts named no date at all and
@@ -8323,7 +8334,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   were both dated 2026-08-21 and the PR went against both, keeping `conversationsToConfirm` in the
   Due total where the call said to take it out, and counting a show dismissed after it was emailed
   where the call said a dismissal stops asking for work. The shipped tests then asserted the
-  superseded behaviour, so the guard defended it. The same PR declared `Closes #2967, #2968, #3076`
+  superseded behavior, so the guard defended it. The same PR declared `Closes #2967, #2968, #3076`
   and closed only the first, so the issue holding the contradicted decision stayed open with nobody
   reading it. The body is already a gate here (`pr-completeness-guard.sh` refuses one missing its
   four enumerations); the one claim in it that only the person quoted can settle was the one
@@ -8359,7 +8370,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L660. A claim that a shared mechanism already covers your code is checkable in one command, so
   check it rather than asserting it**, because the assertion is most convincing exactly when you
-  have copied a neighbouring block's shape without joining its registry: the call site then looks
+  have copied a neighboring block's shape without joining its registry: the call site then looks
   identical to the ones that are covered, and the thing doing the covering has no way to report
   what opted out (L96).
   (bidspoke#1209, 2026-09-09: two new checks were added to a daily cron batch with a bare
@@ -8373,6 +8384,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   STARTED. An issue filed weeks earlier had predicted this exact defect, down to the mutation check.)
 
 ## Codebase hygiene
+
+- **L873. Hold a dependency back on purpose and tell the update bot in the same change, or every
+  grouped update carrying it fails and blocks the other bumps.**
+  (bidspoke#4190, 2026-11-30)
+  NO CHECK: the one guard that holds part of it is in a private work repository this public file cannot name
 
 - **L854. A branch that handles a whole family as its one current member sends that member's
   output for every later one, and a cast hides it, so switch on the member and refuse an unknown
@@ -8450,7 +8466,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   hand-written. (56 issues, 8 repos)
 - **L210. A check that keeps a document in sync with the code by comparing a machine readable
   token (a number, a name, a version) leaves the sentence beside it unverified, and the passing
-  check makes that sentence MORE trusted rather than less.** Assert the behavioural claim the
+  check makes that sentence MORE trusted rather than less.** Assert the behavioral claim the
   prose makes, or move it somewhere the check can reach it, because a doc carrying a green
   freshness check is read as verified in full and the unchecked half is exactly where the claim
   that matters lives. (claude-config#112: a design record justified a nesting limit with "runs
@@ -8501,22 +8517,22 @@ for reference; L6 was reviewed and deliberately not adopted.
   looks like a round whose options genuinely do not differ, which is a real finding, so the tool
   reports nothing and the reader believes the design)
   SHORT: Your code and somebody else's in one shared environment share EVERY namespace it offers, so close the rest in the same change as the one that collided.
-- **L450. When more than one control sits on the same action, check each control's recogniser
-  against the route the OTHER controls push people onto, because a control that recognises only
-  one route drops to ZERO coverage rather than partial coverage the moment a neighbour makes a
-  different route mandatory, and it is then silently inert in exactly the project the neighbour
+- **L450. When more than one control sits on the same action, check each control's recognizer
+  against the route the OTHER controls push people onto, because a control that recognizes only
+  one route drops to ZERO coverage rather than partial coverage the moment a neighbor makes a
+  different route mandatory, and it is then silently inert in exactly the project the neighbor
   is configured for.** Distinct from L247, where a sweep enumerates its subjects from one spelling
   of an action and misses the ones reaching that state another way: here nothing is missed by
-  degrees, because the neighbouring control REMOVES the only route the first one can see, so the
+  degrees, because the neighboring control REMOVES the only route the first one can see, so the
   gap is total and it opens in the project the rule was written for. Each control reads as correct
   on its own and its tests pass, since the fault exists only in the relationship between them.
-  (claude-config#351: require-changelog-tag.sh recognises only the direct gh merge command, while
+  (claude-config#351: require-changelog-tag.sh recognizes only the direct gh merge command, while
   block-red-merge.sh refuses that command in any repo carrying its own commit pinned merge tool
   and names the tool as the route to take. PET carries one, so the changelog record was enforced
   by nothing there, in the repo whose manager update cost 499 pull request titles read by hand and
   for which the gate was built. Measured by driving the real hook: the direct command was denied
   correctly, and both wrapper routes produced no output at all)
-  SHORT: When more than one control sits on an action, check each recogniser against the route the OTHERS push people onto, or one drops to zero coverage.
+  SHORT: When more than one control sits on an action, check each recognizer against the route the OTHERS push people onto, or one drops to zero coverage.
 - **L129. A category deliberately EXEMPTED from a review or check, for a CORRECT reason, has no
   reviewer at all unless one is named in the same change, and the gap is invisible precisely
   because the exemption was right.** The excluded content still needs reviewing, just by something
@@ -8563,17 +8579,17 @@ for reference; L6 was reviewed and deliberately not adopted.
   an answer cost.
   (overture#1916, overture#1960)
   SHORT: A guard on a function's first line cannot protect against the cost of building its arguments, which every language evaluates before the call.
-- **L132. A generated catalogue that a PERSON reviews (a copy inventory, an API surface list, a
+- **L132. A generated catalog that a PERSON reviews (a copy inventory, an API surface list, a
   route map) must be derived from what is REACHABLE, not from what merely appears in the source,
   because an entry for code nothing calls is indistinguishable from a live one and every reader
   spends real attention reasoning about a surface that cannot exist.** Distinct from L29, which
   is about the dead code itself, and from L96, where the hand-written registry lists too FEW: here
   the derivation is automatic and correct on its own terms, and lists too MANY. It also inflates
-  whatever headline count the catalogue opens with, which is the number quoted whenever its
+  whatever headline count the catalog opens with, which is the number quoted whenever its
   coverage is discussed.
   (overture#2707: a sentence about a masthead line removed by #1131 sat in the copy inventory for
   more than a thousand issues, and that inventory's cold read is a required pre-PR step)
-  SHORT: A generated catalogue a PERSON reviews must be derived from what is REACHABLE, or an entry for dead code is indistinguishable from a live one.
+  SHORT: A generated catalog a PERSON reviews must be derived from what is REACHABLE, or an entry for dead code is indistinguishable from a live one.
 - **L170. A criterion placed last in a strictly ordered comparison chain is consulted only on an
   exact tie of everything above it, so any earlier criterion carrying many distinct values (a
   count, a rating, a timestamp) makes it permanently inert while the code reads as a criterion
@@ -8621,11 +8637,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   (overture#3419) and PostRoll was reaching for `Task.detached` (postroll#1143), which is the exact
   mechanism downbeat#406 had measured as wrong. Three Swift apps, one author, one machine, and the
   file that solved it existed the whole time in one of them. Note PostRoll had the INSTINCT right
-  and said so in a comment, off the main actor deliberately, so the lesson had travelled and only
+  and said so in a comment, off the main actor deliberately, so the lesson had traveled and only
   the code had not: that is the case this clause is for)
 
 - **L233. In a list of exclusions or skip cases, an entry carrying no written reason while its
-  neighbours each carry one is evidence it was never reasoned about rather than deliberately
+  neighbors each carry one is evidence it was never reasoned about rather than deliberately
   chosen**, so re-derive it from what the list is FOR before trusting it. The reasoned entries
   make the list read as considered in review, and the unexplained one inherits that credibility
   without ever having earned it.
@@ -8633,7 +8649,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   other skips that each explained themselves. Claude Code reads settings.json only at session
   start, so a pull that registered a brand new hook printed no restart notice and left the hook
   inactive in every open session, while reporting the pull as a plain success)
-  SHORT: In a list of exclusions, an entry carrying no written reason while its neighbours each carry one is evidence it was never reasoned about.
+  SHORT: In a list of exclusions, an entry carrying no written reason while its neighbors each carry one is evidence it was never reasoned about.
 
 - **L244. A file that is auto loaded into every session is believed without being re-checked, so
   any status it records (an open question, a pending issue, a not yet done) must be derived from
@@ -8686,7 +8702,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   production partitions had to be tested on a throwaway database created by hand)
   SHORT: A sequence applied only incrementally forward is never run from empty, so a step depending on state one machine already had fails on every fresh one.
 
-- **L263. A shared NAME is read as evidence of shared BEHAVIOUR, so two same-named functions on
+- **L263. A shared NAME is read as evidence of shared BEHAVIOR, so two same-named functions on
   either side of a boundary are never compared and can implement different rules indefinitely,
   while every caller on each side reads as correct in isolation.** The name is what suppresses
   the check: nobody diffs two things they already believe are the same, and no reviewer of
@@ -8699,7 +8715,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   so 'DPR Dance' was a real handle to Python and not to Swift. The two sit on either side of the
   bridge that assembles CAPTIONS.txt, nothing asserted they agreed, and the divergence was found
   only by reading both while fixing something else)
-  SHORT: A shared NAME is read as evidence of shared BEHAVIOUR, so two same-named functions either side of a boundary can implement different rules forever.
+  SHORT: A shared NAME is read as evidence of shared BEHAVIOR, so two same-named functions either side of a boundary can implement different rules forever.
 
 - **L370. Sharing a rule's DATA while copying the code that APPLIES it is not consolidation: the
   shared constant reads as the single source of truth, so nobody asks whether the logic beside it
@@ -8734,11 +8750,11 @@ for reference; L6 was reviewed and deliberately not adopted.
   on the divider, the handle loop could not have missed it)
   SHORT: An exception singling out ONE item must be answered by the ITEM, never a predicate repeated at each loop, or a later loop omits it.
 
-- **L281. Behaviour that is correct only as a SIDE EFFECT of an unrelated rule has no test, no
+- **L281. Behavior that is correct only as a SIDE EFFECT of an unrelated rule has no test, no
   comment and no owner, so the first change to that rule removes it silently while every check
   stays green.** When you find the code already doing the right thing, establish which rule says
   so, and if none does, write it and test it before building on it. The absence is hidden by the
-  behaviour being right: nobody writes a test for an outcome they have just observed working, and
+  behavior being right: nobody writes a test for an outcome they have just observed working, and
   no reviewer questions a decision that was never made. Distinct from L262, where the constraint
   is held by somebody's hand work outside the code, and from L96, where a rule IS written and its
   registry has holes: here the rule was never stated at all, and the code that happens to enforce
@@ -8748,12 +8764,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   profile shows to nobody. Nothing anywhere decided private accounts should be excluded, and
   postroll#977 proposes making a followers only entry rankable, which would have started
   suggesting them with no test failing)
-  SHORT: Behaviour correct only as a SIDE EFFECT of an unrelated rule has no test, comment or owner, so the first change to that rule removes it silently.
+  SHORT: Behavior correct only as a SIDE EFFECT of an unrelated rule has no test, comment or owner, so the first change to that rule removes it silently.
 
 - **L286. A derivation every test in a suite needs (a tree walk, a parse, a store clone) is
-  recomputed once per test unless its default input is memoised, so memoise the no-argument form,
+  recomputed once per test unless its default input is memoized, so memoize the no-argument form,
   keep the callers that inject their own input building, and make the memo unable to capture an
-  empty result, because a memoised empty scan passes every guard at once.** Each test legitimately
+  empty result, because a memoized empty scan passes every guard at once.** Each test legitimately
   needs the result and none knows the others exist, so the cost is invisible from any one test and
   only shows as a suite that is slower than the sum of what its tests do. The callers that inject
   their own input are the tests OF the builder and must keep building, and the memo needs the
@@ -8764,7 +8780,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   repository walk that 24 guard suites each recompute per test, 206 tests taking 10.9 of the
   suite's 27 seconds, a `static func` where a `static let` would do. Found by the 2026-08-29 test
   speed audit, combined lesson 30)
-  SHORT: A derivation every test needs is recomputed per test unless its default input is memoised, and the memo must not be able to capture an empty result.
+  SHORT: A derivation every test needs is recomputed per test unless its default input is memoized, and the memo must not be able to capture an empty result.
 
 - **L542. Two similar rules that DIFFER may each be a recorded decision rather than an
   inconsistency, and the comment beside one documents only that one, so a change that
@@ -8847,7 +8863,7 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L471. A render body runs for reasons that are not data changes at all, a window becoming key,
   a focus or an appearance change among them, so a whole collection derivation computed merely ONCE
-  per pass is still paid at a rate nothing in the data predicts.** Memoise it against its inputs, and
+  per pass is still paid at a rate nothing in the data predicts.** Memoize it against its inputs, and
   measure what an event that changes NO data costs, because that is the reading which says whether
   the derivation is bounded by the data or by the window server.
   (overture#3876, overture#3805, 2026-09-13: `ArchiveView.swift:168` calls `makeScope()` from inside
@@ -8865,14 +8881,14 @@ for reference; L6 was reviewed and deliberately not adopted.
   every place they ALREADY disagree before asking, because the answer comes back as a rule
   about agreement rather than about the single case you showed, and it gets applied to the
   cases you never mentioned. Showing one instance also makes the decision look smaller than
-  it is, so the reply is given on a smaller picture than the change it authorises.**
+  it is, so the reply is given on a smaller picture than the change it authorizes.**
   (project-enrollment-tracker#1244 and #1245, 2026-09-03: the question put to the director
   showed ONE divergence between the team board and the commission report, a rep terminated
   on the 1st of the month, and he replied "I would like them both to match actually. Make
   them both match the commission report." The board and the commission report also disagree
   about NEW HIRES, because the board's roster is filtered only by departures and never by
   the floor date, and that population is larger: 2 reps in September and 11 in August out
-  of 103 active. So a one line answer now either authorises removing every new hire from
+  of 103 active. So a one line answer now either authorizes removing every new hire from
   their team's board for their first partial month, which would make the #484 goal
   proration built for exactly that month pointless, or it does not, and nobody can tell
   which from the reply. Enumerating both cases in the original message would have cost one
@@ -8886,7 +8902,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#1824, 2026-09-03: a tier coverage column drew five letters, covered ones dark
   and uncovered ones faint. I claimed the faint letters had to clear 3:1 because they established
   which position was which, and wrote a contrast guard, a component docstring, two design system
-  colour entries and a named rule around it. The premise was wrong: the covered letters are their
+  color entries and a named rule around it. The premise was wrong: the covered letters are their
   own labels, so "M H V" says Medium, High, Very High and nothing is ever counted. The rule itself
   read correctly ("a mark is decoration only if removing it loses nothing a reader needs") and cited
   these letters as its canonical example of a mark that must stay legible, which is the clearest
@@ -8904,25 +8920,25 @@ for reference; L6 was reviewed and deliberately not adopted.
   subject is main thread cost gained a counter firing about 2,700 times per render whose own cost
   was never measured, described in its source comment as "one task local read, which is nil, and
   then nothing", which is an estimate nobody took. Both were caught by the end of turn review
-  rather than by any check. L30 is the neighbouring rule and does not cover this: it says sweep
+  rather than by any check. L30 is the neighboring rule and does not cover this: it says sweep
   for a found defect's SIBLINGS in the same change, which is about the code that already exists.)
   SHORT: A change fixing a defect CLASS must have its own DIFF searched for a fresh instance, because it is written by somebody holding the class in mind.
-- **L585. A guard that bans raw values in favour of named tokens is structurally blind to a token
+- **L585. A guard that bans raw values in favor of named tokens is structurally blind to a token
   that is REFERENCED but never DEFINED, because there is no literal for it to find, so the
   declaration reads as correct while the runtime silently substitutes its own fallback.** Check
   that every name used is also declared, in the same pass that bans the literals: the two halves
   of a token system are the declaration and the use, and a scan that only polices the use can
-  only ever confirm nobody wrote a raw value. L113 is the neighbouring rule and does not cover
+  only ever confirm nobody wrote a raw value. L113 is the neighboring rule and does not cover
   this: it is about a lookup table taking its DEFAULT branch on a missing key, where a default at
   least exists. Here nothing exists at all.
   (project-enrollment-tracker#1276, 2026-09-04: dist/styles.css uses var(--border) in five rules
   and never declares --border in any :root block, so the "Achieve data is behind" banner under
-  the dashboard header draws its border in whatever the text colour happens to be rather than the
-  intended hairline. The project has tests/palette-tokens.spec.js specifically to police colours
+  the dashboard header draws its border in whatever the text color happens to be rather than the
+  intended hairline. The project has tests/palette-tokens.spec.js specifically to police colors
   written outside the palette, and it passed the whole time, because an undefined token leaves no
-  colour in the file to catch. Found only because a new notice was being styled beside it and the
+  color in the file to catch. Found only because a new notice was being styled beside it and the
   token was reached for by name.)
-  SHORT: A guard banning raw values in favour of tokens is blind to a token REFERENCED but never DEFINED, because there is no literal for it to find.
+  SHORT: A guard banning raw values in favor of tokens is blind to a token REFERENCED but never DEFINED, because there is no literal for it to find.
 
 - **L407. A constraint recorded only as a COMMENT beside the code it governs is enforced by
   nothing, and sitting there makes it read as binding, so the first person to break it does so
@@ -8970,7 +8986,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   gapDays rather than moving it. DuplicateContactGuard, the only net against pitching one
   production twice, still reads the 3, and its own comment still says it mirrors the grouping
   window. The Infinite Wrench is stored as 15 cards for one weekly show at one venue, every
-  fragment weeks from its neighbour, so the guard cannot fire on any of them and a second pitch
+  fragment weeks from its neighbor, so the guard cannot fire on any of them and a second pitch
   to the same producer would go out with no warning.)
   SHORT: Adding a new threshold BESIDE an existing one leaves every reader of the old constant answering a superseded question, and no change rule fires.
 
@@ -8998,7 +9014,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   DEFAULT, the extracted copy still runs and still looks finished while quietly using the
   platform's default instead. Prove it by reading back what the running system actually
   applied, never by checking that the extraction renders.** Distinct from L218, which is about
-  an OMITTED rule falling back to a neighbouring rule inside one policy chain: here nothing was
+  an OMITTED rule falling back to a neighboring rule inside one policy chain: here nothing was
   omitted from the thing extracted, the loss is in what surrounded it. Distinct from L501,
   where the clone carries stale VALUES: here the values are correct and a rule is simply absent.
   (ovation#120, 2026-09-07: the settled screen was lifted out of a committed design file to
@@ -9008,7 +9024,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   rules named their families directly, so a check that the embedded fonts were present passed;
   what caught it was reading `document.fonts` back and seeing Archivo reported `unloaded`
   because nothing was asking for it. A class name collided in the same extraction, `.nrow`
-  already being the neighbouring screen's names column.)
+  already being the neighboring screen's names column.)
   SHORT: Code lifted out of a file leaves behind everything it inherited from that file's AMBIENT SCOPE, and the inherited thing is usually a default.
 
 
@@ -9131,9 +9147,9 @@ for reference; L6 was reviewed and deliberately not adopted.
 - **L792. A rule that counts a problem across runs, toward a page or an all clear, must count only the runs that actually checked it, because a subject checked by a slower sweep is absent from the runs between, which read as recovery and flap the page, or break the run of reports so it never pages.**
   (bidspoke#2538, 2026-10-20)
   SHORT: A count toward a page or all clear counts only runs that checked the subject; a slower sweep's gaps read as recovery or break the streak.
-- **L789. A pipeline job that must follow another but tolerate it being skipped is gated with always(), which also tolerates the other one FAILING, so its condition must refuse a failed or cancelled predecessor by name, or a later step ships against an earlier one that never landed.**
+- **L789. A pipeline job that must follow another but tolerate it being skipped is gated with always(), which also tolerates the other one FAILING, so its condition must refuse a failed or canceled predecessor by name, or a later step ships against an earlier one that never landed.**
   (bidspoke#2510, 2026-10-19)
-  SHORT: A job gated with always() to tolerate a skipped predecessor also tolerates a failed one, so refuse a failed or cancelled predecessor by name.
+  SHORT: A job gated with always() to tolerate a skipped predecessor also tolerates a failed one, so refuse a failed or canceled predecessor by name.
 - **L788. A check that reads another system's status for work it already depends on must wait out that system's reporting lag on a readable 'not finished' or 'not listed yet' before refusing, and refuse at once only on a real failure; retrying only unreadable replies turns a few seconds of lag into a refusal that looks like a verdict.**
   (slate#3926, 2026-10-19)
   SHORT: A check reading another system's status must wait out its lag on a readable not finished or not listed, refusing at once only on a real failure.
@@ -9161,7 +9177,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (downbeat#575, 2026-10-13)
   SHORT: A dev or test build declaring the production URL scheme competes for its links, so a link opened with the app closed can launch it on real data.
 
-- **L766. When a deadline stops waiting on a write to another system, record that write as UNKNOWN and have a later step read the target back and resend only if it is absent, because an outcome labelled 'may have finished' that nothing re-checks becomes a silent loss on every slow upstream night.**
+- **L766. When a deadline stops waiting on a write to another system, record that write as UNKNOWN and have a later step read the target back and resend only if it is absent, because an outcome labeled 'may have finished' that nothing re-checks becomes a silent loss on every slow upstream night.**
   (bidspoke#2015, 2026-10-13)
   SHORT: A write a deadline stopped waiting on is UNKNOWN, so record it and read the target back later, resending only if absent; unchecked it is a silent loss.
 
@@ -9211,7 +9227,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   rather than as waiting, so the job goes red for a reason unrelated to the work it does and
   every genuinely new failure afterwards arrives indistinguishable from it (L538). This is not
   the concurrency case: the earlier run SUCCEEDED, and what blocks the next one is a person not
-  having got to it yet. Update the existing artefact in place, or make the second run a success
+  having got to it yet. Update the existing artifact in place, or make the second run a success
   that says it is waiting.
   (PostRoll#1321, 2026-09-04: `record-suite-count.yml` pushes a branch named for the day. Its
   own proposal from 09:49 was still open, so every run after it was refused at the push and
@@ -9278,7 +9294,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   that job's whole lifetime while every assertion still passes.** So it reads as a hang rather
   than a failure, and nothing goes red to say otherwise. When you need a pid naming a process
   that has already finished, let a short job exit on its own and wait for that, rather than
-  starting a long one and signalling it. Note which way this fails: the run is GREEN, so no
+  starting a long one and signaling it. Note which way this fails: the run is GREEN, so no
   failure list names it, and the only symptom is a duration nobody is measuring.
   (overture#3125: `sleep 300 & STALE_PID=$!` followed on the very next line by
   `kill "${STALE_PID}"; wait "${STALE_PID}"`, in a fixture that runs in 7 seconds. Measured
@@ -9303,7 +9319,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   and its own comment claimed it left no process behind. Taking job control away from the fixed
   version with only the group kill present turned the proof run into an endless hang rather than a
   red, which is what the plain kill beside it is for. overture#3253 covers the same shape in three
-  POSIX `sh` runners, where the group behaviour has not been measured yet)
+  POSIX `sh` runners, where the group behavior has not been measured yet)
   SHORT: The pid a shell records for a background job names the WRAPPER, not the work, so start it under job control and signal its process GROUP.
 
 - **L235. A background process inherits the stdout it was started with, so one still running
@@ -9490,7 +9506,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   it, which is the one added afterwards)
 
 - **L371. A gate added to a shared delivery path refuses the WHOLE payload, so a failure in one
-  item stops every unrelated thing travelling with it**, and a delivery that has silently stopped is
+  item stops every unrelated thing traveling with it**, and a delivery that has silently stopped is
   indistinguishable from one with nothing to send. Scope the refusal to the item that failed, or
   state plainly that the gate can halt everything and give the stoppage its own visible signal.
   (claude-config#244 and #269: a send that publishes `~/.claude` to the other Mac now runs the test
@@ -9501,19 +9517,19 @@ for reference; L6 was reviewed and deliberately not adopted.
   added a new way to stop that looks the same from outside as working normally)
 
 - **L255. A consumer that gates on an exact SET of accepted format versions turns the producer's
-  next additive bump into a total outage of itself**, because an unrecognised version is refused
+  next additive bump into a total outage of itself**, because an unrecognized version is refused
   WHOLE rather than read partially, and the consumer then reports EMPTY data that is
   indistinguishable from the data genuinely being gone. Gate on a minimum and accept anything
   above it wherever the format's own contract says changes are additive. Distinct from L113,
   where a missing key takes a silent DEFAULT branch: here the whole payload is rejected, and the
-  rejection is correct behaviour for a gate that was simply written too narrow.
+  rejection is correct behavior for a gate that was simply written too narrow.
   (overture#3193, 2026-08-27: `DownbeatBridge.supportedVersions` is `[1, 2]`, so Downbeat bumping
   its shared export to v3 for a third consumer would make `loadWithHealth` return empty clients,
   empty bookings and empty blockedDates, and the scout would stop suppressing nights Dan is
   already shooting. The same repository had already learned this in `PrepResultsDecoder`, which
   gates on `minimumVersion...supportedVersion` and carries a comment that an exact match gate
   "was the brittle pattern that broke the results reader when its version bumped (#132)". The
-  fix was never generalised to the second decoder, which is L30 in the same codebase)
+  fix was never generalized to the second decoder, which is L30 in the same codebase)
 
 - **L258. A consumer that acknowledges work by DELETING the record makes an absent record mean
   both "consumed successfully" and "never written"**, so the producer can never detect a handoff
@@ -9590,18 +9606,18 @@ for reference; L6 was reviewed and deliberately not adopted.
   with nobody involved)
   SHORT: A job on a sparse schedule whose only remedy is running it again needs an automatic re-attempt in the same period, or one failure costs the interval.
 
-- **L369. A lock that serialises heavy work must be scoped to the RESOURCE it protects, never to the
+- **L369. A lock that serializes heavy work must be scoped to the RESOURCE it protects, never to the
   project that created it, because another project on the same machine does the same heavy work and
   cannot take a lock it has never heard of.** A per-repo lock over a machine-wide resource reads as
   protection while protecting only against itself. Measured 2026-09-02 (overture#3478): Overture
-  serialises its Swift suite through one machine-wide file lock, so two Overture runs can never
+  serializes its Swift suite through one machine-wide file lock, so two Overture runs can never
   collide, and while a Phase 0 control measurement was being taken PostRoll launched
   `pytest -n auto` from another checkout, spawned 13 workers and took the Mac from load 4.03 to
   69.51. The lock was working perfectly and was irrelevant. This is the PREVENTION half of L364,
   which covers only how to notice a dirty machine, and it applies wherever several projects share
   one Mac: the lock belongs outside any checkout and every project doing that class of work has to
   take it.
-  SHORT: A lock serialising heavy work must be scoped to the RESOURCE it protects, never the project that created it, since another project cannot take it.
+  SHORT: A lock serializing heavy work must be scoped to the RESOURCE it protects, never the project that created it, since another project cannot take it.
 
 - **L372. A script that changes its own working directory must capture its own location BEFORE the cd,
   because a path re-derived from `$0` afterwards is relative to where the script was INVOKED from
@@ -9624,7 +9640,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   (PostRoll#1262, 2026-09-03: a recorder was scheduled at 09:00 "two hours after the sweep's
   own 07:00", and the last six scheduled runs of that sweep actually started at 11:55, 11:57,
   12:21 and 14:50, so the recorder ran hours BEFORE the thing it was written to follow, every
-  day. The behaviour degraded quietly, the record simply stayed a day behind, and what was
+  day. The behavior degraded quietly, the record simply stayed a day behind, and what was
   actually wrong was a confident sentence beside a cron that the next person would reason
   from, which is L316 and L244 in a different costume.)
   SHORT: A scheduled job's DECLARED time is not when it runs, so two scheduled jobs must never be ordered by clock arithmetic between their crons.
@@ -9679,7 +9695,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   directory used as a mutex, a lease against a flag, a transaction against a hand rolled guard)
   routinely differ in what happens when their HOLDER DIES, because some are released by the kernel
   and some need cleanup that nobody runs after a crash, so swapping one for the other ships a
-  regression no test that does not crash can see.** Name the crash behaviour of BOTH before the
+  regression no test that does not crash can see.** Name the crash behavior of BOTH before the
   swap, and prove it by killing a holder rather than by reading the docs. (overture#3571,
   2026-09-05: three Mac apps share one build machine, and Downbeat's runner asserts in a comment
   that its lock "is shared with Overture deliberately" while `xcodebuild-tests.lock` appears
@@ -9693,10 +9709,10 @@ for reference; L6 was reviewed and deliberately not adopted.
   stuck lock in front of the next run for half an hour, in exchange for a tidier estate. Ovation
   took both locks instead, by the mechanism each one uses, in a fixed order)
   SHORT: Two primitives giving the same visible exclusion differ in what happens when their HOLDER DIES, so swapping one for the other ships a regression.
-- **L600. A lock guarding a job the platform RETRIES must let the retry recognise its dead
+- **L600. A lock guarding a job the platform RETRIES must let the retry recognize its dead
   predecessor, because a retry arrives seconds after the kill carrying the same event identity, and
   a lock that can only expire by deadline refuses the platform's own recovery while reading as
-  correct behaviour.** Stamp the lock with the event identity, so a holder carrying the retry's own
+  correct behavior.** Stamp the lock with the event identity, so a holder carrying the retry's own
   identity is proven dead: the platform only retries after the previous attempt has ended.
   (bidspoke#1181, 2026-09-05: Cloudflare terminated the hourly archive invocation three times in
   ten days, each shown in analytics as one `clientDisconnected` invocation with CPU far under the
@@ -9704,7 +9720,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   Every retry read the dead run's lock as a live holder with nine minutes of deadline left,
   recorded `skipped-locked`, and the hours waited a full cadence for the deadline rule. Two of the
   three were never alerted because archive alerts were muted at the time)
-  SHORT: A lock guarding a job the platform RETRIES must let the retry recognise its dead predecessor, which arrives seconds later with the same event identity.
+  SHORT: A lock guarding a job the platform RETRIES must let the retry recognize its dead predecessor, which arrives seconds later with the same event identity.
 - **L617. An operation that keeps its progress in an on disk resumable state (a git rebase or
   merge, a migration runner, a batch cursor) leaves that state behind when its process is killed,
   and the leftover reads as HEALTHY to every check that examines content, because the queue is
@@ -9737,7 +9753,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   different reason, and the first thing it did was find it)
   SHORT: A one time import between two systems that both stay live is a snapshot, so the check proving they still agree ships in the same change.
 
-- **L620. When replicating a system's behaviour, enumerate its inputs from what it ACTUALLY
+- **L620. When replicating a system's behavior, enumerate its inputs from what it ACTUALLY
   consults at decision time, never from the upstream source those inputs are supposed to come
   from.** The ones maintained by hand inside the incumbent have no source anybody thinks to list,
   so they are the ones that get missed, and the replica looks complete because every input that
@@ -9758,13 +9774,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   turned out to be cheap, since Slate's existing `bookable` flag already expresses exactly that
   exclusion and the fix is a data correction rather than a new field: the entire cost was in not
   knowing the input existed, which is the point)
-  SHORT: When replicating a system's behaviour, enumerate its inputs from what it ACTUALLY consults, never from the upstream source they should come from.
+  SHORT: When replicating a system's behavior, enumerate its inputs from what it ACTUALLY consults, never from the upstream source they should come from.
 
 - **L423. Configuration INSTALLED into the platform (a launch agent, a cron entry, a systemd unit,
   a git hook, a shell alias) is a COPY, so changing its definition in the source changes nothing on
   any machine until that machine re-runs the installer, and nothing reports a machine still running
   the old copy.** Record what each machine actually has installed and compare it against what the
-  current source would write, rather than assuming a definition change has travelled.
+  current source would write, rather than assuming a definition change has traveled.
   (claude-config#328. On 2026-09-07 the shared config tool's catch up timer was shortened from
   weekly to daily because a weekly job could not bound a drift that appeared daily. The change
   landed in the source, was committed and pushed, and both Macs pulled it within minutes, so every
@@ -10281,17 +10297,17 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 - **L747. An idempotency key must identify one attempt at one operation, never inputs a person
   can legitimately repeat (who, what, when), because every external id derived from it is reused
-  by the repeat, so a cancelled earlier attempt's leftover meets the next genuine request as a
+  by the repeat, so a canceled earlier attempt's leftover meets the next genuine request as a
   duplicate or a refusal.** The key is chosen for crash safety, where reuse is the point: a retry
   of the SAME attempt must adopt what the first one made. Built from the person and the slot
   instead, it also matches a fresh attempt after a cancel, and the platform's tombstone of the
-  first (a cancelled calendar event, a voided invoice, a deleted message) answers for the second.
+  first (a canceled calendar event, a voided invoice, a deleted message) answers for the second.
   Bounding how many fresh ids a create will try only moves the refusal to the Nth repeat.
   (slate#3291, 2026-10-05: a lead's booking key is bucket, start, email, phone and lead id, and
-  the calendar event id is derived from it plus the advisor, so booking and cancelling one slot
+  the calendar event id is derived from it plus the advisor, so booking and canceling one slot
   with one advisor three times leaves the fourth booking refused by #3217's three fresh id limit
   on a slot that is free; the reroute live proof met it at 02:45 UTC by repeating one identity.)
-  SHORT: Scope an idempotency key to one attempt, never to inputs a person can repeat, or a cancelled earlier attempt's derived id refuses the next real one.
+  SHORT: Scope an idempotency key to one attempt, never to inputs a person can repeat, or a canceled earlier attempt's derived id refuses the next real one.
 
 - **L748. Coordination held in a serverless instance's memory (a lock, a queue, a debounce, a
   dedup set) coordinates only the requests that land on that one instance, so under real load,
@@ -10356,7 +10372,7 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Parallel branches can reuse a migration version, and the second is skipped as applied; check versions before applying, and fail CI on a duplicate.
 - **L836. Before closing a pull request as already contained in main, check that its CURRENT head is an ancestor of a merged pull request's head, because a merged PR that says it carried the branch names the head as it was then, and any commit pushed after that is lost when the branch is closed.** (pivot#499, 2026-10-31)
   SHORT: Close a PR as contained in main only if its CURRENT head is inside a merged PR; one that says it carried the branch names an older head.
-- **L852. A call the caller stops waiting for is not cancelled and may still land, so whenever it takes a lock, lease, claim or reservation, the give up path must release what the late answer shows was taken, or the thing taken must expire before the work it guards does. Otherwise the abandoned call holds the very thing every retry needs, and each retry is refused for as long as it lives.** (bidspoke#3630, 2026-11-12)
+- **L852. A call the caller stops waiting for is not canceled and may still land, so whenever it takes a lock, lease, claim or reservation, the give up path must release what the late answer shows was taken, or the thing taken must expire before the work it guards does. Otherwise the abandoned call holds the very thing every retry needs, and each retry is refused for as long as it lives.** (bidspoke#3630, 2026-11-12)
   SHORT: A call you stop waiting for may still land, so release the lock, lease or claim its late answer took, or have it expire before the work it guards.
 ## Test speed
 
@@ -10395,13 +10411,13 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   the network fails, the assertion passes, and four tests wait 10 to 308 seconds per run)
   SHORT: A test that can only pass by REACHING a real service is either an integration test or one with a missing seam, and pays a timeout to prove nothing.
 
-- **L292. A subsumption sweep (which tests are strictly weaker than a neighbour, which titles are
+- **L292. A subsumption sweep (which tests are strictly weaker than a neighbor, which titles are
   duplicated) is worth running even when it finds nothing, and when it does find a deletion, name
   which surviving test covers each deleted assertion.** A clean sweep is not wasted: it is what
   licenses spending the whole speed effort on the pipeline instead of the tests, and in eight of
   nine repos that is where the time was. A deletion without a named survivor is coverage removed
   on a promise.
-  (2026-08-29 audit: PET found weak tests standing beside strictly stronger neighbours and the
+  (2026-08-29 audit: PET found weak tests standing beside strictly stronger neighbors and the
   same auth-gate tests copied into six files; Bidspoke's 400 file sweep, Slate's 499, NurseDex's
   226, and the sweeps at Downbeat, PostRoll and Overture all came back clean. Bidspoke's first
   pass had CLAIMED the sweep without doing it, which the second pass caught)
@@ -10486,7 +10502,7 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
 
 - **L433. Work a runner SPLITS across parallel workers must be self contained per unit, because the
   split is chosen at run time from measured cost and moves between runs, so a unit that reads what
-  its neighbour set up passes until the day the two land in different workers.** It then fails by
+  its neighbor set up passes until the day the two land in different workers.** It then fails by
   DYING rather than by failing, and a worker that dies reports no verdict at all, which reads as
   nothing wrong unless something counts the verdicts.
   (claude-config#333, 2026-09-07: a suite section was added that read a variable the section above
@@ -10496,7 +10512,7 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   moved from run to run, and three separate theories were measured and disproved before the run log
   was read far enough to find the unbound variable message. The suite's own count guard is the only
   reason it was caught at all, which is L288 working; nothing catches the cause)
-  SHORT: Work a runner SPLITS across parallel workers must be self contained per unit, because the split moves between runs and neighbours land elsewhere.
+  SHORT: Work a runner SPLITS across parallel workers must be self contained per unit, because the split moves between runs and neighbors land elsewhere.
 
 - **L672. A probe running in a DIFFERENT JS realm from the page (a browser extension's isolated
   world, a devtools evaluation, a sandboxed frame) cannot see the page's own globals or a
@@ -10741,7 +10757,7 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   the whole pipeline.** The walk can come back with the opposite answer (a deploy gated on
   nothing, so the post-merge runs are signals after the fact, and whether production should ship
   before its sweep finishes is a product decision for its own issue), and that answer has to be
-  written down too, or someone optimises the main-push jobs on the belief that they hold the
+  written down too, or someone optimizes the main-push jobs on the belief that they hold the
   deploy.
   (Bidspoke, 2026-08-29: the first pass timed every PR job to the second and never timed Deploy's
   Verify job, 250 serial seconds every deploy waits on. NurseDex: merge-to-live is one minute and
@@ -10817,7 +10833,7 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   short circuiting pipelines against 322 present since 7c16c15, so every run failed. A change
   that day genuinely added two such pipelines to a new file, the suite correctly caught them, and
   in the run list that real failure and the stale one were one line apart and indistinguishable.
-  Nearest neighbours are L314, which is CI that has stopped rather than CI that always fails, and
+  Nearest neighbors are L314, which is CI that has stopped rather than CI that always fails, and
   L179 on a superseded run answering for the wrong revision.)
   SHORT: A build left red for a known unrelated reason stops being a signal for everything else, so fix or quarantine it rather than working alongside it.
 
@@ -10825,8 +10841,8 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   only job and is a crash part way through a writing one, so decide cancellation per workflow
   by what it WRITES (a database, a commit, an external call), never by sweeping one rule across
   every file.** The sweep is tempting because the cost argument is identical for all of them and
-  the damage is visible in none of them: a cancelled read only run costs a re-run, and a
-  cancelled write leaves a partial one that nothing reports. Nearest neighbours are L301, the
+  the damage is visible in none of them: a canceled read only run costs a re-run, and a
+  canceled write leaves a partial one that nothing reports. Nearest neighbors are L301, the
   same work done twice per event, and L307, a job priced in the slots it holds, both of which
   are about paying twice and neither of which sees the hazard.
   (project-enrollment-tracker#1420, 2026-09-10: 16 of 20 workflows carried no
@@ -10837,7 +10853,7 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   pushes to main, and on the backfill, cleanup and restore workflows, which write to the
   database. `daily-build.yml` already models the right answer, a group with
   `cancel-in-progress: false` and a comment saying why)
-  SHORT: A concurrency rule cancelling a superseded run saves a read only job and crashes a writing one, so decide per workflow by what it WRITES.
+  SHORT: A concurrency rule canceling a superseded run saves a read only job and crashes a writing one, so decide per workflow by what it WRITES.
 
 - **L380. Two build or test invocations that share an output or cache directory share no work
   unless every setting that keys that output also matches, so a differing configuration, flag or
@@ -10846,12 +10862,12 @@ Read alongside L524 (an injectable sleep from day one), L284 (every seam set or 
   The shared path is the part everybody checks, because it is visible in the command line, and
   the keying is the part nobody checks, because it lives in the build settings. Docker build
   args, NODE_ENV on a webpack or Next cache, Gradle and ccache all behave this way. Nearest
-  neighbour is L303, which is a declared cache that restores and saves nothing; this one is two
+  neighbor is L303, which is a declared cache that restores and saves nothing; this one is two
   invocations nobody ever cached, believed to be sharing.
   (PostRoll#1242, 2026-09-03: swift.yml's three xcodebuild calls share -derivedDataPath, and a
   comment plus the docstring of test_every_xcodebuild_in_the_job_shares_one_derived_data_path
   both recorded that the test step therefore reuses the app build. The app build is forced to
-  Release with whole module optimisation and the test build resolves to Debug with
+  Release with whole module optimization and the test build resolves to Debug with
   POSTROLL_TESTS set, so they share nothing. Measured on run 33760431737: 0 individual file
   compile tasks in the Release build against 541 in the test step and 235 more for the same 229
   app files in the GUI step, so the app source is compiled three times in one job while the

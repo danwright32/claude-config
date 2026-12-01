@@ -191,6 +191,203 @@ printf '%s\n' "$out" | grep 'redtest-prune' | grep -q 'whole output not kept: CH
   && check "#1788 set empty, nothing is kept and the line says so" ok \
   || check "#1788 set empty, nothing is kept and the line says so" "out=$out"
 
+# 3d. A failed mod test's line names the tests that failed, and what each printed reaches the run's
+#     own output, never only a file on the machine that ran it (#3924). The stub prints the engine's
+#     own format, read from a failing copy of the manual steps mod on Claude Code 2.1.332: a (fail)
+#     row with its message indented under it, passing rows around it, and the totals last. The
+#     passing rows come first and their names say "refused", as the manual steps mod's do, so a
+#     reason read from words alone would name passing tests and never the failing one.
+FAKE3D="$TMPROOT/claude-3d"
+cat > "$FAKE3D" <<'STUB'
+#!/bin/bash
+[ "$1" = --version ] && { echo "2.1.291 (Claude Code)"; exit 0; }
+pass_rows(){ for i in $(seq 1 "$1"); do printf '(pass) %s > row %s is refused when it should be [0.%sms]\n' "$2" "$i" "$i"; done; }
+fail_rows(){ for i in $(seq 1 "$1"); do printf '(fail) %s > failing test %s [1.00ms]\n  AssertionError: the message of failing test %s\n' "$2" "$i" "$i"; done; }
+case "$1 $2" in
+  "plugin validate") echo 'Validation passed' ;;
+  "plugin test") case "$3" in
+      *redtest-named*)
+        printf '\ntests/card.test.ts:\n'; pass_rows 3 card
+        printf '\ntests/typed.test.ts:\n'; pass_rows 40 typed
+        printf '(fail) typedCommands, the cost of a long reply > a run of spaces costs what it cost before [52.10ms]\n'
+        printf '  AssertionError: expect(received).toBeLessThan()\n  \n  Expected: < 1.25\n  Received: 1.37\n'
+        pass_rows 200 more
+        printf '\ntests/waiting.test.ts:\n'; pass_rows 30 waiting
+        printf '\n 272 pass\n 1 fail\nRan 273 tests across 3 files. [12.63s]\n'; exit 1 ;;
+      *redtest-flood*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 5 a
+        printf '(fail) a > the first failing test [1.00ms]\n  AssertionError: the first message\n'
+        for i in $(seq 1 2000); do printf '  flood line %s of the first failure\n' "$i"; done
+        pass_rows 5 b
+        printf '(fail) a > the second failing test [2.00ms]\n  AssertionError: the second message\n'
+        for i in $(seq 1 2000); do printf '  flood line %s of the second failure\n' "$i"; done
+        printf '\n 10 pass\n 2 fail\nRan 12 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-four*)
+        printf '\ntests/four.test.ts:\n'; pass_rows 2 four; fail_rows 4 four
+        printf '\n 2 pass\n 4 fail\nRan 6 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-five*)
+        printf '\ntests/five.test.ts:\n'; fail_rows 5 five
+        printf '\n 0 pass\n 5 fail\nRan 5 tests across 1 file. [1.00s]\n'; exit 1 ;;
+      *redtest-zero*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 2 zero; printf '\n 2 pass\n 0 fail\n'; exit 1 ;;
+      *redtest-byte*)
+        printf '\ntests/a.test.ts:\n(fail) byte > a test printing a byte that is not UTF-8 [1.00ms]\n  Received: \377\n'
+        printf '\n 0 pass\n 1 fail\n'; exit 1 ;;
+      *redtest-rowbyte*)
+        printf '\ntests/a.test.ts:\n(fail) rowbyte > a test named with \377 in it [1.00ms]\n  AssertionError: the first message\n'
+        printf '(fail) rowbyte > the test after it [2.00ms]\n  AssertionError: the second message\n'
+        printf '\n 0 pass\n 2 fail\n'; exit 1 ;;
+      *redtest-silent*) exit 139 ;;
+      *redtest-killed*) pass_rows 3 killed; exit 137 ;;
+      *redtest-between*)
+        printf '\ntests/a.test.ts:\n'; pass_rows 3 between
+        printf '\ntests/b.test.ts:\nerror: Cannot find module "./gone" from "tests/b.test.ts"\n'; exit 1 ;;
+    esac; printf ' 1 pass\n 0 fail\n' ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$FAKE3D"
+M3D="$TMPROOT/m3d"; mkmod "$M3D" redtest-named; printf 'x\n' > "$M3D/redtest-named/hooks/a.test.ts"
+mkmod "$M3D" redtest-flood; printf 'x\n' > "$M3D/redtest-flood/hooks/a.test.ts"; mkmod "$M3D" zz-fine
+mkmod "$M3D" redtest-four; printf 'x\n' > "$M3D/redtest-four/hooks/a.test.ts"
+mkmod "$M3D" redtest-between; printf 'x\n' > "$M3D/redtest-between/hooks/a.test.ts"
+mkmod "$M3D" redtest-five; printf 'x\n' > "$M3D/redtest-five/hooks/a.test.ts"
+mkmod "$M3D" redtest-zero; printf 'x\n' > "$M3D/redtest-zero/hooks/a.test.ts"
+mkmod "$M3D" redtest-killed; printf 'x\n' > "$M3D/redtest-killed/hooks/a.test.ts"
+mkmod "$M3D" redtest-silent; printf 'x\n' > "$M3D/redtest-silent/hooks/a.test.ts"
+K3D="$TMPROOT/kept-3d"
+out="$(CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3D" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#3924 a failed mod test still fails the run" ok || check "#3924 a failed mod test still fails the run" "exit=$code out=$out"
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-named failed claude plugin test')"
+case "$line" in
+  *"(fail) typedCommands, the cost of a long reply > a run of spaces costs what it cost before"*) check "#3924 the failure line names the test that failed" ok ;;
+  *) check "#3924 the failure line names the test that failed" "line=$line" ;;
+esac
+case "$line" in
+  *"(pass)"*) check "#3924 and names no test that passed" "line=$line" ;;
+  *) check "#3924 and names no test that passed" ok ;;
+esac
+# Four failing tests: the line names the first three, counts the one left over, and ends with the
+# runner's count of failures; their messages are for the lines under it.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-four failed claude plugin test')"
+for want in '(fail) four > failing test 1 [1.00ms];(fail) four > failing test 2 [1.00ms];(fail) four > failing test 3 [1.00ms]' \
+  '; and 1 more failing test' '; 4 fail'; do
+  case "$line" in
+    *"$want"*) check "#3924 four failing tests: the failure line holds: $want" ok ;;
+    *) check "#3924 four failing tests: the failure line holds: $want" "line=$line" ;;
+  esac
+done
+case "$line" in
+  *"failing test 4"*|*AssertionError*) check "#3924 and holds neither the fourth row nor any message" "line=$line" ;;
+  *) check "#3924 and holds neither the fourth row nor any message" ok ;;
+esac
+case "$line" in
+  *"; and 1 more failing test; 4 fail"*) check "#3924 one test left over is said in the singular" ok ;;
+  *) check "#3924 one test left over is said in the singular" "line=$line" ;;
+esac
+case "$(printf '%s\n' "$out" | grep 'check-mods: redtest-five failed claude plugin test')" in
+  *"; and 2 more failing tests; 5 fail"*) check "#3924 and two in the plural" ok ;;
+  *) check "#3924 and two in the plural" "out=$out" ;;
+esac
+# An error between tests prints no (fail) row, so the line falls back to the lines naming a failure,
+# and a passing row named "refused" is still never one of them.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-between failed claude plugin test')"
+case "$line" in
+  *'error: Cannot find module "./gone"'*) check "#3924 with no (fail) row the failure line names the error" ok ;;
+  *) check "#3924 with no (fail) row the failure line names the error" "line=$line" ;;
+esac
+case "$line" in
+  *"(pass)"*) check "#3924 and names no test that passed though their names say refused" "line=$line" ;;
+  *) check "#3924 and names no test that passed though their names say refused" ok ;;
+esac
+# A run that exits 1 while its count says 0 fail: the count is no reason, so the line gives the exit
+# code rather than reading as nothing failed.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-zero failed claude plugin test')"
+case "$line" in
+  *"plugin test: 0 fail"*) check "#3924 a count of 0 fail is never the reason, the exit code is" "line=$line" ;;
+  *"exit 1"*) check "#3924 a count of 0 fail is never the reason, the exit code is" ok ;;
+  *) check "#3924 a count of 0 fail is never the reason, the exit code is" "line=$line" ;;
+esac
+# A run killed after printing only passing rows: the line gives the exit code, and its last output
+# is never a passing row.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-killed failed claude plugin test')"
+case "$line" in
+  *"(pass)"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" "line=$line" ;;
+  *"exit 137"*"passing rows"*) check "#3924 a run killed after passing rows gives its exit code and no passing row" ok ;;
+  *) check "#3924 a run killed after passing rows gives its exit code and no passing row" "line=$line" ;;
+esac
+# A run that printed nothing at all is never said to have printed passing rows.
+line="$(printf '%s\n' "$out" | grep 'check-mods: redtest-silent failed claude plugin test')"
+case "$line" in
+  *"passing"*) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" "line=$line" ;;
+  *"exit 139"*"printed nothing"*) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" ok ;;
+  *) check "#3924 a run that printed nothing gives its exit code and says it printed nothing" "line=$line" ;;
+esac
+# Every line check-mods prints about the mod after its failure line, up to the next mod's.
+detail_of(){   # $1 = mod name -> the lines printed under its failure line
+  printf '%s\n' "$out" | LC_ALL=C awk -v m="check-mods: $1 failed claude plugin test" '
+    index($0, m) == 1 && !done { on = 1; next }
+    on && /^check-mods: [^ ]/ { on = 0; done = 1 }
+    on { print }'
+}
+d="$(detail_of redtest-named)"
+for want in 'tests/typed.test.ts:' 'AssertionError: expect(received).toBeLessThan()' 'Expected: < 1.25' 'Received: 1.37' ' 1 fail'; do
+  printf '%s\n' "$d" | grep -qF -- "$want" \
+    && check "#3924 what the failed test printed reaches the run's output: $want" ok \
+    || check "#3924 what the failed test printed reaches the run's output: $want" "detail=$d; out=$out"
+done
+printf '%s\n' "$d" | grep -q '(pass)\|tests/card.test.ts:\|tests/waiting.test.ts:' \
+  && check "#3924 while no passing row, and no file with nothing failing in it, is printed" "detail=$d" \
+  || check "#3924 while no passing row, and no file with nothing failing in it, is printed" ok
+# A failure printing thousands of lines is cut to a size the runner's own report can carry
+# (HOOK_TESTS_FAIL_DETAIL_MAX lines for a whole failing suite, run-all-tests.sh), keeping each
+# failing test's row and the start of its message, and saying where the rest is.
+d="$(detail_of redtest-flood)"
+n3d="$(printf '%s\n' "$d" | grep -c .)"
+runner_max="$(sed -n 's/^FAIL_DETAIL_MAX="\${HOOK_TESTS_FAIL_DETAIL_MAX:-\([0-9]*\)}"$/\1/p' "$ROOT/payload/hooks/run-all-tests.sh")"
+[ -n "$runner_max" ] && [ "$n3d" -le $((runner_max / 2)) ] \
+  && check "#3924 a flood of output is cut to half the runner's report at most ($n3d lines of $runner_max)" ok \
+  || check "#3924 a flood of output is cut to half the runner's report at most ($n3d lines of ${runner_max:-an unread number})" "detail=$(printf '%s\n' "$d" | head -n 60)"
+for want in '(fail) a > the first failing test' 'AssertionError: the first message' '(fail) a > the second failing test' 'AssertionError: the second message' ' 2 fail'; do
+  printf '%s\n' "$d" | grep -qF -- "$want" \
+    && check "#3924 and the cut keeps: $want" ok \
+    || check "#3924 and the cut keeps: $want" "detail=$(printf '%s\n' "$d" | head -n 60)"
+done
+p="$(kept_path redtest-flood)"
+printf '%s\n' "$d" | grep -q "not shown here; its line above says where the whole output is" && [ -n "$p" ] && grep -q 'flood line 2000 of the second failure' "$p" \
+  && check "#3924 and says the rest is in the kept file, which holds all of it" ok \
+  || check "#3924 and says the rest is in the kept file, which holds all of it" "kept=$p; detail=$(printf '%s\n' "$d" | tail -n 5)"
+printf '%s\n' "$out" | grep -q '^check-mods: zz-fine ok' \
+  && check "#3924 and the mod that passed is still said after them" ok \
+  || check "#3924 and the mod that passed is still said after them" "out=$(printf '%s\n' "$out" | tail -n 8)"
+# A test printing a byte that is not valid UTF-8, run on its own and in a UTF-8 locale, as on a Mac,
+# where the system awk stops at such a byte. Where awk does not stop at it, the case passes with or
+# without its fix, and the helper's measure of awk prints UNMEASURED.
+. "$ROOT/payload/hooks/lib/test_bad_byte_locale.sh" || check "#3924 lib/test_bad_byte_locale.sh loads" "it is missing"
+M3U="$TMPROOT/m3u"; mkmod "$M3U" redtest-byte; printf 'x\n' > "$M3U/redtest-byte/hooks/a.test.ts"
+bad_byte_measured awk "#3924 a failed mod test printing a byte that is not UTF-8" || true
+out="$(LC_ALL="$(bad_byte_locale)" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3U" 2>&1)"; code=$?
+d="$(detail_of redtest-byte)"
+[ "$code" -eq 1 ] && printf '%s\n' "$d" | grep -qF '(fail) byte > a test printing a byte that is not UTF-8' && printf '%s\n' "$d" | grep -qF ' 1 fail' \
+  && check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" ok \
+  || check "#3924 a test printing a byte that is not UTF-8 still has its row and totals printed" "exit=$code detail=$d"
+# The same byte in a failing test's name must not cut the failure line short: the Mac's paste stops
+# at it under a UTF-8 locale, dropping every later row. The locale comes from LANG, as in a Mac's
+# Terminal, because a locale set in reason()'s own shell and not exported reaches its commands only
+# when the caller already exported LC_ALL. The helper measures no paste, so this case measures it,
+# and says UNMEASURED where paste does not stop at the byte.
+BB_LOC="$(bad_byte_locale)"
+case "$(printf 'a\377b\nc\n' | env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" paste -sd';' -)" in
+  *';c') echo "SUITE-PART-UNMEASURED #3924 a failing test named with a byte that is not UTF-8: paste under $BB_LOC did not stop at such a byte on this machine, so this case could not show the fault" ;;
+esac
+M3V="$TMPROOT/m3v"; mkmod "$M3V" redtest-rowbyte; printf 'x\n' > "$M3V/redtest-rowbyte/hooks/a.test.ts"
+out="$(env -u LC_ALL -u LC_CTYPE LANG="$BB_LOC" CHECK_MODS_FAILURE_OUTPUT="$K3D" CLAUDE_BIN="$FAKE3D" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M3V" 2>&1)"; code=$?
+line="$(printf '%s\n' "$out" | grep -a 'check-mods: redtest-rowbyte failed claude plugin test')"
+case "$line" in
+  *" in it [1.00ms];(fail) rowbyte > the test after it [2.00ms]; 2 fail"*) check "#3924 a failing test named with a byte that is not UTF-8 keeps the rest of the failure line" ok ;;
+  *) check "#3924 a failing test named with a byte that is not UTF-8 keeps the rest of the failure line" "exit=$code line=$line" ;;
+esac
+
 # 3b. Every mod ships its own tsconfig.json (Dan, 2026-10-04, after #638): one without it gets the
 #     copy Claude Code generates, which the sync then sends up as a local edit.
 M3B="$TMPROOT/m3b"; mkmod "$M3B" bare-mod; rm "$M3B/bare-mod/tsconfig.json"; mkmod "$M3B" dressed

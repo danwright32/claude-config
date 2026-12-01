@@ -1454,8 +1454,61 @@ rendered file lives:
   the renderer, the head and the table, and each Mac's copy is a function of its own installed
   rules. It needs one thing from the sync, the file named in the mirror's exclusions so a send does
   not publish it and an apply does not delete it. Dan chose this shape on 2026-11-25 ("Each Mac
-  writes its own (Recommended)"). The sync step is not in this change and comes to him before it
-  merges, so today the type is rendered by hand where it is wanted and nothing installs it.
+  writes its own (Recommended)").
+
+The sync step writes the type at every apply and every send, rather than as an install somebody
+runs, because an installed copy goes on being believed after its source has moved (L423): the
+watcher sends on each change to a rule file, so the type follows the rules within one send. It
+reads the renderer and the rules installed on that Mac, never the payload's, so two Macs whose
+rules differ hold types that differ. It writes only when the result differs and through a
+temporary file outside the mirrored trees, since the watcher sends on any change under `agents/`
+and a rewrite on every send would never settle.
+
+The exclusion is one path in `WRITTEN_HERE`, and three things about it were chosen. It holds on
+the receiving side: the mirror deletes on a Mac whatever the payload lacks, so the protection is
+the list read where the apply runs, never something derived from what the payload carries (the
+suite pulls twice, because the second pull is the one that exposes a protection derived that way).
+It names its tree, where an anchored entry of `COMMON_EXCLUDES` is written once for every mirrored
+tree and would also leave out a file of the same name in `hooks/` or `commands/`. And the file is
+not content in the test for whether a tree holds anything (`tree_holds_files`): otherwise a fresh
+Mac whose agents folder held only the written type would read as holding agents, and its send
+would mirror that folder over the shared one and clear every agent there (#627). The sync's own
+`.gitignore`, the second line the other per Mac files have, does not name the file; that is left
+to Dan.
+
+The guard (`hooks/builder-project-rules-gate.sh`) ships in the same change, so the type never
+runs without it. It holds on the edit tools, where the decision said "first edit", and judges
+each edit by the checkout that edit lands in, so a builder that read the main checkout's file and
+then edits in a worktree is sent to the worktree's own copy: the main checkout can be far behind
+the branch the worktree was cut from. What counts as a read is the agent's own transcript holding
+a Read tool call on that file with a result that is not an error, through the one reader of an
+agent's calls (`lib/agent-overrides.py`), which the hand back check also asks. Where it cannot
+tell whether a builder read the file it refuses. A payload it cannot parse is refused too when
+its text names an agent, because it cannot know that no builder is calling and the stricter
+answer needs no exemption from failing closed; a payload naming no agent is the main session's
+and passes at the first line. The one case let through with a notice is a subagent whose payload
+parses and whose type neither the payload nor the record beside its transcript gives, because
+holding every such agent on no evidence would stop the session's other work. Its Python starts
+isolated (`python3 -I`), because the folder a hook is started in can be the project being edited,
+and a file there named like a module the check imports (`json.py`, `shlex.py`, a folder named
+`importlib`) would otherwise be loaded in place of the standard one: it would run inside the check
+and could pass a builder that had read nothing, or hold every subagent. The suite plants each.
+The two libraries the check calls start Python plainly (one cleans a payload holding a lone
+surrogate escape, one writes the notice), so the check leaves the folder it was started in before
+it calls either, and holds an agent's edit where it cannot leave. A transcript the payload names
+by a relative path is still read against that folder, which the check takes from where the hook
+really is: a `PWD` handed down in the environment is believed only as a full path to that folder.
+Where it is not one (bash keeps whatever it was given in a folder that has been removed, and a
+relative spelling in one that exists), such a transcript is not found and a builder's edit in a
+project that has the file is held. The same holds where a full path cannot be compared with that
+folder, because a parent of it cannot be searched. No other transcript is read in place of the
+one not found, since the one beside the parent's can be a different file, and a subagent whose
+payload gives no type is held there too, whatever it edits: the record that would give its type
+lies beside that transcript, so the type is not known to be missing. A relative path that cannot
+be placed is read under `/dev/null`, and the check asks only whether the path it reads starts
+with `/dev/null/`, so a payload that gives a full path that starts so is held the same way; each
+refusal is worded to be true of both. A full path that names a place under `/dev/null` by any
+other spelling does not start so, and is read as any other full path is.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.
