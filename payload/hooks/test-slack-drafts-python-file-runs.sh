@@ -1319,6 +1319,23 @@ h_run "bash -- '-send*.sh'"
 allowed "#3600 that pattern in quotes, which the shell hands on as written, names no file and passes"
 h_run "bash -send*.sh calm3600.sh"
 allowed "#3600 that pattern where the shell still reads its options is not read as a file"
+# zsh's source takes no option, so a first word that starts with a dash is the file there, and a
+# pattern in that place is filled in like any other (measured with stand in scripts: zsh ran the
+# file the pattern names, and bash refused the word as an option).
+h_pair "a dash named script sourced by a pattern with no -- in front" "source -send*.sh" "source -cal*.sh"
+h_pair "that pattern with no -- sourced with a dot" ". -send*.sh" ". -cal*.sh"
+h_pair "the sourced pattern spelled with a question mark" "source -sends3600.s?" "source -calm3600.s?"
+h_pair "the sourced pattern spelled with a bracket" "source -sends3600.s[h]" "source -calm3600.s[h]"
+h_pair "the sourced pattern spelled with braces" "source -sends3600.{sh,sh}" "source -calm3600.{sh,sh}"
+h_pair "the question mark spelling sourced with a dot" ". -sends3600.s?" ". -calm3600.s?"
+h_pair "the bracket spelling sourced with a dot" ". -sends3600.s[h]" ". -calm3600.s[h]"
+h_pair "the braces spelling sourced with a dot" ". -sends3600.{sh,sh}" ". -calm3600.{sh,sh}"
+mkdir -p "$H/sub3600" "$H/subcalm3600"
+cp "$IP/post.sh" "$H/sub3600/-go.sh"
+cp "$IP/calm.sh" "$H/subcalm3600/-go.sh"
+h_pair "that pattern sourced in a folder the command moves to" "cd sub3600 && source -g*.sh" "cd subcalm3600 && source -g*.sh"
+h_run "source '-send*.sh'"
+allowed "#3600 that sourced pattern in quotes, which the shell hands on as written, names no file and passes"
 
 # A refusal claims a post only where the gate saw the command run what posts. python3 runs the file
 # PYTHONSTARTUP names only when it is given -i and nothing to run, and imports a warning class's

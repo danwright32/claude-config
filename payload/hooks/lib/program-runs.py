@@ -1328,11 +1328,12 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             pattern names in bash and zsh (measured 2026-12-01), and no pattern there was
             read. The shell fills the pattern in before the builtin starts; the first match is
             the file it reads and the rest its arguments, and every match is read (read), so
-            more is read than runs. The pattern is the first word, or the one after --, where
-            a name that starts with a dash can stand, and it is expanded as one handed to any
-            other program is (patterned)."""
+            more is read than runs. The pattern is the first word, or the one after --, and it
+            is expanded as one handed to any other program is (patterned). A name that starts
+            with a dash can stand in either place: zsh's source reads no option, so it ran the
+            file `source -pos*.sh` names (measured), which bash refuses as an option."""
             at = 2 if len(words) > 2 and words[1] == "--" else 1
-            more, unread = self.patterned([words[0], words[at]], d, False, at == 2)
+            more, unread = self.patterned([words[0], words[at]], d, False, True)
             if unread:
                 return unread
             for found in more[1:] if more[1:] != [words[at]] else ():
