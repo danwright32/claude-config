@@ -29,11 +29,12 @@
 #   brf_calls <the hook copy> <its state> <a folder to work in> <the name of the gate's override>
 #       hands the copy calls that hold the word push and prints a line for each, a verdict and
 #       what the call is with a tab between. The verdict is "ok" where the copy answered as the
-#       gate does with the file whole, taking for a push only what is one (a command that is no
-#       push passes with nothing said, a push in another spelling is refused, naming the file)
-#       and for its override only one the command itself carries (in the description alone, or
-#       another gate's, the push is refused), and "bad", with what the copy did, where it did
-#       not. With the state whole only the
+#       gate does with the file whole, taking for a push only what is one (a command of one line
+#       that is no push passes with nothing said, a push in another spelling is refused, naming
+#       the file) and for its override only one the command itself carries (in the description
+#       alone, or another gate's, the push is refused), and "bad", with what the copy did, where
+#       it did not. A command of more than one line is held to its text: holding the word push
+#       it is refused, push or not. With the state whole only the
 #       commands that are no push are handed over, as the control: a push there is the judge's.
 #       The last line is "ran" and the number of calls, so a suite can tell a list cut short.
 #       BRF_PATH, where set, is the PATH the copy runs with, for a suite that stands a judge in.
@@ -71,6 +72,9 @@ brf_calls() {
     brf__call refuse "a push after &&" "true && git push" "" "$BRF__WORK"
     brf__call refuse "a push with -C" "git -C $BRF__WORK push" "" "$BRF__WORK/push-folder"
     brf__call refuse "a push on the line of a heredoc opener" "$(printf 'cat <<EOF; git push\nx\nEOF')" "" "$BRF__WORK"
+    brf__call refuse "a push written across a backslash and line break" "$(printf 'git pu\\\nsh')" "" "$BRF__WORK"
+    brf__call refuse "a commit of more than one line whose message holds the word push, where the text decides" "$(printf 'git commit -F - <<EOF\npush later\nEOF')" "" "$BRF__WORK"
+    brf__call pass "a command of two lines whose description alone holds the word push" "$(printf 'echo a\necho b')" "Two lines before the push" "$BRF__WORK"
     brf__call refuse "a push whose description alone holds the override" "git push" "$over=1" "$BRF__WORK"
     brf__call refuse "a push with the override of another gate" "SKIP_ANOTHER_CHECK=1 git push" "" "$BRF__WORK"
     brf__call pass "a push after && with the override in its command" "$over=1 true && git push" "" "$BRF__WORK"

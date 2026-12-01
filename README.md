@@ -5216,8 +5216,10 @@ With that file missing, unreadable, empty or cut short, every gate that uses it 
 names the file, and still honors its own override.
 That includes the test gate, the simplify gate and the public assets check, which let a push
 through, saying so, when the library they cannot load is `lib/push-scope.sh` (#735). Those three
-take for a push there only what they take for one with the file whole, so a command that is not a
-push passes whatever words it holds, and for their override only one the command itself carries.
+ask a command of one line (with no backslash and no heredoc opener) what they ask it with the file
+whole, so one that is not a push passes whatever words it holds, and take for their override only
+one the command itself carries. Any other command may have a second reading, which only the
+gate's one `ps_both_readings` call judges, so it is refused when its text holds the word push.
 The other gates read the call's raw text, as they do when `lib/push-scope.sh` is the file they
 cannot load (#1900): a call whose text holds the word push is refused, and the override counts
 wherever in that text it stands.

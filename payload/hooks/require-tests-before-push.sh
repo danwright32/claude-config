@@ -141,24 +141,25 @@ HOOK_DIR="$TG_DIR"
 { . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
   # This one library refuses where the others here allow: without it a push whose base reads two
   # ways would be judged under one reading alone, with nothing said. A push is refused, naming
-  # the file, and any other command passes. What is a push is asked as it is with the file
-  # whole, of each reading of the command, once the text is cleaned as ps_read_payload cleans
-  # it, and the override is read from the command the same way. A call that cannot be asked is
-  # refused when its text holds the word push: one whose payload does not parse, which has no
-  # command to carry an override, and one read by a lib/push-scope.sh that loaded without what
-  # asks, where the text is all there is to read the override from.
+  # the file, unless the command carries the override, and any other command passes. A command
+  # of one line with no backslash and no heredoc opener has one reading, and ps_is_git_push is
+  # asked of it as it is with the file whole. Any other command may have a reading that only
+  # the one ps_both_readings call judges, which stands below this block, so its text decides,
+  # read across each backslash and line break: holding the word push, it is refused. Where
+  # there is no command to ask (a payload that does not parse, or a lib/push-scope.sh that
+  # loaded without what asks), the text of the whole call decides, the override with it.
   payload="$(cat)"
-  case "$payload" in *push*) ;; *) exit 0 ;; esac
-  if declare -F ps_clean_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override >/dev/null; then
+  cmd=""
+  if declare -F ps_clean_payload ps_parse_payload ps_is_git_push ps_has_override >/dev/null; then
     payload="$(ps_clean_payload "$payload")"
-    ps_both_readings "$payload" 270
-    if cmd="$(ps_parse_payload "$payload" segmented)" && cmd="${cmd%%$'\x1f'*}" && [ -n "$cmd" ]; then
-      ps_is_git_push "$cmd" || exit 0
-      ! ps_has_override "$cmd" SKIP_TEST_CHECK || exit 0
-    fi
-  else
-    case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; esac
+    cmd="$(ps_parse_payload "$payload" raw)" && cmd="${cmd%%$'\x1f'*}" || cmd=""
   fi
+  case "$cmd" in
+    '') case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; *push*) ;; *) exit 0 ;; esac ;;
+    *$'\n'*|*'\'*|*'<<'*) case "${cmd//\\$'\n'/}" in *push*) ;; *) exit 0 ;; esac ;;
+    *) ps_is_git_push "$cmd" || exit 0 ;;
+  esac
+  [ -z "$cmd" ] || ! ps_has_override "$cmd" SKIP_TEST_CHECK || exit 0
   echo "BLOCKED: require-tests-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Put the file back by copying payload/hooks/lib/two-base-readings.sh over it from the clone claude-sync runs from (~/claude-config-sync). A claude-sync pull can leave it as it is, since it takes a file missing or changed on this Mac for an edit made here. For this one command: SKIP_TEST_CHECK=1 <the same command>" >&2
   exit 2
 }
