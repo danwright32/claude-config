@@ -1379,7 +1379,19 @@ says "#3600 a file PYTHONSTARTUP names before python3 -i, which runs it, is refu
 h_run "PYTHONSTARTUP=startup3600.py python3 quiet.py"
 read_refused "#3600 a file PYTHONSTARTUP names before python3 given a script stays refused"
 says "#3600 and that refusal says the check could not be made, since python3 runs no startup file there" "could not check"
-says "#3600 and says when python3 runs that file" "only where it is started with -i and nothing else to run"
+says "#3600 and says when python3 runs that file" "only where it starts as an interactive session with nothing else to run (given -i, or on a terminal)"
+says "#3600 and says what the gate does not check" "does not check whether anything this command starts is a python3 started that way"
+# A dash alone in the script's place is python3's input, so nothing to run: `python3 -i -` ran the
+# startup file (measured).
+h_run "PYTHONSTARTUP=startup3600.py python3 -i -"
+says "#3600 a file PYTHONSTARTUP names before python3 -i and a lone dash is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONSTARTUP=calmstart3600.py python3 -i -"
+allowed "#3600 the same where the startup file posts nothing passes"
+h_run "export PYTHONSTARTUP=startup3600.py; python3 -i"
+read_refused "#3600 a PYTHONSTARTUP file exported before python3 -i stays refused"
+says "#3600 and that refusal says the gate does not look at what later commands start" "sets the variable for the commands after it, and the gate does not look at what they start"
+h_run "export PYTHONSTARTUP=calmstart3600.py; python3 -i"
+allowed "#3600 the same export where the startup file posts nothing passes"
 h_run "PYTHONSTARTUP=startup3600.py python3 -i quiet.py"
 says "#3600 the same before python3 given -i and a script says the check could not be made" "could not check"
 h_run "PYTHONSTARTUP=startnoext3600 mytool3600 go"
@@ -1392,6 +1404,18 @@ says "#3600 and that refusal says the check could not be made, since python3 doe
 says "#3600 and says where python3 looks" "never in the folder the command runs in"
 h_run "PYTHONWARNINGS=error::herecalm.Loud python3 quiet.py"
 allowed "#3600 the same where that module posts nothing passes"
+# An empty entry in PYTHONPATH is the folder the command runs in, and python3 imported the module
+# from there (measured), so with one the module beside the command is one PYTHONPATH names.
+h_run "PYTHONPATH=onpath: PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 a PYTHONWARNINGS module beside the command, with an empty entry last in PYTHONPATH, is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=:onpath PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 the same with the empty entry first is refused as a post" "REFUSED: this command posts"
+h_run "export PYTHONPATH=onpath:; PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 the same with that PYTHONPATH exported first is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath: PYTHONWARNINGS=error::herecalm.Loud python3 quiet.py"
+allowed "#3600 the same where the module beside the command posts nothing passes"
+h_run "PYTHONPATH= PYTHONWARNINGS=error::herewarn.Loud python3 quiet.py"
+says "#3600 an empty PYTHONPATH names no folder, so that module says the check could not be made" "REFUSED: the gate could not check"
 # The note on a dash named file says where the word stood: a package a launcher runs is handed
 # every word after it, and none of them followed --, a lone dash or a script.
 mkdir -p "$H/optfx3600"

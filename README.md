@@ -6609,10 +6609,14 @@ one for each filter of its comma separated list, and `PYTHONSTARTUP` names a fil
 runs first: both are read wherever a command sets one or adds to one with `+=`, whatever
 program it runs (`py_env_loads`, beside the reading of `NODE_OPTIONS`; the wrapper starts the
 gate for either name), and a value the gate cannot work out is refused as unread where typed.
+Not read, as the same spellings in front of `NODE_OPTIONS` are not: one set through
+`builtin export` or behind an array assignment (`arr[0]=1 PYTHONWARNINGS=...`), and a module
+found only through a `PYTHONPATH` set by `declare -x`, `typeset -x` or `readonly`.
 A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
-file anywhere but in front of a `python3` given `-i` and nothing to run, and a `PYTHONWARNINGS`
-module that stands only in the folder the command runs in, are refused as a check that could
-not be made. And a file whose name starts with a dash is read where the
+file anywhere but in front of a `python3` given `-i` and nothing to run (a dash alone, its
+input, is nothing to run), and a `PYTHONWARNINGS` module that stands only in the folder the
+command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), are refused
+as a check that could not be made. And a file whose name starts with a dash is read where the
 program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
 after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,
 `bash - -post.sh`, `ruby -- -post.rb` and a script that runs the file it is handed, handed

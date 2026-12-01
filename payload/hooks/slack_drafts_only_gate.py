@@ -6150,11 +6150,15 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             self.exported = self.py_path(value, d)
         here = os.path.abspath(d or os.getcwd())
         if value is not None:
-            path = self.py_path(value, d)
+            path, raw = self.py_path(value, d), value
         elif self.exported is not None:
-            path = self.exported
+            path, raw = self.exported, self.sh_var("PYTHONPATH")
         else:
-            path = self.py_path(os.environ.get("PYTHONPATH", ""), d)
+            raw = os.environ.get("PYTHONPATH", "")
+            path = self.py_path(raw, d)
+        # An empty entry in PYTHONPATH is the folder the command runs in, which py_path leaves out
+        # (py_only_beside in lib/py-file-runs.py, claude-config#3600).
+        empty = bool(raw) and "" in raw.split(os.pathsep)
         interp = next((w for w in words[:3] if PY_RUNTIME.match(os.path.basename(w))), None)
         # plain: the interpreter is the command itself (run by name, or by its path, which the shell
         # words call a "direct" wrapper), as written, past only reserved words and assignments: not
@@ -6167,7 +6171,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             while typed and (typed[0] in self.sw.RESERVED or SH_ASSIGN_LIKE.match(typed[0].lstrip("\"'"))):
                 typed = typed[1:]
             plain = typed[:1] == [interp] and not PY_ENV_CHANGE.search(whole or "")
-        saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain}
+        saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain,
+                                           "empty": empty}
         # An export read inside a script this command runs in its own shell ends with that shell; one
         # read inside a sourced script (`source`, `.`) really exports into the caller, so it is kept
         # (claude-config#2409).
