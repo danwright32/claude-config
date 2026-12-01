@@ -8,7 +8,8 @@
 // Exit codes, each its own outcome so the app can tell them apart:
 //   0  the board was written and the run found no problem
 //   3  the board was written, with the problems this run found recorded in it
-//   1  the board could not be written (or the run failed), so the last one stands
+//   1  the board could not be written (or the run failed, or the helper's own code could not be
+//      loaded), so the last one stands
 //   2  refused before anything was read: arguments that cannot be used, or a board version this
 //      helper does not write
 //   4  refused: this node cannot run TypeScript
@@ -20,8 +21,9 @@ const write = text => process.stderr.write(`board helper: ${text}\n`)
 // The app keeps this helper's error output in a log, and a sign in is written nowhere but the
 // keychain. So everything said goes through `say`, which replaces each line that holds a sign in
 // with a sentence saying so. The check is the core's own, and a node too old to run TypeScript
-// cannot load the core: the two refusals made before it is loaded are written as they are, from
-// this file's own words, the node's version and path, and the name of an environment variable.
+// cannot load the core: what is said before the core is loaded, or when it cannot be, is written
+// as it is, from this file's own words, the node's version and path, the name of an environment
+// variable and the error code of the failed load.
 let signInIn
 const WITHHELD = shape => `a line was withheld because it held a sign in (${shape})`
 const say = text => {
