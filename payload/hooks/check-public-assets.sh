@@ -68,8 +68,10 @@ did_not_run() {
 
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it this
+# gate judges as before, and that refusal keeps its first line and names the file.
 # shellcheck source=lib/merge-refusal-words.sh
-. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || did_not_run "refusal words library (lib/merge-refusal-words.sh) missing"
+. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || true
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's

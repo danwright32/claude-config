@@ -503,6 +503,46 @@ esac
 if [ -z "$(cat "$U_ROOT/err" 2>/dev/null)" ]; then ok
 else no "#3908 with lib/merge-refusal-words.sh not loaded, nothing is written on standard error (got: $(cat "$U_ROOT/err"))"; fi
 
+# That file decides nothing, so a gate carries on without it: a push it would refuse for the merge
+# is refused in the same first line, and any other push is judged exactly as with the file there.
+# A gate that stopped, or let the push through unjudged, for a file of words would be a gate
+# switched off by it.
+gate_run() {   # $1 = a hooks folder  $2 = a work tree : check-style-guide.sh on a push there; sets G_RC and G_ERR
+  local pay
+  pay="$(python3 -c 'import json, sys; print(json.dumps({"session_id": "s", "cwd": sys.argv[1], "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}))' "$2")"
+  G_ERR="$(cd "$2" && printf '%s' "$pay" | env "HOME=$TMPROOT/home" "PATH=$PATH_BASE" bash "$1/check-style-guide.sh" 2>&1 >/dev/null)"; G_RC=$?
+}
+NOWORDS="$TMPROOT/nowords"; mkdir -p "$NOWORDS"
+cp "$DIR/check-style-guide.sh" "$NOWORDS/" && cp -R "$DIR/lib" "$NOWORDS/lib" && rm -f "$NOWORDS/lib/merge-refusal-words.sh"
+fresh w02 s_u01
+gate_run "$DIR" "$U_W"; with_rc="$G_RC"; with_err="$G_ERR"
+case "$with_rc:$with_err" in
+  2:"PUSH BLOCKED: This checkout does not merge as git merges"*) ok ;;
+  *) no "#3908 fixture: check-style-guide.sh was meant to refuse a push whose merge a driver changed (exit $with_rc, said: ${with_err:0:300})" ;;
+esac
+gate_run "$NOWORDS" "$U_W"
+if [ "$G_RC" = 2 ] && [ -n "$G_ERR" ] && [ "$(sed -n 1p <<< "$G_ERR")" = "$(sed -n 1p <<< "$with_err")" ]; then ok
+else no "#3908 a gate with lib/merge-refusal-words.sh gone refuses that push in the same first line (exit $G_RC, said: ${G_ERR:0:300})"; fi
+case "$G_ERR" in
+  *"lib/merge-refusal-words.sh, which says it, is not loaded."*) ok ;;
+  *) no "#3908 a gate with lib/merge-refusal-words.sh gone names that file in the refusal (said: ${G_ERR:0:300})" ;;
+esac
+gate_run "$DIR" "$T/work"; with_rc="$G_RC"; with_err="$G_ERR"
+gate_run "$NOWORDS" "$T/work"
+if [ "$G_RC" = "$with_rc" ] && [ "$G_ERR" = "$with_err" ]; then ok
+else no "#3908 a gate with lib/merge-refusal-words.sh gone judges a push with nothing set as it does with the file there (exit $with_rc with it and $G_RC without; said without: ${G_ERR:0:300})"; fi
+# Every file that calls ps_set_apart loads the file of words, and loads it as one it carries on
+# without.
+loaders=0; unloaded=""
+for f in "$DIR"/*.sh "$DIR"/lib/*.sh; do
+  case "${f##*/}" in test-*|push-scope.sh|merge-refusal-words.sh) continue ;; esac
+  grep -q '^[^#]*ps_set_apart "' "$f" || continue
+  loaders=$((loaders+1))
+  grep -q -E '^\. "\$(HOOK_DIR/lib|_PC_LIB)/merge-refusal-words\.sh" 2>/dev/null \|\| true$' "$f" || unloaded="$unloaded ${f##*/}"
+done
+if [ "$loaders" -gt 0 ] && [ -z "$unloaded" ]; then ok
+else no "#3908 every file that calls ps_set_apart loads lib/merge-refusal-words.sh, as a file it carries on without (found $loaders callers; not so:${unloaded:- none})"; fi
+
 # ---- the question as it is put to git ----------------------------------------------------------------
 # A stand in for git, first on PATH, writes down how merge-tree was asked and then asks the real
 # one. What no throwaway repository can show (a file under git's own install folder, for one) is

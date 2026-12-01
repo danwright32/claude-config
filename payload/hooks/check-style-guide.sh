@@ -40,15 +40,10 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: check-style-guide.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_STYLE_CHECK=1 <the same command>" >&2
   exit 2
 }
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it this
+# gate judges as before, and that refusal keeps its first line and names the file.
 # shellcheck source=lib/merge-refusal-words.sh
-{ . "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null && declare -F ps__merged_refusal_rest >/dev/null; } || {
-  # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
-  payload="$(ps_read_payload)"
-  case "$payload" in *SKIP_STYLE_CHECK=1*) exit 0 ;; esac
-  case "$payload" in *push*) ;; *) exit 0 ;; esac
-  echo "BLOCKED: check-style-guide.sh could not load $HOOK_DIR/lib/merge-refusal-words.sh, which says what to do where this checkout does not merge as the repository's objects alone do, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_STYLE_CHECK=1 <the same command>" >&2
-  exit 2
-}
+. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || true
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's

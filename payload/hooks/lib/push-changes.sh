@@ -34,9 +34,9 @@
 # name itself, so that case is this folder.
 _PC_LIB="${BASH_SOURCE[0]%/*}"; [ "$_PC_LIB" != "${BASH_SOURCE[0]}" ] || _PC_LIB=.
 . "$_PC_LIB/this-mac.sh" 2>/dev/null || this_mac_name() { return 1; }
-# What ps_set_apart's refusal says after its first line. A copy that will not load is said to the
-# gate, which answers it as it answers this file missing.
-{ . "$_PC_LIB/merge-refusal-words.sh" 2>/dev/null && declare -F ps__merged_refusal_rest >/dev/null; } || return 1
+# What ps_set_apart's refusal says after its first line. It decides nothing, so without it a gate
+# judges as before, and that refusal keeps its first line and names the file.
+. "$_PC_LIB/merge-refusal-words.sh" 2>/dev/null || true
 
 # Never shown to a judge: generated, locked, minified or binary content, which says nothing about
 # the change and spends the budget. One list for every gate (it was two copies).
