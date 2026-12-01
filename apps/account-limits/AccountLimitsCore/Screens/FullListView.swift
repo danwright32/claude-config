@@ -19,7 +19,7 @@ public enum ListMetrics {
   /// The space above the heading: the settled padding, and a point for the edge line drawn inside the width.
   static let topInset: CGFloat = 13
   /// The heading's one line. Its words are held to this height, because the font's own line is
-  /// taller and differs with the screen's scale, and every row below starts where the heading ends.
+  /// taller and every row below starts where the heading ends.
   static let headingLine: CGFloat = 12
   /// The space under a problem box.
   static let boxGap: CGFloat = 8
