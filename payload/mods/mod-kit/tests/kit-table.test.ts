@@ -363,6 +363,7 @@ const ENTRIES: Entry[] = [
   {"method":"git","input":{"words":["bash","tools/signs-copy.sh","save","draft.txt"]},"want":null},
   {"method":"writes","input":{"command":"bash tools/signs-copy.sh save draft.txt","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"save","path":"/repo/save"},{"word":"draft.txt","path":"/repo/draft.txt"}]}]}},
   {"method":"pipeline","input":{"command":"bash tools/signs-copy.sh save draft.txt","cwd":"/repo","home":""},"want":[{"words":["bash","tools/signs-copy.sh","save","draft.txt"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]},
+  {"method":"pipeline","input":{"command":"./tidy.sh notes.txt","cwd":"/repo","home":""},"want":[{"words":["./tidy.sh","notes.txt"],"folder":"/repo"}]},
   {"method":"commands","input":{"command":"./tidy.sh notes.txt >> notes.txt"},"want":[["./tidy.sh","notes.txt",">>","notes.txt"]]},
   {"method":"git","input":{"words":["./tidy.sh","notes.txt",">>","notes.txt"]},"want":null},
   {"method":"writes","input":{"command":"./tidy.sh notes.txt >> notes.txt","cwd":"/repo","home":""},"want":{"files":[{"word":"notes.txt","path":"/repo/notes.txt"}],"changes":[],"unnamed":[],"runs":[{"what":"a script file run directly","script":"./tidy.sh","path":"/repo/tidy.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],"stdout":[{"word":"notes.txt","path":"/repo/notes.txt"}]}},
@@ -398,8 +399,8 @@ const ask = (e: Entry): unknown => {
 }
 
 describe("the collision guard's table of mod-kit answers", () => {
-  test('holds 367 entries', () => {
-    expect(ENTRIES.length).toBe(367)
+  test('holds 368 entries', () => {
+    expect(ENTRIES.length).toBe(368)
   })
   for (const e of ENTRIES) {
     test(`${e.method} ${JSON.stringify(e.input)}`, () => {

@@ -514,6 +514,7 @@ const KIT = new Map<string, unknown>([
   ["git {\"words\":[\"bash\",\"tools/signs-copy.sh\",\"save\",\"draft.txt\"]}",null],
   ["writes {\"command\":\"bash tools/signs-copy.sh save draft.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"save","path":"/repo/save"},{"word":"draft.txt","path":"/repo/draft.txt"}]}]}],
   ["pipeline {\"command\":\"bash tools/signs-copy.sh save draft.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","save","draft.txt"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]],
+  ["pipeline {\"command\":\"./tidy.sh notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["./tidy.sh","notes.txt"],"folder":"/repo"}]],
   ["commands {\"command\":\"./tidy.sh notes.txt >> notes.txt\"}",[["./tidy.sh","notes.txt",">>","notes.txt"]]],
   ["git {\"words\":[\"./tidy.sh\",\"notes.txt\",\">>\",\"notes.txt\"]}",null],
   ["writes {\"command\":\"./tidy.sh notes.txt >> notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[{"word":"notes.txt","path":"/repo/notes.txt"}],"changes":[],"unnamed":[],"runs":[{"what":"a script file run directly","script":"./tidy.sh","path":"/repo/tidy.sh","args":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],"stdout":[{"word":"notes.txt","path":"/repo/notes.txt"}]}],
@@ -556,7 +557,27 @@ const cutNoun = (noun: string, mod: string) => ({ value: { exitCode: 1, stdout: 
 // The Mac and the model beneath the guard. Everything that gets past it, every question put to the
 // judge, every message sent and every card and toast is recorded.
 const world = (engine: Engine, on: On, o: Opts = {}) => {
-  const w = { o, reached: [] as string[], prompts: [] as { model: string; prompt: string }[], sent: [] as { to: unknown; text: string }[], toasts: [] as string[], cards: [] as Record<string, unknown>[], edits: [] as string[], runs: [] as string[], asks: [] as string[] }
+  // The requests the reader table had no answer for. The guard catches some of a reader's failures
+  // itself and then notes as if the reader had not answered, so the throw that names such a request
+  // can pass unseen. Reading what was noted names it again, and no row passes on a reader that
+  // failed only because the table is short.
+  const tableMisses: string[] = []
+  const noAnswer = (keys: string[]) => new Error(`the reader table has no answer for ${keys.join(', nor for ')}: measure it from mod-kit's reader and add it`)
+  const noted: string[] = []
+  const w = {
+    o,
+    reached: [] as string[],
+    prompts: [] as { model: string; prompt: string }[],
+    sent: [] as { to: unknown; text: string }[],
+    toasts: [] as string[],
+    cards: [] as Record<string, unknown>[],
+    get edits(): string[] {
+      if (tableMisses.length) throw noAnswer(tableMisses)
+      return noted
+    },
+    runs: [] as string[],
+    asks: [] as string[],
+  }
   // Asks of each read that are still to go unanswered (#3673), counted down as they are made.
   const silent = new Map(Object.entries(o.unanswered ?? {}))
   // A reader is named alone ('git'), or with its exact request as the table above keys it, for
@@ -589,7 +610,10 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     }
     if (cmd === '__modkit') {
       const key = `${args[0]} ${args[1]}`
-      if (!KIT.has(key)) throw new Error(`the reader table has no answer for ${key}: measure it from mod-kit's reader and add it`)
+      if (!KIT.has(key)) {
+        tableMisses.push(key)
+        throw noAnswer([key])
+      }
       const out = KIT.get(key)
       return ok(out === null ? '' : JSON.stringify(out))
     }
@@ -665,7 +689,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
   })
   on('ui.log', ($, e) => {
     if (e.text.startsWith('CARD ')) w.cards.push(JSON.parse(e.text.slice(5)))
-    if (e.text.startsWith('EDIT ')) w.edits.push(e.text.slice(5))
+    if (e.text.startsWith('EDIT ')) noted.push(e.text.slice(5))
     return { value: undefined }
   })
   on('clock.after', () => ({ value: undefined }) as never)
