@@ -6124,6 +6124,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             for w in self.words_of(a) if a.strip() else ():
                 if w.startswith("PYTHONPATH="):
                     value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
+        # An assignment the reader left among the words, behind one that adds to a variable
+        # (py_appended in lib/py-file-runs.py, #3600); one adding to PYTHONPATH adds to the session's.
+        for w in words[:self.py_appended(words)]:
+            if w.startswith("PYTHONPATH="):
+                value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
+            elif w.startswith("PYTHONPATH+="):
+                value = self.sh_pythonpath(os.environ.get("PYTHONPATH", "") + w[len("PYTHONPATH+="):], text, d)
         if words and words[0] == "export":
             for w in words[1:]:
                 if w.startswith("PYTHONPATH="):

@@ -6606,9 +6606,10 @@ and input it cannot read is refused as unread. `node -i -e CODE` and `perl -d -e
 their input the same way and are read the same way (`input_after_code` in
 `lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,
 one for each filter of its comma separated list, and `PYTHONSTARTUP` names a file `python3 -i`
-runs first: both are read wherever a command sets one, whatever program it runs
-(`py_env_loads`, beside the reading of `NODE_OPTIONS`), and a value the gate cannot work out is
-refused as unread where typed. And a file whose name starts with a dash is read where the
+runs first: both are read wherever a command sets one or adds to one with `+=`, whatever
+program it runs (`py_env_loads`, beside the reading of `NODE_OPTIONS`; the wrapper starts the
+gate for either name), and a value the gate cannot work out is refused as unread where typed.
+And a file whose name starts with a dash is read where the
 program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
 after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,
 `bash - -post.sh`, `ruby -- -post.rb` and a script that runs the file it is handed, handed

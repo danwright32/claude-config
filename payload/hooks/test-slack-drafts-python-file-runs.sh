@@ -1198,6 +1198,15 @@ h_pair "PYTHONWARNINGS exported before make" "export PYTHONPATH=onpath PYTHONWAR
 h_pair "PYTHONWARNINGS exported before a console script" "export PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud; mytool3600 go" "export PYTHONPATH=onpath PYTHONWARNINGS=error::calmwarn.Loud; mytool3600 go"
 h_pair "PYTHONSTARTUP naming a file with no extension, in front of a console script" "PYTHONSTARTUP=startnoext3600 mytool3600 go" "PYTHONSTARTUP=calmnoext3600 mytool3600 go"
 h_pair "that PYTHONSTARTUP exported before a console script" "export PYTHONSTARTUP=startnoext3600; mytool3600 go" "export PYTHONSTARTUP=calmnoext3600; mytool3600 go"
+# NAME+=value in front of a command is an assignment made for that command, as NAME=value is.
+h_pair "PYTHONWARNINGS added to with += in front of python3" "PYTHONPATH=onpath PYTHONWARNINGS+=error::warnmod.Loud python3 quiet.py" "PYTHONPATH=onpath PYTHONWARNINGS+=error::calmwarn.Loud python3 quiet.py"
+h_pair "that += exported first" "export PYTHONPATH=onpath PYTHONWARNINGS+=,error::warnmod.Loud; python3 quiet.py" "export PYTHONPATH=onpath PYTHONWARNINGS+=,error::calmwarn.Loud; python3 quiet.py"
+h_pair "that += as an assignment, then exported" "PYTHONPATH=onpath; PYTHONWARNINGS+=error::warnmod.Loud; export PYTHONPATH PYTHONWARNINGS; python3 quiet.py" "PYTHONPATH=onpath; PYTHONWARNINGS+=error::calmwarn.Loud; export PYTHONPATH PYTHONWARNINGS; python3 quiet.py"
+h_pair "that += before a shell's -c string" "PYTHONPATH=onpath PYTHONWARNINGS+=error::warnmod.Loud bash -c 'python3 quiet.py'" "PYTHONPATH=onpath PYTHONWARNINGS+=error::calmwarn.Loud bash -c 'python3 quiet.py'"
+h_pair "that += in front of a console script" "PYTHONPATH=onpath PYTHONWARNINGS+=error::warnmod.Loud mytool3600 go" "PYTHONPATH=onpath PYTHONWARNINGS+=error::calmwarn.Loud mytool3600 go"
+h_pair "PYTHONWARNINGS after a word that adds to another variable" "X3600+=1 PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py" "X3600+=1 PYTHONPATH=onpath PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
+h_pair "PYTHONPATH added to with +=, before PYTHONWARNINGS" "PYTHONPATH+=:onpath PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py" "PYTHONPATH+=:onpath PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
+h_pair "PYTHONSTARTUP added to with +=" "PYTHONSTARTUP+=startup3600.py python3 -i" "PYTHONSTARTUP+=calmstart3600.py python3 -i"
 
 # A script whose name starts with a dash, where the program reads no more options of its own.
 h_pair "a shell script named with a leading dash after --" "bash -- -sends3600.sh" "bash -- -calm3600.sh"

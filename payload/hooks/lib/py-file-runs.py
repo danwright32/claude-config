@@ -277,6 +277,9 @@ PY_ENV_LOADERS = {"PYTHONWARNINGS": "import the module of each warning class it 
 # One assignment of either among a command's words, and the builtins whose words are assignments.
 PY_ENV_ASSIGN = re.compile(r"(PYTHONWARNINGS|PYTHONSTARTUP)\+?=(.*)\Z", re.S)
 PY_ENV_SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+# A word that adds to a variable, and one that sets or adds to one (py_appended).
+PY_ENV_ADDS = re.compile(r"[A-Za-z_]\w*\+=")
+PY_ENV_SETS = re.compile(r"[A-Za-z_]\w*\+?=")
 # How a refusal names the code an import comes from where a PYTHONWARNINGS value causes it, as "the
 # -W option given to python3" names it for -W.
 PY_WARNED = "the PYTHONWARNINGS value the command sets"
@@ -886,6 +889,19 @@ def make(py_nodes, unknown_dir):
                 got = self.__dict__["_py_env_warned"] = []
             return got
 
+        @staticmethod
+        def py_appended(words):
+            """How many of a command's first words are assignments made for it that the shared
+            reader left among its words. bash and zsh take `NAME+=value` in front of a command
+            for an assignment, as they take `NAME=value`; the reader takes only the second for
+            one, so from the first word that adds to a variable every word of either form
+            still stands in front of the program."""
+            n = 0
+            if words and PY_ENV_ADDS.match(words[0]):
+                while n < len(words) and PY_ENV_SETS.match(words[n]):
+                    n += 1
+            return n
+
         def py_env_loads(self, text, d, depth):
             """The reason a command that sets PYTHONWARNINGS or PYTHONSTARTUP has python3 load
             something that posts, or None (WHAT RUNS WITHOUT BEING NAMED above,
@@ -914,9 +930,11 @@ def make(py_nodes, unknown_dir):
                 return None
             rest, assigns = self.rest_of(text)
             words = self.words_of(rest)
+            added = self.py_appended(words)
+            before, words = words[:added], words[added:]
             runs = bool(words) and words[0] not in PY_ENV_SETTERS
             # The reader gives each leading assignment on a line of its own, its quotes taken off.
-            pairs = [a for a in assigns.split("\n") if a] + ([] if runs or not words else words[1:])
+            pairs = [a for a in assigns.split("\n") if a] + before + ([] if runs or not words else words[1:])
             mods = list(kept or ())
             for m in filter(None, map(PY_ENV_ASSIGN.match, pairs)):
                 var = m.group(1)
