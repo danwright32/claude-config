@@ -222,9 +222,9 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Three `classic.Stop` hooks (is it
-     live, manual steps, scope modes) and scope modes' `classic.PermissionRequest` hook can refuse
-     and have no catch.
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Two `classic.Stop` hooks (manual
+     steps, scope modes) and scope modes' `classic.PermissionRequest` hook can refuse and have no
+     catch.
      None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
      loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
      answered, so each is a decision of its own and is left to #3655.
@@ -248,6 +248,14 @@ and settles its own surfaces in rounds of its own before it is built.
      the main conversation's included, gets no answer from the catch, so it is shown as it would
      have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
      judges and Dan could have answered. Nothing is allowed there.
+     Is it live's `classic.Stop` hook passes when it is cut, by decision: it holds a turn only for
+     a card or a draft it read as owed, and a block on a guess costs a model turn and could hold a
+     sleeping worker. That is declared on the registration with the fifth catch, the declared pass
+     of mod-kit's `hooks/cutpass.ts`, `.catch(() => cutPasses('why'))`. It answers nothing, which
+     the engine reads as the hook absent, so the turn ends as the hooks beneath decided, asked once
+     (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
+     throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
+     `hold.ts`.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does

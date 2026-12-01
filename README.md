@@ -13583,8 +13583,11 @@ against Claude Code's own list of each mod's tool hooks where Claude Code is ins
 other events can refuse too, and none of them lets a tool call run unjudged. The job watcher's two
 have a catch of their own: cut at a subagent's end, it refuses the stop once and lets the next go
 ahead; cut at a permission prompt, it denies a subagent's prompt for a command it judges and leaves
-every other prompt alone. Four more still have no catch (three at a turn's end, scope modes' at a
-permission prompt) and are left to #3655. The whole
+every other prompt alone. Is it live's hook at a turn's end passes when it is cut, by decision: a
+hold it could not read would cost a model turn on a guess. Its catch says so, the declared pass
+`cutPasses('why')` from mod-kit's `hooks/cutpass.ts`, which answers nothing and so changes nothing
+the hook did before. Three more still have no catch (manual steps' and scope modes' at a turn's
+end, scope modes' at a permission prompt) and are left to #3655. The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 
