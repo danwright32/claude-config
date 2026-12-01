@@ -31,8 +31,10 @@
 # One exception refuses: a push is refused, naming the file, when lib/two-base-readings.sh cannot
 # be loaded whole, since the push would be judged under one reading of its base alone (#3906).
 #
-# Every push it reaches is recorded, override included (claude-config#1075), so whether the cheap
-# judge cries wolf is read from what it did rather than guessed: lib/push-gate-report.py.
+# Every other push it reaches is recorded, override included (claude-config#1075), so whether the
+# cheap judge cries wolf is read from what it did rather than guessed: lib/push-gate-report.py. A
+# push refused for that file is not, nor is an override of that refusal: what writes the record
+# loads after the file.
 
 JUDGE_MODEL="haiku"    # the simplification judgment is coarse (block only on blatant issues), so the
                        # cheap model carries it. Bump to sonnet here if it starts crying wolf: the

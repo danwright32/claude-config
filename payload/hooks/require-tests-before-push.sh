@@ -43,8 +43,9 @@
 # lib/two-base-readings.sh cannot be loaded whole, since the push would be judged under one reading
 # of its base alone (#3906).
 #
-# Every push it reaches is recorded, override included, in the ledger the simplify gate writes too
-# (claude-config#1075, #1077): lib/push-gate-report.py reads it.
+# Every other push it reaches is recorded, override included, in the ledger the simplify gate
+# writes too (claude-config#1075, #1077): lib/push-gate-report.py reads it. A push refused for that
+# file is not, nor is an override of that refusal: what writes the record loads after the file.
 
 JUDGE_MODEL="sonnet"
 JUDGE_TIMEOUT=90       # seconds for the model call
