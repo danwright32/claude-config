@@ -5403,9 +5403,11 @@ export const splitAlias = (value: string): string[] | undefined => {
 // program it finds or which transport that runs one it allows, in lower case: a setting of two
 // parts as written, and one with a middle part (a driver, a tool, a remote, an address) with `*`
 // in that part's place. git runs most of them from commands that are no move (core.fsmonitor on
-// any read of the index), so the program can be a move the guard never reads.
+// any read of the index), so the program can be a move the guard never reads. The tools that run
+// as git commands read theirs from the same settings (git svn, and git lfs, whose settings have
+// two middle parts).
 const PROGRAM_SETTINGS: ReadonlySet<string> = new Set(
-  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs remote.*.url remote.*.pushurl url.*.insteadof url.*.pushinsteadof web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update'.split(
+  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path mergetool.*.layout difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook hook.*.command interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser instaweb.modulepath init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs remote.*.url remote.*.pushurl url.*.insteadof url.*.pushinsteadof help.browser web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update svn.authorsprog lfs.*.path lfs.*.clean lfs.*.smudge'.split(
     ' ',
   ),
 )
