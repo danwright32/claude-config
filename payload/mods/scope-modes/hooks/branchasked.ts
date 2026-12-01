@@ -12,7 +12,7 @@
 // - an answer in Dan's own words is no choice of either answer (chosen answers undefined).
 // Pure but for the commands the caller's `run` carries out.
 
-import { MAX_QUESTION, MAX_QUESTION_ROWS, QUESTION_COLUMNS, askFault, rowsAt } from './mod-kit/shown.ts'
+import { MAX_QUESTION, MAX_QUESTION_ROWS, QUESTION_COLUMNS, askFault, rowsAt, shownFault, unseenIn } from './mod-kit/shown.ts'
 import { STATUS_ARGS, porcelainFiles } from './winddown.ts'
 
 export type Run = (argv: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>
@@ -370,11 +370,11 @@ export type NotDrawn = { fault: string; room: number; any: number }
  * would cut is never asked in part: Dan would be answering what he could not read. The room is said
  * in numbers, so a session need not try lengths to learn whether any reason fits.
  */
-export const notWhole = (d: NotDrawn, still: string): string =>
+export const notWhole = (d: NotDrawn, still: string, way = ''): string =>
   `The question would not reach Dan whole (${d.fault}), so he was not asked and nothing was recorded: ${still}. ${
     d.room > 0
       ? `This reason fits when cut to its first ${d.room} characters${d.any > 0 ? `, and so does any reason of at most ${d.any} characters, whatever its words (a character outside ASCII counting as two)` : ''}.`
-      : 'No reason fits, however short: tell Dan that this question cannot be drawn, and why.'
+      : `No reason fits, however short: tell Dan that this question cannot be drawn, and why.${way && ` ${way}`}`
   }`
 /**
  * The longest reason sure to fit a question drawn here with an empty one, whatever its words,
@@ -391,22 +391,54 @@ const anyRoom = (empty: string, lead: number): number => {
   return Math.max(0, Math.min(least(rows + 1) - lead - 2, MAX_QUESTION - empty.length))
 }
 // A start of the reason that is drawn, every shorter start is too (a row never empties as words are
-// added to it), so the longest one is found by halving.
+// added to it, and text never shortens), so the longest one is found by halving. The whole reason
+// is known not to be drawn.
+const longestStart = (reason: string, isDrawn: (start: string) => boolean): number => {
+  let fits = 0
+  let over = reason.length
+  while (over - fits > 1) {
+    const half = Math.floor((fits + over) / 2)
+    if (isDrawn(reason.slice(0, half))) fits = half
+    else over = half
+  }
+  return fits
+}
 const fitted = <V extends { question: string }>(r: Recommended, variantsOf: (reason: string) => readonly V[], answers: readonly string[]): V | NotDrawn => {
   // A reason is drawn without a space at its end, which a cut can leave there: the space would stand
   // before the full stop and take a column of its own.
   const at = (reason: string) => drawn(variantsOf(reason.trimEnd()), optionsFor(answers, r.recommend))
   const whole = at(r.reason)
   if (!('fault' in whole)) return whole
-  let fits = 0
-  let over = r.reason.length
-  while (over - fits > 1) {
-    const half = Math.floor((fits + over) / 2)
-    if ('fault' in at(r.reason.slice(0, half))) over = half
-    else fits = half
-  }
   const lead = recommends(r.recommend, '').length - 1
-  return { fault: whole.fault, room: fits, any: Math.min(MAX_REASON, Math.max(0, ...variantsOf('').map(v => anyRoom(v.question, lead)))) }
+  return {
+    fault: whole.fault,
+    room: longestStart(r.reason, start => !('fault' in at(start))),
+    any: Math.min(MAX_REASON, Math.max(0, ...variantsOf('').map(v => anyRoom(v.question, lead)))),
+  }
+}
+
+/**
+ * Where Claude Code's dialog cuts a question, in UTF-16 code units (shown.ts, at MAX_QUESTION):
+ * text of this length is drawn whole, and longer text is not.
+ */
+export const DIALOG_CUT = 2000
+
+/**
+ * Why Dan would not read every character of one line of text as it is written, or undefined when
+ * he would: the dialog's check of each text (shownFault) without its two limits of size. That
+ * check judges size before markup, so the line is judged a word at a time, which finds the same
+ * markup: none it refuses holds a space. A backtick is read as a space, so no code span is made
+ * out and what one would hold is judged too, toward refusing.
+ */
+const lineFault = (line: string): string | undefined => {
+  if (line.includes('\n')) return 'it holds a line break'
+  const unseen = unseenIn(line)
+  if (unseen) return `character ${unseen.at} of it is ${unseen.code}, ${unseen.what}`
+  for (const word of line.replaceAll('`', ' ').split(' ')) {
+    const fault = shownFault(word)
+    if (fault !== undefined) return `in its word ${JSON.stringify(word)}, ${fault}`
+  }
+  return undefined
 }
 const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''
@@ -704,10 +736,51 @@ export const readCleanupState = async (run: Run, root: string, branch: string, a
   return { on, exists: await branchHere(git, branch) }
 }
 
+type CleanupDrawn = Drawn<{ opens: { files: string[] } }>
+
+/**
+ * The cleanup question in one sentence, for files whose names leave its lines no room for a reason.
+ * A paragraph is held to the dialog's cut alone, where lines are held to its rows, so it names more
+ * files: a session with that many still has a way to get them committed. It says what opening does
+ * and none of the state lines: neither the folder, the branch it is on, nor whether the new branch
+ * could be read. The reason stands in its parenthesis, behind the answer it is for while that
+ * fits, and alone where those words would put the sentence past the cut: the answer recommended is
+ * then shown by its mark among the answers only. Past the cut with the reason alone, it is not asked.
+ */
+const cleanupSentence = (q: { branch: string; files: readonly string[] } & Recommended, lines: NotDrawn): CleanupDrawn => {
+  const sentence = (said: string) => `Open the branch ${q.branch} to commit ${q.files.join(', ')} (${said})? Winding down lets it start for these files only, and finishes it like any other PR.`
+  const faultOf = (s: string) => lineFault(s) ?? (s.length > DIALOG_CUT ? `it is ${s.length} UTF-16 code units, which the dialog cuts at ${DIALOG_CUT}` : undefined)
+  const alone = (reason: string) => sentence(reason.trimEnd())
+  const asked = (reason: string) => [sentence(`Claude recommends "${q.recommend}": ${reason.trimEnd()}`), alone(reason)].find(s => faultOf(s) === undefined)
+  const question = asked(q.reason)
+  if (question !== undefined) return { question, opens: { files: [...q.files] } }
+  const empty = alone('')
+  return {
+    fault: `${lines.fault}; and as one sentence ${faultOf(alone(q.reason))}`,
+    room: longestStart(q.reason, start => asked(start) !== undefined),
+    // Counted as the refusal says it, a character outside ASCII as two: no character is more code units than that.
+    any: lineFault(empty) === undefined ? Math.max(0, Math.min(MAX_REASON, DIALOG_CUT - empty.length)) : 0,
+  }
+}
+
+/**
+ * What a session is told when the cleanup question is not asked, with the way on where no reason
+ * fits: the files can be left as they are, through the question about the branch their folder is on.
+ */
+export const cleanupRefused = (d: NotDrawn, branch: string, state: CleanupState): string =>
+  notWhole(
+    d,
+    `winding down still refuses the branch ${branch}`,
+    isUnread(state.on)
+      ? ''
+      : `These files can be left uncommitted instead: ask Dan with leave_branch about the branch ${state.on}, which their folder is on, and winding down does not wait on the files his "Leave it as it is" covers.`,
+  )
+
 // Every file is named, never counted, and a question that cannot name them all is not asked: his
 // answer lets a branch carry these files, so it is given only to names he read. `opens` hands the
-// same list back to be recorded.
-export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): Drawn<{ opens: { files: string[] } }> => {
+// same list back to be recorded. Where the names leave the lines no room for any reason, the
+// question is asked in one sentence (cleanupSentence).
+export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): CleanupDrawn => {
   const these = q.files.length === 1 ? 'this file' : 'these files'
   // The new branch is named once, whole, in the question's first line, and pointed at after that.
   const variant = ({ folder: root, cut }: Fit<string>, reason: string) => {
@@ -728,5 +801,7 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     return { question, opens: { files: [...q.files] } }
   }
   // What is recorded is the caller's own path, whichever form of it the question shows.
-  return fitted(q, reason => fitsOf(q.root).map(f => variant(f, reason)), CLEANUP_ANSWERS)
+  const lines = fitted(q, reason => fitsOf(q.root).map(f => variant(f, reason)), CLEANUP_ANSWERS)
+  // A shorter reason the lines take is the session's to pass: the lines show the state read.
+  return 'fault' in lines && lines.room === 0 ? cleanupSentence(q, lines) : lines
 }

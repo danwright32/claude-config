@@ -11875,8 +11875,19 @@ none of those forms are counted, not named, in the branch question and the pull 
 the state line says how many, and "Leave it as it is" says winding down does not wait while this
 session's uncommitted files, not named there, stay at that number or fewer (a sentence of two rows
 at most, so the number of files does not decide whether those two questions are asked). The
-cleanup question names every file, so with more than 5 files of ordinary names it takes a shorter
-reason, and with names past what the dialog shows whole it is not asked. A question the dialog
+cleanup question names every file and counts none. In lines, with the state it read, it takes a
+reason of 80 characters up to 9 files of ordinary names in the main folder and 8 in a worktree
+(5 and 4 where neither its folder's branch nor the new branch could be read), and a shorter
+reason with one file more. Past that it is asked in one sentence, as it was before these
+questions were drawn in lines: the branch, every file, the recommendation and its reason in a
+parenthesis, and that winding down lets the branch start for these files only and finishes it
+like any other PR. That sentence shows none of the state lines and says nothing of "Do not". It
+is held to the 2,000 characters the dialog cuts a question at, about 38 files of ordinary names;
+where naming the recommended answer beside the reason would pass that, the reason stands alone
+and the answer is marked among the answers only. Past the cut with any reason, and where a name
+holds a character or markup Dan would not read as written, the question is not asked, and the
+refusal names `leave_branch` for the branch the folder is on: its answer leaves the files
+uncommitted and ends the wait on them. A question the dialog
 would still not show whole is not asked, and the session is told why, how many characters of its
 reason fit and the length at which any reason fits whatever its words, or that none does (how long
 a reason fits depends on the names' lengths, measured

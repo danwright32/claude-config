@@ -571,6 +571,55 @@ test('open_cleanup_branch tells the session every file Dan agreed to, as the que
   expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files, why: 'the reading belongs in the committed record' }])
 })
 
+// Twenty files of ordinary names: more than the question's lines hold with any reason, and fewer than one sentence does.
+const TWENTY = [READINGS, ...Array.from({ length: 19 }, (_, i) => `payload/mods/scope-modes/tests/more-${i}.test.ts`)]
+const TWENTY_ASKED = `Open the branch chore/readings to commit ${TWENTY.join(', ')} (Claude recommends "Open it": the reading belongs in the committed record)? Winding down lets it start for these files only, and finishes it like any other PR.`
+const wroteTwenty = async ($: $T, clock: { settle: () => Promise<void> }) => {
+  await startWrote($, clock)
+  for (const [i, f] of TWENTY.slice(1).entries()) expect(await call($, edit(`/repo/${f}`, `e${i}`))).toBe('ran')
+  await command($, 'winddown')
+}
+
+test("open_cleanup_branch asks in one sentence naming every file where the files' names leave its lines no room, with the recommended answer first and marked, and records the files it named (#3966)", withDeps, async ($, on) => {
+  const { w, clock } = watched(on, onMainDirty({ ask: 'Open it (Recommended)', dirtyFiles: TWENTY }))
+  await wroteTwenty($ as never, clock)
+  expect(await call($ as never, cleanAsk())).toBe(
+    `Dan agreed: make the branch chore/readings now, with git switch -c chore/readings in /repo, commit only ${TWENTY.join(', ')} on it, and open its PR. Winding down lets it start once, while nothing else is uncommitted.`,
+  )
+  expect(w.asked).toEqual([TWENTY_ASKED])
+  expect(w.askedOptions).toEqual([['Open it (Recommended)', 'Do not']])
+  expect(kept('cleanup')).toEqual([{ root: '/repo', branch: 'chore/readings', files: TWENTY, why: 'the reading belongs in the committed record' }])
+})
+
+test('asleep, the cleanup question in one sentence is noted as it would be asked, its recommendation said once (#3966)', withDeps, async ($, on) => {
+  const { w, clock } = watched(on, onMainDirty({ ask: 'Open it', dirtyFiles: TWENTY }))
+  await wroteTwenty($ as never, clock)
+  w.files[CURRENT] = asleepRecord()
+  await call($ as never, cleanAsk())
+  expect(w.asked).toEqual([])
+  expect(w.appended.map(a => (JSON.parse(a.line) as { questions: string[] }).questions)).toEqual([[TWENTY_ASKED]])
+})
+
+test('open_cleanup_branch asks nothing where even one sentence naming every file would be cut by the dialog, records nothing, and names leave_branch for the branch the folder is on, which then ends the wait on the files (#3966)', withDeps, async ($, on) => {
+  const files = [READINGS, ...Array.from({ length: 59 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`)]
+  const { w, clock } = watched(on, onMainDirty({ ask: 'Open it', dirtyFiles: files }))
+  await startWrote($ as never, clock)
+  for (const [i, f] of files.slice(1).entries()) expect(await call($ as never, edit(`/repo/${f}`, `e${i}`))).toBe('ran')
+  await command($ as never, 'winddown')
+  expect(await call($ as never, cleanAsk())).toMatch(
+    /^The question would not reach Dan whole \(The question: it is \d+ UTF-16 code units, and the dialog shows text whole only up to 1500; and as one sentence it is \d+ UTF-16 code units, which the dialog cuts at 2000\), so he was not asked and nothing was recorded: winding down still refuses the branch chore\/readings\. No reason fits, however short: tell Dan that this question cannot be drawn, and why\. These files can be left uncommitted instead: ask Dan with leave_branch about the branch main, which their folder is on, and winding down does not wait on the files his "Leave it as it is" covers\.$/,
+  )
+  expect(w.asked).toEqual([])
+  expect(kept('cleanup')).toEqual([])
+  expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: there are uncommitted changes \(/)
+  // The way the refusal names is one the session can take: the wait on the files ends with Dan's answer.
+  w.o.ask = 'Leave it as it is'
+  expect(await call($ as never, branchAsk({ branch: 'main', recommend: 'Leave it as it is', reason: 'the readings are not ready to commit' }))).toBe(
+    'Dan chose to leave the branch main in o/r as it is: winding down counts it settled, with 60 files uncommitted that the question counted and did not name: his answer covers no more than 60.',
+  )
+  expect((await stop($ as never)).block).toBeUndefined()
+})
+
 test("open_cleanup_branch takes an answer in Dan's own words as no choice: no branch may start, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
   const { w, clock } = watched(on,onMainDirty({ ask: HIS_WORDS }))
   await startWrote($ as never, clock)

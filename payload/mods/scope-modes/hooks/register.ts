@@ -127,6 +127,7 @@ import {
   chosen,
   cleanupAsked,
   cleanupQuestion,
+  cleanupRefused,
   coversSaid,
   githubBranch,
   isUnread,
@@ -5006,7 +5007,8 @@ const leaveBranch = async ($: EngineInterface, input: Record<string, unknown>): 
 // are unfinished, so work that finishing itself needs committed (a reading a monthly job appended to a
 // committed record, on 2026-10-09) had no way through but Dan turning winding down off. He is asked,
 // with the files git status names in this session's checkout that this session wrote (#1108), the
-// answer the session recommends and its reason for it; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
+// answer the session recommends and its reason for it, in lines that show the state read, or, where the files' names leave
+// those lines no room, in one sentence naming each file; only his "Open it" is recorded, and lets that one branch start by checkout or switch (which
 // carry the changes onto it), once, while nothing else this session wrote is uncommitted. Any other
 // branch is still refused. A name a branch on this Mac already has is refused before he is asked:
 // his "Open it" would have that branch made, and git makes none under a taken name.
@@ -5033,9 +5035,10 @@ const openCleanupBranch = async ($: EngineInterface, input: Record<string, unkno
   const state = asked.state
   const still = `winding down still refuses the branch ${branch}`
   const drawn = cleanupQuestion({ branch, root: t.root, files, state, ...rec })
-  if ('fault' in drawn) return notWhole(drawn, still)
+  if ('fault' in drawn) return cleanupRefused(drawn, branch, state)
   const question = drawn.question
-  const asleep = await askedWhileAsleep($, await sleepNow($), shortQuestion(firstLine(question), rec), still)
+  // Asked in one sentence, the question holds the recommendation already.
+  const asleep = await askedWhileAsleep($, await sleepNow($), question.includes('\n') ? shortQuestion(firstLine(question), rec) : question, still)
   if (asleep) return asleep
   let answer: string
   try {

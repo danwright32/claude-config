@@ -10,8 +10,10 @@ import {
   cleanBranchSaid,
   cleanupAsked,
   cleanupQuestion,
+  cleanupRefused,
   leaveBranchSaid,
   notAnswered,
+  notWhole,
   optionsFor,
   prAnswersSaid,
   prQuestion,
@@ -780,8 +782,10 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     const reason = 'x'.repeat(MAX_REASON)
     const d = branchQuestion({ branch: 'fix-a', repo: 'o/r', state: { ...STATE, uncommitted: many, unpushed: 3, pr: { number: 40, state: 'CLOSED' } }, own: [], recommend: 'Clean it up', reason })
     expect('question' in d && d.question).toContain('- Not committed: 5 files, whose names do not fit in this question.')
-    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 40 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
-    expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units/)
+    // Past the dialog's cut in one sentence too, so in no form of it is every file named.
+    const c = cleanupQuestion({ branch: 'chore/readings', root: '/repo', files: Array.from({ length: 60 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`), state: { on: 'main', exists: false }, recommend: 'Open it', reason })
+    expect('fault' in c && c.fault).toMatch(/^The question: it is \d+ UTF-16 code units, and the dialog shows text whole only up to 1500; and as one sentence it is \d+ UTF-16 code units, which the dialog cuts at 2000$/)
+    expect('fault' in c && [c.room, c.any]).toEqual([0, 0])
   })
 })
 
@@ -789,6 +793,50 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   // The reason every state takes at short and real lengths, and what every state still takes past them.
   const FLOOR: Record<string, number> = { short: 80, real: 80, beyond: 36 }
   const UNREAD_NEW = { unread: 'error: cannot lock ref and some more words of a reason that runs to eighty chars' }
+  const PLACES = [['the main folder', 'main'], ['a worktree', 'worktree']] as const
+  // Where Claude Code's dialog cuts a question, in UTF-16 code units (mod-kit's shown.ts, at MAX_QUESTION).
+  const DIALOG_CUT = 2000
+  const READS: [string, { on: string | { unread: string }; exists: false | { unread: string } }][] = [
+    ['read', { on: 'main', exists: false }],
+    ['the folder not read', { on: LONG_WHY, exists: false }],
+    ['neither read', { on: LONG_WHY, exists: UNREAD_NEW }],
+  ]
+  // The cleanup questions of the grid not drawn with the reason each set of lengths is held to, by
+  // state, place and files: the longest start of that reason each still takes, recommending "Open it"
+  // and then "Do not", 0 where it takes none. With 40 files main's sentence passes the dialog's cut.
+  const NO_REASON = [
+    ['read, the main folder, naming 40', 0, 0],
+    ['read, a worktree, naming 40', 0, 0],
+    ['the folder not read, the main folder, naming 40', 0, 0],
+    ['the folder not read, a worktree, naming 40', 0, 0],
+    ['neither read, the main folder, naming 40', 0, 0],
+    ['neither read, a worktree, naming 40', 0, 0],
+  ] as const
+  const notDrawnSaid = (rows: readonly (readonly [string, number, number])[]) =>
+    rows.flatMap(([state, open, not]) => ([['Open it', open], ['Do not', not]] as const).map(([recommend, room]) => `open_cleanup_branch, ${state}, recommending "${recommend}": ${room ? `a reason of ${room}` : 'no reason'}`))
+  const NOT_AT_FLOOR: Record<string, string[]> = {
+    short: notDrawnSaid([
+      ['read, the main folder, naming 40', 31, 31],
+      ['read, a worktree, naming 40', 31, 31],
+      ['the folder not read, the main folder, naming 10', 46, 47],
+      ['the folder not read, the main folder, naming 40', 31, 31],
+      ['the folder not read, a worktree, naming 10', 46, 47],
+      ['the folder not read, a worktree, naming 40', 31, 31],
+      ['neither read, the main folder, naming 40', 31, 31],
+      ['neither read, a worktree, naming 40', 31, 31],
+    ]),
+    real: notDrawnSaid([['read, the main folder, naming 10', 46, 47], ...NO_REASON.slice(0, 5), ['neither read, a worktree, naming 5', 46, 47], ...NO_REASON.slice(5)]),
+    beyond: notDrawnSaid(NO_REASON),
+  }
+  // At real lengths, with a reason of 80 characters: the form the cleanup question takes at each number of files from 1 to 40.
+  const CLEANUP_FORMS = [
+    'read, the main folder: lines 1 to 9, lines shorter 10, sentence 11 to 38, sentence shorter 39, not asked 40',
+    'read, a worktree: lines 1 to 8, lines shorter 9, sentence 10 to 38, sentence shorter 39, not asked 40',
+    'the folder not read, the main folder: lines 1 to 8, lines shorter 9, sentence 10 to 38, sentence shorter 39, not asked 40',
+    'the folder not read, a worktree: lines 1 to 7, lines shorter 8, sentence 9 to 38, sentence shorter 39, not asked 40',
+    'neither read, the main folder: lines 1 to 5, lines shorter 6, sentence 7 to 38, sentence shorter 39, not asked 40',
+    'neither read, a worktree: lines 1 to 4, lines shorter 5, sentence 6 to 38, sentence shorter 39, not asked 40',
+  ]
   type Ask = [string, (reason: string) => Drawn<unknown>]
   // Every question of the grid for one set of lengths, each as the call that draws it with a reason.
   const asksAt = (l: Lengths): Ask[] => {
@@ -817,22 +865,22 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
         ]),
       ),
     )
-    const reads: [string, { on: string | { unread: string }; exists: false | { unread: string } }][] = [
-      ['read', { on: 'main', exists: false }],
-      ['the folder not read', { on: LONG_WHY, exists: false }],
-      ['neither read', { on: LONG_WHY, exists: UNREAD_NEW }],
-    ]
-    // The cleanup question names every file and counts none, so its states hold the most files it is drawn with at these lengths.
-    const cleanup = reads.flatMap(([title, state]) =>
-      [[OWN_FILE], ownFiles(5)].flatMap(files =>
-        CLEANUP_ANSWERS.map((recommend): Ask => [
-          `open_cleanup_branch, ${title}, naming ${files.length}, recommending "${recommend}"`,
-          reason => cleanupQuestion({ branch: l.branch, root: l.main, files, state, recommend, reason }),
-        ]),
+    // The cleanup question names every file and counts none, so its states run from one file to more than any form of it names.
+    const cleanup = READS.flatMap(([title, state]) =>
+      PLACES.flatMap(([place, root]) =>
+        [[OWN_FILE], ...[5, 10, 20, 40].map(ownFiles)].flatMap(files =>
+          CLEANUP_ANSWERS.map((recommend): Ask => [
+            `open_cleanup_branch, ${title}, ${place}, naming ${files.length}, recommending "${recommend}"`,
+            reason => cleanupQuestion({ branch: l.branch, root: l[root], files, state, recommend, reason }),
+          ]),
+        ),
       ),
     )
     return [...branch, ...pr, ...cleanup]
   }
+  // A question in lines is held to the dialog's rows, and the cleanup question's one sentence to the dialog's cut.
+  const shownWhole = (question: string) => (question.includes('\n') ? rowsAt(question) <= MAX_QUESTION_ROWS : question.length <= DIALOG_CUT)
+  const roomSaid = (d: Drawn<unknown>) => ('question' in d ? 'drawn' : d.room ? `a reason of ${d.room}` : 'no reason')
   // Each drawn with a reason of `n` characters.
   const drawnAt = (l: Lengths, n: number): [string, Drawn<unknown>][] => asksAt(l).map(([title, ask]) => [title, ask(reasonOf(n))])
 
@@ -843,12 +891,12 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   })
 
   for (const l of LENGTHS) {
-    test(`at ${l.title} lengths every state of the three questions is drawn, in the rows the dialog shows, with a reason of ${FLOOR[l.title]} characters`, () => {
+    test(`at ${l.title} lengths every state of the branch and pull request questions is drawn, in the rows the dialog shows, with a reason of ${FLOOR[l.title]} characters, and so is the cleanup question but where it names more files than that reason leaves room for`, () => {
       const all = drawnAt(l, FLOOR[l.title] ?? 0)
       expect(all.length).toBeGreaterThan(700)
       // Named by its title alone: a failing question's own words would bury which state it is.
-      expect(all.filter(([, d]) => !('question' in d)).map(([title]) => title)).toEqual([])
-      expect(all.filter(([, d]) => 'question' in d && rowsAt(d.question) > MAX_QUESTION_ROWS).map(([title]) => title)).toEqual([])
+      expect(all.filter(([, d]) => !('question' in d)).map(([title, d]) => `${title}: ${roomSaid(d)}`)).toEqual(NOT_AT_FLOOR[l.title] ?? ['no list'])
+      expect(all.filter(([, d]) => 'question' in d && !shownWhole(d.question)).map(([title]) => title)).toEqual([])
     })
   }
 
@@ -856,8 +904,135 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     const lengths = ownFiles(40).map(f => f.length)
     expect([ownFiles(5).length, lengths.length, Math.min(...lengths), Math.max(...lengths)]).toEqual([5, 40, 9, 56])
     const many = drawnAt(REAL, 80).filter(([title]) => /, (5|40) files, |, naming 5, /.test(title))
-    expect(['leave_branch', 'leave_pr_open', 'open_cleanup_branch'].map(tool => many.filter(([title]) => title.startsWith(`${tool}, `)).length)).toEqual([280, 112, 6])
-    expect(many.filter(([, d]) => !('question' in d)).map(([title]) => title)).toEqual([])
+    expect(['leave_branch', 'leave_pr_open', 'open_cleanup_branch'].map(tool => many.filter(([title]) => title.startsWith(`${tool}, `)).length)).toEqual([280, 112, 12])
+    expect(many.filter(([, d]) => !('question' in d)).map(([title, d]) => `${title}: ${roomSaid(d)}`)).toEqual((NOT_AT_FLOOR.real ?? []).filter(title => title.includes(', naming 5, ')))
+  })
+
+  test('the grid holds cleanup questions naming 10, 20 and 40 files, in a worktree and in the main folder, in each of its three states', () => {
+    for (const l of LENGTHS)
+      for (const [place] of PLACES)
+        expect([10, 20, 40].map(n => asksAt(l).filter(([title]) => title.startsWith('open_cleanup_branch, ') && title.includes(`, ${place}, naming ${n}, `)).length)).toEqual([6, 6, 6])
+  })
+
+  // The cleanup question as origin/main asks it, in one sentence naming every file, with the
+  // session's reason in its parenthesis: `said` is that reason, alone as on main or behind the answer it is for.
+  const mainSentence = (branch: string, files: readonly string[], said: string) =>
+    `Open the branch ${branch} to commit ${files.join(', ')} (${said})? Winding down lets it start for these files only, and finishes it like any other PR.`
+  // The form each cleanup question takes from 1 file to 40, as runs of file counts: in lines, in
+  // lines with a shorter reason, in main's one sentence, in that sentence with a shorter reason, not asked.
+  const formsOf = (l: Lengths, root: string, state: (typeof READS)[number][1], recommend: string, reason: string): string => {
+    const runs: [string, number, number][] = []
+    for (let n = 1; n <= 40; n++) {
+      const d = cleanupQuestion({ branch: l.branch, root, files: ownFiles(n), state, recommend, reason })
+      const lines = 'question' in d ? d.question.includes('\n') : d.fault.split('; and as one sentence').length === 1
+      const form = `${lines ? 'lines' : 'sentence'}${'question' in d ? '' : d.room ? ' shorter' : ' none'}`.replace('sentence none', 'not asked')
+      const last = runs.at(-1)
+      if (last?.[0] === form) last[2] = n
+      else runs.push([form, n, n])
+    }
+    return runs.map(([form, from, to]) => `${form} ${from === to ? from : `${from} to ${to}`}`).join(', ')
+  }
+
+  test("the cleanup question is asked in main's one sentence from the first file count its lines take no reason at, and not at all only where that sentence passes the dialog's cut", () => {
+    const reason = reasonOf(80)
+    const table = READS.flatMap(([read, state]) => PLACES.map(([place, root]) => `${read}, ${place}: ${formsOf(REAL, REAL[root], state, 'Open it', reason)}`))
+    expect(table).toEqual(CLEANUP_FORMS)
+    // "Do not" is one character shorter than "Open it" in the reason's line and in the sentence, and no boundary moves by it.
+    expect(READS.flatMap(([read, state]) => PLACES.map(([place, root]) => `${read}, ${place}: ${formsOf(REAL, REAL[root], state, 'Do not', reason)}`))).toEqual(CLEANUP_FORMS)
+  })
+
+  test("wherever the cleanup question is not in lines it is main's sentence word for word, or main's sentence is past the dialog's cut and nothing is asked", () => {
+    const faults: string[] = []
+    let sentences = 0
+    let alone = 0
+    let refused = 0
+    for (const l of LENGTHS)
+      for (const [read, state] of READS)
+        for (const [place, root] of PLACES)
+          for (const recommend of CLEANUP_ANSWERS)
+            for (const reason of [reasonOf(1), reasonOf(80), reasonOf(MAX_REASON)])
+              for (let n = 1; n <= 40; n++) {
+                const files = ownFiles(n)
+                const at = `${l.title}, ${read}, ${place}, ${n} files, "${recommend}", a reason of ${reason.length}`
+                const d = cleanupQuestion({ branch: l.branch, root: l[root], files, state, recommend, reason })
+                // Main's own sentence, and the same with the answer the reason is for, which is asked while it fits.
+                const whole = mainSentence(l.branch, files, reason)
+                const named = mainSentence(l.branch, files, `Claude recommends "${recommend}": ${reason}`)
+                // In lines, or refused with a shorter reason that its lines take: not this row's.
+                if ('question' in d ? d.question.includes('\n') : d.fault.split('; and as one sentence').length === 1) continue
+                if ('question' in d) {
+                  sentences++
+                  if (named.length > DIALOG_CUT) alone++
+                  if (d.question !== (named.length <= DIALOG_CUT ? named : whole)) faults.push(`${at}: asked in other words than main's sentence`)
+                  if (d.question.length > DIALOG_CUT) faults.push(`${at}: asked at ${d.question.length} characters, past the cut`)
+                  if (JSON.stringify(d.opens.files) !== JSON.stringify(files)) faults.push(`${at}: hands back other files than it names`)
+                  continue
+                }
+                refused++
+                if (whole.length <= DIALOG_CUT) faults.push(`${at}: not asked, though main's sentence is ${whole.length} characters`)
+                // The numbers of the refusal: the reason cut to the first is asked, one of the second in other words too, and no reason where it says none.
+                const cut = (r: string) => cleanupQuestion({ branch: l.branch, root: l[root], files, state, recommend, reason: r })
+                if (d.room > 0 && !('question' in cut(reason.slice(0, d.room)))) faults.push(`${at}: not asked with the reason cut to ${d.room}`)
+                if (d.room > 0 && 'question' in cut(reason.slice(0, d.room + 1))) faults.push(`${at}: asked with one character more than ${d.room}`)
+                if (d.room > 0 && !('question' in cut('w'.repeat(d.any)))) faults.push(`${at}: not asked with another reason of ${d.any}`)
+                if (d.room === 0 && mainSentence(l.branch, files, 'x').length <= DIALOG_CUT) faults.push(`${at}: no reason is said to fit, and one character does`)
+              }
+    expect(faults).toEqual([])
+    expect([sentences > 1000, alone > 10, refused > 50]).toEqual([true, true, true])
+  })
+
+  test("no cleanup question hands back, to be recorded, a file it did not name, at 1, 5, 6, 10, 20 and 40 files, in lines or in main's sentence", () => {
+    let drawn = 0
+    for (const l of LENGTHS)
+      for (const [read, state] of READS)
+        for (const [place, root] of PLACES)
+          for (const n of [1, 5, 6, 10, 20, 40])
+            for (const reason of [reasonOf(1), reasonOf(80)]) {
+              const files = ownFiles(n)
+              const d = cleanupQuestion({ branch: l.branch, root: l[root], files, state, recommend: 'Open it', reason })
+              if (!('question' in d)) continue
+              drawn++
+              const at = `${l.title}, ${read}, ${place}, ${n} files`
+              // Every name stands whole between the separators the question sets around it.
+              const named = d.opens.files.filter(f => new RegExp(`(: | commit |, )${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, |\\.\n| \\()`).test(d.question))
+              expect(`${at}: ${JSON.stringify(d.opens.files)}`).toBe(`${at}: ${JSON.stringify(files)}`)
+              expect(`${at}: ${named.length} named`).toBe(`${at}: ${n} named`)
+            }
+    expect(drawn).toBeGreaterThan(150)
+  })
+
+  test("main's sentence is asked only where Dan would read every character of it: a file name holding a character he cannot see, markup or a line break is asked about in no form", () => {
+    const state = { on: 'main', exists: false } as const
+    const ask = (odd: string) => cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: [...ownFiles(11), odd], state, recommend: 'Open it', reason: reasonOf(80) })
+    // Twelve ordinary names are asked about in the sentence, so each refusal below is the odd name's.
+    expect('question' in ask('docs/plain.md')).toBe(true)
+    for (const [odd, why] of [
+      [`docs/zero${String.fromCodePoint(0x200b)}width.md`, /and as one sentence character \d+ of it is U\+200B, a zero width space$/],
+      ['docs/a\tb.md', /and as one sentence character \d+ of it is U\+0009, a tab$/],
+      ['docs/<b>.md', /and as one sentence in its word "docs\/<b>\.md", it holds "<b>\.md" /],
+      ['docs/a](b).md', /and as one sentence in its word "docs\/a\]\(b\)\.md", it holds "\]\(b\)\.md" /],
+      ['docs/a]:b.md', /and as one sentence in its word "docs\/a\]:b\.md", it holds "\]:" /],
+      ['docs/a&amp;b.md', /and as one sentence in its word "docs\/a&amp;b\.md", it holds "&amp;" /],
+      // In a code span a surface draws markup as written: here no span is made out, toward refusing.
+      ['docs/`<b`.md', /and as one sentence in its word "<b", it holds "<b" /],
+      ['docs/a\nb.md', /and as one sentence it holds a line break$/],
+    ] as const) {
+      const d = ask(odd)
+      expect(`${JSON.stringify(odd)}: ${'fault' in d && why.test(d.fault) ? 'refused, and why' : JSON.stringify(d)}`).toBe(`${JSON.stringify(odd)}: refused, and why`)
+      expect('fault' in d && [d.room, d.any]).toEqual([0, 0])
+    }
+    // A bracket that opens no link, as a route folder is named, is no markup.
+    expect('question' in ask('app/[id]/page.tsx')).toBe(true)
+  })
+
+  test('a cleanup question asked in no form says so with the way on: the files can be left as they are through leave_branch, for the branch their folder is on', () => {
+    const d = cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: ownFiles(40), state: { on: 'main', exists: false }, recommend: 'Open it', reason: reasonOf(80) })
+    expect('fault' in d && cleanupRefused(d, REAL.branch, { on: 'main', exists: false })).toBe(
+      `The question would not reach Dan whole (The question: it is 2577 UTF-16 code units, and the dialog shows text whole only up to 1500; and as one sentence it is 2081 UTF-16 code units, which the dialog cuts at 2000), so he was not asked and nothing was recorded: winding down still refuses the branch ${REAL.branch}. No reason fits, however short: tell Dan that this question cannot be drawn, and why. These files can be left uncommitted instead: ask Dan with leave_branch about the branch main, which their folder is on, and winding down does not wait on the files his "Leave it as it is" covers.`,
+    )
+    // A refusal that a shorter reason ends names that reason's length and no other way.
+    const shorter = cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: ownFiles(10), state: { on: 'main', exists: false }, recommend: 'Open it', reason: reasonOf(80) })
+    expect('fault' in shorter && shorter.room > 0 && cleanupRefused(shorter, REAL.branch, { on: 'main', exists: false })).toBe('fault' in shorter && notWhole(shorter, `winding down still refuses the branch ${REAL.branch}`))
   })
 
   for (const l of LENGTHS) {
@@ -919,10 +1094,8 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   })
 
   test('past real lengths the branch is named whole and the folder by the end of its path, behind a mark that it is cut', () => {
-    for (const [title, d] of drawnAt(BEYOND, 36)) {
-      const question = 'question' in d ? d.question : ''
-      expect(`${title}: ${question.includes(BEYOND.branch)}`).toBe(`${title}: true`)
-    }
+    // Every question drawn: which are not, at these lengths, is held by the row of every state.
+    for (const [title, d] of drawnAt(BEYOND, 36)) if ('question' in d) expect(`${title}: ${d.question.includes(BEYOND.branch)}`).toBe(`${title}: true`)
     const d = branchQuestion({ branch: BEYOND.branch, repo: BEYOND.repo, state: { here: true, worktree: BEYOND.worktree, uncommitted: [OWN_FILE], unpushed: LONG_WHY, pr: LONG_WHY }, own: [OWN_FILE], recommend: 'Clean it up', reason: reasonOf(36) })
     const shown = /with a worktree at (\S+)\.\n/.exec('question' in d ? d.question : '')?.[1] ?? ''
     expect(shown.startsWith('.../')).toBe(true)

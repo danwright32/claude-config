@@ -1392,11 +1392,30 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   characters), in a worktree and in the main folder, and at the lengths of real names each is
   drawn with a reason of 80 characters. The cleanup question names every file and counts none,
   since its answer lets a branch carry those files, so its room does depend on them. Measured at
-  the lengths of real names: a reason of 80 characters with up to 5 such files; with 6, a reason
-  of 46 where neither its folder's branch nor the new branch was read; with 10 it is drawn, with
-  a reason of 46, only where both were read (2 of its 6 questions); and with 40 the names alone
-  pass the 1,500 characters the dialog shows whole, so it is not asked and the session is told
-  no reason fits.
+  the lengths of real names, in lines: a reason of 80 characters up to 9 such files in the main
+  folder and 8 in a worktree, where both its folder's branch and the new branch were read; up to
+  8 and 7 where the folder's branch was not; up to 5 and 4 where neither was; and with one file
+  more in each, a reason of 46 or 47. From the next file on its lines take no reason at all.
+  Before these questions were drawn in lines the tool asked one sentence naming every file, at any
+  size, and that was the one way to get such files committed while winding down. So from there
+  the question is asked in that sentence (`cleanupSentence`): "Open the branch B to commit
+  <every file> (Claude recommends "Open it": <reason>)? Winding down lets it start for these
+  files only, and finishes it like any other PR." A paragraph is held to the dialog's cut at
+  2,000 characters alone, never to rows, which is what the tool asked before; the 20 rows stand
+  for text of several lines. The sentence keeps the recommendation and its reason (R1) and says
+  what opening does; it says nothing of "Do not" (R2 in part), and it shows the files the tool
+  read and none of the state lines, neither the folder, its branch nor whether the new branch
+  could be read (R3 in part). Where the words naming the recommended answer would put the
+  sentence past the cut, the reason stands alone in the parenthesis, as it did before, and the
+  answer recommended is shown by its mark among the answers only: with a reason of 80 characters
+  that is 38 files of these names. The sentence is asked only where Dan would read every
+  character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
+  time, with no check of size). Past the cut with the reason alone (39 files with a reason of
+  80, 40 with any) it is not asked, since the dialog would cut it and the record would hold
+  names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
+  whose answer leaves the files uncommitted and ends the wait on them. A shorter reason that the
+  lines take is the session's to pass, so the lines, which show the state, are asked wherever
+  they can be.
   Not built: the question reading whose branch it is, so that it could say exactly what winding
   down then does (#4018, which also holds the pull request Dan already chose to leave closed,
   which the question does not read before saying it is reopened and merged first); and an answer
