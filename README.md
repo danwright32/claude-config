@@ -11409,8 +11409,12 @@ eval in front, since the shell reads that text again after filling in its values
 text holding no git move and no git word the guard does not know runs (`eval "git lg"` is held,
 told the guard does not know lg); text `eval` or `rtk err` runs that names git behind a `$'...'`
 word, a command substitution or backquotes is held as text the guard could not read, told to
-write the git command plainly, whether that word starts a command of the text or stands behind a
-further word that runs it (`eval "noglob $(echo git merge x)"`), while `eval "$(ssh-agent -s)"`
+write the command plainly, whether the dollar and its quote sit side by side in the call or come
+together once the shell has taken backslashes away (`eval \$\'git\' merge x`), whether the
+substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
+whether that word starts a command of the text or stands behind a
+further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
+in a command begun with a redirect (`eval ">out git merge x"`), while `eval "$(ssh-agent -s)"`
 and every substitution that names no git run; a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
@@ -11418,12 +11422,19 @@ stands for, through a second alias too, as that command written alone, while a w
 alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git
 command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
 wherever the guard cannot tell what git would take it to mean: a setting given on the command
-(`-c` or `--config-env=` naming an alias, a settings file or git's help, or not written out in
+(`-c` or `--config-env=` naming an alias, a settings file, git's help or a program for git to
+run, or not written out in
 full, a `GIT_CONFIG` variable, `HOME`, `XDG_CONFIG_HOME`), a repository named apart, a folder it
 cannot follow, more than one `-C`, a command before it on
 the line after which git cannot be asked about the word (anything but `cd`, a read and a restore
 of named paths, and also a read that writes a file through a redirect, which may be a file git
-reads its settings from), or git unable to answer; the guard knows every command git 2.51.1
+reads its settings from), or git unable to answer; a `-c` or `--config-env` setting that names a
+program for git to run (`core.fsmonitor`, `core.pager`, `core.editor`, a hooks folder, a helper)
+holds the command whatever its word, git's own included, where the setting names git, holds a
+value the shell fills in, or cannot be read, told to run without it
+(`git -c core.fsmonitor='git merge x' status` lands a merge), while a program written out that
+names no git runs before a word of git's own (`git -c core.pager=cat log`); the guard knows
+every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
 does not know the word; one wrapped more than six deep is held, told to run the git command on
 its own;
