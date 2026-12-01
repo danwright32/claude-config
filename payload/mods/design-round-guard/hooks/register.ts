@@ -535,7 +535,7 @@ const guessAt = async ($: EngineInterface, found: string, folder: string | undef
 // it also carries what to do instead where there is something.
 // `unknown`, on a file handed to a program mod-kit's write reader does not know (#3323), is the
 // reader's own words for why it was read as a writer and what to do, which the refusal says.
-type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string }; unknown?: { why: string; remedy: string } }
+type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true }; unknown?: { why: string; remedy: string } }
 
 // A path without its `.` segments or a trailing slash (`lib/.` and `lib/` are lib), as git lists it.
 const plainPath = (path: string) => path.replace(/\/\.(?=\/|$)/g, '').replace(/(.)\/+$/, '$1')
@@ -881,7 +881,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       held(`it brings in ${files.length} files that may change the look, more than the ${MOVE_FILES_MAX} the guard reads one by one`)
       continue
     }
-    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
+    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said, ...(g.sub === 'merge' ? { merge: true as const } : {}) }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
   }
   return { targets, restores, ...(misplaced === undefined ? {} : { misplaced }) }
 }
@@ -2041,7 +2041,8 @@ type Verdict =
   | { forged: string }
   | { stale: string }
   // `unfollowed` (#2847): `why` is a write the guard could not follow, never an issue or branch it could not tell.
-  | { unsure: string[]; why: string; unfollowed?: true }
+  // `merge` (#3932): a git merge brings one of the files in, which changes only what the refusal says.
+  | { unsure: string[]; why: string; unfollowed?: true; merge?: true }
   // #3279: a git move the guard could not read; with `remedy`, there is a way to run it that it can.
   | { unreadMove: { said: string; why: string; remedy?: string } }
   | { unreadable: { files: string[]; subjects: DesignRoundSubject[]; why: string } }
@@ -2518,12 +2519,14 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
   const missing: DesignRoundSubject[] = []
   const missingTrees: string[] = []
   const unread: string[] = []
+  let merged = false
   for (const [tree, paths] of byTree) {
     const shown = paths.map(p => relTo(p, tree))
     const at = await subjectsIn($, asks, tree)
     if ('why' in at) {
       unsureFiles.push(...shown)
       why ||= at.why
+      merged ||= targets.some(t => t.move?.merge === true && t.path !== undefined && paths.includes(t.path))
       continue
     }
     const { subjects } = at
@@ -2551,7 +2554,7 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
       if (now !== undefined && editWouldNotApply(now, tool, input)) return { stale: relTo(path, tree) }
     }
   }
-  if (unsureFiles.length) return { unsure: unsureFiles, why, ...(unfollowed ? { unfollowed: true as const } : {}) }
+  if (unsureFiles.length) return { unsure: unsureFiles, why, ...(unfollowed ? { unfollowed: true as const } : {}), ...(merged ? { merge: true as const } : {}) }
   // #2294: a call waiting on Dan only for files the guard's own reading found change only logic goes
   // ahead unasked, for judge to record. Anything else waiting, a checkout or issue that could not be
   // read (unsure, above), or a note on what could not be read, keeps the whole call held as before.
@@ -2596,7 +2599,7 @@ const refuse = async ($: EngineInterface, v: Exclude<Verdict, { pass: true }>, c
   if ('unsure' in v) {
     const c = unsureCard(v.unsure, v.unfollowed === true)
     await drawCard($, call.id, c.reason, c.safeWay)
-    return unsure(v.unsure, v.why, v.unfollowed === true)
+    return unsure(v.unsure, v.why, v.unfollowed === true, v.merge === true)
   }
   if ('unreadable' in v) {
     const u = v.unreadable
@@ -2835,7 +2838,7 @@ const previewed = (v: Exclude<Verdict, { pass: true }>): string => {
   if ('forged' in v) return forged(v.forged)
   if ('stale' in v) return stale(v.stale)
   if ('unreadMove' in v) return moveUnread(v.unreadMove.said, v.unreadMove.why, v.unreadMove.remedy)
-  if ('unsure' in v) return unsure(v.unsure, v.why, v.unfollowed === true)
+  if ('unsure' in v) return unsure(v.unsure, v.why, v.unfollowed === true, v.merge === true)
   if ('unreadable' in v) return unreadable(v.unreadable.files, v.unreadable.subjects, v.unreadable.why)
   return checked(v.missing.files, v.missing.subjects, v.missing.unread, v.missing.unrecorded)
 }
