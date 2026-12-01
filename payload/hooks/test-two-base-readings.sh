@@ -213,7 +213,7 @@ answer() {   # <copy> <hook> -> OUT and RC
 }
 # The hooks registered to block, read from the settings beside the hooks folder. Each of them that
 # uses the file refuses a push it cannot judge under each reading, whatever it does with
-# lib/push-scope.sh missing: three of them let a push through there, saying so.
+# lib/push-scope.sh missing, where a gate may let the push through, saying so.
 SETTINGS="$(hook_settings_file "$DIR/..")" || SETTINGS=""
 GATES="$(python3 -c '
 import json, sys
