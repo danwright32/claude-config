@@ -487,6 +487,12 @@ none_case n03 "a merge driver whose keys are in two files" s_n03 "are set in 2 p
 if [ "$(id -u)" != 0 ]; then
   none_case n04 "a merge driver in a settings file that cannot be written" s_n04 "cannot be written from here"
   chmod u+w "$U_ROOT/work/.git" "$U_ROOT/work/.git/config" 2>/dev/null
+  # Git would replace a read only file in a folder it can write, so the reason says what the file
+  # is, not that it cannot be written.
+  s_n09() { gen_keys; gen_attr; chmod a-w .git/config; }
+  none_case n09 "a merge driver in a read only settings file in a folder that can be written" s_n09 "that file is read only"
+  case "$(ask "$U_W" "${U_VARS[@]}")" in *"cannot be written"*) no "#3908 n09: a read only settings file in a folder that can be written is not said to be one that cannot be written" ;; *) ok ;; esac
+  chmod u+w "$U_ROOT/work/.git/config" 2>/dev/null
 fi
 none_case n05 "a merge driver beside one set aside before and never put back" s_n05 "already holds a section merge-off-for-one-push.gen"
 # The settings are read apart at one control character, so a setting that holds it could put a key

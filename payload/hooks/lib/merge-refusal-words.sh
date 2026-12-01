@@ -299,8 +299,12 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     printf '%s\n' "$none $sec.* is set in $f, a link that could not be followed to the file it stands for."
     return 0
   fi
-  if [ ! -w "$target" ] || [ ! -w "${target%/*}" ]; then
-    printf '%s\n' "$none $sec.* is set in $f, and that file, or its folder, cannot be written from here."
+  if [ ! -w "${target%/*}" ]; then
+    printf '%s\n' "$none $sec.* is set in $f, and the folder git would write that file in, ${target%/*}, cannot be written from here."
+    return 0
+  fi
+  if [ ! -w "$target" ]; then
+    printf '%s\n' "$none $sec.* is set in $f, and that file is read only. Git would replace it all the same, and no command is given for a file marked as not to be changed."
     return 0
   fi
   printf '%s\n' "To unset the $what $name for one push, run this. It moves the keys $sec.* to a section name git gives no meaning, in the file that holds them, and deletes nothing:"
