@@ -38,7 +38,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   exit 2
 }
 # shellcheck source=lib/two-base-readings.sh
-{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_base_readings >/dev/null; } || {
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
   # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
   payload="$(ps_read_payload)"
   case "$payload" in *SKIP_GREP_QV_CHECK=1*) exit 0 ;; esac

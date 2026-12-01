@@ -65,7 +65,7 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
 # shellcheck source=lib/two-base-readings.sh
-{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_base_readings >/dev/null; } || fail_open "shared two-base-readings library missing"
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || fail_open "shared two-base-readings library missing"
 # shellcheck source=lib/source-class.sh
 . "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
 # What the push carries, the judge call and the record, shared with the test gate (#1076).

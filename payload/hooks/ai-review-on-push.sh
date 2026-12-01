@@ -132,7 +132,7 @@ did_not_run() {   # $1 = what went wrong, as a clause
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_push_gate_scope >/dev/null; } \
   || did_not_run "could not load lib/merge-target.sh, or lib/push-scope.sh beneath it (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/two-base-readings.sh
-{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_base_readings >/dev/null; } \
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } \
   || did_not_run "could not load lib/two-base-readings.sh (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null \

@@ -446,3 +446,8 @@ ps__refused_aloud() {   # $1 = what the run printed on standard output
   esac
   return 1
 }
+
+# The last function this file defines, and what a hook asks for after sourcing the file: a copy
+# cut short anywhere above this line loads without it. A function added to this file goes above
+# this one: test-two-base-readings.sh fails every hook when another function is the file's last.
+ps_two_readings_whole() { :; }

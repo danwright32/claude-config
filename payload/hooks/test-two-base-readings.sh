@@ -14,8 +14,10 @@
 #      defines is defined in or called from anything the merge helper sources.
 #   2. Every hook that calls one of its functions, itself or through a library it sources, sources
 #      it. Which hooks those are is derived from the tree.
-#   3. Each of those hooks, run with the file missing or with a copy of it that loads and defines
-#      nothing, answers as it answers with lib/push-scope.sh missing, and names the file.
+#   3. Each of those hooks, run with the file missing, with a copy of it that loads and defines
+#      nothing, or with a copy cut where ps_base_readings ends, answers as it answers with
+#      lib/push-scope.sh missing, and names the file. Each asks, on the line that sources the
+#      file, for the last function the file defines.
 # The step budget itself is not measured here.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -168,14 +170,27 @@ case " $THROUGH " in *" push-changes.sh "*) ok ;; *) no "the derivation does not
 # A further copy holds a file of that name that loads and defines nothing, as a copy cut short
 # would. A hook that only asked whether the file loaded would reach its first call into it, end
 # that call on a command the shell cannot find, and go on under one reading with nothing said.
-mkdir -p "$T/gone-two/lib" "$T/gone-scope/lib" "$T/hollow-two/lib" "$T/cwd" "$T/home"
+mkdir -p "$T/gone-two/lib" "$T/gone-scope/lib" "$T/hollow-two/lib" "$T/cut-two/lib" "$T/cwd" "$T/home"
 for f in "$DIR"/lib/*; do
   n="${f##*/}"
   [ "$n" = "$TWO" ] || ln -s "$f" "$T/gone-two/lib/$n"
   [ "$n" = "$TWO" ] || ln -s "$f" "$T/hollow-two/lib/$n"
+  [ "$n" = "$TWO" ] || ln -s "$f" "$T/cut-two/lib/$n"
   [ "$n" = push-scope.sh ] || ln -s "$f" "$T/gone-scope/lib/$n"
 done
 printf '%s\n' '# functions only, and none of them here' > "$T/hollow-two/lib/$TWO"
+# One more copy is the file itself cut where ps_base_readings ends: it loads, it defines the
+# function every hook calls, and it lacks what the file defines below that, which that function
+# calls. A hook that asked only for the function it calls would take such a copy for the file, so
+# each asks for the last function the file defines, whichever that is.
+LAST="$(sed -n 's/^\([a-z_][a-z_0-9]*\)() *{.*$/\1/p' "$DIR/lib/$TWO" | tail -n 1)"
+awk '{ print } /^ps_base_readings\(\) *\{/ { seen = 1 } seen && /^\}$/ { exit }' "$DIR/lib/$TWO" > "$T/cut-two/lib/$TWO"
+cut_holds="$(bash -c '. "$1" 2>/dev/null || exit 0; declare -F ps_base_readings >/dev/null && printf "the call"; declare -F "$2" >/dev/null && printf " and the last"' _ "$T/cut-two/lib/$TWO" "${LAST:-none}")"
+case "${LAST:-ps_base_readings}:$cut_holds" in
+  ps_base_readings:*) no "lib/$TWO defines nothing after ps_base_readings (its last function reads as \"$LAST\"), so no copy of it cut there can be told from the file" ;;
+  *":the call") ok ;;
+  *) no "the copy of lib/$TWO cut where ps_base_readings ends should load, define ps_base_readings and lack the file's last function ($LAST). It holds: ${cut_holds:-nothing}" ;;
+esac
 PAY='{"session_id":"two-base-readings","cwd":"'"$T/cwd"'","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin HEAD","description":"push"}}'
 answer() {   # <copy> <hook> -> OUT and RC
   OUT="$(cd "$T/cwd" && printf '%s' "$PAY" | HOME="$T/home" bash "$T/$1/$2" 2>&1)"; RC=$?
@@ -198,6 +213,17 @@ for h in $USERS; do
   case "$RC:$OUT" in
     "$scope_rc":*"${TWO%.sh}"*) ok ;;
     *) no "$h, handed a push with a lib/$TWO that loads and defines nothing, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
+  esac
+  asks="$(grep -F "lib/$TWO\"" "$DIR/$h")"
+  case "$asks" in
+    *"declare -F $LAST >"*) ok ;;
+    *) no "$h does not ask for $LAST, the last function lib/$TWO defines, on the line that sources the file, so a copy cut short above that function would load as if it were whole" ;;
+  esac
+  cp "$DIR/$h" "$T/cut-two/$h"
+  answer cut-two "$h"
+  case "$RC:$OUT" in
+    "$scope_rc":*"${TWO%.sh}"*) ok ;;
+    *) no "$h, handed a push with a lib/$TWO cut where ps_base_readings ends, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
   esac
 done
 
