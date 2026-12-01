@@ -1,4 +1,4 @@
-import { leftOf } from './room.ts'
+import { WINDOWS, readTimeOf, shownOf } from './board.ts'
 import type { Account, Limit, Reading } from './room.ts'
 
 // The account room's two files (#659), as pure data so the merging and refusals are tested alone.
@@ -57,9 +57,8 @@ const isLimit = (l: unknown): l is Limit => {
 const isReading = (r: unknown): r is Reading => {
   const o = r as Reading
   if (!o || typeof o !== 'object' || typeof o.takenAt !== 'number' || !Number.isFinite(o.takenAt)) return false
-  if (o.five !== undefined && !isLimit(o.five)) return false
-  if (o.week !== undefined && !isLimit(o.week)) return false
-  return o.five !== undefined || o.week !== undefined
+  if (WINDOWS.some(w => o[w] !== undefined && !isLimit(o[w]))) return false
+  return WINDOWS.some(w => o[w] !== undefined)
 }
 const isEntry = (e: unknown): e is MacEntry => {
   const o = e as MacEntry
@@ -256,7 +255,7 @@ export const combine = (a: Reading | undefined, b: Reading | undefined): Reading
  */
 export const moved = (cur: Reading | undefined, next: Reading): boolean => {
   if (!cur) return true
-  return (['five', 'week'] as const).some(w => {
+  return WINDOWS.some(w => {
     const n = next[w]
     if (!n) return false
     const c = cur[w]
@@ -334,17 +333,14 @@ const newestOf = (f: MacFile): number => {
   let n = -Infinity
   for (const e of Object.values(f.accounts)) {
     const r = e.reading
-    for (const w of ['five', 'week'] as const) {
-      const l = r?.[w]
-      if (r && l) n = Math.max(n, l.takenAt ?? r.takenAt)
-    }
+    for (const w of WINDOWS) if (r?.[w]) n = Math.max(n, readTimeOf(r, w))
   }
   return n
 }
 
 /**
- * What the other Macs act on in a file, at the precision the card shows it: each account, who it
- * is, and for each limit the whole percent left and when it resets. Times are left out: they are
+ * What the other Macs act on in a file, at the precision every surface shows it: each account, who
+ * it is, and for each limit the whole percent used and when it resets. Times are left out: they are
  * judged by the quiet stretch, not as a change (L40, L405).
  */
 const sent = (f: MacFile): string =>
@@ -353,11 +349,11 @@ const sent = (f: MacFile): string =>
       .sort()
       .map(id => {
         const e = f.accounts[id] as MacEntry
-        const fig = (w: 'five' | 'week') => {
+        const figs = WINDOWS.map(w => {
           const l = e.reading?.[w]
-          return l ? [leftOf(l.used), l.resetsAt] : null
-        }
-        return [id, e.email, e.org, fig('five'), fig('week')]
+          return l ? [shownOf(l.used), l.resetsAt] : null
+        })
+        return [id, e.email, e.org, ...figs]
       }),
     Object.keys(f.kept ?? {}).sort(),
   ])

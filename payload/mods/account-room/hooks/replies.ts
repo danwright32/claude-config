@@ -31,8 +31,9 @@ export type Heard<H> = {
 /**
  * Every loop with a request under way. `tick` orders what was heard, and `settledAfter` is the last
  * tick at which a request that may have been another account's was still able to land its limits.
+ * `ended` is each loop whose end was heard and which has taken no step since, with when it ended.
  */
-export type Loops<H> = { era: number; tick: number; settledAfter: number; ready: Record<string, Heard<H>> }
+export type Loops<H> = { era: number; tick: number; settledAfter: number; ready: Record<string, Heard<H>>; ended: Record<string, number> }
 
 /**
  * What a step allows: if the limits held now differ from `since`, they were reported to this
@@ -46,18 +47,21 @@ export const STALE_MS = 15 * 60_000
 const UNKNOWN = -1
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
-export const noLoops = <H,>(): Loops<H> => ({ era: 0, tick: 0, settledAfter: 0, ready: {} })
+export const noLoops = <H,>(): Loops<H> => ({ era: 0, tick: 0, settledAfter: 0, ready: {}, ended: {} })
 
 /** The account was seen to change: every request already under way may be the old account's. */
 export const accountMoved = <H,>(l: Loops<H>): Loops<H> => ({ ...l, era: l.era + 1, tick: l.tick + 1, settledAfter: l.tick + 1 })
 
 /**
  * A reply row was stored for a loop. A loop not heard of before has a request under way that
- * nobody saw go, so it is held as one of an unknown account until its next step.
+ * nobody saw go, so it is held as one of an unknown account until its next step. A loop whose end
+ * was heard has none: every request follows a step, and by its end the reply before it was whole,
+ * so a row stored after the end holds nothing up.
  */
 export const replyArrived = <H,>(l: Loops<H>, loop: string, now: number): Loops<H> => {
-  const tick = l.tick + 1
   const r = own(l.ready, loop) ? l.ready[loop] : undefined
+  if (!r && own(l.ended, loop)) return l
+  const tick = l.tick + 1
   return { ...l, tick, ready: { ...l.ready, [loop]: r ? { ...r, heardAt: now } : { era: UNKNOWN, tick, at: now, heardAt: now } } }
 }
 
@@ -70,7 +74,10 @@ const step = <H,>(l: Loops<H>, loop: string, now: number, kind: 'first' | 'next'
   const ready = { ...l.ready }
   delete ready[loop]
   if (kind !== 'end') ready[loop] = { era: l.era, tick, at: now, heardAt: now }
-  const loops: Loops<H> = { era: l.era, tick, settledAfter: settles ? tick : l.settledAfter, ready }
+  const ended = { ...l.ended }
+  delete ended[loop]
+  if (kind === 'end') ended[loop] = now
+  const loops: Loops<H> = { era: l.era, tick, settledAfter: settles ? tick : l.settledAfter, ready, ended }
   const clear = !!was && was.era === l.era && was.tick >= l.settledAfter && own(was, 'held') && Object.values(ready).every(r => r.era === l.era)
   return clear ? { loops, take: { since: was.held as H, at: was.at } } : { loops }
 }
@@ -90,13 +97,18 @@ export const holding = <H,>(l: Loops<H>, loop: string, tick: number, held: H): L
 /**
  * The loops without those silent for longer than STALE_MS, so a loop whose end was never heard
  * cannot hold every later figure back. One dropped that was not known to be this account's may
- * have landed its limits at any moment up to now.
+ * have landed its limits at any moment up to now. An end heard that long ago is forgotten too, so
+ * the record of ended loops stays small; a row for such a loop is then one of a loop not heard of.
  */
 export const expire = <H,>(l: Loops<H>, now: number): Loops<H> => {
   const gone = Object.entries(l.ready).filter(([, r]) => now - r.heardAt > STALE_MS)
-  if (!gone.length) return l
+  const forgotten = Object.entries(l.ended).filter(([, at]) => now - at > STALE_MS)
+  if (!gone.length && !forgotten.length) return l
+  const ended = { ...l.ended }
+  for (const [loop] of forgotten) delete ended[loop]
+  if (!gone.length) return { ...l, ended }
   const ready = { ...l.ready }
   for (const [loop] of gone) delete ready[loop]
   const tick = l.tick + 1
-  return { era: l.era, tick, settledAfter: gone.some(([, r]) => r.era !== l.era) ? tick : l.settledAfter, ready }
+  return { era: l.era, tick, settledAfter: gone.some(([, r]) => r.era !== l.era) ? tick : l.settledAfter, ready, ended }
 }

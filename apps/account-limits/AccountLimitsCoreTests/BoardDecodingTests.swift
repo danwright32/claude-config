@@ -110,10 +110,10 @@ enum Fixtures {
     #expect(first.name == "user1@example.com (Org B)")
     #expect(first.room == 60)
     #expect(first.inUse)
-    #expect(first.cells.map(\.window) == ["five", "week"])
-    #expect(first.cells.map(\.used) == [20, 40])
-    #expect(first.cells.map(\.resetsAt) == [1_796_010_800_000, 1_796_345_600_000])
-    #expect(first.cells.map(\.readAt) == [nil, nil])
+    #expect(first.cells.map(\.window) == ["five", "week", "fable"])
+    #expect(first.cells.map(\.used) == [20, 40, 25])
+    #expect(first.cells.map(\.resetsAt) == [1_796_010_800_000, 1_796_345_600_000, 1_796_432_000_000])
+    #expect(first.cells.map(\.readAt) == [nil, nil, nil])
   }
 
   @Test func neverReadSuccessfullyKeepsItsNullsAndItsProblem() throws {
@@ -124,7 +124,7 @@ enum Fixtures {
     let row = try #require(file.entries.first?.rows.first)
     #expect(row.neverRead)
     #expect(row.room == nil)
-    #expect(row.cells.map(\.used) == [nil, nil])
+    #expect(row.cells.map(\.used) == [nil, nil, nil])
   }
 
   @Test func theHelpersOwnHeldPartIsNotNeededToDecode() throws {
