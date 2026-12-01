@@ -163,12 +163,18 @@ case " $THROUGH " in *" push-changes.sh "*) ok ;; *) no "the derivation does not
 # ---- 3. with the file missing, each of those hooks answers as with lib/push-scope.sh missing ----
 # Two copies of the hooks, each beside a lib folder that lacks one library. A hook is handed a
 # push and must end the same way under both, naming the library it could not load.
-mkdir -p "$T/gone-two/lib" "$T/gone-scope/lib" "$T/cwd" "$T/home"
+#
+# A third copy holds a file of that name that loads and defines nothing, as a copy cut short
+# would. A hook that only asked whether the file loaded would reach its first call into it, end
+# that call on a command the shell cannot find, and go on under one reading with nothing said.
+mkdir -p "$T/gone-two/lib" "$T/gone-scope/lib" "$T/hollow-two/lib" "$T/cwd" "$T/home"
 for f in "$DIR"/lib/*; do
   n="${f##*/}"
   [ "$n" = "$TWO" ] || ln -s "$f" "$T/gone-two/lib/$n"
+  [ "$n" = "$TWO" ] || ln -s "$f" "$T/hollow-two/lib/$n"
   [ "$n" = push-scope.sh ] || ln -s "$f" "$T/gone-scope/lib/$n"
 done
+printf '%s\n' '# functions only, and none of them here' > "$T/hollow-two/lib/$TWO"
 PAY='{"session_id":"two-base-readings","cwd":"'"$T/cwd"'","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push origin HEAD","description":"push"}}'
 answer() {   # <copy> <hook> -> OUT and RC
   OUT="$(cd "$T/cwd" && printf '%s' "$PAY" | HOME="$T/home" bash "$T/$1/$2" 2>&1)"; RC=$?
@@ -185,6 +191,12 @@ for h in $USERS; do
   case "$RC:$OUT" in
     "$scope_rc":*"${TWO%.sh}"*) ok ;;
     *) no "$h, handed a push with lib/$TWO missing, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
+  esac
+  cp "$DIR/$h" "$T/hollow-two/$h"
+  answer hollow-two "$h"
+  case "$RC:$OUT" in
+    "$scope_rc":*"${TWO%.sh}"*) ok ;;
+    *) no "$h, handed a push with a lib/$TWO that loads and defines nothing, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
   esac
 done
 

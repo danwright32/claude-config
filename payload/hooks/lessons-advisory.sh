@@ -88,7 +88,7 @@ did_not_run() {   # $1 = what went wrong, as a clause
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null \
   || did_not_run "could not load lib/push-scope.sh (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/two-base-readings.sh
-. "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null \
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_base_readings >/dev/null; } \
   || did_not_run "could not load lib/two-base-readings.sh (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/failure-handling.sh
 . "$HOOK_DIR/lib/failure-handling.sh" 2>/dev/null \
