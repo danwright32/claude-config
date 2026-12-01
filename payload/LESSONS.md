@@ -3320,6 +3320,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.** (slate#5525, 2026-12-01)
+  NO CHECK: whether a read describes the past or the present is a judgment made per check
+
 - **L875. Never mark a call cacheable or memoize it when the caller wants its SIDE EFFECT rather than its return value, because the platform serves a repeat call from the cache without running it and the skipped run is indistinguishable from a successful one. Deliberate deduplication is the opposite case: it belongs in an idempotency key, which records that the effect happened, never in a cache, which records what a call returned.** (sfdc-logic#1, 2026-11-30)
   NO CHECK: the marking and the side effect sit in different files and languages in each project, and the Apex here lives in no repository to scan.
   SHORT: Never cache or memoize a call wanted for its SIDE EFFECT: the repeat is served without running and looks like success; dedupe with an idempotency key.
