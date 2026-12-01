@@ -1492,12 +1492,11 @@ test('a script file handed that file, judged Proceed, runs once with the toast a
   expect(w.edits).toEqual(['/repo/notes.txt', '/repo/other.txt'])
 })
 
-// #3606: a word a script is handed is not always a file. `bash signs-copy.sh check` noted
-// <folder>/check as the session's edit, though no file of that name was ever on the disk, and every
-// other session in that folder running a script with the same word was then stopped. A word a
-// script, a module or a tool is handed, which no write of the call's own names, is noted unless it
-// was not on the disk when the call was judged and is still not there once the call has run. What
-// is judged before the call does not change.
+// #3606: a word a script, a module or a tool is handed, which no judged write of the call's own
+// names, is noted as the session's edit unless the disk says it was not there when the call was
+// judged and is still not there once the call has run: nothing wrote such a word, and noted it
+// would stop every other session whose call spells the same path. What is judged before the call
+// does not turn on any of this.
 const SIGNS = 'bash tools/signs-copy.sh check'
 
 test("a word handed to a script that names no file, before the call or after it, is not noted as this session's edit (#3606)", withDeps, async ($, on) => {
@@ -1582,8 +1581,9 @@ test('a script the command itself puts in the background with & has its words no
   expect(w.edits).toEqual(['/repo/check'])
 })
 
-// Claude Code's own words for a call it moved at its timeout, as a Bash call in the session that
-// built this was answered on 2026-11-30, the output file's folder shortened.
+// The answer Claude Code gives for a call it moved to the background at its timeout, copied from
+// one such answer with the output file's folder shortened. A call so answered may still be
+// writing, so its words stay noted.
 const MOVED = 'Command did not complete within its 180s timeout and was moved to the background (ID: bx5l6dujx). Output is being written to: /tmp/tasks/bx5l6dujx.output. You will be notified when it completes.'
 
 test('a script Claude Code moved to the background while it ran has its words noted as before (#3606)', withDeps, async ($, on) => {
