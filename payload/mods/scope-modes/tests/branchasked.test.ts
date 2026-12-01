@@ -756,6 +756,15 @@ describe('what "Leave it as it is" covers is exactly what the question shows', (
     expect(unread.question).not.toContain('This answer also leaves')
   })
 
+  test('where the names fit once and are covered as "those 4 files", a fifth file the caller hands in that the state does not hold is not covered', () => {
+    const files = long(4)
+    const d = drawnFor({ ...STATE, uncommitted: files }, [...files, 'ghost.md'])
+    expect(leaveLine(d.question)).toContain(' This answer also leaves those 4 files uncommitted: ')
+    expect(shown(d.question)).toEqual(files)
+    expect(d.leaves).toEqual({ files, unnamed: 0 })
+    expect(d.question).not.toContain('ghost.md')
+  })
+
   test('the pull request question shows the commit a "Leave it open" answer is recorded against, and hands back that commit', () => {
     const head = 'aaa1111bbb2222ccc3333ddd4444eee5555fff66'
     const open = prQuestion({ pr: 'PR #31 in o/r', number: 31, state: 'OPEN', head, branch: 'fix-31', branchState: STATE, recommend: 'Merge it', reason: 'its checks pass' })
