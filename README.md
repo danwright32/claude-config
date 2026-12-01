@@ -11404,13 +11404,13 @@ reads what follows the word a second time for itself, where it looks for a move 
 since mod-kit's reader names the word as the program on purpose (#3496), and no other mod's
 verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which join their words
 and hand the text to a new shell, read as that text; a git move in the text `eval` runs, read
-past a `--` before it, is held
-without asking git, told to run the git command itself with no eval in front, since the shell reads
-that text again after filling in its values, and eval of text holding no git move and no git word
-the guard does not know runs (`eval "git lg"` is held, told the guard does not know lg); text `eval`
-or `rtk err` runs that names git behind a `$'...'` word, a command substitution or backquotes is
-held as text the guard could not read, told to write the git command plainly, while
-`eval "$(ssh-agent -s)"` and every substitution that names no git run; a git word
+past a `--` before it, is held without asking git, told to run the git command itself with no
+eval in front, since the shell reads that text again after filling in its values, and eval of
+text holding no git move and no git word the guard does not know runs (`eval "git lg"` is held,
+told the guard does not know lg); text `eval` or `rtk err` runs that names git behind a `$'...'`
+word, a command substitution or backquotes is held as text the guard could not read, told to
+write the git command plainly, while `eval "$(ssh-agent -s)"` and every substitution that names
+no git run; a git word
 the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no
@@ -11418,13 +11418,13 @@ alias, or stands for a command that moves nothing, runs unasked; held instead, t
 command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
 wherever the guard cannot tell what git would take it to mean: a setting given on the command
 (`-c` or `--config-env=` naming an alias or a settings file, a `GIT_CONFIG` variable, `HOME`), a
-repository named apart, a folder it
-cannot follow, more than one `-C`, a command before it on the line after which git cannot be asked about the word
-(anything but `cd`, a read and a restore of named paths, and any command that writes a file
-through a redirect, which may be a file git reads its settings from), or git unable to answer;
-the guard
-knows every command git 2.51.1 ships but `symbolic-ref`, which is asked about and held the same
-way, told only that the guard does not know the word; one wrapped more than six deep is held, told to run the git command on its own;
+repository named apart, a folder it cannot follow, more than one `-C`, a command before it on
+the line after which git cannot be asked about the word (anything but `cd`, a read and a restore
+of named paths, and also a read that writes a file through a redirect, which may be a file git
+reads its settings from), or git unable to answer; the guard knows every command git 2.51.1
+ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
+does not know the word; one wrapped more than six deep is held, told to run the git command on
+its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:

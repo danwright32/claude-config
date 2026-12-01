@@ -5972,8 +5972,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `HOME` on the command, which each ran a merge through an alias when measured or change which
   settings git reads (a `-c` or `--config-env=` setting holds only where it names an alias, a
   settings file to read in, git's help, or is not written out in full: `-c color.ui=never` can
-  make no alias, so the word is asked about as it is without it); a repository named apart; a folder that cannot be followed; a command before
-  it on the line that is not `cd`, a read or a restore of named paths, since
+  make no alias, so the word is asked about as it is without it); a repository named apart; a
+  folder that cannot be followed; a command before it on the line that is not `cd`, a read or a
+  restore of named paths, since
   `git config alias.zz merge; git zz feat` ran the merge; git failing to answer; a value git
   cannot split. A shell alias (`!`) whose text holds a git move is held too, because the shell
   reads that text for itself; one whose text holds none runs. This newly holds a word that is no
@@ -6002,9 +6003,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   review), where the guard read the last folder alone, found no checkout and ran it. An alias
   word behind two or more `-C` is held, told to write one `-C` with the folder written out.
 - **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
-- **Seen and left.** Each of these lands a merge with nothing asked at this head, was measured by
-  the first review with git 2.51.1 under zsh 5.9 and bash 3.2, and also runs on main for the plain
-  command, so it belongs to the reading the mods share and not to the second reading built here:
+- **Seen and left.** Each of these runs with nothing asked at this head and also on main for the
+  plain command, so it belongs to the reading the mods share and not to the second reading built
+  here. Where nothing else is said, the first review measured it landing a merge with git 2.51.1
+  under zsh 5.9 or bash 3.2:
   - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
     them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
     alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
@@ -6018,6 +6020,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     last `-C` alone. mod-kit gives the folder the chain leads to (#3398) and the guard has not
     been moved to it.
   - zsh's `repeat 1 git merge x`, and `script -q /dev/null git merge x`.
+  - git's own low level commands that move work (`git merge-octopus x`, `git merge-recursive`,
+    `git subtree pull`, `git read-tree -m -u`, `git checkout-index`) are not read as moves, here
+    or on main. Before the list of git's own commands was completed, the ones it lacked were held
+    after a command that is no read, as words the guard did not know; they now run there as they
+    do alone. What each brings in was not measured.
   - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
     git takes the alias (measured in this fix round with `ZZ=version`, which printed git's
     version; the merge itself was not run), and mod-kit's git reader takes the value for the
