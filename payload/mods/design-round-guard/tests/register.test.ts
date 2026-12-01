@@ -1163,6 +1163,11 @@ test('#3990: git is asked about an alias word at the top of the checkout the mov
   expect(await merges3990($, ['git -C "$PWD" mg other-branch', 'git -C /w/slate/sub mg other-branch', 'cd sub && git mg other-branch'], 'git mg other-branch')).toEqual([])
   expect(w.ran).toEqual([])
   expect(w.gitRuns.filter(g => / config /.test(g) && g !== 'git -C /w/slate config --get alias.mg')).toEqual([])
+  // A checkout inside the checkout has settings of its own, and the alias is asked for there.
+  w.gitSays[`${COPY_IN_SLATE} config --get alias.im`] = 'merge\n'
+  const asked = w.gitRuns.length
+  for (const command of [`git -C ${COPY_IN_SLATE} im other-branch`, `cd ${COPY_IN_SLATE} && git im other-branch`]) expect(refusalOf(await call($, { tool: 'Bash', command }))).toContain('for `git im other-branch` it could not')
+  expect(w.gitRuns.slice(asked).filter(g => / config /.test(g))).toEqual([`git -C ${COPY_IN_SLATE} config --get alias.im`, `git -C ${COPY_IN_SLATE} config --get alias.im`])
 })
 
 // The edges of the alias reading and the second reading, each a line of the guard that a change
