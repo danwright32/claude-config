@@ -634,8 +634,16 @@ else no "#3939 u11 fixture: the second driver was meant to be named gen\"x"; fi
 # true, which keeps the branch's side of the file.
 NUL_WORDS="that file holds a null byte"
 nul_count() { LC_ALL=C tr -d -c '\000' < "$1" 2>/dev/null | wc -c | tr -d ' '; }   # $1 = a file
-nul_case() {   # $1 = id  $2 = where the null byte is : HDR holds the lines the settings file is given
+not_put_back() {   # $1 = id  $2 = what : the fixture is one git's two renames do not put back: run all the same, the file is not what it was
   local sum
+  sum="$(shasum "$U_FILE" 2>/dev/null)"
+  ( cd "$U_ROOT" || exit 1
+    env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge.gen merge-off-for-one-push.gen
+    env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge-off-for-one-push.gen merge.gen ) >/dev/null 2>&1
+  if [ -n "$sum" ] && [ "$(shasum "$U_FILE" 2>/dev/null)" != "$sum" ]; then ok
+  else no "#3939 $1 fixture: with $2, git's two renames were meant to leave the settings file other than it was"; fi
+}
+nul_case() {   # $1 = id  $2 = where the null byte is : HDR holds the lines the settings file is given
   none_case "$1" "a null byte in a comment $2" s_hdr "$NUL_WORDS"
   if [ "$(nul_count "$U_FILE")" = 1 ]; then ok
   else no "#3939 $1 fixture: the settings file was meant to hold one null byte (it holds $(nul_count "$U_FILE"))"; fi
@@ -643,17 +651,19 @@ nul_case() {   # $1 = id  $2 = where the null byte is : HDR holds the lines the 
     *"$HDR_WORDS"*) no "#3939 $1: with a null byte in a comment $2, the refusal does not say a header is written another way than git writes it" ;;
     *) ok ;;
   esac
-  # The fixture is one the two renames do not put back: run all the same, the file is not what it was.
-  sum="$(shasum "$U_FILE" 2>/dev/null)"
-  ( cd "$U_ROOT" || exit 1
-    env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge.gen merge-off-for-one-push.gen
-    env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge-off-for-one-push.gen merge.gen ) >/dev/null 2>&1
-  if [ -n "$sum" ] && [ "$(shasum "$U_FILE" 2>/dev/null)" != "$sum" ]; then ok
-  else no "#3939 $1 fixture: with a null byte in a comment $2, git's two renames were meant to leave the settings file other than it was"; fi
+  not_put_back "$1" "a null byte in a comment $2"
 }
 HDR='# a note\000 and more\n[merge "gen"]\n\tdriver = true\n' nul_case z01 "on the line before the driver's section"
 HDR='[merge "gen"]\n\t# a note\000 and more\n\tdriver = true\n' nul_case z02 "inside the driver's section"
 HDR='[merge "gen"]\n\tdriver = true\n# a note\000 and more\n' nul_case z03 "after the driver's section"
+# Git's rename writes a header again with a line end after it, so a header that is the file's last
+# line and has none comes back one byte longer. Nothing is written after the lines here, so the
+# file ends on them.
+s_hdr_end() { printf '%b' "$HDR" >> .git/config; gen_attr; printf '%s\n' "$PWD/.git/config"; }
+HDR='[merge "gen"]\n\tdriver = true\n[merge "gen"]' none_case e01 "a merge driver whose section is opened again by the file's last line, which has no line end" s_hdr_end "$HDR_WORDS"
+if [ "$(tail -c 13 "$U_FILE" 2>/dev/null)" = '[merge "gen"]' ]; then ok
+else no "#3939 e01 fixture: the settings file was meant to end on the header, with no line end after it"; fi
+not_put_back e01 "a header that is the file's last line and has no line end"
 
 # The words file's reading of one line is git's own: each line is put to git's rename alone in a
 # file, and git renaming it is the answer the reading must give.

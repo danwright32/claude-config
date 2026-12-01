@@ -226,18 +226,23 @@ ps__holds_null() {   # $1 = the file
 }
 
 # How one settings file opens a section, for the commands to be given or not: "plain" where every
-# line git's rename would take for its header is the line git writes, "odd" where one is not or
-# the file holds a null byte, "aside" where a line opens the section's set aside name. The file's
+# line git's rename would take for its header is the line git writes, "odd" where one is not, or
+# has no line end, or the file holds a null byte, "aside" where a line opens the section's set
+# aside name. The file's
 # text is read, never changed: git is given it on standard input as the first command would leave
 # it, and must then list no key of the section.
 ps__header_state() {   # $1 = the file  $2 = merge | filter  $3 = the name  $4 = the section, as merge.<name>
-  local f="$1" kind="$2" name="$3" sec="$4" esc line head offhead text="" odd=0 aside=0 left
+  local f="$1" kind="$2" name="$3" sec="$4" esc line head offhead text="" odd=0 aside=0 left ended=1
   esc="${name//\\/\\\\}"; esc="${esc//\"/\\\"}"
   head="[$kind \"$esc\"]"; offhead="[$kind-$PS_SET_ASIDE \"$esc\"]"
   [ -r "$f" ] || { printf 'odd'; return 0; }
   if ps__holds_null "$f"; then printf 'odd'; return 0; fi
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = "$head" ]; then text="$text$offhead"$'\n'; continue; fi
+  while IFS= read -r line || { [ -n "$line" ] && ended=0; }; do
+    if [ "$line" = "$head" ]; then
+      # Git's rename writes the header again with a line end, which the file's last line may lack.
+      [ "$ended" = 0 ] && odd=1
+      text="$text$offhead"$'\n'; continue
+    fi
     text="$text$line"$'\n'
     case "$line" in
       *"["*)
