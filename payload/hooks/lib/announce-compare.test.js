@@ -1,5 +1,5 @@
 'use strict';
-// Cases for announce-compare.js's judgement of a Slack draft of an announcement (claude-config#3667),
+// Cases for announce-compare.js's judgment of a Slack draft of an announcement (claude-config#3667),
 // and for its claimed wording check (claimedWording and the `claimed` command line): only the
 // wording whose hash the pull request claimed in the record of approvals is drafted.
 // The "found posted" half of that file keeps its cases in the dev update skill's suite
@@ -110,7 +110,7 @@ if (typeof judge === 'function') {
 }
 
 // The command line the is it live mod asks: `draft`, the input as JSON on
-// standard input. Every judgement exits 0; an input that cannot be judged exits 2 with why.
+// standard input. Every judgment exits 0; an input that cannot be judged exits 2 with why.
 function cli(args, input) {
   const r = childProcess.spawnSync(process.execPath, [LIB].concat(args), { input: input, encoding: 'utf8' });
   let json = null;
