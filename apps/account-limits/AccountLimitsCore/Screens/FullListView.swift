@@ -14,18 +14,30 @@ public enum ListMetrics {
   static let gaugeHeight: CGFloat = 20
   /// The name's line, a point taller than a gauge, which sits at its top.
   static let nameHeight: CGFloat = 21
+  /// The space above a name in its line, which sets the name's letters 23 points under the row's line.
+  static let nameInset: CGFloat = 2
   static let columnGap: CGFloat = 10
   static let cornerRadius: CGFloat = 12
   /// The space above the heading: the settled padding, and a point for the edge line drawn inside the width.
   static let topInset: CGFloat = 13
-  /// The heading's one line. Its words are held to this height, because the font's own line is
-  /// taller and every row below starts where the heading ends.
-  static let headingLine: CGFloat = 12
+  /// The heading's one line. Its words are held to this height from their top, because the font's
+  /// own line is taller and every row below starts where the heading ends.
+  static let headingLine: CGFloat = 13
+  /// The current account's dot, and the box it stands in before the name.
+  static let dotSize: CGFloat = 7
+  static let dotBox: CGFloat = 8
+  /// What a name's line may take past its column. Each text's box is its letters' width rounded up
+  /// to a whole point, so a name and its words whose letters fit the column can ask for a point
+  /// more. The point comes out of the gap before the first gauge.
+  static let nameLineRounding: CGFloat = 1
   /// The space under a problem box.
   static let boxGap: CGFloat = 8
   static let boxFontSize: CGFloat = 12
   /// The settled 1.4 line height of the box's 12 point words.
   static let boxLineHeight: CGFloat = 16.8
+  static let emptyFontSize: CGFloat = 11
+  /// The settled 1.4 line height of the 11 point sentence under an empty list's title.
+  static let emptyLineHeight: CGFloat = 15.4
 
   static func headingGap(columnLabels: Bool) -> CGFloat {
     columnLabels ? 7 : 6
@@ -36,22 +48,72 @@ public enum ListMetrics {
     topInset + headingLine + headingGap(columnLabels: columnLabels)
   }
 
-  /// The space that sets lines of system text a settled distance apart: `between` goes between two
-  /// lines, and `outside`, half of it, above the first line and under the last, which is where a
-  /// line height puts it and line spacing alone does not.
+  /// The space that stands lines of system text where a settled line height stands them: `between`
+  /// goes between two lines, and `above` over the first one, which is where a line height puts
+  /// space and line spacing alone does not. `apart` is how far one line's letters stand under the
+  /// line before's, and is 0 when the font's own line already fills the line height.
   struct Leading: Equatable {
     let between: CGFloat
-    let outside: CGFloat
+    let above: CGFloat
+    let apart: CGFloat
+
+    static let none = Leading(between: 0, above: 0, apart: 0)
   }
 
   static func leading(lineHeight: CGFloat, fontSize: CGFloat) -> Leading {
-    guard fontSize > 0 else { return Leading(between: 0, outside: 0) }
+    guard fontSize > 0 else { return .none }
     let font = NSFont.systemFont(ofSize: fontSize)
+    let rise = font.ascender
+    let fall = -font.descender
     // SwiftUI gives a line of system text its rise and its fall each rounded up to a whole point.
-    let extra = lineHeight - (font.ascender.rounded(.up) + (-font.descender).rounded(.up) + font.leading)
+    let ownLine = rise.rounded(.up) + fall.rounded(.up) + font.leading
     // A font whose own line already fills the height gets no space, and never has any taken away.
-    guard extra > 0 else { return Leading(between: 0, outside: 0) }
-    return Leading(between: extra, outside: extra / 2)
+    guard lineHeight > ownLine else { return .none }
+    // The settled design's browser rounds the rise and the fall each to the nearest point, puts
+    // half of what the line height leaves over above them, and stands each line of letters on the
+    // whole point at or above where that lands.
+    let first = (lineHeight - rise.rounded() - fall.rounded()) / 2 + rise.rounded()
+    // One line spacing cannot follow a line height that is not a whole number of points the way the
+    // browser does, and a part of a point is drawn differently on a screen of one pixel a point and
+    // of two. So the lines are set as far apart as the design's first two, in whole points.
+    let apart = max(ownLine, (first + lineHeight).rounded(.down) - first.rounded(.down))
+    return Leading(between: apart - ownLine, above: max(0, first.rounded(.down) - rise.rounded(.up)), apart: apart)
+  }
+}
+
+/// Words of the system font in lines a settled distance apart.
+struct SettledText: View {
+  let text: Text
+  let fontSize: CGFloat
+  let lineHeight: CGFloat
+
+  var body: some View {
+    let leading = ListMetrics.leading(lineHeight: lineHeight, fontSize: fontSize)
+    SettledLines(lineHeight: lineHeight, leading: leading) {
+      text.font(.system(size: fontSize)).lineSpacing(leading.between).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
+
+/// Gives lines of text the height a settled line height gives them: however many lines the text
+/// takes, each `lineHeight` tall. The text's own lines are a whole number of points apart, so its
+/// own height is not the settled one, and everything under it would start in the wrong place.
+struct SettledLines: Layout {
+  let lineHeight: CGFloat
+  let leading: ListMetrics.Leading
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let text = subviews.first else { return .zero }
+    let size = text.sizeThatFits(proposal)
+    guard leading.apart > 0, lineHeight > 0 else { return size }
+    let lines = max(1, ((size.height + leading.between) / leading.apart).rounded())
+    return CGSize(width: size.width, height: lines * lineHeight)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(
+      at: CGPoint(x: bounds.minX, y: bounds.minY + leading.above), anchor: .topLeading,
+      proposal: ProposedViewSize(width: bounds.width, height: nil))
   }
 }
 
@@ -79,8 +141,8 @@ public struct FullListView: View {
       case .empty(let title, let text):
         VStack(alignment: .leading, spacing: 3) {
           Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.text.color)
-          Text(text).font(.system(size: 11)).foregroundStyle(palette.muted.color).lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 300, alignment: .leading)
+          SettledText(text: Text(text).foregroundStyle(palette.muted.color), fontSize: ListMetrics.emptyFontSize, lineHeight: ListMetrics.emptyLineHeight)
+            .frame(maxWidth: 300, alignment: .leading)
         }
         .padding(.top, 8).padding(.bottom, 6)
       case .rows(let rows):
@@ -103,7 +165,7 @@ public struct FullListView: View {
   @ViewBuilder private var heading: some View {
     if model.columns.isEmpty {
       Text(model.heading).font(.system(size: 11)).foregroundStyle(palette.muted.color).lineLimit(1)
-        .frame(height: ListMetrics.headingLine).padding(.bottom, ListMetrics.headingGap(columnLabels: false))
+        .frame(height: ListMetrics.headingLine, alignment: .top).padding(.bottom, ListMetrics.headingGap(columnLabels: false))
         .accessibilityAddTraits(.isHeader)
     } else {
       HStack(spacing: ListMetrics.columnGap) {
@@ -113,7 +175,7 @@ public struct FullListView: View {
         }
       }
       .font(.system(size: 11)).foregroundStyle(palette.muted.color).lineLimit(1)
-      .frame(height: ListMetrics.headingLine).padding(.bottom, ListMetrics.headingGap(columnLabels: true))
+      .frame(height: ListMetrics.headingLine, alignment: .top).padding(.bottom, ListMetrics.headingGap(columnLabels: true))
     }
   }
 }
@@ -150,8 +212,10 @@ struct RowView: View {
     HStack(alignment: .top, spacing: ListMetrics.columnGap) {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         if row.inUse {
-          Circle().fill(palette.inUseMark.color).frame(width: 3, height: 3)
-            .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1.5 }
+          Circle().fill(palette.inUseMark.color).frame(width: ListMetrics.dotSize, height: ListMetrics.dotSize)
+            .frame(width: ListMetrics.dotBox, alignment: .leading)
+            // The dot hangs a point under the line the name stands on.
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
         }
         Text(row.name).font(.system(size: 13, weight: .semibold))
           .foregroundStyle((row.stale ? palette.staleName : palette.text).color)
@@ -162,7 +226,9 @@ struct RowView: View {
             .lineLimit(1).fixedSize().layoutPriority(1)
         }
       }
-      .frame(maxWidth: .infinity, minHeight: ListMetrics.nameHeight, alignment: .leading)
+      .padding(.trailing, -ListMetrics.nameLineRounding)
+      .padding(.top, ListMetrics.nameInset)
+      .frame(maxWidth: .infinity, minHeight: ListMetrics.nameHeight, alignment: .topLeading)
       ForEach(Array(row.gauges.enumerated()), id: \.offset) { _, gauge in
         GaugeView(gauge: gauge, palette: palette).frame(width: ListMetrics.gaugeWidth, height: ListMetrics.gaugeHeight)
       }
@@ -250,14 +316,14 @@ struct ProblemBoxView: View {
   let palette: Palette
 
   var body: some View {
-    let leading = ListMetrics.leading(lineHeight: ListMetrics.boxLineHeight, fontSize: ListMetrics.boxFontSize)
-    (Text(box.title).fontWeight(.semibold).foregroundStyle(palette.red.color) + Text(" " + box.body).foregroundStyle(palette.note.color))
-      .font(.system(size: ListMetrics.boxFontSize)).lineSpacing(leading.between)
-      .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      // Each inset is a point more than the settled padding, for the edge line drawn inside the box.
-      .padding(.vertical, 8 + leading.outside).padding(.horizontal, 11)
-      .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.red.color, lineWidth: 1))
+    SettledText(
+      text: Text(box.title).fontWeight(.semibold).foregroundStyle(palette.red.color) + Text(" " + box.body).foregroundStyle(palette.note.color),
+      fontSize: ListMetrics.boxFontSize, lineHeight: ListMetrics.boxLineHeight
+    )
+    .frame(maxWidth: .infinity, alignment: .leading)
+    // Each inset is a point more than the settled padding, for the edge line drawn inside the box.
+    .padding(.vertical, 8).padding(.horizontal, 11)
+    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.red.color, lineWidth: 1))
   }
 }
 
