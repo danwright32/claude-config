@@ -57,6 +57,13 @@
 # After the move, with that lock held throughout, the gate passed in 60 seconds at a load average
 # of 160 on 2026-11-01, its slowest scanner 51, so the budget below was left where it was.
 #
+# A SUITE THAT LISTS THE TREE BY ANOTHER ROUTE IS NOT SEEN (claude-config#3859). A suite is selected
+# by what its code lines name (SCANS, below), and one reading the tree through a helper of its own,
+# such as lib/synced-trees.sh, is not, so a suite that carries neither that mark nor the walker's
+# (claude-config#3183, below) is run by CI only. Every suite this gate selects runs on every push
+# inside the gate's budget, so measure a suite against that budget before giving it the mark;
+# README.md holds the measurement for test-settings-file.sh, in the paragraph that names it.
+#
 # It is repo-agnostic by construction: a repository with no payload/hooks/run-all-tests.sh is not
 # this one, and the hook does nothing at all there rather than running suites it knows nothing
 # about the cost of.
@@ -156,6 +163,9 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 }
 
 payload="$(ps_read_payload)"
+# What the segmented form hides is judged in a run of its own, in what is left of this hook's
+# registered time limit, which is the number here (claude-config#3739).
+ps_both_readings "$payload" 180
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" scanners-before-push.sh SKIP_SCANNERS_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"

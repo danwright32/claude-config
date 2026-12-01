@@ -21,7 +21,7 @@ which is NOT loaded into the session.
 - L27. A rule that lives only in a prompt is a hope.
 - L194. A payload reducing a stored fact to a FLAG ABOUT ITSELF tells its reader the fact exists while denying it the value, and the rediscovery can fail.
 - L28. Treat a detached AI run as an untrusted subprocess.
-- L128. A field whose only writer is an AI prompt, and whose ABSENCE is a legitimate value, cannot tell an ignored instruction from a considered judgement.
+- L128. A field whose only writer is an AI prompt, and whose ABSENCE is a legitimate value, cannot tell an ignored instruction from a considered judgment.
 - L161. When an AI writes a fact the system already HOLDS, check what it wrote AGAINST that value: a presence check passes a contradicted fact.
 - L328. A reader that can INDEPENDENTLY source what the payload failed to send succeeds for a reason the sender never supplied, hiding the omission.
 - L333. Agents dispatched on ONE brief each reach the same finding, so any outward action they can take alone arrives as N records of one defect.

@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { Mounted as KitMounted } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type { ModKitBandRow, ModKitPane } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DROPPED_AFTER_MS } from '../hooks/card.ts'
+import { DROPPED_AFTER_MS, EARLIER_SESSION } from '../hooks/card.ts'
 import { PAGE_MARK } from '../hooks/page.ts'
 import { ASKED_PANE, FOLLOW_MS, UNASKED_PANE } from '../hooks/place.ts'
 import { PROSE_MARK, REFUSED_MARK } from '../hooks/turn.ts'
@@ -285,7 +285,7 @@ const world =(on: On, init: Partial<World> = {}, store: Record<string, unknown> 
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
     runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
-    if (e.argv[0] === 'perl' && e.argv[3] === '--') {
+    if (e.argv[0] === 'perl' && e.argv[4] === '--') {
       const t = w.turn
       if (t === 'truncated') return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } } as never
       if (typeof t === 'object') return { value: { exitCode: 1, stdout: '', stderr: t.fails, isStdoutTruncated: false, isStderrTruncated: false } } as never
@@ -1456,10 +1456,12 @@ test('a transcript that cannot be read is said in the log, and the last message 
   expect((await turnStop($, PROSE_STEP, true)).block).toBeUndefined()
 })
 
-test('output the engine cut short is said in the log rather than read as the whole turn (#1608)', withKit, async ($, on) => {
+// #3860: a read that did not finish is no longer passed in silence, since a refused call in the
+// part never read would pass with it. The turn end is told once that the turn went unread.
+test('output the engine cut short is said in the log and to the turn end, rather than read as the whole turn (#1608, #3860)', withKit, async ($, on) => {
   const w = world(on, { turn: 'truncated' })
   await start($)
-  expect((await turnStop($, 'The tests pass.')).block).toBeUndefined()
+  expect((await turnStop($, 'The tests pass.')).block).toMatch(/^Manual steps could not read this whole turn, /)
   expect(w.logs.some(l => /more than could be read whole/.test(l))).toBe(true)
 })
 
@@ -2482,6 +2484,139 @@ test('a held Done answered not done, pressed again while idle, goes once and is 
   expect(w.prompts).toEqual(['step 1 done'])
 })
 
+// ---- The record that the card emptied (#3864) ----
+// The goal box asks the session about its box once the last open step has been recorded through
+// steps_done. This mod keeps, in its state, when that happened and how many of this session's own
+// steps were done, so the goal box can tell a card Dan worked through from one taken off undone.
+const emptiedSets = (on: On) => {
+  const sets: unknown[] = []
+  on('state.set', async ($s, e, next) => {
+    const x = e as { key?: string; value?: unknown }
+    if (x.key === 'emptied') sets.push(x.value)
+    return next(e)
+  })
+  return sets
+}
+const EMPTIED_AT = Date.UTC(2026, 10, 27, 20, 0)
+
+test('the last open step recorded as done leaves a record of when, and of how many steps were done; a step still open leaves none (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/^Step 1 recorded/)
+  expect(sets).toEqual([])
+  expect(await call($, VERDICT, { step: 2, checked: 'per-you' })).toBe('Every step is finished, so the card is gone.')
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 2 }])
+})
+
+test('a card whose every step was taken off undone leaves a record that says none was done; one done beside one taken off says one (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await call($, VERDICT, { step: 2, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }, { at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step found done when it was pinned is not counted as done in this session (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step({ checked: 'already-done' }), step({ title: 'Purge the cache' })])
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step another session pinned, carried in and pinned again here, is not counted as this session\'s (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign in again', url: 'https://b.example', pinnedBy: 's0' }] }
+  world(on, {}, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign in again', url: 'https://b.example' })], 'Chrome sign out')
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+})
+
+test('a step pinned while the session\'s id could not be read is counted: whose it is cannot be told, and it was done here (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on, { sessionFails: true })
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step another mod finishes or takes off through the noun leaves no record, though the card goes (#3864)', withCaller, async ($, on) => {
+  const sets = emptiedSets(on)
+  const w = world(on)
+  await start($)
+  await addStep($)
+  expect(await finishStep($)).toEqual({ isFinished: true })
+  expect(stored(w.mem)).toBeUndefined()
+  await addClose($)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(await band($)).toBeUndefined()
+  expect(sets).toEqual([])
+})
+
+test('a step another mod added and finished is not counted when the session then records the last step (#3864)', withCaller, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step()])
+  await addStep($)
+  expect(await finishStep($)).toEqual({ isFinished: true })
+  expect(await call($, VERDICT, { step: 1, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+})
+
+test('the record cannot be kept: the step is recorded all the same, and the debug log says the goal box is not told (#3864)', withKit, async ($, on) => {
+  const w = world(on)
+  on('state.set', async ($s, e, next) => ((e as { key?: string }).key === 'emptied' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toBe('Every step is finished, so the card is gone.')
+  expect(stored(w.mem)).toBeUndefined()
+  expect(w.logs.filter(l => l.startsWith('manual-steps: could not record that the last step on the card was recorded, so the goal box is not told: '))).toHaveLength(1)
+})
+
+test('a step finished in an earlier session, pinned again here as already done, is not counted as done in this session (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign out', url: 'https://a.example', finished: 'per-you', finishedAt: EMPTIED_AT - 3 * 86_400_000 }, { title: 'Sign in again', url: 'https://b.example' }] }
+  const w = world(on, {}, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign out', url: 'https://a.example', checked: 'already-done' }), step({ title: 'Clear the cookies' })], 'Chrome sign out')
+  // The carried step keeps how it finished, marked as an earlier session's; the new one is this session's.
+  expect(stored(w.mem)?.steps[0]).toMatchObject({ finished: 'per-you', isEarlier: true })
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('while the session\'s id cannot be read, a carried in step that names a session is counted, and one that names none is an earlier session\'s and is not (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign out', url: 'https://a.example', pinnedBy: 's0' }, { title: 'Sign in again', url: 'https://b.example' }] }
+  const w = world(on, { sessionFails: true }, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign out', url: 'https://a.example' }), step({ title: 'Sign in again', url: 'https://b.example' })], 'Chrome sign out')
+  expect(stored(w.mem)?.steps.map(s => s.pinnedBy)).toEqual(['s0', EARLIER_SESSION])
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
 // ---- #3842: a call the permission check refused, with no step pinned after it ----
 
 // The refused call as the transcript reader prints it, whole: Claude Code's own record of the tool
@@ -2593,6 +2728,120 @@ test('where nobody is at the prompt, or the turn could not be read, a refused ca
   await start($)
   w.turn = { fails: '/t: No such file or directory' }
   expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+})
+
+// ---- #3860: what the refused call check could not see ----
+
+const heldOnce = JSON.stringify({ type: 'user', promptId: 'p1', isOurs: true })
+const NOTHING_LINE = 'Nothing from the refusal is yours to do.'
+const UNREAD_LINE = 'No refused call left you anything to do.'
+const UNREAD_HOLD =
+  'Manual steps could not read this whole turn, so a call the permission check refused in it may have gone unseen. If one was refused and left Dan something to do, put that on the steps card (mcp__manual-steps__steps). If not, say exactly: "No refused call left you anything to do."'
+const readerStopped = JSON.stringify({ type: 'reader', isCutShort: true, at: 'bytes' })
+
+test('a call refused after this mod already held the turn is asked about once more, and never a third time (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(ROW_REPLY), heldOnce, wrote(NOTHING_LINE), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY, true)).block).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  // The line said after the later refusal answers it.
+  w.turn = [prompt(), refusedCall(), wrote(ROW_REPLY), heldOnce, wrote(NOTHING_LINE), refusedCall(), wrote(NOTHING_LINE)].join('\n')
+  expect((await turnStop($, NOTHING_LINE, true)).block).toBeUndefined()
+  // Only a refusal is asked about again: a step left in prose after the first hold is not.
+  w.turn = [prompt(), wrote('a'), heldOnce, wrote(PROSE_STEP)].join('\n')
+  expect((await turnStop($, PROSE_STEP, true)).block).toBeUndefined()
+  // Held for the later refusal too, the turn holds nothing new, so it cannot loop.
+  w.turn = [prompt(), refusedCall(), heldOnce, wrote(NOTHING_LINE), refusedCall(), wrote(ROW_REPLY), heldOnce, wrote('Carrying on.')].join('\n')
+  expect((await turnStop($, 'Carrying on.', true)).block).toBeUndefined()
+})
+
+test('a steps tool call that failed does not answer the refusal before it, and one that worked does (#3860)', withKit, async ($, on) => {
+  const call = JSON.stringify({ type: 'assistant', isSidechain: false, isPinning: true, callIds: ['t9'] })
+  const result = (isError: boolean) => JSON.stringify({ type: 'user', promptId: 'p1', isOurs: false, resultOf: 't9', isError })
+  const { w } = world(on, { turn: [prompt(), refusedCall(), call, result(true), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  w.turn = [prompt(), refusedCall(), call, result(false), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+})
+
+test('a turn the reader could not read to its start is held once and says so in plain words, unless what it read settles it (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [readerStopped, prompt(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toBe(UNREAD_HOLD)
+  // Held for it already, the turn is not held again.
+  w.turn = [readerStopped, prompt(), wrote(ROW_REPLY), JSON.stringify({ type: 'user', promptId: 'p1', isOurs: true }), wrote(NOTHING_LINE)].join('\n')
+  expect((await turnStop($, NOTHING_LINE, true)).block).toBeUndefined()
+  // The one line, a step pinned in the part that was read, or saying none of the steps are his now settles it.
+  w.turn = [readerStopped, prompt(), wrote(NOTHING_LINE)].join('\n')
+  expect((await turnStop($, NOTHING_LINE)).block).toBeUndefined()
+  w.turn = [readerStopped, prompt(), pinnedAfter, prompt(), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toBeUndefined()
+  w.turn = [readerStopped, prompt(), wrote('None of these steps are yours to do now.')].join('\n')
+  expect((await turnStop($, 'None of these steps are yours to do now.')).block).toBeUndefined()
+  // A refusal in the part that was read is asked about as itself, with nothing added.
+  w.turn = [readerStopped, prompt(), refusedCall(), wrote(ROW_REPLY)].join('\n')
+  const read = (await turnStop($, ROW_REPLY)).block
+  expect(read).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  expect(read).not.toMatch(/could not read/)
+})
+
+test('a read of the turn that did not finish is held once in the same words, beside a step left in prose (#3860)', withKit, async ($, on) => {
+  // The reader stopped with no reason of its own, as one stopped at its time limit is.
+  const { w } = world(on, { turn: { fails: '' } })
+  await start($)
+  expect((await turnStop($, ROW_REPLY)).block).toBe(UNREAD_HOLD)
+  // The same chain's next turn end is not held again.
+  expect((await turnStop($, ROW_REPLY, true)).block).toBeUndefined()
+  // Its answer cut short by the engine is unread too.
+  w.turn = 'truncated'
+  expect((await turnStop($, ROW_REPLY)).block).toBe(UNREAD_HOLD)
+  // The last message still answers it, and is still checked for a step left in prose.
+  expect((await turnStop($, NOTHING_LINE)).block).toBeUndefined()
+  const both = (await turnStop($, PROSE_STEP)).block
+  expect(both).toMatch(/leaves Dan a step in prose/)
+  expect(both).toContain(UNREAD_HOLD)
+})
+
+test('the line the unread turn\'s hold asks for answers it, and answers the hold for a refused call too (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [readerStopped, prompt(), wrote(UNREAD_LINE)].join('\n') })
+  await start($)
+  expect((await turnStop($, UNREAD_LINE)).block).toBeUndefined()
+  w.turn = { fails: '' }
+  expect((await turnStop($, UNREAD_LINE)).block).toBeUndefined()
+  w.turn = [prompt(), refusedCall(), wrote(UNREAD_LINE)].join('\n')
+  expect((await turnStop($, UNREAD_LINE)).block).toBeUndefined()
+})
+
+test('a turn the reader stopped part way back through is said in the log with the limit it stopped at, once a turn end (#3860)', withKit, async ($, on) => {
+  const { w, logs } = world(on, { turn: [JSON.stringify({ type: 'reader', isCutShort: true, at: 'output' }), prompt(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  await turnStop($, ROW_REPLY)
+  const said = logs.filter(l => /read this turn only part of the way back/.test(l))
+  expect(said).toHaveLength(1)
+  expect(said[0]).toContain('its limit on output')
+  // A turn read to its first record says nothing.
+  w.turn = [prompt(), wrote(ROW_REPLY)].join('\n')
+  await turnStop($, ROW_REPLY)
+  expect(logs.filter(l => /read this turn only part of the way back/.test(l))).toHaveLength(1)
+})
+
+test('a turn the reader stopped part way back through is still asked about a step left in prose in what it read (#3860)', withKit, async ($, on) => {
+  world(on, { turn: [JSON.stringify({ type: 'reader', isCutShort: true, at: 'output' }), prompt(), wrote(PROSE_STEP), prompt(), wrote('Done with the rest.')].join('\n') })
+  await start($)
+  const both = (await turnStop($, 'Done with the rest.')).block
+  expect(both).toMatch(/leaves Dan a step in prose/)
+  expect(both).toContain(UNREAD_HOLD)
+})
+
+test('the hold for refused calls counts only those the line was not said after (#3860)', withKit, async ($, on) => {
+  const { w } = world(on, { turn: [prompt(), refusedCall(), wrote(NOTHING_LINE), refusedCall(), wrote(ROW_REPLY)].join('\n') })
+  await start($)
+  const one = (await turnStop($, ROW_REPLY)).block
+  expect(one).toMatch(/^The permission check refused a call of yours in this turn\. /)
+  expect(one).not.toMatch(/calls\)/)
+  // Neither answered, both are counted.
+  w.turn = [prompt(), refusedCall(), wrote('a'), refusedCall(), wrote(ROW_REPLY)].join('\n')
+  expect((await turnStop($, ROW_REPLY)).block).toMatch(/^The permission check refused a call of yours in this turn \(2 calls\)\. /)
 })
 
 // Review of pull request 3854: the card could not be read, so the step left in prose is not asked

@@ -264,7 +264,10 @@ done
 # Builds differ (#1185): 2.1.299 added prompt.attachment and session.compact, which 2.1.296 did not
 # route (2.1.297 and 2.1.298 were never measured). 2.1.331 added session.info and session.redact
 # (#3508), measured on 2026-11-23 against the builds then installed on the personal MacBook: 2.1.327
-# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). The hook check just below
+# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). 2.1.333 added
+# state.get{plugin=engine} (#4012), measured on 2026-11-30 against the builds then installed on the
+# personal MacBook: 2.1.331 and 2.1.332 do not route it, and 2.1.333 routes every other route listed
+# here and none besides. The hook check just below
 # uses EVERY route whatever build is installed, so a hook that is dead on the newest build fails on
 # every Mac and on CI; only the comparison with an installed build further down holds that build to
 # the routes listed for it.
@@ -272,7 +275,8 @@ done
 # A route can carry a matcher, written as Claude Code writes it (session.append{door=attachment}):
 # the guard's handler then hears only the calls whose fields match, and so does a mod's hook with
 # one. A hook hears a route's calls unless the two name one field with different values, so a hook on
-# session.append with no door is passed over on these doors and runs on the others (#3697). Read
+# session.append with no door is passed over on these doors and runs on the others (#3697), and a
+# hook on state.get that names no plugin is passed over on the calls whose plugin is engine. Read
 # from the builds installed on the personal MacBook on 2026-11-25, 2.1.330 to 2.1.332, each of which
 # routes every route below that has no build of its own, and 2.1.328, read from CI's output on
 # 2026-11-26 (pull request 3784), routes them too; builds before 2.1.328 were never read for the
@@ -296,6 +300,7 @@ session.info	2.1.331
 session.redact	2.1.331
 settings.read	0
 skill.prompt	0
+state.get{plugin=engine}	2.1.333
 telemetry.log{to=collector}	0"
 # The routes the security default sends past the user tier for SOME of their calls (#3697): its
 # handler routes on a condition (a call from the Skill tool, a caller in the prepend or append tier,
@@ -303,7 +308,8 @@ telemetry.log{to=collector}	0"
 # those calls. Read from the installed builds 2.1.330 to 2.1.332, each routing all of them, and for
 # 2.1.328 from CI's output on 2026-11-26 (pull request 3784), which routes every one but fs.list, so
 # fs.list is held from 2.1.330 (2.1.329 was never read). The routes in the list above were read
-# from the same sources, and 2.1.328 routes every one of them its build allows.
+# from the same sources, and 2.1.328 routes every one of them its build allows. 2.1.333, read on
+# the personal MacBook on 2026-11-30, routes these seven and no other for some of its calls.
 BYPASSED_SOME_SINCE="env.get	0
 fs.list	2.1.330
 fs.stat{resolve=true}	0
@@ -906,13 +912,75 @@ else
   done <<< "$(routes_for_build "$cc_now" "$DOCUMENTED_ROUTES_SINCE")"
 fi
 
-# The engine's verdict lines: the item marks and the failure summary, a few at most. When there is
-# no such line, the exit code and the last lines of output instead, never an empty reason (#740).
+# The engine's verdict lines: the test runner's (fail) rows and its count of failures first, else
+# the lines naming a failure, a few at most. A passing row is never a verdict, since a test's name
+# can hold any of those words and passing rows print before a later file's failure (#3924), and nor
+# is a count of none, which would read as nothing failed. When there is no such line, the exit code
+# and the last lines of output besides passing rows instead, never an empty reason (#740).
 reason(){   # $1 = output  $2 = exit code
-  local r
-  r="$(printf '%s\n' "$1" | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
-  [ -n "$r" ] || r="no verdict line; exit $2, last output: $(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
-  printf '%s' "$r"
+  local r n; local -x LC_ALL=C   # else the Mac's paste stops at a byte that is not UTF-8; -x for LANG
+  r="$(printf '%s\n' "$1" | grep -E '^\(fail\) ' | sed -n '1,3p' | paste -sd';' -)"
+  if [ -n "$r" ]; then
+    n="$(printf '%s\n' "$1" | grep -cE '^\(fail\) ')"
+    [ "$n" -le 3 ] || r="$r; and $((n - 3)) more failing test$([ "$n" -eq 4 ] || printf s)"
+    r="$r$(printf '%s\n' "$1" | grep -E '^ *[0-9]+ fail$' | sed -n '1p' | sed 's/^ */; /')"
+  fi
+  [ -n "$r" ] || r="$(printf '%s\n' "$1" | grep -vE '^\((pass|skip|todo)\) |^ *0 (fail|errors?)$' | grep -E '[Ff]ail|[Ee]rror|refused|bad' | sed -n '1,3p' | sed 's/^ *//' | paste -sd';' -)"
+  [ -n "$r" ] && { printf '%s' "$r"; return; }
+  r="$(printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | grep -vE '^\((pass|skip|todo)\) ' | tail -n 3 | sed 's/^ *//' | paste -sd';' -)"
+  printf 'no verdict line; exit %s, %s' "$2" "${r:+last output: $r}"
+  [ -n "$r" ] || { grep -q '[^[:space:]]' <<< "$1" && printf 'and it printed no line but passing rows' || printf 'and it printed nothing'; }
+}
+# What a failed `claude plugin test` printed besides its passing rows, set under the mod's failure
+# line so it reaches the run's own output (#3924): each (fail) row with the message indented under
+# it and the file it is in, the totals, and anything else the runner printed (a test's own console
+# output, an error between tests). The kept file is on the machine that ran the check, which on
+# GitHub's runner is gone with it. At most FAIL_PART_MAX lines, half what run-all-tests.sh prints of
+# a failing suite (HOOK_TESTS_FAIL_DETAIL_MAX), so one failing mod leaves room for the rest of its
+# part. Past it, the (fail) rows, file names and totals come first, in order, up to one line short
+# of it, cutting later rows and totals. Message lines share the rest a level at a time (all first
+# lines before any second) so every failure shown says why; other output and a count come last.
+FAIL_PART_MAX=20
+failing_part(){   # $1 = output -> the lines
+  printf '%s\n' "$1" | LC_ALL=C awk -v max="$FAIL_PART_MAX" '
+    function add(s, c, b) { n++; line[n] = s; cls[n] = c; blk[n] = b }
+    /^\((pass|skip|todo)\) / { inblk = 0; next }
+    /^\(fail\) / {
+      if (file != "") { add(file, "must", 0); file = "" }
+      nb++; add($0, "must", nb); inblk = 1; next
+    }
+    /^$/ { inblk = 0; next }
+    /^[[:space:]]*$/ { next }
+    inblk && /^[[:space:]]/ { add($0, "msg", nb); nmsg[nb]++; next }
+    { inblk = 0 }
+    /^ *[0-9]+ (pass|fail|skip|todo|errors?|snapshots?)$/ || /^Ran [0-9]+ tests? / { add($0, "must", 0); next }
+    /^[^[:space:]].*\.(test|spec)\.[cm]?[jt]sx?:$/ { file = $0; next }
+    { add($0, "other", 0) }
+    END {
+      if (n <= max) { for (i = 1; i <= n; i++) print line[i]; exit }
+      budget = max - 1; must = 0
+      for (i = 1; i <= n; i++) if (cls[i] == "must") must++
+      left = budget - must; if (left < 0) left = 0
+      most = 0; for (b = 1; b <= nb; b++) if (nmsg[b] > most) most = nmsg[b]
+      share = 0
+      while (share < most) {
+        used = 0
+        for (b = 1; b <= nb; b++) used += (nmsg[b] < share + 1) ? nmsg[b] : share + 1
+        if (used > left) break
+        share++
+      }
+      used = 0
+      for (b = 1; b <= nb; b++) { keep[b] = (nmsg[b] < share) ? nmsg[b] : share; used += keep[b] }
+      for (b = 1; b <= nb && used < left; b++) if (keep[b] < nmsg[b]) { keep[b]++; used++ }
+      other = left - used; shown = 0; musts = 0; others = 0
+      for (i = 1; i <= n; i++) {
+        if (cls[i] == "must") show = (++musts <= budget)
+        else if (cls[i] == "msg") show = (++seen[blk[i]] <= keep[blk[i]])
+        else show = (++others <= other)
+        if (show) { print line[i]; shown++ }
+      }
+      printf "...and %d more line(s) of its output not shown here; its line above says where the whole output is, or why it is not kept\n", n - shown
+    }'
 }
 # Claude Code's refusal to run any plugin's code at all (2.1.289: "hooks modules are turned off in
 # this process: ..." or "hooks modules are turned off here (disableAllHooks, ...)"). It says nothing
@@ -966,6 +1034,7 @@ for i in "${!mods[@]}"; do
     fi
     if [ "$rc" -ne 0 ]; then
       echo "check-mods: $name failed claude plugin test: $(reason "$out" "$rc") ($(load_average_note)); $(kept_note "$name" plugin-test "$out")"
+      failing_part "$out" | sed 's/^/check-mods:   /'
       failed=1
       continue
     fi
