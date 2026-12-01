@@ -39,7 +39,9 @@ finish() {
   [ "$fail" -eq 0 ]; exit
 }
 
-T="$(mktemp -d "${TMPDIR:-/tmp}/two-base-readings.XXXXXXXX")" || exit 1
+# Named apart from the library: a hook's message can hold this folder's path, and section 3 looks
+# for the library's name in what a hook said.
+T="$(mktemp -d "${TMPDIR:-/tmp}/readings-suite.XXXXXXXX")" || exit 1
 case "${T%/}" in ''|/|"${HOME%/}") echo "refusing to run: throwaway directory came back as '$T'" >&2; exit 2 ;; esac
 trap 'rm -rf "$T"' EXIT
 
