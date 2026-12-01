@@ -231,7 +231,8 @@ test('on the card a limit whose reset has passed reads 0% used, and a figure is 
   expect(figuresOf(halves)).toBe('12% of 5 hour used · 36% of week used · 20% of Fable week used · as of 3:09 PM')
 })
 
-test('on the card a full week shows the 5 hour and Fable limits full too, dated by when the week was read (R14, R38)', () => {
+test('the card figures line shows what the board shows, even for an account whose week is full, which no verdict offers today (R14, R38)', () => {
+  // The card must not be able to disagree with the board if a later change lets such an account reach it.
   const best = sideAt(READ, {
     five: { used: 12, resetsAt: EVENING + 3 * HOUR, takenAt: READ - 2 * HOUR },
     week: { used: 100, resetsAt: EVENING + HOUR },
