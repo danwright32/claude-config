@@ -1338,18 +1338,23 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   this Mac); with an open or closed pull request the pull request is merged first, which carries
   GitHub's commits, so none is said to be lost. A closed pull request whose branch is read as gone
   from GitHub is not said to be simply reopened: GitHub reopens none whose branch is gone, so the
-  answers say the branch is pushed there again first. Whether a branch is on this Mac, and where
+  answers say the branch is pushed there again first. Beside an open pull request, a branch read
+  as not on GitHub (a pull request opened from a fork has its branch in the fork) is not said to
+  be deleted there: "Clean it up" says the pull request is merged first and that nothing is left
+  on GitHub to delete, as the pull request question does. Whether a branch is on this Mac, and where
   this session's checkout stands, each have one reader that the questions and the finish check
   share (`branchHere`, `sessionCheckout`); the cleanup question takes the branch its folder is on
   from mod-kit's `$.modkit.branch`, and shows a detached head, a folder in no repository and a
-  read that failed each as not read, with the reason. The loss sentences cost rows in the two
-  tallest states: a branch in another repository whose pull request could not be read is drawn
-  with a reason of up to 42 characters where it took 117, and one with a merged pull request with
-  up to 117 where it took 160 (measured; every other state measured still takes all 160).
+  read that failed each as not read, with the reason. The longer sentences cost rows in the
+  tallest states, which are all of a branch in another repository. With a pull request that could
+  not be read it is drawn with a reason of up to 42 characters where it took 117, when GitHub's
+  own words for the failure fill their 80 characters, and up to 117 where it took 160 when they
+  are short. With a merged pull request, or one closed without merging, it is drawn with up to
+  117 where it took 160 (measured; every other state measured still takes all 160).
   Not built: the question reading whose branch it is, so that it could say exactly what winding
-  down then does (#4018, which also holds the pull request Dan already chose to leave closed, which the
-  question does not read before saying it is reopened and merged first); and an answer that
-  deletes a branch on this Mac and keeps it on GitHub when it has no pull request.
+  down then does (#4018, which also holds the pull request Dan already chose to leave closed,
+  which the question does not read before saying it is reopened and merged first); and an answer
+  that deletes a branch on this Mac and keeps it on GitHub when it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,
