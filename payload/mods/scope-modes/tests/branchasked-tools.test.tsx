@@ -156,10 +156,28 @@ test('leave_branch asks nothing when the question would not reach Dan whole, and
   await start($ as never, clock)
   // Compared with the name set aside: a failure would otherwise bury its message under the name.
   expect(((await call($ as never, branchAsk({ branch }))) as string).split(branch).join('<the branch>')).toBe(
-    'The question would not reach Dan whole (The question: it is 2110 UTF-16 code units, and the dialog shows text whole only up to 1500), so he was not asked and nothing was recorded: winding down still waits on the branch <the branch>. A shorter reason may make it fit; if it does not, tell Dan that this question cannot be drawn, and why.',
+    'The question would not reach Dan whole (The question: it is 2110 UTF-16 code units, and the dialog shows text whole only up to 1500), so he was not asked and nothing was recorded: winding down still waits on the branch <the branch>. No reason fits, however short: tell Dan that this question cannot be drawn, and why.',
   )
   expect(w.asked).toEqual([])
   expect(kept('leftBranch')).toEqual([])
+})
+
+test('leave_branch, where the question fits with a shorter reason, says how many characters of the reason passed fit, and asks with a reason that short (#3966)', withDeps, async ($, on) => {
+  // A branch name long enough that the question has room for a short reason and not for a long one.
+  const branch = `fix-${'x'.repeat(540)}`
+  const { w, clock } = watched(on, { branch, worktrees: `worktree /main\nbranch refs/heads/main\n\nworktree /repo\nbranch refs/heads/${branch}\n`, ask: 'Leave it as it is' })
+  await start($ as never, clock)
+  const reason = 'the notes on it are not finished, and another session still stands on it, so '.repeat(3).slice(0, 160)
+  const said = ((await call($ as never, branchAsk({ branch, reason }))) as string).split(branch).join('<the branch>')
+  const room = Number(/cut to its first (\d+) characters/.exec(said)?.[1])
+  expect(said).toBe(
+    `The question would not reach Dan whole (The question: it takes 22 rows in a window 76 columns wide, and text is asked only up to 20 rows, so that no part of it is far above the answers), so he was not asked and nothing was recorded: winding down still waits on the branch <the branch>. This reason fits when cut to its first ${room} characters: pass a reason of at most ${room} characters.`,
+  )
+  expect(room).toBeGreaterThan(0)
+  expect(room).toBeLessThan(160)
+  expect(w.asked).toEqual([])
+  expect(await call($ as never, branchAsk({ branch, reason: reason.slice(0, room) }, 'b2'))).toBe(`Dan chose to leave the branch ${branch} in o/r as it is: winding down counts it settled.`)
+  expect(w.asked.length).toBe(1)
 })
 
 test('leave_branch still asks about a branch in a folder whose path alone passes what the dialog shows whole, with the path shown by its end (#3966)', withDeps, async ($, on) => {

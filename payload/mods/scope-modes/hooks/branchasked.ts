@@ -355,7 +355,36 @@ const recommends = (recommend: string, reason: string) => `Claude recommends "${
  * one state read: a tool records that value and keeps no list of its own, so a record holds
  * nothing the question did not show.
  */
-export type Drawn<A = Record<never, never>> = ({ question: string } & A) | { fault: string }
+export type Drawn<A = Record<never, never>> = ({ question: string } & A) | NotDrawn
+/**
+ * Why a question is not drawn, and the room its state leaves the reason: the length of the longest
+ * start of the reason passed that the question is drawn with, 0 where it is drawn with none.
+ */
+export type NotDrawn = { fault: string; room: number }
+/**
+ * What a session is told when a question is not drawn, with what still holds. A question the dialog
+ * would cut is never asked in part: Dan would be answering what he could not read. The room is said
+ * as a number, so a session need not try lengths to learn whether any reason fits.
+ */
+export const notWhole = (d: NotDrawn, still: string): string =>
+  `The question would not reach Dan whole (${d.fault}), so he was not asked and nothing was recorded: ${still}. ${
+    d.room > 0 ? `This reason fits when cut to its first ${d.room} characters: pass a reason of at most ${d.room} characters.` : 'No reason fits, however short: tell Dan that this question cannot be drawn, and why.'
+  }`
+// A start of the reason that is drawn, every shorter start is too (a row never empties as words are
+// added to it), so the longest one is found by halving.
+const fitted = <V extends { question: string }>(reason: string, at: (reason: string) => V | { fault: string }): V | NotDrawn => {
+  const whole = at(reason)
+  if (!('fault' in whole)) return whole
+  const start = (n: number) => reason.slice(0, n).trimEnd()
+  let fits = 0
+  let over = reason.length
+  while (over - fits > 1) {
+    const half = Math.floor((fits + over) / 2)
+    if ('fault' in at(start(half))) over = half
+    else fits = half
+  }
+  return { fault: whole.fault, room: start(fits).length }
+}
 const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''
   let last = ''
@@ -517,7 +546,7 @@ export const branchQuestion = (q: { branch: string; repo: string; state: BranchS
   // A path or a reason is cut short (fitsOf) before any file goes unnamed, since that changes
   // nothing an answer covers.
   type How = 'named twice' | 'named above' | 'counted'
-  const variant = (how: How, fit: Fit<BranchState['worktree']>) => {
+  const variant = (how: How, fit: Fit<BranchState['worktree']>, reason: string) => {
     const names = how !== 'counted'
     const leaves: Covers = names ? { files: own, unnamed: 0 } : { files: [], unnamed: own.length }
     const state = { ...q.state, worktree: fit.folder }
@@ -525,7 +554,7 @@ export const branchQuestion = (q: { branch: string; repo: string; state: BranchS
       `Leave the branch ${q.branch} in ${q.repo} as it is, or clean it up?`,
       READ_NOW,
       ...stateLines(state, names, fit.cut),
-      recommends(q.recommend, q.reason),
+      recommends(q.recommend, reason),
       leaveBranchSaid(state, leaves, how === 'named above'),
       cleanBranchSaid(state),
     ].join('\n')
@@ -533,8 +562,7 @@ export const branchQuestion = (q: { branch: string; repo: string; state: BranchS
   }
   const named: How[] = ['named twice', ...(allOwn ? ['named above' as const] : [])]
   const fits = fitsOf(q.state.worktree)
-  const forms = [...fits.flatMap(f => named.map(how => variant(how, f))), ...fits.map(f => variant('counted', f))]
-  return drawn(forms, optionsFor(BRANCH_ANSWERS, q.recommend))
+  return fitted(q.reason, reason => drawn([...fits.flatMap(f => named.map(how => variant(how, f, reason))), ...fits.map(f => variant('counted', f, reason))], optionsFor(BRANCH_ANSWERS, q.recommend)))
 }
 
 /** The question in one line, for the morning report when Dan is asleep. */
@@ -591,7 +619,7 @@ export const prQuestion = (
   const from = `${head ? ` at commit ${head.slice(0, SHORT_COMMIT)}` : ''}${q.branch ? `, from the branch ${q.branch}` : ''}`
   // The branch's state beside this pull request, whatever pull request the caller's read of the branch held.
   const read: BranchState = { ...q.branchState, pr: { number: q.number, state: q.state } }
-  const variant = (names: boolean, fit: Fit<BranchState['worktree']>) => {
+  const variant = (names: boolean, fit: Fit<BranchState['worktree']>, reason: string) => {
     const state = { ...read, worktree: fit.folder }
     const said = noneSaid(fit.cut)
     const question = [
@@ -601,14 +629,14 @@ export const prQuestion = (
       hereLine(state, said),
       uncommittedLine(state, names, said),
       unpushedLine(state, said),
-      recommends(q.recommend, q.reason),
+      recommends(q.recommend, reason),
       ...prAnswersSaid(q.state, state),
     ].join('\n')
     return { question, leaves: { head } }
   }
   // A path or a reason is cut short before the files go unnamed, as in the branch question.
   const fits = fitsOf(read.worktree)
-  return drawn([...fits.map(f => variant(true, f)), ...fits.map(f => variant(false, f))], optionsFor(PR_ANSWERS[q.state], q.recommend))
+  return fitted(q.reason, reason => drawn([...fits.map(f => variant(true, f, reason)), ...fits.map(f => variant(false, f, reason))], optionsFor(PR_ANSWERS[q.state], q.recommend)))
 }
 
 // ---- open_cleanup_branch ----
@@ -654,7 +682,7 @@ export const readCleanupState = async (run: Run, root: string, branch: string, a
 export const cleanupQuestion = (q: { branch: string; root: string; files: readonly string[]; state: CleanupState } & Recommended): Drawn<{ opens: { files: string[] } }> => {
   const these = q.files.length === 1 ? 'this file' : 'these files'
   // The new branch is named once, whole, in the question's first line, and pointed at after that.
-  const variant = ({ folder: root, cut }: Fit<string>) => {
+  const variant = ({ folder: root, cut }: Fit<string>, reason: string) => {
     const said = noneSaid(cut)
     const question = [
       `Open the branch ${q.branch} to commit ${count(q.files.length, 'file', 'files')} this session wrote, or not?`,
@@ -662,7 +690,7 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
       `- Not committed in ${root}: ${q.files.join(', ')}.`,
       `- That folder is on the branch: ${isUnread(q.state.on) ? notRead(q.state.on, said, 'That folder is on the branch') : q.state.on}.`,
       `- The new branch: ${isUnread(q.state.exists) ? notRead(q.state.exists, said, 'The new branch') : 'not on this Mac yet'}.`,
-      recommends(q.recommend, q.reason),
+      recommends(q.recommend, reason),
       `Open it: Claude makes the new branch on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.${
         isUnread(q.state.exists) ? ' Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.' : ''
       }`,
@@ -672,5 +700,5 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     return { question, opens: { files: [...q.files] } }
   }
   // What is recorded is the caller's own path, whichever form of it the question shows.
-  return drawn(fitsOf(q.root).map(variant), optionsFor(CLEANUP_ANSWERS, q.recommend))
+  return fitted(q.reason, reason => drawn(fitsOf(q.root).map(f => variant(f, reason)), optionsFor(CLEANUP_ANSWERS, q.recommend)))
 }

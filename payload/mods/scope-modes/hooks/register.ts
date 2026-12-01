@@ -131,6 +131,7 @@ import {
   githubBranch,
   isUnread,
   notAnswered,
+  notWhole,
   optionsFor,
   prQuestion,
   readBranchState,
@@ -138,7 +139,6 @@ import {
   reasonOf,
   recommendFault,
   shortQuestion,
-  type Drawn,
   type Run,
   type Unread,
 } from './branchasked.ts'
@@ -4764,9 +4764,6 @@ const sessionCheckout = ($: EngineInterface) => checkoutAt($, () => $.session.cw
 /** Where this Mac's side of a branch is read from: this session's checkout, and only for a branch of its own repository. */
 const readFrom = (own: boolean, at: { root: string } | { unreadable: string } | null | undefined): { root: string } | Unread =>
   !own ? { unread: 'it is in another repository than this checkout' } : !at ? { unread: 'this session is in no repository' } : 'unreadable' in at ? { unread: at.unreadable } : { root: at.root }
-// A question the dialog would cut is never asked in part: Dan would be answering what he could not read.
-const notWhole = (drawn: Extract<Drawn, { fault: string }>, still: string) =>
-  `The question would not reach Dan whole (${drawn.fault}), so he was not asked and nothing was recorded: ${still}. A shorter reason may make it fit; if it does not, tell Dan that this question cannot be drawn, and why.`
 const firstLine = (question: string) => question.split('\n')[0] ?? question
 
 // leave_pr_open (#917, #1033): asks Dan whether a PR stays as it is rather than being merged, in the

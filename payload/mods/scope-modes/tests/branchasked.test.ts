@@ -878,6 +878,56 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   })
 })
 
+describe('a question that does not fit with the reason passed says how many characters of it do', () => {
+  // Offline at real lengths with a file in the worktree: the tallest state there is at those lengths.
+  const tall: BranchState = { here: true, worktree: REAL.worktree, uncommitted: [OWN_FILE], unpushed: { unread: 'error: cannot lock ref and some more words of a reason that runs to eighty chars' }, pr: LONG_WHY }
+  const draw = (state: BranchState, reason: string, branch = REAL.branch) => branchQuestion({ branch, repo: REAL.repo, state, own: isUnread(state.uncommitted) ? [] : state.uncommitted, recommend: 'Clean it up', reason })
+  const roomOf = (d: Drawn<unknown>) => ('fault' in d ? d.room : 'drawn')
+
+  test('the number is the longest start of the reason passed that the question is drawn with, in that state', () => {
+    const reason = reasonOf(MAX_REASON)
+    const d = draw(tall, reason)
+    const room = roomOf(d) as number
+    expect('fault' in d && d.fault).toMatch(/^The question: it takes \d+ rows /)
+    // The grid holds this state to a reason of 80 characters, so the number is no less, and it is less than the whole reason.
+    expect(room).toBeGreaterThanOrEqual(80)
+    expect(room).toBeLessThan(MAX_REASON)
+    expect('question' in draw(tall, reason.slice(0, room))).toBe(true)
+    // No longer start is drawn: each is tried, as a session would have to without the number.
+    const longer = Array.from({ length: MAX_REASON - room }, (_, i) => reason.slice(0, room + i + 1).trimEnd()).filter(r => r.length > room)
+    expect(longer.filter(r => 'question' in draw(tall, r))).toEqual([])
+    // The number is the state's own: a state that is drawn names none, and a taller one has less room.
+    expect(roomOf(draw({ ...tall, uncommitted: [] }, reason))).toBe('drawn')
+    const taller = roomOf(branchQuestion({ branch: BEYOND.branch, repo: BEYOND.repo, state: { ...tall, worktree: BEYOND.worktree }, own: [OWN_FILE], recommend: 'Clean it up', reason })) as number
+    expect(taller).toBeGreaterThanOrEqual(36)
+    expect(taller).toBeLessThan(room)
+  })
+
+  test('a question no reason fits says 0, so a session is not told to try a shorter one', () => {
+    // The branch's name is never cut, and one this long passes what the dialog shows whole.
+    const d = draw(tall, 'ok', `fix/${'x'.repeat(1500)}`)
+    expect(roomOf(d)).toBe(0)
+    expect(roomOf(draw({ here: true, worktree: null, uncommitted: [], unpushed: 0, pr: null }, 'ok', `fix/${'x'.repeat(1500)}`))).toBe(0)
+  })
+
+  test('the pull request question and the cleanup question give the number the same way', () => {
+    const reason = reasonOf(MAX_REASON)
+    // A closed pull request whose branch is not on GitHub, past real lengths: the tallest pull request question the grid holds.
+    const side: BranchState = { here: true, worktree: BEYOND.worktree, uncommitted: [OWN_FILE], unpushed: 'not on GitHub', pr: null }
+    const pr = (r: string) => prQuestion({ pr: `PR #${BEYOND.pr} in ${BEYOND.repo}`, number: BEYOND.pr, state: 'CLOSED', branch: BEYOND.branch, branchState: side, closedAs: `PR #${BEYOND.pr + 1} superseded it`, recommend: 'Reopen it', reason: r })
+    const prRoom = roomOf(pr(reason)) as number
+    expect(prRoom).toBeGreaterThanOrEqual(36)
+    expect(prRoom).toBeLessThan(MAX_REASON)
+    expect('question' in pr(reason.slice(0, prRoom))).toBe(true)
+    // The cleanup question takes every reason at the grid's lengths, so its branch here has a name far past them.
+    const c = (r: string) => cleanupQuestion({ branch: `fix/${'a-long-name/'.repeat(40)}x`, root: REAL.main, files: [OWN_FILE], state: { on: LONG_WHY, exists: false }, recommend: 'Open it', reason: r })
+    const cRoom = roomOf(c(reason)) as number
+    expect(cRoom).toBeGreaterThan(0)
+    expect(cRoom).toBeLessThan(MAX_REASON)
+    expect('question' in c(reason.slice(0, cRoom))).toBe(true)
+  })
+})
+
 describe('what "Leave it as it is" covers is exactly what the question shows', () => {
   const short = (n: number) => Array.from({ length: n }, (_, i) => `f${i}.md`)
   const long = (n: number) => Array.from({ length: n }, (_, i) => `a/long/folder/of/this/project/holding/file-number-${i}.ts`)
