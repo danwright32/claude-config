@@ -793,10 +793,15 @@ esac
 # ps_set_apart themselves and the ones that read the range through lib/push-changes.sh. The hook
 # that advises is not one of them: on the same push it exits 0 and says in one line that the push
 # got no advice.
-range_gates="$(cd "$DIR" && { grep -l '^[[:space:]]*ps_set_apart "\$[A-Za-z_]*"$' ./*.sh; grep -l '^[^#]*\. "\$HOOK_DIR/lib/push-changes\.sh"' ./*.sh; } 2>/dev/null | sed 's|^\./||' | grep -v '^test-' | sort -u)"
+range_gates_of() {   # $1 = a hooks folder : the hooks there that read the range, suites left out
+  ( cd "$1" && { grep -l 'ps_set_apart' ./*.sh; grep -l '^[^#]*\. "\$HOOK_DIR/lib/push-changes\.sh"' ./*.sh; } 2>/dev/null | sed 's|^\./||' | grep -v '^test-' | sort -u )
+}
+range_gates="$(range_gates_of "$DIR")"
 gates_seen=0
 while IFS= read -r g; do
   [ -n "$g" ] || continue
+  # The hook that advises has its own rows below.
+  [ "$g" = lessons-advisory.sh ] && continue
   gates_seen=$((gates_seen+1))
   gate_run "$DIR" "$U_W" "$g"
   if [ "$g" = scanners-before-push.sh ]; then
@@ -809,9 +814,25 @@ while IFS= read -r g; do
   if [ "$G_RC" = 2 ] && [ "$(sed -n 1p <<< "$G_ERR")" = "$(sed -n 1p <<< "$with_err")" ]; then ok
   else no "#3939 $g refuses a push whose merge a driver changed, in the first line every gate gives (exit $G_RC, said: ${G_ERR:0:300})"; fi
 done <<< "$range_gates"
-if grep -q -x 'lessons-advisory.sh' <<< "$range_gates"; then no "#3939 the hook that advises is not among the gates found to read the range (found: ${range_gates//$'\n'/ })"; else ok; fi
-if grep -q -x 'check-style-guide.sh' <<< "$range_gates" && grep -q -x 'require-tests-before-push.sh' <<< "$range_gates"; then ok
-else no "#3939 the gates found to read the range hold one that calls ps_set_apart itself and one that reads through lib/push-changes.sh (found $gates_seen: ${range_gates//$'\n'/ })"; fi
+# A gate that left the list would no longer be run above, and nothing would say so. So each hook
+# known to read the range is seen in the list, the advising one too, and a hook is listed however
+# it names ps_set_apart: one that handed the function its words another way is still run above,
+# where it has to refuse.
+for g in check-deferrals.sh check-style-guide.sh check-public-assets.sh check-duplication.sh check-grep-quiet-invert.sh \
+         check-doc-issue-refs.sh require-tests-before-push.sh simplify-before-push.sh scanners-before-push.sh lessons-advisory.sh; do
+  if grep -q -x "$g" <<< "$range_gates"; then ok
+  else no "#3939 $g is among the hooks found to read the range, so the rows above ran it (found $gates_seen: ${range_gates//$'\n'/ })"; fi
+done
+RG="$TMPROOT/range-gates"; mkdir -p "$RG"
+printf '%s\n' 'ps_set_apart "$mb"' > "$RG/plain-gate.sh"
+printf '%s\n' 'set -- "$mb" advice; ps_set_apart "$@"' > "$RG/args-gate.sh"
+printf '%s\n' '  if ! ps_set_apart "$mb" advice; then' > "$RG/word-gate.sh"
+printf '%s\n' 'fn=ps_set_apart; "$fn" "$mb" advice' > "$RG/name-gate.sh"
+printf '%s\n' '. "$HOOK_DIR/lib/push-changes.sh"' > "$RG/through-gate.sh"
+printf '%s\n' 'ps_set_apart "$mb"' > "$RG/test-a-suite.sh"
+printf '%s\n' 'echo nothing' > "$RG/other-hook.sh"
+if [ "$(range_gates_of "$RG" | tr '\n' ' ')" = "args-gate.sh name-gate.sh plain-gate.sh through-gate.sh word-gate.sh " ]; then ok
+else no "#3939 the hooks found to read the range are every one that names ps_set_apart, however it hands it its words, and every one that loads lib/push-changes.sh, with suites and other hooks left out (found: $(range_gates_of "$RG" | tr '\n' ' '))"; fi
 gate_run "$DIR" "$U_W" lessons-advisory.sh
 case "$G_RC:$G_ERR" in
   0:"LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not tell what this push merges of the default branch from what the branch itself changed"*"so this push was not checked against the lessons.") ok ;;
@@ -1374,6 +1395,9 @@ set_apart_faults() {   # $1 = a payload folder: prints each line at fault, comme
       /(\$\(|`|\|)[[:space:]]*ps_set_apart/ || /ps_set_apart[^|]*\|/ || /ps_set_apart.*&[[:space:]]*$/ { print f ": ps_set_apart where its exit is lost: " $0 }
       /\([[:space:]]*ps_set_apart/ { print f ": ps_set_apart in a subshell: " $0 }
       /ps_set_apart[[:space:]]+("[^"]*"|[^[:space:]"]+)[[:space:]]+[^[:space:];#)}|&<>]/ && f != "hooks/lessons-advisory.sh" { print f ": hands ps_set_apart a second word: " $0 }
+      /ps_set_apart/ && f == "hooks/lib/push-scope.sh" && $0 !~ /^ps_set_apart\(\) \{/ { print f ": names ps_set_apart in the library on a line that is not its definition: " $0 }
+      /ps_set_apart/ && f == "hooks/lessons-advisory.sh" && $0 != "  if ! ps_set_apart \"$mb\" advice; then" { print f ": names ps_set_apart on a line that is not the advising hook'"'"'s one call: " $0 }
+      /ps_set_apart/ && f != "hooks/lib/push-scope.sh" && f != "hooks/lessons-advisory.sh" && $0 !~ /^[[:space:]]*ps_set_apart "\$[A-Za-z_]+"$/ { print f ": names ps_set_apart on a line that is not a gate'"'"'s one call: " $0 }
     ' "$f"
   done <<< "$(grep -rIl -e ps_merged_apart -e ps_set_apart "$1" 2>/dev/null)"
 }
@@ -1411,6 +1435,41 @@ for f in "hooks/old-gate.sh: calls ps_merged_apart itself" "hooks/sub-gate.sh: p
          "hooks/paren-gate.sh: ps_set_apart in a subshell" "hooks/pipe-gate.sh: ps_set_apart where its exit is lost" \
          "hooks/word-gate.sh: hands ps_set_apart a second word" "hooks/var-gate.sh: hands ps_set_apart a second word" \
          "hooks/lib/push-scope.sh: a second caller of ps_merged_apart in the library"; do
+  case "$faults" in *"$f"*) ok ;; *) no "#3939 the scan fires on: $f (it found: ${faults:-nothing})" ;; esac
+done
+# A second word can be handed over in ways no pattern for one reads: all the arguments, a list in
+# a variable, an array, quotes inside the first word, the function's name in a variable, eval. So
+# the scan takes any line that names the function and is not a gate's one call for a fault.
+sa_put() { printf '%s\n' "$2" > "$SA/hooks/$1.sh"; }   # $1 = the file's name  $2 = its line
+sa_put way-literal 'ps_set_apart "$mb" advice'
+sa_put way-variable 'ps_set_apart "$mb" "$how"'
+printf '%s\n' 'ps_set_apart "$mb" \' '  advice' > "$SA/hooks/way-continued.sh"
+sa_put way-all-arguments 'ps_set_apart "$@"'
+sa_put way-unquoted-list 'ps_set_apart $args'
+sa_put way-array 'ps_set_apart "${a[@]}"'
+sa_put way-nested-quotes 'ps_set_apart "$(printf "%s" "$mb")" advice'
+sa_put way-name-in-variable 'fn=ps_set_apart; "$fn" "$mb" advice'
+sa_put way-eval 'eval "ps_set_apart \"\$mb\" advice"'
+sa_put way-brace-default 'ps_set_apart "$mb" ${HOW:-advice}'
+sa_put way-tab-between 'ps_set_apart "$mb"'$'\t''advice'
+sa_put way-if-form 'if ! ps_set_apart "$mb" advice; then :; fi'
+sa_put way-or-form 'ps_set_apart "$mb" advice || true'
+sa_put way-single-quoted "ps_set_apart '\$mb' advice"
+sa_put way-wrapper 'my_apart() { ps_set_apart "$1" "$2"; }'
+sa_put way-redirect-then-word 'ps_set_apart "$mb" 2>/dev/null advice'
+faults="$(set_apart_faults "$SA")"
+ways=0
+for f in "$SA"/hooks/way-*.sh; do
+  f="${f##*/}"; ways=$((ways+1))
+  case "$faults" in *"hooks/$f: names ps_set_apart on a line that is not a gate's one call"*) ok ;; *) no "#3939 the scan fires on a second word handed over as in $f: $(head -1 "$SA/hooks/$f") (it found: ${faults:-nothing})" ;; esac
+done
+if [ "$ways" = 16 ]; then ok; else no "#3939 fixture: sixteen ways of handing a second word were meant to be put to the scan (put: $ways)"; fi
+# The advising hook's one line is the only one it may hold, and the library's only the definition.
+printf '%s\n' '  if ! ps_set_apart "$mb" "$word"; then' > "$SA/hooks/lessons-advisory.sh"
+printf '%s\n' 'ps_quiet() { ps_set_apart "$1" advice; }' >> "$SA/hooks/lib/push-scope.sh"
+faults="$(set_apart_faults "$SA")"
+for f in "hooks/lessons-advisory.sh: names ps_set_apart on a line that is not the advising hook's one call" \
+         "hooks/lib/push-scope.sh: names ps_set_apart in the library on a line that is not its definition"; do
   case "$faults" in *"$f"*) ok ;; *) no "#3939 the scan fires on: $f (it found: ${faults:-nothing})" ;; esac
 done
 

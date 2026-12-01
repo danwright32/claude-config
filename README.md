@@ -5205,8 +5205,13 @@ their override, so an override typed on the command does not lift this refusal t
 `advice`. Where the answer is the refusal the function then prints nothing and returns status 1,
 and the hook exits 0 after one line, `LESSONS ADVISORY DID NOT RUN`, saying it could not tell
 what the push merges of the default branch from what the branch itself changed and that the push
-gates say what to do. The same suite fails on any other file that hands the function a second
-word.
+gates say what to do. A second word can be handed over in ways no pattern for one reads (all
+the arguments, an array, the function's name in a variable, `eval`), so the same suite fails on
+any line under `payload/`, outside the suites, that names the function and is not the library's
+definition, that hook's one line, or a gate's call with its one quoted variable. It also runs
+every hook that names the function, however it does, on a push whose merge a driver changed,
+where each gate has to refuse, and fails where a gate known to read the range is not among
+them.
 
 Where git cannot be asked alone (no throwaway folder, git failing when asked there, or a commit
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole
