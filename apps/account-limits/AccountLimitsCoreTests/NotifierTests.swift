@@ -97,6 +97,24 @@ import Testing
     #expect(await sender.shown.map(\.problem) == [.reader, .reader])
   }
 
+  // R10: error output that is not the helper's own line could carry a sign in, so it reaches neither
+  // the notification nor the record.
+  @Test func theNoticeAndItsRecordCarryOnlyTheHelpersOwnWords() async throws {
+    let stderr = "refresh credential: not-a-real-credential-0000\nboard helper: node cannot run TypeScript\n"
+    let notifier = notifier()
+    var state = reduce(AppState(), .started(at: At.now))
+    for minute in Int64(0)...61 {
+      state = reduce(state, finished(.exited(code: 4, stdout: "", stderr: stderr), at: At.now + minute * 60_000))
+      await notifier.consider(noticeFacts(state, now: At.now + minute * 60_000, awakeMs: minute * 60_000))
+    }
+    let shown = await sender.shown
+    #expect(shown.map(\.body) == ["The reader did not start: node cannot run TypeScript. Ask a Claude Code session to run the account limits install again."])
+    #expect(shown.allSatisfy { !$0.title.contains("not-a-real-credential") && !$0.body.contains("not-a-real-credential") })
+    let file = String(decoding: try #require(try files.read(path)), as: UTF8.self)
+    #expect(!file.contains("not-a-real-credential"))
+    #expect(said.lines == [])
+  }
+
   @Test func aNoticeThatCannotBeShownIsSaidOnceAndNotTriedAgainThatRun() async throws {
     await sender.failToShow("the system said no")
     let notifier = notifier()
