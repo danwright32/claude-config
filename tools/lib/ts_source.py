@@ -908,7 +908,7 @@ CATCH_WATCH = re.compile(r"\s*watchesOnly\s*\)")
 # An answer that refuses or asks, as a hook's own lines spell it: a deny or a decision it builds.
 REFUSES = re.compile(r"\bdeny\s*:|\bdecision\s*:|\{\s*(?:deny|decision)\s*[,}]")
 # The name as the kit file exports it: `x as cutCall` brings something else in under the kit's name.
-KIT_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\./mod-kit/%s(?:\.ts)?['\"]"
+KIT_NAME_IMPORT = r"import\s*\{(?:[^}]*,)?\s*%s\s*(?:,[^}]*)?\}\s*from\s*['\"]\./mod-kit/%s(?:\.ts)?['\"]"
 
 # A hook on an event that is not a tool call can refuse too (#3655): a turn's end and a subagent's
 # end (a block), a permission prompt (a decision), a refused permission (its retry). Cut or thrown
@@ -941,7 +941,7 @@ def _kit_fault(text, jsx, path, event, name, kit_file, kit_hold):
     under that name from ./mod-kit/<kit_file>.ts, and that copy must be mod-kit's byte for byte
     where the caller has mod-kit (kit_hold, its hooks/hold.ts)."""
     # The import is read with comments blanked, so one commented out is no import.
-    if not re.search(KIT_IMPORT % (name, kit_file), strip_comments(text, jsx)):
+    if not re.search(KIT_NAME_IMPORT % (name, kit_file), strip_comments(text, jsx)):
         return f"the {event} hook's catch names {name}, which this file does not import, under that name, from ./mod-kit/{kit_file}.ts"
     copy = os.path.join(os.path.dirname(path), "mod-kit", f"{kit_file}.ts")
     if not os.path.isfile(copy):
