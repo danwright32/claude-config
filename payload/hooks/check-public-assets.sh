@@ -48,6 +48,8 @@
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
+#   the merge refusal
+#                  exit 2, ps_set_apart's words on stderr.
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
 

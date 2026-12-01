@@ -86,7 +86,9 @@
 # language, same as the test gate. Never skip silently. The skip prints one line either way.
 #
 # Fails OPEN on a git error: it prints one line saying what could not be measured and allows the
-# push. A hook payload it cannot parse is refused when its raw text names a push (claude-config#1922).
+# push, except where ps_set_apart refuses a push whose merge of main differs here or could not be
+# worked out from the objects alone. A hook payload it cannot parse is refused when its raw text
+# names a push (claude-config#1922).
 
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
 # lessons-advisory.sh
-# Claude Code PreToolUse(Bash) hook: ADVISORY, never blocking.
+# Claude Code PreToolUse(Bash) hook: ADVISORY. Its one refusal is ps_set_apart's.
 #
 # When a `git push` introduces code matching a pattern that a past defect was
 # made of, hand Claude the specific lessons from ~/.claude/LESSONS.md that apply,
 # with the files that triggered them. It injects context via
 # hookSpecificOutput.additionalContext and exits 0, so the push proceeds and no
-# override flag is needed.
+# override flag is needed. The one push it refuses, with exit 2, is a push whose
+# merge of main ps_set_apart refuses, where what the branch changed cannot be told.
 #
 # WHY ADVISORY AND NOT A GATE. The lessons are mostly design shaped (assume it
 # runs twice, fail closed, never destroy good state). By push time the design is
@@ -77,7 +78,7 @@ payload="$(cat)"
 # A library this hook cannot load, or a payload it cannot parse, is not a push with no advice
 # (claude-config#1922): it used to stop here in silence, which reads exactly like a push it checked.
 # Said once, and only on a call whose raw text names a push, the one call it advises on. It never
-# refuses: it is advice.
+# refuses over a library or a payload it cannot read; its one refusal is ps_set_apart's.
 did_not_run() {   # $1 = what went wrong, as a clause
   case "$payload" in
     *push*) hook_allow_notice "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh $1, so this push was not checked against the lessons." ;;

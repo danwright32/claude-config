@@ -21,8 +21,9 @@
 # and it depends on the input's size. This is grep's own answer and is deterministic.
 #
 # Override: SKIP_GREP_QV_CHECK=1 git push ...
-# Fails OPEN on a git error, which allows the push. A hook payload it cannot parse is refused when
-# its raw text names a push (claude-config#1922).
+# Fails OPEN on a git error, which allows the push, except where ps_set_apart refuses a push whose
+# merge of main differs here or could not be worked out from the objects alone. A hook payload it
+# cannot parse is refused when its raw text names a push (claude-config#1922).
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"

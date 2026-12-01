@@ -168,7 +168,7 @@ if [ "$(blob "$T/work" "$START" lib/undo.js)" = "$(blob "$T/work" "$HEADC" lib/u
 else no "the fixture's put back line was meant to be in the pushed commit and in HEAD and not in the plain merge"; fi
 
 # ---- one case per local thing ----------------------------------------------------------------------
-# case_of <id> <what it is> <how git's plain answer changes: hides | differs | fails> <setup>
+# case_of <id> <what it is> <how git's plain answer changes: hides | differs | fails | garbled> <setup>
 # The setup runs inside a fresh copy of the repository, with HOME a fresh empty folder beside it,
 # and may write lines NAME=value to ../env: variables the gate's own process would hold.
 EVIL='git show HEAD:lib/shared.js > %A'
@@ -1095,9 +1095,9 @@ if [ -z "$(ls -A "$LEAK" 2>/dev/null)" ]; then ok
 else no "#3939 a throwaway folder that cannot be entered is removed, not left behind (left: $(ls -A "$LEAK" | tr '\n' ' '))"; fi
 
 # ---- where the range starts is not moved by a replace ref ---------------------------------------------
-# The gates find the start of the range before they ask for the merge. A replace ref that makes the
-# pushed commit read as HEAD moved that start past the branch's own commit, so its edit was before
-# the range and no gate read it.
+# The gates find the start of the range before they ask for the merge. A replace ref must not be
+# able to move that start: one that makes the pushed commit read as HEAD would put the branch's own
+# commit before the range, where no gate reads it.
 start_case() {   # $1 = what  $2 = setup, run inside a copy  $3... = variables for the gate's process
   local what="$1" setup="$2" w="$TMPROOT/start.$RANDOM$RANDOM" got plain; shift 2
   cp -R "$T/work" "$w"
@@ -1115,8 +1115,8 @@ start_case "a replace ref putting HEAD in place of the pushed commit" s_r01
 start_case "the same replace ref under the namespace GIT_REPLACE_REF_BASE names" s_r02 "GIT_REPLACE_REF_BASE=refs/other/"
 
 # ---- a git that could not answer has not said the range merges nothing --------------------------------
-# The first question asked alone is whether the range holds a merge. A git that fails there used to
-# read as "no merge": the range was judged whole and no reason was given.
+# The first question asked alone is whether the range holds a merge. A git that fails there has
+# not said the range merges nothing, so the range is not judged whole on its silence.
 LONEALL="$TMPROOT/loneall"; mkdir -p "$LONEALL"
 printf '#!/bin/sh\ncase "${GIT_DIR:-}" in */ps-merge.*) exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$LONEALL/git"; chmod +x "$LONEALL/git"
 unasked_case "git asked alone fails at every call" "git could not list the commits being pushed" "$T/work" "PATH=$LONEALL:$PATH_BASE"
