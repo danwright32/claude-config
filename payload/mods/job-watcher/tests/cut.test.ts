@@ -186,7 +186,9 @@ test('#3655: a stop the hook can judge is judged as before: held for work the ag
   expect((await judged($, 'a1', [])).block).toBeUndefined()
   expect((await judged($, 'a2', [shell('mon1', 'gh run watch 99')])).block).toBeUndefined()
   expect(w.beneath).toBe(2)
-  expect(w.notices()).toEqual([])
+  // What the hook under test queued, read where it writes it: the engine's store, never the
+  // test's own, which only a catch asked directly writes to.
+  expect(w.heard()).toEqual([])
 })
 
 // Claude Code does not stop a hook it cuts: the hook's own lines run on after the catch answered.
