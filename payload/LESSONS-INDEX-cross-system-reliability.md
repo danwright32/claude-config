@@ -5,6 +5,8 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L881. Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
+- L880. Before changing a setting several projects share, enumerate every project reading it and watch each one's next run.
 - L879. A rerun of only the failed jobs never re-runs the passed ones, so put whatever is owed on the final outcome where a rerun reaches it.
 - L1040. A harness running generated input gives each run a time limit that kills its process group, or one endless input outlives it unseen.
 - L859. A check reading a platform straight after writing to it must read again for a bounded time before failing: the read path can lag the write.
@@ -72,6 +74,7 @@ which is NOT loaded into the session.
 - L369. A lock serializing heavy work must be scoped to the RESOURCE it protects, never the project that created it, since another project cannot take it.
 - L372. A script that changes its own working directory must capture its own location BEFORE the cd, or a path re-derived from its name resolves elsewhere.
 - L386. A scheduled job's DECLARED time is not when it runs, so two scheduled jobs must never be ordered by clock arithmetic between their crons.
+- L878. A value a scheduled job writes at a period end is final only once that job RAN, so gate a check of it on the job completion record, not the calendar.
 - L379. Doing by hand what a tool normally does omits the tool's OTHER writes, most often the record some monitor reads.
 - L390. In a two way sync, a file REGENERATED from one side gets none of the protection the mirrored files beside it get.
 - L625. A two way mirror transmits what EXISTS and cannot transmit a REMOVAL, so a replica that has not received a deletion restores the deleted item.

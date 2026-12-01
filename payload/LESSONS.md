@@ -9106,6 +9106,18 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L881. Code is proven only on the kind of machine it was verified on, so before moving a suite
+  or a build to a different runner, run it there several times first, because the old machine's
+  speed, memory and tool versions were hiding faults.**
+  (bidspoke#4251, 2026-12-01)
+  NO CHECK: nothing in the tree records which kind of machine last ran the suite green, so no scan can tell proven from untried
+  SHORT: Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
+- **L880. A setting that governs several projects takes effect in all of them, so before changing
+  one, enumerate every project that reads it and watch each one's next run, because the project you
+  are not working in fails where nobody is looking.**
+  (slate#5508, 2026-12-01)
+  NO CHECK: the shared setting lives in a vendor console, not the tree, and one repository cannot see another's next run
+  SHORT: Before changing a setting several projects share, enumerate every project reading it and watch each one's next run.
 - **L879. Rerunning only the failed jobs of a pipeline run never re-runs the jobs that already
   passed, so anything owed on the run's final outcome, a recovery notice, a record, a tag, must
   live where a rerun reaches it, never in a job that only runs on failure.**
