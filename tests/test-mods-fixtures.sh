@@ -1176,21 +1176,40 @@ runbp "$TMPROOT/claude-eleven" 2.1.330
   && printf '%s\n' "$out" | grep 'routes past the user tier' | grep -q '2\.1\.330' \
   && check "a 2.1.330 routing session.info and session.redact fails, naming the build and both" ok \
   || check "a 2.1.330 routing session.info and session.redact fails, naming the build and both" "exit=$code out=$out"
+# 2.1.333 also routes the state.get calls whose plugin is engine, with a matcher before the handler
+# (#4012), written here as that build writes it. Measured on the builds installed on the personal
+# MacBook on 2026-11-30: 2.1.331 and 2.1.332 do not route it and 2.1.333 does.
+{ cat "$TMPROOT/claude-eleven"; printf '# t("state.get",{plugin:"engine"},(n,o,e)=>e.to(o,"append"))\n'; } > "$TMPROOT/claude-twelve"; chmod +x "$TMPROOT/claude-twelve"
+runbp "$TMPROOT/claude-twelve" 2.1.333
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "2.1.333 routing state.get{plugin=engine} as well passes" ok \
+  || check "2.1.333 routing state.get{plugin=engine} as well passes" "exit=$code out=$out"
+runbp "$TMPROOT/claude-eleven" 2.1.333
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: state.get{plugin=engine}' \
+  && check "a 2.1.333 that no longer routes state.get{plugin=engine} fails, naming it" ok \
+  || check "a 2.1.333 that no longer routes state.get{plugin=engine} fails, naming it" "exit=$code out=$out"
+runbp "$TMPROOT/claude-eleven" 2.1.332
+[ "$code" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' && check "2.1.332 routing the eleven passes" ok \
+  || check "2.1.332 routing the eleven passes" "exit=$code out=$out"
+runbp "$TMPROOT/claude-twelve" 2.1.332
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'not listed: state.get{plugin=engine}' \
+  && printf '%s\n' "$out" | grep 'routes past the user tier' | grep -q '2\.1\.332' \
+  && check "a 2.1.332 routing state.get{plugin=engine} fails, naming the build and the route" ok \
+  || check "a 2.1.332 routing state.get{plugin=engine} fails, naming the build and the route" "exit=$code out=$out"
 # A later build is held to everything listed, so the next build that adds or drops a route fails on
 # whichever Mac installs it first.
-runbp "$TMPROOT/claude-eleven" 2.1.400
-[ "$code" -eq 0 ] && check "a later build routing the same eleven passes" ok || check "a later build routing the same eleven passes" "exit=$code out=$out"
+runbp "$TMPROOT/claude-twelve" 2.1.400
+[ "$code" -eq 0 ] && check "a later build routing the same twelve passes" ok || check "a later build routing the same twelve passes" "exit=$code out=$out"
 runbp "$TMPROOT/claude-nine" 2.1.400
-[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: session.info session.redact' \
-  && check "a later build routing only the nine fails, naming the two it lacks" ok \
-  || check "a later build routing only the nine fails, naming the two it lacks" "exit=$code out=$out"
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: session.info session.redact state.get{plugin=engine}' \
+  && check "a later build routing only the nine fails, naming the three it lacks" ok \
+  || check "a later build routing only the nine fails, naming the three it lacks" "exit=$code out=$out"
 # A build whose version cannot be read is held to every route listed, and that is said.
-runbp "$TMPROOT/claude-eleven" unknown
+runbp "$TMPROOT/claude-twelve" unknown
 [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q 'could not read which Claude Code build' \
   && check "a build whose version cannot be read is held to every listed route, and says so" ok \
   || check "a build whose version cannot be read is held to every listed route, and says so" "exit=$code out=$out"
 runbp "$TMPROOT/claude-same" unknown
-[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: prompt.attachment session.compact session.info session.redact' \
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'listed, no longer routed: prompt.attachment session.compact session.info session.redact state.get{plugin=engine}' \
   && check "and fails when it routes fewer" ok || check "and fails when it routes fewer" "exit=$code out=$out"
 
 # 7c. Whatever build a Mac runs, and on CI with none, a hook on either route 2.1.299 added fails
@@ -1222,6 +1241,33 @@ out="$(STUB_LOG="$LOG" FAKE_CC_VERSION=2.1.330 CLAUDE_BIN="$TMPROOT/claude-nine"
   && printf '%s\n' "$out" | grep -q 'redacts hooks session.redact, which' \
   && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
   && check "and on a Mac still running 2.1.330" ok || check "and on a Mac still running 2.1.330" "exit=$code out=$out"
+# The same for the route 2.1.333 added (#4012), which reads a matcher: a state.get hook with no
+# matcher hears the calls whose plugin is engine too, so it fails with no claude command and on a Mac
+# still running 2.1.332, the last build measured without the route. A hook whose plugin is engine
+# fails by that key, and one that names another plugin hears none of the routed calls.
+M7F="$TMPROOT/m7f"; KNOWN7F="$TMPROOT/known7f.tsv"; : > "$KNOWN7F"
+mkmod "$M7F" reads
+printf "export const register = on => {\n  on('state.get', async (\$, e, next) => next(e))\n}\n" > "$M7F/reads/hooks/register.ts"
+mkmod "$M7F" engines
+printf "export const register = on => {\n  on('state.get', { plugin: 'engine' }, async (\$, e, next) => next(e))\n}\n" > "$M7F/engines/hooks/register.ts"
+mkmod "$M7F" owns
+printf "export const register = on => {\n  on('state.get', { plugin: 'owns' }, async (\$, e, next) => next(e))\n  on('state.set', async (\$, e, next) => next(e))\n}\n" > "$M7F/owns/hooks/register.ts"
+out="$(CLAUDE_BIN="$TMPROOT/no-such-claude" CHECK_MODS_BYPASS_KNOWN="$KNOWN7F" PATH=/usr/bin:/bin TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7F" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep 'reads hooks state.get, which' | grep -q 'as it routes state.get{plugin=engine}' \
+  && check "with no claude command, a state.get hook with no matcher fails, naming the route it is passed over on" ok \
+  || check "with no claude command, a state.get hook with no matcher fails, naming the route it is passed over on" "exit=$code out=$out"
+printf '%s\n' "$out" | grep -q 'engines hooks state.get{plugin=engine}, which' \
+  && check "a state.get hook whose plugin is engine fails, keyed by its matcher" ok \
+  || check "a state.get hook whose plugin is engine fails, keyed by its matcher" "$out"
+! printf '%s\n' "$out" | grep -q 'owns hooks' \
+  && check "while a state.get hook naming another plugin, and a state.set hook, are not named" ok \
+  || check "while a state.get hook naming another plugin, and a state.set hook, are not named" "$out"
+out="$(STUB_LOG="$LOG" FAKE_CC_VERSION=2.1.332 CLAUDE_BIN="$TMPROOT/claude-eleven" CHECK_MODS_BYPASS_KNOWN="$KNOWN7F" TSC_BIN="$TSC_PASS" bash "$CHECK" "$M7F" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q 'reads hooks state.get, which' \
+  && printf '%s\n' "$out" | grep -q 'engines hooks state.get{plugin=engine}, which' \
+  && ! printf '%s\n' "$out" | grep -q 'owns hooks' \
+  && ! printf '%s\n' "$out" | grep -q 'routes past the user tier' \
+  && check "and on a Mac still running 2.1.332" ok || check "and on a Mac still running 2.1.332" "exit=$code out=$out"
 
 # 7e. The routes written in the other shapes (#3697). The security default also sends past the user
 #     tier session.append rows from three doors and telemetry.log rows for the collector, each with a
