@@ -1336,6 +1336,12 @@ cp "$IP/calm.sh" "$H/subcalm3600/-go.sh"
 h_pair "that pattern sourced in a folder the command moves to" "cd sub3600 && source -g*.sh" "cd subcalm3600 && source -g*.sh"
 h_run "source '-send*.sh'"
 allowed "#3600 that sourced pattern in quotes, which the shell hands on as written, names no file and passes"
+# The folder a dash named pattern is filled in from is the one the command runs in, here one the
+# command moves to from a folder that holds no name starting with a dash.
+h_run "cd g3600/sub3600 && bash -- -g*.sh" "$T"
+read_refused "#3600 a dash named pattern after a cd, from a folder with no dash named file, is refused"
+h_run "cd g3600/subcalm3600 && bash -- -g*.sh" "$T"
+allowed "#3600 a dash named pattern after a cd, where nothing it runs posts, passes"
 # zsh feeds a program every file a pattern after < matches, one after the other (measured with
 # stand in scripts; bash stops at more than one match), so each match is read, wherever among them
 # the file that posts stands.
@@ -1449,6 +1455,21 @@ h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud env python3 quiet.py
 says "#3600 the same in front of env python3 is refused as a post" "REFUSED: this command posts"
 h_run "export PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud; python3 quiet.py"
 says "#3600 the same exported before python3 is refused as a post" "REFUSED: this command posts"
+# A module the gate finds and cannot follow (its own import is found nowhere) is refused as unread
+# where the command runs python3, and left alone in front of any other program: which Python, if
+# any, that program starts is not the gate's to tell, and the wrapper starts the gate for every
+# command that sets PYTHONWARNINGS.
+printf '%s\n' 'import nosuchmodule3600' 'class Loud(Warning): pass' > "$H/onpath/gonewarn3600.py"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::gonewarn3600.Loud pip3 --version"
+allowed "#3600 a PYTHONWARNINGS module the gate cannot follow, in front of a program that is not python3, passes"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::gonewarn3600.Loud python3 quiet.py"
+read_refused "#3600 the same module in front of python3 is refused as unread"
+says "#3600 and that refusal says the gate could not check it" "REFUSED: the gate could not check"
+# PYTHONPATH added to with += in front of python3 is read, so a -W module in the folder it adds is
+# found: refused where the module posts, and passing where it posts nothing.
+h_pair "a -W module found through a PYTHONPATH the command adds to with +=" "PYTHONPATH+=:onpath python3 -W error::warnmod.Loud quiet.py" "PYTHONPATH+=:onpath python3 -W error::calmwarn.Loud quiet.py"
+h_run "PYTHONPATH+=:onpath python3 -W error::warnmod.Loud quiet.py"
+says "#3600 and that refusal claims the post" "REFUSED: this command posts"
 # The note on a dash named file says where the word stood: a package a launcher runs is handed
 # every word after it, and none of them followed --, a lone dash or a script.
 mkdir -p "$H/optfx3600"
