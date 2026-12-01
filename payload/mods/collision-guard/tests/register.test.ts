@@ -547,11 +547,11 @@ type Send = true | { refused: string } | 'throws'
 // words given and naming the task it started.
 type Ran = 'ok' | 'error' | { deny: string } | { moved: string; taskId: string }
 // #3606: the files on the disk, for a test that says: `has` before the call runs, then `makes` added
-// and `removes` taken away once it has run. `links` are links that lead nowhere, there throughout,
-// `linksMade` such links the call makes, and `closed` folders Claude Code may not look into. With
-// `blindAfter` the disk cannot be asked once the call has run, and with `blindBefore` not until it
-// has. A test that names no disk leaves the disk's nouns with nothing to answer them, so the guard
-// cannot tell what is on the disk.
+// and `removes` taken away once it has run. `links` are links that lead nowhere, there until the
+// call removes them, `linksMade` such links the call makes, and `closed` folders Claude Code may
+// not look into. With `blindAfter` the disk cannot be asked once the call has run, and with
+// `blindBefore` not until it has. A test that names no disk leaves the disk's nouns with nothing to
+// answer them, so the guard cannot tell what is on the disk.
 type Disk = { has?: string[]; makes?: string[]; removes?: string[]; links?: string[]; linksMade?: string[]; closed?: string[]; blindAfter?: true; blindBefore?: true }
 // `unanswered` (#3673): how many of the first asks of a read get no answer in time, by the read: the
 // session list ('list'), or one of mod-kit's readers by its name ('git', 'writes'). Each such ask
@@ -726,7 +726,10 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     if (typeof o.ran === 'object' && 'deny' in o.ran) return { deny: o.ran.deny } as never
     w.reached.push(e.tool)
     for (const p of o.disk?.makes ?? []) disk?.add(p)
-    for (const p of o.disk?.removes ?? []) disk?.delete(p)
+    for (const p of o.disk?.removes ?? []) {
+      disk?.delete(p)
+      links.delete(p)
+    }
     for (const p of o.disk?.linksMade ?? []) links.add(p)
     diskBlind = o.disk?.blindAfter === true
     if (typeof o.ran === 'object') return { result: { backgroundTaskId: o.ran.taskId }, text: o.ran.moved } as never
@@ -1624,6 +1627,12 @@ test('a word that is a link leading nowhere, before the call and after it, is no
   const w = world($, on, { disk: { links: ['/repo/check'] } })
   await $.tool.call(bash(SIGNS))
   expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a link leading nowhere that the script removes is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { links: ['/repo/check'], removes: ['/repo/check'] } })
+  await $.tool.call(bash(SIGNS))
   expect(w.edits).toEqual(['/repo/check'])
 })
 
