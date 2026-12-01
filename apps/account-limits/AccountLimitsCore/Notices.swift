@@ -1,7 +1,9 @@
 import Foundation
 
 // The app's notifications. Which are sent, when, and in what words is decided here by one function,
-// from facts handed to it and what it remembers. Nothing here reads a clock, a file or the system.
+// `decideNotices`, from facts handed to it and what it remembers. It reads no clock, no file and
+// nothing of the system. The one thing here that reads a file is `NoticeRecord.load`, which reads the
+// kept record through a `FileStore`.
 
 /// What a notification is about. One notification is sent per problem until that problem clears.
 public enum NoticeProblem: Hashable, Sendable {
