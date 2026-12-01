@@ -4,11 +4,12 @@
 # (claude-config#3552). A memory line is believed by every session that loads it, so a copied
 # status that GitHub no longer reports is told to each of them until something compares the two.
 #
-# Four outcomes, and the point of the check is that they never read alike (L11, L98): a line that
-# AGREES prints nothing; one that DISAGREES is printed; one that COULD NOT BE CHECKED (gh missing,
+# The point of the check is that its outcomes never read alike (L11, L98): a line that AGREES
+# prints nothing; one that DISAGREES is printed (exit 1); one that COULD NOT BE CHECKED (gh missing,
 # not signed in, no network, a repository this account cannot see, a rate limit, a timeout) is
-# printed as exactly that and never counted as agreeing; and one naming a number with NO
-# REPOSITORY is skipped and said to be, never guessed. Each has its own exit code.
+# printed as exactly that and never counted as agreeing (exit 3); one naming a number with NO
+# REPOSITORY is skipped and said to be, never guessed; and one STARTING LIKE A LINK DEFINITION is
+# not read and said to be. Those last two share exit 4, and each has its own notice and count.
 #
 # gh is never the real one here: a stand in sits first on this suite's PATH, answers from a table
 # the test writes, and logs every call, so the suite needs no network and can count calls (one per
@@ -404,7 +405,7 @@ def_case "a part in parentheses only, no space after the colon" \
 def_case "a part in parentheses only, after a space" \
   "[pending]: (fixture-org/notes#18)" \
   "repos/fixture-org/notes/issues/18|0|$MERGED_PR" "MEMORY.md line 1"
-# The three real definitions the sixth review found read as prose under an end of line pattern.
+# Whatever the target and title look like after the colon, the line is not read.
 def_case "an angle bracket target holding a space" \
   "[p]: <fixture-org/notes#11 pending>" \
   "repos/fixture-org/notes/issues/11|0|$MERGED_PR" "MEMORY.md line 1"
