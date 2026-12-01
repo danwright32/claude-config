@@ -36,7 +36,7 @@ this file, nor as a string of its own in the gate's: a file doing so is one the 
 run.) On 2026-11-15 three runs of test files by name were refused in a work repository whose
 worker has a Slack module, two of them for files that name the variable and read nothing: a fixture
 holding it as a key, and a module naming it in a type. In JavaScript and TypeScript two uses read
-nothing, and the name is left out of the file's judgement there, as code and as text a program is
+nothing, and the name is left out of the file's judgment there, as code and as text a program is
 handed (named_in):
 
 - the key of an object literal, written as a name or as one quoted word, straight after the { or a
