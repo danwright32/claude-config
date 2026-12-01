@@ -10114,6 +10114,26 @@ Measured on Daniels-MacBook-Pro-2 on 2026-10-22, with 370 installed mod files of
 behind, one reading each and so only an order of size: status took 12.5 seconds with the comparison
 and 10.8 without it. A first version that hashed one file per process took 28.5.
 
+### status says when the account limits app is older than its code (#3981)
+
+The account limits app carries the commit it was built from (`AccountLimitsCommit` in its
+Info.plist), and the install record `tools/build-account-limits.sh` writes beside its other files
+names the checkout it was built from. `status` asks git, in that checkout, for commits to
+`apps/account-limits` after the one the app carries, which is the same rule the app's own list
+uses (`CodeCheck.check`), so the two never disagree. When there is one, status says, in the list's
+own words, `The account limits app is older than its code. Ask a Claude Code session to rebuild
+it.`, then which app, which commit and how many commits came after it. A current app says nothing,
+and so does a Mac with no app installed. When it cannot tell (the app carries no commit, there is no
+install record or one the app would refuse, or git fails or runs past the app's own time limit), it says
+`Whether the account limits app is older than its code could not be checked, because` and the
+reason, and never reads that as current.
+
+It reads `/Applications/AccountLimits.app` and `~/Library/Application Support/<the app's bundle
+id>/install.json` only for this user's own config, and the app only when `HOME` is also this
+account's own home, since `/Applications` is not under `HOME` and a suite that fakes `HOME` is still
+on the real Mac. A suite points it elsewhere with `SYNC_ACCOUNT_LIMITS_APP` and `SYNC_APP_SUPPORT`;
+a fixture home that names neither reads no app.
+
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
 the end of its turn when busy. When one delivery changes mod-kit and
