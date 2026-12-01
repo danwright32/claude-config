@@ -11418,8 +11418,8 @@ stands for, through a second alias too, as that command written alone, while a w
 alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git
 command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
 wherever the guard cannot tell what git would take it to mean: a setting given on the command
-(`-c` or `--config-env=` naming an alias or a settings file, a `GIT_CONFIG` variable, `HOME`), a
-repository named apart, a folder it cannot follow, more than one `-C`, a command before it on
+(`-c` or `--config-env=` naming an alias, a settings file or git's help, or not written out in
+full, a `GIT_CONFIG` variable, `HOME`, `XDG_CONFIG_HOME`), a repository named apart, a folder it cannot follow, more than one `-C`, a command before it on
 the line after which git cannot be asked about the word (anything but `cd`, a read and a restore
 of named paths, and also a read that writes a file through a redirect, which may be a file git
 reads its settings from), or git unable to answer; the guard knows every command git 2.51.1

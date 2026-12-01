@@ -5913,8 +5913,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   5.9 and bash 3.2 (measured) and a named coprocess in a newer bash, so the name is read past too
   and the merge judged. `coproc ( ... )` was already read as a merge with a command before it.
   zsh takes `coproc {git merge x}` as a group with no space after the brace (it merged in zsh
-  5.9, the first review's measurement); mod-kit gives the brace as part of the first word, and
-  the guard reads past it there and at the end of the last word.
+  5.9); mod-kit gives the brace as part of the first word, and the guard reads past it there and
+  at the end of the last word.
 - **`rtk err`, `rtk test` and `rtk summary`.** Measured with rtk 0.31.0: each joins its words with
   spaces and hands the text to `sh -c` (`rtk err 'touch a; touch b'` made two files), where
   `rtk proxy` runs its words as they are. mod-kit looks past `rtk` and `rtk proxy` and names `err`,
@@ -5924,9 +5924,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   the guard's move reading never looked at that mark. The shell reads eval's text a second time
   after filling in every value, so the words mod-kit gives are not surely the words that run. The
   guard reads the joined text, past one leading `--` (eval takes it as the end of its options:
-  `eval -- git merge x` merged in zsh 5.9 and bash 3.2, and ran with nothing asked until the first
-  review found it), only to learn whether it holds a git move (read or not, behind any of
-  the words above, inside a further eval): if so the call is held as a move it could not read, with
+  `eval -- git merge x` merged in zsh 5.9 and bash 3.2), only to learn whether it holds a git
+  move (read or not, behind any of the words above, inside a further eval): if so the call is held as a move it could not read, with
   the way on (run the git command itself, with no eval in front) and nothing asked of Dan or of
   git. Text holding no git move and no git word the guard does not know runs as before, so
   `eval "$(ssh-agent -s)"` and `eval "git status"` are not newly asked. A git word the guard does
@@ -5935,9 +5934,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   move. The eval stays in the line as the command it was, so a move after it is
   still told to run alone. Not read: text that names git nowhere in the call (`eval "$CMD"`).
 - **Text behind a word the shell works out is held as unread.** `eval $'git merge x'`,
-  `eval 'git'$' merge x'` and `rtk err $'git merge x'` each merged in zsh 5.9 and bash 3.2 (the
-  first review's measurement) and ran with nothing asked: mod-kit hands a `$'...'` word on with
-  its `$` and without its quotes, so the second reading saw a program named `$git`. Where the
+  `eval 'git'$' merge x'` and `rtk err $'git merge x'` each merged in zsh 5.9 and bash 3.2:
+  mod-kit hands a `$'...'` word on with its `$` and without its quotes, so a second reading of
+  the words alone sees a program named `$git`. Where the
   call's own text holds `$'` (`mayDollarQuote`), the text eval or rtk hands to a shell names git,
   and a command in it has a first word holding a `$` (`workedOutWord`), the call is held as text
   the guard could not read, with the way on (write the git command plainly) and nothing asked of
@@ -5982,9 +5981,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   session wrote it. One more read of git for each such word; a word in the list of git's own
   commands costs none, and a name missing from that list costs one question, never a wrong answer.
 - **Where the alias cannot be known, the word is held**, with the way on (run the command under
-  git's own name) and nothing asked of Dan: `-c`, `--config-env`, a `GIT_CONFIG` variable or
-  `HOME` on the command, which each ran a merge through an alias when measured or change which
-  settings git reads (a `-c` or `--config-env=` setting holds only where it names an alias, a
+  git's own name) and nothing asked of Dan: `-c`, `--config-env`, a `GIT_CONFIG` variable,
+  `HOME` or `XDG_CONFIG_HOME` on the command, which each ran a merge through an alias when
+  measured or change which settings git reads (the two folders are where git looks for the
+  person's settings; a `-c` or `--config-env=` setting holds only where it names an alias, a
   settings file to read in, git's help, or is not written out in full: `-c color.ui=never` can
   make no alias, so the word is asked about as it is without it); a repository named apart; a
   folder that cannot be followed; a command before it on the line that is not `cd`, a read or a
@@ -5996,31 +5996,31 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   command of git's own outside the list (`git fetch origin && git symbolic-ref
   refs/remotes/origin/HEAD`) and any command a later git adds. After a command that is no read
   the refusal says the guard does not know the word and could not ask git about it there, never
-  that the earlier command "may change what git takes the word to mean", which the first review
-  found said of a command git ships and nothing can change; a row drives every one of the 167
-  names through `npm test && git <name>` and fails on that sentence.
+  that the earlier command "may change what git takes the word to mean", which is false of a
+  command git ships, whose meaning nothing can change; a row drives every one of the 167 names
+  through `npm test && git <name>` and fails on that sentence.
 - **A write through a redirect before an alias word holds it.** `printf '[alias]\n\tzz =
   merge\n' >> .git/config && git zz feat` and `cat alt.cfg >> .git/config; git xm feat` merged in
-  both shells (the first review): printf and cat count as reads, so the guard asked git about the
-  word before the line had made the alias, and ran it. For a word that may be an alias, a command
+  zsh 5.9 and bash 3.2: printf and cat count as reads, and git asked about the word before the
+  line runs answers before the line has made the alias. For a word that may be an alias, a command
   before it that writes a file through a redirect (`writesThroughRedirect`: `>`, `>>`, `>|`,
-  `&>`, `>&`, `<>` naming a file) now counts as a command after which git cannot be asked; a
+  `&>`, `>&`, `<>` naming a file) counts as a command after which git cannot be asked; a
   descriptor copied onto another (`2>&1`, `>&2`) and a write to `/dev/null`, `/dev/stdout`,
   `/dev/stderr` or `/dev/tty` do not. A move, and a command of git's own, after such a write are
-  judged as before. Measured over the first review's 82 ordinary commands and twenty more with a
-  redirect in them: none of the 82 and seven of the twenty are newly held, each an alias or a
-  word outside the list right after a file is written (`echo done > log.txt && git lg`,
+  judged as before. Measured over 82 ordinary commands and twenty more with a redirect in them:
+  none of the 82 and seven of the twenty are newly held, each an alias or a word outside the
+  list right after a file is written (`echo done > log.txt && git lg`,
   `git log --oneline > /tmp/log.txt; git st`, `echo done > log.txt && git lfs pull`), each told
   to run on its own.
 - **More than one `-C` before an alias word holds it.** git reads each `-C` from the one before
-  it, so `git -C sub -C .. mg feat` runs in the checkout and merged through the alias (the first
-  review), where the guard read the last folder alone, found no checkout and ran it. An alias
-  word behind two or more `-C` is held, told to write one `-C` with the folder written out.
+  it, so `git -C sub -C .. mg feat` runs in the checkout and merged through the alias (git
+  2.51.1), where a reading of the last folder alone finds no checkout to ask in. An alias word
+  behind two or more `-C` is held, told to write one `-C` with the folder written out.
 - **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
 - **Seen and left.** Each of these runs with nothing asked at this head and also on main for the
   plain command, so it belongs to the reading the mods share and not to the second reading built
-  here. Where nothing else is said, the first review measured it landing a merge with git 2.51.1
-  under zsh 5.9 or bash 3.2:
+  here. Where nothing else is said, it landed a merge when measured with git 2.51.1 under zsh 5.9
+  or bash 3.2:
   - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
     them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
     alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
@@ -6040,11 +6040,15 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     after a command that is no read, as words the guard did not know; they now run there as they
     do alone. What each brings in was not measured.
   - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
-    git takes the alias (measured in this fix round with `ZZ=version`, which printed git's
-    version; the merge itself was not run), and mod-kit's git reader takes the value for the
+    git takes the alias (measured with `ZZ=version`, which printed git's version; the merge
+    itself was not run), and mod-kit's git reader takes the value for the
     command's first word, so neither the alias nor a plain move behind it is read.
   - a value the shell fills in: `eval "$CMD"`, `eval "$(cat cmd.txt)"`, `eval git "$SUB" x`,
     `git $AL x`, `zsh -c "$CMD"`.
+  - a command substitution standing for the command with no eval or rtk around it:
+    `noglob $(echo git merge x)` with no quotes, which zsh 5.9 splits into words and merged
+    (measured at this head, not on main). The hold on a worked out word is for text eval or rtk
+    hands to a shell.
   - a redirect before the command word (`>out git merge x`, `noglob 2>&1 git merge x`), which
     waits for pull request 3737.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
