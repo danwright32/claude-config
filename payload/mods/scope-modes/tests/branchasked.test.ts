@@ -1030,6 +1030,10 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect('fault' in d && cleanupRefused(d, REAL.branch, { on: 'main', exists: false })).toBe(
       `The question would not reach Dan whole (The question: it is 2577 UTF-16 code units, and the dialog shows text whole only up to 1500; and as one sentence it is 2081 UTF-16 code units, which the dialog cuts at 2000), so he was not asked and nothing was recorded: winding down still refuses the branch ${REAL.branch}. No reason fits, however short: tell Dan that this question cannot be drawn, and why. These files can be left uncommitted instead: ask Dan with leave_branch about the branch main, which their folder is on, and winding down does not wait on the files his "Leave it as it is" covers.`,
     )
+    // Where the folder's branch was not read, no tool covers its files, and the refusal says that.
+    expect('fault' in d && cleanupRefused(d, REAL.branch, { on: { unread: 'a detached head names no branch' }, exists: false })).toMatch(
+      / and why\. Their folder is on no branch that could be read \(a detached head names no branch\), so leave_branch covers none of these files: tell Dan that too, who can turn winding down off\.$/,
+    )
     // A refusal that a shorter reason ends names that reason's length and no other way.
     const shorter = cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: ownFiles(10), state: { on: 'main', exists: false }, recommend: 'Open it', reason: reasonOf(80) })
     expect('fault' in shorter && shorter.room > 0 && cleanupRefused(shorter, REAL.branch, { on: 'main', exists: false })).toBe('fault' in shorter && notWhole(shorter, `winding down still refuses the branch ${REAL.branch}`))

@@ -11887,7 +11887,9 @@ where naming the recommended answer beside the reason would pass that, the reaso
 and the answer is marked among the answers only. Past the cut with any reason, and where a name
 holds a character or markup Dan would not read as written, the question is not asked, and the
 refusal names `leave_branch` for the branch the folder is on: its answer leaves the files
-uncommitted and ends the wait on them. A question the dialog
+uncommitted and ends the wait on them. On a detached head, or where the folder's branch could not
+be read, `leave_branch` covers no file, and the refusal says so: Dan turning winding down off is
+what is left. A question the dialog
 would still not show whole is not asked, and the session is told why, how many characters of its
 reason fit and the length at which any reason fits whatever its words, or that none does (how long
 a reason fits depends on the names' lengths, measured

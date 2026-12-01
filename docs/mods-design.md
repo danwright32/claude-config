@@ -1413,7 +1413,10 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   time, with no check of size). Past the cut with the reason alone (39 files with a reason of
   80, 40 with any) it is not asked, since the dialog would cut it and the record would hold
   names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
-  whose answer leaves the files uncommitted and ends the wait on them. A shorter reason that the
+  whose answer leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
+  folder's files only by the branch the folder is on, so on a detached head, or where that
+  branch could not be read, no tool covers them: the refusal says that and that Dan can turn
+  winding down off. Nothing more is built for that case. A shorter reason that the
   lines take is the session's to pass, so the lines, which show the state, are asked wherever
   they can be.
   Not built: the question reading whose branch it is, so that it could say exactly what winding

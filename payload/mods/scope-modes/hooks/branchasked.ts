@@ -765,14 +765,16 @@ const cleanupSentence = (q: { branch: string; files: readonly string[] } & Recom
 
 /**
  * What a session is told when the cleanup question is not asked, with the way on where no reason
- * fits: the files can be left as they are, through the question about the branch their folder is on.
+ * fits: the files can be left as they are, through the question about the branch their folder is
+ * on. That question covers a folder's files only by the branch the folder is on, so where none
+ * was read no tool covers them, and the session is told that.
  */
 export const cleanupRefused = (d: NotDrawn, branch: string, state: CleanupState): string =>
   notWhole(
     d,
     `winding down still refuses the branch ${branch}`,
     isUnread(state.on)
-      ? ''
+      ? `Their folder is on no branch that could be read (${state.on.unread}), so leave_branch covers none of these files: tell Dan that too, who can turn winding down off.`
       : `These files can be left uncommitted instead: ask Dan with leave_branch about the branch ${state.on}, which their folder is on, and winding down does not wait on the files his "Leave it as it is" covers.`,
   )
 

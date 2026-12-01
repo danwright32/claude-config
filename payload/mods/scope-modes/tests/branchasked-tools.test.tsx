@@ -620,6 +620,23 @@ test('open_cleanup_branch asks nothing where even one sentence naming every file
   expect((await stop($ as never)).block).toBeUndefined()
 })
 
+test('on a detached head no tool covers files the cleanup question cannot name, and its refusal says so: leave_branch takes no name there, and its answer about another branch covers no file (#3966)', withDeps, async ($, on) => {
+  const files = [READINGS, ...Array.from({ length: 59 }, (_, i) => `a/long/folder/of/this/project/file-${i}.ts`)]
+  const { w, clock } = watched(on, onMainDirty({ ask: 'Leave it as it is', dirtyFiles: files }))
+  await startWrote($ as never, clock)
+  for (const [i, f] of files.slice(1).entries()) expect(await call($ as never, edit(`/repo/${f}`, `e${i}`))).toBe('ran')
+  await command($ as never, 'winddown')
+  w.o.branch = ''
+  expect(await call($ as never, cleanAsk())).toMatch(
+    /No reason fits, however short: tell Dan that this question cannot be drawn, and why\. Their folder is on no branch that could be read \(a detached head names no branch\), so leave_branch covers none of these files: tell Dan that too, who can turn winding down off\.$/,
+  )
+  expect(w.asked).toEqual([])
+  const leave = { recommend: 'Leave it as it is', reason: 'the readings are not ready to commit' }
+  expect(await call($ as never, branchAsk({ branch: '', ...leave }))).toBe('"" is not a branch name git takes, so Dan was not asked and nothing was recorded.')
+  expect(await call($ as never, branchAsk({ branch: 'main', ...leave }, 'b2'))).toBe('Dan chose to leave the branch main in o/r as it is: winding down counts it settled.')
+  expect((await stop($ as never)).block).toMatch(/^Winding down is not finished: there are uncommitted changes \(/)
+})
+
 test("open_cleanup_branch takes an answer in Dan's own words as no choice: no branch may start, and the session is told he has not answered (#3966)", withDeps, async ($, on) => {
   const { w, clock } = watched(on,onMainDirty({ ask: HIS_WORDS }))
   await startWrote($ as never, clock)
