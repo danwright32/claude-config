@@ -5989,8 +5989,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   both: mod-kit hands `$d'git'` on to the inner eval or rtk as `$dgit`, text that showed no word
   git and was not read again. Two tests now (`namesGit`, `wordsNameGit`). A call's own text, and
   a shell alias's, names git where the word stands alone or straight after a positional
-  parameter (`$1git`, `$10git`); the call still shows its quotes, so nothing more is taken there
-  and `eval "$digit"` runs. Text put together from words mod-kit read names git where the word
+  parameter (`$1git`, `$10git`); the call still shows its quotes, so a name alone is not taken
+  there (the next item says what else is) and `eval "$digit"` runs. Text put together from words mod-kit read names git where the word
   stands straight after any `$` name, at whatever depth of eval or rtk, since those words show
   no quote any more; its first word then holds a `$` and is held as a word the shell works out.
   `eval "$1"`, `eval "$@"`, `rtk err "$1"`, `eval 'eval $CMD; git status'` and
@@ -5999,6 +5999,26 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   three letters, in a call that names git somewhere else (`eval "$digit" && git status`,
   `eval "eval $digit; git status"`): the words mod-kit hands on do not show whether a quote
   stood before the letters, so the guard cannot tell `$digit` from `$di'git'` there.
+- **zsh's flags, subscripts and modifiers on a parameter are part of it.** zsh reads a
+  parameter written without braces together with a flag before its name (`$=1`, `$~1`, `$^1`,
+  doubled or together), a subscript after it (`$x[1]`) and modifiers after that (`$1:l`,
+  `$x:t:r`, `$1:s/a/b/`), so with the value empty the text that follows is the word. zsh 5.9
+  prints `true` for `"$=1true"`, `"$1:ltrue"`, `"$x[1]:ltrue"`, `"$*:ltrue"`,
+  `"$1:s/a/b c/:ltrue"`, `"$1:sxaxbxtrue"` and `"$?:s/0//:ltrue"`; bash 3.2 keeps each as text.
+  `eval "$1:lgit merge x"`, `eval "$=1git merge x"`, `rtk err "$1:lgit merge x"` and
+  `d=\$; eval eval "$d:l'git' merge x"` ran, as on main (not run with real git; zsh is the
+  shell a Bash call runs). Both tests now take git after `$`, any of the flags `=`, `~` and `^`,
+  then a positional parameter, a parameter the shell sets (`$*`, `$@`, `$#`, `$?`, `$$`, `$!`,
+  `$-`) or a name, then subscripts and modifiers. A modifier is a colon and letters, or a swap
+  of text (`:s`, `:gs`) whose halves any one character parts and which may hold a blank. In a
+  call's own text a name counts only with a subscript or a modifier after it, so `$digit`
+  stays a name. `${...}git` needed nothing: the word follows a brace, which is a word boundary,
+  whatever the braces hold (`${=1}`, `${(z)1}`, `${1:l}`). Not taken: the flags that count
+  (`$#1git`, `$+1git`), after which zsh prints a digit before the word; and a modifier outside
+  braces that follow a name (`${x}:lgit`), which zsh keeps as text. Newly held and no move:
+  `eval "$1:lgit status"`, and an eval or rtk whose text begins with a `$` name, a colon and a
+  word ending in those three letters (`eval "$x:legit"`); `eval "$HOME/bin/legit"`,
+  `eval "$PATH:/opt/legit/bin/tool"` and `eval "$TOOL --count=$digit"` run.
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
   For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
@@ -6103,17 +6123,19 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   no command the setting was to run. The `::` of an IPv6 address
   in square brackets is not counted (`https://[2001:db8::1]/repo.git`, `ssh://[::1]/x`): git
   reads a transport's name only before a `::` at the start of the whole address, and brackets
-  that hold only hex digits, colons, dots and a zone spell no command. A `::` anywhere else
-  stays held, since a `url.` setting can put the transport's name in front of it
-  (`-c url.ext.insteadOf=q/ -c remote.o.url='q/::<command>'`).
+  that hold only hex digits, colons, dots and a zone spell no command. A zone is a network
+  interface's name and may hold a dash or a dot (`[fe80::1%br-lan]`, `[fe80::1%eth0.100]`). A
+  `::` anywhere else stays held, since a `url.` setting can put the transport's name in front
+  of it (`-c url.ext.insteadOf=q/ -c remote.o.url='q/::<command>'`); that still holds a `::`
+  in a path (`https://host/ns::name.git`), which names no program.
   `git -c url."https://github.com/".insteadOf="git@github.com:" fetch`,
   `git -c remote.origin.url=https://github.com/o/r.git fetch origin`, an `ssh://`, a
   `git@host:` and a file path address run, as on main. A `url.` setting with a value filled in
   (`url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf`) is held as an address the
   guard could not read all of. Before a word the guard does not know each is held as a setting
   not written out in full, as before.
-- **An address that holds git is held beside a transport on the same command.** Alone, git takes
-  an address with no transport in front as a path or a host
+- **An address that holds git is held beside what has git run a program for an address.** Alone,
+  git takes an address with no transport in front as a path or a host
   (`git -c remote.o.url='marker merge x' fetch o` is "does not appear to be a git repository",
   git 2.51.1). It runs the same address as a command where the remote's helper is ext and the
   ext transport is allowed:
@@ -6122,17 +6144,38 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:<program> <words>' fetch o`
   (measured with a program that writes one line and calls no git; never with a value that calls
   git). So an address setting whose address holds the word git, in any capitals, is held where
-  the same command also gives `remote.<name>.vcs`, `protocol.allow` or `protocol.<name>.allow`
-  (`TRANSPORT_SETTINGS`), or any setting whose name or value holds `ext:` or `fd:`, and the
-  refusal names that setting. `remote.<name>.vcs` itself is held whatever its value: git runs
-  `git-remote-<value>` and hands it the remote's address. This holds an ordinary address beside
-  such a setting too (`git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git
-  submodule update`), told to run without the setting; `git -c protocol.file.allow=always
-  submodule update` and an address that holds no git run. With no such setting on the command,
-  `git -c remote.origin.url='git merge x' status` and the same in `pushurl`, `url.x.insteadOf`
-  and `url.x.pushInsteadOf` run: git reads the value as a path there, unless git's own files
-  already name the ext helper for that remote and allow the transport, which no reading here
-  sees.
+  the same command also gives one of three things (`runsAddress`), and the refusal names which:
+  `remote.<name>.vcs`; the ext transport allowed, which is `protocol.ext.allow` or
+  `protocol.allow` (the setting for every transport with none of its own) set to `always` or
+  `user`, or to a value the guard could not read; or a `url.<base>.insteadOf` or
+  `.pushInsteadOf` whose base begins `ext:`. `remote.<name>.vcs` itself is held whatever its
+  value: git runs `git-remote-<value>` and hands it the remote's address. Only the ext
+  transport runs an address as a command, so nothing else counts: the rule first counted any
+  `protocol.<name>.allow` and any setting holding `ext:` or `fd:`, which held ordinary lines
+  and told them git might run their address as a command
+  (`git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update`,
+  `git -c protocol.ssh.allow=always -c remote.origin.url=ssh://git@github.com/o/r.git fetch
+  origin`, `git -c protocol.http.allow=never -c remote.origin.url=https://example.com/r.git
+  ls-remote origin`). Those run now, as do the file, ssh, http and https transports allowed or
+  not, the ext transport set to `never`, and an `ext:` or `fd:` in a setting that puts no ext
+  address in front of another (`-c core.sshCommand=ext:`, `-c http.proxy=fd:3`,
+  `-c url.fd:.insteadOf=e`, `-c url.e.insteadOf=ext:`, each beside an address that holds git;
+  the fd transport takes file descriptors and runs no program). An ordinary address beside the
+  ext transport allowed is still held (`git -c protocol.ext.allow=always -c
+  submodule.lib.url=/srv/git/lib.git submodule update`), told to run without the setting. With
+  none of the three on the command, `git -c remote.origin.url='git merge x' status` and the
+  same in `pushurl`, `url.x.insteadOf` and `url.x.pushInsteadOf` run: git reads the value as a
+  path there, unless git's own files or the environment already name the ext helper for that
+  remote and allow the transport, which no reading here sees.
+- **A command the guard did not read into is not called a move.** A command found in a shell
+  alias's text, or in eval's, that is wrapped deeper than the guard reads, or whose text eval
+  or rtk hands to a shell behind a word it cannot read, was told it "holds a git command that
+  may move committed work" (`eval eval eval eval eval eval eval "git status"`, and an alias
+  `!eval "$(git rev-parse --show-toplevel)/run.sh"`). The guard established neither. The
+  refusal now says the command names git inside more commands that each run the next than the
+  guard reads, or gives the words the same text gets typed with no alias (`textUnread`), and
+  that the guard could not read which command it is. A move the guard did read is still called
+  one.
 - **What the rule for a program setting does not read.** A form of this
   kind is never tried with real git and a value that runs git: the program is a script that
   writes one line and calls nothing. Not read: what the program does
@@ -6220,6 +6263,37 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e fetch 'e:git merge x'`, where the
     address is fetch's own word (not run with real git), and `git -c remote.o.url=foo://x fetch
     o`, which runs a program named `git-remote-foo` from the PATH. Main runs each too.
+  - the ext transport named through the environment or a file read in, beside an address with
+    git on the command: `GIT_ALLOW_PROTOCOL=ext` with `GIT_CONFIG_COUNT=1`,
+    `GIT_CONFIG_KEY_0=remote.o.vcs` and `GIT_CONFIG_VALUE_0=ext` before
+    `git -c remote.o.url='git merge x' fetch o`, the same with `url.ext:.insteadOf` in the
+    variable or with `GIT_CONFIG_PARAMETERS`, `-c include.path=<file>` and
+    `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
+    `--config-env` settings only; the environment and a file read in are the doors named above
+    for a program setting. From git's manuals, not run with real git. Main runs each too.
+  - a setting given through clone's own option: `git clone -c core.sshCommand='git merge x'
+    ssh://h/r d`, `git clone --config core.fsmonitor=...` and
+    `git clone -c remote.origin.vcs=ext ...`. The guard reads the settings before git's word,
+    and clone's `-c` comes after it (git-clone(1): the setting takes effect once the new
+    repository is made, before it fetches). Not run with real git. Main runs each too.
+  - an ext address in a setting the list of address settings lacks: `branch.<name>.remote`,
+    `branch.<name>.pushRemote` and `remote.pushDefault` holding `ext::<command>`. That git
+    takes an address there is from its manual and its source, not from a run. Main runs each
+    too.
+  - the word after a positional parameter typed plainly or in text handed to a shell by name:
+    `$1git merge x` as the command itself, `sh -c '$1git merge x'`, `bash <<< '$1git merge x'`
+    and `source /dev/stdin <<< '$1git merge x'`, and the same with zsh's flags and modifiers
+    (`$1:lgit merge x`). The reading of git after a parameter is for the text eval or rtk hands
+    over. `sh -c 'git merge x'` is held. Main runs each too.
+  - letters of the word parted by a parameter: `eval "g$1it merge x"`, `eval "gi${x}t merge x"`,
+    `eval "$1g$1i$1t merge x"`. The text holds the word git nowhere, as with quotes inside the
+    word. Not run with real git; zsh 5.9 fills an unset parameter in as nothing. Main runs each
+    too.
+  - a bracket that hides a `::` behind a `url.` setting:
+    `GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::] git merge x'
+    fetch o`. By reading, git would ask the ext helper for a program named `]` with the rest
+    as its words, and no such program exists on a Mac. It was held before the IPv6 rule and
+    runs since; with `-c protocol.ext.allow=always` on the command it is held.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
   alias there and would not be asked about.
 

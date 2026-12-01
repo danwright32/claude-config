@@ -11414,7 +11414,9 @@ write the command plainly, whether the dollar and its quote sit side by side in 
 together once the shell has taken backslashes away (`eval \$\'git\' merge x`) or filled a value
 in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds any `$` is held
 (`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), git straight after a
-positional parameter counting as the word (`eval "$1git merge x"`, where `$1` is empty), in an
+parameter that may be empty counting as the word (`eval "$1git merge x"`, where `$1` is empty,
+and in zsh a parameter with a flag before its name or a subscript or modifier after it:
+`eval "$=1git merge x"`, `eval "$1:lgit merge x"`, `eval "$x[1]:lgit merge x"`), in an
 eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
 substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
 whether that word starts a command of the text or stands behind a
@@ -11444,10 +11446,13 @@ status`); a setting that holds
 an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held where the address holds
 `::` outside an IPv6 address in square brackets, which is how one names a program for git to run
 (`ext::`), where it cannot be read, or where it holds git beside a setting on the same command
-that names or allows a transport (`remote.<name>.vcs`, which is held itself, `protocol.allow`,
-`protocol.<name>.allow`, an `ext:` or `fd:` in any setting), since git then may run the address
-as a command, and an ordinary one alone runs
-(`git -c remote.origin.url=https://github.com/o/r.git fetch`); the guard knows
+that has git run a program for an address (`remote.<name>.vcs`, which is held itself,
+`protocol.ext.allow` or `protocol.allow` set to `always` or `user`, a `url.` setting whose
+address begins `ext:`), since git then may run the address as a command, and an ordinary one
+runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
+one set to `never`
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); a command in a shell alias's
+or eval's text that the guard did not read into is told so, never called a move; the guard knows
 every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
 does not know the word; one wrapped more than six deep is held, told to run the git command on
