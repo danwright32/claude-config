@@ -15,6 +15,7 @@ import Testing
 struct DesignFrameView: View {
   static let width: CGFloat = 860
   static let minHeight: CGFloat = 420
+  static let clock = "Mon Nov 30 3:12 PM"
 
   let fractions: [Double]
   let list: FullListView?
@@ -30,7 +31,7 @@ struct DesignFrameView: View {
           .padding(.horizontal, 6).frame(height: 20)
           .background(Color.white.opacity(0.28)).clipShape(RoundedRectangle(cornerRadius: 5))
         ForEach(["\u{25D0}", "\u{25A4}", "\u{25CE}"], id: \.self) { Text($0).font(.system(size: 13)).opacity(0.9) }
-        Text("Mon Nov 30  3:12 PM").font(.system(size: 13)).monospacedDigit()
+        Text(Self.clock).font(.system(size: 13)).monospacedDigit()
       }
       .foregroundStyle(ink)
       .padding(.horizontal, 14).frame(height: 26)
@@ -45,14 +46,31 @@ struct DesignFrameView: View {
     .padding(.bottom, 34)
     .frame(width: Self.width, alignment: .top)
     .frame(minHeight: Self.minHeight, alignment: .top)
-    .background(LinearGradient(
-      stops: [
-        .init(color: Color(.sRGB, red: 0x5a / 255, green: 0x5d / 255, blue: 0x63 / 255), location: 0),
-        .init(color: Color(.sRGB, red: 0x3d / 255, green: 0x40 / 255, blue: 0x46 / 255), location: 0.6),
-        .init(color: Color(.sRGB, red: 0x2f / 255, green: 0x31 / 255, blue: 0x36 / 255), location: 1),
-      ],
-      startPoint: .topLeading, endPoint: .bottomTrailing))
+    // The design's linear-gradient(160deg, #5a5d63, #3d4046 60%, #2f3136).
+    .background(GeometryReader { box in
+      let line = cssGradientLine(degrees: 160, size: box.size)
+      LinearGradient(
+        stops: [
+          .init(color: Color(.sRGB, red: 0x5a / 255, green: 0x5d / 255, blue: 0x63 / 255), location: 0),
+          .init(color: Color(.sRGB, red: 0x3d / 255, green: 0x40 / 255, blue: 0x46 / 255), location: 0.6),
+          .init(color: Color(.sRGB, red: 0x2f / 255, green: 0x31 / 255, blue: 0x36 / 255), location: 1),
+        ],
+        startPoint: line.start, endPoint: line.end)
+    })
   }
+}
+
+/// Where a CSS linear-gradient's line starts and ends across a box, as SwiftUI's unit points. CSS
+/// measures the angle clockwise from straight up, runs the line through the box's middle, and makes
+/// it long enough that the two corners it leans toward take the end colors, so its ends can lie
+/// outside the box.
+func cssGradientLine(degrees: Double, size: CGSize) -> (start: UnitPoint, end: UnitPoint) {
+  guard size.width > 0, size.height > 0 else { return (.top, .bottom) }
+  let radians = degrees * .pi / 180
+  let along = (x: sin(radians), y: -cos(radians))
+  let half = (abs(size.width * along.x) + abs(size.height * along.y)) / 2
+  let reach = (x: half * along.x / size.width, y: half * along.y / size.height)
+  return (UnitPoint(x: 0.5 - reach.x, y: 0.5 - reach.y), UnitPoint(x: 0.5 + reach.x, y: 0.5 + reach.y))
 }
 
 struct Picture {
@@ -64,7 +82,7 @@ struct Picture {
   let png: Data
 
   @MainActor
-  static func draw(_ view: some View) throws -> Picture {
+  static func draw(_ view: some View, scale: Int = Picture.scale) throws -> Picture {
     let renderer = ImageRenderer(content: view)
     renderer.scale = CGFloat(scale)
     let image = try #require(renderer.cgImage, "the view could not be drawn offscreen")
