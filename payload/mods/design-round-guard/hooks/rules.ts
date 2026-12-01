@@ -5261,9 +5261,11 @@ const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
  * each as the one word it was, and after `coproc`, which runs them as a coprocess, with the brace a
  * group opens with (mod-kit gives the group's later commands and its close as commands of their
  * own); and the words after `rtk err`, `rtk test` or `rtk summary`, joined with spaces as rtk joins
- * them for a new shell. Undefined for every other command, which is read as it stands.
+ * them for a new shell; and the words after `eval`, joined the same way and marked `evaled`: the
+ * shell reads that text again after filling in its values, so what it holds is known only as what
+ * it may run. Undefined for every other command, which is read as it stands.
  */
-export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string } | undefined => {
+export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string; evaled?: true } | undefined => {
   if (c.behind?.[c.behind.length - 1] === 'rtk' && RTK_RUNS_TEXT.has(c.words[0] ?? '')) {
     const rest = c.words.slice(c.words[1] === '--' ? 2 : 1)
     return rest.length ? { text: rest.join(' ') } : undefined
@@ -5272,9 +5274,14 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
   let coproc = false
   for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) if (c.words[i] === 'coproc') coproc = true
   if (coproc && c.words[i] === '{') i++
+  if (c.words[i] === 'eval') return i + 1 < c.words.length ? { text: c.words.slice(i + 1).join(' '), evaled: true } : undefined
   if (i === 0 || i >= c.words.length) return undefined
   return { text: c.words.slice(i).map(quotedWord).join(' ') }
 }
+
+/** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
+export const evalMoveUnread = (inner: string): string => `eval runs its words as text, and that text holds \`${inner}\`, a git command that may move committed work`
+export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
 export const RUNS_BEHIND_MAX = 6

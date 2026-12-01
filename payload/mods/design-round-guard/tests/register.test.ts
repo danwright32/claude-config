@@ -981,6 +981,44 @@ test('#3990: a merge handed to rtk err, test or summary is judged like the merge
   expect(w.ran.length).toBe(forms.length)
 })
 
+// eval's words are read by the shell a second time, after it has filled in every value, so the
+// words mod-kit gives are not surely the words that run. A move in them is held, never judged, with
+// the way on that asks nothing of Dan; git is asked nothing.
+test('#3990: a git move run as text by eval is held as a move the guard could not read, and eval of anything else runs', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  // Even a merge that would bring in nothing that changes the look.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const wrong: string[] = []
+  for (const [command, inner] of [
+    ['eval git merge other-branch', 'git merge other-branch'],
+    ['eval "git merge other-branch"', 'git merge other-branch'],
+    ["eval 'git merge other-branch'", 'git merge other-branch'],
+    ['builtin eval git merge other-branch', 'git merge other-branch'],
+    ['command eval git merge other-branch', 'git merge other-branch'],
+    ['noglob eval git merge other-branch', 'git merge other-branch'],
+    ['eval noglob git merge other-branch', 'git merge other-branch'],
+    ['eval eval git merge other-branch', 'git merge other-branch'],
+    ['eval "cd /w/slate && git merge other-branch"', 'git merge other-branch'],
+    ['eval git merge "$B"', 'git merge $B'],
+    ['eval rtk err git rebase origin/main', 'git rebase origin/main'],
+    ['eval "git status; git pull"', 'git pull'],
+    ['rtk err eval git merge other-branch', 'git merge other-branch'],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes('it could not: eval runs its words as text') || !said.includes(`that text holds \`${inner}\``) || !said.includes('Run the git command itself, with no eval in front') || !said.includes('Nothing is asked of Dan for this.'))
+      wrong.push(`${command}: ${said.slice(0, 400)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns.filter(g => / (rev-parse|diff) /.test(g))).toEqual([])
+  // One step short: eval of text that holds no move runs, as before.
+  const runs = ['eval "git status"', 'eval git log --oneline -3', 'eval "$(ssh-agent -s)"', 'eval eval git status', 'eval "git merge --abort"', 'eval echo git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // #3333: a cherry-pick or revert whose commits git could not read exited 128 and was always told to
 // fetch first, nothing asked of Dan. 128 is git's code for any fatal error, so a corrupt object or a
 // folder that is no repository got a remedy that does not help. The fetch is named only where git's

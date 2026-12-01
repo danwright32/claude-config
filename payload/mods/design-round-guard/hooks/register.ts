@@ -80,6 +80,8 @@ import {
   gitMove,
   runsBehind,
   RUNS_BEHIND_MAX,
+  evalMoveUnread,
+  EVAL_MOVE_REMEDY,
   type MoveAsk,
   type MovedFile,
   movedFiles,
@@ -805,8 +807,10 @@ const toldElsewhere = (g: { gitDir?: string; workTree?: string }, elsewhere: rea
 // of those is read the same way in turn. Text that names git nowhere is not read again, so the
 // command stays as mod-kit gave it. One wrapped more than RUNS_BEHIND_MAX deep is kept and marked
 // `deep`, which holds it. mod-kit's own reading is not changed: this is the guard's reading of a
-// move alone, and no other mod's verdict moves with it.
-type Reread = RunCommand & { deep?: true }
+// move alone, and no other mod's verdict moves with it. An eval stays in its place, as the command
+// that may change what a later move brings in, and carries what its text holds (`evals`): the shell
+// reads that text again after filling in its values, so a move in it is held, never judged.
+type Reread = RunCommand & { deep?: true; evals?: readonly Reread[] }
 const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly RunCommand[], depth = 0): Promise<Reread[]> => {
   const out: Reread[] = []
   for (const c of commands) {
@@ -821,9 +825,26 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
     }
     const inner = (await kitPipeline($, at.asks, { command: behind.text, cwd: c.folder ?? at.cwd, home: at.home })) as readonly RunCommand[]
     const placed = inner.map(r => ({ ...r, ...(c.folder === null ? { folder: null } : {}), ...(c.env?.length ? { env: [...c.env, ...(r.env ?? [])] } : {}) }))
-    out.push(...(await rereadCommands($, at, placed, depth + 1)))
+    const read = await rereadCommands($, at, placed, depth + 1)
+    if (behind.evaled) out.push({ ...c, evals: read })
+    else out.push(...read)
   }
   return out
+}
+// The first of the commands eval's text holds that may move committed work, as its words: a git
+// move, read or not, one wrapped too deep to read, and one inside a further eval.
+const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<string | undefined> => {
+  for (const c of commands) {
+    if (c.deep) return wordsSaid(c.words)
+    if (c.evals) {
+      const inner = await moveIn($, at, c.evals)
+      if (inner !== undefined) return inner
+    } else if ((c.words[0] ?? '').split('/').pop() === 'git') {
+      const g = await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) })
+      if (gitMove(g ?? undefined)) return wordsSaid(c.words)
+    }
+  }
+  return undefined
 }
 const RUNS_BEHIND_REMEDY = 'Run the git command itself as its own command, with nothing in front of it, and the guard reads it then.'
 // A command's words as a refusal quotes them, cut short where they run long.
@@ -862,6 +883,14 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     if (c.deep) {
       const said = wordsSaid(c.words)
       targets.push({ word: said, unread: `it names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX})`, move: { said, remedy: RUNS_BEHIND_REMEDY } })
+      continue
+    }
+    if (c.evals) {
+      const inner = await moveIn($, at, c.evals)
+      if (inner !== undefined) {
+        const said = wordsSaid(c.words)
+        targets.push({ word: said, unread: evalMoveUnread(inner), move: { said, remedy: EVAL_MOVE_REMEDY } })
+      }
       continue
     }
     const move = gitMove(g ?? undefined)

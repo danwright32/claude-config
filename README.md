@@ -11403,7 +11403,9 @@ since #3990 a move written behind a word that only runs the command after it (zs
 reads what follows the word a second time for itself, where it looks for a move and nowhere else,
 since mod-kit's reader names the word as the program on purpose (#3496), and no other mod's
 verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which join their words
-and hand the text to a new shell, read as that text; one wrapped more than six deep is held, told to run the git command on its own;
+and hand the text to a new shell, read as that text; a git move in the text `eval` runs is held
+without asking git, told to run the git command itself with no eval in front, since the shell reads
+that text again after filling in its values, and eval of text holding no move runs; one wrapped more than six deep is held, told to run the git command on its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:
