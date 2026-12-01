@@ -1019,6 +1019,55 @@ test('#3990: a git move run as text by eval is held as a move the guard could no
   expect(w.ran.length).toBe(runs.length)
 })
 
+// Two rows that were green before #3990 and hold what it must not move: the programs mod-kit
+// already reads past, and the plain commands that hold the word merge or eval and are no move.
+test('#3990: a merge behind a program mod-kit already reads past is held as it was', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['command', 'exec', 'nohup', 'time', 'env', 'env A=1', 'nice -n 5', 'sudo', 'xargs', 'rtk', 'rtk proxy'].map(word => `${word} git merge other-branch`)
+  expect(await merges3990($, forms)).toEqual([])
+  // The branch comes down the pipe, so the merge names none and is held as one git cannot place.
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'echo other-branch | xargs git merge' }))).toContain('Blocked: before a git command moves committed work into the working tree')
+  expect(w.ran).toEqual([])
+})
+
+test('#3990: the plain commands that hold the word merge or eval and are no move run unasked, as they did', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.gitSays['/w/slate config --get alias.lg'] = 'log --oneline\n'
+  w.gitSays['/w/slate config --get alias.st'] = 'status\n'
+  const forms = [
+    'git merge-base HEAD other-branch',
+    'git log --merges',
+    'git config merge.ff false',
+    'echo git merge',
+    'echo "git merge other-branch"',
+    'git commit -m "git merge other-branch"',
+    'gh pr merge 7',
+    'git merge --abort',
+    'bash ~/.claude/hooks/lib/merge-when-ready.sh 7 --repo o/r --squash',
+    'eval "$(ssh-agent -s)"',
+    'eval "git status"',
+    'rtk err npm test',
+    'rtk test bun test',
+    'rtk summary git status',
+    'noglob git status',
+    '>out git status',
+    'git status >out',
+    'coproc cat',
+    '>out echo hi',
+    'git lg',
+    'git st',
+    'git nosuchword',
+    'git lfs pull',
+  ]
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+  expect(w.cards).toEqual([])
+})
+
 // git runs a word that is no command of its own as the alias its settings give for it, so
 // `git mg feat` is a merge wherever alias.mg is merge. The guard asks git for the alias in the folder
 // the command runs in (`git config --get alias.<word>`, which changes nothing) and reads the
