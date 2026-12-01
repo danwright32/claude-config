@@ -386,6 +386,11 @@ const ENTRIES: Entry[] = [
   {"method":"git","input":{"words":["bash","tools/signs-copy.sh","vault/check"]},"want":null},
   {"method":"writes","input":{"command":"bash tools/signs-copy.sh vault/check","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"vault/check","path":"/repo/vault/check"}]}]}},
   {"method":"pipeline","input":{"command":"bash tools/signs-copy.sh vault/check","cwd":"/repo","home":""},"want":[{"words":["bash","tools/signs-copy.sh","vault/check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]},
+  {"method":"commands","input":{"command":"bash serve.sh 8080 & echo started"},"want":[["bash","serve.sh","8080"],["echo","started"]]},
+  {"method":"git","input":{"words":["bash","serve.sh","8080"]},"want":null},
+  {"method":"git","input":{"words":["echo","started"]},"want":null},
+  {"method":"writes","input":{"command":"bash serve.sh 8080 & echo started","cwd":"/repo","home":""},"want":{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"serve.sh","path":"/repo/serve.sh","args":[{"word":"8080","path":"/repo/8080"}]}]}},
+  {"method":"pipeline","input":{"command":"bash serve.sh 8080 & echo started","cwd":"/repo","home":""},"want":[{"words":["bash","serve.sh","8080"],"script":{"files":["serve.sh"]},"background":true,"folder":"/repo"},{"words":["echo","started"],"folder":"/repo"}]},
 ]
 
 const ask = (e: Entry): unknown => {
@@ -406,8 +411,8 @@ const ask = (e: Entry): unknown => {
 }
 
 describe("the collision guard's table of mod-kit answers", () => {
-  test('holds 375 entries', () => {
-    expect(ENTRIES.length).toBe(375)
+  test('holds 380 entries', () => {
+    expect(ENTRIES.length).toBe(380)
   })
   for (const e of ENTRIES) {
     test(`${e.method} ${JSON.stringify(e.input)}`, () => {

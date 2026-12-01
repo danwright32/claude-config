@@ -537,6 +537,11 @@ const KIT = new Map<string, unknown>([
   ["git {\"words\":[\"bash\",\"tools/signs-copy.sh\",\"vault/check\"]}",null],
   ["writes {\"command\":\"bash tools/signs-copy.sh vault/check\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"vault/check","path":"/repo/vault/check"}]}]}],
   ["pipeline {\"command\":\"bash tools/signs-copy.sh vault/check\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","vault/check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]],
+  ["commands {\"command\":\"bash serve.sh 8080 & echo started\"}",[["bash","serve.sh","8080"],["echo","started"]]],
+  ["git {\"words\":[\"bash\",\"serve.sh\",\"8080\"]}",null],
+  ["git {\"words\":[\"echo\",\"started\"]}",null],
+  ["writes {\"command\":\"bash serve.sh 8080 & echo started\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"serve.sh","path":"/repo/serve.sh","args":[{"word":"8080","path":"/repo/8080"}]}]}],
+  ["pipeline {\"command\":\"bash serve.sh 8080 & echo started\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","serve.sh","8080"],"script":{"files":["serve.sh"]},"background":true,"folder":"/repo"},{"words":["echo","started"],"folder":"/repo"}]],
 ])
 
 type Judge = string | 'no-answer'
@@ -1521,6 +1526,13 @@ test('a script that fails, handed a word that names no file, does not note it ei
   expect(w.edits).toEqual([])
 })
 
+test('a script that makes its file and then fails has the file noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { makes: ['/repo/draft.txt'] }, ran: 'error' })
+  await $.tool.call(bash('bash tools/signs-copy.sh save draft.txt'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/draft.txt'])
+})
+
 test('two words handed to a script, neither a file it makes, note nothing (#3606)', withDeps, async ($, on) => {
   const w = world($, on, { disk: {} })
   await $.tool.call(bash('bash tools/signs-copy.sh save draft.txt'))
@@ -1586,6 +1598,13 @@ test('a script the command itself puts in the background with & has its words no
   const w = world($, on, { disk: {} })
   await $.tool.call(bash(`${SIGNS} &`))
   expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a script put in the background beside another command that finishes has its words noted as before (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('bash serve.sh 8080 & echo started'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/8080'])
 })
 
 // The answer Claude Code gives for a call it moved to the background at its timeout, copied from
