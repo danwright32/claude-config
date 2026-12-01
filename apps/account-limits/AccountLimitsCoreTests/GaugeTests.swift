@@ -37,6 +37,13 @@ import Testing
     #expect(gauge(used: -3) == .figure(text: "-3", fraction: 0, level: .ok))
   }
 
+  // A whole number too large for Int cannot be converted, and one such figure must not stop the app.
+  @Test func aFigureFarBeyondAnyPercentIsWrittenAndStopsNothing() {
+    #expect(gauge(used: 1_000_000) == .figure(text: "1000000", fraction: 1, level: .full))
+    #expect(gauge(used: 1e30) == .figure(text: "1e+30", fraction: 1, level: .full))
+    #expect(gauge(used: -1e30) == .figure(text: "-1e+30", fraction: 0, level: .ok))
+  }
+
   @Test func noFigureIsADashedBoxNeverZero() {
     #expect(gauge(used: nil) == .noFigure)
     #expect(gauge(used: .nan) == .noFigure)
@@ -54,6 +61,20 @@ import Testing
     let side = row("Side", cells: [cell("five", 12), cell("week", 35)])
     #expect(gauges(for: side) == [.figure(text: "12", fraction: 0.12, level: .ok), .figure(text: "35", fraction: 0.35, level: .ok), .noFigure])
     #expect(gauges(for: row("Pilot", cells: [])) == [.noFigure, .noFigure, .noFigure])
+  }
+
+  // The stale flag is the helper's and is trusted; the board still carries a stale row's old figures.
+  @Test func aRowTheBoardFlagsStaleDrawsTheDashedBoxInEveryGaugeAndNeverItsOldFigures() {
+    let since = At.ms("2026-11-20 08:30")
+    let archive = row("Archive", stale: true, notReadSince: since, cells: [cell("five", 0, readAt: since), cell("week", 40, readAt: since), cell("fable", 100, readAt: since)])
+    #expect(gauges(for: archive) == [.noFigure, .noFigure, .noFigure])
+    #expect(gauges(for: row("Archive", stale: true, cells: [cell("five", 12)])) == [.noFigure, .noFigure, .noFigure])
+  }
+
+  @Test func theMenuBarItemIsEmptyWhenTheAccountInUseIsStale() {
+    let since = At.ms("2026-11-20 08:30")
+    let rows = [row("Archive", inUse: true, stale: true, notReadSince: since, cells: [cell("five", 82), cell("week", 40)])]
+    #expect(menuBarFractions(rows) == [0, 0, 0])
   }
 
   @Test func theColumnsAreFiveHourWeekAndFable() {

@@ -58,20 +58,27 @@ public struct WhenWords: Sendable {
     self.now = now
   }
 
-  /// "8:40 PM" for a time on the same day as now. A bare clock time on another day would read as
-  /// today's, so within six days either side it carries its weekday ("Thu 8:40 PM"), which names one
-  /// day only inside that span, and further off it is the date alone.
+  static let sixDays: Int64 = 6 * 24 * 60 * 60 * 1000
+
+  /// A time as the account room card writes it (clockText in the account room mod's room.ts), so one
+  /// figure's time reads the same on both: "3:09 PM" on the same day as now, "Sat 3:09 PM" on
+  /// another day, and "Sep 27, 3:09 PM" once it is six days back or more, with its year when that is
+  /// not this one. A weekday alone would name a day of this week, and an old figure must not read as
+  /// a recent one. The minutes are left out on the hour ("9 AM").
   public func time(_ ms: Int64) -> String {
     let calendar = self.calendar
     let then = Date(timeIntervalSince1970: Double(ms) / 1000)
-    let today = calendar.startOfDay(for: Date(timeIntervalSince1970: Double(now) / 1000))
-    let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: then)).day ?? 0
-    if days == 0 { return format("h:mm a", then) }
-    if abs(days) <= 6 { return format("EEE h:mm a", then) }
-    return format("MMM d", then)
+    let today = Date(timeIntervalSince1970: Double(now) / 1000)
+    let clock = format(calendar.component(.minute, from: then) == 0 ? "h a" : "h:mm a", then)
+    if calendar.isDate(then, inSameDayAs: today) { return clock }
+    if now - ms >= Self.sixDays {
+      let sameYear = calendar.component(.year, from: then) == calendar.component(.year, from: today)
+      return "\(format(sameYear ? "MMM d" : "MMM d yyyy", then)), \(clock)"
+    }
+    return "\(format("EEE", then)) \(clock)"
   }
 
-  /// "Nov 20".
+  /// "Nov 20", the date alone whatever the year.
   public func date(_ ms: Int64) -> String {
     format("MMM d", Date(timeIntervalSince1970: Double(ms) / 1000))
   }
@@ -102,7 +109,9 @@ public let useFirstWindow = "week"
 /// current, back at (when the last full limit resets), use by (the weekly reset).
 public func rowWords(for row: BoardRow, now: Int64, zone: TimeZone) -> RowWords {
   let when = WhenWords(zone: zone, now: now)
-  if row.stale, let since = row.notReadSince { return .lastSeen(when.date(since)) }
+  // A stale row's figures are not drawn, so nothing further down, which is all about figures, is
+  // said of it either.
+  if row.stale { return row.notReadSince.map { .lastSeen(when.date($0)) } ?? .nothing }
   // Read from the cells and not the row's neverRead flag, which is set when any one limit lacks a
   // figure: one missing figure is said by its own dashed box, and the words are for none at all.
   if row.cells.allSatisfy({ $0.used == nil }) { return .notReadYet }

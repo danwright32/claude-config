@@ -89,6 +89,18 @@ import Testing
     #expect(rows.map(\.words) == [.lastSeen("Nov 20")])
   }
 
+  @Test func aStaleAccountsRowIsLastSeenOverDashedBoxesAndIsSpokenWithNoFigure() {
+    let since = At.ms("2026-11-20 08:30")
+    let archive = row("Archive", stale: true, notReadSince: since, cells: [cell("five", 0, readAt: since), cell("week", 40, readAt: since), cell("fable", 12, readAt: since)])
+    let m = model(showing([archive]))
+    #expect(m.body == .rows([
+      RowModel(id: "key-Archive", name: "Archive", inUse: false, stale: true, words: .lastSeen("Nov 20"), gauges: [.noFigure, .noFigure, .noFigure]),
+    ]))
+    guard case .rows(let rows) = m.body else { Issue.record("no rows"); return }
+    // "Yet" would promise a figure for an account nothing is reading.
+    #expect(rows.first?.spoken == "Archive, last seen Nov 20, 5 hour no figure, week no figure, Fable no figure")
+  }
+
   @Test func theBoardDrawnIsTheEntryWhoseTimeHasCome() {
     let reset = At.ms("2026-11-30 16:10")
     let after = Board(at: reset, notUpdating: false, rows: [row("Work", inUse: true, cells: [cell("five", 0), cell("week", 17)])])

@@ -49,16 +49,12 @@ final class AppModel: NSObject, NSWindowDelegate {
   private var tasks: [Task<Void, Never>] = []
   private var redrawing: Task<Void, Never>?
   private var statusItem: NSStatusItem?
-  private var shownFractions: [Double]?
+  private var itemShown = MenuBarItemShown.notYet
   private var panel: ListPanel?
   private var monitors: [Any] = []
 
   /// How often the code on disk is compared with the commit this app carries.
   static let codeCheckEvery: Duration = .seconds(600)
-  /// How often the list is drawn again from the same state, which moves the seconds while starting
-  /// up and brings in the board's next entry when its time comes.
-  static let redrawEvery: Duration = .seconds(1)
-  static let redrawEveryWhenClosed: Duration = .seconds(15)
 
   init(info: BuildInfo, home: String) {
     self.info = info
@@ -76,28 +72,32 @@ final class AppModel: NSObject, NSWindowDelegate {
   private func redraw() {
     let model = listModel(state, now: clock.nowMs(), zone: .autoupdatingCurrent)
     if model != store.model { store.model = model }
-    if model.menuBar != shownFractions {
-      statusItem?.button?.image = menuBarImage(fractions: model.menuBar)
-      shownFractions = model.menuBar
-    }
+    guard let button = statusItem?.button, itemShown.needsDrawing(for: model.menuBar) else { return }
+    let image = menuBarImage(fractions: model.menuBar)
+    itemShown = menuBarItemShown(fractions: model.menuBar, pictureDrawn: image != nil)
+    button.image = image
+    button.title = itemShown.title
   }
 
-  private var listIsOpen: Bool { panel?.isVisible == true }
+  private var showingList: Bool { panel?.isVisible == true }
 
   /// Started again whenever the list opens or closes, so the pace changes at once.
   private func keepRedrawing() {
     redrawing?.cancel()
-    let every = listIsOpen ? Self.redrawEvery : Self.redrawEveryWhenClosed
+    let every = RedrawPace.interval(listOpen: showingList)
     redrawing = Task { [weak self] in
-      while !Task.isCancelled {
-        self?.redraw()
-        do { try await Task.sleep(for: every) } catch { return }
-      }
+      await repeating(every: every, pause: { try await Task.sleep(for: $0) }) { self?.redraw() }
     }
   }
 
-  @objc private func toggleList() {
-    if listIsOpen { closeList() } else { openList() }
+  @objc private func itemPressed() {
+    pressed(.onItem)
+  }
+
+  private func pressed(_ press: ListPress) {
+    let open = listIsOpen(after: press, wasOpen: showingList)
+    if open == showingList { return }
+    if open { openList() } else { closeList() }
   }
 
   private func openList() {
@@ -110,16 +110,15 @@ final class AppModel: NSObject, NSWindowDelegate {
     }
     place(panel)
     panel.makeKeyAndOrderFront(nil)
-    // A press anywhere but the list or the menu bar item closes the list. Presses in other apps
-    // reach only the global monitor, and presses in this app only the local one.
+    // Presses in other apps reach only the global monitor, and presses in this app only the local one.
     let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     let global = NSEvent.addGlobalMonitorForEvents(matching: presses) { [weak self] _ in
-      MainActor.assumeIsolated { self?.closeList() }
+      MainActor.assumeIsolated { self?.pressed(.elsewhere) }
     }
     let local = NSEvent.addLocalMonitorForEvents(matching: presses) { [weak self] event in
       MainActor.assumeIsolated {
-        guard let self else { return }
-        if event.window !== self.panel, event.window !== self.statusItem?.button?.window { self.closeList() }
+        guard let self, let press = monitoredPress(in: event.window, list: self.panel, item: self.statusItem?.button?.window) else { return }
+        self.pressed(press)
       }
       return event
     }
@@ -146,25 +145,20 @@ final class AppModel: NSObject, NSWindowDelegate {
     panel.isReleasedWhenClosed = false
     panel.collectionBehavior = [.transient, .ignoresCycle]
     panel.delegate = self
-    panel.onCancel = { [weak self] in self?.closeList() }
+    panel.onCancel = { [weak self] in self?.pressed(.escape) }
     return panel
   }
 
-  /// Puts the list under the menu bar item, its right edge on the item's, kept on the screen.
   private func place(_ panel: NSPanel) {
     guard let button = statusItem?.button, let window = button.window else { return }
-    let anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
-    let size = panel.frame.size
-    var x = anchor.maxX - size.width
-    if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
-      x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
-    }
-    panel.setFrameTopLeftPoint(NSPoint(x: x, y: anchor.minY - 6))
+    let item = window.convertToScreen(button.convert(button.bounds, to: nil))
+    let visible = (window.screen ?? NSScreen.main)?.visibleFrame
+    panel.setFrameTopLeftPoint(ListPlacement.topLeft(item: item, list: panel.frame.size, visible: visible))
   }
 
   // The list grows and shrinks downward from the menu bar, so its top is put back after a resize.
   func windowDidResize(_ notification: Notification) {
-    guard let panel, listIsOpen else { return }
+    guard let panel, showingList else { return }
     place(panel)
     panel.invalidateShadow()
   }
@@ -172,7 +166,7 @@ final class AppModel: NSObject, NSWindowDelegate {
   func start() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
-    item.button?.action = #selector(toggleList)
+    item.button?.action = #selector(itemPressed)
     item.button?.setAccessibilityLabel("Claude limits")
     statusItem = item
     apply(.started(at: clock.nowMs()))

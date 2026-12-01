@@ -21,7 +21,8 @@ public struct RowModel: Equatable, Sendable, Identifiable {
     for (column, gauge) in zip(limitColumns, gauges) {
       switch gauge {
       case .figure(let text, _, _): parts.append("\(column.spoken) \(text) percent used")
-      case .noFigure: parts.append("\(column.spoken) no figure yet")
+      // "Yet" would promise a figure for a stale account, which nothing is reading.
+      case .noFigure: parts.append("\(column.spoken) \(stale ? "no figure" : "no figure yet")")
       case .noSuchLimit: break
       }
     }

@@ -106,15 +106,67 @@ import Testing
     #expect(words(work) == .current)
   }
 
-  @Test func aTimeOnAnotherDayCarriesItsWeekdayAndAFarOneIsItsDate() {
-    let when = WhenWords(zone: At.zone, now: At.now)
-    #expect(when.time(At.ms("2026-11-30 00:00")) == "12:00 AM")
+  // A time is written as the account room card writes it (clockText in the account room mod's
+  // room.ts), so one figure's time reads the same on both. `now` is Monday Nov 30, 3:12 PM.
+  let when = WhenWords(zone: At.zone, now: At.now)
+
+  @Test func aTimeTodayIsTheBareClockTime() {
+    #expect(when.time(At.ms("2026-11-30 15:09")) == "3:09 PM")
+    #expect(when.time(At.ms("2026-11-30 00:01")) == "12:01 AM")
     #expect(when.time(At.ms("2026-11-30 23:59")) == "11:59 PM")
+    #expect(when.time(At.ms("2026-11-30 12:30")) == "12:30 PM")
+  }
+
+  @Test func aTimeOnTheHourLeavesItsMinutesOut() {
+    #expect(when.time(At.ms("2026-11-30 09:00")) == "9 AM")
+    #expect(when.time(At.ms("2026-11-30 00:00")) == "12 AM")
+    #expect(when.time(At.ms("2026-11-30 12:00")) == "12 PM")
+    #expect(when.time(At.ms("2026-12-03 09:00")) == "Thu 9 AM")
+  }
+
+  @Test func aTimeOnAnotherDayLessThanSixDaysBackCarriesItsWeekday() {
     #expect(when.time(At.ms("2026-11-29 21:14")) == "Sun 9:14 PM")
+    #expect(when.time(At.ms("2026-11-28 15:09")) == "Sat 3:09 PM")
+    // One minute short of six days.
+    #expect(when.time(At.ms("2026-11-24 15:13")) == "Tue 3:13 PM")
+  }
+
+  // A weekday alone would name a day of this week, and an old figure must not read as a recent one.
+  @Test func aTimeSixDaysBackOrMoreIsItsDateAndTime() {
+    #expect(when.time(At.ms("2026-11-24 15:12")) == "Nov 24, 3:12 PM")
+    #expect(when.time(At.ms("2026-09-27 15:09")) == "Sep 27, 3:09 PM")
+    #expect(when.time(At.ms("2026-01-02 09:00")) == "Jan 2, 9 AM")
+  }
+
+  @Test func aTimeSixDaysBackOrMoreInAnotherYearCarriesItsYear() {
+    #expect(when.time(At.ms("2025-09-27 15:09")) == "Sep 27 2025, 3:09 PM")
+    let january = WhenWords(zone: At.zone, now: At.ms("2027-01-03 10:00"))
+    #expect(january.time(At.ms("2026-12-27 15:09")) == "Dec 27 2026, 3:09 PM")
+    // Less than six days back keeps its weekday across the new year.
+    #expect(january.time(At.ms("2026-12-30 15:09")) == "Wed 3:09 PM")
+  }
+
+  // A reset is at most a week off, so the card never writes a coming time as a date.
+  @Test func aComingTimeOnAnotherDayCarriesItsWeekdayHoweverFarOff() {
     #expect(when.time(At.ms("2026-12-01 08:40")) == "Tue 8:40 AM")
     #expect(when.time(At.ms("2026-12-06 08:40")) == "Sun 8:40 AM")
-    #expect(when.time(At.ms("2026-12-07 08:40")) == "Dec 7")
-    #expect(when.time(At.ms("2026-11-23 09:14")) == "Nov 23")
+    #expect(when.time(At.ms("2026-12-07 20:40")) == "Mon 8:40 PM")
+  }
+
+  @Test func lastSeenIsAlwaysTheDateAlone() {
+    let lastYear = At.ms("2025-11-20 08:30")
+    #expect(words(row("Archive", stale: true, notReadSince: lastYear, cells: [])) == .lastSeen("Nov 20"))
+    let yesterday = At.ms("2026-11-29 08:30")
+    #expect(words(row("Archive", stale: true, notReadSince: yesterday, cells: [])) == .lastSeen("Nov 29"))
+  }
+
+  // The stale flag is the helper's and is trusted: a stale row's old figures are never dated or
+  // spoken for, even when the board gives no day it was last seen.
+  @Test func aStaleRowWithNoDayItWasLastSeenSaysNothingAboutItsOldFigures() {
+    let old = At.ms("2026-11-20 08:30")
+    #expect(words(row("Archive", stale: true, cells: [cell("five", 0, readAt: old), cell("week", 40, readAt: old)])) == .nothing)
+    #expect(words(row("Archive", inUse: true, stale: true, cells: [cell("five", 12), cell("week", 35)])) == .nothing)
+    #expect(words(row("Archive", stale: true, cells: [])) == .nothing)
   }
 
   @Test func timesAreWrittenInTheZoneGiven() throws {
