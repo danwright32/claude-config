@@ -76,14 +76,19 @@ left(){
   if [ "$s" -ge 86400 ]; then printf '%dd %dh' $((s / 86400)) $(((s % 86400) / 3600))
   else printf '%dh %02dm' $((s / 3600)) $(((s % 3600) / 60)); fi
 }
-limit(){   # $1 = label  $2 = percent  $3 = reset (epoch seconds)  $4 = amber above this share
-  [ -n "$2" ] || return 0
-  local pct reset share
-  pct="$(printf '%.0f' "$2" 2>/dev/null)" || return 0
-  reset="${3%%.*}"
+shown(){   # $1 = percent  $2 = reset (epoch seconds) -> the whole percent shown, or nothing for no figure
+  [ -n "$1" ] || return 0
+  local pct reset
+  pct="$(printf '%.0f' "$1" 2>/dev/null)" || return 0
+  reset="${2%%.*}"
   # A limit whose reset has passed has started again, so the figure held from before it counts as
   # 0% used, as the account room card and the account limits board count it.
   if [ -n "$reset" ] && [ "$reset" -le "$now" ] 2>/dev/null; then pct=0; fi
+  printf '%s' "$pct"
+}
+limit(){   # $1 = label  $2 = percent shown  $3 = reset (epoch seconds)  $4 = amber above this share
+  [ -n "$2" ] || return 0
+  local pct="$2" reset="${3%%.*}" share
   # Judged on the share as shown, so a 70% that is really 70.4 stays grey, as it reads. The line is
   # one grey run, so a coloured share hands back to grey rather than to the terminal's default.
   share="$pct%"
@@ -142,8 +147,16 @@ if [ -n "$cwd" ] && [ -d "$cwd" ]; then
 fi
 [ -n "$supabase" ] && parts+=("SB $supabase")
 
-limit 5h "$five_pct" "$five_reset" 70
-limit week "$week_pct" "$week_reset" 85
+five_shown="$(shown "$five_pct" "$five_reset")"
+week_shown="$(shown "$week_pct" "$week_reset")"
+# While the week shows 100 the 5 hour limit cannot be used, so a 5 hour figure under 100 shows 100
+# with the week's time left, as the account limits board shows it (board.ts, showing). A 5 hour limit
+# with no figure stays without one.
+if [ -n "$five_shown" ] && [ -n "$week_shown" ] && [ "$week_shown" -ge 100 ] && [ "$five_shown" -lt 100 ]; then
+  five_shown=100; five_reset="$week_reset"
+fi
+limit 5h "$five_shown" "$five_reset" 70
+limit week "$week_shown" "$week_reset" 85
 
 # The cache: an id that is not one is never made into a path.
 cache="unknown"

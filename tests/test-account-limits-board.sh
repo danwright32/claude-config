@@ -265,7 +265,9 @@ exits "once gh answers again the next run is clean" 0 "$rc" "$out"
 #     draw from), the account room card and the status line, which shows no Fable week. The figures
 #     are ones a second way of rounding would split (a half goes to the even percent), and the same
 #     reading is shown again once its resets have passed. The card's line for the settled design's
-#     own figures is compared with the design's fixture.
+#     own figures is compared with the design's fixture. While an account's week shows 100 its 5
+#     hour and Fable limits show 100 on every surface as well, until the week resets, and a limit
+#     with no reading stays without a figure.
 STATUSLINE="$ROOT/payload/mods/status-bar/statusline.sh"
 DESIGN_FIXTURE="$ROOT/docs/design/3979-account-room-card-used.fixture.json"
 SURFACES_NOW=2000000000
@@ -292,6 +294,32 @@ statusline(){   # $1 $2 = 5 hour and week used  $3 = the resets, in seconds from
   printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":%s,"resets_at":%s}}}' "$WORK" "$1" "$((SURFACES_NOW + $3))" "$2" "$((SURFACES_NOW + $3))" \
     | HOME="$WORK/home" STATUSLINE_NOW="$SURFACES_NOW" bash "$STATUSLINE" 2>&1 | sed $'s/\033\\[[0-9;]*m//g' | sed -n 's/.*5h \([0-9]*\)%.*week \([0-9]*\)%.*/five=\1 week=\2/p'
 }
+full_week(){   # $1 $2 $3 = 5 hour, week and Fable used, "-" for never read  $4 $5 $6 = their resets, in seconds from now
+  node --input-type=module -e '
+    const [mod, five, week, fable, fiveIn, weekIn, fableIn, nowS] = process.argv.slice(1)
+    const now = Number(nowS) * 1000
+    const { board } = await import(mod + "/hooks/board.ts")
+    const { card, verdict } = await import(mod + "/hooks/room.ts")
+    const limits = Object.fromEntries([["five", five, fiveIn], ["week", week, weekIn], ["fable", fable, fableIn]]
+      .filter(([, used]) => used !== "-").map(([w, used, at]) => [w, { used: Number(used), resetsAt: now + Number(at) * 1000 }]))
+    const side = { id: "side", email: "user2@example.com", org: "Org B", nickname: "Side", reading: { takenAt: now - 60000, ...limits } }
+    const here = { id: "here", email: "user1@example.com", org: "Org A", nickname: null, reading: { takenAt: now, five: { used: 10, resetsAt: now + 3600000 }, week: { used: 99.9, resetsAt: now + 86400000 } } }
+    const row = board({ accounts: new Map([[side.id, side]]), nicknames: { names: {} }, inUse: null, offset: 0 }, now).rows[0]
+    console.log("board " + row.cells.map(c => c.window + "=" + c.used).join(" "))
+    const drawn = card({ verdict: verdict(here, [side], now), phase: { kind: "idle" }, now, offset: 0, unavailable: [] })
+    const line = (drawn.lines[1] ?? []).map(p => p.text ?? "").join("")
+    const figures = [...line.matchAll(/(\d+)% of (5 hour|week|Fable week) used/g)].map(m => ({ "5 hour": "five", week: "week", "Fable week": "fable" })[m[2]] + "=" + m[1])
+    console.log("card " + figures.join(" "))
+  ' "$MOD" "$1" "$2" "$3" "$4" "$5" "$6" "$SURFACES_NOW" 2>&1
+}
+statusline_each(){   # $1 $2 = 5 hour and week used, "-" for none  $3 $4 = their resets, in seconds from now
+  local five='' week=''
+  [ "$1" = - ] || five="\"five_hour\":{\"used_percentage\":$1,\"resets_at\":$((SURFACES_NOW + $3))},"
+  [ "$2" = - ] || week="\"seven_day\":{\"used_percentage\":$2,\"resets_at\":$((SURFACES_NOW + $4))},"
+  printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{%s"x":0}}' "$WORK" "$five$week" \
+    | HOME="$WORK/home" STATUSLINE_NOW="$SURFACES_NOW" bash "$STATUSLINE" 2>&1 | sed $'s/\033\\[[0-9;]*m//g' \
+    | sed -n -e 's/.*5h \([0-9]*\)%.*week \([0-9]*\)%.*/five=\1 week=\2/p' -e t -e 's/.*week \([0-9]*\)%.*/week=\1/p'
+}
 if command -v jq >/dev/null 2>&1; then
   out="$(surfaces 67.5 82.5 20.4 3600)"
   same "R14: the board's cells show 67.5, 82.5 and 20.4 as 68, 82 and 20" "board five=68 week=82 fable=20" "$(printf '%s\n' "$out" | sed -n 1p)"
@@ -302,6 +330,26 @@ if command -v jq >/dev/null 2>&1; then
   same "R3: and on the account room card" "card five=0 week=0 fable=0" "$(printf '%s\n' "$out" | sed -n 2p)"
   same "R3: and on the status line" "five=0 week=0" "$(statusline 67.5 82.5 -1)"
   same "R3: a reset this very second has passed on every surface" "board five=0 week=0 fable=0 / card five=0 week=0 fable=0 / five=0 week=0" "$(surfaces 67.5 82.5 20.4 0 | sed -n '1,2p' | paste -sd/ - | sed 's|/| / |g') / $(statusline 67.5 82.5 0)"
+  # R14, R25: while an account's week shows 100 its 5 hour and Fable limits show 100 on every surface,
+  # one table of cases run through the board, the card and the status line. The card draws figures
+  # only for an account with room, so a full week leaves its line empty. "-" is a limit never read.
+  # Columns: 5 hour, week, Fable, their resets in seconds from now | board | card | status line.
+  while IFS='|' read -r case_in want_board want_card want_line; do
+    read -r c_five c_week c_fable c_five_in c_week_in c_fable_in <<< "$case_in"
+    got="$(full_week "$c_five" "$c_week" "$c_fable" "$c_five_in" "$c_week_in" "$c_fable_in")"
+    same "R14 table, $case_in: the board" "board $want_board" "$(printf '%s\n' "$got" | sed -n 1p)"
+    same "R14 table, $case_in: the account room card" "card $want_card" "$(printf '%s\n' "$got" | sed -n 2p)"
+    same "R14 table, $case_in: the status line" "$want_line" "$(statusline_each "$c_five" "$c_week" "$c_five_in" "$c_week_in")"
+  done <<'TABLE'
+30 100 40 10800 3600 432000|five=100 week=100 fable=100||five=100 week=100
+30 99.5 40 10800 3600 432000|five=100 week=100 fable=100||five=100 week=100
+30 99.4 40 10800 3600 432000|five=30 week=99 fable=40|five=30 week=99 fable=40|five=30 week=99
+30 100 40 10800 -1 432000|five=30 week=0 fable=40|five=30 week=0 fable=40|five=30 week=0
+- 100 40 10800 3600 432000|five=null week=100 fable=100||week=100
+30 100 - 10800 3600 432000|five=100 week=100 fable=null||five=100 week=100
+100 100 40 10800 3600 432000|five=100 week=100 fable=100||five=100 week=100
+30 60 100 10800 86400 432000|five=30 week=60 fable=100||five=30 week=60
+TABLE
   # Requirement 2.1: the settled design's figures, read at 3:09 PM and drawn at 5:00 PM the same day.
   out="$(SURFACES_NOW=1791133200 surfaces 12 35 20 86400 6660)"
   same "the card's figures line is the settled design's, character for character" "line $(jq -r '.figures' "$DESIGN_FIXTURE")" "$(printf '%s\n' "$out" | sed -n 3p)"

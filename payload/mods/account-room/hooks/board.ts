@@ -74,13 +74,37 @@ export const shownOf = (x: number): number => {
 }
 
 /**
- * The whole percent of a limit used now: the one source of every percent shown. A reset that has
- * passed counts as 0. No figure, or one that is not a number, gives no answer, never 0.
+ * The whole percent of one limit's own figure used now, which judges room. A reset that has passed
+ * counts as 0. No figure, or one that is not a number, gives no answer, never 0. What a window shows
+ * is `showing`, which can differ from this.
  */
 export const usedOf = (l: Limit | undefined, now: number): number | undefined => {
   if (!l || !Number.isFinite(l.used)) return undefined
   const e = effective(l, now)
   return e === undefined ? undefined : shownOf(e)
+}
+
+/** The window whose full figure leaves the others no use: a used up week stops the account. */
+const FILLS_OTHERS: WindowKey = 'week'
+
+/** What one window shows: the whole percent used, its reset and when its figure was read. */
+export type Showing = { used: number; resetsAt: number | null; readAt: number }
+
+/**
+ * What one window of a reading shows now: the window's own figure, except that while the week shows 100 or more, a 5 hour or Fable limit with a figure
+ * under 100 shows 100 with the week's reset and read time, so a row is back when the week resets,
+ * or later only when a limit that itself read full resets later. A window with no figure shows
+ * none. The reading is never changed, so room and the order are judged on the figures as read.
+ */
+export const showing = (r: Reading | undefined, w: WindowKey, now: number): Showing | undefined => {
+  const l = r?.[w]
+  const used = usedOf(l, now)
+  if (!r || !l || used === undefined) return undefined
+  const fill = r[FILLS_OTHERS]
+  if (w !== FILLS_OTHERS && used < 100 && fill && (usedOf(fill, now) ?? 0) >= 100) {
+    return { used: 100, resetsAt: fill.resetsAt, readAt: readTimeOf(r, FILLS_OTHERS) }
+  }
+  return { used, resetsAt: l.resetsAt, readAt: readTimeOf(r, w) }
 }
 
 /** The smallest room left across the windows that have a figure; no answer when none has one. */
@@ -153,11 +177,9 @@ type Ranked = { row: Row; group: Group; useFirst: boolean; useFirstReset: number
 const rank = (a: Account, input: BoardInput, now: number): Ranked => {
   const r = a.reading
   const cells: Cell[] = WINDOWS.map(w => {
-    const l = r?.[w]
-    const used = usedOf(l, now)
-    if (!r || !l || used === undefined) return { window: w, used: null, resetsAt: null, readAt: null }
-    const t = readTimeOf(r, w)
-    return { window: w, used, resetsAt: l.resetsAt !== null && l.resetsAt > now ? l.resetsAt : null, readAt: now - t > FRESH_MS ? t : null }
+    const s = showing(r, w, now)
+    if (!s) return { window: w, used: null, resetsAt: null, readAt: null }
+    return { window: w, used: s.used, resetsAt: s.resetsAt !== null && s.resetsAt > now ? s.resetsAt : null, readAt: now - s.readAt > FRESH_MS ? s.readAt : null }
   })
   const judged = judgment(a, now)
   const stale = judged.kind === 'stale'

@@ -225,6 +225,27 @@ case "$out" in *"| 5h 0% | week 91% (4d 14h) |"*) check "a limit whose reset has
 case "$raw" in *$'5h 0% | week \033[33m91%'*) check "a limit past its reset is not painted for the figure it held" ok ;; *) check "a limit past its reset is not painted for the figure it held" "$(printf '%q' "$raw")" ;; esac
 runit "$(input s1 | sed "s/\"resets_at\":$((NOW + 6720))/\"resets_at\":$NOW/")"
 case "$out" in *"| 5h 0% | week"*) check "a reset this very second has passed" ok ;; *) check "a reset this very second has passed" "$out" ;; esac
+# While the week shows 100 the 5 hour limit shows 100 too (R14), painted as any full limit, with the
+# week's time left and none of its own (R38); once the week resets it shows its own figure again.
+limits(){   # $1 = 5h used  $2 = its reset, in seconds from now  $3 = week used  $4 = its reset
+  printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":%s,"resets_at":%s}}}' \
+    "$REPO" "$1" "$((NOW + $2))" "$3" "$((NOW + $4))"
+}
+runit "$(limits 30 10800 100 3600)"
+case "$out" in *"| 5h 100% (1h 00m) | week 100% (1h 00m) |"*) check "a full week shows the 5 hour limit full, with the week's time left" ok ;; *) check "a full week shows the 5 hour limit full, with the week's time left" "$out" ;; esac
+case "$raw" in *$'5h \033[31m100%\033[90m (1h 00m)'*) check "a 5 hour limit shown full by the week is red like any full limit" ok ;; *) check "a 5 hour limit shown full by the week is red like any full limit" "$(printf '%q' "$raw")" ;; esac
+runit "$(limits 30 10800 99.5 3600)"
+case "$out" in *"| 5h 100% (1h 00m) | week 100% (1h 00m) |"*) check "a week of 99.5 shows 100 and fills the 5 hour limit" ok ;; *) check "a week of 99.5 shows 100 and fills the 5 hour limit" "$out" ;; esac
+runit "$(limits 30 10800 99.4 3600)"
+case "$out" in *"| 5h 30% (3h 00m) | week 99% (1h 00m) |"*) check "a week of 99.4 shows 99 and leaves the 5 hour limit its own" ok ;; *) check "a week of 99.4 shows 99 and leaves the 5 hour limit its own" "$out" ;; esac
+runit "$(limits 30 10800 100 -1)"
+case "$out" in *"| 5h 30% (3h 00m) | week 0% |"*) check "once the week has reset the 5 hour limit shows its own figure and time" ok ;; *) check "once the week has reset the 5 hour limit shows its own figure and time" "$out" ;; esac
+runit "$(limits 100 10800 100 3600)"
+case "$out" in *"| 5h 100% (3h 00m) | week 100% (1h 00m) |"*) check "a 5 hour limit that is itself full keeps its own time left beside a full week" ok ;; *) check "a 5 hour limit that is itself full keeps its own time left beside a full week" "$out" ;; esac
+runit "$(limits 30 -1 100 3600)"
+case "$out" in *"| 5h 100% (1h 00m) | week 100% (1h 00m) |"*) check "a 5 hour limit past its reset still shows full while the week is full" ok ;; *) check "a 5 hour limit past its reset still shows full while the week is full" "$out" ;; esac
+runit "$(printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{"seven_day":{"used_percentage":100,"resets_at":%s}}}' "$REPO" "$((NOW + 3600))")"
+case "$out" in *"5h"*) check "a 5 hour limit with no reading stays absent while the week is full" "$out" ;; *"| week 100% (1h 00m) |"*) check "a 5 hour limit with no reading stays absent while the week is full" ok ;; *) check "a 5 hour limit with no reading stays absent while the week is full" "$out" ;; esac
 runit '{"session_id":"s1","workspace":{"current_dir":"'"$REPO"'"},"model":{"display_name":"Sonnet 5"}}'
 [ "$out" = "claude-config | cache 41m | Sonnet 5 | Dan, Personal" ] && check "no limits and no effort: only what is known" ok \
   || check "no limits and no effort: only what is known" "$out"
