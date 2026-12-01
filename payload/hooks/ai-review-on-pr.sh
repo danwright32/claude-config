@@ -44,6 +44,8 @@ did_not_run() {   # $1 = the library, $2 = who acts instead
 }
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run push-scope.sh "the merge gate will start one"
+# shellcheck source=lib/two-base-readings.sh
+. "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null || did_not_run two-base-readings.sh "the merge gate will start one"
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null || did_not_run ai-review-common.sh "the merge gate will say why"
 

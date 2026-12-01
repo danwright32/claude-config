@@ -84,6 +84,12 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_git_pus
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
   refuse "Refusing to push: lib/merge-target.sh, lib/push-scope.sh or lib/whole-number.sh is missing, so pr-review-push-gate.sh cannot tell whether this command pushes, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
 fi
+# shellcheck source=lib/two-base-readings.sh
+if ! . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null || ! declare -F ps_base_readings >/dev/null; then
+  named_whole || exit 0
+  case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
+  refuse "Refusing to push: lib/two-base-readings.sh is missing, so pr-review-push-gate.sh cannot judge this push under each reading of its base, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
+fi
 if ps_reader_missing jq python3; then
   named_whole || exit 0
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac

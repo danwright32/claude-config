@@ -68,6 +68,8 @@ did_not_run() {
 
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+# shellcheck source=lib/two-base-readings.sh
+. "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null || did_not_run "shared two-base-readings library missing"
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's

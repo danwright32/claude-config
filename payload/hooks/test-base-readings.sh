@@ -24,6 +24,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 }
 suite_deadline_arm || exit $?
 LIB="$DIR/lib/push-scope.sh"
+TWO="$DIR/lib/two-base-readings.sh"
 pass=0; fail=0
 ok() { pass=$((pass+1)); }
 no() { fail=$((fail+1)); echo "FAIL: $1"; }
@@ -206,7 +207,7 @@ is "$asking" " linux-sections-before-push.sh lib/push-changes.sh lib/push-scope.
   "the files that ask ps_reading_short (a new one is a new place the two readings differ, and needs rows of its own)"
 
 # ---- 3. when the readings agree ----
-agree() { ( cd "$1" && . "$LIB" && ps__readings_agree ); }
+agree() { ( cd "$1" && . "$LIB" && . "$TWO" && ps__readings_agree ); }
 under() {  # <work> <reading> <function> [arg]
   ( cd "$1" && . "$LIB" && PS__BASE_READING="$2" && "$3" ${4:+"$4"} )
 }
@@ -267,7 +268,7 @@ is "$(asked bash "$T/tell.sh" "$T/pass.sh")" "not short" "a process the run star
 is "$(asked bash "$T/tell.sh" "$T/load.sh")" "not short" "a process the short run starts is not told it is a reading, even when it loads the library"
 # How long a run has is told beside which reading it is, and believed only with it: ask-seconds.sh
 # says the number its process was told, and tell-seconds.sh starts it as tell.sh does, with a number.
-printf '%s\n' '. "$BR_LIB"' 'ps_reading_seconds || echo nothing' > "$T/ask-seconds.sh"
+printf '%s\n' '. "$BR_LIB"' '. "${BR_LIB%/*}/two-base-readings.sh"' 'ps_reading_seconds || echo nothing' > "$T/ask-seconds.sh"
 printf '%s\n' 'PS_BASE_READING="full:$$" PS_BASE_SECONDS="$2" bash "$1"' 'true' > "$T/tell-seconds.sh"
 is "$(asked bash "$T/tell-seconds.sh" "$T/ask-seconds.sh" 44 2>&1)" 44 "the seconds a run has are believed from the parent that names its reading"
 is "$(asked bash "$T/tell-seconds.sh" "$T/ask-seconds.sh" 0 2>&1)" 0 "no seconds left is a number too, and is told"
@@ -280,6 +281,7 @@ is "$(asked PS_BASE_SECONDS=44 bash "$T/ask-seconds.sh" 2>&1)" nothing "seconds 
 cat > "$T/hook.sh" <<'HOOK'
 #!/usr/bin/env bash
 . "$BR_LIB"
+. "${BR_LIB%/*}/two-base-readings.sh"
 # A row about the time limit sets the clock: the seconds spent are what the row says they are,
 # however long the machine took to start this hook, so what is left is the same on every run.
 # BR_ELAPSED is a number that stands still. BR_CLOCK is a file holding the number, which a run
@@ -426,7 +428,7 @@ lacks "$OUT" "out full" "and the full run's allowing output is not printed in it
 run_hook "$LOCAL" BR_BLOCK=full
 has "$OUT" "blocked under full" "a full reading's block is the answer"
 lacks "$OUT" "out short" "and the short run's allowing output is not printed beside it"
-aloud() { if ( . "$LIB" && ps__refused_aloud "$1" ); then printf refusal; else printf 'no refusal'; fi; }
+aloud() { if ( . "$LIB" && . "$TWO" && ps__refused_aloud "$1" ); then printf refusal; else printf 'no refusal'; fi; }
 for said in '"permissionDecision": "deny"' '"permissionDecision":"deny"' '"permissionDecision": "ask"' '"permissionDecision":"ask"' '"decision": "block"' '"decision":"block"'; do
   is "$(aloud "{$said}")" refusal "an answer on standard output holding $said is a refusal"
 done

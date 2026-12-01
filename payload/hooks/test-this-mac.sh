@@ -103,7 +103,7 @@ case "$rc $out" in "2 "*"this-mac.sh is missing"*) check "write-project-list-loc
 # review did not run rather than skipping or reviewing in silence.
 mkdir -p "$TMPROOT/nolib3/lib" "$TMPROOT/nolib3/home"
 cp "$DIR/ai-review-on-push.sh" "$TMPROOT/nolib3/"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TMPROOT/nolib3/lib" ai-review-common.sh ai-review-run.py hook-notice.sh merge-target.sh push-scope.sh >/dev/null 2>&1
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$TMPROOT/nolib3/lib" ai-review-common.sh ai-review-run.py hook-notice.sh merge-target.sh push-scope.sh two-base-readings.sh >/dev/null 2>&1
 rm -f "$TMPROOT/nolib3/lib/this-mac.sh"
 pay='{"hook_event_name": "PostToolUse", "session_id": "s", "cwd": "'"$TMPROOT"'", "tool_name": "Bash", "tool_input": {"command": "git push origin feature"}, "tool_response": {"stdout": "", "stderr": ""}}'
 out="$(cd "$TMPROOT" && printf '%s\n' "$pay" | judge env -u CLAUDE_DETACHED_RUN HOME="$TMPROOT/nolib3/home" bash "$TMPROOT/nolib3/ai-review-on-push.sh" 2>&1)"; rc=$?

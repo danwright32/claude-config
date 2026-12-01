@@ -133,6 +133,8 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
 HOOK_DIR="$TG_DIR"
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
+# shellcheck source=lib/two-base-readings.sh
+. "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null || fail_open "shared two-base-readings library missing"
 # is_test / is_source: the file classifier, shared with simplify-before-push.sh so the two gates
 # cannot drift over what counts as source (L263). It moved to the lib verbatim from here.
 # shellcheck source=lib/source-class.sh

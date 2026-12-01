@@ -33,6 +33,8 @@ PATH_BASE="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
 
 # shellcheck source=lib/push-scope.sh
 . "$DIR/lib/push-scope.sh"
+# shellcheck source=lib/two-base-readings.sh
+. "$DIR/lib/two-base-readings.sh"
 # shellcheck source=lib/push-changes.sh
 . "$LIB"
 
