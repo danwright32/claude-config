@@ -1110,6 +1110,22 @@ test('#3990: eval or rtk err of a command substitution or backquotes that names 
   expect(w.ran.length).toBe(runs.length)
 })
 
+// bash takes a `--` after builtin as the end of its options, so `builtin -- command git merge x`
+// merged in bash 3.2; zsh answers that it has no such builtin, and the merge is asked about all the same.
+test('#3990: a merge behind builtin and a double dash is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['builtin -- command git merge other-branch', 'noglob builtin -- command git merge other-branch']
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'builtin -- eval git merge other-branch' }))).toContain('eval runs its words as text, and that text holds `git merge other-branch`')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  const runs = [...forms, 'builtin -- command git status', 'builtin -- echo git merge other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // zsh takes `{git merge x}` as a group with no space after its brace, so `coproc {git merge x}`
 // merged in zsh 5.9, and mod-kit gives the brace as part of the first word.
 test('#3990: a merge run as a coprocess in a brace with no space after it is judged like the merge written alone', withKit, async ($, on) => {

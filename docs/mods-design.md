@@ -5905,7 +5905,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
 - **`noglob`, `nocorrect`, `-` and `builtin`.** The words after them are read again, each as the
   one word it was (quoted whole), so a commit named through a value the shell fills in is still a
   name the guard cannot hand to git, and is held as it is on the merge alone. bash runs none of
-  the zsh words; the merge is asked about all the same.
+  the zsh words; the merge is asked about all the same. A `--` after `builtin` is read past:
+  `builtin -- command git merge x` merged in bash 3.2 (zsh has no such builtin).
 - **`coproc`.** Read past the same way, with the brace a group opens with: mod-kit gives
   `coproc { git merge x; }` as `coproc { git merge x` and `}`, and a group's later commands as
   commands of their own, which were already read. `coproc NAME { ...; }` is a parse error in zsh

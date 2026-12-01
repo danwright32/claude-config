@@ -5272,7 +5272,11 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
   }
   let i = 0
   let coproc = false
-  for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) if (c.words[i] === 'coproc') coproc = true
+  for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) {
+    if (c.words[i] === 'coproc') coproc = true
+    // bash takes a `--` after builtin as the end of its options and runs the builtin after it.
+    if (c.words[i] === 'builtin' && c.words[i + 1] === '--') i++
+  }
   // A name before the brace is a named coprocess where the shell has one (a bash newer than 3.2).
   if (coproc && c.words[i + 1] === '{') i += 2
   else if (coproc && c.words[i] === '{') i++
