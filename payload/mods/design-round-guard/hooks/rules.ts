@@ -5273,7 +5273,9 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
   let i = 0
   let coproc = false
   for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) if (c.words[i] === 'coproc') coproc = true
-  if (coproc && c.words[i] === '{') i++
+  // A name before the brace is a named coprocess where the shell has one (a bash newer than 3.2).
+  if (coproc && c.words[i + 1] === '{') i += 2
+  else if (coproc && c.words[i] === '{') i++
   if (c.words[i] === 'eval') return i + 1 < c.words.length ? { text: c.words.slice(i + 1).join(' '), evaled: true } : undefined
   if (i === 0 || i >= c.words.length) return undefined
   return { text: c.words.slice(i).map(quotedWord).join(' ') }

@@ -944,7 +944,8 @@ test('#3990: a merge run as a coprocess is judged like the merge written alone',
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   knows(w, 'other-branch', C1)
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
-  const forms = ['coproc git merge other-branch', 'coproc { git merge other-branch; }', 'coproc noglob git merge other-branch', 'noglob coproc git merge other-branch']
+  // A named coprocess is a parse error in zsh 5.9 and bash 3.2 and a merge in a newer bash, so it is read as one.
+  const forms = ['coproc git merge other-branch', 'coproc { git merge other-branch; }', 'coproc noglob git merge other-branch', 'noglob coproc git merge other-branch', 'coproc NAME { git merge other-branch; }']
   expect(await merges3990($, forms)).toEqual([])
   expect(refusalOf(await call($, { tool: 'Bash', command: 'coproc git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
   expect(w.ran).toEqual([])
