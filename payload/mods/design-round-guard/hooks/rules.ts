@@ -5309,11 +5309,14 @@ export const heldInText = (inner: HeldInText): string =>
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
 /**
- * Whether a call's text may hold a `$'...'` word (#3990). mod-kit hands such a word on with its `$`
- * and without its quotes, so only the call's own text shows one. The end of a quoted word that
- * closes on a `$` (`grep 'x$'`) reads the same, which holds more and passes nothing.
+ * Whether text may hold a `$'...'` word (#3990), or a `$"..."` word, which bash reads into its
+ * text the same way. mod-kit hands such a word on with its `$` and without its quotes, so only the
+ * text it was read from shows one: the call's own, and the text eval or rtk hands to a shell,
+ * where the word may come together only once the shell the call is typed in has taken backslashes
+ * and outer quotes away (`eval \$\'git\' merge x`). The end of a quoted word that closes on a `$`
+ * (`grep 'x$'`) reads the same, which holds more and passes nothing.
  */
-export const mayDollarQuote = (text: string): boolean => text.includes("$'")
+export const mayDollarQuote = (text: string): boolean => /\$['"]/.test(text)
 
 /**
  * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
