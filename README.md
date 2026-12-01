@@ -6715,10 +6715,48 @@ its step clock readings and is counted by them: it is read as the slow run it ma
 pass. A tree with no reading is passed over and named, and at the fourth such tree the tool stops
 looking. A tree whose note the reader (`tools/gate-cost-rows.py`) fails on is not called a tree
 with no reading: it is named apart, with the reader's exit status and what it printed, and counts
-toward the same four. With fewer than 9 readings the answer is unmeasured: main's `suite` check
-stays green, with a warning on the run's page that nothing else reads, and nothing turns red
-however long that lasts, so if the readings stop being kept the second check is off and main looks
-healthy. The same suite holds it, on notes written as a part's log holds them.
+toward the same four. With fewer than 9 readings the answer is unmeasured, and on that push main's
+`suite` check stays green with a warning on the run's page. The same suite holds it, on notes
+written as a part's log holds them.
+
+Unmeasured cannot last (#3863, Dan's decision of 2026-11-29). After every walk the deal job runs
+the tool's `settle` mode, which counts the pushes to main in a row on which the second check gave
+no green or red answer. Up to 19 of them each stay green with the warning, which now gives the
+count; on the 20th (`DRIFT_UNANSWERED`) the answer is red and `suite` turns red, saying the count,
+what that push found and what to read. A green or red answer puts the count back to nothing. Each
+way the readings can stop is counted alike:
+
+- A part whose keep step finds no line, or whose upload fails. The newest trees then have no
+  reading; the fourth such tree at main's head makes the answer unmeasured, so main is red 23
+  pushes after the readings stop. The red names the trees and the two steps to read.
+- A reader that fails on the notes of new runs: the same 23, naming what the reader said (one
+  that fails on every note, old ones too, is red on the 20th push).
+- A runner with no python3, or main's history not being readable: red on the 20th push.
+- A walk that exits non zero or runs past the time limit the workflow's step sets for it.
+  `settle` is handed the walk's exit status and words it, so this too is red on the 20th push.
+- Fewer than nine pushes in the seven days the readings are kept: red on the 20th of them.
+
+The count is one file, carried from push to push in the Actions cache under
+`claude-config-cold-drift-main-<run>-<attempt>`: the newest is fetched before the walk and the new
+one saved straight after `settle`. It is a cache and not a record uploaded beside the readings, so
+an upload that fails takes the readings and leaves the count. `settle` asks GitHub nothing and runs
+outside the walk's time limit. Where the cache hands nothing back (the first push after the check
+arrives, or no push to main in the seven days an unread cache entry lasts) the count starts at one
+and the answer says so. If `settle` itself exits non zero that push was not counted, and the step
+answers red at once.
+
+The same count is the check that the first verdict arrives. After the check merges its answer is
+honestly unmeasured until nine of main's trees have a reading, and if it has still given no green
+or red answer on the 20th push, main turns red. Twenty was measured on 2026-12-01 over the 109
+pushes to main whose records GitHub still held: with the check arriving at each of them in turn,
+the first answer came after 8 unmeasured pushes from 92 starts, after 9 from 7 and after 10 from 2
+(the other 8 starts are too near the record's end to reach one). Eight is every push reusing a pull
+request's run; each more is a push that ran the suites itself, whose reading arrived some 23
+minutes later (10 of the 109). Twenty is twice the longest fill measured, the room being for what
+that record does not hold: a red push leaves no reading, and none of the 109 was red. At main's 13
+to 42 pushes a day over that week, 20 pushes is half a day to a day and a half. One thing it does
+not hold: if the cache step fails on every push while the check is also unanswered, each push
+counts as the first and main stays green. The warning says each time that nothing was kept.
 
 On Linux the cold check divides every reading by the MEDIAN of all the yardstick samples the case
 took, not the least, and its limit is 83.2 units (#3406, Dan's choices of 2026-11-26 from pickers,
