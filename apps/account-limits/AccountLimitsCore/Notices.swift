@@ -5,7 +5,8 @@ import Foundation
 // nothing of the system. The one thing here that reads a file is `NoticeRecord.load`, which reads the
 // kept record through a `FileStore`.
 
-/// What a notification is about. One notification is sent per problem until that problem clears.
+/// What a notification is about. A problem is told once, and again only after it cleared and came
+/// back. An account that is not live is told once and never again.
 public enum NoticeProblem: Hashable, Sendable {
   /// A live account's sign in has run out.
   case signIn(account: String)
