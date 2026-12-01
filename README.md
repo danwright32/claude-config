@@ -11876,8 +11876,9 @@ session's uncommitted files, not named there, stay at that number or fewer (a se
 at most, so the number of files does not decide whether those two questions are asked). The
 cleanup question names every file, so with more than 5 files of ordinary names it takes a shorter
 reason, and with names past what the dialog shows whole it is not asked. A question the dialog
-would still not show whole is not asked, and the session is told why and how many characters of
-its reason fit, or that none does (how long a reason fits depends on the names' lengths, measured
+would still not show whole is not asked, and the session is told why, how many characters of its
+reason fit and the length at which any reason fits whatever its words, or that none does (how long
+a reason fits depends on the names' lengths, measured
 by the rows under "the questions fit the dialog at the lengths of real names" in
 `tests/branchasked.test.ts`); while
 he is asleep the question is noted in one line with the recommendation. The turn end refusal names

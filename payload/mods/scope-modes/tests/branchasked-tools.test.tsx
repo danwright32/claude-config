@@ -170,11 +170,14 @@ test('leave_branch, where the question fits with a shorter reason, says how many
   const reason = 'the notes on it are not finished, and another session still stands on it, so '.repeat(3).slice(0, 160)
   const said = ((await call($ as never, branchAsk({ branch, reason }))) as string).split(branch).join('<the branch>')
   const room = Number(/cut to its first (\d+) characters/.exec(said)?.[1])
+  const any = Number(/any reason of at most (\d+) characters/.exec(said)?.[1])
   expect(said).toBe(
-    `The question would not reach Dan whole (The question: it takes 22 rows in a window 76 columns wide, and text is asked only up to 20 rows, so that no part of it is far above the answers), so he was not asked and nothing was recorded: winding down still waits on the branch <the branch>. This reason fits when cut to its first ${room} characters: pass a reason of at most ${room} characters.`,
+    `The question would not reach Dan whole (The question: it takes 22 rows in a window 76 columns wide, and text is asked only up to 20 rows, so that no part of it is far above the answers), so he was not asked and nothing was recorded: winding down still waits on the branch <the branch>. This reason fits when cut to its first ${room} characters, and so does any reason of at most ${any} characters, whatever its words (a character outside ASCII counting as two).`,
   )
   expect(room).toBeGreaterThan(0)
   expect(room).toBeLessThan(160)
+  expect(any).toBeGreaterThan(0)
+  expect(any).toBeLessThanOrEqual(room)
   expect(w.asked).toEqual([])
   expect(await call($ as never, branchAsk({ branch, reason: reason.slice(0, room) }, 'b2'))).toBe(`Dan chose to leave the branch ${branch} in o/r as it is: winding down counts it settled.`)
   expect(w.asked.length).toBe(1)

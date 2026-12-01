@@ -12,7 +12,7 @@
 // - an answer in Dan's own words is no choice of either answer (chosen answers undefined).
 // Pure but for the commands the caller's `run` carries out.
 
-import { askFault } from './mod-kit/shown.ts'
+import { MAX_QUESTION, MAX_QUESTION_ROWS, QUESTION_COLUMNS, askFault, rowsAt } from './mod-kit/shown.ts'
 import { STATUS_ARGS, porcelainFiles } from './winddown.ts'
 
 export type Run = (argv: string[]) => Promise<{ exitCode: number; stdout: string; stderr: string }>
@@ -358,33 +358,53 @@ const recommends = (recommend: string, reason: string) => `Claude recommends "${
  */
 export type Drawn<A = Record<never, never>> = ({ question: string } & A) | NotDrawn
 /**
- * Why a question is not drawn, and the room its state leaves the reason: the length of the longest
- * start of the reason passed that the question is drawn with, 0 where it is drawn with none.
+ * Why a question is not drawn, and the room its state leaves the reason. `room` is how many
+ * characters of the reason passed fit: the question is drawn with its first `room` characters, 0
+ * where it is drawn with none. `any` is the length at which every reason fits, whatever its words,
+ * a character outside ASCII counted as two: how rows wrap depends on the words, so another reason
+ * of `room` characters may not fit.
  */
-export type NotDrawn = { fault: string; room: number }
+export type NotDrawn = { fault: string; room: number; any: number }
 /**
  * What a session is told when a question is not drawn, with what still holds. A question the dialog
  * would cut is never asked in part: Dan would be answering what he could not read. The room is said
- * as a number, so a session need not try lengths to learn whether any reason fits.
+ * in numbers, so a session need not try lengths to learn whether any reason fits.
  */
 export const notWhole = (d: NotDrawn, still: string): string =>
   `The question would not reach Dan whole (${d.fault}), so he was not asked and nothing was recorded: ${still}. ${
-    d.room > 0 ? `This reason fits when cut to its first ${d.room} characters: pass a reason of at most ${d.room} characters.` : 'No reason fits, however short: tell Dan that this question cannot be drawn, and why.'
+    d.room > 0
+      ? `This reason fits when cut to its first ${d.room} characters${d.any > 0 ? `, and so does any reason of at most ${d.any} characters, whatever its words (a character outside ASCII counting as two)` : ''}.`
+      : 'No reason fits, however short: tell Dan that this question cannot be drawn, and why.'
   }`
+/**
+ * The longest reason sure to fit a question drawn here with an empty one, whatever its words,
+ * counted in columns as the dialog's rows are. The reason's line holds `lead` columns before the
+ * reason and a full stop after it. Two rows one after the other hold more than a row's width
+ * between them, since a word starts a row only where it did not fit the row before: that gives the
+ * least width a line of so many rows has, and a reason short of it cannot take them.
+ */
+const anyRoom = (empty: string, lead: number): number => {
+  const rows = MAX_QUESTION_ROWS - rowsAt(empty) + 1
+  if (rows < 1) return 0
+  const pair = QUESTION_COLUMNS + 1
+  const least = (m: number) => (m % 2 ? lead + ((m - 1) / 2) * pair : Math.max((m / 2) * pair, lead + ((m - 2) / 2) * pair + 1))
+  return Math.max(0, Math.min(least(rows + 1) - lead - 2, MAX_QUESTION - empty.length))
+}
 // A start of the reason that is drawn, every shorter start is too (a row never empties as words are
 // added to it), so the longest one is found by halving.
-const fitted = <V extends { question: string }>(reason: string, at: (reason: string) => V | { fault: string }): V | NotDrawn => {
-  const whole = at(reason)
+const fitted = <V extends { question: string }>(r: Recommended, variantsOf: (reason: string) => readonly V[], answers: readonly string[]): V | NotDrawn => {
+  const at = (reason: string) => drawn(variantsOf(reason), optionsFor(answers, r.recommend))
+  const whole = at(r.reason)
   if (!('fault' in whole)) return whole
-  const start = (n: number) => reason.slice(0, n).trimEnd()
   let fits = 0
-  let over = reason.length
+  let over = r.reason.length
   while (over - fits > 1) {
     const half = Math.floor((fits + over) / 2)
-    if ('fault' in at(start(half))) over = half
+    if ('fault' in at(r.reason.slice(0, half).trimEnd())) over = half
     else fits = half
   }
-  return { fault: whole.fault, room: start(fits).length }
+  const lead = recommends(r.recommend, '').length - 1
+  return { fault: whole.fault, room: fits, any: Math.min(MAX_REASON, Math.max(0, ...variantsOf('').map(v => anyRoom(v.question, lead)))) }
 }
 const drawn = <V extends { question: string }>(variants: readonly V[], options: readonly string[]): V | { fault: string } => {
   let fault = ''
@@ -565,7 +585,7 @@ export const branchQuestion = (q: { branch: string; repo: string; state: BranchS
   }
   const named: How[] = ['named twice', ...(allOwn ? ['named above' as const] : [])]
   const fits = fitsOf(q.state.worktree)
-  return fitted(q.reason, reason => drawn([...fits.flatMap(f => named.map(how => variant(how, f, reason))), ...fits.map(f => variant('counted', f, reason))], optionsFor(BRANCH_ANSWERS, q.recommend)))
+  return fitted(q, reason => [...fits.flatMap(f => named.map(how => variant(how, f, reason))), ...fits.map(f => variant('counted', f, reason))], BRANCH_ANSWERS)
 }
 
 /** The question in one line, for the morning report when Dan is asleep. */
@@ -643,7 +663,7 @@ export const prQuestion = (
   }
   // A path or a reason is cut short before the files go unnamed, as in the branch question.
   const fits = fitsOf(read.worktree)
-  return fitted(q.reason, reason => drawn([...fits.map(f => variant(true, f, reason)), ...fits.map(f => variant(false, f, reason))], optionsFor(PR_ANSWERS[q.state], q.recommend)))
+  return fitted(q, reason => [...fits.map(f => variant(true, f, reason)), ...fits.map(f => variant(false, f, reason))], PR_ANSWERS[q.state])
 }
 
 // ---- open_cleanup_branch ----
@@ -707,5 +727,5 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     return { question, opens: { files: [...q.files] } }
   }
   // What is recorded is the caller's own path, whichever form of it the question shows.
-  return fitted(q.reason, reason => drawn(fitsOf(q.root).map(f => variant(f, reason)), optionsFor(CLEANUP_ANSWERS, q.recommend)))
+  return fitted(q, reason => fitsOf(q.root).map(f => variant(f, reason)), CLEANUP_ANSWERS)
 }

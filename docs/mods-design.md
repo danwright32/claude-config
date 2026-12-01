@@ -1373,7 +1373,11 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   questions, at short names, at the lengths of real ones and past them. A question that does not
   fit with the reason passed is not asked, and the refusal says how many characters of that
   reason fit, or that none does (`fitted`, by trying shorter starts of the reason passed), so a
-  session need not try lengths.
+  session need not try lengths. How rows wrap depends on the words, so another reason of that
+  length may not fit: the refusal also says the length at which any reason fits, whatever its
+  words, a character outside ASCII counted as two (`anyRoom`, from the least width a line of so
+  many rows can have: with one row left for the reason that is the row's own room, and with two
+  it is 75 characters, where a sentence of ordinary words fits to about 115).
   Where the names of the uncommitted files fit in none of those forms, the branch question and
   the pull request question count them: the state line says how many files are not committed and
   that their names do not fit, and the branch question's "Leave it as it is" says in one sentence

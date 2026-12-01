@@ -789,30 +789,31 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   // The reason every state takes at short and real lengths, and what every state still takes past them.
   const FLOOR: Record<string, number> = { short: 80, real: 80, beyond: 36 }
   const UNREAD_NEW = { unread: 'error: cannot lock ref and some more words of a reason that runs to eighty chars' }
-  // Every question of the grid for one set of lengths, each drawn with a reason of `n` characters.
-  const drawnAt = (l: Lengths, n: number): [string, Drawn<unknown>][] => {
-    const reason = reasonOf(n)
+  type Ask = [string, (reason: string) => Drawn<unknown>]
+  // Every question of the grid for one set of lengths, each as the call that draws it with a reason.
+  const asksAt = (l: Lengths): Ask[] => {
     const branch = statesOf(l).flatMap(([title, state]) =>
-      BRANCH_ANSWERS.map((recommend): [string, Drawn<unknown>] => [
+      BRANCH_ANSWERS.map((recommend): Ask => [
         `leave_branch, ${title}, recommending "${recommend}"`,
-        branchQuestion({ branch: l.branch, repo: l.repo, state, own: isUnread(state.uncommitted) ? [] : state.uncommitted, recommend, reason }),
+        reason => branchQuestion({ branch: l.branch, repo: l.repo, state, own: isUnread(state.uncommitted) ? [] : state.uncommitted, recommend, reason }),
       ]),
     )
     const pr = sidesOf(l).flatMap(([title, side]) =>
       (['OPEN', 'CLOSED'] as const).flatMap(state =>
-        PR_ANSWERS[state].map((recommend): [string, Drawn<unknown>] => [
+        PR_ANSWERS[state].map((recommend): Ask => [
           `leave_pr_open, ${state}, ${title}, recommending "${recommend}"`,
-          prQuestion({
-            pr: `PR #${l.pr} in ${l.repo}`,
-            number: l.pr,
-            state,
-            head: 'aaa1111222233334444',
-            branch: l.branch,
-            branchState: { ...side, pr: { number: l.pr, state } },
-            ...(state === 'CLOSED' ? { closedAs: `PR #${l.pr + 1} superseded it` } : {}),
-            recommend,
-            reason,
-          }),
+          reason =>
+            prQuestion({
+              pr: `PR #${l.pr} in ${l.repo}`,
+              number: l.pr,
+              state,
+              head: 'aaa1111222233334444',
+              branch: l.branch,
+              branchState: { ...side, pr: { number: l.pr, state } },
+              ...(state === 'CLOSED' ? { closedAs: `PR #${l.pr + 1} superseded it` } : {}),
+              recommend,
+              reason,
+            }),
         ]),
       ),
     )
@@ -824,14 +825,16 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     // The cleanup question names every file and counts none, so its states hold the most files it is drawn with at these lengths.
     const cleanup = reads.flatMap(([title, state]) =>
       [[OWN_FILE], ownFiles(5)].flatMap(files =>
-        CLEANUP_ANSWERS.map((recommend): [string, Drawn<unknown>] => [
+        CLEANUP_ANSWERS.map((recommend): Ask => [
           `open_cleanup_branch, ${title}, naming ${files.length}, recommending "${recommend}"`,
-          cleanupQuestion({ branch: l.branch, root: l.main, files, state, recommend, reason }),
+          reason => cleanupQuestion({ branch: l.branch, root: l.main, files, state, recommend, reason }),
         ]),
       ),
     )
     return [...branch, ...pr, ...cleanup]
   }
+  // Each drawn with a reason of `n` characters.
+  const drawnAt = (l: Lengths, n: number): [string, Drawn<unknown>][] => asksAt(l).map(([title, ask]) => [title, ask(reasonOf(n))])
 
   test('the lengths the grid is drawn at are the ones it names', () => {
     expect([REAL.main.length, REAL.worktree.length, REAL.branch.length, REAL.repo.length]).toEqual([66, 93, 37, 25])
@@ -875,6 +878,26 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
         }
     })
   }
+
+  test("a refusal's second number holds whatever the words: in every question of the grid refused a reason of 160 characters, each reason of exactly that many characters is drawn, an ordinary sentence and the words that wrap worst alike", () => {
+    // Reasons of exactly `n` characters: two ordinary sentences, one word, and words sized to leave the most of each row empty.
+    const reasonsOf = (n: number): string[] => [
+      'Pull request 4020 merged this work on Monday and the two commits left here are a scratch experiment that nobody asked for, so nothing of value would go with it'.slice(0, n).trimEnd().padEnd(n, 'q'),
+      'superseded notwithstanding recommendations straightforwardly uncommitted '.repeat(4).slice(0, n).trimEnd().padEnd(n, 'y'),
+      'w'.repeat(n),
+      ...[38, 44, 74].map(w => `${'x'.repeat(w)} `.repeat(5).slice(0, n).trimEnd().padEnd(n, 'z')),
+    ]
+    let refused = 0
+    for (const l of [REAL, BEYOND])
+      for (const [title, ask] of asksAt(l)) {
+        const d = ask(reasonOf(MAX_REASON))
+        if (!('fault' in d) || d.room === 0) continue
+        refused++
+        const notDrawn = d.any > 0 && d.any <= d.room ? reasonsOf(d.any).filter(r => !('question' in ask(r))) : ['no number that holds']
+        expect(`${l.title}, ${title}, at ${d.any}: ${JSON.stringify(notDrawn)}`).toBe(`${l.title}, ${title}, at ${d.any}: []`)
+      }
+    expect(refused).toBeGreaterThan(100)
+  })
 
   test('at real lengths the M1 states (GitHub ahead, the pull request merged or not read) take a reason of 80 characters in the main folder and in a worktree with a file', () => {
     const m1 = drawnAt(REAL, 80).filter(([title]) => /^leave_branch, (the main folder|a worktree, 1 file), (GitHub ahead by 1|diverged 1 and 2|GitHub commit not on this Mac), (merged|pull request not read)/.test(title))
@@ -982,6 +1005,29 @@ describe('a question that does not fit with the reason passed says how many char
     const taller = roomOf(branchQuestion({ branch: BEYOND.branch, repo: BEYOND.repo, state: { ...tall, worktree: BEYOND.worktree }, own: [OWN_FILE], recommend: 'Clean it up', reason })) as number
     expect(taller).toBeGreaterThanOrEqual(36)
     expect(taller).toBeLessThan(room)
+  })
+
+  test('the first number counts a space the cut falls after: it is the longest cut of the reason passed that is drawn', () => {
+    // One letter words, so every start that stops being drawn ends in a letter and the longest drawn ends in a space.
+    const reason = 'a '.repeat(MAX_REASON / 2).trimEnd()
+    const room = roomOf(draw(tall, reason)) as number
+    const drawnCuts = Array.from({ length: reason.length }, (_, i) => i + 1).filter(n => 'question' in draw(tall, reason.slice(0, n)))
+    expect(room).toBe(drawnCuts[drawnCuts.length - 1] as number)
+    expect(reason[room - 1]).toBe(' ')
+  })
+
+  test('the second number holds for other words: an ordinary sentence and one word of exactly that many characters are drawn, and one word a character longer is not', () => {
+    const d = draw(tall, reasonOf(MAX_REASON))
+    const any = 'fault' in d ? d.any : 0
+    expect(any).toBeGreaterThan(0)
+    expect(any).toBeLessThanOrEqual(roomOf(d) as number)
+    const sentence = 'The pull request merged this work on Monday, and what is left here is a scratch experiment nobody asked for'.slice(0, any).trimEnd().padEnd(any, 'q')
+    expect(sentence.length).toBe(any)
+    expect('question' in draw(tall, sentence)).toBe(true)
+    expect('question' in draw(tall, 'w'.repeat(any))).toBe(true)
+    expect('question' in draw(tall, 'w'.repeat(any + 1))).toBe(false)
+    // A character outside ASCII takes two columns, so half as many of those are sure to fit.
+    expect('question' in draw(tall, 'é'.repeat(Math.floor(any / 2)))).toBe(true)
   })
 
   test('a question no reason fits says 0, so a session is not told to try a shorter one', () => {
