@@ -980,6 +980,36 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     // The cut reason at its longest takes the room the constant names, mark and all.
     expect(cutWhy(LONG_WHY).length).toBe('could not be read ()'.length + SHORT_WHY)
   })
+
+  test("the files stay named for as long as cutting the folder's path, and then the reasons, makes room for their names: they are counted only where the question fits in no form that names them", () => {
+    // The forms a question in a worktree at real lengths takes as the session's reason grows, each listed once.
+    const formsOf = (files: string[], rest: Pick<BranchState, 'unpushed' | 'onlyOnGitHub' | 'pr'>) => {
+      const state: BranchState = { here: true, worktree: REAL.worktree, uncommitted: files, ...rest }
+      const forms = Array.from({ length: MAX_REASON }, (_, i) => {
+        const d = branchQuestion({ branch: REAL.branch, repo: REAL.repo, state, own: files, recommend: 'Clean it up', reason: reasonOf(i + 1) })
+        if (!('question' in d)) return 'not drawn'
+        const path = d.question.includes(`with a worktree at ${REAL.worktree}.`) ? 'whole' : 'cut'
+        const why = d.question.includes('...)') ? 'cut' : 'whole'
+        return `the path ${path}, the reasons ${why}, covering ${JSON.stringify(d.leaves)}`
+      })
+      return forms.filter((f, i) => f !== forms[i - 1])
+    }
+    const covering = (files: string[], unnamed = 0) => `covering ${JSON.stringify({ files, unnamed })}`
+    // A branch that is not on GitHub whose pull request could not be read: the path is cut from the start, then the reason, and only then do the names go.
+    const two = ownFiles(2)
+    expect(formsOf(two, { unpushed: 'not on GitHub', pr: LONG_WHY })).toEqual([
+      `the path cut, the reasons whole, ${covering(two)}`,
+      `the path cut, the reasons cut, ${covering(two)}`,
+      `the path cut, the reasons cut, ${covering([], 2)}`,
+    ])
+    // A branch that differs from GitHub's copy, with no read failed: the path is cut before the names go.
+    const three = ownFiles(3)
+    expect(formsOf(three, { unpushed: 1, onlyOnGitHub: 2, pr: null })).toEqual([
+      `the path whole, the reasons whole, ${covering(three)}`,
+      `the path cut, the reasons whole, ${covering(three)}`,
+      `the path cut, the reasons whole, ${covering([], 3)}`,
+    ])
+  })
 })
 
 describe('a question that does not fit with the reason passed says how many characters of it do', () => {
