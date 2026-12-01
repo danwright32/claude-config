@@ -5955,8 +5955,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `symbolic-ref`, a word the check that no mod keeps its own branch reader forbids in a mod's
   code and that is not gone around; a row pins both sides against the measured list, and a
   refusal says of a word only that the guard does not know it), `aliasRead` asks
-  `git -C <folder> config --get alias.<word>`: exit 0 with the value, exit 1 and no message for no
-  alias, anything else held. The value is split as git splits it (`splitAlias`, git's own
+  `git -C <checkout> config --get alias.<word>`: exit 0 with the value, exit 1 and no message for no
+  alias, anything else held. It asks at the top of the checkout the command runs in, where the
+  move is judged, since one checkout has one set of settings and the folder as written may name
+  none on disk (`git -C "$PWD" mg feat` was asked about in `<folder>/$PWD`, and held only because
+  real git fails there). The value is split as git splits it (`splitAlias`, git's own
   split_cmdline rules), put in the word's place and read by `$.modkit.git` again, five names deep
   at most. A move is then judged by the same code as the move written alone, and quoted as the
   session wrote it. One more read of git for each such word; a word in the list of git's own

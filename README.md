@@ -11410,7 +11410,7 @@ that text again after filling in its values, and eval of text holding no move ru
 or `rtk err` runs that names git behind a `$'...'` word, a command substitution or backquotes is
 held as text the guard could not read, told to write the git command plainly, while
 `eval "$(ssh-agent -s)"` and every substitution that names no git run; a git word
-the guard does not know as git's own may be an alias, so it asks git for it in the folder the
+the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
 command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
 stands for, through a second alias too, as that command written alone, while a word that is no
 alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git

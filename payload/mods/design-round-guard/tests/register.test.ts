@@ -1151,6 +1151,20 @@ test('#3990: a refusal names an unknown word as unknown, quotes the whole comman
   expect(wrong).toEqual([])
 })
 
+// One checkout has one set of settings, and the move is judged at its top, so the alias is asked
+// for there: a folder the shell fills in (`git -C "$PWD"`) or one inside the checkout then asks
+// the repository the move is judged against, where the folder as written may not exist.
+test('#3990: git is asked about an alias word at the top of the checkout the move is judged in', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n', '/w/slate/sub/s.txt': 's\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = CSS
+  expect(await merges3990($, ['git -C "$PWD" mg other-branch', 'git -C /w/slate/sub mg other-branch', 'cd sub && git mg other-branch'], 'git mg other-branch')).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.gitRuns.filter(g => / config /.test(g) && g !== 'git -C /w/slate config --get alias.mg')).toEqual([])
+})
+
 // bash takes a `--` after builtin as the end of its options, so `builtin -- command git merge x`
 // merged in bash 3.2; zsh answers that it has no such builtin, and the merge is asked about all the same.
 test('#3990: a merge behind builtin and a double dash is judged like the merge written alone', withKit, async ($, on) => {

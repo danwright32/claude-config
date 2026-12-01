@@ -875,7 +875,7 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
 }
 
 // #3990: what git's settings make of a git command whose first word the guard does not know as a
-// command of git's own (rules.ts mayBeAlias), asked of git in the folder the command runs in with
+// command of git's own (rules.ts mayBeAlias), asked of git at the top of the checkout it runs in with
 // `git config --get alias.<word>`, which changes nothing: exit 0 with the value, exit 1 and no
 // message where there is no such alias (measured with git 2.51.1). An alias for a git command is
 // read as that command, its words in the word's place, through mod-kit's git reader again, and one
@@ -914,7 +914,9 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
   let name = sub
   let args: readonly string[] = g.args
   for (let n = 0; n < ALIAS_NAMES_MAX; n++) {
-    const r = await askGit($, dir, ['config', '--get', `alias.${name}`])
+    // Asked at the top of the checkout, where the move is judged: the folder as written may hold a
+    // value the shell fills in and name no folder on disk.
+    const r = await askGit($, tree, ['config', '--get', `alias.${name}`])
     if ('why' in r) return r.code === 1 && (r.stderr ?? '').trim() === '' ? undefined : held(`git could not say what its settings make of it: ${r.why}`)
     const value = r.out.replace(/\n$/, '')
     if (value.startsWith('!')) {
