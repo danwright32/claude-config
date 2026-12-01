@@ -4765,6 +4765,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
 
+- **L877. A status field named for one step must be computed from that step's own outcome, never
+  from a later step's output, or it silently reports the later step while every reader trusts the
+  name.**
+  (bidspoke#4242, 2026-12-01)
+  NO CHECK: naming a status field's source step is not machine readable
+  SHORT: A status named for one step must be computed from that step's own outcome, never a later step's output, or it reports the later step under the name.
+
 - **L874. A code a person receives in a message gets retyped and gets sentence punctuation stuck to
   it, so mint it without case or look alike pairs and strip trailing punctuation before matching. A
   miss that falls back to a generic page reads as working, so count the misses.**
