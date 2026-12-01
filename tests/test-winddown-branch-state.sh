@@ -100,11 +100,11 @@ git -C "$WT" push --quiet origin fix-a
 
 draw "an open pull request" fix-a open "Leave it as it is" "a reviewer has it"
 has "an open pull request is read from GitHub" "$q" "- Pull request: #40, open."
-has "leaving the branch still waits on that pull request" "$q" "still waits on pull request #40."
+has "leaving the branch settles nothing about that pull request" "$q" "Winding down does not wait on the branch here, and this answer settles nothing about pull request #40."
 
 draw "a merged pull request" fix-a merged "Clean it up" "its pull request is merged"
 has "a merged pull request is read from GitHub, not from the branch's history" "$q" "- Pull request: #40, merged."
-has "leaving a merged branch still deletes it on GitHub" "$q" "Claude still deletes the branch on GitHub, as pull request #40 is merged."
+has "leaving a merged branch does not keep it on GitHub" "$q" "Claude may still delete the branch on GitHub, as pull request #40 is merged."
 
 MAIN="$(git -C "$ROOT" branch --show-current)"
 draw "the repository's main folder is on the branch" "$MAIN" none "Leave it as it is" "another session stands on it"

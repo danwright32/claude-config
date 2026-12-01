@@ -1318,11 +1318,16 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   records that number and no name, so up to that many of the session's files may stay uncommitted.
   The cleanup question always names every file, or is not asked: its answer lets a branch carry
   those files. It is also not asked about a name a branch on this Mac already has, which git
-  cannot make a new branch under. Any question that still does not fit is not asked. The leave
-  answer says of the files only that winding down does not wait for them and that it covers no
-  other, since the finish check reads uncommitted files only while it holds no pull request for
-  the session. Not built: an answer that deletes a branch on this Mac and keeps it on GitHub when
-  it has no pull request.
+  cannot make a new branch under. Any question that still does not fit is not asked. No answer
+  that leaves something says a wait ends or goes on, and "Leave it as it is" says Claude "may"
+  still delete a merged branch on GitHub: what winding down waits on depends on whether the
+  branch or pull request is the session's own, which the state the question reads does not hold
+  (it waits on nothing of another session's branch, and reads no uncommitted file beside a pull
+  request of the session's). So those answers say that winding down does not wait, and what the
+  answer does not cover (another file, a later push, the pull request reopened). Not built: the
+  question reading whose branch it is, so that it could say exactly what winding down then does;
+  and an answer that deletes a branch on this Mac and keeps it on GitHub when it has no pull
+  request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,

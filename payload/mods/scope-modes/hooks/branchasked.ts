@@ -6,7 +6,9 @@
 // - the branch's state in the question is read here from git and GitHub (readBranchState), never
 //   taken from the call, and a fact that could not be read is said as not read, never as nothing;
 // - each answer's line says what it does to the branch on this Mac, its worktree and the branch on
-//   GitHub, worded from the state read, by the rules winddown.ts's outstanding() applies;
+//   GitHub, worded from the state read, by the rules winddown.ts's outstanding() applies, and says
+//   of winding down's waiting only what holds whether or not the branch or pull request is the
+//   session's own, which the state read does not hold;
 // - an answer in Dan's own words is no choice of either answer (chosen answers undefined).
 // Pure but for the commands the caller's `run` carries out.
 
@@ -321,10 +323,14 @@ export const leaveBranchSaid = (s: BranchState, covers: Covers = COVERS_NOTHING,
   // A branch read as not on GitHub has nothing there to delete, whatever its pull request turns out to be.
   if (isUnread(s.pr) && s.unpushed === 'not on GitHub') return `Leave it as it is: ${kept}. The branch is not on GitHub, so nothing there is deleted.${covered}`
   if (isUnread(s.pr)) return `Leave it as it is: ${kept}. Whether Claude still deletes the branch on GitHub depends on its pull request, which could not be read.${covered}`
+  // What winding down waits on depends on whose branch this is, which the state read does not
+  // hold: it waits on nothing of a branch that is not the session's, and has Claude delete a merged
+  // branch on GitHub only where the session's own pull request merged it. So these sentences say
+  // what holds either way: that it does not wait, never that a wait ends or goes on, and "may".
   if (pr?.state === 'MERGED')
-    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude still deletes the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
-  if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch here, and still waits on pull request #${pr.number}.${covered}`
-  return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.${covered}`
+    return `Leave it as it is: ${kept}.${s.unpushed === 'not on GitHub' ? '' : ` Claude may still delete the branch on GitHub${onGitHub(s)}, as pull request #${pr.number} is merged.`}${covered}`
+  if (pr) return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch here, and this answer settles nothing about pull request #${pr.number}.${covered}`
+  return `Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.${covered}`
 }
 
 /** What "Clean it up" does, by the pull request read. */
@@ -413,9 +419,11 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
     : isUnread(s.worktree) ? `then deletes its branch ${both} and removes any worktree on it.`
     : `then deletes its branch ${both}${hasWorktree(s) ? ' and removes its worktree' : ''}.`
   }${lost(s, 'the branch')}`
+  // Winding down waits only on a pull request of the session's, which the state read does not hold:
+  // so the leaving answers say it does not wait, never that a wait ends, and what they do not cover.
   return state === 'OPEN'
-    ? [`Leave it open: ${kept} Winding down stops waiting on it until it is pushed to again.`, `Merge it: Claude merges it, ${cleaned}`]
-    : [`Leave it closed: ${kept} Winding down stops waiting on it unless it is reopened.`, `Reopen it: Claude reopens it and merges it, ${cleaned}`]
+    ? [`Leave it open: ${kept} Winding down does not wait on it as it stands, and the answer covers no later push.`, `Merge it: Claude merges it, ${cleaned}`]
+    : [`Leave it closed: ${kept} Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.`, `Reopen it: Claude reopens it and merges it, ${cleaned}`]
 }
 
 const SHORT_COMMIT = 7
@@ -488,7 +496,8 @@ export const cleanupQuestion = (q: { branch: string; root: string; files: readon
     `Open it: Claude makes the branch ${q.branch} on this Mac, commits only ${these} on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.${
       isUnread(q.state.exists) ? ' Whether a branch of that name is already on this Mac could not be read: if one is, this branch cannot be made.' : ''
     }`,
-    `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and winding down keeps waiting on ${q.files.length === 1 ? 'it' : 'them'}.`,
+    // Not "winding down keeps waiting": beside a pull request of the session's it reads no uncommitted file.
+    `Do not: no branch is made, on this Mac or on GitHub. ${q.files.length === 1 ? 'The file stays' : 'The files stay'} uncommitted, and this answer settles nothing about ${q.files.length === 1 ? 'it' : 'them'}.`,
   ].join('\n')
   return drawn([{ question, opens: { files: [...q.files] } }], optionsFor(CLEANUP_ANSWERS, q.recommend))
 }

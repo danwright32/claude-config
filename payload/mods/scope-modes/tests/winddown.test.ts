@@ -450,6 +450,14 @@ describe("a branch that is not this session's, and Dan's answer to leave a branc
     expect(outstanding({ ...counted, dirty: ['a.md', 'b.md'] })).toEqual([])
     expect(outstanding({ ...counted, dirty: ['a.md', 'b.md', 'c.md'] })).toEqual([UNCOMMITTED('a.md, b.md, c.md')])
   })
+  test('the finish check waits on nothing of a branch that is not the session\'s, and reads no uncommitted file beside a pull request, so the branch questions may not say a wait ends or goes on (#3966)', () => {
+    // No answer at all, a branch and a worktree still here, a merged pull request never looked up: nothing is outstanding.
+    expect(outstanding(inherited)).toEqual([])
+    // The session's own open pull request: only it is outstanding, whatever is uncommitted.
+    const open: Reading = { ...merged, pr: { number: 12, state: 'OPEN', head: 'aaa1111', issues: [] }, deploy: null, dirty: ['notes.md'] }
+    expect(outstanding(open)).toEqual(['PR #12 is not merged yet'])
+    expect(outstanding({ ...open, branchLeft: { ...left, files: [] } })).toEqual(['PR #12 is not merged yet'])
+  })
 })
 
 // #2533: a local branch made only to push one commit into another branch's PR (git worktree add

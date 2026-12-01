@@ -69,7 +69,7 @@ test('leave_branch draws the recommended answer first and marked, its reason, th
       '- Not pushed: nothing, GitHub has every commit.',
       '- Pull request: none.',
       'Claude recommends "Clean it up": nothing is left to do on it.',
-      'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down stops waiting on the branch.',
+      'Leave it as it is: nothing is deleted, on this Mac or on GitHub. Winding down does not wait on the branch.',
       'Clean it up: Claude deletes the branch on this Mac and removes its worktree. It has no pull request, so to finish Claude also deletes the branch on GitHub, or opens a pull request for it and merges that.',
     ].join('\n'),
   ])
@@ -285,7 +285,7 @@ test('leave_pr_open draws the recommended answer first and marked, its reason, t
       '- Not committed: nothing.',
       '- Not pushed: nothing, GitHub has every commit.',
       'Claude recommends "Merge it": its checks pass and nothing waits on a reviewer.',
-      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac. Winding down stops waiting on it until it is pushed to again.',
+      'Leave it open: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub and on this Mac. Winding down does not wait on it as it stands, and the answer covers no later push.',
       'Merge it: Claude merges it, then deletes its branch on this Mac and on GitHub.',
     ].join('\n'),
   ])
@@ -315,7 +315,7 @@ test('leave_pr_open asks about a closed PR with the answers of that question, an
       '- Not committed: nothing.',
       '- Not pushed: nothing to compare, as the branch is not on this Mac.',
       'Claude recommends "Reopen it": two of its commits never reached #716.',
-      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down stops waiting on it unless it is reopened.',
+      'Leave it closed: nothing is merged and nothing is deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
       'Reopen it: Claude reopens it and merges it, then deletes its branch on GitHub. Nothing of it is on this Mac to delete.',
     ].join('\n'),
   ])
@@ -445,7 +445,7 @@ test('open_cleanup_branch draws the recommended answer first and marked, its rea
       '- The branch chore/readings: not on this Mac yet.',
       'Claude recommends "Do not": the reading is a job of its own, due on the first.',
       'Open it: Claude makes the branch chore/readings on this Mac, commits only this file on it, pushes it to GitHub as a pull request and merges that. Once merged, the branch is deleted on this Mac and on GitHub. No worktree is made.',
-      'Do not: no branch is made, on this Mac or on GitHub. The file stays uncommitted, and winding down keeps waiting on it.',
+      'Do not: no branch is made, on this Mac or on GitHub. The file stays uncommitted, and this answer settles nothing about it.',
     ].join('\n'),
   ])
   expect(w.askedOptions).toEqual([['Do not (Recommended)', 'Open it']])
