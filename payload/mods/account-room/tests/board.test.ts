@@ -12,6 +12,7 @@ import {
   WINDOWS,
   WRITE_RETRY_MAX_MS,
   board,
+  hasRoom,
   notices,
   overflow,
   roomOf,
@@ -19,6 +20,7 @@ import {
   usedOf,
 } from '../hooks/board.ts'
 import type { BoardInput, Found, Notice, ProblemKind, Row, Sent, WindowKey } from '../hooks/board.ts'
+import { triggered, verdict } from '../hooks/room.ts'
 import type { Account, Limit, Reading } from '../hooks/room.ts'
 import type { NickEntry } from '../hooks/store.ts'
 
@@ -40,7 +42,9 @@ const R19_DAYS = 8
 const R18_MINUTES = 30
 
 const limit = (used: number, resetsAt: number | null, takenAt?: number): Limit => ({ used, resetsAt, ...(takenAt === undefined ? {} : { takenAt }) })
-const reading = (takenAt: number, five?: Limit, week?: Limit): Reading => ({ takenAt, ...(five ? { five } : {}), ...(week ? { week } : {}) })
+// A reading here has a Fable week far from its limit unless the test says otherwise (null for none),
+// so an example about the 5 hour and week figures is not also an example of a limit never read.
+const reading = (takenAt: number, five?: Limit, week?: Limit, fable: Limit | null = limit(0, null)): Reading => ({ takenAt, ...(five ? { five } : {}), ...(week ? { week } : {}), ...(fable ? { fable } : {}) })
 const account = (id: string, nickname: string | null, r?: Reading): Account => ({ id, email: `${id}@example.com`, org: 'Acme', nickname, ...(r ? { reading: r } : {}) })
 const input = (accounts: Account[], inUse: string | null = null, names: Record<string, NickEntry> = {}): BoardInput => ({
   accounts: new Map(accounts.map(a => [a.id, a])),
@@ -277,9 +281,40 @@ test('each window carries the time it was read only once that is older than the 
 })
 
 test('the board lists every window of the one list of windows, in its order', () => {
-  expect([...WINDOWS]).toEqual(['five', 'week'])
+  expect([...WINDOWS]).toEqual(['five', 'week', 'fable'])
   const rows = board(input([account('a', 'Alpha')]), NOW).rows
   expect(rowOf(rows, 'a').cells.map(c => c.window)).toEqual([...WINDOWS])
+})
+
+test('the Fable week is a limit like the others: shown as percent used, at a limit when full, and never read when it has no figure', () => {
+  const fresh = NOW - 10 * MIN
+  const rows = board(
+    input([
+      account('with', 'With', reading(fresh, limit(12, NOW + HOUR), limit(35, NOW + 3 * DAY), limit(20.4, NOW + 4 * DAY))),
+      account('full', 'Full', reading(fresh, limit(12, NOW + HOUR), limit(35, NOW + 3 * DAY), limit(99.5, NOW + 4 * DAY))),
+      account('none', 'None', reading(fresh, limit(12, NOW + HOUR), limit(35, NOW + 3 * DAY), null)),
+    ]),
+    NOW,
+  ).rows
+  expect(keys(rows)).toEqual(['with', 'none', 'full'])
+  expect(cellOf(rowOf(rows, 'with'), 'fable')).toEqual({ window: 'fable', used: 20, resetsAt: NOW + 4 * DAY, readAt: null })
+  expect([rowOf(rows, 'full').atLimit, rowOf(rows, 'full').room]).toEqual([true, 0])
+  expect(cellOf(rowOf(rows, 'none'), 'fable')).toEqual({ window: 'fable', used: null, resetsAt: null, readAt: null })
+  expect([rowOf(rows, 'none').neverRead, rowOf(rows, 'none').room]).toEqual([true, 65])
+})
+
+// One judgment of room, shared with the account room card
+
+test('an account has room when it was read in the last 8 days and no limit read for it shows as full', () => {
+  const fresh = NOW - 10 * MIN
+  expect(hasRoom(account('a', null, reading(fresh, limit(99.4, NOW + HOUR), limit(35, NOW + DAY))), NOW)).toBe(true)
+  expect(hasRoom(account('a', null, reading(fresh, limit(99.5, NOW + HOUR), limit(35, NOW + DAY))), NOW)).toBe(false)
+  expect(hasRoom(account('a', null, reading(fresh, limit(100, NOW - 1), limit(35, NOW + DAY))), NOW)).toBe(true)
+  expect(hasRoom(account('a', null, reading(NOW - R19_DAYS * DAY, limit(0, null), limit(0, null))), NOW)).toBe(true)
+  expect(hasRoom(account('a', null, reading(NOW - R19_DAYS * DAY - 1, limit(0, null), limit(0, null))), NOW)).toBe(false)
+  // No figure at all is no room to point at, never full room.
+  expect(hasRoom(account('a', null), NOW)).toBe(false)
+  expect(hasRoom(account('a', null, { takenAt: fresh }), NOW)).toBe(false)
 })
 
 // The freshness window
@@ -299,9 +334,9 @@ test('a healthy reading seen at the slowest path\'s worst instant shows no read 
   const worst = readAt + LOOKUP_EVERY_MS + LOOKUP_ROUND_MAX_MS + WRITE_RETRY_MAX_MS + OTHER_MAC_READ_EVERY_MS + OTHER_MAC_RUN_MAX_MS
   const a = account('a', 'Alpha', reading(readAt, limit(10, worst + DAY), limit(20, worst + 3 * DAY)))
   const atWorst = rowOf(board(input([a]), worst).rows, 'a')
-  expect(atWorst.cells.map(c => c.readAt)).toEqual([null, null])
+  expect(atWorst.cells.map(c => c.readAt)).toEqual([null, null, null])
   const after = rowOf(board(input([a]), worst + 1).rows, 'a')
-  expect(after.cells.map(c => c.readAt)).toEqual([readAt, readAt])
+  expect(after.cells.map(c => c.readAt)).toEqual([readAt, readAt, readAt])
 })
 
 // Overflow
@@ -724,6 +759,46 @@ test('R19 property: an account not read for more than 8 days is never ranked as 
       } else check(!seenStale, `${row.key} sits below an account unread for 8 days`)
     }
   })
+})
+
+test('R16 property: the card offers only an account the board ranks with room, and says none has room only when the board ranks none it could offer', () => {
+  let offered = 0
+  let refused = 0
+  property('R16', r => {
+    const w = world(r)
+    const all = [...w.input.accounts.values()]
+    const rows = board(w.input, w.now).rows
+    // What the board's own row says of an account, read off the row and not from the shared judgment.
+    const ranked = (a: Account) => {
+      const row = rowOf(rows, a.id)
+      return !row.stale && !row.atLimit && row.room !== null && row.room > 0
+    }
+    const use = (a: Account, k: WindowKey) => {
+      const l = a.reading?.[k]
+      return l ? (l.resetsAt !== null && l.resetsAt <= w.now ? 0 : l.used) : undefined
+    }
+    // Each account in turn is the one in use.
+    for (const here of all) {
+      const others = all.filter(a => a.id !== here.id)
+      const v = verdict(here, others, w.now)
+      if (v.kind === 'none') continue
+      // The card's own question on top: more room than this account on each limit that raised it.
+      const on = triggered(here.reading, w.now)
+      const beats = (a: Account) => on.every(k => (use(a, k) ?? Infinity) < (use(here, k) as number))
+      if (v.kind === 'room') {
+        offered++
+        check(ranked(v.best), `with ${here.id} in use the card offers ${v.best.id}, which the board does not rank with room`)
+        check(beats(v.best), `with ${here.id} in use the card offers ${v.best.id}, which has no more room than it`)
+      } else {
+        refused++
+        for (const a of others) check(!(ranked(a) && beats(a)), `with ${here.id} in use the card says no account has room, and the board ranks ${a.id} with room and more of it`)
+        for (const a of others) if (isStale(a, w.now)) check(v.stale.some(s => s.account.id === a.id && s.since === lastReadOf(a)), `${a.id}, unread for 8 days, is not named on the card`)
+      }
+    }
+  })
+  // The property is only as strong as the cases that reached it.
+  expect(offered).toBeGreaterThan(20)
+  expect(refused).toBeGreaterThan(20)
 })
 
 test('R22 property: equal rows keep name order, and a newer reading of the same figures moves no row', () => {

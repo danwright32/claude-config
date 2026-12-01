@@ -16,7 +16,26 @@
 //      loading instead, so it never sets the exit code of the process that loaded it.
 
 const MIN_NODE = '22.18'
-const say = line => process.stderr.write(`board helper: ${line}\n`)
+const write = text => process.stderr.write(`board helper: ${text}\n`)
+// The app keeps this helper's error output in a log, and a sign in is written nowhere but the
+// keychain. So everything said goes through `say`, which replaces each line that holds a sign in
+// with a sentence saying so. The check is the core's own, and a node too old to run TypeScript
+// cannot load the core: the two refusals made before it is loaded are written as they are, from
+// this file's own words, the node's version and path, and the name of an environment variable.
+let signInIn
+const WITHHELD = shape => `a line was withheld because it held a sign in (${shape})`
+const say = text => {
+  if (!signInIn) return write('a line was withheld because the check for a sign in was not loaded yet')
+  const lines = String(text)
+    .split('\n')
+    .map(line => {
+      const shape = signInIn(line)
+      return shape ? WITHHELD(shape) : line
+    })
+  // A shape no one line holds can still run across two of them.
+  const across = signInIn(lines.join('\n'))
+  write(across ? WITHHELD(across) : lines.join('\n'))
+}
 
 const refusal = () => {
   if (!(process.features && process.features.typescript)) {
@@ -49,15 +68,23 @@ const argsOf = argv => {
 const main = async () => {
   const refused = refusal()
   if (refused) {
-    say(refused[1])
+    write(refused[1])
     return refused[0]
   }
+  const path = require('node:path')
+  // Loaded before anything else is said, so every line after this one is checked.
+  const core = await import(path.join(__dirname, 'board-core.ts')).catch(err => {
+    write(`its own code could not be loaded (${err && err.code ? err.code : 'no error code given'}), so nothing was read`)
+    return undefined
+  })
+  if (!core) return 1
+  signInIn = core.signInIn
+  const { figuresRun } = core
   const ask = argsOf(process.argv.slice(2))
   if (typeof ask === 'string') {
     say(ask)
     return 2
   }
-  const path = require('node:path')
   const fs = require('node:fs/promises')
   const { spawn } = require('node:child_process')
   const home = process.env.HOME
@@ -65,7 +92,6 @@ const main = async () => {
     say('HOME is not set, so the login file and the nicknames cannot be found')
     return 2
   }
-  const { figuresRun } = await import(path.join(__dirname, 'board-core.ts'))
   const { isRepoName, notRepoName } = await import(path.join(__dirname, '..', 'hooks', 'github.ts'))
   const { readAccount } = await import(path.join(__dirname, '..', '..', 'mod-kit', 'hooks', 'login.ts'))
   if (!isRepoName(ask.repo)) {

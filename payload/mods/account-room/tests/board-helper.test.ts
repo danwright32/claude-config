@@ -27,7 +27,12 @@ const keys = async () => {
   keyC = await accountKey('uuid-c', '')
 }
 
-const reading = (five: number, week: number, takenAt = T0 - 5 * MIN) => ({ takenAt, five: { used: five, resetsAt: T0 + 3 * HOUR }, week: { used: week, resetsAt: T0 + 4 * 24 * HOUR } })
+const reading = (five: number, week: number, takenAt = T0 - 5 * MIN) => ({
+  takenAt,
+  five: { used: five, resetsAt: T0 + 3 * HOUR },
+  week: { used: week, resetsAt: T0 + 4 * 24 * HOUR },
+  fable: { used: 15, resetsAt: T0 + 5 * 24 * HOUR },
+})
 const macs = (): Record<string, MacFile> => ({
   'mac-one': { v: 2, mac: 'mac-one', accounts: { [keyA]: { email: 'user1@example.com', org: 'Org A', seenAt: T0 - MIN, reading: reading(20, 40) } } },
   'mac-two': {
@@ -48,7 +53,7 @@ test('a first run reads every Mac file and writes a board of every account the r
   const b = boardOf(w)
   expect(b).toMatchObject({ v: 1, builtAt: T0, lastGoodReadAt: T0, inUse: keyA, problems: [] })
   expect(rowsOf(w).map(r => r.key)).toEqual([keyA, keyB, keyC])
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [10, 30], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [10, 30, 15], [null, null, null]])
   expect(rowsOf(w)[2]).toMatchObject({ neverRead: true, name: 'user3@example.com' })
   expect(b.entries[b.entries.length - 1]?.notUpdating).toBe(true)
   expect(w.r.state.calls).toEqual([`${LIST} --include`, `${LIST}/mac-one.json`, `${LIST}/mac-two.json`])
@@ -69,7 +74,7 @@ test('a Mac file still at version 1 puts its accounts on the board with none of 
   w.r.state.files['mac-two.json'] = JSON.stringify({ ...macs()['mac-two'], v: 1 })
   expect(await figuresRun(w.helper(), ask)).toEqual({ wrote: true, problems: [] })
   expect(rowsOf(w).map(r => r.key)).toEqual([keyA, keyB, keyC])
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [null, null], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [null, null, null], [null, null, null]])
   expect(rowsOf(w)[1]).toMatchObject({ neverRead: true })
 })
 
@@ -83,7 +88,7 @@ test('a run whose listing is unchanged reads no file, keeps every figure, and vo
   expect(w.r.state.calls).toHaveLength(1)
   expect(w.r.state.calls[0]).toMatch(/^repos\/test-owner\/readings\/contents\/readings --include -H If-None-Match: "/)
   expect(boardOf(w)).toMatchObject({ builtAt: T0 + MIN, lastGoodReadAt: T0 + MIN })
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [10, 30], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [10, 30, 15], [null, null, null]])
 })
 
 test('a reading written to one Mac file reaches the board on the next run, and only that file is read again', async () => {
@@ -96,7 +101,7 @@ test('a reading written to one Mac file reaches the board on the next run, and o
   w.r.state.calls.length = 0
   await figuresRun(w.helper(), ask)
   expect(w.r.state.calls.slice(1)).toEqual([`${LIST}/mac-two.json`])
-  expect(rowsOf(w).find(r => r.key === keyC)?.cells.map(c => c.used)).toEqual([55, 66])
+  expect(rowsOf(w).find(r => r.key === keyC)?.cells.map(c => c.used)).toEqual([55, 66, 15])
 })
 
 const failsKeepingTheBoard = async (fault: Run, kind: string) => {
@@ -113,7 +118,7 @@ const failsKeepingTheBoard = async (fault: Run, kind: string) => {
   expect(b).toMatchObject({ builtAt: T0 + 2 * HOUR, lastGoodReadAt: T0, problems: [{ kind, mac: null }] })
   // Every row stays, with its figures and the time they were read, never 0% and never emptied.
   expect(rowsOf(w).map(r => r.key)).toEqual(before.map(r => r.key))
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [10, 30], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [10, 30, 15], [null, null, null]])
   expect(rowsOf(w)[1]?.cells[1]).toMatchObject({ used: 30, readAt: T0 - 5 * MIN })
 }
 
@@ -134,7 +139,7 @@ test('R2: a Mac file that does not parse keeps its last good figures, records th
   const out = await figuresRun(w.helper(), ask)
   expect(out.problems).toEqual([{ kind: 'unparseable', mac: 'mac-two', why: expect.stringMatching(/^not readable JSON/) }])
   expect(boardOf(w)).toMatchObject({ lastGoodReadAt: T0 })
-  expect(rowsOf(w).find(r => r.key === keyB)?.cells.map(c => c.used)).toEqual([10, 30])
+  expect(rowsOf(w).find(r => r.key === keyB)?.cells.map(c => c.used)).toEqual([10, 30, 15])
   // The listing's ETag was not kept, so the next run does not take a 304 as the fault being fixed.
   w.advance(MIN)
   w.r.state.calls.length = 0

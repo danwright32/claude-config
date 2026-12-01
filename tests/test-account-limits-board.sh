@@ -51,6 +51,7 @@ case "$(cat "$FAKE_GH_MODE" 2>/dev/null)" in
   offline) printf 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n' >&2; exit 1 ;;
   loggedout) printf 'To get started with GitHub CLI, please run:  gh auth login\n' >&2; exit 4 ;;
   hang) printf '%s\n' "$$" > "$FAKE_GH_MODE.pid"; exec sleep 60 ;;
+  leak) printf 'gh: could not use the token %s\nfor this call (HTTP 401)\n' "$FAKE_GH_LEAK" >&2; exit 1 ;;
 esac
 [ "${1:-}" = api ] || { echo "fake gh: not an api call: $*" >&2; exit 2; }
 path="$2"; shift 2
@@ -87,8 +88,8 @@ export FAKE_GH_LOG="$WORK/gh.log" FAKE_GH_ROOT="$WORK/repo" FAKE_GH_MODE="$WORK/
 key(){ node -e 'console.log(require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex").slice(0, 16))' "$1"; }
 KA="$(key uuid-a:org-uuid-a)"; KB="$(key uuid-b:org-uuid-b)"; KC="$(key uuid-c:)"
 NOW_MS="$(node -p 'Date.now()')"
-TAKEN=$((NOW_MS - 300000)); FIVE_RESET=$((NOW_MS + 3 * 3600000)); WEEK_RESET=$((NOW_MS + 4 * 86400000))
-reading(){ printf '{"takenAt":%s,"five":{"used":%s,"resetsAt":%s},"week":{"used":%s,"resetsAt":%s}}' "$TAKEN" "$1" "$FIVE_RESET" "$2" "$WEEK_RESET"; }
+TAKEN=$((NOW_MS - 300000)); FIVE_RESET=$((NOW_MS + 3 * 3600000)); WEEK_RESET=$((NOW_MS + 4 * 86400000)); FABLE_RESET=$((NOW_MS + 5 * 86400000))
+reading(){ printf '{"takenAt":%s,"five":{"used":%s,"resetsAt":%s},"week":{"used":%s,"resetsAt":%s},"fable":{"used":25,"resetsAt":%s}}' "$TAKEN" "$1" "$FIVE_RESET" "$2" "$WEEK_RESET" "$FABLE_RESET"; }
 printf '{"v":2,"mac":"mac-one","accounts":{"%s":{"email":"user1@example.com","org":"Org A","seenAt":%s,"reading":%s}}}\n' "$KA" "$NOW_MS" "$(reading 20 40)" > "$WORK/repo/mac-one.json"
 printf '{"v":2,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" > "$WORK/repo/mac-two.json"
 # The login file holds the account in use, and a token-shaped field the helper must never carry.
@@ -128,7 +129,7 @@ out="$(figures)"; rc=$?
 took=$(( $(node -p 'Date.now()') - start ))
 exits "a first run writes the board" 0 "$rc" "$out"
 same "every account the readings hold is a row, the one in use first" "[\"$KA\",\"$KB\",\"$KC\"]" "$(board '[.entries[0].rows[].key]')"
-same "each row shows its figures as percent used, and an account never read shows none" '[[20,40],[10,30],[null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
+same "each row shows its figures as percent used, and an account never read shows none" '[[20,40,25],[10,30,25],[null,null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
 same "the rows are named as the account room names them" '["user1@example.com (Org A)","account B","user3@example.com"]' "$(board '[.entries[0].rows[].name]')"
 same "the board says when it was built and that its figures were read, and has no problem" 'true true []' "$(jq -r '[(.builtAt >= '"$start"'), (.lastGoodReadAt == .builtAt), .problems] | map(tojson) | join(" ")' "$OUT" 2>&1)"
 same "the account in use is read from the login file through mod-kit" "\"$KA\"" "$(board '.inUse')"
@@ -147,14 +148,14 @@ out="$(figures)"; rc=$?
 exits "a run over unchanged readings writes the board" 0 "$rc" "$out"
 same "and asks GitHub once, with the ETag it was given" "1" "$(wc -l < "$FAKE_GH_LOG" | tr -d ' ')"
 check "the one call carries If-None-Match" "If-None-Match:" "$(cat "$FAKE_GH_LOG")"
-same "the figures are kept" '[[20,40],[10,30],[null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
+same "the figures are kept" '[[20,40,25],[10,30,25],[null,null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
 
 # 5. R17: a reading written to one Mac file is on the board after the next run, and only it is read.
 : > "$FAKE_GH_LOG"
 printf '{"v":2,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s,"reading":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" "$(reading 55 66)" > "$WORK/repo/mac-two.json"
 out="$(figures)"; rc=$?
 exits "a run after a new reading writes the board" 0 "$rc" "$out"
-same "the new reading is on the board" '[55,66]' "$(board "[.entries[0].rows[] | select(.key == \"$KC\") | .cells[].used]")"
+same "the new reading is on the board" '[55,66,25]' "$(board "[.entries[0].rows[] | select(.key == \"$KC\") | .cells[].used]")"
 same "only the changed file was read" "2 api repos/test-owner/readings/contents/readings/mac-two.json" "$(wc -l < "$FAKE_GH_LOG" | tr -d ' ') $(sed -n 2p "$FAKE_GH_LOG")"
 good_at="$(board '.lastGoodReadAt')"
 
@@ -164,7 +165,7 @@ fails_keeping(){   # $1 = gh mode or "" ; $2 = problem kind ; $3 = what failed
   local out rc
   out="$(figures)"; rc=$?
   exits "R2: $3 writes the board with the problem recorded" 3 "$rc" "$out"
-  same "R2: $3 keeps every row and its figures" '[[20,40],[10,30],[55,66]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
+  same "R2: $3 keeps every row and its figures" '[[20,40,25],[10,30,25],[55,66,25]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
   same "R2: $3 is recorded by kind, and the figures are not vouched for" "[\"$2\"] $good_at" "$(board '[.problems[].kind]') $(board '.lastGoodReadAt')"
   check "R2: $3 is said on stderr for the app's record" "board helper: $2" "$out"
 }
@@ -177,7 +178,7 @@ cp "$WORK/repo/mac-one.json" "$WORK/mac-one.good"
 printf '{ not json' > "$WORK/repo/mac-one.json"
 out="$(figures)"; rc=$?
 exits "R2: a Mac file that does not parse writes the board with the problem recorded" 3 "$rc" "$out"
-same "R2: its last good figures stay on the board" '[20,40]' "$(board "[.entries[0].rows[] | select(.key == \"$KA\") | .cells[].used]")"
+same "R2: its last good figures stay on the board" '[20,40,25]' "$(board "[.entries[0].rows[] | select(.key == \"$KA\") | .cells[].used]")"
 same "R2: the problem names the Mac" '[{"kind":"unparseable","mac":"mac-one"}]' "$(board '[.problems[] | {kind, mac}]')"
 cp "$WORK/mac-one.good" "$WORK/repo/mac-one.json"
 out="$(figures)"; rc=$?
@@ -218,6 +219,76 @@ exits "an output path that is not absolute is refused" 2 "$rc" "$out"
 
 # 9. R10: no board this suite saw carries a sign in.
 absent "R10: the last board carries no Anthropic token shape" "sk-ant-" "$(cat "$OUT")"
+
+# 9b. R10: the helper's own error output is kept by the app in a log, so a line that would carry a
+#     sign in is withheld and said to be, whoever handed it over: an argument echoed back, or gh.
+out="$(helper --out "$OUT" --board-version 1 --repo "$TOKEN")"; rc=$?
+exits "R10: a repository argument that is a token is refused" 2 "$rc" "$out"
+absent "R10: a token given as an argument is not echoed to the error output" "$TOKEN" "$out"
+check "R10: the line that held it says it was withheld, and what it held" "board helper: a line was withheld because it held a sign in (an Anthropic key or token)" "$out"
+out="$(helper --out "$OUT" --board-version 1 --repo test-owner/readings --token "$TOKEN")"; rc=$?
+exits "R10: arguments that cannot be used are refused" 2 "$rc" "$out"
+absent "R10: and are not echoed when one of them is a token" "$TOKEN" "$out"
+check "R10: that line too says it was withheld" "a line was withheld because it held a sign in" "$out"
+out="$(helper --out "$OUT" --board-version 1 --repo test-owner/readings --extra value)"; rc=$?
+check "arguments that hold no sign in are still echoed, so the refusal can be acted on" '--extra' "$out"
+echo leak > "$FAKE_GH_MODE"
+out="$(FAKE_GH_LEAK="$TOKEN" figures)"; rc=$?
+absent "R10: a token gh printed never reaches the error output" "$TOKEN" "$out"
+check "R10: the line gh's token was on says it was withheld" "a line was withheld because it held a sign in" "$out"
+check "R10: and the line beside it, which held none, is still said" "board helper: would-write-a-sign-in" "$out"
+: > "$FAKE_GH_MODE"
+out="$(figures)"; rc=$?
+exits "once gh answers again the next run is clean" 0 "$rc" "$out"
+
+# 9c. R14, R3: one reading of each limit shows as the same percent used on every surface this
+#     repository computes: the board's cells (which the tile, the menu bar item and the full list
+#     draw from), the account room card and the status line, which shows no Fable week. The figures
+#     are ones a second way of rounding would split (a half goes to the even percent), and the same
+#     reading is shown again once its resets have passed. The card's line for the settled design's
+#     own figures is compared with the design's fixture.
+STATUSLINE="$ROOT/payload/mods/status-bar/statusline.sh"
+DESIGN_FIXTURE="$ROOT/docs/design/3979-account-room-card-used.fixture.json"
+SURFACES_NOW=2000000000
+surfaces(){   # $1 $2 $3 = 5 hour, week and Fable week used  $4 = the resets, in seconds from now  [$5 = read this many seconds ago]
+  node --input-type=module -e '
+    const [mod, five, week, fable, resetIn, nowS, readAgo] = process.argv.slice(1)
+    const now = Number(nowS) * 1000
+    const resetsAt = now + Number(resetIn) * 1000
+    const { board } = await import(mod + "/hooks/board.ts")
+    const { card, verdict } = await import(mod + "/hooks/room.ts")
+    const limit = used => ({ used: Number(used), resetsAt })
+    const side = { id: "side", email: "user2@example.com", org: "Org B", nickname: "Side", reading: { takenAt: now - Number(readAgo) * 1000, five: limit(five), week: limit(week), fable: limit(fable) } }
+    const here = { id: "here", email: "user1@example.com", org: "Org A", nickname: null, reading: { takenAt: now, five: { used: 10, resetsAt: now + 3600000 }, week: { used: 99.9, resetsAt: now + 86400000 } } }
+    const row = board({ accounts: new Map([[side.id, side]]), nicknames: { names: {} }, inUse: null, offset: 0 }, now).rows[0]
+    console.log("board " + row.cells.map(c => c.window + "=" + c.used).join(" "))
+    const drawn = card({ verdict: verdict(here, [side], now), phase: { kind: "idle" }, now, offset: 0, unavailable: [] })
+    const line = (drawn.lines[1] ?? []).map(p => p.text ?? "").join("")
+    const figures = [...line.matchAll(/(\d+)% of (5 hour|week|Fable week) used/g)].map(m => ({ "5 hour": "five", week: "week", "Fable week": "fable" })[m[2]] + "=" + m[1])
+    console.log("card " + figures.join(" "))
+    console.log("line " + line)
+  ' "$MOD" "$1" "$2" "$3" "$4" "$SURFACES_NOW" "${5:-60}" 2>&1
+}
+statusline(){   # $1 $2 = 5 hour and week used  $3 = the resets, in seconds from now
+  printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":%s,"resets_at":%s}}}' "$WORK" "$1" "$((SURFACES_NOW + $3))" "$2" "$((SURFACES_NOW + $3))" \
+    | HOME="$WORK/home" STATUSLINE_NOW="$SURFACES_NOW" bash "$STATUSLINE" 2>&1 | sed $'s/\033\\[[0-9;]*m//g' | sed -n 's/.*5h \([0-9]*\)%.*week \([0-9]*\)%.*/five=\1 week=\2/p'
+}
+if command -v jq >/dev/null 2>&1; then
+  out="$(surfaces 67.5 82.5 20.4 3600)"
+  same "R14: the board's cells show 67.5, 82.5 and 20.4 as 68, 82 and 20" "board five=68 week=82 fable=20" "$(printf '%s\n' "$out" | sed -n 1p)"
+  same "R14: the account room card shows the same percents" "card five=68 week=82 fable=20" "$(printf '%s\n' "$out" | sed -n 2p)"
+  same "R14: the status line shows the same percents for the limits it has" "five=68 week=82" "$(statusline 67.5 82.5 3600)"
+  out="$(surfaces 67.5 82.5 20.4 -1)"
+  same "R3: once its reset has passed a limit is 0% on the board" "board five=0 week=0 fable=0" "$(printf '%s\n' "$out" | sed -n 1p)"
+  same "R3: and on the account room card" "card five=0 week=0 fable=0" "$(printf '%s\n' "$out" | sed -n 2p)"
+  same "R3: and on the status line" "five=0 week=0" "$(statusline 67.5 82.5 -1)"
+  same "R3: a reset this very second has passed on every surface" "board five=0 week=0 fable=0 / card five=0 week=0 fable=0 / five=0 week=0" "$(surfaces 67.5 82.5 20.4 0 | sed -n '1,2p' | paste -sd/ - | sed 's|/| / |g') / $(statusline 67.5 82.5 0)"
+  # Requirement 2.1: the settled design's figures, read at 3:09 PM and drawn at 5:00 PM the same day.
+  out="$(SURFACES_NOW=1791133200 surfaces 12 35 20 86400 6660)"
+  same "the card's figures line is the settled design's, character for character" "line $(jq -r '.figures' "$DESIGN_FIXTURE")" "$(printf '%s\n' "$out" | sed -n 3p)"
+else
+  echo "SUITE-PART-UNMEASURED R14 over every surface: jq is not installed, and the status line and the design fixture are read with it"
+fi
 
 # 10. R13 (and R10's reading half): every file the helper loads names no Anthropic address and reads
 #     no sign in. The scan is seen to fail on a planted copy each run, so a scan that finds nothing is

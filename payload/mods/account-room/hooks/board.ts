@@ -1,10 +1,12 @@
-import { effective, nameOf } from './room.ts'
 import type { Account, Limit, Offset, Reading } from './room.ts'
 import type { Nicknames } from './store.ts'
 
-// The account limits board's rules, pure: the percent a limit shows, the order of the accounts,
-// the board at each instant it changes by time alone, and which notifications to send or withdraw.
-// Everything here is a structured value; no sentence a person reads is written here.
+// The account limits board's rules, pure: the one list of limit windows, the percent a limit shows,
+// whether an account has room, the order of the accounts, the board at each instant it changes by
+// time alone, and which notifications to send or withdraw. The account room card and the readings
+// store take the list, the percent and the judgment of room from here, so this file takes only
+// types from theirs. Everything here is a structured value; no sentence a person reads is written
+// here.
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -13,7 +15,7 @@ const DAY = 24 * HOUR
 /** A limit window, as a reading names it. */
 export type WindowKey = Exclude<keyof Reading, 'takenAt'>
 // A record, so a window added to the reading's type fails to compile until it is placed here.
-const PLACE: Record<WindowKey, number> = { five: 0, week: 1 }
+const PLACE: Record<WindowKey, number> = { five: 0, week: 1, fable: 2 }
 /** The one list of windows, in the order a row shows them. */
 export const WINDOWS: readonly WindowKey[] = (Object.keys(PLACE) as WindowKey[]).sort((a, b) => PLACE[a] - PLACE[b])
 
@@ -50,8 +52,21 @@ export const CLEAR_AFTER_RUNS = 3
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
-/** Rounds as C's printf '%.0f' does, which the status line uses: to nearest, a half to even. */
-const shownRound = (x: number): number => {
+/** An account by its nickname, else its email and org. */
+export const nameOf = (a: Account): string => (a.nickname ? a.nickname : a.org ? `${a.email} (${a.org})` : a.email)
+
+/** A limit's use now: a reading whose reset has passed counts as 0%. */
+export const effective = (l: Limit | undefined, now: number): number | undefined => {
+  if (!l) return undefined
+  if (l.resetsAt !== null && l.resetsAt <= now) return 0
+  return l.used
+}
+
+/**
+ * A use as the whole percent every surface shows it. Rounds as C's printf '%.0f' does, which the
+ * status line uses: to nearest, a half to even.
+ */
+export const shownOf = (x: number): number => {
   const floor = Math.floor(x)
   const frac = x - floor
   const n = frac > 0.5 || (frac === 0.5 && floor % 2 !== 0) ? floor + 1 : floor
@@ -65,7 +80,7 @@ const shownRound = (x: number): number => {
 export const usedOf = (l: Limit | undefined, now: number): number | undefined => {
   if (!l || !Number.isFinite(l.used)) return undefined
   const e = effective(l, now)
-  return e === undefined ? undefined : shownRound(e)
+  return e === undefined ? undefined : shownOf(e)
 }
 
 /** The smallest room left across the windows that have a figure; no answer when none has one. */
@@ -99,7 +114,8 @@ export type Row = {
 export type BoardInput = { accounts: ReadonlyMap<string, Account>; nicknames: Nicknames; inUse: string | null; offset: Offset }
 export type Board = { at: number; notUpdating: boolean; rows: Row[] }
 
-const readTimeOf = (r: Reading, w: WindowKey): number => r[w]?.takenAt ?? r.takenAt
+/** When a window of a reading was read: its own time where it was carried over from another reading. */
+export const readTimeOf = (r: Reading, w: WindowKey): number => r[w]?.takenAt ?? r.takenAt
 
 /** When the account's newest window was read: an account is read when any of its limits is. */
 const lastReadOf = (a: Account): number | undefined => {
@@ -109,6 +125,23 @@ const lastReadOf = (a: Account): number | undefined => {
   for (const w of WINDOWS) if (r[w]) last = Math.max(last ?? -Infinity, readTimeOf(r, w))
   return last
 }
+
+/**
+ * What can be said of an account's room, the one judgment the board's order and the account room
+ * card both ask: not read for more than STALE_MS, with when it last was; no figure at all; at a
+ * limit, when a window with a figure shows as 100% used; or room. A window with no figure is not
+ * judged, so a row says separately that a limit was never read.
+ */
+export type Judgment = { kind: 'stale'; since: number } | { kind: 'unread' } | { kind: 'at-limit' } | { kind: 'room'; room: number }
+export const judgment = (a: Account, now: number): Judgment => {
+  const last = lastReadOf(a)
+  if (last !== undefined && now - last > STALE_MS) return { kind: 'stale', since: last }
+  const room = roomOf(a, now)
+  if (room === undefined) return { kind: 'unread' }
+  return room > 0 ? { kind: 'room', room } : { kind: 'at-limit' }
+}
+/** Whether an account has room, by the one judgment. */
+export const hasRoom = (a: Account, now: number): boolean => judgment(a, now).kind === 'room'
 
 type Standing = 'use-first' | 'room' | 'never-read' | 'at-limit' | 'stale'
 const GROUP: Record<Standing, number> = { 'use-first': 0, room: 1, 'never-read': 2, 'at-limit': 3, stale: 4 }
@@ -124,15 +157,15 @@ const rank = (a: Account, input: BoardInput, now: number): Ranked => {
     const t = readTimeOf(r, w)
     return { window: w, used, resetsAt: l.resetsAt !== null && l.resetsAt > now ? l.resetsAt : null, readAt: now - t > FRESH_MS ? t : null }
   })
-  const last = lastReadOf(a)
-  const stale = last !== undefined && now - last > STALE_MS
+  const judged = judgment(a, now)
+  const stale = judged.kind === 'stale'
   const atLimit = cells.some(c => c.used !== null && c.used >= 100)
   const neverRead = cells.some(c => c.used === null)
   const weekReset = r?.[USE_FIRST_WINDOW]?.resetsAt ?? null
   const weekUsed = usedOf(r?.[USE_FIRST_WINDOW], now)
   const soon = weekReset !== null && weekReset > now && weekReset - now <= USE_FIRST_WITHIN_MS && weekUsed !== undefined && weekUsed < USE_FIRST_UNDER
   const inUse = input.inUse !== null && a.id === input.inUse
-  const standing: Standing = stale ? 'stale' : atLimit ? 'at-limit' : neverRead ? 'never-read' : soon ? 'use-first' : 'room'
+  const standing: Standing = judged.kind === 'stale' ? 'stale' : judged.kind === 'at-limit' ? 'at-limit' : judged.kind === 'unread' || neverRead ? 'never-read' : soon ? 'use-first' : 'room'
   const nickname = own(input.nicknames.names, a.id) ? (input.nicknames.names[a.id]?.name ?? null) : (a.nickname ?? null)
   const room = roomOf(a, now)
   return {
@@ -145,7 +178,7 @@ const rank = (a: Account, input: BoardInput, now: number): Ranked => {
       atLimit,
       neverRead,
       stale,
-      notReadSince: stale ? (last as number) : null,
+      notReadSince: judged.kind === 'stale' ? judged.since : null,
       cells,
     },
     standing,
