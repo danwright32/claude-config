@@ -442,10 +442,14 @@ const lineFault = (line: string): string | undefined => {
   if (unseen) return `character ${unseen.at} of it is ${unseen.code}, ${unseen.what}`
   for (const word of line.replaceAll('`', ' ').split(' ')) {
     const fault = shownFault(word)
-    if (fault !== undefined) return `in its word ${JSON.stringify(word)}, ${fault}`
+    if (fault !== undefined) return `in its word ${JSON.stringify(word)}, ${fault.replace(CODE_ADVICE, NO_CODE_HERE)}`
   }
   return undefined
 }
+// The dialog's check ends a fault of markup by saying to quote the text as code. No code span is
+// made out in a line judged here, so that advice would send the session to what is refused again.
+const CODE_ADVICE = /\. Code in backticks on one line is drawn as written, .*$/
+const NO_CODE_HERE = '. Reword it: in one sentence, text in backticks is judged like any other'
 
 // A character no text Dan reads may hold as it is: one he cannot see, and the three that every
 // markup lineFault refuses is written with.

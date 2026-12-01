@@ -1101,6 +1101,20 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect([asked, alone, shorter, none]).toEqual([27, 1, 2, 8])
   })
 
+  test('a reason refused in the one sentence for markup in backticks is said to need other words, never to be quoted in backticks, which that sentence does not read as code', () => {
+    const d = askOdd(ownFiles(12), 'the note on `<b>` belongs in the record')
+    expect('fault' in d && d.fault).toMatch(
+      /; and as one sentence in its word "<b>", it holds "<b>" at character 1, which a surface that draws HTML takes for a tag or a comment and does not draw\. Reword it: in one sentence, text in backticks is judged like any other$/,
+    )
+    expect('fault' in d && d.fault.includes('quote it that way')).toBe(false)
+    // Each kind of markup the check refuses ends in the same advice, and none of it is left in what is said of the sentence.
+    for (const reason of ['see `a](b)` for it', 'see `a]:b` for it', 'see `&amp;` for it']) {
+      const other = askOdd(ownFiles(12), reason)
+      const ofSentence = 'fault' in other ? (other.fault.split('; and as one sentence ')[1] ?? '') : ''
+      expect([ofSentence.includes('Code in backticks'), ofSentence.endsWith('. Reword it: in one sentence, text in backticks is judged like any other')]).toEqual([false, true])
+    }
+  })
+
   test('a cleanup question asked in no form says so with the way on: the files can be left as they are through leave_branch, for the branch their folder is on', () => {
     const d = cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: ownFiles(40), state: { on: 'main', exists: false }, recommend: 'Open it', reason: reasonOf(80) })
     expect('fault' in d && cleanupRefused(d, REAL.branch, { on: 'main', exists: false })).toBe(
