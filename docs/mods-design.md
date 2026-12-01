@@ -2454,8 +2454,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
     clipboard), and list items, numbered or bulleted, HTML or Markdown, that begin with something
     a person does at a screen (open, click, press, tap, paste, type, go to, select, choose, sign in, turn on and the
     like; never add, update or run, which lead Claude's own plans). A page is steps with two such
-    actions, or any two kinds of sign together; one sign alone is not, since a design mock has a
-    checkbox and a report may have a Copy beside a command. Measured with `signsOf` itself on
+    actions, or any two kinds of sign together; one of these signs alone is not, since a design
+    mock has a checkbox and a report may have a Copy beside a command. (One further sign is enough
+    alone since #1824, a numbered item that opens with a command: the next point.) Measured with `signsOf` itself on
     2026-10-27 over the 16 HTML pages this Mac's transcripts wrote (5 of them published) and a Regal
     edits page built from that skill's own fixture: both pages of steps for Dan (the mods live
     checks page, 14 ticks, 8 Copy signs, 6 actions; the Regal page, 2 ticks, 10 Copy signs) are

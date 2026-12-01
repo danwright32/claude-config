@@ -113,7 +113,7 @@ export const signsOf = (page: string): PageSigns => {
 /**
  * Whether the signs make a page of steps: two list items that each begin with a thing to do at a screen, any two of ticks,
  * Copy signs and such an item together, or a numbered list with an item that opens with an action or a command.
- * One sign alone is not: a design mock has a checkbox, a report a Copy beside a command, a requirements document a
+ * Less is not: a design mock has a checkbox, a report a Copy beside a command, a requirements document a
  * numbered list of facts, and a report a bulleted list of things it did.
  */
 export const isStepsPage = (s: PageSigns): boolean =>
