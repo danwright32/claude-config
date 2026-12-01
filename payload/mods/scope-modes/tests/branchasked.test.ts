@@ -1087,7 +1087,7 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(refused).toBeGreaterThan(100)
   })
 
-  test("a refusal's second number is never more than the characters the dialog still shows whole: text of 1,480 characters in 20 full rows leaves a reason 20, where its rows alone leave 45", () => {
+  test("a refusal's second number is never more than the characters the dialog still shows whole: text of 1,480 characters in 20 rows leaves a reason 20, where its rows alone leave 45", () => {
     // No question of the grid is this dense, so the limit is held on text made for it: 18 full rows and one of 94 characters.
     const dense = `${`${'x'.repeat(76)}\n`.repeat(18)}${'y'.repeat(94)}`
     expect([dense.length, rowsAt(dense)]).toEqual([1480, 20])
