@@ -728,7 +728,7 @@ o38="$(fire "$R38" "git push")"; c38=$?
 # and, since #1910, the key's, and nothing else.
 FAKEHOOKS="$TMPROOT/fakehooks"; mkdir -p "$FAKEHOOKS/lib"
 cp "$H" "$FAKEHOOKS/scanners-before-push.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$FAKEHOOKS/lib" push-scope.sh two-base-readings.shwhole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh || check "the install of the fake hooks' helpers" "the install refused"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$FAKEHOOKS/lib" push-scope.sh two-base-readings.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh || check "the install of the fake hooks' helpers" "the install refused"
 cat > "$FAKEHOOKS/lib/repo-files.sh" <<EOF
 #!/usr/bin/env bash
 case "\$1" in --uncommitted|--changed) echo "repo-files: git could not list the files under \$2 that are not committed." >&2; exit 1 ;; esac
@@ -2289,7 +2289,7 @@ treefire "$R1910e" "git push" >/dev/null
 nokey_hooks(){   # $1 = folder  $2 = the one thing missing: listing (the listings of what is not committed fail), pidlock or recorded (that lock library is absent), or state (nothing; the state folder is made bad by the caller)
   mkdir -p "$1/lib"
   cp "$H" "$1/scanners-before-push.sh"
-  python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$1/lib" push-scope.sh two-base-readings.shload-average.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js pid-lock.sh recorded-pid.sh repo-files.sh push-changes.sh suite-arms-check.sh || check "the install of the nokey hooks' helpers" "the install refused"
+  python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$1/lib" push-scope.sh two-base-readings.sh load-average.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js pid-lock.sh recorded-pid.sh repo-files.sh push-changes.sh suite-arms-check.sh || check "the install of the nokey hooks' helpers" "the install refused"
   # The one library this case is missing, removed on purpose after the install.
   [ "$2" = pidlock ] && rm -f "$1/lib/pid-lock.sh"
   [ "$2" = recorded ] && rm -f "$1/lib/recorded-pid.sh"
@@ -2574,7 +2574,7 @@ out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RC2" "git push" "$WN_BROKEN")"; rc=$?
 # A copy of the gate without the library that reads the messages is no push with clean messages.
 WN_NOLIB="$TMPROOT/wn-nolib-hooks"; mkdir -p "$WN_NOLIB/lib"
 cp "$H" "$WN_NOLIB/scanners-before-push.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WN_NOLIB/lib" push-scope.sh two-base-readings.shwhole-number.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WN_NOLIB/lib" push-scope.sh two-base-readings.sh whole-number.sh >/dev/null \
   || check "#2204 push-scope.sh and whole-number.sh could be installed with what they source" "the install refused"
 out="$(FIRE_NEVER_PUSHED=1 H="$WN_NOLIB/scanners-before-push.sh" wn_fire "$RC2" "git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "wn-nolib-hooks/lib/work-names-messages.sh, which reads the messages" <<< "$out" \
@@ -2750,7 +2750,7 @@ out="$(PATH="$DL_GITFAIL:$PATH" wn_fire "$RD" "git push -u origin list-fails")";
 # suite nobody judged.
 DL_NOLIB="$TMPROOT/dl-nolib-hooks"; mkdir -p "$DL_NOLIB/lib"
 cp "$H" "$DL_NOLIB/scanners-before-push.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DL_NOLIB/lib" push-scope.sh two-base-readings.shwhole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DL_NOLIB/lib" push-scope.sh two-base-readings.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh >/dev/null \
   || check "#2330 the gate's other libraries could be installed for the missing check case" "the install refused"
 rm -f "$DL_NOLIB/lib/suite-arms-check.sh"
 dl_branch docs
