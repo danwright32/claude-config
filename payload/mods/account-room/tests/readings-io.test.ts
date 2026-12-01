@@ -21,7 +21,7 @@ const refused = (status: number, text: string): Run => ({ exitCode: 1, stdout: J
 const OFFLINE: Run = { exitCode: 1, stdout: '', stderr: 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n' }
 const LOGGED_OUT: Run = { exitCode: 4, stdout: '', stderr: 'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n' }
 
-const mac = (name: string): MacFile => ({ v: 1, mac: name, accounts: {} })
+const mac = (name: string): MacFile => ({ v: 2, mac: name, accounts: {} })
 const fileAnswer = (path: string, text: string, sha: string) => ok({ type: 'file', name: path.split('/').pop(), path, encoding: 'base64', content: toBase64(text), sha })
 
 type Call = { method: string; path: string; timeoutMs: number; at: number; sha?: string }
