@@ -1430,19 +1430,25 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   backslash, as git's letter or the octal of its UTF-8 bytes, with `<`, `]` and `&` among
   them, since every markup the check refuses is written with one of those three. So
   `"notes\ndraft.md"`, `"docs/\074b>.md"` and
-  `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`. The escape was chosen over a plain
+  `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`. Two more kinds of name are quoted,
+  as `git status` quotes them. One holds a double quote or a backslash, the two characters the
+  quoted form is written with: left as it is, a file named `"notes\ndraft.md"`, its quotes part
+  of the name, would be shown exactly as the file with a line break is, and it reads
+  `"\"notes\\ndraft.md\""`. The other has a plain space at its start or its end, or is nothing
+  else, and nobody could see where it starts or ends in a list (`"trail.md "`). The escape was chosen over a plain
   space with a mark on the name: two files whose names differ only in the kind of space would
   read as one, and his answer is recorded against real names. Both forms show such a name the
-  same way and say once what a name in double quotes is, and both are judged by the same
+  same way and say once what a name in double quotes is (in a second wording, `SPACED_NOTE`,
+  where a file's name has a space at an end, which no backslash is written for), and both are judged by the same
   checks as before, on the text with the name quoted. A name he reads as written is shown as
   it is. `opens` holds the real names. The quoted form is longer, and the sentence about it is
-  128 characters: with one such name among ordinary ones the lines take a reason of 80 up to 7
+  128 characters (183 in its second wording): with one such name among ordinary ones the lines take a reason of 80 up to 7
   or 8 files in the main folder, and the sentence holds 35 or 36 files, where ordinary names
   give 9 and 38. At those few counts main's raw sentence is within the cut and this one is
   past it, and the rule of length is the one for any name: a shorter reason, then the
   refusal. `leave_branch` and the pull request question are as they were: a file whose name
-  they cannot show is counted, and a line break in a name stands as it is. Past the cut with the reason alone (40 files with any reason;
-  at 39 a reason of 80 must be cut to 47) it is not asked, since the dialog would cut it and the record would hold
+  they cannot show is counted, and a line break in a name stands as it is. Past the cut with the reason alone (with the repository's own names: not asked from 40 files,
+  and at 39 only with a shorter reason) it is not asked, since the dialog would cut it and the record would hold
   names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
   where his "Leave it as it is" leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
   folder's files only by the branch the folder is on, so on a detached head, or where that
