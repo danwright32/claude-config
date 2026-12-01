@@ -724,8 +724,11 @@ suite_seconds(){   # suite_seconds <suite path> -> whole seconds (the ranked fig
 # one that takes a fraction of a second reads 0 or 1 by where a second boundary falls, and every run
 # writes the record the next run sorts by: two such suites would trade places from run to run. 0 and
 # 1 are the same reading and compare equal; 2 needs more than a whole second of running and is a real
-# difference. Equal figures go by file size, then by path, so an unchanged tree launches the same way
-# every time. The check naming a wrong lead compares through this too, so it agrees with the order.
+# difference. Equal figures go by file size, then by path, so suites that each take under a second
+# launch the same way every time. A suite taking between one and two seconds is not held: it reads 1
+# or 2, so it ties with those suites on one run and leads them on the next, and only a figure that
+# itself held still across runs could stop that. The check naming a wrong lead compares through this
+# too, so it agrees with the order.
 rank_key(){   # rank_key <whole seconds> -> sets _rank_key
   _rank_key="$1"
   [ "$1" -gt 1 ] || _rank_key=0
