@@ -24,7 +24,7 @@
     "fixture": "limit-with-no-figure-yet.json"
   },
   "an account with no such limit": {
-    "notProduced": "needs the Fable window, which the readings do not carry until phase 2 adds it"
+    "notProduced": "a reading cannot say yet that a plan has no such limit, so a Fable week with no figure is on the board as a limit with no figure yet"
   },
   "not read for 8 days": {
     "fixture": "not-read-for-8-days.json"

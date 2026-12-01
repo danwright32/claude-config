@@ -98,6 +98,44 @@ test('a loop first heard of mid turn by a later step ends a request nobody saw g
   expect(loopEnded(l, 'main', 2_000).take).toEqual({ since: 7, at: 1_000 })
 })
 
+test('a reply row stored after its loop ended is of a reply already whole: it holds no other loop up, and the loop saves again on its next turn', () => {
+  // A subagent's request is under way when main ends and a row of main's last reply is stored late.
+  let l = ahead(noLoops(), 'agent-a', 500, 7, true)
+  l = ahead(l, 'main', 1_000, 7, true)
+  l = loopEnded(l, 'main', 2_000).loops
+  l = replyArrived(l, 'main', 2_100)
+  expect(loopEnded(l, 'agent-a', 3_000).take).toEqual({ since: 7, at: 500 })
+  // No request of main's is under way, so nothing is held for it.
+  expect(Object.keys(l.ready)).toEqual(['agent-a'])
+  // A request another loop sends after the late row is asked about too.
+  let after = loopEnded(l, 'agent-a', 3_000).loops
+  after = ahead(after, 'agent-b', 3_500, 7, true)
+  expect(loopEnded(after, 'agent-b', 4_000).take).toEqual({ since: 7, at: 3_500 })
+  // And main's own next turn is asked about from its first request.
+  const again = ahead(l, 'main', 5_000, 8, true)
+  expect(loopEnded(again, 'main', 6_000).take).toEqual({ since: 8, at: 5_000 })
+})
+
+test('only an end this build heard vouches for a late row: a loop never heard of, one that has stepped since, and one ended over 15 minutes ago are held as before (R25)', () => {
+  // Never heard of: its request went before this build was loaded.
+  let l = ahead(noLoops(), 'main', 1_000, 7, true)
+  l = replyArrived(l, 'agent-b', 1_500)
+  expect(Object.keys(l.ready).sort()).toEqual(['agent-b', 'main'])
+  // Ended, then a tool result stored with no turn start: a request nobody saw go, as for any loop.
+  let m = ahead(noLoops(), 'main', 1_000, 7, true)
+  m = loopEnded(ahead(m, 'agent-a', 1_200, 7, true), 'agent-a', 1_400).loops
+  m = requestAhead(m, 'agent-a', 1_600, false).loops
+  expect(loopEnded(m, 'main', 2_000).take).toBeUndefined()
+  // Ended long enough ago to be forgotten: a row then is of a loop not heard of.
+  let n = loopEnded(ahead(noLoops(), 'main', 1_000, 7, true), 'main', 2_000).loops
+  n = replyArrived(expire(n, 2_000 + STALE_MS + 1), 'main', 2_000 + STALE_MS + 2)
+  expect(Object.keys(n.ready)).toEqual(['main'])
+  // A row of the turn that follows an end is of a request under way, and keeps it alive.
+  let o = loopEnded(ahead(noLoops(), 'main', 1_000, 7, true), 'main', 2_000).loops
+  o = replyArrived(ahead(o, 'main', 3_000, 7, true), 'main', 10 * MIN)
+  expect(o.ready.main?.heardAt).toBe(10 * MIN)
+})
+
 test('a loop silent for 15 minutes is taken as over, so one that never ends cannot hold the session up for good', () => {
   expect(STALE_MS).toBe(15 * MIN)
   let l = ahead(noLoops(), 'agent-a', 1_000, 7, true)
@@ -122,7 +160,8 @@ const rng = (seed: number) => {
   }
 }
 
-// R25's holder. A random session: loops start, send requests, hear rows and end in any order; the
+// R25's holder. A random session: loops start, send requests, hear rows and end in any order, a row
+// of an ended loop is stored late, and an ended loop starts another turn; the
 // account is seen to change at any point; each request's limits land at any point between its going
 // out and its loop's next step, or never (a request refused, cut off, or answered without limits);
 // and the limits held when a request went reach the mod late, or never. Not modeled, because no
@@ -141,6 +180,8 @@ test('R25 model: whenever a step finds the limits changed, they came from a requ
     type Flight = { era: number; landed: boolean; heard: boolean }
     const flights = new Map<string, Flight>()
     const owed: { loop: string; tick: number }[] = []
+    // Loops whose turn has ended: a row of one may still be stored, and it may start another turn.
+    const over: string[] = []
     const trail: string[] = []
     const check = (step: string, take: Take<number | null> | undefined) => {
       if (!take) return
@@ -155,8 +196,9 @@ test('R25 model: whenever a step finds the limits changed, they came from a requ
       const inFlight = [...flights.keys()]
       const roll = r()
       if (roll < 0.15) {
-        const loop = `loop-${ids++}`
-        if (r() < 0.2) {
+        const back = over.length > 0 && r() < 0.3
+        const loop = back ? (over.splice(Math.floor(r() * over.length), 1)[0] as string) : `loop-${ids++}`
+        if (!back && r() < 0.2) {
           // Under way before this build was loaded: nothing is heard until its first row or step.
           send(loop, false)
           trail.push(`${now} unheard ${loop}`)
@@ -176,6 +218,10 @@ test('R25 model: whenever a step finds the limits changed, they came from a requ
         const o = owed.splice(Math.floor(r() * owed.length), 1)[0] as { loop: string; tick: number }
         l = holding(l, o.loop, o.tick, held?.id ?? null)
         trail.push(`${now} told ${o.loop}`)
+      } else if (roll >= 0.45 && roll < 0.5 && over.length) {
+        const loop = pick(over)
+        l = replyArrived(l, loop, now)
+        trail.push(`${now} late row ${loop}`)
       } else if (!inFlight.length) {
         continue
       } else if (roll < 0.6) {
@@ -204,6 +250,7 @@ test('R25 model: whenever a step finds the limits changed, they came from a requ
         check(`end ${loop}`, s.take)
         l = s.loops
         flights.delete(loop)
+        over.push(loop)
         trail.push(`${now} end ${loop}`)
       }
     }
