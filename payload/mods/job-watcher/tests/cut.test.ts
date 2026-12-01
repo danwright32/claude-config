@@ -378,6 +378,44 @@ test("#3655: a hook cut once whose next stop it can judge refuses that stop for 
   await third.finish()
 })
 
+test('#3655: a subagent refused once for a failed check whose next stop the hook judges clean is let go by the hook, and that ends the run: a later failed stop is refused as a first', async ($, on) => {
+  const w = stops(on)
+  expect((await failed(w, 'a1')).block).toBe(STOP_CUT)
+  expect((await judged($, 'a1', [])).block).toBeUndefined()
+  expect(w.beneath).toBe(1)
+  expect((await failed(w, 'a1')).block).toBe(STOP_CUT)
+  expect(w.notices()).toEqual([])
+})
+
+// What each catch does with `next.called`, asked of the catch as registered: a stop or a prompt the
+// hook had already passed on when it failed was let through by the hook's own judgement, so the
+// catch passes it on again and answers what is beneath, and refuses nothing.
+const passedOn = (answer: unknown, called: boolean) => {
+  const next = Object.assign(
+    async () => {
+      next.times += 1
+      return answer
+    },
+    { called, times: 0, error: { kind: 'timeout' } },
+  )
+  return next
+}
+
+test('#3655: a stop the hook had passed on when it failed is passed on again by its catch, never refused and never recorded', async ($, on) => {
+  const w = stops(on)
+  const { caught } = registered('classic.SubagentStop')
+  const next = passedOn({ beneath: 'its answer' }, true)
+  expect(await caught(w.$, { hook_event_name: 'SubagentStop', agent_id: 'a1' }, next)).toEqual({ beneath: 'its answer' })
+  expect(next.times).toBe(1)
+  expect(w.notices()).toEqual([])
+  // Nothing was recorded against the agent, so its next failed stop is refused as a first.
+  expect((await failed(w, 'a1')).block).toBe(STOP_CUT)
+  // The same catch, for a stop the hook had not passed on, refuses and passes nothing on.
+  const unanswered = passedOn({}, false)
+  expect(((await caught(w.$, { hook_event_name: 'SubagentStop', agent_id: 'a2' }, unanswered)) as Stopped).block).toBe(stopCutWords('it ran out of time'))
+  expect(unanswered.times).toBe(0)
+})
+
 test('#3655: a failed stop that cannot be recorded goes ahead and is said, since a refusal that cannot be counted could hold the agent for good', async ($, on) => {
   const w = stops(on)
   w.unwritable = true
@@ -449,4 +487,17 @@ test("#3655: the denial stands when the catch's own line to the debug log throws
     throw new Error('the debug log is unavailable')
   }
   expect((await cutPrompt('Bash', { command: HUNG_COMMIT }, 'a1', brokenLog)).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT })
+})
+
+test('#3655: a prompt the hook had passed on when it failed is passed on again by its catch, never denied, though it is of the kind the catch denies', async () => {
+  const { caught } = registered('classic.PermissionRequest')
+  const asked = { hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: HUNG_COMMIT }, agent_id: 'a1' }
+  const $ = { ui: { log: quietLog } }
+  const next = passedOn({ beneath: 'its answer' }, true)
+  expect(await caught($, asked, next)).toEqual({ beneath: 'its answer' })
+  expect(next.times).toBe(1)
+  // The same catch, for the same prompt not passed on, denies it and passes nothing on.
+  const unanswered = passedOn({}, false)
+  expect(((await caught($, asked, unanswered)) as Asked).decision).toEqual({ behavior: 'deny', message: PROMPT_CUT.replace('(it failed)', '(it ran out of time)') })
+  expect(unanswered.times).toBe(0)
 })
