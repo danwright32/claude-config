@@ -149,11 +149,12 @@ order_n4="$(near_zero_run 3 1 0 2 1 0)"
 [ "$order_n4" = "test-lead.sh test-runnerup.sh test-q3.sh test-q1.sh test-q2.sh test-q4.sh test-q5.sh" ] \
   && check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" ok \
   || check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" "order was '$order_n4'"
-# And a real change of cost at the top still reorders: runner up recorded slower than the lead.
-order_n5="$(near_zero_run 9 0 0 0 0 0)"
-[ "$order_n5" = "test-runnerup.sh test-lead.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-q5.sh" ] \
-  && check "#3674 a runner up recorded slower than the lead launches first" ok \
-  || check "#3674 a runner up recorded slower than the lead launches first" "order was '$order_n5'"
+# And a real change of cost reorders the top: the last of them by name, and among the smallest
+# files, recorded at 9 seconds leads the run.
+order_n5="$(near_zero_run 3 0 0 0 0 9)"
+[ "$order_n5" = "test-q5.sh test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh" ] \
+  && check "#3674 a suite whose record rises to 9 seconds launches first" ok \
+  || check "#3674 a suite whose record rises to 9 seconds launches first" "order was '$order_n5'"
 
 # The check naming a wrong lead compares at the same resolution as the launch order, or it names a
 # correct lead as wrong whenever another suite read 1 against its 0. `q1` is the larger file, so it
