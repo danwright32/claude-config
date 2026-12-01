@@ -6830,7 +6830,14 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return unread
             if more != words:
                 rest = (d, depth, shell_hint, lang, inline, held_code, actor, True)
-                return self.every_file(words, *rest) or self.every_file(more, *rest)
+                reason = self.every_file(words, *rest) or self.every_file(more, *rest)
+                # And once more for each later match of a pattern after <, as the one file fed on
+                # the input (fed_patterned in lib/program-runs.py, claude-config#3600).
+                for fed in () if reason else self.fed_patterned(words, d, bool(actor), bool(inline or actor)):
+                    reason = self.every_file(fed, *rest)
+                    if reason:
+                        break
+                return reason
         # A word that starts with a dash and names a file, where the program reads no option of its
         # own, is that file (dash_named in lib/program-runs.py, claude-config#3600): the words are
         # read with ./ in front of each, and then as written below, so this can only refuse more.

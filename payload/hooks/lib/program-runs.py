@@ -133,6 +133,8 @@ NATIVE_FILES = 2000
 
 # The longest word read as the name of a file that starts with a dash (dash_file).
 DASH_NAME_MAX = 1024
+# A redirection that feeds a program a file on its input (`<`, `0<`), with or without the name glued on.
+FEEDS = re.compile(r"0?<(?![<>&])")
 # A word that may be a file pattern (claude-config#3251), how many files one pattern is expanded to,
 # and how many directory entries its walk looks at. Past either the pattern is unread: refused where
 # typed, left alone in a script on disk.
@@ -1237,6 +1239,23 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
                 out.extend(got or [w])
             return out, None
 
+        def feeds_next(self, word):
+            """Whether word is a redirection that feeds the program the file the next word names."""
+            m = self.sw.REDIRECT_WORD.match(word)
+            return bool(m and not m.group(1) and FEEDS.match(word))
+
+        def fed_patterned(self, words, d, runner, arguments):
+            """words once for each match, after the first, of a pattern that follows `<`, with
+            that match alone in the pattern's place. zsh feeds the program every match in turn
+            (measured with stand in scripts: `bash < -?.sh` ran each file the pattern names),
+            and once a pattern is filled in only its first match stands where a fed file is
+            looked for: the rest read as the program's options or arguments. So each later
+            match is read as the one file fed, which the first already is."""
+            for i, w in enumerate(words[1:], 1):
+                if PATTERN_CHARS.search(w) and self.feeds_next(words[i - 1]):
+                    for found in self.patterned([words[0], words[i - 1], w], d, runner, arguments)[0][3:]:
+                        yield words[:i] + [found] + words[i + 1:]
+
         # ---- A file whose name starts with a dash (#3600) -----------------------------------------
         #
         # Measured on main at e4cf5e9919 on 2026-11-25, with stand in scripts that only wrote a
@@ -1296,7 +1315,7 @@ def make(marker, judged_by_name, pkg_dir_opts=(), max_depth=3):
             for i, w in enumerate(words[1:], 1):
                 m = self.sw.REDIRECT_WORD.match(w)
                 if m:
-                    feeds = bool(re.match(r"0?<(?![<>&])", w))
+                    feeds = bool(FEEDS.match(w))
                     if feeds and m.group(1):
                         yield i, m.start(1), True
                     fed = feeds and not m.group(1)

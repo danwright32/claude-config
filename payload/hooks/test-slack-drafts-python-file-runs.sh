@@ -1336,6 +1336,39 @@ cp "$IP/calm.sh" "$H/subcalm3600/-go.sh"
 h_pair "that pattern sourced in a folder the command moves to" "cd sub3600 && source -g*.sh" "cd subcalm3600 && source -g*.sh"
 h_run "source '-send*.sh'"
 allowed "#3600 that sourced pattern in quotes, which the shell hands on as written, names no file and passes"
+# zsh feeds a program every file a pattern after < matches, one after the other (measured with
+# stand in scripts; bash stops at more than one match), so each match is read, wherever among them
+# the file that posts stands.
+mkdir -p "$H/fed2a3600" "$H/fed2b3600" "$H/fed2calm3600" "$H/fed3a3600" "$H/fed3b3600" "$H/fed3c3600" "$H/fed3calm3600"
+for f in fed2a3600/-a fed2b3600/-b fed3a3600/-a fed3b3600/-b fed3c3600/-c; do
+  cp "$IP/post.sh" "$H/$f.sh"
+done
+for f in fed2a3600/-b fed2b3600/-a fed2calm3600/-a fed2calm3600/-b fed3a3600/-b fed3a3600/-c fed3b3600/-a \
+    fed3b3600/-c fed3c3600/-a fed3c3600/-b fed3calm3600/-a fed3calm3600/-b fed3calm3600/-c; do
+  cp "$IP/calm.sh" "$H/$f.sh"
+done
+h_pair "a dash named pattern fed on a shell's input that matches two files, the first of which posts" "cd fed2a3600 && bash < -?.sh" "cd fed2calm3600 && bash < -?.sh"
+h_pair "that fed pattern where the second of two matches posts" "cd fed2b3600 && bash < -?.sh" "cd fed2calm3600 && bash < -?.sh"
+h_pair "a fed pattern that matches three files, the first of which posts" "cd fed3a3600 && bash < -?.sh" "cd fed3calm3600 && bash < -?.sh"
+h_pair "that fed pattern where the middle match of three posts" "cd fed3b3600 && bash < -?.sh" "cd fed3calm3600 && bash < -?.sh"
+h_pair "that fed pattern where the last match of three posts" "cd fed3c3600 && bash < -?.sh" "cd fed3calm3600 && bash < -?.sh"
+h_pair "the fed pattern spelled with a bracket" "cd fed2b3600 && bash < -[ab].sh" "cd fed2calm3600 && bash < -[ab].sh"
+h_pair "the fed pattern spelled with braces" "cd fed2b3600 && bash < -{a,b}.sh" "cd fed2calm3600 && bash < -{a,b}.sh"
+h_pair "the fed pattern spelled with a star, handed to zsh" "cd fed3c3600 && zsh < -*.sh" "cd fed3calm3600 && zsh < -*.sh"
+h_pair "the fed pattern handed to sh" "cd fed2b3600 && sh < -?.sh" "cd fed2calm3600 && sh < -?.sh"
+h_pair "the fed pattern after 0<" "cd fed3b3600 && bash 0< -?.sh" "cd fed3calm3600 && bash 0< -?.sh"
+# With no dash in the names, the first match was read as fed and the second as the script, so a
+# third was an argument and went unread.
+mkdir -p "$H/fed3n3600" "$H/fed3ncalm3600"
+cp "$IP/calm.sh" "$H/fed3n3600/a.sh"
+cp "$IP/calm.sh" "$H/fed3n3600/b.sh"
+cp "$IP/post.sh" "$H/fed3n3600/c.sh"
+for f in a b c; do
+  cp "$IP/calm.sh" "$H/fed3ncalm3600/$f.sh"
+done
+h_pair "a fed pattern with no dash in it, where the last match of three posts" "cd fed3n3600 && bash < ?.sh" "cd fed3ncalm3600 && bash < ?.sh"
+h_run "cd fed3n3600 && wc -l < ?.sh"
+allowed "#3600 that pattern fed to a program that runs nothing from its input passes"
 
 # A refusal claims a post only where the gate saw the command run what posts. python3 runs the file
 # PYTHONSTARTUP names only when it is given -i and nothing to run, and imports a warning class's
