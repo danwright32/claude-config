@@ -11298,7 +11298,9 @@ exactly as the newest commit it shares with that branch does (`git merge-base`, 
 ahead of the remote's, is still asked about everything it holds beyond the default branch, and each
 skip is written to the guard's log; a cherry-pick, a revert, a switch, a checkout, a hard reset and
 a stash are asked as before whatever commit they name, and so is a merge where the checkout records
-no default branch, never fetched it, stands on a detached head, or git cannot answer;
+no default branch, never fetched it, stands on a detached head, or git cannot answer (a merge held
+on a detached head is told to run on a throwaway named branch, `git switch -c <name>`, where the
+guard can tell what the default branch holds, #3932);
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:
@@ -12508,18 +12510,28 @@ asks mod-kit's screen first, so a handoff carrying a secret is never written.
 
 </td><td>
 
-Records every 5 hour and weekly reading a session receives (the engine's `session.measure`, the one
-recorder: the status bar reads its figures from the status line JSON and records nothing) under the
-account and org the session is on (read at its start, then moved by each login mod-kit raises: a
-`/login` in the session, or one made elsewhere and seen at the next prompt or re-read of the
-context, #1202, #1235), keyed by a hash of their ids, off the measurement's own path. Each Mac
+Records the 5 hour and weekly figures a session's replies report (the one recorder: the status bar
+reads its figures from the status line JSON and records nothing) under the account and org that
+reply was sent to, keyed by a hash of their ids (#3979). Claude Code holds one set of limits for
+the whole process and a reply names no account, so the mod reads those limits at each step of a
+turn (its start, each tool result, its end) and files them only when they were seen to change since
+that loop's last request went, every request under way was sent after the mod last saw the account
+change (a `/login` in the session, or one made elsewhere and seen at the next prompt or re-read of
+the context, #1202, #1235), and the login file still names the same account; otherwise nothing is
+filed (`hooks/replies.ts`). A figure is dated by when its request went. A loop silent for 15 minutes
+is taken as over. Each Mac
 writes only its own file, `readings/<LocalHostName>.json` in a private GitHub repository (the
 `readingsRepo` setting, default `danwright32/account-room-readings`, through `gh api` over the
 file's sha so a stale write is refused, never forced), and only when a figure the card shows moved
 or its newest reading is over 10 minutes old; it reads every Mac's only while the card is up,
-keeping a good read for a minute, and keeps the newest figure per account and window, judged by the
-figures rather than when a session read them: a later reset time wins, then within one window the
-higher use, the read time breaking only an exact tie (#848). gh must be logged in on each Mac to an
+keeping a good read for a minute, and keeps one figure per account and window: the one read later,
+whatever the figures say, and only two read at the same instant are judged by what they hold (the
+later reset, then the higher use; #3979, replacing #848). The readings file is version 2. A version
+1 file holds figures filed by the old rules, so it is read as its accounts without their figures,
+and this Mac's own is rewritten once as version 2. The build before this one cannot read a version
+2 file: a session still running it on a Mac whose file has moved says once that it cannot save, and
+a Mac not yet updated names the updated Mac's readings as unavailable, until it updates. gh must be
+logged in on each Mac to an
 account that can see the repository. Whatever GitHub could not give (a file, the whole folder, this
 Mac's own save) is named in the card in gh's words, never dropped. At 95% on the 5 hour limit or 90%
 weekly, a boxed card in the band names the account with the most weekly room among those with more
