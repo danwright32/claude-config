@@ -5212,6 +5212,11 @@ file of its own because the merge helper sources `lib/push-scope.sh` and judges 
 drafts gate reads everything the helper sources, within a budget of steps, each time a session runs
 it, and `test-two-base-readings.sh` fails if anything the helper sources names that file or calls
 into it, or if a hook that uses it does not source it.
+With that file missing, unreadable, empty or cut short, every gate that uses it refuses a push and
+names the file (`Reinstall the hooks with claude-sync pull`), passes a command that is not a push,
+and still honors its own override, read from the command's text. That includes the test gate, the
+simplify gate and the public assets check, which let a push through, saying so, when the library
+they cannot load is `lib/push-scope.sh` (#735).
 A hook that only advises says so in that call (`ps_base_readings "$payload" 30 . advice`, as
 `lessons-advisory.sh` does). Where a reading cannot be made (the time limit spent, a run stopped,
 no working folder) a gate refuses the push, and such a hook gives no advice, says so in one line

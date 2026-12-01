@@ -210,6 +210,16 @@ declare_gate(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
   declare_gate check-gh-watch-interval.sh    "gh run watch 5"               "allow0 #1912"
   declare_gate check-gh-view-comments.sh     "gh issue view 5 --comments"   "allow0 #1912"
 } > "$WORK/table"
+# A gate that lets a call through with a library gone (allow0 above) still refuses with one of
+# these gone, and then reads the override named here from the command's text: without
+# lib/two-base-readings.sh a push would be judged under one reading of its base alone (#3906).
+declare_refused(){ printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
+{
+  declare_refused require-tests-before-push.sh two-base-readings.sh SKIP_TEST_CHECK
+  declare_refused simplify-before-push.sh      two-base-readings.sh SKIP_SIMPLIFY_CHECK
+  declare_refused check-public-assets.sh       two-base-readings.sh SKIP_ASSET_CHECK
+} > "$WORK/refused"
+: > "$WORK/refused-run"
 
 payload_for(){ # payload_for <command> <cwd>
   python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2], "session_id": "s"}))' "$1" "$2"
@@ -452,8 +462,14 @@ for g in $(cat "$WORK/needing"); do
     cp "$DIR/$g" "$T/$g"
     cp -R "$DIR/lib" "$T/lib"
     rm -f "$T/lib/$lib"
+    lib_want="$want"; lib_override="$override"
+    refused="$(awk -F '\t' -v g="$g" -v l="$lib" '$1 == g && $2 == l { print $3 }' "$WORK/refused")"
+    if [ -n "$refused" ]; then
+      lib_want=2; lib_override="$refused"
+      printf '%s\t%s\n' "$g" "$lib" >> "$WORK/refused-run"
+    fi
     run_gate "$T/$g" "$judged" "$T/repo"
-    if [ "$RC" -eq "$want" ]; then ok; else bad "$g with lib/$lib missing: '$judged' should exit $want, exited $RC, said: ${OUT:0:200}"; fi
+    if [ "$RC" -eq "$lib_want" ]; then ok; else bad "$g with lib/$lib missing: '$judged' should exit $lib_want, exited $RC, said: ${OUT:0:200}"; fi
     # The refusal it records lands in this run's own HOME, never in the Mac's real record of wrapped
     # command refusals, which a direct run of this suite used to fill with these fixtures (#2126).
     if [ "$g" = check-wrapped-commands.sh ]; then
@@ -469,15 +485,22 @@ for g in $(cat "$WORK/needing"); do
       case "$OUT" in *"$d"*) named=1 ;; esac
     done
     [ "$named" -eq 1 ] && ok || bad "$g with lib/$lib missing: the message should name the library that did not load, said: ${OUT:0:200}"
-    [ "$want" -eq 2 ] || continue
+    [ "$lib_want" -eq 2 ] || continue
     run_gate "$T/$g" "ls -la" "$T/repo"
     if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: a command it does not judge should pass, exited $RC, said: ${OUT:0:200}"; fi
-    if [ "$override" != "-" ]; then
-      run_gate "$T/$g" "$override=1 $judged" "$T/repo"
-      if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: its override $override=1 should still pass the command, exited $RC, said: ${OUT:0:200}"; fi
+    if [ "$lib_override" != "-" ]; then
+      run_gate "$T/$g" "$lib_override=1 $judged" "$T/repo"
+      if [ "$RC" -eq 0 ]; then ok; else bad "$g with lib/$lib missing: its override $lib_override=1 should still pass the command, exited $RC, said: ${OUT:0:200}"; fi
     fi
   done
 done
+# Every pair named as refused was run above, so one whose gate no longer loads that library is not
+# left in the table as if it were still held.
+while IFS=$'\t' read -r g lib _; do
+  [ -n "$g" ] || continue
+  if grep -q -x -F "$g"$'\t'"$lib" "$WORK/refused-run"; then ok
+  else bad "$g is named as refusing with lib/$lib missing, and the run above never took that library away from it: the gate no longer loads it as a library it needs, or is no longer found by the scan $LIBRARY_SCAN"; fi
+done < "$WORK/refused"
 
 # ---------------------------------------------------------------------------
 echo "every python3 reader of stdin reads what jq reads (claude-config#1900)"

@@ -39,6 +39,9 @@
 # before #1998 that alone refused the push, so failing open there would loosen the gate. And the
 # first call refuses when too little time is left to start it, or when it runs to a timeout the
 # deadline shortened (#2249): the hook used to be killed there, which refused with no reason.
+# A third refuses before anything is judged: a push is refused, naming the file, when
+# lib/two-base-readings.sh cannot be loaded whole, since the push would be judged under one reading
+# of its base alone (#3906).
 #
 # Every push it reaches is recorded, override included, in the ledger the simplify gate writes too
 # (claude-config#1075, #1077): lib/push-gate-report.py reads it.
@@ -134,7 +137,17 @@ HOOK_DIR="$TG_DIR"
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
 # shellcheck source=lib/two-base-readings.sh
-{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || fail_open "shared two-base-readings library missing"
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # This one library refuses where the others here allow: without it a push whose base reads two
+  # ways would be judged under one reading alone, with nothing said. The command is read from its
+  # raw text, as the gates that refuse for any library read it: one naming a push is refused,
+  # naming the file, and any other passes.
+  if declare -F ps_read_payload >/dev/null; then payload="$(ps_read_payload)"; else payload="$(cat)"; fi
+  case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: require-tests-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_TEST_CHECK=1 <the same command>" >&2
+  exit 2
+}
 # is_test / is_source: the file classifier, shared with simplify-before-push.sh so the two gates
 # cannot drift over what counts as source (L263). It moved to the lib verbatim from here.
 # shellcheck source=lib/source-class.sh

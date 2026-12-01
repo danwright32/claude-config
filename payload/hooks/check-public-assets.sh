@@ -47,6 +47,9 @@
 #                  (lib/hook-notice.sh, #1912), the same shape require-tests-before-push.sh uses. It
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
+#   lib/two-base-readings.sh could not be loaded whole
+#                  exit 2 on a push, naming the file: the push would be judged under one reading
+#                  of its base alone (claude-config#3906). Any other command passes.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
@@ -69,7 +72,17 @@ did_not_run() {
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
 # shellcheck source=lib/two-base-readings.sh
-{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || did_not_run "shared two-base-readings library missing"
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # This one library refuses where the one above allows: without it a push whose base reads two
+  # ways would be judged under one reading alone, with nothing said. The command is read from its
+  # raw text, as the gates that refuse for any library read it: one naming a push is refused,
+  # naming the file, and any other passes.
+  if declare -F ps_read_payload >/dev/null; then payload="$(ps_read_payload)"; else payload="$(cat)"; fi
+  case "$payload" in *SKIP_ASSET_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: check-public-assets.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_ASSET_CHECK=1 <the same command>" >&2
+  exit 2
+}
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's

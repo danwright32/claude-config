@@ -566,6 +566,46 @@ STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W" "git pus
 if grep -q '"symbol"' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not ask an unused finding for its symbol"; fi
 if grep -qi 'lines the diff does not show' "$ARGS_FILE" 2>/dev/null; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #1722 the rubric does not tell the judge the diff is not the whole file"; fi
 
+# With lib/two-base-readings.sh missing or damaged the gate refuses a push, naming the file,
+# whatever its judge would say, and passes any other command in silence (claude-config#3906). The
+# control is the same copy of the gate with the file whole, where the judge's answer is the gate's.
+. "$DIR/lib/broken-readings-fixture.sh"
+REAL_HOOK="$HOOK"
+W_REFUSED="$(mk_repo)"; seed_source "$W_REFUSED"
+W_ALLOWED="$(mk_repo)"; seed_source "$W_ALLOWED"
+for state in whole $BRF_BROKEN; do
+  HOOK="$(brf_copy "$DIR" simplify-before-push.sh "$state" "$TMPROOT/brf")"; made=$?
+  if [ "$made" -eq 3 ]; then echo "SUITE-PART-UNMEASURED #3906 two readings file $state: this machine cannot hold the state (the file is still read with no permission to), so its rows were not run"; continue; fi
+  if [ "$made" -ne 0 ]; then fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: fixture: the state could not be made"; continue; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-brf-$state"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W_REFUSED" "git push"
+  want_code 2 "#3906 two readings file $state: a push the judge refuses is refused"
+  if [ "$state" = whole ]; then
+    want_stderr "unused import sys" "#3906 two readings file whole: control: the refusal is the judge's"
+    if [ -e "$JUDGE_IN" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file whole: control: the judge was not asked, so its absence below would show nothing"; fi
+    STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W_ALLOWED" "git push"
+    want_code 0 "#3906 two readings file whole: control: a push the judge allows is allowed"
+  else
+    want_stderr "could not load .*/lib/two-base-readings\.sh" "#3906 two readings file $state: the refusal names the file"
+    want_stderr "claude-sync pull" "#3906 two readings file $state: the refusal says how to put the file back"
+    if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the judge was asked about a push the gate cannot judge under each reading of its base"; fi
+    STUB_CLAUDE_OUT="$PASS_OUT" run_hook "$W_ALLOWED" "git push"
+    want_code 2 "#3906 two readings file $state: a push the judge allows is refused too"
+    want_stderr "could not load .*/lib/two-base-readings\.sh" "#3906 two readings file $state: that refusal names the file too"
+  fi
+  run_hook "$W_ALLOWED" "ls -la"
+  want_code 0 "#3906 two readings file $state: a command that is not a push passes"
+  if [ -z "$OUT$ERR" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the gate said something on a command that is not a push: [$OUT] [$ERR]"; fi
+done
+# The override is read from the command's text there, as the gates that always refused read it.
+if HOOK="$(brf_copy "$DIR" simplify-before-push.sh missing "$TMPROOT/brf")"; then
+  STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W_REFUSED" "SKIP_SIMPLIFY_CHECK=1 git push"
+  want_code 0 "#3906 two readings file missing: the gate's override still passes the push"
+else
+  fail=$((fail+1)); echo "FAIL: #3906 two readings file missing: fixture: the state could not be made for the override row"
+fi
+HOOK="$REAL_HOOK"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

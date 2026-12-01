@@ -15,9 +15,10 @@
 #   2. Every hook that calls one of its functions, itself or through a library it sources, sources
 #      it. Which hooks those are is derived from the tree.
 #   3. Each of those hooks, run with the file missing, with a copy of it that loads and defines
-#      nothing, or with a copy cut where ps_base_readings ends, answers as it answers with
-#      lib/push-scope.sh missing, and names the file. Each asks, on the line that sources the
-#      file, for the last function the file defines.
+#      nothing, or with a copy cut where ps_base_readings ends, names the file. One registered to
+#      block refuses the push, also where it lets a push through with lib/push-scope.sh missing;
+#      any other answers as it answers with lib/push-scope.sh missing. Each asks, on the line
+#      that sources the file, for the last function the file defines.
 # The step budget itself is not measured here.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -162,10 +163,11 @@ done
 case " $USERS " in *" simplify-before-push.sh "*) ok ;; *) no "the derivation does not find simplify-before-push.sh, which calls ps_base_readings: it found [$USERS]" ;; esac
 case " $THROUGH " in *" push-changes.sh "*) ok ;; *) no "the derivation does not find lib/push-changes.sh, which writes its record through ps_keep: it found [$THROUGH]" ;; esac
 
-# ---- 3. with the file missing or hollow, each of those hooks answers as with lib/push-scope.sh missing ----
+# ---- 3. with the file missing or hollow, a gate refuses the push and any other hook answers as with lib/push-scope.sh missing ----
 # The hooks are copied beside a lib folder that lacks lib/push-scope.sh, and beside one that lacks
-# this file. A hook is handed a push and must end the same way under both, naming the library it
-# could not load.
+# this file. A hook is handed a push and names the library it could not load under both. One
+# registered to block must refuse with this file missing; any other must end the same way under
+# both.
 #
 # A further copy holds a file of that name that loads and defines nothing, as a copy cut short
 # would. A hook that only asked whether the file loaded would reach its first call into it, end
@@ -195,6 +197,22 @@ PAY='{"session_id":"two-base-readings","cwd":"'"$T/cwd"'","hook_event_name":"Pre
 answer() {   # <copy> <hook> -> OUT and RC
   OUT="$(cd "$T/cwd" && printf '%s' "$PAY" | HOME="$T/home" bash "$T/$1/$2" 2>&1)"; RC=$?
 }
+# The hooks registered to block, read from the settings beside the hooks folder. Each of them that
+# uses the file refuses a push it cannot judge under each reading, whatever it does with
+# lib/push-scope.sh missing: three of them let a push through there, saying so.
+GATES="$(python3 -c '
+import json, sys
+for group in json.load(open(sys.argv[1])).get("hooks", {}).get("PreToolUse", []):
+    for h in group.get("hooks", []):
+        if h.get("onFailure") == "block":
+            print(h.get("command", "").rsplit("/", 1)[-1].split()[0])
+' "$DIR/../settings.hooks.json" 2>/dev/null | tr '\n' ' ')"
+for known in check-style-guide.sh require-tests-before-push.sh simplify-before-push.sh check-public-assets.sh; do
+  case " $GATES" in
+    *" $known "*) ok ;;
+    *) no "the settings beside $DIR do not show $known registered to block, so which hooks must refuse a push with lib/$TWO missing cannot be told: found [$GATES]" ;;
+  esac
+done
 for h in $USERS; do
   cp "$DIR/$h" "$T/gone-two/$h"; cp "$DIR/$h" "$T/gone-scope/$h"
   answer gone-scope "$h"; scope_out="$OUT"; scope_rc="$RC"
@@ -204,15 +222,17 @@ for h in $USERS; do
     *push-scope*) ok ;;
     *) no "$h, handed a push with lib/push-scope.sh missing, did not name it, so there is no answer to hold the other to (exit $scope_rc): $scope_out" ;;
   esac
+  want="$scope_rc"; how="end as it does with lib/push-scope.sh missing (exit $scope_rc)"
+  case " $GATES" in *" $h "*) want=2; how="refuse the push (exit 2), being registered to block" ;; esac
   case "$RC:$OUT" in
-    "$scope_rc":*"${TWO%.sh}"*) ok ;;
-    *) no "$h, handed a push with lib/$TWO missing, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
+    "$want":*"${TWO%.sh}"*) ok ;;
+    *) no "$h, handed a push with lib/$TWO missing, should $how and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
   esac
   cp "$DIR/$h" "$T/hollow-two/$h"
   answer hollow-two "$h"
   case "$RC:$OUT" in
-    "$scope_rc":*"${TWO%.sh}"*) ok ;;
-    *) no "$h, handed a push with a lib/$TWO that loads and defines nothing, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
+    "$want":*"${TWO%.sh}"*) ok ;;
+    *) no "$h, handed a push with a lib/$TWO that loads and defines nothing, should $how and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
   esac
   asks="$(grep -F "lib/$TWO\"" "$DIR/$h")"
   case "$asks" in
@@ -222,8 +242,8 @@ for h in $USERS; do
   cp "$DIR/$h" "$T/cut-two/$h"
   answer cut-two "$h"
   case "$RC:$OUT" in
-    "$scope_rc":*"${TWO%.sh}"*) ok ;;
-    *) no "$h, handed a push with a lib/$TWO cut where ps_base_readings ends, should end as it does with lib/push-scope.sh missing (exit $scope_rc) and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
+    "$want":*"${TWO%.sh}"*) ok ;;
+    *) no "$h, handed a push with a lib/$TWO cut where ps_base_readings ends, should $how and name the file. It ended with exit $RC: ${OUT:-nothing said}" ;;
   esac
 done
 

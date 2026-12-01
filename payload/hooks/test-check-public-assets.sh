@@ -455,6 +455,49 @@ want_code 0 "control: the real detector through the same hook is clean on a clea
 want_says "Checked 2 assets" "and reports what it checked"
 want_notice "Checked 2 assets" "as a systemMessage (#1906)"
 
+# With lib/two-base-readings.sh missing or damaged the check refuses a push, naming the file,
+# whatever the detector would find, and passes any other command in silence (claude-config#3906).
+# The control is the same copy of the check with the file whole, where the detector's answer is
+# the check's.
+. "$DIR/lib/broken-readings-fixture.sh"
+REAL_HOOK="$HOOK"
+W_REFUSED="$(mk_repo brf-dead)"
+printf '<svg/>\n' > "$W_REFUSED/public/dead.svg"; commit_all "$W_REFUSED"
+W_ALLOWED="$(mk_repo brf-clean)"
+echo more >> "$W_ALLOWED/README.md"; commit_all "$W_ALLOWED"
+for state in whole $BRF_BROKEN; do
+  HOOK="$(brf_copy "$DIR" check-public-assets.sh "$state" "$WORK/brf")"; made=$?
+  if [ "$made" -eq 3 ]; then echo "SUITE-PART-UNMEASURED #3906 two readings file $state: this machine cannot hold the state (the file is still read with no permission to), so its rows were not run"; continue; fi
+  if [ "$made" -ne 0 ]; then bad "#3906 two readings file $state: fixture: the state could not be made"; continue; fi
+  run_hook "$W_REFUSED" "git push"
+  want_code 2 "#3906 two readings file $state: a push the detector refuses is refused"
+  if [ "$state" = whole ]; then
+    want_says "public/dead.svg: added in this push" "#3906 two readings file whole: control: the refusal is the detector's"
+    run_hook "$W_ALLOWED" "git push"
+    want_code 0 "#3906 two readings file whole: control: a push the detector allows is allowed"
+    want_says "Checked 2 assets" "#3906 two readings file whole: control: and the check says what it checked"
+  else
+    want_says "/brf/$state/lib/two-base-readings.sh, which judges a push under each reading of its base" "#3906 two readings file $state: the refusal names the file"
+    want_says "claude-sync pull" "#3906 two readings file $state: the refusal says how to put the file back"
+    want_silent_on "public/dead.svg" "#3906 two readings file $state: a detector's finding from a check that cannot judge under each reading of the base"
+    run_hook "$W_ALLOWED" "git push"
+    want_code 2 "#3906 two readings file $state: a push the detector allows is refused too"
+    want_says "/brf/$state/lib/two-base-readings.sh, which judges a push under each reading of its base" "#3906 two readings file $state: that refusal names the file too"
+    want_silent_on "Checked 2 assets" "#3906 two readings file $state: a count of assets from a check that did not run"
+  fi
+  run_hook "$W_ALLOWED" "ls -la"
+  want_code 0 "#3906 two readings file $state: a command that is not a push passes"
+  if [ -z "$OUT$ERR" ]; then ok; else bad "#3906 two readings file $state: the check said something on a command that is not a push: [$OUT] [$ERR]"; fi
+done
+# The override is read from the command's text there, as the gates that always refused read it.
+if HOOK="$(brf_copy "$DIR" check-public-assets.sh missing "$WORK/brf")"; then
+  run_hook "$W_REFUSED" "SKIP_ASSET_CHECK=1 git push"
+  want_code 0 "#3906 two readings file missing: the check's override still passes the push"
+else
+  bad "#3906 two readings file missing: fixture: the state could not be made for the override row"
+fi
+HOOK="$REAL_HOOK"
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
