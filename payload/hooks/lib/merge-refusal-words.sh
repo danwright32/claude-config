@@ -299,7 +299,7 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
   esac
   state="$(ps__header_state "$f" "$kind" "$name" "$sec")"
   if [ "$state" = aside ] || [ -n "$(git config --file "$f" --name-only --get-regexp "^$kind-$PS_SET_ASIDE\\..+\\..+\$" 2>/dev/null | ps__section_keys "$off")" ]; then
-    printf '%s\n' "$none $sec.* is set in $f, which already holds a section $off, a $what set aside before and not put back, and the commands would mix the two. Delete whichever of the two sections in that file is not the one you use, then push again to read the commands."
+    printf '%s\n' "$none $sec.* is set in $f, which already holds a section $off, a $what set aside before and not put back, and the commands would mix the two. Compare the keys of the two sections in that file, $sec and $off: git reads only $sec. Edit the file so that the keys you use are under $sec and the section $off is gone, then push again to read the commands."
     return 0
   fi
   if [ "$state" != plain ]; then

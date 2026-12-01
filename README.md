@@ -5144,8 +5144,10 @@ git makes its lock file), in a file that is read only (git would replace it all 
 the refusal says so), in a file whose path holds a character that does not paste on one
 line (shown as a question mark), in a file git reads more than once because it is included from
 two places, or beside a section set aside before and never put back, the
-refusal gives no command, says why, and names the keys and the place. A merge setting, an
-attributes file, a replace ref and a graft keep the words above.
+refusal gives no command, says why, and names the keys and the place. Beside a section set
+aside before, it names the two sections to compare in that file and says git reads only the
+first: which one to keep is the person's to judge, so no command that deletes one is printed.
+A merge setting, an attributes file, a replace ref and a graft keep the words above.
 
 Commands are given only for the merge drivers and filters the differing files use. The words
 file asks `git check-attr merge filter` about the files the refusal lists, takes `merge.default`

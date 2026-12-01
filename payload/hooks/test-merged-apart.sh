@@ -523,6 +523,17 @@ if [ "$(id -u)" != 0 ]; then
   chmod u+w "$U_ROOT/work/.git" 2>/dev/null
 fi
 none_case n05 "a merge driver beside one set aside before and never put back" s_n05 "already holds a section merge-off-for-one-push.gen"
+# Which of the two sections to keep is the person's to judge, so the refusal says what to compare
+# and where, and gives no command that deletes one.
+n05_ans="$(ask "$U_W" "${U_VARS[@]}")"
+case "$n05_ans" in
+  *"Compare the keys of the two sections in that file, merge.gen and merge-off-for-one-push.gen: git reads only merge.gen. Edit the file so that the keys you use are under merge.gen and the section merge-off-for-one-push.gen is gone, then push again to read the commands."$'\n'*) ok ;;
+  *) no "#3908 n05: beside a driver set aside before, the refusal says which two sections to compare, in which file, and which one git reads (got: ${n05_ans:-nothing})" ;;
+esac
+case "$n05_ans" in
+  *"Delete whichever"*|*"--remove-section"*|*"--unset"*) no "#3908 n05: beside a driver set aside before, the refusal gives no command that deletes a section or a key (got: $n05_ans)" ;;
+  *) ok ;;
+esac
 # The settings are read apart at one control character, so a setting that holds it could put a key
 # under the wrong file.
 s_n06() { gen_keys; git config merge.gen.recursive "a"$'\034'"b"; gen_attr; }
