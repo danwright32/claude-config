@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L876. A guard walking the repository tree counts a nested worktree as a second copy, so exclude nested checkouts or every uniqueness count doubles.
 - L873. Hold a dependency back on purpose and tell the update bot in the same change, or every grouped update carrying it fails and blocks the other bumps.
 - L854. A branch treating a family as its one member mishandles every later one; switch on the member and refuse unknowns.
 - L848. Anchor a scanning guard's file exclusion to its directory and suffix; a bare name pattern silently exempts matching source files.
