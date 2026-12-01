@@ -187,7 +187,14 @@ printf '%s\n' '# functions only, and none of them here' > "$T/hollow-two/lib/$TW
 # each asks for the last function the file defines, whichever that is.
 LAST="$(sed -n 's/^\([a-z_][a-z_0-9]*\)() *{.*$/\1/p' "$DIR/lib/$TWO" | tail -n 1)"
 awk '{ print } /^ps_base_readings\(\) *\{/ { seen = 1 } seen && /^\}$/ { exit }' "$DIR/lib/$TWO" > "$T/cut-two/lib/$TWO"
-cut_holds="$(bash -c '. "$1" 2>/dev/null || exit 0; declare -F ps_base_readings >/dev/null && printf "the call"; declare -F "$2" >/dev/null && printf " and the last"' _ "$T/cut-two/lib/$TWO" "${LAST:-none}")"
+# Asked in a shell of its own, by a script written here and handed the copy and the function's
+# name in the environment: a session can only run this suite when every file it sources is one
+# the Slack drafts gate can find.
+printf '%s\n' '. "$CUT_COPY" 2>/dev/null || exit 0' \
+  'declare -F ps_base_readings >/dev/null && printf "the call"' \
+  'declare -F "$CUT_LAST" >/dev/null && printf " and the last"' \
+  'exit 0' > "$T/cut-holds.sh"
+cut_holds="$(CUT_COPY="$T/cut-two/lib/$TWO" CUT_LAST="${LAST:-none}" bash "$T/cut-holds.sh")"
 case "${LAST:-ps_base_readings}:$cut_holds" in
   ps_base_readings:*) no "lib/$TWO defines nothing after ps_base_readings (its last function reads as \"$LAST\"), so no copy of it cut there can be told from the file" ;;
   *":the call") ok ;;
