@@ -6609,7 +6609,10 @@ one for each filter of its comma separated list, and `PYTHONSTARTUP` names a fil
 runs first: both are read wherever a command sets one or adds to one with `+=`, whatever
 program it runs (`py_env_loads`, beside the reading of `NODE_OPTIONS`; the wrapper starts the
 gate for either name), and a value the gate cannot work out is refused as unread where typed.
-And a file whose name starts with a dash is read where the
+A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
+file anywhere but in front of a `python3` given `-i` and nothing to run, and a `PYTHONWARNINGS`
+module that stands only in the folder the command runs in, are refused as a check that could
+not be made. And a file whose name starts with a dash is read where the
 program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
 after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,
 `bash - -post.sh`, `ruby -- -post.rb` and a script that runs the file it is handed, handed
@@ -6622,11 +6625,12 @@ still reads its options stays an option. A file named `--` or `-` is read in the
 (`bash -- -pos*.sh`, with `?`, `[ ]` or `{ }` as well) is read as the same pattern is with no
 dash in front, and a file `source` is handed by a pattern (`source pos*.sh`,
 `source -- -pos*.sh`) is read too, which no pattern there was before. A pattern glued to `<`
-(`bash <pos*.sh`) is still not read, with or without a dash. Not covered, each measured on 2026-11-25 as run and as
-allowed where the file posts: `sitecustomize.py` and `usercustomize.py` in a folder
-`PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`), `BASH_ENV`, `ENV` for a shell given
-`-i`, and `.zshenv` in the folder `ZDOTDIR` names (claude-config#3675); and a `PYTHONWARNINGS`
-or `PYTHONSTARTUP` the session's own environment holds. `node -- -post.js` is judged by the
+(`bash <pos*.sh`) is still not read, with or without a dash. Not covered, each measured on
+2026-11-25 as run and as allowed where the file posts: `sitecustomize.py` and
+`usercustomize.py` in a folder `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`),
+`BASH_ENV`, `ENV` for a shell given `-i`, and `.zshenv` in the folder `ZDOTDIR` names
+(claude-config#3675); and a `PYTHONWARNINGS` or `PYTHONSTARTUP` the session's own environment
+holds. `node -- -post.js` is judged by the
 file of that name in the folder the command runs in, as it is for the other interpreters, and
 is refused where that file posts, although node 22 did not run that file in the measurement:
 it looked for the name under `node_modules`. A file of that name under `node_modules` is not
