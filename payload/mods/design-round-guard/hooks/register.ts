@@ -86,6 +86,8 @@ import {
   EVAL_MOVE_REMEDY,
   EVAL_PROGRAM_REMEDY,
   workedOutWord,
+  namesGit,
+  wordsNameGit,
   redirectFirst,
   textUnread,
   TEXT_UNREAD_REMEDY,
@@ -831,10 +833,11 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
   for (const c of commands) {
     const behind = runsBehind(c)
     // The words behind noglob and its kin in text eval or rtk handed over are part of that text,
-    // which names git, and are read again whatever they name alone: mod-kit hands `$d'git'` on as
-    // `$dgit`, which no longer shows the word.
+    // which names git, and are read again whatever they name alone, so a first word the shell
+    // works out is held behind them as it is where it begins the text. An eval or rtk in that text
+    // hands on text of its own, read again only where that names git (rules.ts wordsNameGit).
     const sameText = inText !== undefined && behind !== undefined && !behind.evaled && !behind.joined
-    if (behind === undefined || (!sameText && !/\bgit\b/.test(behind.text))) {
+    if (behind === undefined || (!sameText && !wordsNameGit(behind.text))) {
       out.push(c)
       continue
     }
@@ -935,7 +938,7 @@ const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit
     if ('why' in r) return r.code === 1 && (r.stderr ?? '').trim() === '' ? undefined : held(`git could not say what its settings make of it: ${r.why}`)
     const value = r.out.replace(/\n$/, '')
     if (value.startsWith('!')) {
-      if (!/\bgit\b/.test(value)) return undefined
+      if (!namesGit(value)) return undefined
       const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[]))
       return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds ${heldInText(inner)}`, remedy: ALIAS_REMEDY }
     }
@@ -978,7 +981,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   const targets: Target[] = []
   const restores: { word: string; path: string }[] = []
   let misplaced: string | undefined
-  if (!/\bgit\b/.test(command)) return { targets, restores }
+  if (!namesGit(command)) return { targets, restores }
   const commands = await rereadCommands($, at, (await kitPipeline($, at.asks, { command, cwd: at.cwd, home: at.home })) as readonly RunCommand[])
   const gits: (Awaited<ReturnType<typeof $.modkit.git>> | undefined)[] = []
   // With the settings each command runs with (#3337), which may name its repository (GIT_DIR, GIT_WORK_TREE).

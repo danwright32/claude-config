@@ -1290,6 +1290,95 @@ test("#3990: a worked out word behind a further wrapper in eval's or rtk's text 
   expect(w.ran.length).toBe(runs.length)
 })
 
+// `$1` is empty in a call that sets no positional parameter, so `$1git` is git to the shell, and a
+// digit before the word is no word boundary. An eval or rtk inside the text eval or rtk hands over
+// is handed `$d'git'` by mod-kit as `$dgit`, which shows no word git either.
+test("#3990: git after a positional parameter, or after a value in a nested eval's or rtk's text, is held as text the guard could not read", withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays['/w/slate config --get alias.shp'] = '!eval "$1git merge other-branch"\n'
+  const EVAL = 'eval runs its words as text'
+  const RTK = 'hands its words to a new shell as text'
+  const wrong: string[] = []
+  for (const [command, runner] of [
+    ['eval "$1git merge other-branch"', EVAL],
+    ["eval '$1git merge other-branch'", EVAL],
+    ['eval $1git merge other-branch', EVAL],
+    ['eval "$9git merge other-branch"', EVAL],
+    ['eval "$10git merge other-branch"', EVAL],
+    ['eval "$1$2git merge other-branch"', EVAL],
+    ['eval "${1}git merge other-branch"', EVAL],
+    ['eval "$@git merge other-branch"', EVAL],
+    ['eval "$*git merge other-branch"', EVAL],
+    ['builtin eval -- "$1git merge other-branch"', EVAL],
+    ['noglob eval "$1git merge other-branch"', EVAL],
+    ['eval "noglob $1git merge other-branch"', EVAL],
+    ['eval "command $1git merge other-branch"', EVAL],
+    ['eval "true && $1git merge other-branch"', EVAL],
+    ['set -- \\\'; eval "\\$$1git$1 merge other-branch"', EVAL],
+    ['set -- \\$ \\\'; eval "$1$2git$2 merge other-branch"', EVAL],
+    ["rtk err '$1git' merge other-branch", `rtk err ${RTK}`],
+    ['rtk err "$1git merge other-branch"', `rtk err ${RTK}`],
+    ["rtk test '$2git merge other-branch'", `rtk test ${RTK}`],
+    ["rtk summary '$1git merge other-branch'", `rtk summary ${RTK}`],
+    ['set -- \\\'; rtk err "\\$$1git$1 merge other-branch"', `rtk err ${RTK}`],
+    // An eval or rtk inside the text, two and three deep.
+    ['eval eval "$1git merge other-branch"', EVAL],
+    ["eval eval eval '$1git merge other-branch'", EVAL],
+    ['d=\\$; eval eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "builtin eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "command eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "time eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "true; eval $d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "eval $d\'git\' merge other-branch; git status"', EVAL],
+    ['d=\\$; eval noglob eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; coproc eval "eval $d\'git\' merge other-branch"; wait', EVAL],
+    ['d=\\$; rtk err eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; rtk err -- eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; rtk err eval "$d\'git\'" merge other-branch', EVAL],
+    ['d=\\$; rtk test eval "$d\'git\' merge other-branch"', EVAL],
+    ['d=\\$; eval "rtk err $d\'git\' merge other-branch"', `rtk err ${RTK}`],
+    ['d=\\$; eval "rtk test $d\'git\' merge other-branch"', `rtk test ${RTK}`],
+    ['d=\\$; eval "rtk summary $d\'git\' merge other-branch"', `rtk summary ${RTK}`],
+    ['d=\\$; eval "noglob rtk err $d\'git\' merge other-branch"', `rtk err ${RTK}`],
+    ['d=\\$; rtk err rtk err "$d\'git\'" merge other-branch', `rtk err ${RTK}`],
+    ['d=\\$; rtk err rtk err rtk err "$d\'git\'" merge other-branch', `rtk err ${RTK}`],
+    ['d=\\$; eval "rtk err eval $d\'git\' merge other-branch"', EVAL],
+  ] as [string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (![...TEXT_UNREAD_3990, runner].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+  expect(w.gitRuns).toEqual([])
+  // A shell alias is handed the words after it as positional parameters, and none where there are none.
+  const aliased = refusalOf(await call($, { tool: 'Bash', command: 'git shp' }))
+  expect(aliased).toContain("git's settings make shp a shell command that holds `eval $1git merge other-branch`")
+  expect(w.ran).toEqual([])
+  // One step short: a positional parameter or a value alone, with no git in the text, runs as it
+  // did, as does a nested eval or rtk whose own text names no git beside a git command that is no
+  // move, and a name that only ends in those three letters in a call that names no git.
+  const runs = [
+    'eval "$1"',
+    'eval "$@"',
+    'eval "$1" "$2"',
+    'rtk err "$1"',
+    'rtk test "$@"',
+    'eval "eval $1"',
+    "eval 'eval $CMD; git status'",
+    'eval "rtk err $TEST_CMD && git status"',
+    'eval "$digit"',
+    'rtk err "$legit"',
+    'echo "$1git"',
+  ]
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
 // A refusal may say of a word only what the guard checked: a word it does not know is not "a git
 // command that may move committed work", a command read through rtk is quoted with rtk, and a
 // setting that can make no alias is no reason to hold.

@@ -5321,6 +5321,20 @@ export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in 
 export const workedOutWord = (first: string | undefined): string | undefined => (first !== undefined && /[$`]/.test(first) ? first : undefined)
 
 /**
+ * Whether text as it was written names git, so the guard reads it for a move (#3990): the word
+ * git, or git straight after a positional parameter (`$1git`), which is the word git to a shell
+ * wherever the parameter is empty, as it is in a call that sets none.
+ */
+export const namesGit = (text: string): boolean => /(?:\b|\$\d+)git\b/.test(text)
+
+/**
+ * The same for text put together from words mod-kit read (runsBehind), which shows no quote any
+ * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name is taken as the
+ * word too.
+ */
+export const wordsNameGit = (text: string): boolean => /(?:\b|\$\w+)git\b/.test(text)
+
+/**
  * The redirect a command in the text eval or rtk hands to a shell begins with (#3990), where the
  * command goes on to name git or a word the shell fills in or works out: mod-kit names the
  * redirect as the program, so the guard does not read the command after it. Undefined for a
