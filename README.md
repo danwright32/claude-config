@@ -5117,6 +5117,29 @@ drivers and filters the checkout names. Its answer is never the tree a gate judg
   nothing says the two merges agree, so the push is refused in the same way, saying the two
   could not be compared. Never read as no difference.
 
+For a merge driver or a filter the refusal says exactly how to unset it for one push (#3908): one
+command to run before pushing again and one that puts it back. Each renames the section that
+holds it, in the one file git says it is set in, to a name git gives no meaning
+(`git config --file <file> --rename-section merge.<name> merge-off-for-one-push.<name>`), and
+back. Unsetting the keys does not serve: a driver's `name` left behind with no command makes
+git's merge die, and once every key is unset git drops the section and writes it again at the
+end of the file. The rename moves every key at once, leaves the file byte for byte as it was
+once undone, and shows no value, so a command line that holds a credential is never printed. A
+command is printed only where it works as printed. Where the keys are set on git's command line
+or in the variables the gates run with, in more than one place, in a file that cannot be found
+or written, or beside a section set aside before and never put back, the refusal gives no
+command, says why, and names the keys and the place. A merge setting, an attributes file, a
+replace ref and a graft keep the words above.
+
+What a refusal says after its first line is in `lib/merge-refusal-words.sh`, which every gate
+that calls `ps_set_apart` loads after `lib/push-scope.sh`, and which `lib/push-changes.sh` loads
+for the gates that read the range through it. It decides nothing: the first line is printed
+before the file is asked for anything, so with it gone the push is refused all the same and the
+refusal names the file. A gate that cannot load it answers as it does for a missing
+`lib/push-scope.sh`. It is a file of its own because the merge helper sources
+`lib/push-scope.sh` and never refuses a push, and the Slack drafts gate reads everything the
+helper sources inside a step budget.
+
 What the checkout says of the history is compared in the same way. A graft or a replace ref can
 make the checkout say a push merges a commit of main it never merged, or hide a merge it made,
 and a gate that reads the history in the checkout then judges another range than one that reads

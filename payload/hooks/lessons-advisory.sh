@@ -87,6 +87,9 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null \
   || did_not_run "could not load lib/push-scope.sh (reinstall the hooks with claude-sync pull)"
+# shellcheck source=lib/merge-refusal-words.sh
+. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null \
+  || did_not_run "could not load lib/merge-refusal-words.sh (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/failure-handling.sh
 . "$HOOK_DIR/lib/failure-handling.sh" 2>/dev/null \
   || did_not_run "could not load lib/failure-handling.sh (reinstall the hooks with claude-sync pull)"

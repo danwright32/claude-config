@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# What a push gate's refusal says after its first line, where this checkout does not merge, or
+# does not read the history, as the repository's objects alone do: what was found here that can
+# do that, and how to take it away for one push.
+#
+# Sourced, never executed, after lib/push-scope.sh, by every gate that calls ps_set_apart and by
+# lib/push-changes.sh. Nothing here decides a push: lib/push-scope.sh prints a refusal's first
+# line before it asks this file for anything, so a missing copy changes the words and never the
+# answer. It is a file of its own so that the merge helper, which sources lib/push-scope.sh and
+# never refuses a push, does not carry these words.
+#
+# Callers can rely on: ps__merged_refusal_rest and ps__history_refusal_rest print whole lines on
+# standard output and return 0; neither writes a file, changes a setting or runs a program the
+# checkout holds.
+
+# A file inside the git folder, where git keeps it for this checkout: in a linked worktree that is
+# the main checkout's git folder, not the worktree's.
+ps__git_file() {   # $1 = the path inside the git folder, as git names it
+  local p
+  p="$(git rev-parse --path-format=absolute --git-path "$1" 2>/dev/null)" || return 1
+  case "$p" in /*) printf '%s' "$p" ;; *) return 1 ;; esac
+}
+
+# A path as the person can use it: from the top of the working tree where it lies inside, as
+# .git/info/grafts does in an ordinary checkout, and whole where it lies elsewhere.
+ps__shown() {   # $1 = an absolute path
+  local top
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+  case "$1" in
+    "$top"/*) if [ -n "$top" ]; then printf '%s' "${1#"$top"/}"; return 0; fi ;;
+  esac
+  printf '%s' "$1"
+}
+
+# The attributes file git reads for every repository of this user, and the one for every
+# repository on this machine: git says where each is, and before git could say (git var knows
+# them from 2.41), the first is the file core.attributesFile names or its documented default.
+ps__attr_global() {
+  local p
+  p="$(git var GIT_ATTR_GLOBAL 2>/dev/null)" && [ -n "$p" ] && { printf '%s' "$p"; return 0; }
+  p="$(git config --type=path --get core.attributesfile 2>/dev/null)" && [ -n "$p" ] && { printf '%s' "$p"; return 0; }
+  if [ -n "${XDG_CONFIG_HOME:-}" ]; then printf '%s' "$XDG_CONFIG_HOME/git/attributes"
+  elif [ -n "${HOME:-}" ]; then printf '%s' "$HOME/.config/git/attributes"
+  else return 1; fi
+}
+ps__attr_system() {
+  local p
+  p="$(git var GIT_ATTR_SYSTEM 2>/dev/null)" && [ -n "$p" ] && printf '%s' "$p"
+}
+
+# Every place git reads attributes from, as one sentence for a refusal.
+ps__attr_places() {
+  local info glob sys out
+  info="$(ps__git_file info/attributes)" && info="$(ps__shown "$info")" || info="info/attributes in the git folder"
+  out="Git reads attributes from a .gitattributes file in the file's folder or any folder above it, from $info"
+  glob="$(ps__attr_global)" && out="$out, from $glob (for every repository of this user: the file core.attributesFile names, or git's default)"
+  sys="$(ps__attr_system)" && out="$out, from $sys (for every repository on this machine)"
+  printf '%s, and, in place of the working tree'"'"'s files, from the tree attr.tree or GIT_ATTR_SOURCE names.' "$out"
+}
+
+# Where the things that change history are kept, as one sentence for a refusal.
+ps__history_places() {
+  local grafts shallow
+  grafts="$(ps__git_file info/grafts)" && grafts="$(ps__shown "$grafts")" || grafts="info/grafts in the git folder"
+  shallow="$(ps__git_file shallow)" && shallow="$(ps__shown "$shallow")" || shallow="shallow in the git folder"
+  printf 'git replace -l lists replace refs; a grafts file is %s, or the file GIT_GRAFT_FILE names; a shallow file is %s.' "$grafts" "$shallow"
+}
+
+# What this checkout holds that can change what git says of history, for a refusal to name. With
+# "found", one line, the kinds parted by "; ", or nothing; with "remedy", what takes each away for
+# one push, as sentences. It names what is there, not which one made the difference.
+ps__local_history_settings() {   # $1 = found | remedy
+  local found="" todo="" p
+  if [ -n "$(git replace -l 2>/dev/null)" ]; then
+    found="a replace ref (git replace -l)"
+    todo="git replace -l --format=medium lists each replace ref with what stands in for it; git replace -d <object> takes one away, and git replace <object> <replacement> puts it back."
+  fi
+  if [ -n "${GIT_GRAFT_FILE:-}" ] && [ -s "$GIT_GRAFT_FILE" ]; then
+    found="${found:+$found; }a graft (the file GIT_GRAFT_FILE names)"
+    todo="${todo:+$todo }Move the grafts file GIT_GRAFT_FILE names, $GIT_GRAFT_FILE, to another name, and back afterwards."
+  elif p="$(ps__git_file info/grafts)" && [ -s "$p" ]; then
+    p="$(ps__shown "$p")"
+    found="${found:+$found; }a graft ($p)"
+    todo="${todo:+$todo }Move the grafts file $p to another name, and back afterwards."
+  fi
+  if p="$(ps__git_file shallow)" && [ -s "$p" ]; then
+    found="${found:+$found; }a shallow file ($(ps__shown "$p"))"
+    todo="${todo:+$todo }git fetch --unshallow origin brings in the history the shallow file cuts off, and leaves nothing to put back."
+  fi
+  if [ "$1" = remedy ]; then printf '%s' "$todo"; else printf '%s' "$found"; fi
+}
+
+# What this checkout holds that can change a merge, for the refusal to name: one line, the kinds
+# parted by "; ", or nothing. Read with git config, git var, a listing of refs and tests of files,
+# none of which reads or writes an index, so no program the checkout holds runs for it. It names
+# what is there, not which one made the difference: that the person finds with the commands the
+# refusal gives. An attributes file is looked for in every place git reads one from; among the
+# working tree's .gitattributes files, in the folders above the files the two merges give
+# differently, which are the ones that can reach those files.
+ps__local_merge_settings() {   # $1 = the files the two merges give differently, one a line, or nothing
+  local found="" keys k top p n d seen=$'\n'
+  keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
+  while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge driver ($k)"; done <<< "$keys"
+  keys="$(git config --name-only --get-regexp '^filter\..+\.(clean|smudge|process)$' 2>/dev/null)" || keys=""
+  while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a filter ($k)"; done <<< "$keys"
+  keys="$(git config --name-only --get-regexp '^(merge\.(conflictstyle|renames|renamelimit|directoryrenames|renormalize|default)|diff\.(renames|renamelimit|algorithm))$' 2>/dev/null)" || keys=""
+  while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge setting ($k)"; done <<< "$keys"
+  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+  if [ -n "$top" ]; then
+    [ -s "$top/.gitattributes" ] && found="${found:+$found; }an attributes file (.gitattributes)"
+    while IFS= read -r n; do
+      d="$n"
+      while case "$d" in */*) true ;; *) false ;; esac; do
+        d="${d%/*}"
+        case "$seen" in *$'\n'"$d"$'\n'*) break ;; esac
+        seen="$seen$d"$'\n'
+        [ -s "$top/$d/.gitattributes" ] && found="${found:+$found; }an attributes file ($d/.gitattributes)"
+      done
+    done <<< "${1:-}"
+  fi
+  p="$(ps__git_file info/attributes)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($(ps__shown "$p"))"
+  k="$(git config --get core.attributesfile 2>/dev/null)" || k=""
+  if [ -n "$k" ]; then found="${found:+$found; }an attributes file (core.attributesFile names $k)"
+  elif p="$(ps__attr_global)" && [ -s "$p" ]; then found="${found:+$found; }an attributes file ($p, read for every repository of this user)"; fi
+  p="$(ps__attr_system)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($p, read for every repository on this machine)"
+  k="$(git config --get attr.tree 2>/dev/null)" || k=""
+  [ -n "$k" ] && found="${found:+$found; }attributes read from a tree (attr.tree names $k)"
+  [ -n "${GIT_ATTR_SOURCE:-}" ] && found="${found:+$found; }attributes read from a tree (GIT_ATTR_SOURCE names $GIT_ATTR_SOURCE)"
+  k="$(ps__local_history_settings found)"
+  [ -n "$k" ] && found="${found:+$found; }$k"
+  printf '%s' "$found"
+}
+
+# ---- the exact commands that unset a merge driver or a filter for one push (claude-config#3908) ----
+# A driver or a filter is taken away by renaming its section, in the one file that holds it, to a
+# name git gives no meaning, and put back by renaming it back. Unsetting its keys does not serve:
+# a key left behind (a driver's name with no command) makes git's merge die, and once every key is
+# unset git drops the section and writes it again at the end of the file. The rename moves every
+# key at once, leaves the file byte for byte as it was once undone, and prints no value, so a
+# command line that holds a credential is never shown.
+#
+# A command is printed only where it works as printed: every key of the section is in one file,
+# that file is found and can be written, it holds no section set aside before, and the name and
+# the path paste on one line. Anywhere else the refusal says why there is none and names the key
+# and the place, as git gives it.
+PS_SET_ASIDE="off-for-one-push"
+
+# Text in single quotes for a shell, whatever it holds.
+ps__sq() {   # $1 = the text
+  local q="'" r="'\\''"
+  printf "'%s'" "${1//$q/$r}"
+}
+
+# The keys of one section, in the order git lists them, from a listing of key names.
+ps__section_keys() {   # $1 = the section, as merge.<name>  stdin = key names, one a line
+  local k
+  while IFS= read -r k; do [ "${k%.*}" = "$1" ] && printf '%s\n' "$k"; done
+  return 0
+}
+
+ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's name  $3 = what the refusal calls it
+  local kind="$1" name="$2" what="$3" sec="$1.$2" off="$1-$PS_SET_ASIDE.$2" re="^$1\\..+\\..+\$"
+  local scope origin kv key places="" n=0 here="" f="" none
+  none="No exact command can be given to unset the $what $name for one push:"
+  case "$name" in
+    *[[:cntrl:]]*) printf '%s\n' "No exact command can be given to unset a $what for one push: its name holds a character that does not paste on one line."; return 0 ;;
+  esac
+  if ! git config -z --show-scope --show-origin --get-regexp "$re" >/dev/null 2>&1; then
+    printf '%s\n' "$none git here could not say which file $sec.* is set in (git config --show-scope needs git 2.26 or later)."
+    return 0
+  fi
+  while IFS= read -r -d '' scope && IFS= read -r -d '' origin && IFS= read -r -d '' kv; do
+    key="${kv%%$'\n'*}"
+    [ "${key%.*}" = "$sec" ] || continue
+    here="$here$key"$'\n'
+    case $'\n'"$places" in
+      *$'\n'"$origin"$'\n'*) ;;
+      *) places="$places$origin"$'\n'; n=$((n+1)) ;;
+    esac
+  done < <(git config -z --show-scope --show-origin --get-regexp "$re" 2>/dev/null)
+  origin="${places%$'\n'}"
+  if [ "$n" -ne 1 ]; then
+    printf '%s\n' "$none its keys ($sec.*) are set in $n places, and each has to be taken out for the push and put back afterwards. The places, as git names them: ${origin//$'\n'/; }."
+    return 0
+  fi
+  case "$origin" in
+    file:/*) f="${origin#file:}" ;;
+    file:*) f="$(git rev-parse --show-toplevel 2>/dev/null)" && [ -n "$f" ] && f="$f/${origin#file:}" || f="" ;;
+    "command line:"*)
+      printf '%s\n' "$none $sec.* is set on git's command line or in the variables the push gates run with (GIT_CONFIG_COUNT with GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>, or GIT_CONFIG_PARAMETERS), where no git config command reaches it. Take it out of those variables for this push, and put it back afterwards."
+      return 0 ;;
+  esac
+  case "$f" in *[[:cntrl:]]*) f="" ;; esac
+  if [ -z "$f" ] || [ ! -f "$f" ] \
+     || [ "$(git config --file "$f" --name-only --get-regexp "$re" 2>/dev/null | ps__section_keys "$sec")" != "${here%$'\n'}" ]; then
+    printf '%s\n' "$none git says $sec.* is set in $origin, and no file was found there that a git config command can change."
+    return 0
+  fi
+  if [ -n "$(git config --file "$f" --name-only --get-regexp "^$kind-$PS_SET_ASIDE\\..+\\..+\$" 2>/dev/null | ps__section_keys "$off")" ]; then
+    printf '%s\n' "$none $sec.* is set in $f, which already holds a section $off, a $what set aside before and not put back, and the commands would mix the two. Delete whichever of the two sections in that file is not the one you use, then push again to read the commands."
+    return 0
+  fi
+  if [ ! -w "$f" ] || { [ ! -L "$f" ] && [ ! -w "${f%/*}" ]; }; then
+    printf '%s\n' "$none $sec.* is set in $f, and that file, or its folder, cannot be written from here."
+    return 0
+  fi
+  printf '%s\n' "To unset the $what $name for one push, run this. It moves the keys $sec.* to a section name git gives no meaning, in the file that holds them, and deletes nothing:"
+  printf '  git config --file %s --rename-section %s %s\n' "$(ps__sq "$f")" "$(ps__sq "$sec")" "$(ps__sq "$off")"
+  printf '%s\n' "Then push again. Afterwards put it back, exactly as it was, with:"
+  printf '  git config --file %s --rename-section %s %s\n' "$(ps__sq "$f")" "$(ps__sq "$off")" "$(ps__sq "$sec")"
+}
+
+# The commands, or why there are none, for every merge driver and every filter set here.
+ps__unset_all_words() {
+  local keys k name seen=$'\n'
+  keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    name="${k#merge.}"; name="${name%.driver}"
+    case "$seen" in *$'\n'"merge.$name"$'\n'*) continue ;; esac
+    seen="${seen}merge.$name"$'\n'
+    ps__unset_words merge "$name" "merge driver"
+  done <<< "$keys"
+  keys="$(git config --name-only --get-regexp '^filter\..+\.(clean|smudge|process)$' 2>/dev/null)" || keys=""
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    name="${k#filter.}"; name="${name%.*}"
+    case "$seen" in *$'\n'"filter.$name"$'\n'*) continue ;; esac
+    seen="${seen}filter.$name"$'\n'
+    ps__unset_words filter "$name" "filter"
+  done <<< "$keys"
+  return 0
+}
+
+# ---- what each refusal says after its first line ----
+ps__merged_refusal_rest() {   # $1 = the files the two merges give differently, one a line, or nothing
+  local names="${1:-}" found
+  found="$(ps__local_merge_settings "$names")"
+  if [ -n "$found" ]; then printf 'Found here, each of which can do that: %s.\n' "$found"
+  else printf 'Which setting it is could not be told from here.\n'; fi
+  [ -n "$names" ] && printf 'Files the two merges give differently: %s\n' "$(tr '\n' ' ' <<< "$names")"
+  ps__unset_all_words
+  printf '%s\n' "What to do: remove or disable what does it for this push, then push again, and put it back afterwards if you use it. To look: git config --show-origin --get-regexp '^(merge|diff|filter|attr)\\.' lists merge drivers, filters, merge settings and attr.tree with the file each is set in; git check-attr -a -- <file> shows the attributes a file is given. $(ps__attr_places) $(ps__history_places)"
+}
+
+ps__history_refusal_rest() {
+  local found todo
+  found="$(ps__local_history_settings found)"
+  todo="$(ps__local_history_settings remedy)"
+  if [ -n "$found" ]; then
+    printf 'Found here, each of which can do that: %s.\n' "$found"
+    printf 'What to do: take it away for this push. %s Then push again, and put back afterwards what you still use.\n' "$todo"
+  else
+    printf 'Which setting it is could not be told from here.\n'
+    printf 'What to do: find what makes git answer differently in this checkout and take it away for this push. To look: %s Then push again.\n' "$(ps__history_places)"
+  fi
+}

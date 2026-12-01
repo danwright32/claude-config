@@ -2230,7 +2230,7 @@ ps__unmerged_remedy() {   # $1 = the start  $2 = main's commit
 # file left out as a file that held nothing, and allows what it refused (check-public-assets.sh).
 # The call writes objects and no index, and no throwaway folder exists while it runs.
 ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of the merge asked alone  $4 = the repository's objects folder  $5 = the default branch's name  $6 = HEAD
-  local start="$1" m="$2" tree="$3" objs="$4" def="$5" head="$6" out rc theirs alone names="" found why
+  local start="$1" m="$2" tree="$3" objs="$4" def="$5" head="$6" out rc theirs alone names="" why
   out="$(git merge-tree --write-tree --no-messages "$start" "$m" 2>/dev/null)"; rc=$?
   theirs="${out%%$'\n'*}"
   if { [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ]; } && [ "$theirs" = "$tree" ]; then
@@ -2252,130 +2252,17 @@ ps__merged_compared() {   # $1 = the start  $2 = main's commit  $3 = the tree of
   else
     why="Git, asked in this checkout for the merge of $def into the last pushed commit, gave no tree (exit $rc), so that merge could not be compared with the one worked out from the repository's objects alone, and nothing says this checkout merges as the objects alone do. The push gates judge nothing they cannot be sure of."
   fi
-  found="$(ps__local_merge_settings "$names")"
   printf 'refuse PUSH BLOCKED: %s\n' "$why"
-  if [ -n "$found" ]; then printf 'Found here, each of which can do that: %s.\n' "$found"
-  else printf 'Which setting it is could not be told from here.\n'; fi
-  [ -n "$names" ] && printf 'Files the two merges give differently: %s\n' "$(tr '\n' ' ' <<< "$names")"
-  printf '%s\n' "What to do: remove or disable what does it for this push, then push again, and put it back afterwards if you use it. To look: git config --show-origin --get-regexp '^(merge|diff|filter|attr)\\.' lists merge drivers, filters, merge settings and attr.tree with the file each is set in; git check-attr -a -- <file> shows the attributes a file is given. $(ps__attr_places) $(ps__history_places)"
+  ps__refusal_rest ps__merged_refusal_rest "$names"
 }
 
-# A file inside the git folder, where git keeps it for this checkout: in a linked worktree that is
-# the main checkout's git folder, not the worktree's.
-ps__git_file() {   # $1 = the path inside the git folder, as git names it
-  local p
-  p="$(git rev-parse --path-format=absolute --git-path "$1" 2>/dev/null)" || return 1
-  case "$p" in /*) printf '%s' "$p" ;; *) return 1 ;; esac
-}
-
-# A path as the person can use it: from the top of the working tree where it lies inside, as
-# .git/info/grafts does in an ordinary checkout, and whole where it lies elsewhere.
-ps__shown() {   # $1 = an absolute path
-  local top
-  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
-  case "$1" in
-    "$top"/*) if [ -n "$top" ]; then printf '%s' "${1#"$top"/}"; return 0; fi ;;
-  esac
-  printf '%s' "$1"
-}
-
-# The attributes file git reads for every repository of this user, and the one for every
-# repository on this machine: git says where each is, and before git could say (git var knows
-# them from 2.41), the first is the file core.attributesFile names or its documented default.
-ps__attr_global() {
-  local p
-  p="$(git var GIT_ATTR_GLOBAL 2>/dev/null)" && [ -n "$p" ] && { printf '%s' "$p"; return 0; }
-  p="$(git config --type=path --get core.attributesfile 2>/dev/null)" && [ -n "$p" ] && { printf '%s' "$p"; return 0; }
-  if [ -n "${XDG_CONFIG_HOME:-}" ]; then printf '%s' "$XDG_CONFIG_HOME/git/attributes"
-  elif [ -n "${HOME:-}" ]; then printf '%s' "$HOME/.config/git/attributes"
-  else return 1; fi
-}
-ps__attr_system() {
-  local p
-  p="$(git var GIT_ATTR_SYSTEM 2>/dev/null)" && [ -n "$p" ] && printf '%s' "$p"
-}
-
-# Every place git reads attributes from, as one sentence for a refusal.
-ps__attr_places() {
-  local info glob sys out
-  info="$(ps__git_file info/attributes)" && info="$(ps__shown "$info")" || info="info/attributes in the git folder"
-  out="Git reads attributes from a .gitattributes file in the file's folder or any folder above it, from $info"
-  glob="$(ps__attr_global)" && out="$out, from $glob (for every repository of this user: the file core.attributesFile names, or git's default)"
-  sys="$(ps__attr_system)" && out="$out, from $sys (for every repository on this machine)"
-  printf '%s, and, in place of the working tree'"'"'s files, from the tree attr.tree or GIT_ATTR_SOURCE names.' "$out"
-}
-
-# Where the things that change history are kept, as one sentence for a refusal.
-ps__history_places() {
-  local grafts shallow
-  grafts="$(ps__git_file info/grafts)" && grafts="$(ps__shown "$grafts")" || grafts="info/grafts in the git folder"
-  shallow="$(ps__git_file shallow)" && shallow="$(ps__shown "$shallow")" || shallow="shallow in the git folder"
-  printf 'git replace -l lists replace refs; a grafts file is %s, or the file GIT_GRAFT_FILE names; a shallow file is %s.' "$grafts" "$shallow"
-}
-
-# What this checkout holds that can change what git says of history, for a refusal to name. With
-# "found", one line, the kinds parted by "; ", or nothing; with "remedy", what takes each away for
-# one push, as sentences. It names what is there, not which one made the difference.
-ps__local_history_settings() {   # $1 = found | remedy
-  local found="" todo="" p
-  if [ -n "$(git replace -l 2>/dev/null)" ]; then
-    found="a replace ref (git replace -l)"
-    todo="git replace -l --format=medium lists each replace ref with what stands in for it; git replace -d <object> takes one away, and git replace <object> <replacement> puts it back."
-  fi
-  if [ -n "${GIT_GRAFT_FILE:-}" ] && [ -s "$GIT_GRAFT_FILE" ]; then
-    found="${found:+$found; }a graft (the file GIT_GRAFT_FILE names)"
-    todo="${todo:+$todo }Move the grafts file GIT_GRAFT_FILE names, $GIT_GRAFT_FILE, to another name, and back afterwards."
-  elif p="$(ps__git_file info/grafts)" && [ -s "$p" ]; then
-    p="$(ps__shown "$p")"
-    found="${found:+$found; }a graft ($p)"
-    todo="${todo:+$todo }Move the grafts file $p to another name, and back afterwards."
-  fi
-  if p="$(ps__git_file shallow)" && [ -s "$p" ]; then
-    found="${found:+$found; }a shallow file ($(ps__shown "$p"))"
-    todo="${todo:+$todo }git fetch --unshallow origin brings in the history the shallow file cuts off, and leaves nothing to put back."
-  fi
-  if [ "$1" = remedy ]; then printf '%s' "$todo"; else printf '%s' "$found"; fi
-}
-
-# What this checkout holds that can change a merge, for the refusal to name: one line, the kinds
-# parted by "; ", or nothing. Read with git config, git var, a listing of refs and tests of files,
-# none of which reads or writes an index, so no program the checkout holds runs for it. It names
-# what is there, not which one made the difference: that the person finds with the commands the
-# refusal gives. An attributes file is looked for in every place git reads one from; among the
-# working tree's .gitattributes files, in the folders above the files the two merges give
-# differently, which are the ones that can reach those files.
-ps__local_merge_settings() {   # $1 = the files the two merges give differently, one a line, or nothing
-  local found="" keys k top p n d seen=$'\n'
-  keys="$(git config --name-only --get-regexp '^merge\..+\.driver$' 2>/dev/null)" || keys=""
-  while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge driver ($k)"; done <<< "$keys"
-  keys="$(git config --name-only --get-regexp '^filter\..+\.(clean|smudge|process)$' 2>/dev/null)" || keys=""
-  while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a filter ($k)"; done <<< "$keys"
-  keys="$(git config --name-only --get-regexp '^(merge\.(conflictstyle|renames|renamelimit|directoryrenames|renormalize|default)|diff\.(renames|renamelimit|algorithm))$' 2>/dev/null)" || keys=""
-  while IFS= read -r k; do [ -n "$k" ] && found="${found:+$found; }a merge setting ($k)"; done <<< "$keys"
-  top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
-  if [ -n "$top" ]; then
-    [ -s "$top/.gitattributes" ] && found="${found:+$found; }an attributes file (.gitattributes)"
-    while IFS= read -r n; do
-      d="$n"
-      while case "$d" in */*) true ;; *) false ;; esac; do
-        d="${d%/*}"
-        case "$seen" in *$'\n'"$d"$'\n'*) break ;; esac
-        seen="$seen$d"$'\n'
-        [ -s "$top/$d/.gitattributes" ] && found="${found:+$found; }an attributes file ($d/.gitattributes)"
-      done
-    done <<< "${1:-}"
-  fi
-  p="$(ps__git_file info/attributes)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($(ps__shown "$p"))"
-  k="$(git config --get core.attributesfile 2>/dev/null)" || k=""
-  if [ -n "$k" ]; then found="${found:+$found; }an attributes file (core.attributesFile names $k)"
-  elif p="$(ps__attr_global)" && [ -s "$p" ]; then found="${found:+$found; }an attributes file ($p, read for every repository of this user)"; fi
-  p="$(ps__attr_system)" && [ -s "$p" ] && found="${found:+$found; }an attributes file ($p, read for every repository on this machine)"
-  k="$(git config --get attr.tree 2>/dev/null)" || k=""
-  [ -n "$k" ] && found="${found:+$found; }attributes read from a tree (attr.tree names $k)"
-  [ -n "${GIT_ATTR_SOURCE:-}" ] && found="${found:+$found; }attributes read from a tree (GIT_ATTR_SOURCE names $GIT_ATTR_SOURCE)"
-  k="$(ps__local_history_settings found)"
-  [ -n "$k" ] && found="${found:+$found; }$k"
-  printf '%s' "$found"
+# What a refusal says after its first line (what was found here, and how to take it away for one
+# push) is in lib/merge-refusal-words.sh, which every gate that calls ps_set_apart loads beside
+# this file. The first line is printed before that file is asked for anything, so a copy that is
+# not loaded changes what the refusal says and never whether the push is refused.
+ps__refusal_rest() {   # $1 = the function that says it  $2... = its arguments
+  if declare -F "$1" >/dev/null; then "$@"; return 0; fi
+  printf '%s\n' "What was found here, and how to take it away for one push, could not be said: $_PS_LIB/merge-refusal-words.sh, which says it, is not loaded. Reinstall the hooks with claude-sync pull, then push again to read it."
 }
 
 # ---- what the checkout says the push merges is compared too (claude-config#3939) ----
@@ -2386,7 +2273,7 @@ ps__local_merge_settings() {   # $1 = the files the two merges give differently,
 # asked the same, and where it says anything else, or cannot say, the answer is a refusal that
 # names what was found and how to take it away. Prints nothing where the two agree.
 ps__history_compared() {   # $1 = the start  $2 = HEAD  $3 = the commit of main git asked alone says the push merges, or nothing
-  local start="$1" head="$2" want="$3" here def here_said alone_said found todo
+  local start="$1" head="$2" want="$3" here def here_said alone_said
   here="$(ps__history_here "$start" "$head")"
   case "$here" in
     none|nodefault|"nobase 1") [ -z "$want" ] && return 0 ;;
@@ -2402,16 +2289,8 @@ ps__history_compared() {   # $1 = the start  $2 = HEAD  $3 = the commit of main 
   esac
   if [ -n "$want" ]; then alone_said="says it merges $def at commit $want"
   else alone_said="says it merges nothing of $def that the last pushed commit lacks"; fi
-  found="$(ps__local_history_settings found)"
-  todo="$(ps__local_history_settings remedy)"
   printf 'refuse PUSH BLOCKED: %s\n' "This checkout does not read the history being pushed as the repository's objects alone give it. Asked here, git $here_said. Asked from the objects alone, where no replace ref, graft or shallow file is read, git $alone_said. The push gates read what this branch changed beyond a merge of $def, and with two answers for what was merged they judge nothing."
-  if [ -n "$found" ]; then
-    printf 'Found here, each of which can do that: %s.\n' "$found"
-    printf 'What to do: take it away for this push. %s Then push again, and put back afterwards what you still use.\n' "$todo"
-  else
-    printf 'Which setting it is could not be told from here.\n'
-    printf 'What to do: find what makes git answer differently in this checkout and take it away for this push. To look: %s Then push again.\n' "$(ps__history_places)"
-  fi
+  ps__refusal_rest ps__history_refusal_rest
 }
 
 # ---- the one place a gate reads the shared answer, and the one place it refuses (claude-config#3939) ----

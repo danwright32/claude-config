@@ -33,6 +33,12 @@ no() { fail=$((fail+1)); echo "FAIL: $1"; }
 TMPROOT="$(mktemp -d)"
 trap 'rm -rf "$TMPROOT"' EXIT
 TMPROOT="$(cd "$TMPROOT" && pwd -P)"
+# The cases load what a gate loads: lib/push-scope.sh, then the file that holds what a refusal
+# says after its first line. SCOPE_ONLY is the first alone, for the case where the second is gone.
+SCOPE_ONLY="$LIB"
+WORDS="$DIR/lib/merge-refusal-words.sh"
+LIB="$TMPROOT/gate-libs.sh"
+printf '. %q && . %q\n' "$SCOPE_ONLY" "$WORDS" > "$LIB"
 REAL_GIT="$(command -v git)"
 PATH_BASE="${REAL_GIT%/*}:/usr/bin:/bin:/usr/sbin:/sbin"
 # Nothing of the person's own git settings reaches the cases: each one says what it sets.
@@ -368,6 +374,128 @@ case "${CASE_ANS//$'\n'/ } " in "refuse "*"give differently: lib/shared.js "*) o
 # A driver that prints on standard output puts its words where git prints the tree, so the
 # checkout's merge names no tree and there is nothing to compare with.
 case_of k14 "a merge driver that prints on standard output" garbled s_k14
+
+# ---- the refusal says exactly how to unset a merge driver for one push (claude-config#3908) ----------
+# Each case registers a driver as an installer does and names it in a .gitattributes, then reads
+# the refusal. The two commands are cut from the refusal's own lines, never written here, and run
+# from another folder: after the first the push is judged from the plain merge, and after the
+# second the settings file is byte for byte what it was and the push is refused in the same words.
+GEN_NAME="the generated file driver"
+cmds_of() { printf '%s\n' "$1" | sed -n 's/^  \(git config --file .*\)$/\1/p'; }   # $1 = a refusal
+ask() {   # $1 = a work tree  $2... = variables for the gate's process : the shared answer there
+  local w="$1"; shift
+  ( cd "$w" && env "$@" bash -c '. "$1" && ps_merged_apart "$2"' _ "$LIB" "$START" 2>/dev/null )
+}
+fresh() {   # $1 = id  $2 = setup : a copy with the setup run in it; sets U_ROOT, U_W, U_FILE, U_VARS
+  local line
+  U_ROOT="$TMPROOT/unset.$1"; U_W="$U_ROOT/work"; U_VARS=()
+  mkdir -p "$U_ROOT/home"
+  cp -R "$T/work" "$U_W" && cp -R "$T/origin.git" "$U_ROOT/origin.git"
+  git -C "$U_W" remote set-url origin "$U_ROOT/origin.git"
+  # A setup prints the settings file it wrote, and writes ../askin where the gate runs elsewhere.
+  U_FILE="$(cd "$U_W" && HOME="$U_ROOT/home" "$2" 2>"$U_ROOT/setup.log")"
+  U_VARS=("HOME=$U_ROOT/home" "PATH=$PATH_BASE")
+  if [ -f "$U_ROOT/env" ]; then while IFS= read -r line; do U_VARS+=("$line"); done < "$U_ROOT/env"; fi
+  if [ -f "$U_ROOT/askin" ]; then U_W="$(cat "$U_ROOT/askin")"; fi
+}
+unset_case() {   # $1 = id  $2 = what is set and where  $3 = setup  $4 = what the refusal calls it, with its name
+  local id="$1" what="$2" setup="$3" called="$4" ans cmds out back sum quoted sq="'" esc="'\\''"
+  fresh "$id" "$setup"
+  sum="$(shasum "$U_FILE" 2>/dev/null)"
+  ans="$(ask "$U_W" "${U_VARS[@]}")"
+  cmds="$(cmds_of "$ans")"
+  out="$(sed -n 1p <<< "$cmds")"; back="$(sed -n 2p <<< "$cmds")"
+  case "$ans" in
+    "refuse PUSH BLOCKED: This checkout does not merge as git merges"*) ok ;;
+    *) no "#3908 $id fixture: with $what, the push was meant to be refused for a merge that differs (got: ${ans:-nothing})" ;;
+  esac
+  if [ -n "$sum" ] && [ -n "$out" ] && [ -n "$back" ] && [ "$(grep -c . <<< "$cmds")" = 2 ]; then ok
+  else no "#3908 $id: with $what, the refusal gives two commands, one that unsets it and one that puts it back (got: ${ans:-nothing})"; return 0; fi
+  case "$ans" in
+    *$'\n'"To unset the $called for one push, run this."*$'\n'"  $out"$'\n'"Then push again. Afterwards put it back, exactly as it was, with:"$'\n'"  $back"$'\n'"What to do: "*) ok ;;
+    *) no "#3908 $id: with $what, the refusal says the first command, then to push again, then the second (got: $ans)" ;;
+  esac
+  quoted="$sq${U_FILE//$sq/$esc}$sq"
+  case "$out$back" in *"--file $quoted "*"--file $quoted "*) ok ;; *) no "#3908 $id: with $what, both commands name the file it is set in, in single quotes: $quoted (got: $out and $back)" ;; esac
+  ( cd "$U_ROOT" && env "${U_VARS[@]}" bash -c "$out" ) >"$U_ROOT/out.log" 2>&1
+  if [ "$(ask "$U_W" "${U_VARS[@]}")" = "apart $PLAIN $M" ]; then ok
+  else no "#3908 $id: with $what, after the refusal's first command the push is judged from the plain merge, with nothing else said (ran: $out; $(cat "$U_ROOT/out.log"))"; fi
+  ( cd "$U_ROOT" && env "${U_VARS[@]}" bash -c "$back" ) >"$U_ROOT/back.log" 2>&1
+  if [ "$(shasum "$U_FILE" 2>/dev/null)" = "$sum" ]; then ok
+  else no "#3908 $id: with $what, after the refusal's second command the settings file is byte for byte what it was (ran: $back; $(cat "$U_ROOT/back.log"))"; fi
+  if [ "$(ask "$U_W" "${U_VARS[@]}")" = "$ans" ]; then ok
+  else no "#3908 $id: with $what, once it is put back the push is refused in the same words"; fi
+}
+gen_attr() { printf 'lib/shared.js merge=gen\n' > .gitattributes; }
+gen_keys() {   # $1... = git config's own arguments for where: the three keys an installer writes, with a section after them
+  git config "$@" merge.gen.name "$GEN_NAME"; git config "$@" merge.gen.driver "${GEN_DRIVER:-$EVIL}"
+  git config "$@" merge.gen.recursive binary; git config "$@" after.it kept
+}
+s_u01() { gen_keys; gen_attr; printf '%s\n' "$PWD/.git/config"; }
+s_u02() {
+  git config extensions.worktreeConfig true
+  git worktree add -q --detach ../linked HEAD >/dev/null 2>&1
+  ( cd ../linked && gen_keys --worktree && gen_attr && pwd -P > ../askin && git rev-parse --path-format=absolute --git-path config.worktree )
+}
+s_u03() { gen_keys --file "$HOME/.gitconfig"; gen_attr; printf '%s\n' "$HOME/.gitconfig"; }
+# The included file's name holds a single quote and spaces, which the commands have to carry.
+s_u04() { local inc="${PWD%/*}/it's an inc.cfg"; gen_keys --file "$inc"; git config include.path "$inc"; gen_attr; printf '%s\n' "$inc"; }
+# A value holding a single quote, a double quote, spaces, a backslash and a percent sign.
+ODD='sh -c "git show HEAD:lib/shared.js > \"\$1\" # it'"'"'s a\\b" x %A'
+s_u05() { GEN_DRIVER="$ODD" gen_keys; gen_attr; printf '%s\n' "$PWD/.git/config"; }
+s_u06() { git config merge.renormalize true; git config filter.gen.clean 'git show HEAD:lib/shared.js'; git config filter.gen.smudge cat; git config after.it kept; printf 'lib/shared.js filter=gen\n' > .git/info/attributes; printf '%s\n' "$PWD/.git/config"; }
+unset_case u01 "a merge driver in the repository's settings" s_u01 "merge driver gen"
+unset_case u02 "a merge driver in a linked worktree's own settings" s_u02 "merge driver gen"
+case "$U_FILE" in */worktrees/*/config.worktree) ok ;; *) no "#3908 u02 fixture: the driver was meant to be in the linked worktree's own settings file (got: ${U_FILE:-nothing})" ;; esac
+unset_case u03 "a merge driver in ~/.gitconfig" s_u03 "merge driver gen"
+unset_case u04 "a merge driver in a file include.path names" s_u04 "merge driver gen"
+unset_case u05 "a merge driver whose command holds quotes, spaces, a backslash and a percent sign" s_u05 "merge driver gen"
+if [ "$(git -C "$U_W" config --get merge.gen.driver 2>/dev/null)" = "$ODD" ]; then ok
+else no "#3908 u05: the driver's command is the same text after it was unset and put back"; fi
+case "$(ask "$U_W" "${U_VARS[@]}")" in *"$ODD"*|*"$GEN_NAME"*) no "#3908 u05: the refusal shows no value of the driver's keys, which can hold a credential" ;; *) ok ;; esac
+unset_case u06 "a clean filter in the repository's settings" s_u06 "filter gen"
+
+# Where no command would work as printed the refusal gives none, says why, and names the keys.
+none_case() {   # $1 = id  $2 = what  $3 = setup  $4 = words the reason must hold
+  local id="$1" what="$2" ans
+  fresh "$id" "$3"
+  ans="$(ask "$U_W" "${U_VARS[@]}")"
+  case "$ans" in
+    "refuse PUSH BLOCKED: This checkout does not merge as git merges"*) ok ;;
+    *) no "#3908 $id fixture: with $what, the push was meant to be refused for a merge that differs (got: ${ans:-nothing})" ;;
+  esac
+  if [ -z "$(cmds_of "$ans")" ]; then ok; else no "#3908 $id: with $what, the refusal prints no command (got: $(cmds_of "$ans"))"; fi
+  case "$ans" in
+    *$'\n'"No exact command can be given to unset the merge driver gen for one push: "*"merge.gen.*"*"$4"*$'\n'"What to do: "*) ok ;;
+    *) no "#3908 $id: with $what, the refusal says why there is no command, with \"$4\", and names the keys (got: ${ans:-nothing})" ;;
+  esac
+}
+s_n01() { gen_attr; envfile "GIT_CONFIG_COUNT=1" "GIT_CONFIG_KEY_0=merge.gen.driver" "GIT_CONFIG_VALUE_0=$EVIL"; }
+s_n02() { gen_attr; envfile "GIT_CONFIG_PARAMETERS='merge.gen.driver'='$EVIL'"; }
+s_n03() { git config merge.gen.driver "$EVIL"; git config --file "$HOME/.gitconfig" merge.gen.name "$GEN_NAME"; gen_attr; }
+s_n04() { gen_keys; gen_attr; chmod a-w .git/config .git; }
+s_n05() { gen_keys; git config merge-off-for-one-push.gen.driver "$EVIL"; gen_attr; }
+none_case n01 "a merge driver in the GIT_CONFIG_COUNT variables" s_n01 "GIT_CONFIG_COUNT"
+none_case n02 "a merge driver in GIT_CONFIG_PARAMETERS" s_n02 "GIT_CONFIG_PARAMETERS"
+none_case n03 "a merge driver whose keys are in two files" s_n03 "are set in 2 places"
+if [ "$(id -u)" != 0 ]; then
+  none_case n04 "a merge driver in a settings file that cannot be written" s_n04 "cannot be written from here"
+  chmod u+w "$U_ROOT/work/.git" "$U_ROOT/work/.git/config" 2>/dev/null
+fi
+none_case n05 "a merge driver beside one set aside before and never put back" s_n05 "already holds a section merge-off-for-one-push.gen"
+
+# With the file of words gone the push is refused all the same, in the same first line, and the
+# refusal says which file to put back.
+fresh w01 s_u01
+ans="$(cd "$U_W" && env "${U_VARS[@]}" bash -c '. "$1" && ps_merged_apart "$2"' _ "$SCOPE_ONLY" "$START" 2>"$U_ROOT/err")"
+if [ "$(sed -n 1p <<< "$ans")" = "$(ask "$U_W" "${U_VARS[@]}" | sed -n 1p)" ] && [ -n "$ans" ]; then ok
+else no "#3908 with lib/merge-refusal-words.sh not loaded, the refusal's first line is the one it has with it loaded (got: ${ans:-nothing})"; fi
+case "$ans" in
+  "refuse PUSH BLOCKED: "*$'\n'*"lib/merge-refusal-words.sh, which says it, is not loaded."*) ok ;;
+  *) no "#3908 with lib/merge-refusal-words.sh not loaded, the refusal names that file (got: ${ans:-nothing})" ;;
+esac
+if [ -z "$(cat "$U_ROOT/err" 2>/dev/null)" ]; then ok
+else no "#3908 with lib/merge-refusal-words.sh not loaded, nothing is written on standard error (got: $(cat "$U_ROOT/err"))"; fi
 
 # ---- the question as it is put to git ----------------------------------------------------------------
 # A stand in for git, first on PATH, writes down how merge-tree was asked and then asks the real
