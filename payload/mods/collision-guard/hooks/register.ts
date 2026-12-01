@@ -66,7 +66,7 @@ const asked = async ($: EngineInterface, what: string, argv: string[]): Promise<
 // `call` is the one second ask of the call being judged (check makes it): a later read of that call
 // left unanswered refuses at once, so a call's reads cannot each wait again.
 const twice = <T>(call: SecondAsk, ask: () => Promise<T>): Promise<T> => askedTwice(ask, 'collision-guard', call)
-// The session list, the one read every judgement here starts from.
+// The session list, the one read every judgment here starts from.
 const sessionsNow = ($: EngineInterface, call: SecondAsk) => twice(call, () => $.sessions.list())
 
 type Clash = {
