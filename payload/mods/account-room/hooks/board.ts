@@ -205,8 +205,8 @@ const heldBack = (r: Reading | undefined, now: number): Held | undefined => {
 
 /**
  * The accounts at a limit in the order they can be used again, soonest first, and the higher row
- * first when two are back together. A row not read for so long that it shows no figures has no full
- * bar for a time to go under, so it is left out.
+ * first when two are back together. A stale row (not read for more than STALE_MS) is left out: the
+ * board keeps its last figures, but a surface draws no bar for it, so the time has nowhere to go.
  */
 const resetOrderOf = (ranked: readonly Ranked[]): ResetTime[] => {
   const held: (ResetTime & { place: number })[] = []

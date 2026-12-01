@@ -285,7 +285,7 @@ test('a full account whose reset is not known has no time, and does not stop ano
   expect(soonest([half, known])).toEqual(lab)
 })
 
-test('an account not read for more than 8 days shows no figures, so it never has the time', () => {
+test('an account not read for more than 8 days is stale, so it never has the time and another full account does', () => {
   const old = account('a', 'Archive', reading(NOW - 9 * DAY, limit(100, NOW + HOUR, NOW - 9 * DAY), limit(40, NOW + DAY, NOW - 9 * DAY), null))
   expect(rowOf(board(input([old]), NOW).rows, 'a').stale).toBe(true)
   expect(soonest([old])).toBeNull()
@@ -1123,7 +1123,7 @@ test('R50, R56 and R57 property: whatever the mix of full accounts, the one rese
       const under = cellOf(row, got.window)
       check(under.used !== null && under.used >= 100, `the time is under ${got.window} of ${got.key}, which shows ${under.used}`)
       check(under.resetsAt === got.at, `the time ${got.at} is not the reset ${under.resetsAt} of the bar it is under`)
-      check(!row.stale, `${got.key} shows no figures and has the time`)
+      check(!row.stale, `${got.key} is stale (not read for more than STALE_MS) and has the time`)
       // Nothing the account shows full resets later than the time it is given.
       for (const c of row.cells) check(c.used === null || c.used < 100 || (c.resetsAt !== null && c.resetsAt <= got.at), `${got.key} ${c.window} is full until ${c.resetsAt}, after the time ${got.at}`)
     }
@@ -1294,9 +1294,9 @@ test('R56 property: with no new reading, the entries of a reset order still ahea
     for (const e of b.resetOrder) {
       for (const at of [e.at - 1, e.at, e.at + int(r, 1, 3 * DAY)]) {
         const then = board(w.input, at)
-        // A row that has since gone unread for so long that it shows no figures has no bar for a time.
-        const noFigures = new Set(then.rows.filter(x => x.stale).map(x => x.key))
-        const ahead = b.resetOrder.filter(x => x.at > at && !noFigures.has(x.key))
+        // A row that has since gone stale is passed over: a surface draws no bar for it.
+        const staleNow = new Set(then.rows.filter(x => x.stale).map(x => x.key))
+        const ahead = b.resetOrder.filter(x => x.at > at && !staleNow.has(x.key))
         check(JSON.stringify(then.resetOrder) === JSON.stringify(ahead), `at ${at} a board carries ${JSON.stringify(then.resetOrder)}, and the order from ${w.now} still ahead is ${JSON.stringify(ahead)}`)
         if (ahead.length > 0 && ahead.length < b.resetOrder.length) passedSome++
       }
