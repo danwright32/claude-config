@@ -587,18 +587,20 @@ for want in 'cold-streak:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-st
 done
 [ -z "$miss" ] && check "#3406 the deal job asks tools/ci-cold-cost-streak.sh on a push to main and hands its answer to the fan in" ok \
   || check "#3406 the deal job asks tools/ci-cold-cost-streak.sh on a push to main and hands its answer to the fan in" "${miss# }"
-# The second check's answer (#3863) takes the same road, and a tool that exited non zero or ran past
-# its time leaves it unmeasured in words, as it does the streak.
+# The second check's answer (#3863) takes the same road. The walk's exit status is handed to the
+# tool's settle mode, which words a walk that exited non zero or ran past its time and counts it;
+# the cases that run the step are below, with the cold reading's.
 miss=""
 for want in 'COLD_DRIFT:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift \}\}' 'COLD_DRIFT_WHY:[[:space:]]*\$\{\{ needs\.deal\.outputs\.cold-drift-why \}\}'; do
   grep -qE "$want" <<< "$venv" || miss="$miss the verdict has no $want;"
 done
 for want in 'cold-drift:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift \}\}' 'cold-drift-why:[[:space:]]*\$\{\{ steps\.cold-streak\.outputs\.cold-drift-why \}\}' \
-  'cold-drift=unmeasured\\ncold-drift-why=the check of main'; do
+  'timeout 150 bash tools/ci-cold-cost-streak\.sh > "\$RUNNER_TEMP/cold-walk\.out"' \
+  'bash tools/ci-cold-cost-streak\.sh settle "\$RUNNER_TEMP/cold-walk\.out" "\$rc" > "\$RUNNER_TEMP/cold-streak\.out"'; do
   grep -qE "$want" <<< "$deal_code" || miss="$miss the deal job has no $want;"
 done
-[ -z "$miss" ] && check "#3863 the deal job hands the second check's answer to the fan in, unmeasured where the tool gave none" ok \
-  || check "#3863 the deal job hands the second check's answer to the fan in, unmeasured where the tool gave none" "${miss# }"
+[ -z "$miss" ] && check "#3863 the deal job hands the second check's answer to the fan in, settled from the walk's answers and its exit status" ok \
+  || check "#3863 the deal job hands the second check's answer to the fan in, settled from the walk's answers and its exit status" "${miss# }"
 
 # The workflow: the parts' matrix comes from the deal job's own count, the part number reaches the
 # runner, and the job named `suite`, the check every merge reads (block-red-merge.sh and
@@ -882,6 +884,121 @@ r="$(cold_kept "$REAL")"
 [ "$r" = ok ] \
   && check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" ok \
   || check "#3863 the part that ran the drafts gate's suite keeps its cold reading and hands it on, and a part with none hands on nothing" "$r"
+
+# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured second answer leaves main green, so
+# the deal job counts the pushes to main in a row that had one, in a file the cache carries from
+# push to push, and the tool's settle mode answers red at its DRIFT_UNANSWERED setting. Held here:
+# the three steps are wired to one folder, in order, and the step's own script, run push after push
+# with a walk its clock stopped, goes red at the setting and not one push before.
+COLD_STEP="Was main's cold cost case measured lately"
+COLD_FETCH_STEP="Fetch how many pushes in a row the second cold cost check went unanswered"
+COLD_SAVE_STEP="Keep that count for the next push to main"
+cold_count_wiring(){ # cold_count_wiring <workflow> -> ok, or each thing missing
+  local out="" fetch save run s order
+  fetch="$(step_lines "$1" deal "$COLD_FETCH_STEP")"; save="$(step_lines "$1" deal "$COLD_SAVE_STEP")"; run="$(step_lines "$1" deal "$COLD_STEP")"
+  [ -n "$fetch" ] || out="$out no deal step fetches the count;"
+  [ -n "$save" ] || out="$out no deal step keeps the count;"
+  for s in "$fetch" "$save"; do
+    [ -z "$s" ] && continue
+    grep -qE 'continue-on-error:[[:space:]]*true' <<< "$s" || out="$out a cache step of the count can fail the deal job;"
+    grep -qF "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" <<< "$s" || out="$out a cache step of the count runs where the check does not;"
+    grep -qE 'path:[[:space:]]*~/\.cache/claude-config-cold-drift[[:space:]]*$' <<< "$s" || out="$out a cache step of the count names another folder;"
+  done
+  if [ -n "$fetch" ]; then
+    grep -qE 'uses:[[:space:]]*actions/cache/restore@' <<< "$fetch" && grep -qE 'restore-keys:[[:space:]]*claude-config-cold-drift-main-[[:space:]]*$' <<< "$fetch" \
+      || out="$out the fetch does not take the newest count main saved;"
+  fi
+  if [ -n "$save" ]; then
+    grep -qE 'uses:[[:space:]]*actions/cache/save@' <<< "$save" && grep -qE 'key:[[:space:]]*claude-config-cold-drift-main-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}[[:space:]]*$' <<< "$save" \
+      || out="$out the count is not saved under a key of its own run and attempt;"
+  fi
+  # shellcheck disable=SC2016
+  grep -qF 'STREAK_RECORD="$HOME/.cache/claude-config-cold-drift/unanswered.txt"' <<< "$run" || out="$out the step counts into a file the cache does not carry;"
+  # The deal job's steps by name, in order: the three must stand together, fetch, check, keep.
+  order="$(wf_job_block "$1" deal | sed -n 's/^      - name:[[:space:]]*//p' | grep -xF -A 2 -e "$COLD_FETCH_STEP" | tr '\n' '|')"
+  [ "$order" = "$COLD_FETCH_STEP|$COLD_STEP|$COLD_SAVE_STEP|" ] \
+    || out="$out the count is not fetched just before the check and kept just after it (from the fetch on, the steps are: $order);"
+  [ -z "$out" ] && echo ok || echo "${out# }"
+}
+r="$(cold_count_wiring "$REAL")"
+[ "$r" = ok ] \
+  && check "#3863 the deal job fetches the count of unanswered pushes before the check and keeps it straight after, in one folder, and neither cache step can fail the job" ok \
+  || check "#3863 the deal job fetches the count of unanswered pushes before the check and keeps it straight after, in one folder, and neither cache step can fail the job" "$r"
+# The control: the same workflow with the step that keeps the count gone, which must be named.
+awk -v drop="$COLD_SAVE_STEP" '/^      - / { s = 0 } /^      - name:/ { l = $0; sub(/^      - name:[[:space:]]*/, "", l); s = (l == drop) } !s' "$REAL" > "$TMPROOT/no-count-kept.yml"
+r="$(cold_count_wiring "$TMPROOT/no-count-kept.yml")"
+case "$r" in
+  "no deal step keeps the count;"*) check "#3863 a workflow that never keeps the count is refused, naming it" ok ;;
+  *) check "#3863 a workflow that never keeps the count is refused, naming it" "got: $r" ;;
+esac
+
+# The step's own script, as a push to main runs it: in a folder standing for the checkout, with the
+# real tool, a throwaway home for the folder the cache carries, and a `timeout` that stands for the
+# runner's. cold_push <name> <home> <the folder holding that timeout> [<checkout>]: one push; prints
+# what the step wrote to GITHUB_OUTPUT, then "exit <the step's code>".
+cold_body="$(step_run_body "$REAL" deal "$COLD_STEP")"
+COLD_TOOL="$DIR/../tools/ci-cold-cost-streak.sh"
+COLD_MAX="$(sed -n 's/^DRIFT_UNANSWERED=\([0-9][0-9]*\)$/\1/p' "$COLD_TOOL")"
+CP="$TMPROOT/cold-push"; mkdir -p "$CP/checkout/tools" "$CP/broken/tools" "$CP/past" "$CP/runs" "$CP/rt"
+cp "$COLD_TOOL" "$DIR/../tools/gate-cost-rows.py" "$CP/checkout/tools/"
+printf '#!/usr/bin/env bash\nexit 124\n' > "$CP/past/timeout"
+printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$CP/runs/timeout"
+printf '#!/usr/bin/env bash\n[ "${1:-}" = settle ] && exit 3\nexit 0\n' > "$CP/broken/tools/ci-cold-cost-streak.sh"
+chmod +x "$CP/past/timeout" "$CP/runs/timeout"
+cold_push(){
+  local rc
+  : > "$CP/out-$1"
+  ( cd "${4:-$CP/checkout}" && HOME="$2" RUNNER_TEMP="$CP/rt" GITHUB_OUTPUT="$CP/out-$1" PATH="$3:$PATH" STREAK_REPO="" bash -e -c "$cold_body" > /dev/null 2> "$CP/err-$1" ); rc=$?
+  cat "$CP/out-$1"; echo "exit $rc"
+}
+if [ -z "$cold_body" ] || ! [[ "$COLD_MAX" =~ ^[0-9]+$ ]] || [ "$COLD_MAX" -lt 2 ]; then
+  check "#3863 the step's script and the tool's setting can be read, so the count can be driven" "the step's script is $(grep -c . <<< "$cold_body") line(s) and the tool's DRIFT_UNANSWERED read as '$COLD_MAX'"
+else
+  bad=""; k=0
+  while [ "$k" -lt $((COLD_MAX - 1)) ]; do
+    k=$((k + 1))
+    got="$(cold_push past "$CP/home-past" "$CP/past")"
+    case "$got" in
+      "cold-streak=unmeasured"$'\n'"cold-streak-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124)"*" That is $k push(es) to main in a row"*$'\n'"exit 0") ;;
+      *) bad="$bad push $k: $(tr '\n' '|' <<< "$got" | cut -c1-400);" ;;
+    esac
+  done
+  [ -z "$bad" ] \
+    && check "#3863 a walk the step's clock stopped is an unmeasured answer on each push up to one short of the setting, counted in the folder the cache carries" ok \
+    || check "#3863 a walk the step's clock stopped is an unmeasured answer on each push up to one short of the setting, counted in the folder the cache carries" "${bad# }"
+  got="$(cold_push past "$CP/home-past" "$CP/past")"
+  case "$got" in
+    "cold-streak=unmeasured"$'\n'*$'\n'"cold-drift=red"$'\n'"cold-drift-why=this check has given no green or red answer on $COLD_MAX pushes to main in a row"*"ran past the seconds the workflow gives it and was stopped (exit 124)"*$'\n'"exit 0")
+      check "#3863 and on the push that reaches the setting the step hands the fan in a red second answer, saying the walk ran past its seconds" ok ;;
+    *) check "#3863 and on the push that reaches the setting the step hands the fan in a red second answer, saying the walk ran past its seconds" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+  [ "$(sed -n 's/^unanswered-in-a-row=//p' "$CP/home-past/.cache/claude-config-cold-drift/unanswered.txt" 2> /dev/null)" = "$COLD_MAX" ] \
+    && check "#3863 the count is left in the folder the cache step saves" ok \
+    || check "#3863 the count is left in the folder the cache step saves" "the folder holds: $(ls "$CP/home-past/.cache/claude-config-cold-drift" 2>&1 | tr '\n' ' ')"
+  # A cache that handed nothing back: the folder is not there, and the count starts again.
+  rm -rf "$CP/home-past/.cache"
+  got="$(cold_push past "$CP/home-past" "$CP/past")"
+  case "$got" in
+    *$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is 1 push(es) to main in a row"*"Nothing was kept from an earlier push"*$'\n'"exit 0")
+      check "#3863 where the cache handed back nothing the step starts the count at one and says nothing was kept" ok ;;
+    *) check "#3863 where the cache handed back nothing the step starts the count at one and says nothing was kept" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+  # A walk that ran and answered unmeasured (no repository is named here) is counted the same way.
+  cold_push runs "$CP/home-runs" "$CP/runs" > /dev/null
+  got="$(cold_push runs "$CP/home-runs" "$CP/runs")"
+  case "$got" in
+    "cold-streak=unmeasured"$'\n'"cold-streak-why=no repository was named"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=no repository was named"*" That is 2 push(es) to main in a row"*$'\n'"exit 0")
+      check "#3863 a walk that ran and answered unmeasured is counted through the same step" ok ;;
+    *) check "#3863 a walk that ran and answered unmeasured is counted through the same step" "$(tr '\n' '|' <<< "$got" | cut -c1-500) stderr: $(tr '\n' '|' < "$CP/err-runs" | cut -c1-300)" ;;
+  esac
+  # The count itself failing: nothing counted this push, so the answer is red at once, in words.
+  got="$(cold_push broken "$CP/home-broken" "$CP/runs" "$CP/broken")"
+  case "$got" in
+    "cold-streak=unmeasured"$'\n'"cold-streak-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0"*$'\n'"cold-drift=red"$'\n'"cold-drift-why=the count of main's unanswered pushes itself exited 3 after a walk that exited 0, so this push was not counted"*$'\n'"exit 0")
+      check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" ok ;;
+    *) check "#3863 a count that itself exits non zero is a red second answer at once, naming both exits, and the step still passes" "$(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+  esac
+fi
 r="$(untested_wiring "$REAL")"
 [ "$r" = ok ] \
   && check "#3312 every part records and hands on what it did not test, and the fan in says it, reporting only" ok \

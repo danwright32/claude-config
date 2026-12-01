@@ -152,7 +152,8 @@ jobs:
       # each of the last few (the STREAK setting in the tool), green when one measured it, and
       # unmeasured when the history cannot be read. On pushes to main only, here because this job
       # alone may read the Actions API; it never fails this job, and the fan in's verdict turns red
-      # on its answer. A tool that exits non zero or runs past its time is an unmeasured answer.
+      # on its answer. A walk that exits non zero or runs past its time is an unmeasured answer,
+      # worded by the tool's settle mode, which is handed the walk's exit status.
       #
       # AND RUNNING SLOW OVER MAIN'S LAST RUNS (claude-config#3863). One run is held to a limit that
       # follows its runner's speed (Dan's choice of 2026-11-27), with headroom for one run's scatter,
@@ -162,6 +163,29 @@ jobs:
       # newest nine took more of its own limit than the DRIFT_LIMIT setting in the tool, unmeasured
       # when fewer than nine had a reading. It reads nine trees where the streak often stopped at
       # one, each three API calls and one download, inside the same 150 seconds.
+      #
+      # AND UNANSWERED TOO LONG (claude-config#3863, Dan's decision of 2026-11-29). An unmeasured
+      # second answer leaves main green, so readings that stopped being kept, a reader that broke
+      # or a walk that never finishes would look healthy for ever. The tool's settle mode counts the
+      # pushes to main in a row with no green or red second answer and answers red in its place at
+      # the DRIFT_UNANSWERED setting in the tool. The count is one small file carried from push to
+      # push in the cache, as the suite job carries what main did not test: the newest one main
+      # saved is fetched before the walk and the new one saved after it. A cache, not a record
+      # uploaded beside the readings, so an upload that fails takes the readings and leaves the
+      # count. Settle asks GitHub nothing and runs outside the walk's 150 seconds, so a walk
+      # stopped by that clock is counted like any other unanswered push. Where nothing was kept
+      # (the first push with this step, or no push to main in the seven days an unread cache
+      # lasts) the count starts at one. Neither cache step can fail this job. A settle that itself
+      # exits non zero counted nothing, so its answer is red at once, in words.
+      - name: Fetch how many pushes in a row the second cold cost check went unanswered
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/claude-config-cold-drift
+          key: claude-config-cold-drift-main-none
+          restore-keys: claude-config-cold-drift-main-
+
       - name: Was main's cold cost case measured lately
         id: cold-streak
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -170,14 +194,26 @@ jobs:
           STREAK_REPO: ${{ github.repository }}
         run: |
           set +e
-          timeout 150 bash tools/ci-cold-cost-streak.sh > "$RUNNER_TEMP/cold-streak.out"
+          timeout 150 bash tools/ci-cold-cost-streak.sh > "$RUNNER_TEMP/cold-walk.out"
           rc=$?
+          mkdir -p "$HOME/.cache/claude-config-cold-drift"
+          STREAK_RECORD="$HOME/.cache/claude-config-cold-drift/unanswered.txt" bash tools/ci-cold-cost-streak.sh settle "$RUNNER_TEMP/cold-walk.out" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+          settled=$?
           set -e
-          if [ "$rc" -ne 0 ]; then
-            printf 'cold-streak=unmeasured\ncold-streak-why=the check of main'"'"'s recent runs itself exited %s, so they were not read.\ncold-drift=unmeasured\ncold-drift-why=the check of main'"'"'s recent runs itself exited %s, so they were not read.\n' "$rc" "$rc" > "$RUNNER_TEMP/cold-streak.out"
+          if [ "$settled" -ne 0 ]; then
+            printf 'cold-streak=unmeasured\ncold-streak-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so neither answer was read.\ncold-drift=red\ncold-drift-why=the count of main'"'"'s unanswered pushes itself exited %s after a walk that exited %s, so this push was not counted, and an unanswered check that nothing counts would leave main green for ever (#3863). Read this step'"'"'s log in the deal job.\n' "$settled" "$rc" "$settled" "$rc" > "$RUNNER_TEMP/cold-streak.out"
           fi
           cat "$RUNNER_TEMP/cold-streak.out"
           cat "$RUNNER_TEMP/cold-streak.out" >> "$GITHUB_OUTPUT"
+
+      # Straight after the count is made, so no later step of this job can stand between the two.
+      - name: Keep that count for the next push to main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/claude-config-cold-drift
+          key: claude-config-cold-drift-main-${{ github.run_id }}-${{ github.run_attempt }}
 
       # What the last runs MEASURED, carried between them (claude-config#203, #144). Two stores
       # live here: what each suite cost, which decides the order the runner launches them in, and
@@ -776,7 +812,7 @@ jobs:
             green) echo "Cold cost case on main: $COLD_STREAK_WHY" ;;
           esac
           case "$COLD_DRIFT" in
-            red) echo "::error title=Cold cost case slow over main's last runs::$COLD_DRIFT_WHY"; cold=1 ;;
+            red) echo "::error title=Cold cost case over main's last runs, slow or unanswered too long::$COLD_DRIFT_WHY"; cold=1 ;;
             unmeasured) echo "::warning title=Cold cost case over main's last runs not measured::$COLD_DRIFT_WHY" ;;
             green) echo "Cold cost case over main's last runs: $COLD_DRIFT_WHY" ;;
           esac
