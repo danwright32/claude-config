@@ -11416,8 +11416,10 @@ alias, or stands for a command that moves nothing, runs unasked; held instead, t
 command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
 wherever the guard cannot tell what git would take it to mean: a setting given on the command
 (`-c`, `--config-env`, a `GIT_CONFIG` variable, `HOME`), a repository named apart, a folder it
-cannot follow, a command before it on the line that may change git's settings, or git unable to
-answer; one wrapped more than six deep is held, told to run the git command on its own;
+cannot follow, a command before it on the line after which git cannot be asked about the word
+(anything but `cd`, a read and a restore of named paths), or git unable to answer; the guard
+knows every command git 2.51.1 ships but `symbolic-ref`, which is asked about and held the same
+way, told only that the guard does not know the word; one wrapped more than six deep is held, told to run the git command on its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:

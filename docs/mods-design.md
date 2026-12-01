@@ -5940,9 +5940,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
   For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
   command before an alias of the same name, measured with `git -c alias.status=version status`;
-  the list holds the common commands and leaves out `symbolic-ref`, a word the check that no mod
-  keeps its own branch reader forbids in a mod's code, so a refusal says only that the guard does
-  not know the word), `aliasRead` asks
+  the list holds every command git 2.51.1 ships, `git --list-cmds=main,nohelpers`, 167 names, but
+  `symbolic-ref`, a word the check that no mod keeps its own branch reader forbids in a mod's
+  code and that is not gone around; a row pins both sides against the measured list, and a
+  refusal says of a word only that the guard does not know it), `aliasRead` asks
   `git -C <folder> config --get alias.<word>`: exit 0 with the value, exit 1 and no message for no
   alias, anything else held. The value is split as git splits it (`splitAlias`, git's own
   split_cmdline rules), put in the word's place and read by `$.modkit.git` again, five names deep
@@ -5957,7 +5958,13 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `git config alias.zz merge; git zz feat` ran the merge; git failing to answer; a value git
   cannot split. A shell alias (`!`) whose text holds a git move is held too, because the shell
   reads that text for itself; one whose text holds none runs. This newly holds a word that is no
-  alias in those same places (`npm test && git lfs pull`), told to run on its own.
+  alias in those same places (`npm test && git lfs pull`), told to run on its own. So is the one
+  command of git's own outside the list (`git fetch origin && git symbolic-ref
+  refs/remotes/origin/HEAD`) and any command a later git adds. After a command that is no read
+  the refusal says the guard does not know the word and could not ask git about it there, never
+  that the earlier command "may change what git takes the word to mean", which the first review
+  found said of a command git ships and nothing can change; a row drives every one of the 167
+  names through `npm test && git <name>` and fails on that sentence.
 - **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
 
 ## Picker manners (#615), built 2026-10-04

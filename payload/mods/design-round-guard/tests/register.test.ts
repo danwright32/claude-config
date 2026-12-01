@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { awaitAtEnd, never, test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
-import { CONTRACT, HEADER, ISSUE_READING, NOT_LOOK, callKey, callText, SETTLED_NO, SETTLED_QUESTION, SETTLED_SOURCE, SETTLED_YES, SKIP_NO, SKIP_QUESTION, SKIP_YES, settledNotYet } from '../hooks/rules.ts'
+import { GIT_OWN_COMMANDS, CONTRACT, HEADER, ISSUE_READING, NOT_LOOK, callKey, callText, SETTLED_NO, SETTLED_QUESTION, SETTLED_SOURCE, SETTLED_YES, SKIP_NO, SKIP_QUESTION, SKIP_YES, settledNotYet } from '../hooks/rules.ts'
 import { type Run } from './mod-kit/hooks/branch.ts'
 import { withKit, withStalls, withOldKit, HOME, T0, STORE, NOTES_FOLDER, COPY_IN_NOTES, COPY_IN_SCRATCH, COPY_IN_SLATE, ok, world, call, lastCallId, refusalOf, contextOf, type Asked, type W, type Caller, type Result } from './world.ts'
 
@@ -1176,10 +1176,13 @@ test('#3990: a git alias is read from the settings of the checkout it runs in, a
   // word that is no alias, an alias for a command that moves nothing, and a shell alias holding no move.
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
   w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = 'M\0docs/notes.md\0'
-  // A command of git's own that the guard's list leaves out costs one question to git and runs.
-  const runs = [...forms.map(f => f[0]), 'git lg', 'git st', 'git nosuchword', 'git lfs pull', 'git merg other-branch', 'git hi', 'git fn -3', 'git status && git lg', 'cd /w/nowhere && git mg other-branch', 'git bugreport', 'git replay --onto main a..b']
+  // The command of git's own that the guard's list leaves out costs one question to git and runs;
+  // one in the list costs none.
+  const runs = [...forms.map(f => f[0]), 'git lg', 'git st', 'git nosuchword', 'git lfs pull', 'git merg other-branch', 'git hi', 'git fn -3', 'git status && git lg', 'cd /w/nowhere && git mg other-branch', 'git bugreport', 'git replay --onto main a..b', 'git symbolic-ref --short HEAD']
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
+  expect(w.gitRuns).toContain('git -C /w/slate config --get alias.symbolic-ref')
+  expect(w.gitRuns.filter(g => /alias\.(bugreport|replay)$/.test(g))).toEqual([])
 })
 
 test('#3990: a word that may be an alias for a move is held, with the way on, wherever the guard cannot read what git would take it to mean', withKit, async ($, on) => {
@@ -1203,8 +1206,8 @@ test('#3990: a word that may be an alias for a move is held, with the way on, wh
     // The way on names what to take off the command, so following it leaves the state the hold was for.
     ['git --git-dir=/w/other/.git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, 'Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE'],
     ['GIT_WORK_TREE=/w/other git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, 'Run it from inside the repository it means, with no --git-dir, --work-tree, GIT_DIR or GIT_WORK_TREE'],
-    ['git config alias.zz merge; git zz other-branch', '`git config alias.zz merge` runs before it in the same command and may change what git takes zz to mean', ALONE],
-    ['git config alias.zz merge && git zz other-branch', '`git config alias.zz merge` runs before it in the same command and may change what git takes zz to mean', ALONE],
+    ['git config alias.zz merge; git zz other-branch', "zz is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because `git config alias.zz merge` runs before it in the same command", ALONE],
+    ['git config alias.zz merge && git zz other-branch', "zz is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because `git config alias.zz merge` runs before it in the same command", ALONE],
     ['cd "$X" && git zz other-branch', `zz ${OWN}, and the folder it runs in could not be followed`, 'Run it after a cd the guard can follow'],
     ['git broken other-branch', `broken ${OWN}, and git could not say what its settings make of it: git config --get alias.broken exited 128: fatal: bad config line 3 in file .git/config`, WRITTEN],
     ['git loop1', "git's settings make loop1 another name through more names than the guard follows (5)", WRITTEN],
@@ -1216,6 +1219,48 @@ test('#3990: a word that may be an alias for a move is held, with the way on, wh
   }
   expect(wrong).toEqual([])
   expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+})
+
+// What `git --list-cmds=main,nohelpers` prints with git 2.51.1 on macOS, sorted: every command
+// git ships, each of which git runs before any alias of the same name.
+const GIT_2_51_1_SHIPS =
+  'add am annotate apply archimport archive backfill bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential credential-cache credential-netrc credential-osxkeychain credential-store cvsexportcommit cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule subtree switch symbolic-ref tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'.split(
+    ' ',
+  )
+// The one command git ships that the guard's list leaves out: the check that no mod keeps its own
+// branch reader forbids the word in a mod's code.
+const LEFT_OUT_3990 = ['symbolic-ref']
+
+test("#3990: the guard's list of git's own commands holds only names git ships, and every one but the name a mod may not hold", withKit, async () => {
+  const ships = new Set(GIT_2_51_1_SHIPS)
+  expect(GIT_2_51_1_SHIPS.length).toBe(167)
+  expect([...GIT_OWN_COMMANDS].filter(name => !ships.has(name))).toEqual([])
+  expect(GIT_2_51_1_SHIPS.filter(name => !GIT_OWN_COMMANDS.has(name))).toEqual(LEFT_OUT_3990)
+})
+
+// git runs its own command before any alias of the same name, so nothing earlier on a line can
+// change what a command git ships means, and no refusal may say it can.
+test('#3990: no refusal says a command before it may change what git takes a command git ships to mean', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  const falseWords: string[] = []
+  const unknown: string[] = []
+  for (const name of GIT_2_51_1_SHIPS) {
+    const why = refusalOf(await call($, { tool: 'Bash', command: `npm test && git ${name}` }))
+    if (why.includes('may change what git takes')) falseWords.push(name)
+    if (why.includes("is not a git command the guard knows as git's own")) unknown.push(name)
+  }
+  expect(falseWords).toEqual([])
+  expect(unknown).toEqual(LEFT_OUT_3990)
+  // The name the list leaves out is told only that the guard does not know it and could not ask
+  // git about it there, and runs on its own.
+  const said = refusalOf(await call($, { tool: 'Bash', command: 'git fetch origin && git symbolic-ref refs/remotes/origin/HEAD' }))
+  expect(said).toContain("it could not: symbolic-ref is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because `git fetch origin` runs before it in the same command.")
+  expect(said).toContain('Run it as its own command, with nothing before it on the line but cd and commands that only read')
+  expect(said).toContain('Nothing is asked of Dan for this.')
+  expect(said).not.toContain('another name')
+  expect(said).not.toContain('may change')
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'git symbolic-ref refs/remotes/origin/HEAD' }))).toBe('')
   expect(w.cards).toEqual([])
 })
 

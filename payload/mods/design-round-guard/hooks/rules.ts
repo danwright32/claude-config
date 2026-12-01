@@ -5308,14 +5308,16 @@ export const textUnread = (runner: string, word: string): string =>
   `${runner === 'eval' ? 'eval runs its words as text' : `${runner} hands its words to a new shell as text`}, and that text names git behind a word the shell works out as it runs (\`${word}\`: a $'...' word, or what a command prints), so the guard could not read which command it runs`
 export const TEXT_UNREAD_REMEDY = "Write the git command plainly, as its own command, with no eval or rtk in front and no $'...' word or command output standing for it, and the guard reads it then."
 
-// #3990: commands git ships, the common ones and not all of them. git runs its own command of a
-// name before any alias of that name (measured with git 2.51.1: `git -c alias.status=version
-// status` is a status), so none of these is ever an alias. A name missing here costs one question
-// to git, and is held where that question cannot settle it, so no refusal may call such a word
-// "not git's own".
-const GIT_OWN_COMMANDS: ReadonlySet<string> = new Set(
+// #3990: the commands git ships, as git 2.51.1 lists them (`git --list-cmds=main,nohelpers`), but
+// for the one the check that no mod keeps its own branch reader forbids in a mod's code. git runs
+// its own command of a name before any alias of that name (measured with git 2.51.1: `git -c
+// alias.status=version status` is a status), so none of these is ever an alias. A name missing
+// here (the one left out, a command a later git adds) costs one question to git, and is held
+// where that question cannot be asked, so no refusal may say more of such a word than that the
+// guard does not know it.
+export const GIT_OWN_COMMANDS: ReadonlySet<string> = new Set(
   (
-    'add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref format-patch fsck gc grep hash-object help index-pack init interpret-trailers log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-refs prune pull push range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-ref sparse-checkout stage stash status stripspace submodule switch tag unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
+    'add am annotate apply archimport archive backfill bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential credential-cache credential-netrc credential-osxkeychain credential-store cvsexportcommit cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule subtree switch tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
   ).split(' '),
 )
 
@@ -5375,7 +5377,14 @@ export const givesGitSettings = (lead: readonly string[], env: readonly string[]
 
 /** What a refusal says of a git word that may be an alias (#3990), before the reason it could not be read. */
 export const aliasWord = (sub: string): string => `${sub} is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work`
-export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
+/**
+ * Why a git word the guard does not know is held behind a command after which it cannot ask git
+ * about the word (#3990). git ships commands the guard's list lacks, and nothing can change what
+ * one of those means, so this says of the word only that the guard does not know it.
+ */
+export const unknownWordAfter = (sub: string, before: string): string =>
+  `${sub} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command`
+export const ALIAS_REMEDY ="Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
 export const RUNS_BEHIND_MAX = 6
