@@ -480,6 +480,28 @@ d="$(mem bomprose "${BOM}fixture-org/bom#1 still open")"
 run "$d" "repos/fixture-org/bom/issues/1|0|$MERGED_PR"
 check "a byte order mark before a prose first line: the reference is looked up" "$([ "$CALLS" = "repos/fixture-org/bom/issues/1" ] && echo ok || echo "calls: $CALLS")"
 check "and the line printed" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/bom#1 and holds "still open"; GitHub reports it merged.')"
+# A byte that is not valid UTF-8 must not make a line vanish: in a UTF-8 locale bash's pattern match
+# fails on any text holding one, so these rows run under en_US.UTF-8 whatever the suite's own locale.
+# Each line is read or counted exactly as it would be without the byte.
+FF=$'\xff'; U8=LC_ALL=en_US.UTF-8
+d="$(mem badlist "- fixture-org/bad#161 ${FF} still open")"
+run "$d" "repos/fixture-org/bad/issues/161|0|$MERGED_PR" "$U8"
+check "an invalid byte in a list item: the reference is still looked up" "$([ "$CALLS" = "repos/fixture-org/bad/issues/161" ] && echo ok || echo "calls: $CALLS")"
+check "and the line printed as a lead" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/bad#161 and holds "still open"; GitHub reports it merged.')"
+check "and exit 1" "$([ "$RC" -eq 1 ] && echo ok || echo "rc $RC: $OUT")"
+d="$(mem baddef "[p]: fixture-org/bad#162 ${FF} \"pending\"")"
+run "$d" "repos/fixture-org/bad/issues/162|0|$MERGED_PR" "$U8"
+check "an invalid byte in a line starting like a definition: nothing is sent" "$([ -z "$CALLS" ] && echo ok || echo "calls: $CALLS")"
+check "and the line is counted and listed as not read" "$(has "$OUT" "did not read 1 line(s) starting like a Markdown link definition, [label]:, that pair a number with a status word (MEMORY.md line 1)")"
+check "and exit 4" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
+d="$(mem badbare "- PR #40 ${FF} open")"
+run "$d" "" "$U8"
+check "an invalid byte in a status line with no repository: the line is still skipped and said to be" "$(has "$OUT" "skipped 1 line(s) naming a number with no repository (MEMORY.md line 1)")"
+check "and exit 4" "$([ "$RC" -eq 4 ] && echo ok || echo "rc $RC: $OUT")"
+d="$(mem badstart "${FF}- fixture-org/bad#163 still open")"
+run "$d" "repos/fixture-org/bad/issues/163|0|$MERGED_PR" "$U8"
+check "an invalid byte at the very start of the file: the reference is still looked up" "$([ "$CALLS" = "repos/fixture-org/bad/issues/163" ] && echo ok || echo "calls: $CALLS")"
+check "and the line printed as a lead" "$(has "$OUT" 'MEMORY.md line 1 names fixture-org/bad#163 and holds "still open"; GitHub reports it merged.')"
 # Prose after the target does not make the line read: a prose line that starts like a definition
 # is counted and listed like a real one, never looked up and never dropped.
 def_case "prose after a bare target" \

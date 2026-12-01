@@ -1435,7 +1435,8 @@ link's own text included, is read as a status.
 Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
 first line is dropped, and so is a carriage return at either end of any line. So a file saved with
 Windows line endings reads exactly as one without, and nothing invisible before a line's first
-character changes how it is read.
+character changes how it is read. A line holding a byte that is not valid UTF-8 is read byte by
+byte, so it is read or counted like any other line rather than passed over.
 
 A line whose first thing, after up to three spaces, is `[label]:` is not read, whatever follows the
 colon. It may be a reference definition (`[label]: target "title"`), which GitHub does not show,

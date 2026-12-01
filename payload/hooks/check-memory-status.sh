@@ -20,7 +20,8 @@
 # private notes and on the work MacBook names work repositories.
 #
 # WHAT IT READS. Each line is first cleaned: a byte order mark at the very start of a file's first
-# line, and a carriage return at either end of any line, are dropped. Then every line of MEMORY.md
+# line, and a carriage return at either end of any line, are dropped, and a line holding a byte that
+# is not valid UTF-8 is read byte by byte rather than passed over. Then every line of MEMORY.md
 # and of each other *.md file directly in the folder that holds BOTH a status word from
 # STATUS_WORDS (matched as a whole word, any case) AND a pull request or issue that names its
 # repository: `owner/repo#N` (at the start of the line or after anything
@@ -166,6 +167,14 @@ notread_n=0
 UNREADABLE=""
 status_lines=0
 
+# In a UTF-8 locale bash's =~ matches nothing in text holding a byte that is not valid UTF-8, so
+# such a line would match no pattern and vanish uncounted. A line that ^.*$ cannot cover whole is
+# read byte by byte under the C locale instead, and the locale is put back before the next line, so
+# every valid line is read exactly as before. (A pattern that can match without reaching the bad
+# byte, such as ^ alone, still matches, so the test must cover the whole line.)
+lc_was_set="${LC_ALL+1}"; lc_orig="${LC_ALL-}"
+restore_locale() { if [ -n "$lc_was_set" ]; then LC_ALL="$lc_orig"; else unset LC_ALL; fi; }
+
 shopt -s nocasematch
 for f in "${FILES[@]}"; do
   name="${f##*/}"
@@ -173,6 +182,8 @@ for f in "${FILES[@]}"; do
   ln=0; file_skips=""; file_notread=""
   while IFS= read -r line || [ -n "$line" ]; do
     ln=$((ln + 1))
+    restore_locale
+    [[ "$line" =~ ^.*$ ]] || LC_ALL=C
     # Cleaned before anything reads it, so nothing invisible decides how the line is read: a byte
     # order mark at the very start of the file, and a carriage return at either end of the line.
     [ "$ln" -eq 1 ] && line="${line#"$BOM"}"
@@ -235,6 +246,7 @@ for f in "${FILES[@]}"; do
       [[ "$KEYS" == *$'\n'"$key"$'\n'* ]] || KEYS="$KEYS$key"$'\n'
     done
   done < "$f"
+  restore_locale
   if [ -n "$file_skips" ]; then
     case "$file_skips" in *,*) SKIPPED="$SKIPPED; $name lines $file_skips" ;; *) SKIPPED="$SKIPPED; $name line $file_skips" ;; esac
   fi
