@@ -440,4 +440,6 @@ ps__refused_aloud() {   # $1 = what the run printed on standard output
 # The last function this file defines, and what a hook asks for after sourcing the file: a copy
 # cut short anywhere above this line loads without it. A function added to this file goes above
 # this one: test-two-base-readings.sh fails every hook when another function is the file's last.
+# A file that defined this function and lacked what stands above it would read as whole, which no
+# cut and no failed copy of this file makes.
 ps_two_readings_whole() { :; }
