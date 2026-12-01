@@ -72,6 +72,7 @@ which is NOT loaded into the session.
 - L369. A lock serializing heavy work must be scoped to the RESOURCE it protects, never the project that created it, since another project cannot take it.
 - L372. A script that changes its own working directory must capture its own location BEFORE the cd, or a path re-derived from its name resolves elsewhere.
 - L386. A scheduled job's DECLARED time is not when it runs, so two scheduled jobs must never be ordered by clock arithmetic between their crons.
+- L878. A value a scheduled job writes at a period end is final only once that job RAN, so gate a check of it on the job completion record, not the calendar.
 - L379. Doing by hand what a tool normally does omits the tool's OTHER writes, most often the record some monitor reads.
 - L390. In a two way sync, a file REGENERATED from one side gets none of the protection the mirrored files beside it get.
 - L625. A two way mirror transmits what EXISTS and cannot transmit a REMOVAL, so a replica that has not received a deletion restores the deleted item.
