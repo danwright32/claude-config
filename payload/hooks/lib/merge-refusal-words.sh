@@ -194,7 +194,7 @@ ps__rename_reads() {   # $1 = a line of a settings file  $2 = the section's word
       case "$c" in
         [[:space:]])
           dot=1
-          [ "${want:j:1}" = . ] || return 1
+          [ "${want:j:1}" = "." ] || return 1
           j=$((j+1)); i=$((i+1))
           while case "${buf:i:1}" in [[:space:]]) true ;; *) false ;; esac; do i=$((i+1)); done
           [ "${buf:i:1}" = '"' ] || break
