@@ -12563,7 +12563,10 @@ A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
 at a screen, or any two of ticks, Copy buttons and such a thing to do, make it a page of steps for
-Dan, while a report of numbered facts is not. A turn that published one does not end until the
+Dan. So does a numbered list with an item that opens with a thing to do at a screen or with a
+command word such as "Set", "Check" or "Send" (#1824, measured on a month of both MacBooks'
+pages). A report of numbered facts is not one, and neither is a report whose bulleted items open
+with a command word. A turn that published one does not end until the
 `steps` tool was called in it, refused once per chain of turn ends with the page's file name, unless
 a card pinned for that page still shows unfinished steps (a page republished to fix a typo asks
 nothing). Claude saying "None of these steps are yours to do now." (or "none of them", "nothing here
@@ -12573,8 +12576,8 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 
 </td><td>
 
-#614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1955, #3652, #3842,
-#3860
+#614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
+#3842, #3860
 
 </td></tr>
 <tr><td>
