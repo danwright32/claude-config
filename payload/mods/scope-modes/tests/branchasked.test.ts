@@ -899,6 +899,19 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(refused).toBeGreaterThan(100)
   })
 
+  test("a refusal's first number holds as it stands: in every question of the grid refused a reason, that reason cut to its first so many characters is drawn, a space at the cut and all", () => {
+    let refused = 0
+    for (const l of [REAL, BEYOND])
+      for (const reason of [reasonOf(MAX_REASON), 'a '.repeat(MAX_REASON / 2).trimEnd()])
+        for (const [title, ask] of asksAt(l)) {
+          const d = ask(reason)
+          if (!('fault' in d) || d.room === 0) continue
+          refused++
+          expect(`${l.title}, ${title}, cut to ${d.room}: ${'question' in ask(reason.slice(0, d.room))}`).toBe(`${l.title}, ${title}, cut to ${d.room}: true`)
+        }
+    expect(refused).toBeGreaterThan(200)
+  })
+
   test('at real lengths the M1 states (GitHub ahead, the pull request merged or not read) take a reason of 80 characters in the main folder and in a worktree with a file', () => {
     const m1 = drawnAt(REAL, 80).filter(([title]) => /^leave_branch, (the main folder|a worktree, 1 file), (GitHub ahead by 1|diverged 1 and 2|GitHub commit not on this Mac), (merged|pull request not read)/.test(title))
     expect(m1.length).toBe(24)

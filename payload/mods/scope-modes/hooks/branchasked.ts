@@ -393,14 +393,16 @@ const anyRoom = (empty: string, lead: number): number => {
 // A start of the reason that is drawn, every shorter start is too (a row never empties as words are
 // added to it), so the longest one is found by halving.
 const fitted = <V extends { question: string }>(r: Recommended, variantsOf: (reason: string) => readonly V[], answers: readonly string[]): V | NotDrawn => {
-  const at = (reason: string) => drawn(variantsOf(reason), optionsFor(answers, r.recommend))
+  // A reason is drawn without a space at its end, which a cut can leave there: the space would stand
+  // before the full stop and take a column of its own.
+  const at = (reason: string) => drawn(variantsOf(reason.trimEnd()), optionsFor(answers, r.recommend))
   const whole = at(r.reason)
   if (!('fault' in whole)) return whole
   let fits = 0
   let over = r.reason.length
   while (over - fits > 1) {
     const half = Math.floor((fits + over) / 2)
-    if ('fault' in at(r.reason.slice(0, half).trimEnd())) over = half
+    if ('fault' in at(r.reason.slice(0, half))) over = half
     else fits = half
   }
   const lead = recommends(r.recommend, '').length - 1
