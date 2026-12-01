@@ -536,7 +536,7 @@ branch_tests() {
   # branch: the range the push carries already starts there, so nothing earlier is this branch's,
   # and the base's own test files are never counted as tests this branch pushed.
   if [ -n "${PC_STACKED:-}" ]; then
-    BRANCH_DEF="$PC_BASE"; BRANCH_BASE="$PC_MB"; return 0
+    BRANCH_DEF="$(ps_ref_label "$PC_BASE")"; BRANCH_BASE="$PC_MB"; return 0
   fi
   # git is asked by the full name; BRANCH_DEF is its short form, for the messages and the prompt.
   local def
