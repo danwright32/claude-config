@@ -11405,7 +11405,16 @@ since mod-kit's reader names the word as the program on purpose (#3496), and no 
 verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which join their words
 and hand the text to a new shell, read as that text; a git move in the text `eval` runs is held
 without asking git, told to run the git command itself with no eval in front, since the shell reads
-that text again after filling in its values, and eval of text holding no move runs; one wrapped more than six deep is held, told to run the git command on its own;
+that text again after filling in its values, and eval of text holding no move runs; a git word
+that is no command git ships may be an alias, so the guard asks git for it in the folder the
+command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
+stands for, through a second alias too, as that command written alone, while a word that is no
+alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git
+command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
+wherever the guard cannot tell what git would take it to mean: a setting given on the command
+(`-c`, `--config-env`, a `GIT_CONFIG` variable, `HOME`), a repository named apart, a folder it
+cannot follow, a command before it on the line that may change git's settings, or git unable to
+answer; one wrapped more than six deep is held, told to run the git command on its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:

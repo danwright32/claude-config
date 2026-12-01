@@ -82,6 +82,12 @@ import {
   RUNS_BEHIND_MAX,
   evalMoveUnread,
   EVAL_MOVE_REMEDY,
+  mayBeAlias,
+  splitAlias,
+  givesGitSettings,
+  aliasWord,
+  ALIAS_REMEDY,
+  ALIAS_NAMES_MAX,
   type MoveAsk,
   type MovedFile,
   movedFiles,
@@ -831,8 +837,9 @@ const rereadCommands = async ($: EngineInterface, at: Where, commands: readonly 
   }
   return out
 }
-// The first of the commands eval's text holds that may move committed work, as its words: a git
-// move, read or not, one wrapped too deep to read, and one inside a further eval.
+// The first of the commands a text holds that may move committed work, as its words: a git move,
+// read or not, a git word that may be an alias for one, one wrapped too deep to read, and one
+// inside a further eval.
 const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]): Promise<string | undefined> => {
   for (const c of commands) {
     if (c.deep) return wordsSaid(c.words)
@@ -841,10 +848,68 @@ const moveIn = async ($: EngineInterface, at: Where, commands: readonly Reread[]
       if (inner !== undefined) return inner
     } else if ((c.words[0] ?? '').split('/').pop() === 'git') {
       const g = await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) })
-      if (gitMove(g ?? undefined)) return wordsSaid(c.words)
+      if (gitMove(g ?? undefined) || mayBeAlias(g?.sub)) return wordsSaid(c.words)
     }
   }
   return undefined
+}
+
+// #3990: what git's settings make of a git command whose first word is no command of git's own
+// (rules.ts mayBeAlias), asked of git in the folder the command runs in with
+// `git config --get alias.<word>`, which changes nothing: exit 0 with the value, exit 1 and no
+// message where there is no such alias (measured with git 2.51.1). An alias for a git command is
+// read as that command, its words in the word's place, through mod-kit's git reader again, and one
+// alias on to the next ALIAS_NAMES_MAX times at most. Undefined where the word is no alias, the
+// command runs in no checkout, or a shell alias (`!`) holds no git move. Why not, so the command is
+// held, wherever the guard cannot tell what git would take the word to mean: settings given on the
+// command or beside it, a repository named apart, a folder that cannot be followed, a command
+// before it on the line that may change git's settings (the rule a move has), git unable to
+// answer, a value git cannot split, and a shell alias whose text holds a move, which the shell
+// reads for itself.
+type KitGit = NonNullable<Awaited<ReturnType<EngineInterface['modkit']['git']>>>
+const aliasRead = async ($: EngineInterface, at: Where, c: RunCommand, g: KitGit, before: RunCommand | undefined, elsewhere: readonly ('GIT_DIR' | 'GIT_WORK_TREE')[]): Promise<{ git: KitGit } | { why: string; remedy: string } | undefined> => {
+  const sub = g.sub as string
+  const held = (why: string, remedy = ALIAS_REMEDY) => ({ why: `${aliasWord(sub)}, and ${why}`, remedy })
+  if (c.folder === null) return held('the folder it runs in could not be followed', 'Run it after a cd the guard can follow, or with git -C and the folder written out.')
+  const folder = c.folder ?? at.cwd
+  const dir = g.dir === undefined ? folder : resolvePath(g.dir, folder, at.home)
+  let tree: string | null
+  try {
+    tree = await kitTree($, at.asks, { path: dir })
+  } catch (err) {
+    return held(`the disk could not say which checkout ${dir} is in: ${message(err)}`)
+  }
+  if (tree === null) return undefined
+  let lead = c.words.slice(0, c.words.length - g.args.length - 1)
+  const given = givesGitSettings(lead, c.env ?? [])
+  if (given !== undefined) return held(`the command ${given}`)
+  if (g.gitDir !== undefined || g.workTree !== undefined || toldElsewhere(g, elsewhere) !== undefined)
+    return held('the command names its repository or working folder apart from the folder it runs in, whose settings the guard does not read')
+  if (before !== undefined) return { why: `\`${before.words.slice(0, 6).join(' ')}\` runs before it in the same command and may change what git takes ${sub} to mean`, remedy: MOVE_ALONE_REMEDY }
+  let name = sub
+  let args: readonly string[] = g.args
+  for (let n = 0; n < ALIAS_NAMES_MAX; n++) {
+    const r = await askGit($, dir, ['config', '--get', `alias.${name}`])
+    if ('why' in r) return r.code === 1 && (r.stderr ?? '').trim() === '' ? undefined : held(`git could not say what its settings make of it: ${r.why}`)
+    const value = r.out.replace(/\n$/, '')
+    if (value.startsWith('!')) {
+      if (!/\bgit\b/.test(value)) return undefined
+      const inner = await moveIn($, at, await rereadCommands($, at, (await kitPipeline($, at.asks, { command: value.slice(1), cwd: tree, home: at.home })) as readonly RunCommand[]))
+      return inner === undefined ? undefined : { why: `git's settings make ${name} a shell command that holds \`${inner}\`, a git command that may move committed work`, remedy: ALIAS_REMEDY }
+    }
+    const words = splitAlias(value)
+    if (words === undefined || !words.length) return { why: `git's settings give ${name} a value the guard cannot split into words`, remedy: ALIAS_REMEDY }
+    const whole = [...lead, ...words, ...args]
+    const stands = await kitGit($, at.asks, { words: whole, ...(c.env ? { env: [...c.env] } : {}) })
+    if (!stands || stands.sub === undefined) return { why: `git's settings make ${name} stand for \`${wordsSaid(words)}\`, which names no git command the guard can read`, remedy: ALIAS_REMEDY }
+    lead = whole.slice(0, whole.length - stands.args.length - 1)
+    const set = givesGitSettings(lead, [])
+    if (set !== undefined) return { why: `git's settings make ${name} stand for \`${wordsSaid(words)}\`, which ${set}`, remedy: ALIAS_REMEDY }
+    if (!mayBeAlias(stands.sub)) return { git: stands }
+    name = stands.sub
+    args = stands.args
+  }
+  return { why: `git's settings make ${sub} another name through more names than the guard follows (${ALIAS_NAMES_MAX})`, remedy: ALIAS_REMEDY }
 }
 const RUNS_BEHIND_REMEDY = 'Run the git command itself as its own command, with nothing in front of it, and the guard reads it then.'
 // A command's words as a refusal quotes them, cut short where they run long.
@@ -864,8 +929,11 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
   for (const c of commands) gits.push((c.words[0] ?? '').split('/').pop() === 'git' ? await kitGit($, at.asks, { words: [...c.words], ...(c.env ? { env: [...c.env] } : {}) }) : undefined)
   const look = (p: string) => shapeKind(p) !== null || isModHookTs(p)
   const elsewhere = namedElsewhere(command, commands)
+  // The first command before the i-th on the line that may change what a move brings in, or what
+  // git's settings hold: anything but cd, a command that only reads and a restore of named paths.
+  const blocksBefore = (i: number): number => commands.slice(0, i).findIndex((b, j) => b.words[0] !== 'cd' && !leavesGitAlone(b.words, gits[j] ?? undefined) && !pathRestore(gits[j] ?? undefined))
   for (const [i, c] of commands.entries()) {
-    const g = gits[i]
+    let g = gits[i]
     if (g && misplaced === undefined && ['checkout', 'restore', 'rm', 'mv'].includes(g.sub ?? '') && c.folder !== null) {
       // Told its repository or working folder from elsewhere in the call, the reader's path is the
       // folder the command runs in, a guess it keeps for the guards that judge by it.
@@ -893,7 +961,21 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       }
       continue
     }
-    const move = gitMove(g ?? undefined)
+    let move = gitMove(g ?? undefined)
+    if (g && !move && mayBeAlias(g.sub)) {
+      // A word git's settings may make another name for a move (#3990) is read as the command it
+      // stands for and judged below as that command, quoted as the session wrote it.
+      const said = wordsSaid(['git', g.sub, ...g.args])
+      const alias = await aliasRead($, at, c, g, commands[blocksBefore(i)], elsewhere)
+      if (alias === undefined) continue
+      if ('why' in alias) {
+        targets.push({ word: said, unread: alias.why, move: { said, remedy: alias.remedy } })
+        continue
+      }
+      g = alias.git
+      const stands = gitMove(g)
+      move = stands === undefined ? undefined : { ...stands, said }
+    }
     if (!g || !move) continue
     const held = (unread: string, remedy?: string) => targets.push({ word: move.said, unread, move: { said: move.said, ...(remedy === undefined ? {} : { remedy }) } })
     if ('unread' in move) {
@@ -923,7 +1005,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
         continue
       }
     if (tree === null) continue
-    const first = commands.slice(0, i).findIndex((b, j) => b.words[0] !== 'cd' && !leavesGitAlone(b.words, gits[j] ?? undefined) && !pathRestore(gits[j] ?? undefined))
+    const first = blocksBefore(i)
     if (first >= 0) {
       const before = commands[first] as RunCommand
       const fetches = ['fetch', 'pull', 'remote'].includes(gits[first]?.sub ?? '')

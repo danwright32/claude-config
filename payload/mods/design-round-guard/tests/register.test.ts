@@ -1019,6 +1019,91 @@ test('#3990: a git move run as text by eval is held as a move the guard could no
   expect(w.ran.length).toBe(runs.length)
 })
 
+// git runs a word that is no command of its own as the alias its settings give for it, so
+// `git mg feat` is a merge wherever alias.mg is merge. The guard asks git for the alias in the folder
+// the command runs in (`git config --get alias.<word>`, which changes nothing) and reads the
+// command it stands for.
+const ALIASES_3990: Record<string, string> = {
+  mg: 'merge',
+  mrg: 'merge --no-edit other-branch',
+  mg2: 'mg',
+  co: 'checkout',
+  sh1: '!git merge other-branch',
+  lg: "log --pretty=format:'%h %s' -5",
+  st: 'status',
+  hi: '!echo hi',
+  fn: '!f() { git log --oneline "$@"; }; f',
+  loop1: 'loop2',
+  loop2: 'loop1',
+  bad: "merge 'other-branch",
+}
+const aliases3990 = (w: ReturnType<typeof world>) => {
+  for (const [name, value] of Object.entries(ALIASES_3990)) w.gitSays[`/w/slate config --get alias.${name}`] = `${value}\n`
+}
+
+test('#3990: a git alias is read from the settings of the checkout it runs in, and the move it stands for is judged like that move written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = CSS
+  const forms: [string, string][] = [
+    ['git mg other-branch', 'git mg other-branch'],
+    ['git mrg', 'git mrg'],
+    ['git mg2 other-branch', 'git mg2 other-branch'],
+    ['git -C /w/slate mg other-branch', 'git mg other-branch'],
+    ['git co other-branch', 'git co other-branch'],
+    ['noglob git mg other-branch', 'git mg other-branch'],
+    ['rtk err git mg other-branch', 'git mg other-branch'],
+    ['git status && git mg other-branch', 'git mg other-branch'],
+  ]
+  for (const [command, said] of forms) expect(await merges3990($, [command], said)).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.gitRuns).toContain('git -C /w/slate config --get alias.mg')
+  expect(w.gitRuns).toContain('git -C /w/slate config --get alias.mg2')
+  // One step short: the same aliases bringing in nothing that changes the look run, and so does a
+  // word that is no alias, an alias for a command that moves nothing, and a shell alias holding no move.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays[`/w/slate ${DIFF} HEAD ${C1}`] = 'M\0docs/notes.md\0'
+  const runs = [...forms.map(f => f[0]), 'git lg', 'git st', 'git nosuchword', 'git lfs pull', 'git merg other-branch', 'git hi', 'git fn -3', 'git status && git lg', 'cd /w/nowhere && git mg other-branch']
+  expect(await runs3990($, runs)).toEqual([])
+  expect(w.ran.length).toBe(runs.length)
+})
+
+test('#3990: a word that may be an alias for a move is held, with the way on, wherever the guard cannot read what git would take it to mean', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  aliases3990(w)
+  // Even where the move would bring in nothing that changes the look.
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  w.gitSays['/w/slate config --get alias.broken'] = { fails: 'fatal: bad config line 3 in file .git/config' }
+  const OWN = "is not a command of git's own, so git's settings may make it another name for one that moves committed work"
+  const WRITTEN = "Run the git command itself, under git's own name for it and with no setting given on the command"
+  const ALONE = 'Run it as its own command, with nothing before it on the line but cd and commands that only read'
+  const wrong: string[] = []
+  for (const [command, why, remedy] of [
+    ['git sh1', "git's settings make sh1 a shell command that holds `git merge other-branch`, a git command that may move committed work", WRITTEN],
+    ['git -c alias.zz=merge zz other-branch', `zz ${OWN}, and the command gives git a setting of its own (-c)`, WRITTEN],
+    ['git --config-env=alias.zz=ZZ zz other-branch', `zz ${OWN}, and the command gives git a setting of its own (--config-env)`, WRITTEN],
+    ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.zz GIT_CONFIG_VALUE_0=merge git zz other-branch', `zz ${OWN}, and the command runs with GIT_CONFIG_COUNT set`, WRITTEN],
+    ['HOME=/tmp/h git zz other-branch', `zz ${OWN}, and the command runs with HOME set`, WRITTEN],
+    ['git --git-dir=/w/other/.git zz other-branch', `zz ${OWN}, and the command names its repository or working folder apart`, WRITTEN],
+    ['git config alias.zz merge; git zz other-branch', '`git config alias.zz merge` runs before it in the same command and may change what git takes zz to mean', ALONE],
+    ['git config alias.zz merge && git zz other-branch', '`git config alias.zz merge` runs before it in the same command and may change what git takes zz to mean', ALONE],
+    ['cd "$X" && git zz other-branch', `zz ${OWN}, and the folder it runs in could not be followed`, 'Run it after a cd the guard can follow'],
+    ['git broken other-branch', `broken ${OWN}, and git could not say what its settings make of it: git config --get alias.broken exited 128: fatal: bad config line 3 in file .git/config`, WRITTEN],
+    ['git loop1', "git's settings make loop1 another name through more names than the guard follows (5)", WRITTEN],
+    ['git bad', "git's settings give bad a value the guard cannot split into words", WRITTEN],
+    ['eval git mg other-branch', 'eval runs its words as text, and that text holds `git mg other-branch`', 'Run the git command itself, with no eval in front'],
+  ] as [string, string, string][]) {
+    const said = refusalOf(await call($, { tool: 'Bash', command }))
+    if (!said.includes('it could not: ') || !said.includes(why) || !said.includes(remedy) || !said.includes('Nothing is asked of Dan for this.')) wrong.push(`${command}: ${said.slice(0, 500)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran).toEqual([])
+  expect(w.cards).toEqual([])
+})
+
 // #3333: a cherry-pick or revert whose commits git could not read exited 128 and was always told to
 // fetch first, nothing asked of Dan. 128 is git's code for any fatal error, so a corrupt object or a
 // folder that is no repository got a remedy that does not help. The fetch is named only where git's

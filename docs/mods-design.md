@@ -5924,6 +5924,26 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   git. Text holding no move runs as before, so `eval "$(ssh-agent -s)"` and `eval "git status"`
   are not newly asked. The eval stays in the line as the command it was, so a move after it is
   still told to run alone. Not read: text that names git nowhere in the call (`eval "$CMD"`).
+- **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
+  `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
+  For a first word that is no command git ships (`mayBeAlias`: git runs its own command before an
+  alias of the same name, measured with `git -c alias.status=version status`), `aliasRead` asks
+  `git -C <folder> config --get alias.<word>`: exit 0 with the value, exit 1 and no message for no
+  alias, anything else held. The value is split as git splits it (`splitAlias`, git's own
+  split_cmdline rules), put in the word's place and read by `$.modkit.git` again, five names deep
+  at most. A move is then judged by the same code as the move written alone, and quoted as the
+  session wrote it. One more read of git for each such word; a word in the list of git's own
+  commands costs none, and a name missing from that list costs one question, never a wrong answer.
+- **Where the alias cannot be known, the word is held**, with the way on (run the command under
+  git's own name) and nothing asked of Dan: `-c`, `--config-env`, a `GIT_CONFIG` variable or
+  `HOME` on the command, which each ran a merge through an alias when measured or change which
+  settings git reads; a repository named apart; a folder that cannot be followed; a command before
+  it on the line that is not `cd`, a read or a restore of named paths, since
+  `git config alias.zz merge; git zz feat` ran the merge; git failing to answer; a value git
+  cannot split. A shell alias (`!`) whose text holds a git move is held too, because the shell
+  reads that text for itself; one whose text holds none runs. This newly holds a word that is no
+  alias in those same places (`npm test && git lfs pull`), told to run on its own.
+- **`help.autocorrect`** was measured running none of `merg`, `statu` and `rebas`, and is not read.
 
 ## Picker manners (#615), built 2026-10-04
 

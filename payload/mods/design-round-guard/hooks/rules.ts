@@ -5283,6 +5283,73 @@ export const runsBehind = (c: { words: readonly string[]; behind?: readonly stri
 export const evalMoveUnread = (inner: string): string => `eval runs its words as text, and that text holds \`${inner}\`, a git command that may move committed work`
 export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
 
+// #3990: commands git ships. git runs its own command of a name before any alias of that name
+// (measured with git 2.51.1: `git -c alias.status=merge status` is a status), so none of these is
+// ever an alias. Read, never copied: a name missing here only costs one question to git.
+const GIT_OWN_COMMANDS: ReadonlySet<string> = new Set(
+  (
+    'add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg for-each-ref format-patch fsck gc grep hash-object help index-pack init interpret-trailers log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-index merge-tree mktag mktree mv name-rev notes pack-objects pack-refs prune pull push range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-ref sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag unpack-objects update-index update-ref update-server-info var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
+  ).split(' '),
+)
+
+/**
+ * Whether git's settings may make a git command's first word another name for a command (#3990):
+ * a word git's settings can name an alias by (letters, digits and dashes) that is no command git
+ * ships. Any other first word (an option, a redirect, a value the shell fills in) is left as read.
+ */
+export const mayBeAlias = (sub: string | undefined): sub is string => sub !== undefined && /^[A-Za-z][A-Za-z0-9-]*$/.test(sub) && !GIT_OWN_COMMANDS.has(sub)
+
+/** How many names the guard follows from one alias to the next (#3990). */
+export const ALIAS_NAMES_MAX = 5
+
+/**
+ * An alias's value as the words git runs (#3990), split as git splits one (its split_cmdline):
+ * on blanks, with single and double quotes each holding a word together and a backslash taking
+ * the next character as written outside single quotes. Undefined where git refuses the value: a
+ * quote left open, or a backslash at its end.
+ */
+export const splitAlias = (value: string): string[] | undefined => {
+  const out: string[] = []
+  let word = ''
+  let begun = false
+  let quote = ''
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i] as string
+    if (quote === '' && /\s/.test(ch)) {
+      if (begun) out.push(word)
+      word = ''
+      begun = false
+    } else if (quote === '' && (ch === "'" || ch === '"')) {
+      quote = ch
+      begun = true
+    } else if (ch === quote) quote = ''
+    else {
+      if (ch === '\\' && quote !== "'" && ++i >= value.length) return undefined
+      word += value[i] as string
+      begun = true
+    }
+  }
+  if (quote !== '') return undefined
+  if (begun) out.push(word)
+  return out
+}
+
+/**
+ * How a git command gives git settings the guard does not read (#3990), from the words before its
+ * subcommand and the settings written in front of it: `-c`, `--config-env`, a GIT_CONFIG variable,
+ * or a home folder of its own, where git looks for the person's settings. Undefined where it gives none.
+ */
+export const givesGitSettings = (lead: readonly string[], env: readonly string[]): string | undefined => {
+  const option = lead.find(w => w === '-c' || w === '--config-env' || w.startsWith('--config-env='))
+  if (option !== undefined) return `gives git a setting of its own (${option.startsWith('--') ? '--config-env' : '-c'}), which the guard does not read`
+  const name = env.map(s => s.slice(0, Math.max(0, s.indexOf('=')))).find(n => n.startsWith('GIT_CONFIG') || n === 'HOME' || n === 'XDG_CONFIG_HOME')
+  return name === undefined ? undefined : `runs with ${name} set, which changes the settings git reads`
+}
+
+/** What a refusal says of a git word that may be an alias (#3990), before the reason it could not be read. */
+export const aliasWord = (sub: string): string => `${sub} is not a command of git's own, so git's settings may make it another name for one that moves committed work`
+export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
+
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
 export const RUNS_BEHIND_MAX = 6
 
