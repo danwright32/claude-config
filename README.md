@@ -1435,8 +1435,9 @@ link's own text included, is read as a status.
 Every line is cleaned before anything reads it: a byte order mark at the very start of a file's
 first line is dropped, and so is a carriage return at either end of any line. So a file saved with
 Windows line endings reads exactly as one without, and nothing invisible before the file's first
-line changes how it is read. A byte order mark anywhere else is kept, as Markdown keeps it. A line holding a byte that is not valid UTF-8 is read byte by
-byte, so it is read or counted like any other line rather than passed over.
+line changes how it is read. A byte order mark anywhere else is kept, as Markdown keeps it. A line
+holding a byte that is not valid UTF-8 is read byte by byte, so it is read or counted like any
+other line rather than passed over.
 
 A line whose first thing, after up to three spaces, is `[label]:` is not read, whatever follows the
 colon. It may be a reference definition (`[label]: target "title"`), which GitHub does not show,
@@ -1450,9 +1451,9 @@ included, whenever it prints its counts; a run that read every file and found no
 number with a status word, read or not, prints only that there was nothing to check. A footnote
 (`[^1]:`) is shown as text and is read. A definition inside a list item or a block quote
 (`- [p]:`, `> [p]:`) does not start its line with the label, so it is read as prose too, a known
-limit below. Inside a label a backslash and the character after it belong to the label, so the label ends at
-the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket must be followed
-by the colon; a line whose opening bracket never closes before a colon is prose.
+limit below. Inside a label a backslash and the character after it belong to the label, so the
+label ends at the first bracket not escaped that way (`[a\]b]:` is one label), and that bracket
+must be followed by the colon; a line whose opening bracket never closes before a colon is prose.
 Known limits, not built, each measured by a row of the suite. The check reads one line at a time.
 Markdown shows a line indented four or more spaces or by a tab, or a line inside a fenced code
 block, as code; the check keeps no fence state, so today the indented line is read as prose (looked
@@ -1476,8 +1477,8 @@ reference agrees (or no line pairs one with a status word, which it says), 1 at 
 printed as a lead, 2 nothing could be read (or a time limit is not a number above zero), 3
 something could not be checked (gh missing, not signed in, no network, a repository this account
 cannot see, an organization requiring single sign on, a rate limit, a timeout), 4 everything
-checked agrees but some lines were skipped or, starting like a definition, not read. A reference that could not be checked is never counted
-as agreeing.
+checked agrees but some lines were skipped or, starting like a definition, not read. A reference
+that could not be checked is never counted as agreeing.
 
 Its output names repositories and memory file names, which for a work memory folder are private.
 Never paste output from a work memory folder into this public repository, an issue or a pull
