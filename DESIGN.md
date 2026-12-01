@@ -509,7 +509,7 @@ condition then persists and nothing says so again, because the live file matches
 exactly afterwards and every later check reports healthy. On 2026-08-17 that dropped a lesson out
 of the loaded rules and it survived only because the one output line happened to be read.
 
-A marker written at the moment of conflict records a judgement made then. It cannot notice the copy
+A marker written at the moment of conflict records a judgment made then. It cannot notice the copy
 being resolved by hand or deleted since, so it needs its own clearing rule, and a marker whose
 clearing rule is wrong is worse than none: it either cries wolf for ever or goes quiet while the
 content is still missing (L121).
@@ -3407,7 +3407,7 @@ fixed cost was most of the price: a sync started 16 rsync runs, about a third of
 - **The judging order is kept.** The copy and the apply still work out each tree's excludes in the
   order they always did, and run the combined call once the last (skills, since #2661) is judged; the
   mods placeholder and each tree's applied records follow it in tree order. Nothing a tree's
-  judgement reads is written by another tree's copy.
+  judgment reads is written by another tree's copy.
 - **skills kept its own rsync at first, and joined in #2661** (below). Its excludes include
   unanchored plugin names, which become `/skills/NAME` plus `/skills/**/NAME`, and its turn runs the
   unloadable skill checks with side effects of their own.
@@ -3478,7 +3478,7 @@ again once the Mac was quiet. The choices:
   or by the timer, already runs the verdict outside the lock, so the rerun is the verdict asked for
   by the record rather than by a landed hook: no new path, and no lock held for a suite run.
 - **It waits for a quiet Mac, judged by `lib/load-average.sh`.** Busy is a one minute load average
-  above the core count, the predicate every other load judgement here uses (L370). Only an
+  above the core count, the predicate every other load judgment here uses (L370). Only an
   `incomplete` record waits on it: a `slotwait` ran nothing, and the runner's own slot queue is its
   gate.
 - **It takes a claim, not the sync lock.** Two receives can both find the record owed once the lock
