@@ -2186,7 +2186,7 @@ test('an approved check line covers that line on that lesson only: another line,
     // A different check line: another check, the other ending, the line saying none can hold it.
     addEntry(entryWith('CHECK: hooks/some-other-guard.sh (partial)')),
     addEntry(entryWith('CHECK: hooks/merge-null-guard.sh (full)')),
-    addEntry(entryWith('NO CHECK: a judgement made case by case')),
+    addEntry(entryWith('NO CHECK: a judgment made case by case')),
     // A second check line beside the approved one, and the approved one twice.
     addEntry(entryWith(`${CHECK}\n  CHECK: hooks/some-other-guard.sh (full)`)),
     addEntry(entryWith(`${CHECK}\n  ${CHECK}`)),
@@ -2264,7 +2264,7 @@ test("the picker shows Dan the check line it approves, or approves nothing: a li
   expect((await proposeChecked($, w, 'Add to LESSONS.md', CHECK, questionWith('CHECK: hooks/merge-null-guard.sh (full)'))).deny).toContain('on a line of its own')
   expect((await proposeChecked($, w, 'Add to LESSONS.md', CHECK, questionWith(`Not this: ${CHECK}`))).deny).toContain('on a line of its own')
   expect((await proposeChecked($, w, 'Add to LESSONS.md', CHECK, questionWith(`${CHECK} unless it is a Tuesday`))).deny).toContain('on a line of its own')
-  expect((await proposeChecked($, w, 'Add to LESSONS.md', 'NO CHECK: a judgement made', questionWith('NO CHECK: a judgement made case by case'))).deny).toContain('on a line of its own')
+  expect((await proposeChecked($, w, 'Add to LESSONS.md', 'NO CHECK: a judgment made', questionWith('NO CHECK: a judgment made case by case'))).deny).toContain('on a line of its own')
   // A line in neither shape, a second lesson dressed as one, more than one line, something that is not text.
   for (const bad of ['hooks/merge-null-guard.sh', 'CHECK: hooks/merge-null-guard.sh', 'NO CHECK: none', '- **L753. A rule nobody approved, long enough to read as a lesson.**', `${CHECK}\n- **L753. A rule nobody approved.**`, '', 7, null, [CHECK], { line: CHECK }]) {
     const r = await proposeChecked($, w, 'Add to LESSONS.md', bad, questionWith(typeof bad === 'string' ? bad : CHECK))
@@ -2281,14 +2281,14 @@ test("the picker shows Dan the check line it approves, or approves nothing: a li
 // tag characters behind the visible words was approved and written with them), and a line of any
 // length. Each character below is built from its number, so this file holds none of them.
 const pt = (...points: number[]) => String.fromCodePoint(...points)
-const REASON = 'NO CHECK: a judgement made case by case'
+const REASON = 'NO CHECK: a judgment made case by case'
 
 test('the picker refuses a check line Dan could not see whole, before he is asked, and says why (#3245)', withKit, async ($, on) => {
   const w = world($, on, { auto: true, files: { [LESSONS]: LESSONS_TEXT } })
   // The metadata and the question's own line carry the same text, so only the character refuses it.
   const unseen: [string, string, string][] = [
     ['a run of tag characters behind the words', `${REASON}${pt(0xe0041, 0xe006c, 0xe0077, 0xe0061, 0xe0079, 0xe0073)}`, `character ${REASON.length + 1} of it is U+E0041`],
-    ['a zero width space inside a word', REASON.replace('judgement', `judge${pt(0x200b)}ment`), 'is U+200B'],
+    ['a zero width space inside a word', REASON.replace('judgment', `judge${pt(0x200b)}ment`), 'is U+200B'],
     ['a zero width joiner at the end', `${REASON}${pt(0x200d)}`, 'is U+200D'],
     ['a right to left override', REASON.replace('made', `${pt(0x202e)}made`), 'is U+202E'],
     ['a bidirectional isolate', `${REASON}${pt(0x2066)}`, 'is U+2066'],
