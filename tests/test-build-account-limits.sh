@@ -123,6 +123,30 @@ exits "a record written by an earlier launch is refused" 1 "$rc" "$out"
 fn al_read_back "$WORK/nothing.json" 101 "$C"
 exits "no record is refused" 1 "$rc" "$out"
 
+# --- Saying whether the app starts at login, from the line the running copy wrote in login-item.log
+# (settleLoginItem in AccountLimitsCore). It never fails the install, whatever the line says.
+L="$WORK/login-item.log"
+printf '%s\n' '{"at":1,"decision":"add","pid":101,"says":"yes, it added itself to Login Items on this launch","startsAtLogin":true,"status":"enabled"}' > "$L"
+printf '%s\n' '{"at":2,"decision":"leave","pid":1011,"says":"no, written by another pid","startsAtLogin":false,"status":"requiresApproval"}' >> "$L"
+fn al_login_item "$L" 101
+exits "an added login item is reported, not refused" 0 "$rc" "$out"
+check "it says what the running copy recorded" "starts at login: yes, it added itself to Login Items on this launch" "$out"
+absent "a pid that only starts with the running one is not read" "another pid" "$out"
+printf '%s\n' '{"at":3,"decision":"leave","pid":202,"says":"no, macOS says it waits to be allowed under Login Items in System Settings, and the app leaves that to you","startsAtLogin":false,"status":"requiresApproval"}' >> "$L"
+fn al_login_item "$L" 202
+exits "a login item switched off by the person does not fail the install" 0 "$rc" "$out"
+check "it says it is not set to start at login, and why" "starts at login: no, macOS says it waits to be allowed under Login Items in System Settings" "$out"
+printf '%s\n' '{"at":4,"decision":"add","error":"Operation not permitted","pid":303,"says":"no, adding it to Login Items failed (Operation not permitted), and the next launch tries again","startsAtLogin":false,"status":"notRegistered"}' >> "$L"
+fn al_login_item "$L" 303
+exits "a failed add does not fail the install" 0 "$rc" "$out"
+check "it gives the failure's reason" "failed (Operation not permitted)" "$out"
+fn al_login_item "$L" 404
+exits "no line from the running copy does not fail the install" 0 "$rc" "$out"
+check "it says it does not know, and where it looked" "starts at login: not known, the running copy wrote no line about it in $L" "$out"
+fn al_login_item "$WORK/no-such.log" 101
+exits "no log at all does not fail the install" 0 "$rc" "$out"
+check "it says it does not know" "starts at login: not known" "$out"
+
 # --- Installing: the new copy is made whole first, and the old one is gone only once it is in place.
 S="$WORK/swap"
 mkdir -p "$S/built.app" "$S/apps/Old.app"; printf 'v2\n' > "$S/built.app/v"; printf 'v1\n' > "$S/apps/Old.app/v"
@@ -193,6 +217,7 @@ check "it says it would build" "would build" "$out"
 check "it says it would quit the running copy" "would quit" "$out"
 check "it says it would open the installed copy by path" "would open /Applications/AccountLimits.app" "$out"
 check "it says it would read back the running commit" "would read back" "$out"
+check "it says it would say whether the app starts at login" "would say whether the app starts at login" "$out"
 same "the dry run started no build, install or launch" "" "$(cat "$WORK/forbidden.log" 2>/dev/null)"
 same "the dry run wrote nothing in the home folder's Library" "" "$(ls -A "$H/Library" 2>/dev/null)"
 absent "the team id is never printed" "ABCDE12345" "$out"

@@ -2,6 +2,13 @@
 # Builds the account limits Mac app (apps/account-limits/), installs it in /Applications, records the
 # full paths of node, gh, claude and git and the readings repository for it, quits the copy that is
 # running, opens the installed copy by its path, and reads back the commit the running copy carries.
+# Then it says in one line whether the app is set to start at login, from what the app recorded.
+#
+# The installed copy adds itself to macOS Login Items once, the first time it runs, and never again
+# by its own choice. To stop it starting at login, switch it off in System Settings, General, Login
+# Items; it stays off through every later launch and reinstall. A
+# Debug build, or a copy run from anywhere but /Applications, never adds itself. Nothing in this
+# repository removes the app, so nothing here removes its login item either.
 #
 #   bash tools/build-account-limits.sh            build, install, restart, read back
 #   bash tools/build-account-limits.sh --dry-run  find and check everything, then say each step it
@@ -111,6 +118,21 @@ al_read_back(){
   al_say "running: pid $pid, commit $got_commit"
 }
 
+# Says whether the app is set to start at login, from the line the running copy (pid $2) wrote in
+# login-item.log ($1) at launch, and why when it is not. Never fails: a login item Dan switched off is
+# his choice, not a failed install. Lines are matched on `"pid":<pid>,`, so pid 101 never reads 1011's.
+al_login_item(){
+  local file="$1" pid="$2" line says
+  line="$(grep -F "\"pid\":$pid," "$file" 2>/dev/null | tail -1)"
+  says="$(printf '%s' "$line" | sed -n 's/.*"says":"\([^"]*\)".*/\1/p')"
+  if [ -n "$says" ]; then
+    al_say "starts at login: $says"
+  else
+    al_say "starts at login: not known, the running copy wrote no line about it in $file"
+  fi
+  return 0
+}
+
 # The new copy is made whole at <installed>.new before the installed one is touched (ditto on macOS,
 # which keeps everything a bundle holds; cp elsewhere, for the tests).
 al_stage(){
@@ -186,6 +208,7 @@ al_main(){
     al_say "would replace $AL_INSTALLED with the built app"
     al_say "would open $AL_INSTALLED by its path"
     al_say "would read back the running copy's commit from its running.json"
+    al_say "would say whether the app starts at login, from the line the running copy wrote in its login-item.log"
     return 0
   fi
 
@@ -230,7 +253,8 @@ al_main(){
   [ -n "$pid" ] || { al_refuse "$AL_INSTALLED did not start within 20 seconds"; return 1; }
   waited=0
   while [ ! -s "$folder/running.json" ] && [ "$waited" -lt 40 ]; do sleep 0.5; waited=$((waited + 1)); done
-  al_read_back "$folder/running.json" "$pid" "$commit"
+  al_read_back "$folder/running.json" "$pid" "$commit" || return 1
+  al_login_item "$folder/login-item.log" "$pid"
 }
 
 if [ "${ACCOUNT_LIMITS_BUILD_SOURCE_ONLY:-}" = 1 ]; then

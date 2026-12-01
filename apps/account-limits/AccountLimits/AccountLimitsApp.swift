@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import ServiceManagement
 import SwiftUI
 import UserNotifications
 import AccountLimitsCore
@@ -7,7 +8,8 @@ import AccountLimitsCore
 // The app's wiring: it builds the real collaborators, starts the figures reader and the code check,
 // keeps AppState by sending every event through `reduce`, and shows what `listModel` makes of it:
 // three gauges in the menu bar, and the full list in a panel under them. After every event it offers
-// what it knows to the notifier, which decides whether a notification is due. No rule lives here.
+// what it knows to the notifier, which decides whether a notification is due. At launch it hands the
+// system's login item to `settleLoginItem`, which decides whether to add it. No rule lives here.
 
 /// Shows a notice through macOS. The notification center is first touched when a notice is due, so
 /// the person is asked whether the app may notify then and never at launch.
@@ -29,6 +31,24 @@ final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCente
   // with no banner.
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
     [.banner, .list]
+  }
+}
+
+/// The app itself as a macOS login item. The only place the real SMAppService is used.
+struct SystemLoginItems: LoginItemService {
+  var status: LoginItemStatus {
+    let status = SMAppService.mainApp.status
+    switch status {
+    case .enabled: return .enabled
+    case .requiresApproval: return .requiresApproval
+    case .notRegistered: return .notRegistered
+    case .notFound: return .notFound
+    @unknown default: return .unrecognized(status.rawValue)
+    }
+  }
+
+  func register() throws {
+    try SMAppService.mainApp.register()
   }
 }
 
@@ -202,7 +222,15 @@ final class AppModel: NSObject, NSWindowDelegate {
     apply(.started(at: clock.nowMs()))
     keepRedrawing()
 
-    let record = RunningRecord(pid: ProcessInfo.processInfo.processIdentifier, commit: info.commit, startedAt: SystemWallClock().nowMs())
+    let pid = ProcessInfo.processInfo.processIdentifier
+    // Before running.json, so the build script finds this launch's login item line once it sees that.
+    let copy = LoginItemCopy(bundlePath: Bundle.main.bundlePath, info: info)
+    let loginItem = settleLoginItem(copy: copy, service: SystemLoginItems(), files: files, paths: paths, pid: pid, now: clock.nowMs())
+    if let why = loginItem.logError {
+      FileHandle.standardError.write(Data("account limits: \(why); starts at login: \(loginItem.says)\n".utf8))
+    }
+
+    let record = RunningRecord(pid: pid, commit: info.commit, startedAt: SystemWallClock().nowMs())
     do {
       try files.write(record.encoded(), to: paths.running)
     } catch {
