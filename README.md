@@ -11765,10 +11765,11 @@ and the refusal tell Claude to do it and never to ask Dan whether to turn windin
 the issue unfinished, since only new work is refused (#1812, after a session held by #1765 offered
 Dan exactly those two ways out). A PR stays open only on Dan's own answer to the `leave_pr_open`
 tool (#917): it reads the PR's head commit, asks him "Leave PR #N in owner/name open, or merge it?"
-with Leave it open or Merge it, and records only his Leave it open, against the repository, number and
-that head; winding down then lists the PR as left open by his choice (in the turn end refusal and
-the finish toast) rather than as outstanding, and a push after his answer makes it outstanding again
-until he is asked again. A PR closed without merging (#1033) is outstanding until it is merged or
+with Leave it open or Merge it, and records only his Leave it open, against the repository, number
+and that head; winding down then lists the PR as left open by his choice (in the turn end refusal
+and the finish toast) rather than as outstanding, and a push after his answer makes it outstanding
+again until he is asked again.
+A PR closed without merging (#1033) is outstanding until it is merged or
 Dan chooses to leave it closed, and since Dan would rather merge it (#1767: "I'd always prefer to
 merge it unless we're never going to merge it"), the refusal tells Claude to reopen it (`gh pr
 reopen`) and finish it. He is asked only on a recorded reason it will never merge: its closing
@@ -11783,9 +11784,10 @@ shared polling budget (#1482) and is asked once a session; one that fails is ask
 minute's check or a turn end only after a minute, then the polling library's doubled wait up to ten
 minutes while it keeps failing, while `leave_pr_open` asks it again at once (#1777). Only then does
 the same tool ask "Leave PR #N in owner/name closed without merging, as its closing comment names
-PR #M ("the comment"), or reopen it?" with Leave it closed or Reopen it, and with no recorded reason it asks
-nothing and says to reopen and finish the PR. It records only his Leave it closed, by repository and
-number with no head (a closed PR merges nothing until reopened), with that reason; winding down then
+PR #M ("the comment"), or reopen it?" with Leave it closed or Reopen it, and with no recorded reason
+it asks nothing and says to reopen and finish the PR.
+It records only his Leave it closed, by repository and number with no head (a closed PR merges
+nothing until reopened), with that reason; winding down then
 lists it as left closed by his choice, and once reopened it is an open PR again, outstanding until
 merged. One answer is kept per PR, so a later one replaces it, and none settles another PR. A closed
 PR whose work merged in another PR is never settled without his answer, since GitHub records no link
@@ -11825,20 +11827,21 @@ branch is the session's own only once it or one of its agents created
 it, committed to it or pushed it (#1074); a branch the checkout merely sat on (a shared primary
 checkout, say) has no PR or cleanup of the session's to finish, and only its uncommitted work
 counts, as on the default branch. The `leave_branch` tool asks Dan "Leave the branch X in owner/name
-as it is, or clean it up?" with Leave it as it is or Clean it up, and records only the first, by repository
-and branch: winding down then stops waiting for that branch to be deleted here or a worktree on it
-to go, and does not wait for the uncommitted files his question showed (each by name while the
-names fit the question, and by their number alone where they do not), while his answer covers no
-other file and the branch on GitHub is still deleted. On the session's own branch with no PR, his answer
-settles the question of its PR too (#2533). So does the branch being gone both here and from
+as it is, or clean it up?" with Leave it as it is or Clean it up, and records only the first, by
+repository and branch: winding down then stops waiting for that branch to be deleted here or a
+worktree on it to go, and does not wait for the uncommitted files his question showed (each by name
+while the names fit the question, and by their number alone where they do not), while his answer
+covers no other file and the branch on GitHub is still deleted.
+On the session's own branch with no PR, his answer settles the question of its PR too (#2533).
+So does the branch being gone both here and from
 GitHub, which leaves nothing to put in a PR, and a branch the session pushed into another by
 refspec (`git push origin HEAD:fix-pr` from `fix-local`, recorded as `pushedInto` in its state) is
 finished by that other branch's PR when it has none of its own, while `fix-local` still existing
 here holds as any merged PR's branch does. Uncommitted work is named by its files, and a branch to
 commit it starts only on Dan's answer to `open_cleanup_branch` (#1051), which names every file git
 status lists that this session wrote (or is not asked), is not asked about a name a branch on this
-Mac already has, and records only his Open it: that branch may then start once, by `git switch -c` or
-`git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
+Mac already has, and records only his Open it: that branch may then start once, by `git switch -c`
+or `git checkout -b`, while nothing beyond those files is uncommitted, and any other branch is still
 refused. Each of these three questions (`leave_pr_open`, `leave_branch`, `open_cleanup_branch`) is
 asked only with the session's recommendation (#3966, after one of them took Dan three rounds on
 2026-11-30, two answered in his own words): the call passes `recommend`, one of the question's own
