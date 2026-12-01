@@ -150,7 +150,7 @@ order_n4="$(near_zero_run 3 1 0 2 1 0)"
   && check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" ok \
   || check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" "order was '$order_n4'"
 # And a real change of cost reorders the top: the last of them by name, and among the smallest
-# files, recorded at 9 seconds leads the run.
+# files, given a record above the lead's (planted, not measured) leads the run.
 order_n5="$(near_zero_run 3 0 0 0 0 9)"
 [ "$order_n5" = "test-q5.sh test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh" ] \
   && check "#3674 a suite whose record rises to 9 seconds launches first" ok \
