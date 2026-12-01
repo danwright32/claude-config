@@ -533,6 +533,10 @@ const KIT = new Map<string, unknown>([
   ["commands {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\"}",[["bash","tools/signs-copy.sh","check"],["rm","notes.txt"]]],
   ["writes {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[{"word":"notes.txt","path":"/repo/notes.txt","does":"remove"}],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"check","path":"/repo/check"}]}]}],
   ["pipeline {\"command\":\"bash tools/signs-copy.sh check; rm notes.txt\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"},{"words":["rm","notes.txt"],"folder":"/repo"}]],
+  ["commands {\"command\":\"bash tools/signs-copy.sh vault/check\"}",[["bash","tools/signs-copy.sh","vault/check"]]],
+  ["git {\"words\":[\"bash\",\"tools/signs-copy.sh\",\"vault/check\"]}",null],
+  ["writes {\"command\":\"bash tools/signs-copy.sh vault/check\",\"cwd\":\"/repo\",\"home\":\"\"}",{"files":[],"changes":[],"unnamed":[],"runs":[{"what":"a bash script file","script":"tools/signs-copy.sh","path":"/repo/tools/signs-copy.sh","args":[{"word":"vault/check","path":"/repo/vault/check"}]}]}],
+  ["pipeline {\"command\":\"bash tools/signs-copy.sh vault/check\",\"cwd\":\"/repo\",\"home\":\"\"}",[{"words":["bash","tools/signs-copy.sh","vault/check"],"script":{"files":["tools/signs-copy.sh"]},"folder":"/repo"}]],
 ])
 
 type Judge = string | 'no-answer'
@@ -543,10 +547,12 @@ type Send = true | { refused: string } | 'throws'
 // words given and naming the task it started.
 type Ran = 'ok' | 'error' | { deny: string } | { moved: string; taskId: string }
 // #3606: the files on the disk, for a test that says: `has` before the call runs, then `makes` added
-// and `removes` taken away once it has run. With `blindAfter` the disk cannot be asked once the call
-// has run, and with `blindBefore` not until it has. A test that names no disk leaves fs.exists with
-// nothing to answer it, as every test before #3606 did, so the guard cannot tell what is on the disk.
-type Disk = { has?: string[]; makes?: string[]; removes?: string[]; blindAfter?: true; blindBefore?: true }
+// and `removes` taken away once it has run. `links` are links that lead nowhere, there throughout,
+// `linksMade` such links the call makes, and `closed` folders Claude Code may not look into. With
+// `blindAfter` the disk cannot be asked once the call has run, and with `blindBefore` not until it
+// has. A test that names no disk leaves the disk's nouns with nothing to answer them, so the guard
+// cannot tell what is on the disk.
+type Disk = { has?: string[]; makes?: string[]; removes?: string[]; links?: string[]; linksMade?: string[]; closed?: string[]; blindAfter?: true; blindBefore?: true }
 // `unanswered` (#3673): how many of the first asks of a read get no answer in time, by the read: the
 // session list ('list'), or one of mod-kit's readers by its name ('git', 'writes'). Each such ask
 // fails in Claude Code's own words for a noun it cut at 10 seconds, copied from the 12 refusals in
@@ -669,19 +675,34 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
   // engine, so the world says so as a kind of its own, which the stand-in walk refuses on).
   const gits = o.gits
   const locked = o.locked
-  if (gits || locked) {
+  const disk = o.disk ? new Set(o.disk.has ?? []) : undefined
+  const links = new Set(o.disk?.links ?? [])
+  const isClosed = (path: string) => (o.disk?.closed ?? []).some(dir => path.startsWith(`${dir}/`))
+  let diskBlind = o.disk?.blindBefore === true
+  // A disk a test describes answers both nouns as Claude Code 2.1.333's own code reads. Its stat
+  // tells three things apart: a path that is not there rejects naming ENOENT, one in a folder it
+  // may not look into rejects naming EACCES, and a link that leads nowhere is answered as a link.
+  // Its exists says false for all three. A deny is how a test rejects a call naming a code; a hook
+  // that throws is skipped, and the call then fails with no code at all.
+  if (gits || locked || disk) {
     on('fs.stat', ($, e) => {
       const path = (e as unknown as { path: string }).path
+      if (disk) {
+        if (diskBlind) throw new Error('the disk cannot be read')
+        if (isClosed(path)) return { deny: 'EACCES' } as never
+        if (links.has(path)) return { value: { kind: 'other', size: 0, mtimeMs: 0, isLink: true } } as never
+        if (disk.has(path)) return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: false } } as never
+        if (!gits?.[path] && !(locked && path.startsWith(locked))) return { deny: 'ENOENT' } as never
+      }
       const kind = locked && path.startsWith(locked) ? 'unreadable' : (gits?.[path] ?? 'other')
       return { value: { kind, size: 0, mtimeMs: 0, isLink: false } } as never
     })
   }
-  const disk = o.disk ? new Set(o.disk.has ?? []) : undefined
-  let diskBlind = o.disk?.blindBefore === true
   if (disk) {
     on('fs.exists', ($, e) => {
       if (diskBlind) throw new Error('the disk cannot be read')
-      return { value: disk.has((e as unknown as { path: string }).path) } as never
+      const path = (e as unknown as { path: string }).path
+      return { value: disk.has(path) && !isClosed(path) } as never
     })
   }
   const tmpdir = o.tmpdir
@@ -706,6 +727,7 @@ const world = (engine: Engine, on: On, o: Opts = {}) => {
     w.reached.push(e.tool)
     for (const p of o.disk?.makes ?? []) disk?.add(p)
     for (const p of o.disk?.removes ?? []) disk?.delete(p)
+    for (const p of o.disk?.linksMade ?? []) links.add(p)
     diskBlind = o.disk?.blindAfter === true
     if (typeof o.ran === 'object') return { result: { backgroundTaskId: o.ran.taskId }, text: o.ran.moved } as never
     if (o.ran === 'error') return { result: 'exit status 1', text: 'exit status 1', isError: true } as never
@@ -1594,6 +1616,36 @@ test('a reader that cannot say whether the call leaves anything running leaves t
   expect((r as { deny?: string }).deny).toBeUndefined()
   expect(w.reached).toEqual(['Bash'])
   expect(w.edits).toEqual(['/repo/check'])
+})
+
+// Only a path the disk says is not there counts as absent. A link that leads nowhere stands at the
+// path, and what is in a folder Claude Code may not look into cannot be told, so each stays noted.
+test('a word that is a link leading nowhere, before the call and after it, is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { links: ['/repo/check'] } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a word the script makes a link leading nowhere is noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { linksMade: ['/repo/check'] } })
+  await $.tool.call(bash(SIGNS))
+  expect(w.edits).toEqual(['/repo/check'])
+})
+
+test('a word in a folder Claude Code may not look into is noted, since what is in it cannot be told (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: { closed: ['/repo/vault'] } })
+  const r = await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
+  expect((r as { deny?: string }).deny).toBeUndefined()
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual(['/repo/vault/check'])
+})
+
+test('a word in a folder that can be looked into, and is not there, is still not noted (#3606)', withDeps, async ($, on) => {
+  const w = world($, on, { disk: {} })
+  await $.tool.call(bash('bash tools/signs-copy.sh vault/check'))
+  expect(w.reached).toEqual(['Bash'])
+  expect(w.edits).toEqual([])
 })
 
 test('a call refused after it was judged notes nothing, as before (#3606)', withDeps, async ($, on) => {

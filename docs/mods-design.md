@@ -5068,8 +5068,15 @@ stopped. In a shared checkout that made four stops in one day.
   command running, since that command may write after the guard has looked: a call asked to run
   in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude Code
   moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the answer).
-- **It fails toward noting.** A disk that cannot be asked, before or after, and a pipeline reader
-  that does not answer leave the word noted, and none of them refuses the call.
+- **It fails toward noting.** Only one answer of the disk counts as not there: Claude Code's
+  `$.fs.stat` rejecting with ENOENT (`register.ts` `gone`, as the job watcher's `isGone` reads it,
+  #2016). A link that leads nowhere is answered as a link, and a path in a folder Claude Code may
+  not look into rejects with another code, so both stay noted, and so does a word for which the
+  disk gives any other failure or no answer, before the call or after it. `$.fs.exists` is not
+  asked, because it says "not there" for a link that leads nowhere and for a closed folder alike.
+  A pipeline reader that does not answer leaves the word noted too, and none of these refuses the
+  call. What stat answers for a link and for a closed folder is read from Claude Code 2.1.333's
+  own code, and the test world answers the same way; it was not measured on a live session.
 - **Not built: never noting a script's arguments at all.** That would also drop a real write such
   as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
 - **Known limits.** A folder or file a script was handed and only read is still noted, because it

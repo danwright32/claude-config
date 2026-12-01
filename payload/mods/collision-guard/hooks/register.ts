@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { errorText } from './mod-kit/skew.ts'
+import { errorCode, errorText } from './mod-kit/skew.ts'
 import { cutCheck, watchesOnly } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
 import { editedUnder, foldWrite, followedFolders, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
@@ -242,16 +242,30 @@ const unreadableRefusal =($: EngineInterface, toolUseId: string, names: string[]
 // call was judged (#3606): each is noted only if it is there once the call has run.
 type ToNote = { list: { open: Rec[]; selfId: string | null }; paths: string[]; strict: boolean; absent: string[] }
 
+// #3606: whether nothing stands at the path, which only one answer of the disk says: Claude Code's
+// stat rejecting with ENOENT. A link that leads nowhere is answered as a link, and a path in a
+// folder Claude Code may not look into rejects with another code, where its exists says "not
+// there" for both. Any other answer, a failure of any other kind, and a disk that does not answer
+// are not gone: the word is left to be noted, the side that hides no real edit from another
+// session.
+const gone = async ($: EngineInterface, path: string): Promise<boolean> => {
+  try {
+    await $.fs.stat(path)
+    return false
+  } catch (err) {
+    return errorCode(err) === 'ENOENT'
+  }
+}
+
 // #3606: which of the words a run was only handed (collide.ts handedOnly) are not on the disk now,
 // before the call runs. None where the call leaves its command running, which may write one after
 // the guard has looked: a call asked to run in the background, or a command a lone & ends, as
 // mod-kit's pipeline reader marks it. Nothing here is part of judging the call, so a disk or a
-// reader that does not answer refuses nothing: the word is left to be noted, the side that hides
-// no real edit from another session.
+// reader that does not answer refuses nothing: the word is left to be noted.
 const absentNow = async ($: EngineInterface, input: Record<string, unknown>, command: string, handed: string[]): Promise<string[]> => {
   if (!handed.length || input.run_in_background === true) return []
   const absent: string[] = []
-  for (const path of handed) if (await $.fs.exists(path).then(there => !there, () => false)) absent.push(path)
+  for (const path of handed) if (await gone($, path)) absent.push(path)
   if (!absent.length) return []
   try {
     const cwd = await $.session.cwd()
@@ -520,7 +534,7 @@ export const register: Register = on => {
       // noted, and so is one the disk cannot answer for.
       const settled = plan.absent.length > 0 && !mayStillRun(result)
       for (const path of plan.paths) {
-        if (settled && plan.absent.includes(path) && (await $.fs.exists(path).then(there => !there, () => false))) continue
+        if (settled && plan.absent.includes(path) && (await gone($, path))) continue
         if (!(await recorded(path))) continue
         try {
           await $.sessions.noteEdit({ path })
