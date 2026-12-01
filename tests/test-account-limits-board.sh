@@ -401,8 +401,8 @@ same "every state the design rounds list has a fixture or a reason" "18" "$(jq '
 
 # 12b. The board a figures run writes carries the accounts at a limit in the order they are back, so
 #      the list and every tile read one answer, the first: of three accounts at a limit, the one
-#      whose 5 hour limit resets in 20 minutes, and once that has passed the one whose full week
-#      holds it for two more days. The rest of the order is what a reader whose board has stopped
+#      whose 5 hr limit resets soonest, and once that has passed the one whose full week holds
+#      it until the day after next. The rest of the order is what a reader whose board has stopped
 #      being rewritten falls back on. Read from the boards just written, one list per entry, as the
 #      account's name, the limit and the time after the build.
 named(){ jq -c '.builtAt as $built | [.entries[] | . as $e | [.resetOrder[] | . as $held | [($e.rows[] | select(.key == $held.key) | .name), .window, (.at - $built)]]]' "$WORK/fixtures/$1.json" 2>&1; }
