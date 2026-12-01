@@ -355,6 +355,15 @@ owed_mods "$PAID" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding 
 run "$PAID"
 [ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes's hook at /hooks/register.ts:3: the classic.Stop hook is on the list of hooks owed a catch (#3655) and ends in one: take its entry off CATCH_OWED in tools/lib/ts_source.py" \
   && check "an entry whose hook already ends in a catch fails, so the list can only shrink" ok || check "an entry whose hook already ends in a catch fails, so the list can only shrink" "exit $code: $out"
+BESIDE="$TMP/beside"
+owed_mods "$BESIDE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })).catch((\$, e, next) => neverThrows(() => undefined, () => undefined, undefined))
+  on('classic.Stop', async (\$, e, next) => ({ block: 'a second one' }))"
+run "$BESIDE"
+[ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes's hook at /hooks/register.ts:3: this classic.Stop hook ends in a catch, and the entry on the list of hooks owed a catch (#3655) still excuses the mod's classic.Stop hook at hooks/register.ts:4, which has none: give that hook a catch too, then take the entry off CATCH_OWED in tools/lib/ts_source.py" \
+  && check "a caught hook beside the bare one its entry excuses fails, in words naming the bare hook as the one still owed" ok \
+  || check "a caught hook beside the bare one its entry excuses fails, in words naming the bare hook as the one still owed" "exit $code: $out"
+! has "ends in one: take its entry off" && other | grep -qF "4 owed a catch" \
+  && check "and nothing there says to take off an entry that still excuses a hook" ok || check "and nothing there says to take off an entry that still excuses a hook" "$out"
 GONE="$TMP/gone"
 owed_mods "$GONE" "on('classic.Stop', async (\$, e, next) => next(e))"
 run "$GONE"

@@ -50,6 +50,9 @@ As a command:
       (CATCH_OWED) excuses is printed as `owed<TAB><event><TAB><issue>`, a fault of that list as
       `list<TAB><why>`, and before the last line always
       `other<TAB>own=N pass=N owed=N none=N`, those hooks by what each ends in.
+  ts_source.py owed-list
+      Prints CATCH_OWED whole, one entry per line as <mod><TAB><event><TAB><issue>, whichever mods
+      exist.
   ts_source.py uncounted-patterns <mod dir>
       Prints, one per line as <file>:<line><TAB><what>, each pattern run without counted() in a
       file of the mod that imports it (#3924), then always a last line `counted<TAB><files>`, the
@@ -1013,6 +1016,9 @@ def guard_catches(mod, kit_hold=None):
     here = os.path.basename(os.path.normpath(mod))
     owed = {event: issue for name, event, issue in CATCH_OWED if name == here}
     excused, paid = set(), set()
+    # Where the bare hook each entry excused is, and where in `found` each caught hook on an owed
+    # event is named.
+    excused_at, caught_owed = {}, []
     for path in mod_code(mod):
         with open(path, errors="replace") as f:
             text = f.read()
@@ -1037,6 +1043,7 @@ def guard_catches(mod, kit_hold=None):
                     found.append(f"{at}\t{why}")
                 elif ends == "bare" and event in owed and event not in excused:
                     excused.add(event)
+                    excused_at[event] = at
                     other["owed"] += 1
                 elif ends == "bare":
                     other["none"] += 1
@@ -1044,6 +1051,7 @@ def guard_catches(mod, kit_hold=None):
                 elif ends != "watch" and event in owed:
                     paid.add(event)
                     other["none"] += 1
+                    caught_owed.append((len(found), at, event))
                     found.append(f"{at}\tthe {event} hook is on the list of hooks owed a catch ({owed[event]}) and ends in one: take its entry off CATCH_OWED in tools/lib/ts_source.py")
                 elif ends != "watch":
                     other[ends] += 1
@@ -1091,6 +1099,12 @@ def guard_catches(mod, kit_hold=None):
                 continue
             read["none of them"] -= 1
             read[name] += 1
+    # An entry is for the mod's bare hook on its event where there is one, and that hook can be
+    # registered after a caught one, so a caught hook is told whose the entry is only here. Taking
+    # the entry off while it still excuses a hook would turn that hook red.
+    for i, at, event in caught_owed:
+        if event in excused_at:
+            found[i] = f"{at}\tthis {event} hook ends in a catch, and the entry on the list of hooks owed a catch ({owed[event]}) still excuses the mod's {event} hook at {excused_at[event]}, which has none: give that hook a catch too, then take the entry off CATCH_OWED in tools/lib/ts_source.py"
     # An entry of the owed list that excused no hook names nothing left to fix, so it comes off.
     for event in sorted(set(owed) - excused - paid):
         found.append(f"list\tCATCH_OWED in tools/lib/ts_source.py lists its {event} hook as owed a catch ({owed[event]}), and it has no hook on that event that can refuse and has no catch: take the entry off")
