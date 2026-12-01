@@ -5130,13 +5130,19 @@ tree), the refusal says before the first command that the driver or filter is of
 repository that reads the file until the second command is run. A command is printed only
 where it works as printed and
 leaves the file byte for byte as it was once undone. That needs every line that opens the
-section to be the line git itself writes, `[merge "<name>"]` alone on its line: git's rename
+section, and every line git's rename would take for its header, to be the line git itself
+writes, `[merge "<name>"]` alone on its line: git's rename
 does not find a header written with a capital (`[Merge "gen"]`) or one that follows another
 header on its line, and it writes any other spelling it does find (indented, `[merge.gen]`,
 more spaces, a key or a comment after it, a carriage return) again in git's own, so the file
-would not come back as it was. The words file tests the header by both readings, git's and the
-rename's, and changes nothing to do it: git is given the file's text on standard input as the
-first command would leave it. Where the header is written another way, where the name holds a
+would not come back as it was. It also compares a line with the name it looks for only as far
+as the line's first `]`, so it takes the header of a second driver named `gen]x`, or a value's
+continued line that begins `[merge "gen]`, for the header of `gen`, and writes the rest of
+that line on a line of its own, which leaves a file git cannot read. The words file reads each
+line as the rename does, a character at a time, and tests the header by both readings, git's
+and the rename's. It changes nothing to do it: git is given the file's text on standard input
+as the first command would leave it. Where a header, or a line the rename would take for one,
+is written another way, where the name holds a
 `]` (git's rename reads a name only as far as the first one), where the keys are set
 on git's command line or in the variables the gates run with, in more than one place, in a file
 that cannot be found or written (for a link, the file it leads to and that file's folder, where

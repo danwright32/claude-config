@@ -602,6 +602,75 @@ HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge-off-for-one-push   "gen"]\n' no
 # keys indented with spaces and a comment after a value.
 HDR='[merge "gen"]\n    driver = '"$EVIL"' ; a comment\n[between]\n\tit = kept\n[merge "gen"]\n    name = x\n' unset_case u08 "a merge driver whose section is written twice by hand, each header as git writes one" s_hdr "merge driver gen"
 
+# Git's rename compares a header with the name it looks for only as far as the line's first
+# closing bracket, so it takes the header of a second driver whose name is the first's and a
+# bracket, and a value's continued line that begins like one, for the first driver's own, and
+# writes the rest of that line on a line of its own, which git cannot read.
+s_hdr_inc() { local inc="${PWD%/*}/inc.cfg"; printf '%b' "$HDR" > "$inc"; git config include.path "$inc"; git config after.it kept; gen_attr; printf '%s\n' "$inc"; }
+broken_by_rename() {   # $1 = id  $2 = what : the fixture is one the rename breaks: run all the same, it leaves a file git cannot read
+  ( cd "$U_ROOT" && env "${U_VARS[@]}" git config --file "$U_FILE" --rename-section merge.gen merge-off-for-one-push.gen ) >/dev/null 2>&1
+  if ( cd "$U_W" && env "${U_VARS[@]}" git config --list ) >/dev/null 2>&1; then no "#3939 $1 fixture: with $2, renaming the section was meant to leave a file git cannot read"; else ok; fi
+}
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge "gen]x"]\n\tdriver = '"$EVIL"'\n' none_case h12 "a second merge driver in the file whose name is the first's, a closing bracket and more" s_hdr "$HDR_WORDS"
+broken_by_rename h12 "a second merge driver named gen]x"
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge "gen]"]\n\tdriver = '"$EVIL"'\n' none_case h13 "a second merge driver in the file whose name is the first's and a closing bracket" s_hdr "$HDR_WORDS"
+HDR='[between]\n\tit = a \\\n[merge "gen]"\n[merge "gen"]\n\tdriver = '"$EVIL"'\n' none_case h14 "a value continued onto a line that begins as the header does, as far as a closing bracket" s_hdr "$HDR_WORDS"
+broken_by_rename h14 "a value continued onto a line that begins [merge \"gen]"
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge "gen]x"]\n\tdriver = '"$EVIL"'\n' none_case h15 "the same second merge driver, in a file include.path names" s_hdr_inc "$HDR_WORDS"
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge-off-for-one-push "gen]x"]\n\tdriver = '"$EVIL"'\n' none_case h16 "a section whose name is the set aside name's, a closing bracket and more" s_hdr "$HDR_WORDS"
+# A second driver whose name goes on with a double quote is written with a backslash before it,
+# which git's rename does not take for the first driver's header: the commands are given and work.
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge "gen\\"x"]\n\tdriver = '"$EVIL"'\n' unset_case u11 "a second merge driver in the file whose name is the first's, a double quote and more" s_hdr "merge driver gen"
+if [ "$(git -C "$U_W" config --get 'merge.gen"x.driver' 2>/dev/null)" = "$EVIL" ]; then ok
+else no "#3939 u11 fixture: the second driver was meant to be named gen\"x"; fi
+
+# The words file's reading of one line is git's own: each line is put to git's rename alone in a
+# file, and git renaming it is the answer the reading must give.
+rr_git() {   # $1 = a line  $2 = the name : whether git's rename takes the line for the header of merge.<name>
+  printf '%s\n\tk = v\n' "$1" > "$TMPROOT/rr.cfg"
+  env "HOME=$TMPROOT/home" "PATH=$PATH_BASE" git config --file "$TMPROOT/rr.cfg" --rename-section "merge.$2" "zz.$2" >/dev/null 2>&1
+}
+rr_words() { ( . "$WORDS" && ps__rename_reads "$1" merge "$2" ) 2>/dev/null; }   # $1 = a line  $2 = the name
+rr_took=0
+while IFS= read -r rr_line; do
+  [ -n "$rr_line" ] || continue
+  for rr_name in gen genx; do
+    rr_git "$rr_line" "$rr_name"; rr_a=$?
+    rr_words "$rr_line" "$rr_name"; rr_b=$?
+    [ "$rr_a" = 0 ] && rr_took=$((rr_took+1))
+    if { [ "$rr_a" = 0 ] && [ "$rr_b" = 0 ]; } || { [ "$rr_a" != 0 ] && [ "$rr_b" != 0 ]; }; then ok
+    else no "#3939 the words file reads the line $rr_line as git's rename does for merge.$rr_name (git's rename exit $rr_a, the words file's reading $rr_b)"; fi
+  done
+done <<'LINES'
+[merge "gen"]
+[merge "gen]x"]
+[merge "gen]"]
+[merge "gen]
+[merge "gen\"x"]
+[merge "genx"]
+[merge "ge\n"]
+[merge "gen" ]
+[merge   "gen"] k = v
+[merge "ge"]
+[merge.gen]
+[merge.gen]x"]
+[merge.genx]
+[merge. gen]
+[merge "gen
+[Merge "gen"]
+[merge-off-for-one-push "gen"]
+[merge]
+LINES
+if [ "$rr_took" -ge 8 ]; then ok
+else no "#3939 fixture: git's rename was meant to take several of the lines put to it (it took $rr_took)"; fi
+# A closing bracket after a backslash ends git's comparison one character further into the name
+# it looks for, so the line is taken for a name one character longer than the text it holds. For
+# the text's own name git then reads past the name's end, and the line is counted as taken.
+if rr_git '[merge "gen\]"]' genx && rr_words '[merge "gen\]"]' genx; then ok
+else no "#3939 the words file takes [merge \"gen\\]\"] for the header of merge.genx, as git's rename does"; fi
+if rr_words '[merge "gen\]"]' gen; then ok
+else no "#3939 the words file counts [merge \"gen\\]\"] as a line git's rename would take for merge.gen, where git reads past the end of the name"; fi
+
 # ---- commands only for the driver or filter the differing files use (claude-config#3908) -------------
 # Setting aside a filter in the user's settings turns it off for every repository, so one that no
 # attribute of the differing files names gets no command. Where git check-attr cannot say which

@@ -140,14 +140,17 @@ ps__local_merge_settings() {   # $1 = the files the two merges give differently,
 #
 # A command is printed only where it works as printed and leaves the file byte for byte as it was
 # once undone: every key of the section is in one file, that file is found and can be written,
-# every line that opens the section there is the line git itself writes, alone on its line, the
-# file holds no section set aside before, and the name and the path paste on one line. Anywhere
-# else the refusal says why there is none and names the key and the place, as git gives it.
+# every line there that opens the section, or that git's rename would take for its header, is the
+# line git itself writes, alone on its line, the file holds no section set aside before, and the
+# name and the path paste on one line. Anywhere else the refusal says why there is none and names
+# the key and the place, as git gives it.
 #
 # Git's rename finds a header by its own reading of a line, which is not the reading git's
 # settings parser makes: it misses a section word written with a capital and a header that follows
 # another on one line, and it takes a header written with other spacing, a dot, or an escape git
-# would not write, and writes it again in git's own spelling. So the header is tested twice, once
+# would not write, and writes it again in git's own spelling. It also takes any line that begins
+# as the header does as far as a ], such as the header of a section whose name goes on after one,
+# and writes the rest of that line where git cannot read it. So the header is tested twice, once
 # by each reading.
 PS_SET_ASIDE="off-for-one-push"
 
@@ -164,35 +167,54 @@ ps__section_keys() {   # $1 = the section, as merge.<name>  stdin = key names, o
   return 0
 }
 
-# Whether git's rename would take a line for the header of a section: the section's word exactly,
-# then a dot and the name, or spaces and the name in double quotes, where a backslash before any
-# character stands for that character.
+# Whether git's rename would take a line for the header of a section, read a character at a time
+# as git's rename reads one: the section's word, then a dot and the name, or spaces and the name
+# in double quotes, where a backslash before a character stands for that character. Git stops
+# reading at the line's first ], inside the quotes too, and asks only whether the name it looks
+# for has ended there, so a longer name that holds a ] is taken for the shorter one. Where git
+# would read past the end of the name it looks for, the line counts as taken. PS_RENAME_WHOLE is
+# 1 where the name on the line was read to its own end, and 0 where a ] cut it short.
 ps__rename_reads() {   # $1 = a line of a settings file  $2 = the section's word  $3 = its name
-  local s="$1" c out=""
-  s="${s#"${s%%[![:space:]]*}"}"
-  case "$s" in "[$2"*) s="${s#"[$2"}" ;; *) return 1 ;; esac
-  case "$s" in
-    .*) s="${s#.}"; [ "$s" != "${s%%]*}" ] && [ "${s%%]*}" = "$3" ]; return ;;
-    [[:space:]]*) s="${s#"${s%%[![:space:]]*}"}" ;;
-    *) return 1 ;;
-  esac
-  case "$s" in \"*) s="${s#\"}" ;; *) return 1 ;; esac
-  while [ -n "$s" ]; do
-    c="${s:0:1}"; s="${s:1}"
-    case "$c" in
-      \\) out="$out${s:0:1}"; s="${s:1}" ;;
-      \") break ;;
-      *) out="$out$c" ;;
-    esac
+  local buf="$1" want="$2.$3" i j dot=0 c
+  PS_RENAME_WHOLE=0
+  buf="${buf#"${buf%%[![:space:]]*}"}"
+  case "$buf" in "[$2"*) ;; *) return 1 ;; esac
+  j="${#2}"; i=$((j+1))
+  while c="${buf:i:1}"; [ -n "$c" ] && [ "$c" != "]" ]; do
+    if [ "$dot" = 0 ]; then
+      case "$c" in
+        [[:space:]])
+          dot=1
+          [ "${want:j:1}" = . ] || return 1
+          j=$((j+1)); i=$((i+1))
+          while case "${buf:i:1}" in [[:space:]]) true ;; *) false ;; esac; do i=$((i+1)); done
+          [ "${buf:i:1}" = '"' ] || break
+          i=$((i+1)); continue ;;
+      esac
+    else
+      case "$c" in
+        \\)
+          i=$((i+1)); c="${buf:i:1}"
+          if [ -z "$c" ]; then [ -z "${want:j:1}" ]; return; fi ;;
+        \")
+          i=$((i+1))
+          while case "${buf:i:1}" in [[:space:]]) true ;; *) false ;; esac; do i=$((i+1)); done
+          PS_RENAME_WHOLE=1
+          break ;;
+      esac
+    fi
+    if [ "$c" != "${want:j:1}" ]; then j=$((j+1)); break; fi
+    j=$((j+1)); i=$((i+1))
   done
-  s="${s#"${s%%[![:space:]]*}"}"
-  case "$s" in "]"*) [ "$out" = "$3" ] ;; *) return 1 ;; esac
+  [ "$dot" = 0 ] && PS_RENAME_WHOLE=1
+  [ "${buf:i:1}" = "]" ] && [ -z "${want:j:1}" ]
 }
 
 # How one settings file opens a section, for the commands to be given or not: "plain" where every
-# line that opens it is the line git writes, "odd" where one is not, "aside" where a line opens
-# the section's set aside name. The file's text is read, never changed: git is given it on
-# standard input as the first command would leave it, and must then list no key of the section.
+# line git's rename would take for its header is the line git writes, "odd" where one is not,
+# "aside" where a line opens the section's set aside name. The file's text is read, never
+# changed: git is given it on standard input as the first command would leave it, and must then
+# list no key of the section.
 ps__header_state() {   # $1 = the file  $2 = merge | filter  $3 = the name  $4 = the section, as merge.<name>
   local f="$1" kind="$2" name="$3" sec="$4" esc line head offhead text="" odd=0 aside=0 left
   esc="${name//\\/\\\\}"; esc="${esc//\"/\\\"}"
@@ -204,7 +226,11 @@ ps__header_state() {   # $1 = the file  $2 = merge | filter  $3 = the name  $4 =
     case "$line" in
       *"["*)
         ps__rename_reads "$line" "$kind" "$name" && odd=1
-        ps__rename_reads "$line" "$kind-$PS_SET_ASIDE" "$name" && aside=1 ;;
+        # A line the second command would take that does not name the set aside section whole
+        # is another section's, which that command would break.
+        if ps__rename_reads "$line" "$kind-$PS_SET_ASIDE" "$name"; then
+          if [ "$PS_RENAME_WHOLE" = 1 ]; then aside=1; else odd=1; fi
+        fi ;;
     esac
   done < "$f"
   if [ "$aside" = 1 ]; then printf 'aside'; return 0; fi
@@ -303,7 +329,7 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     return 0
   fi
   if [ "$state" != plain ]; then
-    printf '%s\n' "$none $sec.* is set in $f, where a line that opens the section is not written exactly as git writes it (git writes [$kind \"<name>\"], alone on its line), and git's rename command would miss such a line, or would not leave the file as it was once undone."
+    printf '%s\n' "$none $sec.* is set in $f, where a line that opens the section, or one git's rename command would take for its header, is not written exactly as git writes it (git writes [$kind \"<name>\"], alone on its line), and git's rename command would miss such a line, or would not leave the file as it was once undone."
     return 0
   fi
   target="$(ps__written_file "$f")" || target=""
