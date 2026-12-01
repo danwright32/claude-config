@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L879. A rerun of only the failed jobs never re-runs the passed ones, so put whatever is owed on the final outcome where a rerun reaches it.
 - L1040. A harness running generated input gives each run a time limit that kills its process group, or one endless input outlives it unseen.
 - L859. A check reading a platform straight after writing to it must read again for a bounded time before failing: the read path can lag the write.
 - L845. A retry must recheck that the work's reason still holds when it acts; a cancel that stops only running work lets retryable work go ahead.
