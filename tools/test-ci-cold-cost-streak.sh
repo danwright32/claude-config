@@ -339,7 +339,7 @@ mkdir -p "$TMPROOT/lone"
 cp "$TOOL" "$TMPROOT/lone/ci-cold-cost-streak.sh"
 got="$(FAKE="$TMPROOT/drift-no-reader" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TMPROOT/lone/ci-cold-cost-streak.sh" 2> "$TMPROOT/drift-no-reader.err")"
 case "$got" in
-  "cold-streak=green"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=tools/gate-cost-rows.py is not beside this tool, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known.") check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" ok ;;
+  "cold-streak=green"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=tools/gate-cost-rows.py is not beside this tool, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known. The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job.") check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" ok ;;
   *) check "#3863 a reader that is not there is said as that, never as trees without a reading, and the streak still answers" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-700)" ;;
 esac
 
@@ -386,6 +386,208 @@ grep -qF "sed -n 's/^SUITE-PART-UNMEASURED //p'" "$RUNNER" \
   || miss="$miss run-all-tests no longer records the line after SUITE-PART-UNMEASURED;"
 [ -z "$miss" ] && check "#3406 the tool finds the case by the words the drafts suite prints and run-all-tests records" ok \
   || check "#3406 the tool finds the case by the words the drafts suite prints and run-all-tests records" "${miss# }"
+
+# THE SECOND CHECK, UNANSWERED TOO LONG (#3863). An unmeasured answer leaves main green, so a check
+# that stopped answering would look healthy for ever. `settle` is run after every walk: it counts
+# the pushes to main in a row on which the second check gave no green or red answer, from the count
+# the push before kept (STREAK_RECORD, which the workflow carries from run to run), and at
+# DRIFT_UNANSWERED of them the answer is red.
+UNANSWERED="$(sed -n 's/^DRIFT_UNANSWERED=\([0-9][0-9]*\)$/\1/p' "$TOOL")"
+[ "$UNANSWERED" = "20" ] \
+  && check "#3863 the tool holds the setting for how many pushes in a row the second check may go unanswered, twenty" ok \
+  || check "#3863 the tool holds the setting for how many pushes in a row the second check may go unanswered, twenty" "read '$UNANSWERED' from $TOOL"
+[[ "$UNANSWERED" =~ ^[0-9]+$ ]] || UNANSWERED=20
+# walk_kept <case> <file>: the walk's answers for a case, kept in a file as the workflow keeps them.
+# Prints the walk's exit status.
+walk_kept(){ FAKE="$TMPROOT/$1" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" bash "$TOOL" > "$2" 2> "$TMPROOT/$1.err"; echo $?; }
+# settled <walk file> <the walk's exit status> <record>: one push, settled against what the push
+# before kept in <record>, which it then replaces. The four lines, then "exit <code>".
+settled(){
+  local out rc
+  out="$(STREAK_RECORD="$3" bash "$TOOL" settle "$1" "$2" 2> "$TMPROOT/settle.err")"; rc=$?
+  printf '%s\nexit %s\n' "$out" "$rc"
+}
+# in_a_row <walk file> <exit status> <record> <n>: n pushes in a row with that walk; the last answer.
+in_a_row(){ local k=0 got=""; while [ "$k" -lt "$4" ]; do got="$(settled "$1" "$2" "$3")"; k=$((k + 1)); done; printf '%s\n' "$got"; }
+drift_of(){ grep -E '^(cold-drift|exit )'; }
+
+W8="$TMPROOT/walk-eight.out"; W8_RC="$(walk_kept drift-eight "$W8")"
+WGREEN="$TMPROOT/walk-healthy.out"; WGREEN_RC="$(walk_kept drift-healthy "$WGREEN")"
+WSLOW="$TMPROOT/walk-slow.out"; WSLOW_RC="$(walk_kept drift-slow "$WSLOW")"
+
+# THE FILL. After the check arrives, nine trees must come to have a reading before it can answer,
+# and every push until then is honestly unmeasured: none of those may be red.
+rec="$TMPROOT/kept-fill.txt"; rm -f "$rec"
+first="$(settled "$W8" "$W8_RC" "$rec")"
+# shellcheck disable=SC2254
+case "$first" in
+  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cold-drift=unmeasured"$'\n'"cold-drift-why=only 8 of main's newest "*" That is 1 push(es) to main in a row with no green or red answer from this check; main turns red at $UNANSWERED. Nothing was kept from an earlier push, so the count starts here."$'\n'"exit 0")
+    check "#3863 the first push after the check arrives, with nothing kept, is unmeasured and counted as one" ok ;;
+  *) check "#3863 the first push after the check arrives, with nothing kept, is unmeasured and counted as one" "answered: $(tr '\n' '|' <<< "$first" | cut -c1-900) stderr: $(tr '\n' '|' < "$TMPROOT/settle.err" | cut -c1-300)" ;;
+esac
+[ "$(sed -n 's/^unanswered-in-a-row=//p' "$rec" 2> /dev/null)" = "1" ] \
+  && check "#3863 and it keeps that count for the next push" ok \
+  || check "#3863 and it keeps that count for the next push" "the record holds: $(tr '\n' '|' < "$rec" 2> /dev/null | cut -c1-300)"
+bad=""; k=1
+while [ "$k" -lt $((UNANSWERED - 1)) ]; do
+  k=$((k + 1))
+  got="$(settled "$W8" "$W8_RC" "$rec" | drift_of)"
+  # shellcheck disable=SC2254
+  case "$got" in
+    "cold-drift=unmeasured"$'\n'"cold-drift-why=only 8 of main's newest "*" That is $k push(es) to main in a row with no green or red answer from this check; main turns red at $UNANSWERED."$'\n'"exit 0") ;;
+    *) bad="$bad push $k answered $(tr '\n' '|' <<< "$got" | cut -c1-300);" ;;
+  esac
+done
+[ -z "$bad" ] && [ "$k" -eq $((UNANSWERED - 1)) ] \
+  && check "#3863 every push of the fill up to one short of the setting is unmeasured, naming its count, and none is red" ok \
+  || check "#3863 every push of the fill up to one short of the setting is unmeasured, naming its count, and none is red" "${bad:-counted to $k}"
+at="$(settled "$W8" "$W8_RC" "$rec")"
+# shellcheck disable=SC2254
+case "$at" in
+  "cold-streak=green"$'\n'"cold-streak-why=main's commit c000000001"*$'\n'"cold-drift=red"$'\n'"cold-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row, and at $UNANSWERED main turns red"*"On this push: only 8 of main's newest "*" commits had a cold reading"*$'\n'"exit 0")
+    check "#3863 at the setting it is red, naming the count and what this push found, and the first check's answer is as the walk gave it" ok ;;
+  *) check "#3863 at the setting it is red, naming the count and what this push found, and the first check's answer is as the walk gave it" "answered: $(tr '\n' '|' <<< "$at" | cut -c1-900)" ;;
+esac
+after="$(settled "$W8" "$W8_RC" "$rec" | drift_of)"
+# shellcheck disable=SC2254
+case "$after" in
+  "cold-drift=red"$'\n'"cold-drift-why=this check has given no green or red answer on $((UNANSWERED + 1)) pushes to main in a row"*$'\n'"exit 0")
+    check "#3863 and it stays red on the next unanswered push, the count going on" ok ;;
+  *) check "#3863 and it stays red on the next unanswered push, the count going on" "answered: $(tr '\n' '|' <<< "$after" | cut -c1-400)" ;;
+esac
+
+# A GREEN OR RED ANSWER IN BETWEEN starts the count again: the check answered, which is all the
+# count asks. Each walk's own answer passes through as the walk gave it.
+rec="$TMPROOT/kept-reset.txt"; rm -f "$rec"
+in_a_row "$W8" "$W8_RC" "$rec" $((UNANSWERED - 1)) > /dev/null
+green="$(settled "$WGREEN" "$WGREEN_RC" "$rec" | drift_of)"
+kept_green="$(sed -n 's/^unanswered-in-a-row=//p' "$rec" 2> /dev/null)"
+then="$(in_a_row "$W8" "$W8_RC" "$rec" $((UNANSWERED - 1)) | drift_of)"
+# shellcheck disable=SC2254
+case "$green/$kept_green/$then" in
+  "cold-drift=green"$'\n'"cold-drift-why=the middle one of main's last 9 trees with a cold reading took 0.840 of its limit, at or under 0.930"*$'\n'"exit 0/0/cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0")
+    check "#3863 a green answer in between starts the count again, so one short of the setting on each side of it is never red" ok ;;
+  *) check "#3863 a green answer in between starts the count again, so one short of the setting on each side of it is never red" "green: $(tr '\n' '|' <<< "$green" | cut -c1-200) kept: '$kept_green' then: $(tr '\n' '|' <<< "$then" | cut -c1-300)" ;;
+esac
+slow="$(settled "$WSLOW" "$WSLOW_RC" "$rec" | drift_of)"
+kept_slow="$(sed -n 's/^unanswered-in-a-row=//p' "$rec" 2> /dev/null)"
+then="$(in_a_row "$W8" "$W8_RC" "$rec" $((UNANSWERED - 1)) | drift_of)"
+# shellcheck disable=SC2254
+case "$slow/$kept_slow/$then" in
+  "cold-drift=red"$'\n'"cold-drift-why=the middle one of main's last 9 trees with a cold reading took 0.950 of its limit, past 0.930"*$'\n'"exit 0/0/cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0")
+    check "#3863 a red answer for running slow is an answer too: it stays that red, in its own words, and starts the count again" ok ;;
+  *) check "#3863 a red answer for running slow is an answer too: it stays that red, in its own words, and starts the count again" "slow: $(tr '\n' '|' <<< "$slow" | cut -c1-200) kept: '$kept_slow' then: $(tr '\n' '|' <<< "$then" | cut -c1-300)" ;;
+esac
+
+# A KEPT COUNT THAT IS GONE. The workflow hands back nothing where the count it kept has expired,
+# and a count that cannot be read is no count: each starts again at one, and says which it was.
+rec="$TMPROOT/kept-expired.txt"; rm -f "$rec"
+in_a_row "$W8" "$W8_RC" "$rec" $((UNANSWERED - 1)) > /dev/null
+rm -f "$rec"
+got="$(settled "$W8" "$W8_RC" "$rec" | drift_of)"
+# shellcheck disable=SC2254
+case "$got" in
+  "cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is 1 push(es) to main in a row"*" Nothing was kept from an earlier push, so the count starts here."$'\n'"exit 0")
+    check "#3863 a kept count that expired, so nothing is handed back, starts the count again at one and says nothing was kept" ok ;;
+  *) check "#3863 a kept count that expired, so nothing is handed back, starts the count again at one and says nothing was kept" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+printf 'unanswered-in-a-row=many\n' > "$rec"
+got="$(settled "$W8" "$W8_RC" "$rec" | drift_of)"
+# shellcheck disable=SC2254
+case "$got" in
+  "cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is 1 push(es) to main in a row"*" What the push before kept could not be read as a count, so the count starts here."$'\n'"exit 0")
+    check "#3863 a kept count that cannot be read is said as that, and the count starts again at one" ok ;;
+  *) check "#3863 a kept count that cannot be read is said as that, and the count starts again at one" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+mkdir -p "$TMPROOT/kept-is-a-folder.txt/held"
+got="$(settled "$W8" "$W8_RC" "$TMPROOT/kept-is-a-folder.txt" | drift_of)"
+# shellcheck disable=SC2254
+case "$got" in
+  "cold-drift=unmeasured"$'\n'"cold-drift-why="*" That is 1 push(es) to main in a row"*" This count could not be kept for the next push"*$'\n'"exit 0")
+    check "#3863 a count that cannot be kept for the next push is said in the answer" ok ;;
+  *) check "#3863 a count that cannot be kept for the next push is said in the answer" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+
+# EACH WAY THE READINGS CAN STOP turns main red at the setting and not one push before, and the red
+# says what that push found and what to read.
+# stops <check name> <walk file> <the walk's exit status> <the cause, as the answer words it> <what it says to read>
+stop_n=0
+stops(){
+  local rec before at
+  stop_n=$((stop_n + 1)); rec="$TMPROOT/kept-stop-$stop_n.txt"; rm -f "$rec"
+  before="$(in_a_row "$2" "$3" "$rec" $((UNANSWERED - 1)) | drift_of)"
+  at="$(settled "$2" "$3" "$rec" | drift_of)"
+  # shellcheck disable=SC2254
+  case "$before" in
+    "cold-drift=unmeasured"$'\n'"cold-drift-why="$4*$5*" That is $((UNANSWERED - 1)) push(es) to main in a row"*$'\n'"exit 0") ;;
+    *) check "$1" "one push short of the setting it answered: $(tr '\n' '|' <<< "$before" | cut -c1-700)"; return ;;
+  esac
+  # shellcheck disable=SC2254
+  case "$at" in
+    "cold-drift=red"$'\n'"cold-drift-why=this check has given no green or red answer on $UNANSWERED pushes to main in a row"*"On this push: "$4*$5*$'\n'"exit 0") check "$1" ok ;;
+    *) check "$1" "at the setting it answered: $(tr '\n' '|' <<< "$at" | cut -c1-700)" ;;
+  esac
+}
+KEEP_STEP="$(sed -n 's/^KEEP_STEP="\(.*\)"$/\1/p' "$TOOL")"
+HAND_STEP="$(sed -n 's/^HAND_STEP="\(.*\)"$/\1/p' "$TOOL")"
+WORKFLOW="$DIR/../.github/workflows/tests.yml"
+miss=""
+for step in "$KEEP_STEP" "$HAND_STEP"; do
+  [ -n "$step" ] && grep -qxF "      - name: $step" "$WORKFLOW" || miss="$miss no step named '$step' in the workflow;"
+done
+[ -z "$miss" ] && check "#3863 the two steps the tool tells a reader to open are steps of the workflow, by name" ok \
+  || check "#3863 the two steps the tool tells a reader to open are steps of the workflow, by name" "${miss# }"
+
+# The keep step found no line, or the upload failed: each new tree has no reading.
+WNONE="$TMPROOT/walk-none.out"; WNONE_RC="$(walk_kept drift-none "$WNONE")"
+stops "#3863 trees that stopped handing back a reading (the keep step found no line, or its upload failed) turn main red at the setting, naming the two steps to read" \
+  "$WNONE" "$WNONE_RC" "only 0 of main's newest * commits had a cold reading (4 without one: c000000001, c000000002, c000000003, c000000004), where it stopped looking" \
+  "For a tree without one, read the steps \"$KEEP_STEP\" and \"$HAND_STEP\" in the parts of the run that proved it."
+# The reader fails on every note.
+WBROKEN="$TMPROOT/walk-broken.out"; WBROKEN_RC="$(walk_kept drift-reader-broken "$WBROKEN")"
+stops "#3863 a reader that fails on every note turns main red at the setting, naming what the reader said and the record to read" \
+  "$WBROKEN" "$WBROKEN_RC" "only 0 of main's newest * commits had a cold reading (0 without one), and on 4 the note's reader failed (c000000001, c000000002, c000000003, c000000004: it exited 1, " \
+  "For a tree the reader failed on, read its run's part-cold-cost record against tools/gate-cost-rows.py."
+# python3 is not on the runner. The walk is run with a PATH holding every program it and the fake gh
+# call, and no python3.
+mkdir -p "$TMPROOT/nopy"
+for prog in bash jq awk sed grep find mktemp tr cut sort cat rm mkdir dirname tail cp; do
+  ln -s "$(command -v "$prog")" "$TMPROOT/nopy/$prog"
+done
+WNOPY="$TMPROOT/walk-nopy.out"
+FAKE="$TMPROOT/drift-healthy" STREAK_GH="$TMPROOT/bin/gh" STREAK_REPO=owner/repo RUNNER_TEMP="$TMPROOT" PATH="$TMPROOT/nopy" "$TMPROOT/nopy/bash" "$TOOL" > "$WNOPY" 2> "$TMPROOT/walk-nopy.err"; WNOPY_RC=$?
+stops "#3863 a runner with no python3 turns main red at the setting, naming python3 and the reader" \
+  "$WNOPY" "$WNOPY_RC" "python3 is not installed, so no run's cold reading could be read" \
+  "The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job."
+grep -q '^cold-streak=green$' "$WNOPY" \
+  && check "#3863 and with no python3 the first check, which needs no reader, still answers" ok \
+  || check "#3863 and with no python3 the first check, which needs no reader, still answers" "the walk said: $(tr '\n' '|' < "$WNOPY" | cut -c1-300) stderr: $(tr '\n' '|' < "$TMPROOT/walk-nopy.err" | cut -c1-300)"
+# The walk ran past the seconds the workflow gives it: timeout stops it with 124, and it left nothing.
+: > "$TMPROOT/walk-cut.out"
+stops "#3863 a walk stopped for running past its seconds turns main red at the setting, in those words" \
+  "$TMPROOT/walk-cut.out" 124 "the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124), so they were not read." \
+  "Read this step's log in the deal job."
+got="$(settled "$TMPROOT/walk-cut.out" 124 "$TMPROOT/kept-cut-streak.txt")"
+# shellcheck disable=SC2254
+case "$got" in
+  "cold-streak=unmeasured"$'\n'"cold-streak-why=the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit 124), so they were not read."$'\n'"cold-drift=unmeasured"$'\n'*) check "#3863 and the first check is unmeasured in the same words, as it was before" ok ;;
+  *) check "#3863 and the first check is unmeasured in the same words, as it was before" "answered: $(tr '\n' '|' <<< "$got" | cut -c1-500)" ;;
+esac
+# The walk exited non zero for any other reason, with half an answer printed.
+printf 'cold-streak=green\ncold-streak-why=half an answer\n' > "$TMPROOT/walk-died.out"
+stops "#3863 a walk that exited non zero turns main red at the setting, naming its exit status, whatever it had printed" \
+  "$TMPROOT/walk-died.out" 2 "the walk over main's recent runs itself exited 2, so they were not read." \
+  "Read this step's log in the deal job."
+# The walk exited 0 and its answer is not one of the three.
+printf 'cold-streak=green\ncold-streak-why=fine\ncold-drift=\ncold-drift-why=\n' > "$TMPROOT/walk-blank.out"
+stops "#3863 a walk that exited 0 with no answer for the second check turns main red at the setting" \
+  "$TMPROOT/walk-blank.out" 0 "the walk over main's recent runs exited 0 and left no answer this tool can read, so they were not read." \
+  "Read this step's log in the deal job."
+# Main's history could not be read at all.
+WNOC="$TMPROOT/walk-no-commits.out"; WNOC_RC="$(walk_kept no-commits "$WNOC")"
+stops "#3863 main's commits that cannot be listed, push after push, turn main red at the setting" \
+  "$WNOC" "$WNOC_RC" "could not list main's commits (the commits API call failed)." \
+  "Read this step's log in the deal job."
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

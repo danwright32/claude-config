@@ -34,15 +34,31 @@
 #               tree with none is passed over and named, never counted as a healthy run, and a
 #               tree whose note the reader failed on is named apart, with what the reader said
 #
+# AND A COUNT OF THE SECOND QUESTION GOING UNANSWERED (claude-config#3863). Unmeasured leaves main
+# green, so a second question that stopped being answered would look healthy for ever. After the
+# walk, whatever became of it, the workflow runs
+#
+#   STREAK_RECORD=<file> bash tools/ci-cold-cost-streak.sh settle <the walk's stdout, in a file> <the walk's exit status>
+#
+# which prints the walk's four lines again with one change: where the second answer is unmeasured
+# it counts the pushes to main in a row that had no green or red second answer, from the count the
+# push before left in STREAK_RECORD, and at DRIFT_UNANSWERED of them the second answer is red,
+# saying the count, what this push found and what to read. A green or red answer puts the count
+# back to nothing. A walk that exited non zero, was stopped by its clock or left no answer is
+# unmeasured for both questions and is counted. The first question is never counted.
+#
 # Output: four lines on stdout for GITHUB_OUTPUT, cold-streak=<answer> and cold-streak-why=<one
 # line naming the commits and runs it read>, then cold-drift=<answer> and cold-drift-why=<the
 # same for the second question>. Every step is explained on stderr, the job's log. Exit
-# 0 for every answer; the workflow reads any other exit as unmeasured. It never judges a run by its
-# conclusion alone: a tree is read only when its run handed back a record for every one of its parts.
+# 0 for every answer, in both modes; the workflow hands the walk's exit status to settle. It never
+# judges a run by its conclusion alone: a tree is read only when its run handed back a record for
+# every one of its parts.
 #
 # Input, from the environment:
-#   STREAK_REPO   owner/name (github.repository)
-#   STREAK_GH     the gh to call (default gh); the tests point it at a fake
+#   STREAK_REPO    owner/name (github.repository)
+#   STREAK_GH      the gh to call (default gh); the tests point it at a fake
+#   STREAK_RECORD  settle only: the file holding the count the push before left, replaced with
+#                  this push's; the workflow carries its folder from push to push in the cache
 set -uo pipefail
 
 # THE ONE SETTING (#3406). How many of main's trees in a row must have the case unmeasured before
@@ -75,6 +91,24 @@ DRIFT_LOOKBACK=$((DRIFT_RUNS * 4))
 # reading has none, so without this a history holding few readings would be walked to its end on
 # every push, and a walk cut off by the job's clock loses the streak's answer with it.
 DRIFT_BARE_MAX=3
+# THE SECOND CHECK'S THIRD SETTING (#3863, Dan's decision of 2026-11-29). How many pushes to main
+# in a row may pass with no green or red second answer before main goes red. Two things bound it.
+# It must be more than the fill: after the check arrives, each push is honestly unmeasured until
+# nine trees have a reading. Measured on 2026-12-01 by replaying this tool over the 109 pushes to
+# main whose records GitHub still held, the check arriving at each in turn: of the 101 starts far
+# enough from the record's end to reach a first answer, it came after 8 unmeasured pushes from 92,
+# after 9 from 7 and after 10 from 2. Eight is every push reusing a pull request's run; each more is
+# a push that ran the suites itself, whose reading arrives some 23 minutes later (10 of the 109).
+# And it should be no more than it must, since readings that stop are seen this many pushes later,
+# plus the three trees without one that DRIFT_BARE_MAX passes over. Twenty is twice the longest
+# fill measured, the room being for what that record does not hold (a red push leaves no reading,
+# and none of the 109 was red), and at the 13 to 42 pushes a day main had that week it is half a
+# day to a day and a half. Measure it again if DRIFT_RUNS or DRIFT_BARE_MAX changes (L316).
+DRIFT_UNANSWERED=20
+# The two steps of the parts job that keep a run's reading and hand it on, named to whoever reads
+# an answer about trees without one. This tool's suite holds each to a step of the workflow.
+KEEP_STEP="Keep this part's cold cost reading"
+HAND_STEP="Hand this part's cold cost reading to the check over main's last runs"
 # The reader of the suite's cold note. This tool's suite holds it to a real note, and to a note it
 # cannot open.
 ROWS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-cost-rows.py"
@@ -86,6 +120,8 @@ MARKER="#3406: bash tests/test-claude-sync.sh is judged within"
 
 gh="${STREAK_GH:-gh}"
 repo="${STREAK_REPO:-}"
+# What an unanswered second check tells its reader to open, whatever stopped it.
+READ_LOG="Read this step's log in the deal job."
 
 streak=""; streak_why=""; drift=""; drift_why=""
 finish(){ # prints both answers, each already set, and ends
@@ -96,9 +132,61 @@ finish(){ # prints both answers, each already set, and ends
   exit 0
 }
 neither(){ # neither <why>: main's history could not be read, so neither question has an answer
-  streak=unmeasured; streak_why="$1"; drift=unmeasured; drift_why="$1"
+  streak=unmeasured; streak_why="$1"; drift=unmeasured; drift_why="$1 $READ_LOG"
   finish
 }
+
+# settle <the walk's answers> <the walk's exit status>: count the pushes on which the second check
+# gave no green or red answer, and at DRIFT_UNANSWERED of them in a row answer red in its place.
+# The walk's own answers pass through as they were given. A walk that exited non zero, was stopped
+# by its clock, or left no answer is unmeasured for both questions, in words of its own, and is
+# counted like any other unanswered push. It asks GitHub nothing, so nothing it does can be stopped
+# by the clock that stops the walk.
+settle(){
+  local walk="$1" rc="$2" record="${STREAK_RECORD:-}" gone="" kept="" before=0 now=0 n="" started=""
+  val(){ sed -n "s/^$1=//p" "$walk" 2> /dev/null | sed -n 1p; }
+  streak="$(val cold-streak)"; streak_why="$(val cold-streak-why)"
+  drift="$(val cold-drift)"; drift_why="$(val cold-drift-why)"
+  if ! [[ "$rc" =~ ^[0-9]+$ ]]; then gone="the walk over main's recent runs ended in a way this tool was not told (its exit status was given as '$rc')"
+  elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then gone="the walk over main's recent runs ran past the seconds the workflow gives it and was stopped (exit $rc)"
+  elif [ "$rc" -ne 0 ]; then gone="the walk over main's recent runs itself exited $rc"
+  else
+    case "$streak" in green|red|unmeasured) ;; *) gone="the walk over main's recent runs exited 0 and left no answer this tool can read" ;; esac
+    case "$drift" in green|red|unmeasured) ;; *) gone="the walk over main's recent runs exited 0 and left no answer this tool can read" ;; esac
+  fi
+  if [ -n "$gone" ]; then
+    streak=unmeasured; streak_why="$gone, so they were not read."
+    drift=unmeasured; drift_why="$gone, so they were not read. $READ_LOG"
+  fi
+  if [ -n "$record" ] && [ -e "$record" ]; then
+    [ ! -f "$record" ] || n="$(sed -n 's/^unanswered-in-a-row=//p' "$record" 2> /dev/null | sed -n 1p)"
+    if [[ "$n" =~ ^[0-9]{1,6}$ ]]; then before=$((10#$n)); kept=yes; else kept=unreadable; fi
+  fi
+  if [ "$drift" = unmeasured ]; then
+    now=$((before + 1))
+    case "$kept" in
+      "") started=" Nothing was kept from an earlier push, so the count starts here." ;;
+      unreadable) started=" What the push before kept could not be read as a count, so the count starts here." ;;
+    esac
+  fi
+  # The count is kept before the answer is worded, so an answer can say when it was not kept.
+  if [ -z "$record" ]; then
+    [ "$now" -eq 0 ] || started="$started This count could not be kept for the next push (the workflow named no record to keep it in), so the next push starts it again."
+  elif [ -d "$record" ] || ! { printf 'unanswered-in-a-row=%s\nanswer=%s\n' "$now" "$drift" > "$record.new" && mv -f "$record.new" "$record"; } 2> /dev/null; then
+    echo "The count of unanswered pushes ($now) could not be written to $record." >&2
+    [ "$now" -eq 0 ] || started="$started This count could not be kept for the next push ($record could not be written), so the next push starts it again."
+  fi
+  if [ "$now" -ge "$DRIFT_UNANSWERED" ]; then
+    drift=red
+    drift_why="this check has given no green or red answer on $now pushes to main in a row, and at $DRIFT_UNANSWERED main turns red: while it gives none, a steady rise in the cold cost case is seen by nothing (#3863).$started On this push: $drift_why"
+  elif [ "$now" -gt 0 ]; then
+    drift_why="$drift_why That is $now push(es) to main in a row with no green or red answer from this check; main turns red at $DRIFT_UNANSWERED.$started"
+  fi
+  finish
+}
+case "${1:-}" in
+  settle) settle "${2:-}" "${3:-}" ;;
+esac
 [ -n "$repo" ] || neither "no repository was named, so main's history was not read."
 command -v jq > /dev/null 2>&1 || neither "jq is not installed, so GitHub's answers could not be read."
 
@@ -219,7 +307,7 @@ if [ "$broken" -gt 0 ]; then
 fi
 if [ -n "$reader_missing" ]; then
   drift=unmeasured
-  drift_why="$reader_missing, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known."
+  drift_why="$reader_missing, so no run's cold reading could be read and whether the case has run slow across main's last runs is not known. The reader is tools/gate-cost-rows.py, run with python3; read this step's log in the deal job."
 elif [ "$share_n" -ge "$DRIFT_RUNS" ]; then
   # The middle one, as printed: the verdict reads the figure the words give.
   mid="$(sort -n <<< "$shares" | awk -v want="$(( (DRIFT_RUNS + 1) / 2 ))" 'NF { n++; if (n == want) print }')"
@@ -233,6 +321,11 @@ elif [ "$share_n" -ge "$DRIFT_RUNS" ]; then
   fi
 else
   drift=unmeasured
-  drift_why="only $share_n of main's newest $DRIFT_LOOKBACK commits had a cold reading ($bare without one${bare_names:+: ${bare_names#, }})$broken_few$([ "$((bare + broken))" -le "$DRIFT_BARE_MAX" ] || printf ', where it stopped looking')$([ "$unread" -eq 0 ] || printf ', and %s more could not be read at all' "$unread"), fewer than the $DRIFT_RUNS it needs, so whether the case has run slow across them is not known."
+  # What to open for each kind of tree it named, each a line of its own for the reason given above.
+  drift_read=""
+  [ "$bare" -eq 0 ] || drift_read=" For a tree without one, read the steps \"$KEEP_STEP\" and \"$HAND_STEP\" in the parts of the run that proved it."
+  [ "$broken" -eq 0 ] || drift_read="$drift_read For a tree the reader failed on, read its run's part-cold-cost record against tools/gate-cost-rows.py."
+  drift_read="$drift_read This step's log in the deal job names every commit it read or passed over, and why."
+  drift_why="only $share_n of main's newest $DRIFT_LOOKBACK commits had a cold reading ($bare without one${bare_names:+: ${bare_names#, }})$broken_few$([ "$((bare + broken))" -le "$DRIFT_BARE_MAX" ] || printf ', where it stopped looking')$([ "$unread" -eq 0 ] || printf ', and %s more could not be read at all' "$unread"), fewer than the $DRIFT_RUNS it needs, so whether the case has run slow across them is not known.$drift_read"
 fi
 finish
