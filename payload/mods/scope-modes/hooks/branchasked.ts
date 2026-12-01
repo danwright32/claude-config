@@ -591,8 +591,9 @@ export const prAnswersSaid = (state: 'OPEN' | 'CLOSED', s: BranchState): [string
     isUnread(s.here) ? `${github}, and on this Mac, where it could not be read`
     : !s.here ? `${github}, and is not on this Mac`
     : github ? `${github}${then(` and ${local}`)}`
-    : `${local}, and is not on GitHub`
-  const kept = `nothing is merged or deleted. Its branch stays as it is ${stays}.`
+    : local
+  // That it is not on GitHub is said of the branch, ahead of any folder named, so it cannot read as the folder's.
+  const kept = `nothing is merged or deleted. Its branch${github ? '' : ', which is not on GitHub,'} stays as it is ${stays}.`
   // GitHub reopens no pull request whose branch is gone: a closed one's branch, read as here and not
   // on GitHub, is pushed there again before anything else, and so is there to delete once merged.
   const pushedFirst = state === 'CLOSED' && s.here === true && s.unpushed === 'not on GitHub'

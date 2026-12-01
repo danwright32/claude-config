@@ -597,11 +597,17 @@ describe('R2: each answer says what it does to the branch on this Mac, its workt
     )
     expect(cleanBranchSaid({ ...absent, pr: { number: 40, state: 'OPEN' } })).toBe('Clean it up: Nothing of it is on this Mac to delete. Pull request #40 is merged first, and the branch on GitHub is deleted too, if it is there.')
     expect(prAnswersSaid('CLOSED', { ...STATE, worktree: null, unpushed: 'not on GitHub' })[0]).toBe(
-      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on this Mac, and is not on GitHub. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch, which is not on GitHub, stays as it is on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
     )
     expect(prAnswersSaid('CLOSED', { ...STATE, unpushed: 'not on GitHub' })[0]).toBe(
-      'Leave it closed: nothing is merged or deleted. Its branch stays as it is on this Mac, with its worktree, and is not on GitHub. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
+      'Leave it closed: nothing is merged or deleted. Its branch, which is not on GitHub, stays as it is on this Mac, with its worktree. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
     )
+    // That it is not on GitHub is said of the branch, before the folder is named: said after it, it read as the folder's.
+    expect(prAnswersSaid('OPEN', { ...STATE, worktree: '/repo', mainFolder: true, unpushed: 'not on GitHub' })[0]).toBe(
+      'Leave it open: nothing is merged or deleted. Its branch, which is not on GitHub, stays as it is on this Mac, with the main folder on it. Winding down does not wait on it as it stands, and the answer covers no later push.',
+    )
+    for (const [, side] of sidesOf(LENGTHS[0]))
+      for (const state of ['OPEN', 'CLOSED'] as const) expect(prAnswersSaid(state, { ...side, pr: { number: 40, state } })[0]).not.toMatch(/(on it|worktree), and is not on GitHub/)
     expect(prAnswersSaid('CLOSED', absent)[0]).toBe(
       'Leave it closed: nothing is merged or deleted. Its branch stays as it is on GitHub if it is there, and is not on this Mac. Winding down does not wait on it while it stays closed, and the answer does not cover it once reopened.',
     )
