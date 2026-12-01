@@ -5132,7 +5132,8 @@ header on its line, and it writes any other spelling it does find (indented, `[m
 more spaces, a key or a comment after it, a carriage return) again in git's own, so the file
 would not come back as it was. The words file tests the header by both readings, git's and the
 rename's, and changes nothing to do it: git is given the file's text on standard input as the
-first command would leave it. Where the header is written another way, where the keys are set
+first command would leave it. Where the header is written another way, where the name holds a
+`]` (git's rename reads a name only as far as the first one), where the keys are set
 on git's command line or in the variables the gates run with, in more than one place, in a file
 that cannot be found or written, or beside a section set aside before and never put back, the
 refusal gives no command, says why, and names the keys and the place. A merge setting, an

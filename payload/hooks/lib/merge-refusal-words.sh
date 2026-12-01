@@ -259,6 +259,11 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     printf '%s\n' "$none git says $sec.* is set in $origin, and no file was found there that a git config command can change."
     return 0
   fi
+  case "$name" in
+    *"]"*)
+      printf '%s\n' "$none $sec.* is set in $f, and git's rename command reads a section's name only as far as the first ], which this name holds, so it would not find the section."
+      return 0 ;;
+  esac
   state="$(ps__header_state "$f" "$kind" "$name" "$sec")"
   if [ "$state" = aside ] || [ -n "$(git config --file "$f" --name-only --get-regexp "^$kind-$PS_SET_ASIDE\\..+\\..+\$" 2>/dev/null | ps__section_keys "$off")" ]; then
     printf '%s\n' "$none $sec.* is set in $f, which already holds a section $off, a $what set aside before and not put back, and the commands would mix the two. Delete whichever of the two sections in that file is not the one you use, then push again to read the commands."

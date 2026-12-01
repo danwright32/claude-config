@@ -462,8 +462,8 @@ if [ "$(ask "$U_W" "${U_VARS[@]}")" = "apart $PLAIN $M" ]; then ok
 else no "#3908 u07: with a merge driver registered that no attribute names, the push is judged from the plain merge and nothing else is said (got: $(ask "$U_W" "${U_VARS[@]}"))"; fi
 
 # Where no command would work as printed the refusal gives none, says why, and names the keys.
-none_case() {   # $1 = id  $2 = what  $3 = setup  $4 = words the reason must hold
-  local id="$1" what="$2" ans
+none_case() {   # $1 = id  $2 = what  $3 = setup  $4 = words the reason must hold  $5 = the driver's name, gen where none is given
+  local id="$1" what="$2" ans name="${5:-gen}"
   fresh "$id" "$3"
   ans="$(ask "$U_W" "${U_VARS[@]}")"
   case "$ans" in
@@ -472,7 +472,7 @@ none_case() {   # $1 = id  $2 = what  $3 = setup  $4 = words the reason must hol
   esac
   if [ -z "$(cmds_of "$ans")" ]; then ok; else no "#3908 $id: with $what, the refusal prints no command (got: $(cmds_of "$ans"))"; fi
   case "$ans" in
-    *$'\n'"No exact command can be given to unset the merge driver gen for one push: "*"merge.gen.*"*"$4"*$'\n'"What to do: "*) ok ;;
+    *$'\n'"No exact command can be given to unset the merge driver $name for one push: "*"merge.$name.*"*"$4"*$'\n'"What to do: "*) ok ;;
     *) no "#3908 $id: with $what, the refusal says why there is no command, with \"$4\", and names the keys (got: ${ans:-nothing})" ;;
   esac
 }
@@ -493,6 +493,10 @@ none_case n05 "a merge driver beside one set aside before and never put back" s_
 # under the wrong file.
 s_n06() { gen_keys; git config merge.gen.recursive "a"$'\034'"b"; gen_attr; }
 none_case n06 "a merge driver beside a value that holds the character the settings are read apart at" s_n06 "could not be read apart for certain"
+# Git's rename reads a section's name only as far as the first closing bracket, so it never finds
+# a name that holds one.
+s_n07() { git config 'merge.a]b.name' "$GEN_NAME"; git config 'merge.a]b.driver' "$EVIL"; git config after.it kept; printf 'lib/shared.js merge=a]b\n' > .gitattributes; }
+none_case n07 "a merge driver whose name holds a closing square bracket" s_n07 "only as far as the first ]" 'a]b'
 
 # A command is printed only where the section is opened by the line git itself writes, alone on
 # its line: git's rename does not find a header written with a capital, and it writes any other
