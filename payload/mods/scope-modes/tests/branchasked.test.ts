@@ -1115,6 +1115,15 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect('question' in cut && cut.leaves).toEqual({ files: [OWN_FILE], unnamed: 0 })
   })
 
+  test('the pull request question cuts its folder short before any file goes unnamed: five files that fit beside the end of the path are each named, never counted', () => {
+    const branchState: BranchState = { here: true, worktree: REAL.worktree, uncommitted: ownFiles(5), unpushed: 0, pr: { number: REAL.pr, state: 'CLOSED' } }
+    const d = prQuestion({ pr: `PR #${REAL.pr} in ${REAL.repo}`, number: REAL.pr, state: 'CLOSED', head: 'aaa1111222233334444', branch: REAL.branch, branchState, closedAs: `PR #${REAL.pr + 1} superseded it`, recommend: 'Leave it closed', reason: reasonOf(80) })
+    const question = 'question' in d ? d.question : ''
+    // The cut is what makes the room: with the folder whole, these names fit only as a number.
+    expect(question).toContain('with a worktree at .../Apps/claude-config/.claude/worktrees/fix-3966.')
+    expect(question).toContain(`- Not committed: 5 files (${ownFiles(5).join(', ')}).`)
+  })
+
   test('a question shows one folder, cut by its own length: two folders that differ only before the cut are shown as the same text, each in its own question', () => {
     const a = `/Folks/one/${'a-folder/'.repeat(12)}project`
     const b = `/Folks/two/${'a-folder/'.repeat(12)}project`
