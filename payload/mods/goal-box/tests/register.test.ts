@@ -1386,6 +1386,54 @@ test("a new request of Dan's, with its own box and the steps still held, asks on
   expect(asksToCheck(submitted)).toHaveLength(2)
 })
 
+// No prompt of the goal box is sent while an end of turn review found handed over stands
+// unanswered (#3843), and this one leaves the same way. Here the review is handed over at the end
+// of the turn the box was shown in, so the close card is due with the review still open.
+test('carried steps not yet checked while an end of turn review stands unanswered: the session is not asked, the close step is taken back, the reason says why, and the session is asked once the review is answered (#3817, #3843)', withAll, async ($, on) => {
+  const { w, clock, submitted } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.pinned).toEqual([])
+  expect(w.withdrawn).toEqual([CLOSE_TITLE])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
+  expect(reasonsOf(w)?.reasons[0]).toMatch(/^the card could not be shown \(the steps carried from an earlier session are held until Claude checks them again\); the session was not asked to check them, since an end of turn review is not on record as answered/)
+  // Held, not spent: a later end of the same turn finds the review answered, and the session is asked.
+  w.review = reviewSays('answered')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
+// The line Dan sees for a held prompt says the box is waiting and was not asked for. Here the box
+// has been shown, so that line would be false: the reasons file says what waits.
+test('the prompt asking for carried steps to be checked, held over an unanswered review, tells Dan nothing about the Goal accomplished box, which has been shown (#3817, #3843)', withAll, async ($, on) => {
+  const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
+  expect(seen).toEqual([])
+})
+
+test("the prompt asking for carried steps to be checked, sent when the review's record could not be read, is said to Dan as a prompt about carried steps, never about the box (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = { exitCode: 3, stdout: '', stderr: 'review-record: the transcript could not be read (timed out)' }
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(seen).toHaveLength(1)
+  expect(seen[0]).toMatch(/^The session was sent a prompt about steps carried from an earlier session without knowing whether an end of turn review is waiting for Dan: the end of turn review's record could not be read \(.*timed out.*\)\.$/)
+})
+
 // A send that failed leaves a session that may stay idle, and an idle session has no next turn
 // end: so the quiet period is armed again by the check itself, a bounded number of times, and only
 // the clock moves in these tests.

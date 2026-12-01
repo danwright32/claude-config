@@ -13115,7 +13115,12 @@ a reload of the mod while it waits, #2132), and writes one reason naming the car
 saying the session was asked, was already asked for this request, or could not be asked and why.
 A prompt that could not be sent is tried again while the session stays idle, up to three more
 times one quiet period apart, and after that only at a quiet turn end after the session's next
-turn; each failed try is said in the log as well. A pin that threw may still have left its step
+turn; each failed try is said in the log as well. The prompt leaves through the mod's one way
+out (`leave`, #3843) like every other, so while an end of turn review stands unanswered it is
+not sent and not spent: the close step is taken back, the reason says the session was not asked
+and why, the line about a waiting box is not said (the box has been shown), and the session can
+be asked at a later quiet turn end once that review is answered or Dan has sent a message. A pin
+that threw may still have left its step
 on the steps card, so the next turn start takes it back, unless manual steps is not loaded.
 What is expected then, and has not yet been seen in a real session: the session pins the
 steps, the old steps card comes back with its notification, and the close card is added below it

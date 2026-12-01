@@ -343,14 +343,19 @@ const unmarkAsked = async ($: EngineInterface, id: string): Promise<void> => {
 // ---- The one way out (#3843) ----
 // A prompt of this mod that asks for the box starts a turn whose call would show it, and the box
 // itself is a call's result. Both go out through `leave` and nowhere else, so whether an end of
-// turn review is handed over and not answered is weighed in one place for all of them.
+// turn review is handed over and not answered is weighed in one place for all of them. The prompt
+// asking for carried steps to be checked (#3817) asks for no box and leaves here all the same:
+// the mod has one send, so that prompt too waits while a review stands unanswered.
 // tests/test-goal-box-one-way-out.sh scans the mod for the spellings of a send and of a showing
 // it lists, and fails on one outside this function. A spelling it does not list passes it, and
 // what a site inside this function does is held by the mod's own tests, never by that scan.
 
-/** A prompt that asks for the box, due at the end of a turn of the main conversation. */
+/**
+ * A prompt that asks for the box, due at the end of a turn of the main conversation; or the one
+ * that asks for carried steps to be checked, due a quiet period after that end.
+ */
 type BoxPrompt = {
-  /** The turn.complete event it is due at, which the record is read once for (readAtEnd). */
+  /** The turn.complete event it is due at or after, which the record is read once for (readAtEnd). */
   end: object
   /** Whether this turn's end can send anything: not where the turn did not end with an answer. */
   sends: boolean
@@ -363,6 +368,12 @@ type BoxPrompt = {
   ready?: () => Promise<boolean>
   /** Claims the send, so two turn ends at once send one. */
   claim: () => Promise<boolean>
+  /**
+   * What the prompt asks about, set only by one that asks for no box. Dan is then not told the box
+   * is waiting when a review holds it, since the caller says what waits, and a prompt sent over a
+   * record that could not be read is said to be about this.
+   */
+  about?: string
 }
 /** A call for the box that every other rule would show. */
 type BoxCall = { entry: GoalBoxShown; shown: GoalBoxShown[]; toolUseId: string; goal: string; shipped: string[] }
@@ -440,6 +451,8 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
   const open = (await $.state.get(reviewOpenRef)).value
   if (open?.now === true || open?.earlier === true) {
     await q.held?.(open?.now === true ? UNANSWERED : UNANSWERED_EARLIER)
+    // The line Dan is told says the box is waiting, which is not so for a prompt that asks for none.
+    if (q.about !== undefined) return 'held'
     await tellWaiting($)
     return 'held'
   }
@@ -466,7 +479,7 @@ async function leave($: EngineInterface, q: BoxPrompt | BoxCall): Promise<Prompt
   // Said once for a reading that failed: the next prompt sent would only repeat it.
   const unsure = (await $.state.get(reviewUnsureRef)).value
   if (unsure) {
-    $.ui.log(promptedUnreadText(unsure))
+    $.ui.log(promptedUnreadText(unsure, q.about))
     await $.state.set(reviewUnsureRef, null)
   }
   return 'sent'
@@ -1327,10 +1340,11 @@ const closeReasons = async ($: EngineInterface, seq: number): Promise<{ reasons:
 
 /**
  * At the end of a quiet period armed under `seq`: pins the card when nothing holds it, or says why
- * not. `tries` is how many times in this idle stretch the prompt asking for carried steps to be
- * checked could not be sent (#3817): only the check itself arms a quiet period with one.
+ * not. `end` is the turn.complete event the quiet period began at. `tries` is how many times in
+ * this idle stretch the prompt asking for carried steps to be checked could not be sent (#3817):
+ * only the check itself arms a quiet period with one.
  */
-const closeCheck = async ($: EngineInterface, seq: number, tries = 0): Promise<void> => {
+const closeCheck = async ($: EngineInterface, seq: number, end: object, tries = 0): Promise<void> => {
   if ((await $.state.get(closeSeqRef)).value !== seq) return
   const read = await closeReasons($, seq)
   if (read === 'already') return
@@ -1367,7 +1381,7 @@ const closeCheck = async ($: EngineInterface, seq: number, tries = 0): Promise<v
   // Pinned by this session while Dan was away or asleep: its steps are checked, and the card waits
   // for him.
   if (held === HELD_AWAY) return writeReasons($, false, [awayReason()], seen)
-  const asked = await askToCheckCarried($, prompts)
+  const asked = await askToCheckCarried($, end, prompts)
   if (typeof asked === 'string') return writeReasons($, false, [asked], seen)
   // The prompt could not be sent. A session that stays idle has no next turn end to try it at, so
   // the quiet period is armed again here under the same count, and any turn or message since ends
@@ -1379,7 +1393,7 @@ const closeCheck = async ($: EngineInterface, seq: number, tries = 0): Promise<v
   // Said in the log too: a send that fails in every session leaves a reasons file nobody opens.
   $.ui.log(`Close this session: ${unsent}.`)
   // Armed as the turn end arms the first, on the engine's clock, with a failure there logged alike.
-  if (isTriedAgain) $.clock.after(QUIET_MS, () => void closeCheck($, seq, tries + 1).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
+  if (isTriedAgain) $.clock.after(QUIET_MS, () => void closeCheck($, seq, end, tries + 1).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
 }
 
 /**
@@ -1415,18 +1429,31 @@ const takeBackClose = async ($: EngineInterface): Promise<void> => {
  * passing failure is asked again: by the caller while the session stays idle, and at the next
  * quiet turn end after a turn (L368).
  */
-const askToCheckCarried = async ($: EngineInterface, prompts: number): Promise<string | { failed: string }> => {
+const askToCheckCarried = async ($: EngineInterface, end: object, prompts: number): Promise<string | { failed: string }> => {
   const asked = await $.state.get(askedCarriedRef)
   if (asked.value !== undefined && asked.value >= prompts) return carriedReason('asked before')
-  if (!(await $.state.set(askedCarriedRef, prompts, { ifVersion: asked.version })).isSet) return carriedReason('asked before')
-  const failed = await sendHeld($, 'check-carried', 'the prompt asking for the carried steps to be checked', CHECK_CARRIED)
-  if (failed === undefined) return carriedReason('asked')
+  // Every prompt of the mod leaves through `leave`, this one too though it asks for no box: a
+  // review found unanswered holds it unsent and unclaimed, so it is still to be asked once Dan
+  // has typed. `end` is the turn end the quiet period was armed at, whose reading is the one kept.
+  const left = await leave($, {
+    end,
+    sends: true,
+    id: 'check-carried',
+    what: 'the prompt asking for the carried steps to be checked',
+    text: CHECK_CARRIED,
+    claim: async () => (await $.state.set(askedCarriedRef, prompts, { ifVersion: asked.version })).isSet,
+    about: 'steps carried from an earlier session',
+  })
+  if (left === 'sent') return carriedReason('asked')
+  if (left === 'held') return carriedReason('review')
+  // Nothing else must hold before it is sent, so what is left is a claim another check took.
+  if (typeof left === 'string') return carriedReason('asked before')
   for (let i = 0; i < 10; i++) {
     const held = await $.state.get(askedCarriedRef)
     if (held.value !== prompts) break
     if ((await $.state.set(askedCarriedRef, asked.value ?? -1, { ifVersion: held.version })).isSet) break
   }
-  return { failed }
+  return { failed: left.failed }
 }
 
 /**
@@ -1676,7 +1703,7 @@ export const register: Register = on => {
       // #3770: the quiet period before the close card, armed under this turn's count.
       const seq = (await $.state.get(closeSeqRef)).value ?? 0
       await $.state.set(closeAnswerRef, { seq, text: e.answer })
-      $.clock.after(QUIET_MS, () => void closeCheck($, seq).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
+      $.clock.after(QUIET_MS, () => void closeCheck($, seq, e).catch(err => debug($, `the close this session card could not be judged (${errorText(err, MOD)})`)))
     }
     // #3843: read here whatever is waiting, so a prompt that falls due in a later turn is held too.
     await readAtEnd($, e)

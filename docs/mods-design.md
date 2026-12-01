@@ -6689,6 +6689,19 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
     ends it. After those it is tried again only at a quiet turn end after the session's next turn,
     and the reason written says which of the two it is. Bounded, so a send that can never enter is
     not tried every few minutes for good.
+  - *While an end of turn review stands unanswered* the prompt is not sent. Every prompt of the
+    mod leaves through `leave` (#3843), which holds each one while a review found handed
+    over is not on record as answered, and the scan that keeps the mod to one send
+    (`tests/test-goal-box-one-way-out.sh`) has no second way out to offer this one. The rule was
+    made for prompts whose call would show the box behind the review; this prompt asks for no
+    box, and is held all the same, which is the side that sends less. It is held, not spent: the
+    close step is taken back, the reason says the session was not asked and why, and the session
+    can be asked at a later quiet turn end once that review is answered or Dan has sent a
+    message. Dan is not told the box is waiting, since it has been shown, and a prompt sent over
+    a record that could not be read is said to him as one about carried steps. This case came
+    with the merge of #3869 and was not put to Dan before it was built.
+  - *Not pulled here:* a second way out for a prompt that asks for no box, so that an unanswered
+    review would not hold it. That changes what the scan allows, which is his to decide.
   - *While Dan is away, decided 2026-11-27.* Manual steps holds every card pinned while he is away
     (#621), so a card whose carried steps the session has already checked and pinned is held too,
     and the close card cannot follow until he is home and the steps are pinned once more. Three
