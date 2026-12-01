@@ -248,7 +248,19 @@ and settles its own surfaces in rounds of its own before it is built.
      the agent's mark, and a mark that cannot be written lets the stop go ahead. It is not keyed on
      `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
      hook failed is replayed, never refused. Each such block costs the subagent one more model
-     turn.
+     turn. The main conversation reads that notice with its next tool result, as it reads the
+     watcher's other notices; it does not start a turn.
+     Seen live on 2026-12-01 on Claude Code 2.1.333, in headless sessions on scratch copies of the
+     job watcher with one line added to make that hook sleep 11 s, loaded into a scratch HOME (load
+     average 24 to 30 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent
+     read the refusal saying "it ran out of time", and its second stop, cut the same way, went
+     ahead (3 of 3). The main conversation read the notice in the 1 of those runs where it made a
+     tool call afterwards. The same slowed copy of the code before this change let the subagent
+     stop with nothing said (1 of 1), and the copy that was not slowed answered in 70 ms and
+     refused nothing (1 of 1). At the second stop the engine's log still says the hook was
+     skipped, since a catch that answers nothing reads as the hook absent. The catch at a
+     permission prompt has not been cut live: it is read only in the test engine, with a hook
+     that throws.
      The job watcher's `classic.PermissionRequest` hook has its catch too (`promptCut`). It reads
      the prompt with the hook's own reader (`promptOf`), so the two judge the same prompts: a
      subagent's Bash command naming standard input's device path is denied ("the job watcher could
@@ -257,7 +269,11 @@ and settles its own surfaces in rounds of its own before it is built.
      so this prompt was denied unjudged rather than left waiting. ..."), and every other prompt,
      the main conversation's included, gets no answer from the catch, so it is shown as it would
      have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
-     judges and Dan could have answered. Nothing is allowed there.
+     judges and Dan could have answered. Nothing is allowed there. On the path that passes a
+     prompt on, the hook's one engine call is a line to the debug log, and the test engine drops a
+     log line that fails rather than throwing it into the hook, so no test can make the hook fail
+     there: what the catch answers for those prompts is asked of `promptCut` directly (the job
+     watcher's `tests/cut.test.ts`), as `stopCut` is.
      Is it live's `classic.Stop` hook passes when it is cut, by decision: it holds a turn only for
      a card or a draft it read as owed, and a block on a guess costs a model turn and could hold a
      sleeping worker. That is declared on the registration with the fifth catch, the declared pass
