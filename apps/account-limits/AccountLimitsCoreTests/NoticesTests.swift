@@ -339,7 +339,7 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
     for seed in UInt64(1)...100 {
       var rng = Seeded(seed)
       var state = AppState()
-      // A record as a later version of the app may leave it must not let the other three out either.
+      // A record that already knows accounts must not let out a notice that needs an accounts or a lookups fact.
       var run = NoticeRun(memory: NoticeMemory(kept: NoticeRecord(sent: [], knownAccounts: ["key-Work"])))
       var awake: Int64 = 0
       // Failures come in runs, as a broken reader's do.

@@ -111,7 +111,9 @@ public struct NoticeFacts: Equatable, Sendable {
 /// What is kept in notices.json, so a restart of the app sends nothing a second time.
 public struct NoticeRecord: Codable, Equatable, Sendable {
   public var v: Int
-  /// The problems a notification was sent for and which have not cleared, by `NoticeProblem.id`.
+  /// The problems that can clear and come back, for which a notification was sent and which have
+  /// not cleared, by `NoticeProblem.id`. An account that is not live is never here: it is told once
+  /// ever, and `knownAccounts` is what remembers it.
   public var sent: Set<String>
   /// The accounts that are not new: those of the first sight, and each one since as it was first
   /// seen, which is when it is told if it is not live. Nil until accounts were first known.
@@ -193,9 +195,10 @@ public let readerFailingLimitMs: Int64 = 60 * 60 * 1000
 /// longer step is a clock that counted a sleep, and it is not believed.
 public let awakeStepLimitMs: Int64 = 5 * 60 * 1000
 
-/// Every notification to send now, and what to remember. A problem is told once and then stays in
-/// `sent` until its fact says it has cleared, so a retry, a restart of the app or the same facts
-/// again send nothing more.
+/// Every notification to send now, and what to remember. A problem that can clear is told once and
+/// then stays in `sent` until its fact says it has cleared. An account that is not live is told once
+/// ever, as it joins `knownAccounts`. Either way a retry, a restart of the app or the same facts again
+/// send nothing more.
 public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: TimeZone) -> NoticeDecision {
   let when = WhenWords(zone: zone, now: facts.now)
   var memory = memory
