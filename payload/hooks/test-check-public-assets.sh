@@ -496,10 +496,10 @@ for state in whole $BRF_BROKEN; do
       bad) bad "#3906 two readings file $state: $what"; seen=$((seen + 1)) ;;
       ran) told="$what" ;;
     esac
-  done <<< "$(brf_calls "$HOOK" "$state" "$WORK/brf-calls")"
+  done <<< "$(brf_calls "$HOOK" "$state" "$WORK/brf-calls" SKIP_ASSET_CHECK)"
   if [ "$seen" -gt 0 ] && [ "$seen" = "$told" ]; then ok; else bad "#3906 two readings file $state: the calls that hold the word push were not all answered: $seen read, and the fixture ran [$told]"; fi
 done
-# The override is read from the command's text there, as the gates that always refused read it.
+# The override is read from the command there, as it is with the file whole.
 if HOOK="$(brf_copy "$DIR" check-public-assets.sh missing "$WORK/brf")"; then
   run_hook "$W_REFUSED" "SKIP_ASSET_CHECK=1 git push"
   want_code 0 "#3906 two readings file missing: the check's override still passes the push"

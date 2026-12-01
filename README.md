@@ -5213,10 +5213,14 @@ drafts gate reads everything the helper sources, within a budget of steps, each 
 it, and `test-two-base-readings.sh` fails if anything the helper sources names that file or calls
 into it, or if a hook that uses it does not source it.
 With that file missing, unreadable, empty or cut short, every gate that uses it refuses a push and
-names the file (`Reinstall the hooks with claude-sync pull`), passes a command that is not a push,
-and still honors its own override, read from the command's text. That includes the test gate, the
-simplify gate and the public assets check, which let a push through, saying so, when the library
-they cannot load is `lib/push-scope.sh` (#735).
+names the file (`Reinstall the hooks with claude-sync pull`), and still honors its own override.
+That includes the test gate, the simplify gate and the public assets check, which let a push
+through, saying so, when the library they cannot load is `lib/push-scope.sh` (#735). Those three
+take for a push there only what they take for one with the file whole, so a command that is not a
+push passes whatever words it holds, and for their override only one the command itself carries.
+The other gates read the call's raw text, as they do when `lib/push-scope.sh` is the file they
+cannot load (#1900): a call whose text holds the word push is refused, and the override counts
+wherever in that text it stands.
 A hook that only advises says so in that call (`ps_base_readings "$payload" 30 . advice`, as
 `lessons-advisory.sh` does). Where a reading cannot be made (the time limit spent, a run stopped,
 no working folder) a gate refuses the push, and such a hook gives no advice, says so in one line

@@ -26,12 +26,14 @@
 #
 #   BRF_BROKEN : every state of the file alone but whole, for a suite to loop over.
 #
-#   brf_calls <the hook copy> <its state> <a folder to work in>
+#   brf_calls <the hook copy> <its state> <a folder to work in> <the name of the gate's override>
 #       hands the copy calls that hold the word push and prints a line for each, a verdict and
 #       what the call is with a tab between. The verdict is "ok" where the copy answered as the
 #       gate does with the file whole, taking for a push only what is one (a command that is no
-#       push passes with nothing said, a push in another spelling is refused, naming the file),
-#       and "bad", with what the copy did, where it did not. With the state whole only the
+#       push passes with nothing said, a push in another spelling is refused, naming the file)
+#       and for its override only one the command itself carries (in the description alone, or
+#       another gate's, the push is refused), and "bad", with what the copy did, where it did
+#       not. With the state whole only the
 #       commands that are no push are handed over, as the control: a push there is the judge's.
 #       The last line is "ran" and the number of calls, so a suite can tell a list cut short.
 #       BRF_PATH, where set, is the PATH the copy runs with, for a suite that stands a judge in.
@@ -58,7 +60,7 @@ sys.stdout.write(json.dumps({"tool_input": call, "cwd": os.environ["BRF_CWD"]}))
 }
 
 brf_calls() {
-  local BRF__HOOK="$1" state="$2" BRF__WORK="$3" BRF__N=0
+  local BRF__HOOK="$1" state="$2" BRF__WORK="$3" over="$4" BRF__N=0
   mkdir -p "$BRF__WORK/push-folder" || return 1
   brf__call pass "a commit whose message holds the word push" 'git commit -m "push later"' "" "$BRF__WORK"
   brf__call pass "an echo of the word push" "echo push" "" "$BRF__WORK"
@@ -69,6 +71,9 @@ brf_calls() {
     brf__call refuse "a push after &&" "true && git push" "" "$BRF__WORK"
     brf__call refuse "a push with -C" "git -C $BRF__WORK push" "" "$BRF__WORK/push-folder"
     brf__call refuse "a push on the line of a heredoc opener" "$(printf 'cat <<EOF; git push\nx\nEOF')" "" "$BRF__WORK"
+    brf__call refuse "a push whose description alone holds the override" "git push" "$over=1" "$BRF__WORK"
+    brf__call refuse "a push with the override of another gate" "SKIP_ANOTHER_CHECK=1 git push" "" "$BRF__WORK"
+    brf__call pass "a push after && with the override in its command" "$over=1 true && git push" "" "$BRF__WORK"
   fi
   printf 'ran\t%s\n' "$BRF__N"
 }

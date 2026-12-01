@@ -72,18 +72,22 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
   # ways would be judged under one reading alone, with nothing said. A push is refused, naming
   # the file, and any other command passes. What is a push is asked as it is with the file
   # whole, of each reading of the command, once the text is cleaned as ps_read_payload cleans
-  # it. A call that cannot be asked (its payload does not parse, or lib/push-scope.sh loaded
-  # without what asks) is refused when its text holds the word push.
+  # it, and the override is read from the command the same way. A call that cannot be asked is
+  # refused when its text holds the word push: one whose payload does not parse, which has no
+  # command to carry an override, and one read by a lib/push-scope.sh that loaded without what
+  # asks, where the text is all there is to read the override from.
   payload="$(cat)"
   case "$payload" in *push*) ;; *) exit 0 ;; esac
-  if declare -F ps_clean_payload ps_both_readings ps_parse_payload ps_is_git_push >/dev/null; then
+  if declare -F ps_clean_payload ps_both_readings ps_parse_payload ps_is_git_push ps_has_override >/dev/null; then
     payload="$(ps_clean_payload "$payload")"
     ps_both_readings "$payload" 270
     if cmd="$(ps_parse_payload "$payload" segmented)" && cmd="${cmd%%$'\x1f'*}" && [ -n "$cmd" ]; then
       ps_is_git_push "$cmd" || exit 0
+      ! ps_has_override "$cmd" SKIP_SIMPLIFY_CHECK || exit 0
     fi
+  else
+    case "$payload" in *SKIP_SIMPLIFY_CHECK=1*) exit 0 ;; esac
   fi
-  case "$payload" in *SKIP_SIMPLIFY_CHECK=1*) exit 0 ;; esac
   echo "BLOCKED: simplify-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_SIMPLIFY_CHECK=1 <the same command>" >&2
   exit 2
 }

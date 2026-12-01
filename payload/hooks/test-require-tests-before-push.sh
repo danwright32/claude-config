@@ -1898,10 +1898,10 @@ for state in whole $BRF_BROKEN; do
       bad) fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: $what"; seen=$((seen + 1)) ;;
       ran) told="$what" ;;
     esac
-  done <<< "$(BRF_PATH="$PATH_STUB" brf_calls "$HOOK" "$state" "$TMPROOT/brf-calls")"
+  done <<< "$(BRF_PATH="$PATH_STUB" brf_calls "$HOOK" "$state" "$TMPROOT/brf-calls" SKIP_TEST_CHECK)"
   if [ "$seen" -gt 0 ] && [ "$seen" = "$told" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the calls that hold the word push were not all answered: $seen read, and the fixture ran [$told]"; fi
 done
-# The override is read from the command's text there, as the gates that always refused read it.
+# The override is read from the command there, as it is with the file whole.
 if HOOK="$(brf_copy "$DIR" require-tests-before-push.sh missing "$TMPROOT/brf")"; then
   STUB_CLAUDE_OUT="$BRF_REFUSES" run_hook "$W_REFUSED" "SKIP_TEST_CHECK=1 git push"
   want_code 0 "#3906 two readings file missing: the gate's override still passes the push"
