@@ -5438,7 +5438,8 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
       value = set.slice(name.length + 1)
     }
     if (filled(value)) return `${named}, and the guard could not read which, because the shell fills that in as it runs`
-    if (/\bgit\b/.test(`${key} ${value}`)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
+    // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
+    if (/\bgit\b/i.test(`${key} ${value}`)) return `${named}, and what it names holds git, so it may run a git command the guard does not read`
   }
   return undefined
 }

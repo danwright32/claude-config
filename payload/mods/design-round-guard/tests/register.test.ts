@@ -1294,6 +1294,8 @@ test('#3990: a setting that names a program for git to run is held before any wo
     ["git -C /w/slate -c core.fsmonitor='git merge other-branch #' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
     ["git -c core.fsmonitor='/usr/bin/git merge other-branch' diff", `(-c core.fsmonitor) ${NAMES}`, GIT],
     ["git -c core.fsmonitor='git-merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
+    // A disk that takes capitals and small letters as one finds git under either.
+    ["git -c core.fsmonitor='GIT merge other-branch' status", `(-c core.fsmonitor) ${NAMES}`, GIT],
     ["git -c diff.external='git merge other-branch' diff", `(-c diff.external) ${NAMES}`, GIT],
     ["git -c core.editor='git merge other-branch' commit --allow-empty", `(-c core.editor) ${NAMES}`, GIT],
     ["git -c core.hooksPath=.git/hk commit --allow-empty -m x", `(-c core.hooksPath) ${NAMES}`, GIT],
