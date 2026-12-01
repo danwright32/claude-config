@@ -1438,6 +1438,31 @@ test("the prompt asking for carried steps to be checked, held over a review that
   expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
 })
 
+// Once another turn has begun, the unanswered review is one of an earlier turn: nothing on record
+// can answer it, and it holds every prompt until Dan types. The rows above all judge before that.
+test("carried steps not yet checked while a review left unanswered in an earlier turn stands: at the quiet end of a turn Dan did not start the session is not asked, the close step is taken back and the reason written, and his next message with its own box asks once (#3817, #3843)", withAll, async ($, on) => {
+  const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
+  await start($)
+  await says($, 'Add the goal box')
+  expect((await box($, ASKED)).deny).toBeUndefined()
+  w.review = reviewSays('handed')
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  // A turn he did not start, whose own record reads none.
+  w.review = reviewSays('none')
+  await turnStarts($)
+  await quietEnd($, clock)
+  expect(asksToCheck(submitted)).toEqual([])
+  expect(w.pinned).toEqual([])
+  expect(w.withdrawn).toEqual([CLOSE_TITLE, CLOSE_TITLE])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('review')] })
+  expect(seen).toEqual([])
+  await says($, 'Now make the status bar quieter')
+  await workedAndQuiet($, clock, { id: 'b2' })
+  expect(asksToCheck(submitted).map(s => s.text)).toEqual([CHECK_CARRIED])
+  expect(reasonsOf(w)).toMatchObject({ pinned: false, reasons: [carriedReason('asked')] })
+})
+
 test("the prompt asking for carried steps to be checked, sent when the review's record could not be read, is said to Dan as a prompt about carried steps, never about the box (#3817, #3843)", withAll, async ($, on) => {
   const { w, clock, submitted, seen } = world(on, { stepsCard: OTHERS, pinAnswer: CARRIED })
   await start($)
