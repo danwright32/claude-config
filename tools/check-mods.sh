@@ -264,7 +264,10 @@ done
 # Builds differ (#1185): 2.1.299 added prompt.attachment and session.compact, which 2.1.296 did not
 # route (2.1.297 and 2.1.298 were never measured). 2.1.331 added session.info and session.redact
 # (#3508), measured on 2026-11-23 against the builds then installed on the personal MacBook: 2.1.327
-# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). The hook check just below
+# to 2.1.330 do not route them (2.1.300 to 2.1.326 were never measured). 2.1.333 added
+# state.get{plugin=engine} (#4012), measured on 2026-11-30 against the builds then installed on the
+# personal MacBook: 2.1.331 and 2.1.332 do not route it, and 2.1.333 routes every other route listed
+# here and none besides. The hook check just below
 # uses EVERY route whatever build is installed, so a hook that is dead on the newest build fails on
 # every Mac and on CI; only the comparison with an installed build further down holds that build to
 # the routes listed for it.
@@ -272,7 +275,8 @@ done
 # A route can carry a matcher, written as Claude Code writes it (session.append{door=attachment}):
 # the guard's handler then hears only the calls whose fields match, and so does a mod's hook with
 # one. A hook hears a route's calls unless the two name one field with different values, so a hook on
-# session.append with no door is passed over on these doors and runs on the others (#3697). Read
+# session.append with no door is passed over on these doors and runs on the others (#3697), and a
+# hook on state.get that names no plugin is passed over on the calls whose plugin is engine. Read
 # from the builds installed on the personal MacBook on 2026-11-25, 2.1.330 to 2.1.332, each of which
 # routes every route below that has no build of its own, and 2.1.328, read from CI's output on
 # 2026-11-26 (pull request 3784), routes them too; builds before 2.1.328 were never read for the
@@ -296,6 +300,7 @@ session.info	2.1.331
 session.redact	2.1.331
 settings.read	0
 skill.prompt	0
+state.get{plugin=engine}	2.1.333
 telemetry.log{to=collector}	0"
 # The routes the security default sends past the user tier for SOME of their calls (#3697): its
 # handler routes on a condition (a call from the Skill tool, a caller in the prepend or append tier,
@@ -303,7 +308,8 @@ telemetry.log{to=collector}	0"
 # those calls. Read from the installed builds 2.1.330 to 2.1.332, each routing all of them, and for
 # 2.1.328 from CI's output on 2026-11-26 (pull request 3784), which routes every one but fs.list, so
 # fs.list is held from 2.1.330 (2.1.329 was never read). The routes in the list above were read
-# from the same sources, and 2.1.328 routes every one of them its build allows.
+# from the same sources, and 2.1.328 routes every one of them its build allows. 2.1.333, read on
+# the personal MacBook on 2026-11-30, routes these seven and no other for some of its calls.
 BYPASSED_SOME_SINCE="env.get	0
 fs.list	2.1.330
 fs.stat{resolve=true}	0
