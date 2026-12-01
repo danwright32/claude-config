@@ -25,7 +25,7 @@ import { CLOSE_HEADING, CLOSE_TITLE, LIST_CUT, NO_BOX, PROCESS_LIST, PROCESS_LOO
 //    prompt to show the box, once per met goal. This path uses no classic hook; the close this
 //    session card (#3770, below) records the stop's lists at classic.Stop, which runs only while
 //    the managed settings file keeps Claude Code's security default out of first place (#875, #876).
-// 2. No /goal: the session's own judgement that the work Dan asked for is finished. A judgement can
+// 2. No /goal: the session's own judgment that the work Dan asked for is finished. A judgment can
 //    only be the model's, so it calls this mod's tool (a rule in a prompt alone is a hope, L27), and
 //    the tool enforces what can be read: no box while an agent the session started is running, a
 //    merge or a deploy is not confirmed (is it live's own record, with a background merge it still
