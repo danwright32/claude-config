@@ -1,0 +1,206 @@
+import Foundation
+import SwiftUI
+@testable import AccountLimitsCore
+
+// The app's side of the design match score. `fill` takes a capture folder whose design side is
+// already drawn (capture-web.mjs --design-only) and writes the build's side into it: a picture of
+// each frame that is built, drawn through the shared DesignScoreCapture helper at the design
+// picture's size, and each frame's decision checks. A frame that is not built gets no picture: it is
+// recorded in the capture's own field for a build that could not be drawn, naming the issue that
+// builds it, which the score reports as no score for that frame and never as a match. A frame this
+// file does not know stops the capture.
+
+/// How a design frame is drawn by the app today.
+enum FrameBuild: Equatable {
+  /// The full list under the menu bar item, from this fixture scenario.
+  case list(scenario: String, theme: Theme)
+  case notBuilt(what: String, issue: Int)
+
+  var isBuilt: Bool {
+    if case .list = self { true } else { false }
+  }
+}
+
+/// The issue whose score this is. A frame nothing in the app can draw waits on a decision there.
+let matchIssue = 4001
+
+/// Every frame of the settled design. A test holds this to the design file's own list of frames.
+let designFrameBuilds: [String: FrameBuild] = {
+  var all: [String: FrameBuild] = [:]
+  for frame in listFrames { all[frame.id] = .list(scenario: frame.scenario, theme: frame.id == "f6" ? .light : .dark) }
+  for id in ["f1", "f2", "f3", "f4", "f18"] { all[id] = .notBuilt(what: "the desktop widget's tiles", issue: tilesIssue) }
+  all["f14"] = .notBuilt(what: "Go live under way and its buttons", issue: buttonsIssue)
+  all["f19"] = .notBuilt(what: "the Lookups window", issue: buttonsIssue)
+  all["f20"] = .notBuilt(what: "a picture of the notifications, which macOS draws and the app does not, so this frame waits on a decision", issue: matchIssue)
+  return all
+}()
+
+enum DesignScoreAdapterError: Error, CustomStringConvertible {
+  case unreadable(String)
+  case unknownFrame(String)
+
+  var description: String {
+    switch self {
+    case .unreadable(let why): "the design score capture could not be read: \(why)"
+    case .unknownFrame(let id): "the capture holds the frame \(id), which the app's frame table does not know, so it is neither drawn nor recorded as not built"
+    }
+  }
+}
+
+/// The settled design file, and the two blocks of it this adapter reads.
+struct SettledDesign {
+  struct Decision: Decodable {
+    let id: String
+    let verify: String?
+    let frames: [String]?
+
+    var isChecked: Bool { (verify ?? "check") == "check" }
+  }
+
+  let decisions: [Decision]
+  let frameIDs: [String]
+
+  static let url = DesignFixture.url.deletingLastPathComponent().appendingPathComponent("3978-account-limits-widget.html")
+
+  static func load() throws -> SettledDesign {
+    let html = try String(contentsOf: url, encoding: .utf8)
+    struct Map: Decodable { let decisions: [Decision] }
+    struct Frames: Decodable {
+      struct Frame: Decodable { let id: String }
+      let frames: [Frame]
+    }
+    return SettledDesign(
+      decisions: try JSONDecoder().decode(Map.self, from: block("decision-map", in: html)).decisions,
+      frameIDs: try JSONDecoder().decode(Frames.self, from: block("design-frames", in: html)).frames.map(\.id))
+  }
+
+  private static func block(_ id: String, in html: String) throws -> Data {
+    guard let open = html.range(of: "<script type=\"application/json\" id=\"\(id)\">"),
+          let close = html.range(of: "</script>", range: open.upperBound..<html.endIndex) else {
+      throw DesignScoreAdapterError.unreadable("the design file has no \(id) block")
+    }
+    return Data(html[open.upperBound..<close.lowerBound].utf8)
+  }
+}
+
+extension DesignFixture {
+  /// The four notifications as the app's own rule sends them for the design's four cases.
+  func sentNotices() -> [Notice] {
+    func first(_ facts: [NoticeFacts]) -> [Notice] {
+      var memory = NoticeMemory()
+      var sent: [Notice] = []
+      for fact in facts {
+        let decided = decideNotices(fact, memory, zone: At.zone)
+        memory = decided.memory
+        sent += decided.send
+      }
+      return sent
+    }
+    let side = AccountFact(key: "key-Side", name: "Side", lookup: .signInRanOut)
+    let work = AccountFact(key: "key-Work", name: "Work", lookup: .live)
+    let client = AccountFact(key: "key-Client", name: "Client", lookup: .notLive)
+    let failing = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), body: ListWords.didNotStart("node was not found"))
+    return first([NoticeFacts(now: At.now, awakeMs: 0, accounts: [side])])
+      + first([NoticeFacts(now: At.now, awakeMs: 0, accounts: [work]), NoticeFacts(now: At.now, awakeMs: 0, accounts: [work, client])])
+      + first((0...61).map { NoticeFacts(now: At.now, awakeMs: Int64($0) * 60_000, reader: failing) })
+      + first([NoticeFacts(now: At.now, awakeMs: 0, lookups: .running), NoticeFacts(now: At.now, awakeMs: 0, lookups: .stopped(at: At.ms("2026-11-30 14:10")))])
+  }
+
+  /// What the app decided for a design frame.
+  func facts(for frame: String) throws -> FrameFacts {
+    var facts = FrameFacts(frame: frame)
+    if case .list(let scenario, _)? = designFrameBuilds[frame] {
+      facts.model = try listModel(scenario)
+      facts.accounts = scenarios[scenario]?.accounts?.map(\.name) ?? []
+    }
+    if frame == "f16" {
+      var state = reduce(AppState(), .boardRead(.board(boardFile([row("Work", inUse: true, cells: [cell("five", 82)])]))))
+      state = reduce(state, finished(.couldNotStart("node was not found"), at: At.ms("2026-11-30 13:20")))
+      facts.appBox = AccountLimitsCore.listModel(state, now: At.now, zone: At.zone).box
+    }
+    if frame == "f20" {
+      facts.notices = sentNotices()
+      facts.settledNotices = scenarios["notices"]?.notices ?? []
+    }
+    return facts
+  }
+}
+
+/// The checks of every decision the map says shows on `frame`, for the surfaces built today.
+func checks(on facts: FrameFacts, of design: SettledDesign) -> [DesignScoreCheck] {
+  design.decisions.filter { $0.isChecked && ($0.frames ?? []).contains(facts.frame) }.compactMap { decision in
+    guard let check = decisionChecks.first(where: { $0.id == decision.id }), let found = check.run(facts) else { return nil }
+    return DesignScoreCheck(decision.id, ok: found.ok, detail: found.detail)
+  }
+}
+
+@MainActor
+enum DesignScoreAdapter {
+  static func fill(folder: URL, fixture: DesignFixture, design: SettledDesign) throws {
+    let captureURL = folder.appendingPathComponent("capture.json")
+    let original: Data
+    do { original = try Data(contentsOf: captureURL) } catch {
+      throw DesignScoreAdapterError.unreadable("\(captureURL.path) is not there; run capture-web.mjs --design-only first")
+    }
+    guard var capture = try JSONSerialization.jsonObject(with: original) as? [String: Any],
+          let frames = capture["frames"] as? [[String: Any]] else {
+      throw DesignScoreAdapterError.unreadable("\(captureURL.path) holds no frames")
+    }
+
+    var ids: [String] = []
+    var models: [String: (model: ListModel, theme: Theme)] = [:]
+    var found: [String: [DesignScoreCheck]] = [:]
+    for frame in frames {
+      guard let id = frame["id"] as? String else { throw DesignScoreAdapterError.unreadable("a frame has no id") }
+      guard let build = designFrameBuilds[id] else { throw DesignScoreAdapterError.unknownFrame(id) }
+      let facts = try fixture.facts(for: id)
+      if case .list(_, let theme) = build, let model = facts.model { models[id] = (model, theme) }
+      found[id] = checks(on: facts, of: design)
+      ids.append(id)
+    }
+
+    // The helper draws every frame of the capture it is handed, so it is handed the built frames
+    // alone, and the frames that are not built are put back around what it wrote.
+    capture["frames"] = frames.filter { models[$0["id"] as? String ?? ""] != nil }
+    try JSONSerialization.data(withJSONObject: capture).write(to: captureURL, options: .atomic)
+    do {
+      try DesignScoreCapture.capture(
+        folder: folder,
+        build: "FullListView",
+        commit: ProcessInfo.processInfo.environment["DESIGN_SCORE_COMMIT"] ?? capture["commit"] as? String,
+        dirty: ProcessInfo.processInfo.environment["DESIGN_SCORE_DIRTY"].map { $0 == "1" } ?? capture["dirty"] as? Bool,
+        view: { id in
+          guard let drawn = models[id] else { return AnyView(EmptyView()) }
+          // The design draws its frame from the top of the page, so the app's is put there too.
+          // Whatever the design's picture holds below the frame is left undrawn here.
+          return AnyView(
+            DesignFrameView(fractions: drawn.model.menuBar, list: FullListView(model: drawn.model, theme: drawn.theme))
+              .frame(maxHeight: .infinity, alignment: .top))
+        },
+        checks: { found[$0] ?? [] })
+    } catch {
+      try original.write(to: captureURL, options: .atomic)
+      throw error
+    }
+
+    guard var written = try JSONSerialization.jsonObject(with: Data(contentsOf: captureURL)) as? [String: Any],
+          let drawn = written["frames"] as? [[String: Any]] else {
+      throw DesignScoreAdapterError.unreadable("the helper left no capture at \(captureURL.path)")
+    }
+    written["frames"] = try zip(ids, frames).map { id, frame -> [String: Any] in
+      if case .notBuilt(let what, let issue)? = designFrameBuilds[id] {
+        var row = frame
+        row.removeValue(forKey: "builtImage")
+        row.removeValue(forKey: "designChecks")
+        row["builtError"] = "not built yet: \(what) (claude-config#\(issue))"
+        row["checks"] = (found[id] ?? []).map { ["id": $0.id, "ok": $0.ok, "detail": $0.detail] }
+        return row
+      }
+      guard let row = drawn.first(where: { $0["id"] as? String == id }) else {
+        throw DesignScoreAdapterError.unreadable("the helper wrote no frame \(id)")
+      }
+      return row
+    }
+    try JSONSerialization.data(withJSONObject: written, options: [.prettyPrinted, .sortedKeys]).write(to: captureURL, options: .atomic)
+  }
+}
