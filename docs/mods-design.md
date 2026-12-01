@@ -5979,6 +5979,26 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   (`eval "noglob $(which git) status"`), told to write the command plainly. The same word
   with no eval or rtk around it is read as before: `noglob "$(echo git merge x)"` is one word to
   zsh, which finds no program of that name.
+- **git straight after a `$` name names git.** The guard reads a call, and the text eval or rtk
+  hands on, only where it names git, and it looked for the word with a word boundary. A digit or
+  a letter before `g` is none. `eval "$1git merge x"`, `eval '$1git merge x'`,
+  `rtk err '$1git' merge x` and `builtin eval -- "$1git merge x"` merged in zsh 5.9 and bash 3.2:
+  `$1` is empty in a call that sets no positional parameter, so the shell runs git. And
+  `d=\$; eval eval "$d'git' merge x"`, `d=\$; eval "eval $d'git' merge x"`,
+  `d=\$; rtk err eval "$d'git' merge x"` and `d=\$; rtk err rtk err "$d'git'" merge x` merged in
+  both: mod-kit hands `$d'git'` on to the inner eval or rtk as `$dgit`, text that showed no word
+  git and was not read again. Two tests now (`namesGit`, `wordsNameGit`). A call's own text, and
+  a shell alias's, names git where the word stands alone or straight after a positional
+  parameter (`$1git`, `$10git`); the call still shows its quotes, so nothing more is taken there
+  and `eval "$digit"` runs. Text put together from words mod-kit read names git where the word
+  stands straight after any `$` name, at whatever depth of eval or rtk, since those words show
+  no quote any more; its first word then holds a `$` and is held as a word the shell works out.
+  `eval "$1"`, `eval "$@"`, `rtk err "$1"`, `eval 'eval $CMD; git status'` and
+  `eval "rtk err $TEST_CMD && git status"` run as before. Newly held and no move:
+  `eval "$1git status"`, and an eval or rtk whose text begins with a `$` name ending in those
+  three letters, in a call that names git somewhere else (`eval "$digit" && git status`,
+  `eval "eval $digit; git status"`): the words mod-kit hands on do not show whether a quote
+  stood before the letters, so the guard cannot tell `$digit` from `$di'git'` there.
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
   For a first word the guard does not know as a command git ships (`mayBeAlias`: git runs its own
@@ -6046,7 +6066,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   tools that run as git commands, which keep their settings in the same place: `svn.authorsProg`
   (git svn runs the file), `git-p4.port` (p4 takes a port written `rsh:<command>` as a command
   to run), `instaweb.modulePath` (a folder Apache loads code from), `help.browser`,
-  `mergetool.<tool>.layout` (git's vimdiff tool builds a line from it that a shell evaluates),
+  `mergetool.<tool>.layout` (git's vimdiff tool builds a line from it that a shell evaluates,
+  which is what the refusal says of it, since a layout names no program),
   and, with no manual on this Mac to read them from, git lfs's `lfs.customtransfer.<name>.path`
   and `lfs.extension.<name>.clean` and `.smudge`, and `hook.<name>.command`, which a later git
   runs as a hook. Two rules (`plain` in `givesGitSettings`, and `givesGitProgram`).
@@ -6078,7 +6099,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   not searched for it. One is held where the address holds `::`, which is how an address names a
   program for git to run (`ext::<command>`, and any `<transport>::<address>`, which runs
   `git remote-<transport>`), where it holds a value a shell fills in, or sits in a variable the
-  command does not set, and the refusal says it names an address. The `::` of an IPv6 address
+  command does not set, and the refusal says it names an address, with a way on that speaks of
+  no command the setting was to run. The `::` of an IPv6 address
   in square brackets is not counted (`https://[2001:db8::1]/repo.git`, `ssh://[::1]/x`): git
   reads a transport's name only before a `::` at the start of the whole address, and brackets
   that hold only hex digits, colons, dots and a zone spell no command. A `::` anywhere else
@@ -6185,6 +6207,19 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   - a redirect before the command word of the plain command (`>out git merge x`,
     `noglob 2>&1 git merge x`), which waits for pull request 3737. In the text eval or rtk hands
     to a shell it is held.
+  - a value that is no command word and makes one in the text eval or rtk runs:
+    `s=\;; eval "true $s git merge x"`, `eval "true ${nope:-;} git merge x"`,
+    `eval "true $(echo \;) git merge x"`, `s='&&'; eval "true $s git merge x"`,
+    `s=\;; rtk err "true $s git merge x"`, `s=\;; rtk err true $s git merge x` and
+    `o=\(; eval "echo \$$o git merge x)"` (14 such forms landed in both shells when the fourth
+    review measured them). The guard reads `true $s git merge x` as one command whose word is
+    `true`, and the hold on a worked out word is for a command's first word. Main runs each too.
+  - a process substitution the text sources: `eval "source <(echo git merge x)"`. The guard
+    reads the words inside as echo's. Main runs it too.
+  - a helper reached by an address that is no setting's value, or by the address's own scheme:
+    `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e fetch 'e:git merge x'`, where the
+    address is fetch's own word (not run with real git), and `git -c remote.o.url=foo://x fetch
+    o`, which runs a program named `git-remote-foo` from the PATH. Main runs each too.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
   alias there and would not be asked about.
 

@@ -11413,7 +11413,9 @@ backquotes is held as text the guard could not read, told to
 write the command plainly, whether the dollar and its quote sit side by side in the call or come
 together once the shell has taken backslashes away (`eval \$\'git\' merge x`) or filled a value
 in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds any `$` is held
-(`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), whether the
+(`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), git straight after a
+positional parameter counting as the word (`eval "$1git merge x"`, where `$1` is empty), in an
+eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
 substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
 whether that word starts a command of the text or stands behind a
 further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
@@ -11439,9 +11441,13 @@ value a shell fills in, or cannot be read, told to run without it
 names no git runs before a word of git's own (`git -c core.pager=cat log`), whatever the
 setting's own name holds, no part of which git runs (`git -c filter.git-crypt.smudge=cat
 status`); a setting that holds
-an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held only where the address holds
-`::`, which is how one names a program for git to run (`ext::`), or cannot be read, and an
-ordinary one runs (`git -c remote.origin.url=https://github.com/o/r.git fetch`); the guard knows
+an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held where the address holds
+`::` outside an IPv6 address in square brackets, which is how one names a program for git to run
+(`ext::`), where it cannot be read, or where it holds git beside a setting on the same command
+that names or allows a transport (`remote.<name>.vcs`, which is held itself, `protocol.allow`,
+`protocol.<name>.allow`, an `ext:` or `fd:` in any setting), since git then may run the address
+as a command, and an ordinary one alone runs
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); the guard knows
 every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
 does not know the word; one wrapped more than six deep is held, told to run the git command on
