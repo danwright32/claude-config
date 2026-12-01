@@ -497,6 +497,17 @@ none_case n06 "a merge driver beside a value that holds the character the settin
 # a name that holds one.
 s_n07() { git config 'merge.a]b.name' "$GEN_NAME"; git config 'merge.a]b.driver' "$EVIL"; git config after.it kept; printf 'lib/shared.js merge=a]b\n' > .gitattributes; }
 none_case n07 "a merge driver whose name holds a closing square bracket" s_n07 "only as far as the first ]" 'a]b'
+# Git writes a settings file that is a link where the link leads, with its lock file beside the
+# file itself, so it is that file's folder that has to take a new file, not the link's.
+s_link() { mkdir -p ../dotfiles; gen_keys --file ../dotfiles/gitconfig; ln -s "${PWD%/*}/dotfiles/gitconfig" "$HOME/.gitconfig"; gen_attr; printf '%s\n' "$HOME/.gitconfig"; }
+s_n08() { s_link >/dev/null; chmod a-w ../dotfiles; }
+s_u09() { s_link; chmod a-w "$HOME"; }
+if [ "$(id -u)" != 0 ]; then
+  none_case n08 "a merge driver in a settings file that is a link to a file in a folder that cannot be written" s_n08 "cannot be written from here"
+  chmod u+w "$U_ROOT/dotfiles" 2>/dev/null
+  unset_case u09 "a merge driver in a settings file that is a link, in a folder that cannot be written, to a file in a folder that can" s_u09 "merge driver gen"
+  chmod u+w "$U_ROOT/home" 2>/dev/null
+fi
 
 # A command is printed only where the section is opened by the line git itself writes, alone on
 # its line: git's rename does not find a header written with a capital, and it writes any other

@@ -213,9 +213,22 @@ ps__header_state() {   # $1 = the file  $2 = merge | filter  $3 = the name  $4 =
   if [ "$odd" = 1 ]; then printf 'odd'; else printf 'plain'; fi
 }
 
+# The file git writes when it is told to change a settings file: a link is followed to the file it
+# stands for, as far as git follows one, because git makes its lock file beside that file.
+ps__written_file() {   # $1 = a settings file's path : the path git writes, or nothing where it cannot be told
+  local t="$1" l hops=0
+  while [ -L "$t" ]; do
+    [ "$hops" -lt 5 ] || return 1
+    l="$(readlink "$t" 2>/dev/null)" && [ -n "$l" ] || return 1
+    case "$l" in /*) t="$l" ;; *) t="${t%/*}/$l" ;; esac
+    hops=$((hops+1))
+  done
+  [ -f "$t" ] && printf '%s' "$t"
+}
+
 ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's name  $3 = what the refusal calls it
   local kind="$1" name="$2" what="$3" sec="$1.$2" off="$1-$PS_SET_ASIDE.$2" re="^$1\\..+\\..+\$"
-  local scope origin kv key places="" n=0 here="" f="" none all state
+  local scope origin kv key places="" n=0 here="" f="" none all state target
   none="No exact command can be given to unset the $what $name for one push:"
   case "$name" in
     *[[:cntrl:]]*) printf '%s\n' "No exact command can be given to unset a $what for one push: its name holds a character that does not paste on one line."; return 0 ;;
@@ -273,7 +286,12 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     printf '%s\n' "$none $sec.* is set in $f, where a line that opens the section is not written exactly as git writes it (git writes [$kind \"<name>\"], alone on its line), and git's rename command would miss such a line, or would not leave the file as it was once undone."
     return 0
   fi
-  if [ ! -w "$f" ] || { [ ! -L "$f" ] && [ ! -w "${f%/*}" ]; }; then
+  target="$(ps__written_file "$f")" || target=""
+  if [ -z "$target" ]; then
+    printf '%s\n' "$none $sec.* is set in $f, a link that could not be followed to the file it stands for."
+    return 0
+  fi
+  if [ ! -w "$target" ] || [ ! -w "${target%/*}" ]; then
     printf '%s\n' "$none $sec.* is set in $f, and that file, or its folder, cannot be written from here."
     return 0
   fi
