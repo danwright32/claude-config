@@ -2298,11 +2298,14 @@ ps__history_compared() {   # $1 = the start  $2 = HEAD  $3 = the commit of main 
 # variables. Where the answer is the refusal, this says it on standard error and ends the hook
 # with exit 2 itself: a gate has no branch of its own to leave out, and none gets a start to
 # misread. Never called in a command substitution, a subshell or a pipe, where the exit would end
-# only that (test-merged-apart.sh scans for both).
+# only that (test-merged-apart.sh scans for both). The hook that advises never ends a push, so it
+# alone hands a second word, advice: the refusal is then not said, no start is named, and the
+# answer is status 1, with the push left to the gates (the same suite fails on any other caller
+# that hands one).
 #   PS_APART_FROM     what to diff the range from: the tree of the merge, or the start as given
 #   PS_APART_MERGED   the default branch commit merged, where one was set apart
 #   PS_APART_WHOLE    why a range holding a merge is judged whole, empty when it is not
-ps_set_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
+ps_set_apart() {   # $1 = where the committed range starts (a ps_*_base answer)  $2 = advice, from the hook that advises
   local ans rest
   PS_APART_FROM="${1:-}"; PS_APART_MERGED=""; PS_APART_WHOLE=""
   ans="$(ps_merged_apart "${1:-}")"
@@ -2313,6 +2316,7 @@ ps_set_apart() {   # $1 = where the committed range starts (a ps_*_base answer)
     "whole "*)
       PS_APART_WHOLE="${ans#whole }" ;;
     "refuse "*)
+      [ "${2:-}" != advice ] || { PS_APART_FROM=""; return 1; }
       printf '%s\n' "${ans#refuse }" >&2
       exit 2 ;;
   esac

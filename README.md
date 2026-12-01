@@ -5192,9 +5192,15 @@ The refusal comes from one function, `ps_set_apart` in `lib/push-scope.sh`. Ever
 the range calls it at its top level and reads the start from three variables; where the answer is
 the refusal, the function prints it and ends the hook with exit 2 itself, so no gate has a branch
 of its own to leave out. `test-merged-apart.sh` scans `payload/` and fails on a file that reads
-the shared answer any other way. `lessons-advisory.sh` ends the same way in that one case. The
-test and simplify gates read the range before they read their override, so an override typed on
-the command does not lift this refusal there.
+the shared answer any other way. The test and simplify gates read the range before they read
+their override, so an override typed on the command does not lift this refusal there.
+
+`lessons-advisory.sh` advises and never refuses, so it alone hands the function a second word,
+`advice`. Where the answer is the refusal the function then prints nothing and returns status 1,
+and the hook exits 0 after one line, `LESSONS ADVISORY DID NOT RUN`, saying it could not tell
+what the push merges of the default branch from what the branch itself changed and that the push
+gates say what to do. The same suite fails on any other file that hands the function a second
+word.
 
 Where git cannot be asked alone (no throwaway folder, git failing when asked there, or a commit
 the merge needs that the objects lack, as in a shallow clone cut just below it), judging the whole

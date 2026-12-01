@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 #
 # lessons-advisory.sh
-# Claude Code PreToolUse(Bash) hook: ADVISORY. Its one refusal is ps_set_apart's.
+# Claude Code PreToolUse(Bash) hook: ADVISORY, never blocking.
 #
 # When a `git push` introduces code matching a pattern that a past defect was
 # made of, hand Claude the specific lessons from ~/.claude/LESSONS.md that apply,
 # with the files that triggered them. It injects context via
 # hookSpecificOutput.additionalContext and exits 0, so the push proceeds and no
-# override flag is needed. The one push it refuses, with exit 2, is a push whose
-# merge of main ps_set_apart refuses, where what the branch changed cannot be told.
+# override flag is needed.
 #
 # WHY ADVISORY AND NOT A GATE. The lessons are mostly design shaped (assume it
 # runs twice, fail closed, never destroy good state). By push time the design is
@@ -48,9 +47,10 @@
 # trigger change before shipping it: measure-lessons-advisory.sh, beside this hook.
 #
 # Fails QUIET on most faults: it is an advisor, so a broken advisor should add nothing rather
-# than nag. Except on a push, where a library it cannot load or a payload it cannot parse is said
-# once, "LESSONS ADVISORY DID NOT RUN" (claude-config#1922), since silence there reads as a push it
-# checked. The one thing it will not do quietly is lose a lesson: an id that no
+# than nag. Except on a push, where a library it cannot load, a payload it cannot parse or a merge
+# of main it cannot set apart is said once, "LESSONS ADVISORY DID NOT RUN" (claude-config#1922),
+# since silence there reads as a push it checked. The one thing it will not do
+# quietly is lose a lesson: an id that no
 # longer resolves, or a lessons file it cannot read, is reported in the advisory
 # itself rather than dropped. Nor will it quietly lose the WHOLE advisory: the
 # emit at the bottom is python3, and with no python3 every lesson this matched
@@ -78,7 +78,7 @@ payload="$(cat)"
 # A library this hook cannot load, or a payload it cannot parse, is not a push with no advice
 # (claude-config#1922): it used to stop here in silence, which reads exactly like a push it checked.
 # Said once, and only on a call whose raw text names a push, the one call it advises on. It never
-# refuses over a library or a payload it cannot read; its one refusal is ps_set_apart's.
+# refuses: it is advice.
 did_not_run() {   # $1 = what went wrong, as a clause
   case "$payload" in
     *push*) hook_allow_notice "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh $1, so this push was not checked against the lessons." ;;
@@ -88,10 +88,6 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null \
   || did_not_run "could not load lib/push-scope.sh (reinstall the hooks with claude-sync pull)"
-# What ps_set_apart's refusal says after its first line. It decides nothing, so without it this
-# hook advises as before, and that refusal keeps its first line and names the file.
-# shellcheck source=lib/merge-refusal-words.sh
-. "$HOOK_DIR/lib/merge-refusal-words.sh" 2>/dev/null || true
 # shellcheck source=lib/failure-handling.sh
 . "$HOOK_DIR/lib/failure-handling.sh" 2>/dev/null \
   || did_not_run "could not load lib/failure-handling.sh (reinstall the hooks with claude-sync pull)"
@@ -156,15 +152,18 @@ diff_opts=(--unified=0 --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR)
 # this advice was about lines the branch never wrote. So what that merge brought in is set apart by
 # the shared answer the push gates read (ps_merged_apart, #3015); a line the conflict resolution
 # adds is still the branch's and still scanned. Where that merge cannot be worked out from the
-# repository's objects alone, or this checkout answers differently from them, ps_set_apart refuses
-# the push itself, here as in every gate that reads the range: it is the one case where this hook
-# ends a push, and every gate on the same push ends it too. The whole range is scanned, and the
-# advice says why, only where git cannot say whether the push merges the default branch (none is
-# known, say).
+# repository's objects alone, or this checkout answers differently from them, every gate that
+# reads the range refuses the push through ps_set_apart. This hook hands that function the word
+# advice, which keeps it from ending the push here, and says in one line that the push got no
+# advice: with no start to read, a scan would be of lines the branch may never have written. The
+# whole range is scanned, and the advice says why, only where git cannot say whether the push
+# merges the default branch (none is known, say).
 from="$mb"
 merge_unsplit=""
 if [ -n "$mb" ]; then
-  ps_set_apart "$mb"
+  if ! ps_set_apart "$mb" advice; then
+    did_not_run "could not tell what this push merges of the default branch from what the branch itself changed (the push gates refuse such a push and say what to do)"
+  fi
   from="$PS_APART_FROM"; merge_unsplit="$PS_APART_WHOLE"
 fi
 

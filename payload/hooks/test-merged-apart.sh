@@ -700,10 +700,10 @@ else no "#3908 with lib/merge-refusal-words.sh not loaded, nothing is written on
 # is refused in the same first line, and any other push is judged exactly as with the file there.
 # A gate that stopped, or let the push through unjudged, for a file of words would be a gate
 # switched off by it.
-gate_run() {   # $1 = a hooks folder  $2 = a work tree : check-style-guide.sh on a push there; sets G_RC and G_ERR
+gate_run() {   # $1 = a hooks folder  $2 = a work tree  $3 = the hook, check-style-guide.sh where none is named : that hook on a push there; sets G_RC and G_ERR
   local pay
   pay="$(python3 -c 'import json, sys; print(json.dumps({"session_id": "s", "cwd": sys.argv[1], "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "git push"}}))' "$2")"
-  G_ERR="$(cd "$2" && printf '%s' "$pay" | env "HOME=$TMPROOT/home" "PATH=$PATH_BASE" bash "$1/check-style-guide.sh" 2>&1 >/dev/null)"; G_RC=$?
+  G_ERR="$(cd "$2" && printf '%s' "$pay" | env "HOME=$TMPROOT/home" "PATH=$PATH_BASE" bash "$1/${3:-check-style-guide.sh}" 2>&1 >/dev/null)"; G_RC=$?
 }
 NOWORDS="$TMPROOT/nowords"; mkdir -p "$NOWORDS"
 cp "$DIR/check-style-guide.sh" "$NOWORDS/" && cp -R "$DIR/lib" "$NOWORDS/lib" && rm -f "$NOWORDS/lib/merge-refusal-words.sh"
@@ -720,6 +720,35 @@ case "$G_ERR" in
   *"lib/merge-refusal-words.sh, which says it, is not loaded."*) ok ;;
   *) no "#3908 a gate with lib/merge-refusal-words.sh gone names that file in the refusal (said: ${G_ERR:0:300})" ;;
 esac
+# Every gate that reads the range refuses that push, in that first line: the ones that call
+# ps_set_apart themselves and the ones that read the range through lib/push-changes.sh. The hook
+# that advises is not one of them: on the same push it exits 0 and says in one line that the push
+# got no advice.
+range_gates="$(cd "$DIR" && { grep -l '^[[:space:]]*ps_set_apart "\$[A-Za-z_]*"$' ./*.sh; grep -l '^[^#]*\. "\$HOOK_DIR/lib/push-changes\.sh"' ./*.sh; } 2>/dev/null | sed 's|^\./||' | grep -v '^test-' | sort -u)"
+gates_seen=0
+while IFS= read -r g; do
+  [ -n "$g" ] || continue
+  gates_seen=$((gates_seen+1))
+  gate_run "$DIR" "$U_W" "$g"
+  if [ "$g" = scanners-before-push.sh ]; then
+    # It judges only a repository that holds payload/hooks/run-all-tests.sh, which this one does
+    # not, so it leaves before it reads the range.
+    if [ "$G_RC" = 0 ] && [ -z "$G_ERR" ] && [ ! -e "$U_W/payload/hooks/run-all-tests.sh" ]; then ok
+    else no "#3939 $g leaves in silence a repository with no payload/hooks/run-all-tests.sh, before it reads the range (exit $G_RC, said: ${G_ERR:0:300})"; fi
+    continue
+  fi
+  if [ "$G_RC" = 2 ] && [ "$(sed -n 1p <<< "$G_ERR")" = "$(sed -n 1p <<< "$with_err")" ]; then ok
+  else no "#3939 $g refuses a push whose merge a driver changed, in the first line every gate gives (exit $G_RC, said: ${G_ERR:0:300})"; fi
+done <<< "$range_gates"
+if grep -q -x 'lessons-advisory.sh' <<< "$range_gates"; then no "#3939 the hook that advises is not among the gates found to read the range (found: ${range_gates//$'\n'/ })"; else ok; fi
+if grep -q -x 'check-style-guide.sh' <<< "$range_gates" && grep -q -x 'require-tests-before-push.sh' <<< "$range_gates"; then ok
+else no "#3939 the gates found to read the range hold one that calls ps_set_apart itself and one that reads through lib/push-changes.sh (found $gates_seen: ${range_gates//$'\n'/ })"; fi
+gate_run "$DIR" "$U_W" lessons-advisory.sh
+case "$G_RC:$G_ERR" in
+  0:"LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not tell what this push merges of the default branch from what the branch itself changed"*"so this push was not checked against the lessons.") ok ;;
+  *) no "#3939 lessons-advisory.sh, which advises, does not refuse the push every gate refuses: it exits 0 and says the push got no advice (exit $G_RC, said: ${G_ERR:0:300})" ;;
+esac
+case "$G_ERR" in *$'\n'*|*"PUSH BLOCKED"*) no "#3939 lessons-advisory.sh says that in one line, and leaves the refusal to the gates (said: ${G_ERR:0:300})" ;; *) ok ;; esac
 gate_run "$DIR" "$T/work"; with_rc="$G_RC"; with_err="$G_ERR"
 gate_run "$NOWORDS" "$T/work"
 if [ "$G_RC" = "$with_rc" ] && [ "$G_ERR" = "$with_err" ]; then ok
@@ -750,17 +779,18 @@ case "$G_ERR" in
   *) ok ;;
 esac
 
-# Every file that calls ps_set_apart loads the file of words, and loads it as one it carries on
-# without.
+# Every file that calls ps_set_apart as a gate does, and so can say the refusal, loads the file of
+# words, and loads it as one it carries on without. The hook that advises hands the word advice,
+# never says the refusal, and loads no words to say it with.
 loaders=0; unloaded=""
 for f in "$DIR"/*.sh "$DIR"/lib/*.sh; do
   case "${f##*/}" in test-*|push-scope.sh|merge-refusal-words.sh) continue ;; esac
-  grep -q '^[^#]*ps_set_apart "' "$f" || continue
+  grep -q '^[^#]*ps_set_apart "[^"]*"[[:space:]]*$' "$f" || continue
   loaders=$((loaders+1))
   grep -q -E '^\. "\$(HOOK_DIR/lib|_PC_LIB)/merge-refusal-words\.sh" 2>/dev/null \|\| true$' "$f" || unloaded="$unloaded ${f##*/}"
 done
 if [ "$loaders" -gt 0 ] && [ -z "$unloaded" ]; then ok
-else no "#3908 every file that calls ps_set_apart loads lib/merge-refusal-words.sh, as a file it carries on without (found $loaders callers; not so:${unloaded:- none})"; fi
+else no "#3908 every file that calls ps_set_apart as a gate does loads lib/merge-refusal-words.sh, as a file it carries on without (found $loaders callers; not so:${unloaded:- none})"; fi
 
 # ---- the question as it is put to git ----------------------------------------------------------------
 # A stand in for git, first on PATH, writes down how merge-tree was asked and then asks the real
@@ -1241,11 +1271,28 @@ case "$rc $out" in
   "0 $START||"*"knows no default branch"*"|REACHED") ok ;;
   *) no "#3939 ps_set_apart, no default branch known: the range is judged whole from the start, with the reason (exit $rc, got: ${out:-nothing})" ;;
 esac
+# The hook that advises never ends a push, so it hands a second word, advice. Where the answer is
+# the refusal the function then says nothing, ends nothing, names no start and answers with status
+# 1; any other answer is the one a gate reads. Any other second word is a gate's call.
+set_apart_word() {   # $1 = a repository  $2 = the start  $3 = the second word : prints the status and what the caller would read, then REACHED
+  ( cd "$1" && env "HOME=$HOME" "PATH=$PATH_BASE" bash -c '. "$1" && ps_set_apart "$2" "$3"; printf "%s|%s|%s|%s|REACHED\n" "$?" "$PS_APART_FROM" "$PS_APART_MERGED" "$PS_APART_WHOLE"' _ "$LIB" "$2" "$3" )
+}
+out="$(set_apart_word "$DRV" "$START" advice 2>"$TMPROOT/sa.err")"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "1||||REACHED" ] && [ ! -s "$TMPROOT/sa.err" ]; then ok
+else no "#3939 ps_set_apart with the word advice, a merge driver set: nothing is said, nothing is ended, no start is named and the status is 1 (exit $rc, got: ${out:-nothing}; said: $(cat "$TMPROOT/sa.err"))"; fi
+out="$(set_apart_word "$T/work" "$START" advice 2>"$TMPROOT/sa.err")"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$out" = "0|$PLAIN|$M||REACHED" ] && [ ! -s "$TMPROOT/sa.err" ]; then ok
+else no "#3939 ps_set_apart with the word advice, nothing set: the answer is the one a gate reads, with status 0 (exit $rc, got: ${out:-nothing}; said: $(cat "$TMPROOT/sa.err"))"; fi
+out="$(set_apart_word "$DRV" "$START" advise 2>"$TMPROOT/sa.err")"; rc=$?
+if [ "$rc" -eq 2 ] && [ -z "$out" ] && [ -s "$TMPROOT/sa.err" ]; then ok
+else no "#3939 ps_set_apart with any other second word, a merge driver set: the hook ends there with exit 2, as with none (exit $rc, got: ${out:-nothing})"; fi
 
 # No gate asks for the shared answer itself. A file that calls ps_merged_apart and reads the answer
 # has a refusal branch of its own to leave out, and one that calls ps_set_apart inside a command
 # substitution ends a subshell and carries on. So outside the library and the test suites, nothing
-# under payload calls ps_merged_apart, and nothing calls ps_set_apart where its exit is lost.
+# under payload calls ps_merged_apart, and nothing calls ps_set_apart where its exit is lost. The
+# second word that keeps the function from ending a push is the advising hook's alone: a gate
+# that handed one over would let through the push it exists to refuse.
 set_apart_faults() {   # $1 = a payload folder: prints each line at fault, comments and test suites left out
   local f rel
   while IFS= read -r f; do
@@ -1257,6 +1304,7 @@ set_apart_faults() {   # $1 = a payload folder: prints each line at fault, comme
       /ps_merged_apart[[:space:]]+"/ && f == "hooks/lib/push-scope.sh" && $0 !~ /^  ans="\$\(ps_merged_apart "\$\{1:-\}"\)"$/ { print f ": a second caller of ps_merged_apart in the library: " $0 }
       /(\$\(|`|\|)[[:space:]]*ps_set_apart/ || /ps_set_apart[^|]*\|/ || /ps_set_apart.*&[[:space:]]*$/ { print f ": ps_set_apart where its exit is lost: " $0 }
       /\([[:space:]]*ps_set_apart/ { print f ": ps_set_apart in a subshell: " $0 }
+      /ps_set_apart[[:space:]]+("[^"]*"|[^[:space:]"]+)[[:space:]]+[^[:space:];#)}|&<>]/ && f != "hooks/lessons-advisory.sh" { print f ": hands ps_set_apart a second word: " $0 }
     ' "$f"
   done <<< "$(grep -rIl -e ps_merged_apart -e ps_set_apart "$1" 2>/dev/null)"
 }
@@ -1266,25 +1314,33 @@ if [ -z "$faults" ]; then ok
 else no "#3939 a file under payload reads the shared answer without the one refusal: $faults"; fi
 # Each gate that reads the range is seen to reach it, so the scan above is about something.
 for f in hooks/check-deferrals.sh hooks/check-style-guide.sh hooks/check-public-assets.sh hooks/check-duplication.sh \
-         hooks/check-grep-quiet-invert.sh hooks/lessons-advisory.sh hooks/lib/push-changes.sh; do
+         hooks/check-grep-quiet-invert.sh hooks/lib/push-changes.sh; do
   if [ "$(awk '!/^[[:space:]]*#/ && /^[[:space:]]*ps_set_apart "\$[A-Za-z_]+"$/ { n++ } END { print n + 0 }' "$PAYLOAD/$f" 2>/dev/null)" = 1 ]; then ok
   else no "#3939 $f calls ps_set_apart once, on a line of its own"; fi
 done
+# The hook that advises is seen to ask once, with the word, and to read the status it gets back.
+if [ "$(awk '!/^[[:space:]]*#/ && /ps_set_apart/ { n++ } END { print n + 0 }' "$PAYLOAD/hooks/lessons-advisory.sh" 2>/dev/null)" = 1 ] \
+   && grep -q -x '  if ! ps_set_apart "\$mb" advice; then' "$PAYLOAD/hooks/lessons-advisory.sh"; then ok
+else no "#3939 hooks/lessons-advisory.sh calls ps_set_apart once, with the word advice, as the test of an if"; fi
 # The scan is seen to fire (L1), on each fault it names, and to leave a comment and a suite alone.
 SA="$TMPROOT/set-apart-scan"; mkdir -p "$SA/hooks/lib"
 printf '%s\n' '# ps_merged_apart in a comment is not a call' 'ps_set_apart "$mb"' > "$SA/hooks/good-gate.sh"
 printf '%s\n' 'apart="$(ps_merged_apart "$mb")"' > "$SA/hooks/test-some-gate.sh"
 printf '%s\n' 'ps_set_apart() {' '  ans="$(ps_merged_apart "${1:-}")"' '}' > "$SA/hooks/lib/push-scope.sh"
+printf '%s\n' '  if ! ps_set_apart "$mb" advice; then' > "$SA/hooks/lessons-advisory.sh"
 if [ -z "$(set_apart_faults "$SA")" ]; then ok
-else no "#3939 the scan leaves alone a comment, a test suite, a gate calling ps_set_apart and the library's own one call: $(set_apart_faults "$SA")"; fi
+else no "#3939 the scan leaves alone a comment, a test suite, a gate calling ps_set_apart, the advising hook's call with its word and the library's own one call: $(set_apart_faults "$SA")"; fi
 printf '%s\n' 'apart="$(ps_merged_apart "$mb")"' > "$SA/hooks/old-gate.sh"
 printf '%s\n' 'x="$(ps_set_apart "$mb")"' > "$SA/hooks/sub-gate.sh"
 printf '%s\n' '( ps_set_apart "$mb" )' > "$SA/hooks/paren-gate.sh"
 printf '%s\n' 'ps_set_apart "$mb" | cat' > "$SA/hooks/pipe-gate.sh"
+printf '%s\n' '  if ! ps_set_apart "$mb" advice; then' > "$SA/hooks/word-gate.sh"
+printf '%s\n' 'ps_set_apart "$mb" "$how"' > "$SA/hooks/var-gate.sh"
 printf '%s\n' 'ps_other() {' '  ps_merged_apart "$1"' '}' >> "$SA/hooks/lib/push-scope.sh"
 faults="$(set_apart_faults "$SA")"
 for f in "hooks/old-gate.sh: calls ps_merged_apart itself" "hooks/sub-gate.sh: ps_set_apart where its exit is lost" \
          "hooks/paren-gate.sh: ps_set_apart in a subshell" "hooks/pipe-gate.sh: ps_set_apart where its exit is lost" \
+         "hooks/word-gate.sh: hands ps_set_apart a second word" "hooks/var-gate.sh: hands ps_set_apart a second word" \
          "hooks/lib/push-scope.sh: a second caller of ps_merged_apart in the library"; do
   case "$faults" in *"$f"*) ok ;; *) no "#3939 the scan fires on: $f (it found: ${faults:-nothing})" ;; esac
 done

@@ -1195,21 +1195,30 @@ if mmf_driver_answers "$M" scripts/shared.sh; then PASS=$((PASS+1)); else FAIL=$
 # The control just raised this finding and the hook stays quiet on a repeat of the same one, so
 # its stamps go first, or silence here would be the cooldown's.
 rm -f "$WORK/tmp"/.claude-lessons-advisory-*
-# The checkout's merge is then not the one worked out alone, so nothing is read from either: the
-# shared refusal ends this hook as it ends every gate that reads the range (claude-config#3939).
-p3939="$(payload "git push" "$M")"
-out="$(printf '%s' "$p3939" | env -u CLAUDE_DETACHED_RUN TMPDIR="$WORK/tmp" "$HOOK" 2>&1)"; rc3939=$?
-if [ "$rc3939" = 2 ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 with a merge driver set that writes the pushed file into the merge, the hook ends with the shared refusal (exit $rc3939)"; fi
-assert_contains "#3939 and the refusal says this checkout does not merge as the objects alone do" "PUSH BLOCKED: This checkout does not merge as git merges from the repository's objects alone" "$out"
-assert_contains "#3939 and names the merge driver" 'a merge driver (merge.pushedfile.driver)' "$out"
-assert_absent "#3939 and raises no lesson from either merge" 'L5' "$out"
-assert_absent "#3908 and main's file is still set apart" 'scripts/clean.sh' "$out"
-# With the driver gone the lesson is raised again, so the refusal was the setting's doing.
+# The checkout's merge is then not the one worked out alone, so nothing is read from either. This
+# hook advises and never ends a push: it says in one line that the push got no advice, and the
+# gates on the same push are what refuse it (claude-config#3939).
+NOT_ADVISED="LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh could not tell what this push merges of the default branch from what the branch itself changed (the push gates refuse such a push and say what to do), so this push was not checked against the lessons."
+not_advised() {   # $1 = what the push is  $2 = the work tree  $3... = variables for the hook's process
+  local what="$1" w="$2" p out err rc; shift 2
+  p="$(payload "git push" "$w")"
+  out="$(printf '%s' "$p" | env -u CLAUDE_DETACHED_RUN TMPDIR="$WORK/tmp" "$@" "$HOOK" 2>"$WORK/not-advised.err")"; rc=$?
+  err="$(cat "$WORK/not-advised.err")"
+  if [ "$rc" = 0 ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 $what: the hook does not end the push (exit $rc)"; fi
+  if [ "$err" = "$NOT_ADVISED" ]; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); echo "FAIL: #3939 $what: standard error holds one line and no other, saying the push got no advice and why (got: $err)"; fi
+  assert_json_field "#3939 $what: and that same line is the notice the hook hands over" systemMessage "$NOT_ADVISED" "$out"
+  assert_absent "#3939 $what: and no lesson is raised from either merge" 'L5' "$out"
+}
+not_advised "with a merge driver set that writes the pushed file into the merge" "$M"
+# With the driver gone the lesson is raised again, so the missing advice was the setting's doing.
 git -C "$M" config --unset merge.pushedfile.driver; git -C "$M" config --unset merge.default
+# The same where git cannot be asked alone for the merge at all: no folder to ask it in.
+not_advised "with no folder to ask git alone in, on a push that merges main" "$M" "TMPDIR=$WORK/nowhere"
 rm -f "$WORK/tmp"/.claude-lessons-advisory-*
 out=$(run_hook "git push" "$M")
 assert_contains "#3939 control: with the driver gone the same push raises its lesson" 'L5' "$out"
 assert_contains "#3939 control: and names the branch's file" 'scripts/shared.sh' "$out"
+assert_absent "#3939 control: and nothing says the push got no advice" 'LESSONS ADVISORY DID NOT RUN' "$out"
 
 # When the merge cannot be set apart (no default branch known), the range is scanned whole as
 # before, never not at all, and the advice says part of it came in through the merge (L93).
