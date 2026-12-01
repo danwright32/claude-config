@@ -1415,7 +1415,15 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   answer recommended is shown by its mark among the answers only: with a reason of 80 characters
   that is 38 files of these names. The sentence is asked only where Dan would read every
   character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
-  time, with no check of size). Past the cut with the reason alone (39 files with a reason of
+  time, with no check of size). The lines are judged as one text (`askFault`), in which a line
+  break is ordinary. So a name holding markup that hides text (a tag, a link, a character code)
+  or a character not shown as written is asked about in neither form: that is an unseen
+  character or any space but the plain one, U+202F in the name macOS gives a screenshot among
+  them. A name holding a line break is refused in the sentence and asked about in lines, where
+  what follows the break stands on a line of its own under "Read just now"; the tool asked
+  about such a name before these questions were drawn in lines, and `leave_branch` names it
+  the same way. Markup between backticks, which a surface draws as written, is likewise asked
+  about in lines and refused in the sentence, where no code span is made out. Past the cut with the reason alone (39 files with a reason of
   80, 40 with any) it is not asked, since the dialog would cut it and the record would hold
   names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
   whose answer leaves the files uncommitted and ends the wait on them. `leave_branch` covers a

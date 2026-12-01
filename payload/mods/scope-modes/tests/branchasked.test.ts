@@ -1002,13 +1002,15 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
     expect(drawn).toBeGreaterThan(150)
   })
 
-  test("main's sentence is asked only where Dan would read every character of it: a file name holding a character he cannot see, markup or a line break is asked about in no form", () => {
+  test("main's sentence is asked only where Dan would read every character of it: a file name holding a character not shown as written, or markup that hides text, is asked about in no form, and one holding a line break, or markup between backticks, in lines only", () => {
     const state = { on: 'main', exists: false } as const
-    const ask = (odd: string) => cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: [...ownFiles(11), odd], state, recommend: 'Open it', reason: reasonOf(80) })
+    const ask = (odd: string, beside = 11) => cleanupQuestion({ branch: REAL.branch, root: REAL.main, files: [...ownFiles(beside), odd], state, recommend: 'Open it', reason: reasonOf(80) })
     // Twelve ordinary names are asked about in the sentence, so each refusal below is the odd name's.
     expect('question' in ask('docs/plain.md')).toBe(true)
     for (const [odd, why] of [
       [`docs/zero${String.fromCodePoint(0x200b)}width.md`, /and as one sentence character \d+ of it is U\+200B, a zero width space$/],
+      // A screenshot under the name macOS gives it on a 12 hour clock.
+      [`Screenshot 2026-12-01 at 10.48.18${String.fromCodePoint(0x202f)}AM.png`, /and as one sentence character \d+ of it is U\+202F, a space that is not the plain one/],
       ['docs/a\tb.md', /and as one sentence character \d+ of it is U\+0009, a tab$/],
       ['docs/<b>.md', /and as one sentence in its word "docs\/<b>\.md", it holds "<b>\.md" /],
       ['docs/a](b).md', /and as one sentence in its word "docs\/a\]\(b\)\.md", it holds "\]\(b\)\.md" /],
@@ -1021,6 +1023,12 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
       const d = ask(odd)
       expect(`${JSON.stringify(odd)}: ${'fault' in d && why.test(d.fault) ? 'refused, and why' : JSON.stringify(d)}`).toBe(`${JSON.stringify(odd)}: refused, and why`)
       expect('fault' in d && [d.room, d.any]).toEqual([0, 0])
+      // Alone, where an ordinary name is asked about in lines. The lines are judged as one text: a line
+      // break is ordinary in it, and markup between backticks is drawn as written.
+      const alone = ask(odd, 0)
+      const inLines = odd.includes('\n') || odd.includes('`')
+      expect(`${JSON.stringify(odd)} alone: ${'fault' in alone ? [alone.room, alone.any] : 'asked'}`).toBe(`${JSON.stringify(odd)} alone: ${inLines ? 'asked' : '0,0'}`)
+      if (inLines) expect('question' in alone && alone.question).toContain(`\n- Not committed in ${REAL.main}: ${odd}.\n- That folder is on the branch: main.\n`)
     }
     // A bracket that opens no link, as a route folder is named, is no markup.
     expect('question' in ask('app/[id]/page.tsx')).toBe(true)
