@@ -1416,7 +1416,8 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   answer recommended is shown by its mark among the answers only: with a reason of 80 characters
   that is 38 files of these names. The sentence is asked only where Dan would read every
   character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
-  time, with no check of size). The lines are judged as one text (`askFault`), in which a line
+  time, so that its limits of size hold each word and not the sentence: one word of more than
+  1,500 characters is refused, longer than any path macOS takes). The lines are judged as one text (`askFault`), in which a line
   break is ordinary. So a name holding markup that hides text (a tag, a link, a character code)
   or a character not shown as written is asked about in neither form: that is an unseen
   character or any space but the plain one, U+202F in the name macOS gives a screenshot among

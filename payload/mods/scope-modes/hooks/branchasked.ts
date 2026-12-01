@@ -430,10 +430,11 @@ export const DIALOG_CUT = 2000
 
 /**
  * Why Dan would not read every character of one line of text as it is written, or undefined when
- * he would: the dialog's check of each text (shownFault) without its two limits of size. That
- * check judges size before markup, so the line is judged a word at a time, which finds the same
- * markup: none it refuses holds a space. A backtick is read as a space, so no code span is made
- * out and what one would hold is judged too, toward refusing.
+ * he would: the dialog's check of each text (shownFault), made a word at a time. That check
+ * judges size before markup, and a word at a time finds the same markup: none it refuses holds a
+ * space. Its limits of size then hold each word and never the line, whose length is the caller's
+ * to hold. A backtick is read as a space, so no code span is made out and what one would hold is
+ * judged too, toward refusing.
  */
 const lineFault = (line: string): string | undefined => {
   if (line.includes('\n')) return 'it holds a line break'
