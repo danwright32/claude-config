@@ -6,7 +6,7 @@ import type { BranchState, PrFact, Unread } from '../hooks/branchasked.ts'
 
 export type Lengths = { title: string; branch: string; repo: string; main: string; worktree: string; pr: number }
 
-const REAL_MAIN = '/Users/a-person-with-a-name/Non-icloudDocuments/Apps/claude-config'
+const REAL_MAIN = '/Folks/a-person-with-a-name/Non-icloudDocuments/Apps/claude-config'
 const pad = (start: string, length: number, more: string) => `${start}${more.repeat(8)}`.slice(0, length)
 
 /** The shortest names there are. */

@@ -878,8 +878,8 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   })
 
   test('two different folders are never cut to the same text: where they would be, both stay whole', () => {
-    const a = `/Users/one/${'a-folder/'.repeat(12)}project`
-    const b = `/Users/two/${'a-folder/'.repeat(12)}project`
+    const a = `/Folks/one/${'a-folder/'.repeat(12)}project`
+    const b = `/Folks/two/${'a-folder/'.repeat(12)}project`
     expect(shortPaths([a])[0]).toBe(shortPaths([b])[0])
     expect(shortPaths([a, b])).toEqual([a, b])
     expect(shortPaths([a, a])).toEqual([shortPaths([a])[0], shortPaths([a])[0]])
