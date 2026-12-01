@@ -1007,17 +1007,18 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
   const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
   // Each kind of file name Dan would not read as written, and the form a question shows it in. A
   // screenshot is under the name macOS gives it on a 12 hour clock.
-  const SCREENSHOT = 'Screenshot 2026-12-01 at 10.48.18 AM.png'
+  const cp = (...points: number[]) => String.fromCodePoint(...points)
+  const SCREENSHOT = `Screenshot 2026-12-01 at 10.48.18${cp(0x202f)}AM.png`
   const ODD_NAMES: [string, string, string][] = [
     ['a line break', 'docs/a\nb.md', '"docs/a\\nb.md"'],
     ['a tab', 'docs/a\tb.md', '"docs/a\\tb.md"'],
     ['a carriage return', 'docs/a\rb.md', '"docs/a\\rb.md"'],
-    ['the escape character', 'docs/a\u001bb.md', '"docs/a\\033b.md"'],
-    ['a no break space', 'Budget 2026.xlsx', '"Budget\\302\\2402026.xlsx"'],
+    ['the escape character', `docs/a${cp(0x1b)}b.md`, '"docs/a\\033b.md"'],
+    ['a no break space', `Budget${cp(0xa0)}2026.xlsx`, '"Budget\\302\\2402026.xlsx"'],
     ['the narrow no break space of a macOS screenshot name', SCREENSHOT, '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"'],
-    ['a zero width space', 'docs/zero​width.md', '"docs/zero\\342\\200\\213width.md"'],
-    ['a right to left mark', 'docs/a‏b.md', '"docs/a\\342\\200\\217b.md"'],
-    ['an emoji with a joiner', 'docs/\u{1f468}‍\u{1f469}.png', '"docs/\u{1f468}\\342\\200\\215\u{1f469}.png"'],
+    ['a zero width space', `docs/zero${cp(0x200b)}width.md`, '"docs/zero\\342\\200\\213width.md"'],
+    ['a right to left mark', `docs/a${cp(0x200f)}b.md`, '"docs/a\\342\\200\\217b.md"'],
+    ['an emoji with a joiner', `docs/${cp(0x1f468, 0x200d, 0x1f469)}.png`, `"docs/${cp(0x1f468)}\\342\\200\\215${cp(0x1f469)}.png"`],
     ['an HTML tag', 'docs/<b>.md', '"docs/\\074b>.md"'],
     ['a markdown link', 'docs/[a](b).md', '"docs/[a\\135(b).md"'],
     ['a link definition', 'docs/a]:b.md', '"docs/a\\135:b.md"'],

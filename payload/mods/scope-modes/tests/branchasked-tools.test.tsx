@@ -634,7 +634,7 @@ test('asleep, the cleanup question in one sentence is noted as it would be asked
 // the name as a question shows it. The second is under the name macOS gives a screenshot on a 12 hour clock.
 const ODD_FILES: [string, string, string, string][] = [
   ['a line break', 'notes\ndraft.md', '"notes\\ndraft.md"', '"notes\\ndraft.md"'],
-  ['the narrow no break space of a macOS screenshot name', 'Screenshot 2026-12-01 at 10.48.18 AM.png', '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"', '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"'],
+  ['the narrow no break space of a macOS screenshot name', `Screenshot 2026-12-01 at 10.48.18${String.fromCodePoint(0x202f)}AM.png`, '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"', '"Screenshot 2026-12-01 at 10.48.18\\342\\200\\257AM.png"'],
   ['an HTML tag', 'docs/<b>.md', 'docs/<b>.md', '"docs/\\074b>.md"'],
 ]
 const QUOTED_NOTE = 'A name in double quotes holds a character that might not show here as written: each such character is written with backslashes.'
