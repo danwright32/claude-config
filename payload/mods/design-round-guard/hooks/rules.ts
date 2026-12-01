@@ -5422,12 +5422,14 @@ const NO_FILE_TARGETS: ReadonlySet<string> = new Set(['/dev/null', '/dev/stdout'
 
 /**
  * Whether a command writes a file through a redirect (#3990), from its words as mod-kit gives
- * them: a redirect that names a file is a word of its own (`>`, `>>`, `>|`, `&>`, `>&`, `<>`, with
- * a number in front or none) and the file is the word after it. One descriptor copied onto another
+ * them: a redirect that names a file is a word of its own (`>`, `>>`, `>|`, `&>`, `&>>`, `>&`,
+ * `>>&`, `<>`, with a number in front or none) and the file is the word after it. mod-kit gives
+ * the `!` or `|` zsh takes after one as a word or a pipe of its own, and the `<` and `>` of a
+ * numbered `<>` apart, so each of those reads as one of these. One descriptor copied onto another
  * (`2>&1`, `>&2`) is one word and writes no file. A `>` the shell was handed as a plain word
  * (`echo '>' x`) reads the same, which holds more and passes nothing.
  */
-export const writesThroughRedirect = (words: readonly string[]): boolean => words.some((w, i) => /^(?:\d*|&)(?:>>?\|?|>&|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? ''))
+export const writesThroughRedirect = (words: readonly string[]): boolean => words.some((w, i) => /^(?:\d*|&)(?:>>?&?\|?|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? ''))
 export const ALIAS_REMEDY ="Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
 
 /** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */

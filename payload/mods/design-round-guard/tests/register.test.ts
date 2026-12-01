@@ -1535,6 +1535,26 @@ test('#3990: a word that may be an alias is held after a command that writes a f
     ['echo x 2>> cfg; git zz other-branch', 'zz', 'echo x 2>> cfg'],
     ['echo x &> cfg; git zz other-branch', 'zz', 'echo x &> cfg'],
     ['echo x >| cfg; git zz other-branch', 'zz', 'echo x >| cfg'],
+    // zsh's append of both streams (the alias was made and the merge ran, zsh 5.9), and every
+    // other operator zsh or bash writes a file with, as mod-kit splits each into words.
+    ["echo '[alias] zz = merge' >>& .git/config; git zz other-branch", 'zz', 'echo [alias] zz = merge >>& .git/config'],
+    ["echo '[alias] zz = merge' >>&! .git/config; git zz other-branch", 'zz', 'echo [alias] zz = merge >>& ! .git/config'],
+    ["printf '[alias]\\n\\tzz = merge\\n' >>&.git/config && git zz other-branch", 'zz', 'printf [alias]\\n\\tzz = merge\\n >>& .git/config'],
+    ['echo x >>&| cfg; git zz other-branch', 'zz', 'echo x >>&'],
+    ['echo x >& cfg; git zz other-branch', 'zz', 'echo x >& cfg'],
+    ['echo x >&| cfg; git zz other-branch', 'zz', 'echo x >&'],
+    ['echo x >&! cfg; git zz other-branch', 'zz', 'echo x >& ! cfg'],
+    ['echo x &>> cfg; git zz other-branch', 'zz', 'echo x &>> cfg'],
+    ['echo x &>>| cfg; git zz other-branch', 'zz', 'echo x &>>'],
+    ['echo x &>>! cfg; git zz other-branch', 'zz', 'echo x &>> ! cfg'],
+    ['echo x &>| cfg; git zz other-branch', 'zz', 'echo x &>| cfg'],
+    ['echo x &>! cfg; git zz other-branch', 'zz', 'echo x &> ! cfg'],
+    ['echo x >! cfg; git zz other-branch', 'zz', 'echo x > ! cfg'],
+    ['echo x >>| cfg; git zz other-branch', 'zz', 'echo x >>'],
+    ['echo x >>! cfg; git zz other-branch', 'zz', 'echo x >> ! cfg'],
+    ['echo x 2>| cfg; git zz other-branch', 'zz', 'echo x 2>| cfg'],
+    ['echo x 1<> cfg; git zz other-branch', 'zz', 'echo x 1< > cfg'],
+    ['echo x {fd}>> cfg; git zz other-branch', 'zz', 'echo x {fd} >> cfg'],
     // The cost in ordinary work: an alias that is no move, after a file is written.
     ['echo done > log.txt && git lg', 'lg', 'echo done > log.txt'],
   ] as [string, string, string][]) {
