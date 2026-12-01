@@ -17,7 +17,7 @@ import type { Failure } from '../hooks/github.ts'
 import { listReadingsIfChanged, readFile } from '../hooks/readings-io.ts'
 import type { ReadingsIo } from '../hooks/readings-io.ts'
 import type { Offset } from '../hooks/room.ts'
-import { accountKey, macFiles, merge, parseMacFile, parseNicknames, withAccount } from '../hooks/store.ts'
+import { accountKey, macFiles, merge, nicknamesPath, parseMacFile, parseNicknames, withAccount } from '../hooks/store.ts'
 import type { MacFile, Nicknames } from '../hooks/store.ts'
 
 /**
@@ -29,9 +29,6 @@ export type LoginAccount = { accountUuid?: string; organizationUuid?: string; em
 
 /** The board versions this helper writes, oldest first. */
 export const BOARD_VERSIONS: readonly number[] = [1]
-
-/** The nicknames file the account room keeps, from the home folder. */
-export const NICKNAMES_FILE = '.claude/mods/account-room-nicknames.json'
 
 /** The disk as the run uses it. `read` gives undefined for a file that is not there, and throws when one cannot be read. */
 export type BoardFiles = {
@@ -136,7 +133,7 @@ const nicknamesOf = async (h: Helper, held: Nicknames | null, problems: Problem[
   }
   let text: string | undefined
   try {
-    text = await h.files.read(`${h.home}/${NICKNAMES_FILE}`)
+    text = await h.files.read(nicknamesPath(h.home))
   } catch (err) {
     return fall(`could not be read (${message(err)})`)
   }

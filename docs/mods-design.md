@@ -6145,6 +6145,52 @@ Not settled by any round, built so the spec holds, and each an open question for
 - **/accounts rename** with no name renames this session's account; with a name (a nickname or an
   email) it renames that one.
 
+### Which account a figure is filed under, and which of two figures stands (#3979), built 2026-11-30
+
+Where this differs from the entries above (the measurement as the recorder, the live reading, the
+merge), this wins.
+
+The fault: Claude Code holds one set of rate limits for the whole process, a reply names no account,
+and the only account a mod can read is the login file's. The mod filed each measurement under the
+account it had last seen the session on, so limits reported to one account could be filed under
+another when the sign in changed around a request. The merge then kept such a figure, because a
+later reset time or a higher use won whatever the time read.
+
+- **Filing** (`hooks/replies.ts`, pure, and its wiring in `hooks/register.tsx`). There is no
+  `session.measure` hook and no read at session start. At each step of a loop (the main conversation
+  or one subagent: a turn's start, a tool result stored, a turn's end) the mod reads the limits
+  Claude Code holds. They are filed only when all of this holds: they differ from the limits held
+  when that loop's previous request went; that request and every other request under way were sent
+  after the mod last saw the account change; they differ from the figures already stored; and the
+  login file, read once more at that moment, names the same account. Anything else files nothing. A
+  figure is dated by when its request went, which is never later than the reply that reported it.
+  By a step the reply before it is whole, so the rule does not depend on where in a reply Claude
+  Code takes its limits in, and a request refused at the limit, which has no reply row, is covered
+  by its turn's end. A loop silent for 15 minutes is taken as over.
+- **Which figure stands** (`newer` and `combine` in `hooks/store.ts`). Per account and window, the
+  figure read later stands, whatever the figures say. Only two figures read at the same instant are
+  judged by what they hold: the later reset (resets within a minute are one window), then the higher
+  use. The same figures read again keep the time they were first read.
+- **Saved figures are dropped once.** The readings file is version 2. A version 1 file may hold
+  figures filed under the wrong account, and nothing in it tells them apart, so it is read as its
+  accounts without their figures, and a Mac rewrites its own once as version 2. The build before
+  this one refuses a version 2 file and never writes over it, so no old figure can come back.
+- **Accepted costs** (Dan, 2026-11-30). A session still running the old build on a Mac whose file
+  has moved to version 2 says once that it cannot save. A Mac not yet updated names an updated
+  Mac's readings as unavailable until it updates. Everything else errs toward filing less: the first
+  reply after a sign in change may go unfiled, figures equal to the ones held before are not filed
+  until they move, nothing is filed while a request from before the change is still under way, and
+  the card appears at the next step of a turn rather than at the moment of a measurement.
+- **Not covered**, because no event reaches a mod for it: a request of no loop (a background call),
+  a request under way when the mod loads whose loop has not been heard from, and a sign in that
+  changes to another account and back inside one request.
+- **Not measured**: where in a reply Claude Code takes its limits in, whether a refusal at the limit
+  carries limits at all, and whether `turn.complete` fires for every loop that is cut off (the 15
+  minute rule covers that case if it does not).
+- The board helper (`bin/board-core.ts`) reads the same files through the same `parseMacFile` and
+  `merge`, so it shows no version 1 figure either, and the nicknames path has one home,
+  `nicknamesPath` in `hooks/store.ts`.
+
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 
 Dan's 12 decisions and the plan from /plan-lite are on #1506; two more were settled with him the
