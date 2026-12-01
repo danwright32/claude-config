@@ -494,6 +494,30 @@ none_case n05 "a merge driver beside one set aside before and never put back" s_
 s_n06() { gen_keys; git config merge.gen.recursive "a"$'\034'"b"; gen_attr; }
 none_case n06 "a merge driver beside a value that holds the character the settings are read apart at" s_n06 "could not be read apart for certain"
 
+# A command is printed only where the section is opened by the line git itself writes, alone on
+# its line: git's rename does not find a header written with a capital, and it writes any other
+# spelling again in git's own, so the file would not come back as it was.
+s_hdr() { printf '%b' "$HDR" >> .git/config; git config after.it kept; gen_attr; printf '%s\n' "$PWD/.git/config"; }
+HDR_WORDS="is not written exactly as git writes it"
+HDR='[Merge "gen"]\n\tdriver = '"$EVIL"'\n' none_case h01 "a merge driver whose section header is written with a capital" s_hdr "$HDR_WORDS"
+HDR='    [merge "gen"]\n\tdriver = '"$EVIL"'\n' none_case h02 "a merge driver whose section header is indented" s_hdr "$HDR_WORDS"
+HDR='[merge "gen"] driver = '"$EVIL"'\n' none_case h03 "a merge driver whose key is on its section header's line" s_hdr "$HDR_WORDS"
+HDR='[merge "gen"] # the generated file driver\n\tdriver = '"$EVIL"'\n' none_case h04 "a merge driver whose section header has a comment after it" s_hdr "$HDR_WORDS"
+HDR='[merge "gen"]\r\n\tdriver = '"$EVIL"'\r\n' none_case h05 "a merge driver in a settings file whose lines end in a carriage return" s_hdr "$HDR_WORDS"
+HDR='[merge.gen]\n\tdriver = '"$EVIL"'\n' none_case h06 "a merge driver whose section header is written with a dot" s_hdr "$HDR_WORDS"
+HDR='[merge   "gen"]\n\tdriver = '"$EVIL"'\n' none_case h07 "a merge driver whose section header has three spaces before the name" s_hdr "$HDR_WORDS"
+HDR='[merge "gen"]  \n\tdriver = '"$EVIL"'\n' none_case h08 "a merge driver whose section header has spaces after it" s_hdr "$HDR_WORDS"
+# Only what git's rename would write again: a second header with no key under it, which git lists
+# nothing for.
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge   "gen"]\n' none_case h09 "a merge driver whose section is opened a second time, with no key, by a header git did not write" s_hdr "$HDR_WORDS"
+# Only what git reads and its rename does not: a header after another on one line.
+HDR='[merge "gen"]\n\tname = x\n[between] [merge "gen"]\n\tdriver = '"$EVIL"'\n' none_case h10 "a merge driver whose key is under a header that follows another on one line" s_hdr "$HDR_WORDS"
+# The same for the name a section set aside is given: its header would be written again too.
+HDR='[merge "gen"]\n\tdriver = '"$EVIL"'\n[merge-off-for-one-push   "gen"]\n' none_case h11 "a merge driver beside an empty section set aside before, under a header git did not write" s_hdr "already holds a section merge-off-for-one-push.gen"
+# Headers as git writes them still get the commands, whatever is under them: the section twice,
+# keys indented with spaces and a comment after a value.
+HDR='[merge "gen"]\n    driver = '"$EVIL"' ; a comment\n[between]\n\tit = kept\n[merge "gen"]\n    name = x\n' unset_case u08 "a merge driver whose section is written twice by hand, each header as git writes one" s_hdr "merge driver gen"
+
 # With the file of words gone the push is refused all the same, in the same first line, and the
 # refusal says which file to put back.
 fresh w01 s_u01

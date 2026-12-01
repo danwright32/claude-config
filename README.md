@@ -5123,13 +5123,20 @@ holds it, in the one file git says it is set in, to a name git gives no meaning
 (`git config --file <file> --rename-section merge.<name> merge-off-for-one-push.<name>`), and
 back. Unsetting the keys does not serve: a driver's `name` left behind with no command makes
 git's merge die, and once every key is unset git drops the section and writes it again at the
-end of the file. The rename moves every key at once, leaves the file byte for byte as it was
-once undone, and shows no value, so a command line that holds a credential is never printed. A
-command is printed only where it works as printed. Where the keys are set on git's command line
-or in the variables the gates run with, in more than one place, in a file that cannot be found
-or written, or beside a section set aside before and never put back, the refusal gives no
-command, says why, and names the keys and the place. A merge setting, an attributes file, a
-replace ref and a graft keep the words above.
+end of the file. The rename moves every key at once and shows no value, so a command line that
+holds a credential is never printed. A command is printed only where it works as printed and
+leaves the file byte for byte as it was once undone. That needs every line that opens the
+section to be the line git itself writes, `[merge "<name>"]` alone on its line: git's rename
+does not find a header written with a capital (`[Merge "gen"]`) or one that follows another
+header on its line, and it writes any other spelling it does find (indented, `[merge.gen]`,
+more spaces, a key or a comment after it, a carriage return) again in git's own, so the file
+would not come back as it was. The words file tests the header by both readings, git's and the
+rename's, and changes nothing to do it: git is given the file's text on standard input as the
+first command would leave it. Where the header is written another way, where the keys are set
+on git's command line or in the variables the gates run with, in more than one place, in a file
+that cannot be found or written, or beside a section set aside before and never put back, the
+refusal gives no command, says why, and names the keys and the place. A merge setting, an
+attributes file, a replace ref and a graft keep the words above.
 
 What a refusal says after its first line is in `lib/merge-refusal-words.sh`, which every gate
 that calls `ps_set_apart` loads after `lib/push-scope.sh`, and which `lib/push-changes.sh` loads

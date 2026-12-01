@@ -136,13 +136,19 @@ ps__local_merge_settings() {   # $1 = the files the two merges give differently,
 # name git gives no meaning, and put back by renaming it back. Unsetting its keys does not serve:
 # a key left behind (a driver's name with no command) makes git's merge die, and once every key is
 # unset git drops the section and writes it again at the end of the file. The rename moves every
-# key at once, leaves the file byte for byte as it was once undone, and prints no value, so a
-# command line that holds a credential is never shown.
+# key at once and prints no value, so a command line that holds a credential is never shown.
 #
-# A command is printed only where it works as printed: every key of the section is in one file,
-# that file is found and can be written, it holds no section set aside before, and the name and
-# the path paste on one line. Anywhere else the refusal says why there is none and names the key
-# and the place, as git gives it.
+# A command is printed only where it works as printed and leaves the file byte for byte as it was
+# once undone: every key of the section is in one file, that file is found and can be written,
+# every line that opens the section there is the line git itself writes, alone on its line, the
+# file holds no section set aside before, and the name and the path paste on one line. Anywhere
+# else the refusal says why there is none and names the key and the place, as git gives it.
+#
+# Git's rename finds a header by its own reading of a line, which is not the reading git's
+# settings parser makes: it misses a section word written with a capital and a header that follows
+# another on one line, and it takes a header written with other spacing, a dot, or an escape git
+# would not write, and writes it again in git's own spelling. So the header is tested twice, once
+# by each reading.
 PS_SET_ASIDE="off-for-one-push"
 
 # Text in single quotes for a shell, whatever it holds.
@@ -158,9 +164,58 @@ ps__section_keys() {   # $1 = the section, as merge.<name>  stdin = key names, o
   return 0
 }
 
+# Whether git's rename would take a line for the header of a section: the section's word exactly,
+# then a dot and the name, or spaces and the name in double quotes, where a backslash before any
+# character stands for that character.
+ps__rename_reads() {   # $1 = a line of a settings file  $2 = the section's word  $3 = its name
+  local s="$1" c out=""
+  s="${s#"${s%%[![:space:]]*}"}"
+  case "$s" in "[$2"*) s="${s#"[$2"}" ;; *) return 1 ;; esac
+  case "$s" in
+    .*) s="${s#.}"; [ "$s" != "${s%%]*}" ] && [ "${s%%]*}" = "$3" ]; return ;;
+    [[:space:]]*) s="${s#"${s%%[![:space:]]*}"}" ;;
+    *) return 1 ;;
+  esac
+  case "$s" in \"*) s="${s#\"}" ;; *) return 1 ;; esac
+  while [ -n "$s" ]; do
+    c="${s:0:1}"; s="${s:1}"
+    case "$c" in
+      \\) out="$out${s:0:1}"; s="${s:1}" ;;
+      \") break ;;
+      *) out="$out$c" ;;
+    esac
+  done
+  s="${s#"${s%%[![:space:]]*}"}"
+  case "$s" in "]"*) [ "$out" = "$3" ] ;; *) return 1 ;; esac
+}
+
+# How one settings file opens a section, for the commands to be given or not: "plain" where every
+# line that opens it is the line git writes, "odd" where one is not, "aside" where a line opens
+# the section's set aside name. The file's text is read, never changed: git is given it on
+# standard input as the first command would leave it, and must then list no key of the section.
+ps__header_state() {   # $1 = the file  $2 = merge | filter  $3 = the name  $4 = the section, as merge.<name>
+  local f="$1" kind="$2" name="$3" sec="$4" esc line head offhead text="" odd=0 aside=0 left
+  esc="${name//\\/\\\\}"; esc="${esc//\"/\\\"}"
+  head="[$kind \"$esc\"]"; offhead="[$kind-$PS_SET_ASIDE \"$esc\"]"
+  [ -r "$f" ] || { printf 'odd'; return 0; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$line" = "$head" ]; then text="$text$offhead"$'\n'; continue; fi
+    text="$text$line"$'\n'
+    case "$line" in
+      *"["*)
+        ps__rename_reads "$line" "$kind" "$name" && odd=1
+        ps__rename_reads "$line" "$kind-$PS_SET_ASIDE" "$name" && aside=1 ;;
+    esac
+  done < "$f"
+  if [ "$aside" = 1 ]; then printf 'aside'; return 0; fi
+  left="$(printf '%s' "$text" | git config --file - --name-only --list 2>/dev/null)" || odd=1
+  [ -n "$(printf '%s\n' "$left" | ps__section_keys "$sec")" ] && odd=1
+  if [ "$odd" = 1 ]; then printf 'odd'; else printf 'plain'; fi
+}
+
 ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's name  $3 = what the refusal calls it
   local kind="$1" name="$2" what="$3" sec="$1.$2" off="$1-$PS_SET_ASIDE.$2" re="^$1\\..+\\..+\$"
-  local scope origin kv key places="" n=0 here="" f="" none all
+  local scope origin kv key places="" n=0 here="" f="" none all state
   none="No exact command can be given to unset the $what $name for one push:"
   case "$name" in
     *[[:cntrl:]]*) printf '%s\n' "No exact command can be given to unset a $what for one push: its name holds a character that does not paste on one line."; return 0 ;;
@@ -204,8 +259,13 @@ ps__unset_words() {   # $1 = merge | filter  $2 = the driver's or the filter's n
     printf '%s\n' "$none git says $sec.* is set in $origin, and no file was found there that a git config command can change."
     return 0
   fi
-  if [ -n "$(git config --file "$f" --name-only --get-regexp "^$kind-$PS_SET_ASIDE\\..+\\..+\$" 2>/dev/null | ps__section_keys "$off")" ]; then
+  state="$(ps__header_state "$f" "$kind" "$name" "$sec")"
+  if [ "$state" = aside ] || [ -n "$(git config --file "$f" --name-only --get-regexp "^$kind-$PS_SET_ASIDE\\..+\\..+\$" 2>/dev/null | ps__section_keys "$off")" ]; then
     printf '%s\n' "$none $sec.* is set in $f, which already holds a section $off, a $what set aside before and not put back, and the commands would mix the two. Delete whichever of the two sections in that file is not the one you use, then push again to read the commands."
+    return 0
+  fi
+  if [ "$state" != plain ]; then
+    printf '%s\n' "$none $sec.* is set in $f, where a line that opens the section is not written exactly as git writes it (git writes [$kind \"<name>\"], alone on its line), and git's rename command would miss such a line, or would not leave the file as it was once undone."
     return 0
   fi
   if [ ! -w "$f" ] || { [ ! -L "$f" ] && [ ! -w "${f%/*}" ]; }; then
