@@ -1711,12 +1711,17 @@ test('#3990: a setting that names a program for git to run is held before any wo
 // Alone, git takes an address with no `<transport>::` in front as a path or a host. Beside
 // `remote.<name>.vcs=ext`, or an `ext:` the command puts in front of it, git runs it as a command
 // where the ext transport is allowed (measured with git 2.51.1 and a program that calls no git).
-test('#3990: an address in a setting that holds git is held beside a transport on the same command, and a helper named for a remote is held', withKit, async ($, on) => {
+// The file, ssh, http and https transports run no address as a command, and `never` allows nothing.
+test('#3990: an address in a setting that holds git is held beside what has git run a program for an address, and a helper named for a remote is held', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   knows(w, 'other-branch', C1)
   const ADDRESS = 'that names an address for git to reach'
-  const BESIDE = 'and the address holds git, and the same command names or allows a transport ('
-  const MAY_RUN = 'which may have git run an address as a command, so it may run a git command the guard does not read'
+  const BESIDE = 'and the address holds git, and the same command '
+  const VCS = `${BESIDE}names a helper program for a remote (`
+  const EXT_ALLOWED = `${BESIDE}allows the ext transport, which runs an address as a command (`
+  const ALL_ALLOWED = `${BESIDE}allows every transport with no setting of its own, among them ext, which runs an address as a command (`
+  const EXT_IN_FRONT = `${BESIDE}puts the ext transport, which runs an address as a command, in front of an address (`
+  const MAY_RUN = 'so git may run the address as a command, and that command may be a git command the guard does not read'
   const HELPER = 'that names a program for git to run, and git runs the helper program of that name (`git-remote-'
   const wrong: string[] = []
   for (const [command, ...parts] of [
@@ -1724,24 +1729,27 @@ test('#3990: an address in a setting that holds git is held beside a transport o
     ["git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
     ["git -c protocol.allow=always -c remote.o.vcs=ext -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
     ["git -c protocol.ext.allow=always -c remote.o.vcs=ext -c remote.o.pushurl='git merge other-branch' push o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
-    ["git -c remote.o.url='git merge other-branch' -c remote.o.vcs=ext fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c remote.o.vcs)`, MAY_RUN],
+    ["git -c remote.o.url='git merge other-branch' -c remote.o.vcs=ext fetch o", `(-c remote.o.url) ${ADDRESS}`, `${VCS}-c remote.o.vcs)`, MAY_RUN],
     ['git -c remote.o.vcs=ext fetch o', `(-c remote.o.vcs) ${HELPER}ext\`)`],
     ['git -c remote.o.vcs=foo fetch o', `(-c remote.o.vcs) ${HELPER}foo\`)`],
     ['git -c Remote.o.VCS=foo status', `(-c Remote.o.VCS) ${HELPER}foo\`)`],
-    ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c protocol.ext.allow)`, MAY_RUN],
-    ["git -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.ext:.insteadOf)`, MAY_RUN],
-    ["git -c remote.o.url='e:git merge other-branch' -c url.ext:.insteadOf=e fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.ext:.insteadOf)`, MAY_RUN],
-    ["git -c url.EXT:.insteadOf=e -c remote.o.pushurl='e:git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${BESIDE}-c url.EXT:.insteadOf)`, MAY_RUN],
-    ["git -c url.fd:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.fd:.insteadOf)`, MAY_RUN],
-    ["git -c url.e.insteadOf=ext: -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}-c url.e.insteadOf)`, MAY_RUN],
-    ["git -c protocol.ext.allow=always -c submodule.s.url='git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${BESIDE}-c protocol.ext.allow)`, MAY_RUN],
-    ["git -c protocol.allow=always -c url.x.insteadOf='git merge other-branch' status", `(-c url.x.insteadOf) ${ADDRESS}`, `${BESIDE}-c protocol.allow)`, MAY_RUN],
-    ["git -c protocol.allow=always -c 'url.git merge other-branch.pushInsteadOf=x' status", `(-c url.git merge other-branch.pushInsteadOf) ${ADDRESS}`, `${BESIDE}-c protocol.allow)`, MAY_RUN],
-    ["A=always git --config-env=protocol.ext.allow=A -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}--config-env protocol.ext.allow)`, MAY_RUN],
-    ["E=ext: git --config-env=url.e.insteadOf=E -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}--config-env url.e.insteadOf)`, MAY_RUN],
-    ["U='git merge other-branch' git -c protocol.ext.allow=always --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${BESIDE}-c protocol.ext.allow)`, MAY_RUN],
-    // An ordinary address holds the word as well, and is held beside such a setting.
-    ['git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${BESIDE}-c protocol.file.allow)`, MAY_RUN],
+    ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c url.ext:.insteadOf=e -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
+    ["git -c remote.o.url='e:git merge other-branch' -c url.ext:.insteadOf=e fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
+    ["git -c url.EXT:.insteadOf=e -c remote.o.pushurl='e:git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.EXT:.insteadOf)`, MAY_RUN],
+    ["git -c url.ext:.pushInsteadOf=e -c remote.o.url='e:git merge other-branch' push o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.pushInsteadOf)`, MAY_RUN],
+    ["git -c protocol.ext.allow=always -c submodule.s.url='git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c protocol.ext.allow=user -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c Protocol.ext.Allow=ALWAYS -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c Protocol.ext.Allow)`, MAY_RUN],
+    ["git -c protocol.file.allow=never -c protocol.ext.allow=always -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ["git -c protocol.allow=always -c url.x.insteadOf='git merge other-branch' status", `(-c url.x.insteadOf) ${ADDRESS}`, `${ALL_ALLOWED}-c protocol.allow)`, MAY_RUN],
+    ["git -c protocol.allow=always -c 'url.git merge other-branch.pushInsteadOf=x' status", `(-c url.git merge other-branch.pushInsteadOf) ${ADDRESS}`, `${ALL_ALLOWED}-c protocol.allow)`, MAY_RUN],
+    ["git -c protocol.allow=user -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${ALL_ALLOWED}-c protocol.allow)`, MAY_RUN],
+    ["A=always git --config-env=protocol.ext.allow=A -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}--config-env protocol.ext.allow)`, MAY_RUN],
+    ["E=e git --config-env=url.ext:.insteadOf=E -c remote.o.url='e:git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}--config-env url.ext:.insteadOf)`, MAY_RUN],
+    ["U='git merge other-branch' git -c protocol.ext.allow=always --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    // An ordinary address holds the word as well, and is held where the ext transport is allowed.
+    ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
   ] as string[][]) {
     const said = refusalOf(await call($, { tool: 'Bash', command }))
     if (![...parts, 'it could not: ', 'Nothing is asked of Dan for this.'].every(s => said.includes(s))) wrong.push(`${command}: ${said.slice(0, 600)}`)
@@ -1749,8 +1757,10 @@ test('#3990: an address in a setting that holds git is held beside a transport o
   expect(wrong).toEqual([])
   expect(w.ran).toEqual([])
   expect(w.cards).toEqual([])
-  // One step short: with no transport named or allowed on the command an address that holds git
-  // runs, whatever else it holds, and so does one that holds no git beside such a setting.
+  // One step short: with nothing on the command that has git run a program for an address, an
+  // address that holds git runs, whatever else it holds, and so does one that holds no git beside
+  // the ext transport. A transport that runs no address as a command, allowed or not, and the ext
+  // transport set to never are nothing of that kind.
   const runs = [
     "git -c remote.origin.url='git merge other-branch' status",
     "git -c remote.origin.pushurl='git merge other-branch' status",
@@ -1760,7 +1770,19 @@ test('#3990: an address in a setting that holds git is held beside a transport o
     'git -c protocol.file.allow=always submodule update --init',
     'git -c protocol.file.allow=always -c submodule.lib.url=../lib submodule update --init',
     'git -c protocol.ext.allow=never -c remote.origin.url=/srv/repos/r fetch origin',
+    'git -c protocol.ext.allow=always -c remote.origin.url=/srv/repos/r fetch origin',
     'git -c http.extraHeader=next:1 -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.file.allow=always -c url."https://github.com/".insteadOf=git@github.com: submodule update --init --recursive',
+    'git -c protocol.file.allow=always -c url."git@github.com:".insteadOf=https://github.com/ submodule update --init',
+    'git -c protocol.file.allow=always -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.file.allow=always -c remote.origin.url=file:///tmp/r.git fetch origin',
+    'git -c protocol.file.allow=always -c remote.up.url=../upstream.git fetch up',
+    'git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib submodule update',
+    'git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init',
+    'git -c protocol.ssh.allow=always -c remote.origin.url=ssh://git@github.com/o/r.git fetch origin',
+    'git -c protocol.http.allow=never -c remote.origin.url=https://example.com/r.git ls-remote origin',
+    'git -c protocol.ext.allow=never -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'git -c protocol.allow=never -c protocol.https.allow=always -c remote.origin.url=https://github.com/o/r.git fetch origin',
   ]
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)
@@ -1783,7 +1805,7 @@ test('#3990: a refusal quotes a worked out word whole, gives an address setting 
     ['git -c remote.origin.url="$URL" fetch origin', ADDRESS_WAY, PROGRAM_WAY],
     ['git --config-env=remote.origin.url=URL fetch origin', ADDRESS_WAY, PROGRAM_WAY],
     ['git -c "url.$BASE.insteadOf=https://github.com/" fetch', ADDRESS_WAY, PROGRAM_WAY],
-    ['git -c protocol.file.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', ADDRESS_WAY, PROGRAM_WAY],
+    ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', ADDRESS_WAY, PROGRAM_WAY],
     ['eval "git -c remote.origin.url=\'ext::sh -c x\' fetch origin"', 'Run the git command itself, with no eval in front and without that setting, as its own command, and the guard reads it then. Nothing is asked of Dan for this.', PROGRAM_WAY],
     // A program setting keeps the way on that names the program's own command.
     ['git -c remote.o.vcs=ext fetch o', PROGRAM_WAY],

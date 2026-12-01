@@ -5459,12 +5459,24 @@ const PROGRAM_SECTIONS: ReadonlySet<string> = new Set(['pager', 'sendemail'])
 // every ordinary one holds the word git, so alone these are judged by the address, never by that
 // word.
 const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*.pushurl', 'url.*.insteadof', 'url.*.pushinsteadof', 'submodule.*.url'])
-// #3990: the settings that name a transport for a remote or say which transports git allows. Beside
-// one of these on the same command, or an `ext:` or `fd:` any setting there holds, git may run an
-// address that names no transport itself as a command (`remote.<name>.vcs=ext`, or
-// `url.ext:.insteadOf` putting the transport in front of it), so there the word git in an address
-// holds the command again.
-const TRANSPORT_SETTINGS: ReadonlySet<string> = new Set(['remote.*.vcs', 'protocol.allow', 'protocol.*.allow'])
+// #3990: what a setting does that has git run a program for an address which names no transport
+// itself, or undefined where it does none of that. Only the ext transport runs an address as a
+// command, so that is: a helper named for a remote (`remote.<name>.vcs`), the ext transport allowed
+// (`protocol.ext.allow`, or `protocol.allow` for every transport with no setting of its own, set
+// to `always` or `user`), and an ext address a `url.` setting puts in front of another. The file,
+// ssh, http and https transports run no address as a command, and `never` allows nothing. `value`
+// is undefined where the guard could not read it, which is taken as allowing.
+const runsAddress = (key: string, value: string | undefined): string | undefined => {
+  const name = key.toLowerCase()
+  if (settingShape(key) === 'remote.*.vcs') return 'names a helper program for a remote'
+  if (name === 'protocol.ext.allow' || name === 'protocol.allow') {
+    if (value === undefined || value.includes('$') || value.includes('`')) return 'says whether the ext transport, which runs an address as a command, is allowed, in a value the guard could not read'
+    if (!/^(?:always|user)$/i.test(value)) return undefined
+    return name === 'protocol.allow' ? 'allows every transport with no setting of its own, among them ext, which runs an address as a command' : 'allows the ext transport, which runs an address as a command'
+  }
+  if (/^url\.ext:.*\.(?:insteadof|pushinsteadof)$/.test(name)) return 'puts the ext transport, which runs an address as a command, in front of an address'
+  return undefined
+}
 // An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none. Its
 // `::` names no transport, and what the brackets hold spells no command: git reads a transport's
 // name before a `::` only at the start of the whole address, where a `url.` setting can put one.
@@ -5503,11 +5515,11 @@ const settingsGiven = (words: readonly string[], lead: number): { option: '-c' |
  * program may be a git command the guard never reads; the setting that names a remote's helper
  * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
  * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
- * on the same command that names or allows a transport; and a setting whose own name it cannot
- * read. `address` marks a reason that is about an address, which is no program and is told a way
- * on of its own. Undefined where the command gives none of those: a program written out that
- * names no git runs as it would from git's files, and so does an ordinary address with no
- * transport named beside it. `lead` is how many of the command's words come before its
+ * on the same command that has git run a program for an address (runsAddress); and a setting
+ * whose own name it cannot read. `address` marks a reason that is about an address, which is no
+ * program and is told a way on of its own. Undefined where the command gives none of those: a
+ * program written out that names no git runs as it would from git's files, and so does an
+ * ordinary address with no such setting beside it. `lead` is how many of the command's words come before its
  * subcommand; a `-c` after that is the subcommand's own option.
  */
 export type ProgramGiven = { why: string; address?: true }
@@ -5517,7 +5529,11 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
   const given = settingsGiven(words, lead)
   // What a `--config-env` setting's variable holds, where the command sets it.
   const fromEnv = (name: string): string | undefined => [...env].reverse().find(e => e.startsWith(`${name}=`))?.slice(name.length + 1)
-  const transport = given.find(s => TRANSPORT_SETTINGS.has(settingShape(s.key)) || /\b(?:ext|fd):/i.test(`${s.key} ${(s.option === '-c' ? s.rest : fromEnv(s.rest ?? '')) ?? ''}`))
+  // The first setting on the command that has git run a program for an address, and what it does.
+  const beside = given.flatMap(s => {
+    const does = runsAddress(s.key, s.option === '-c' ? s.rest : fromEnv(s.rest ?? ''))
+    return does === undefined ? [] : [{ option: s.option, key: s.key, does }]
+  })[0]
   for (const { option, key, rest } of given) {
     const viaEnv = option === '--config-env'
     // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
@@ -5541,8 +5557,8 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
       if (`${key} ${value}`.replace(IPV6_IN_BRACKETS, '[]').includes('::')) return held(`${named}, and the address holds \`::\` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)`, true)
       // The address is the value, and for a `url.` setting the middle part of its name as well.
       const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
-      if (transport !== undefined && parts.some(p => /\bgit\b/i.test(p)))
-        return held(`${named}, and the address holds git, and the same command names or allows a transport (${transport.option} ${transport.key}), which may have git run an address as a command, so it may run a git command the guard does not read`, true)
+      if (beside !== undefined && parts.some(p => /\bgit\b/i.test(p)))
+        return held(`${named}, and the address holds git, and the same command ${beside.does} (${beside.option} ${beside.key}), so git may run the address as a command, and that command may be a git command the guard does not read`, true)
       continue
     }
     // git runs `git-remote-<value>` for the remote and hands it the remote's address.
