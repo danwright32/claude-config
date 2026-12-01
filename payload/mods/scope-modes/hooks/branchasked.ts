@@ -383,7 +383,7 @@ export const notWhole = (d: NotDrawn, still: string, way = ''): string =>
  * between them, since a word starts a row only where it did not fit the row before: that gives the
  * least width a line of so many rows has, and a reason short of it cannot take them.
  */
-const anyRoom = (empty: string, lead: number): number => {
+export const anyRoom = (empty: string, lead: number): number => {
   const rows = MAX_QUESTION_ROWS - rowsAt(empty) + 1
   if (rows < 1) return 0
   const pair = QUESTION_COLUMNS + 1

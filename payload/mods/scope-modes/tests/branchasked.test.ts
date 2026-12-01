@@ -5,6 +5,7 @@ import {
   CLEANUP_ANSWERS,
   MAX_REASON,
   PR_ANSWERS,
+  anyRoom,
   branchQuestion,
   chosen,
   cleanBranchSaid,
@@ -1076,6 +1077,17 @@ describe('the questions fit the dialog at the lengths of real names, and are sti
         expect(`${l.title}, ${title}, at ${d.any}: ${JSON.stringify(notDrawn)}`).toBe(`${l.title}, ${title}, at ${d.any}: []`)
       }
     expect(refused).toBeGreaterThan(100)
+  })
+
+  test("a refusal's second number is never more than the characters the dialog still shows whole: text of 1,480 characters in 20 full rows leaves a reason 20, where its rows alone leave 45", () => {
+    // No question of the grid is this dense, so the limit is held on text made for it: 18 full rows and one of 94 characters.
+    const dense = `${`${'x'.repeat(76)}\n`.repeat(18)}${'y'.repeat(94)}`
+    expect([dense.length, rowsAt(dense)]).toEqual([1480, 20])
+    expect(anyRoom(dense, 30)).toBe(20)
+    // As many rows of one character each: the rows decide.
+    const sparse = `${'x\n'.repeat(19)}x`
+    expect([sparse.length, rowsAt(sparse)]).toEqual([39, 20])
+    expect(anyRoom(sparse, 30)).toBe(45)
   })
 
   test("a refusal's first number holds as it stands: in every question of the grid refused a reason, that reason cut to its first so many characters is drawn, a space at the cut and all", () => {
