@@ -940,6 +940,19 @@ test('#3990: a merge behind noglob, nocorrect, builtin or a dash is judged like 
   expect(w.ran.length).toBe(forms.length)
 })
 
+test('#3990: a merge run as a coprocess is judged like the merge written alone', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'other-branch', C1)
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = CSS
+  const forms = ['coproc git merge other-branch', 'coproc { git merge other-branch; }', 'coproc noglob git merge other-branch', 'noglob coproc git merge other-branch']
+  expect(await merges3990($, forms)).toEqual([])
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'coproc git merge "$BRANCH"' }))).toContain('it names what it brings in as $BRANCH')
+  expect(w.ran).toEqual([])
+  w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
+  expect(await runs3990($, forms)).toEqual([])
+  expect(w.ran.length).toBe(forms.length)
+})
+
 // #3333: a cherry-pick or revert whose commits git could not read exited 128 and was always told to
 // fetch first, nothing asked of Dan. 128 is git's code for any fatal error, so a corrupt object or a
 // folder that is no repository got a remedy that does not help. The fetch is named only where git's

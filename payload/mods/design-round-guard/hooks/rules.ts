@@ -5254,11 +5254,15 @@ const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
 /**
  * #3990: the text a command runs that its own words do not name as a program, for the guard to read
  * a second time where it looks for a git move: the words after noglob, nocorrect, `-` or `builtin`,
- * each as the one word it was. Undefined for every other command, which is read as it stands.
+ * each as the one word it was, and after `coproc`, which runs them as a coprocess, with the brace a
+ * group opens with (mod-kit gives the group's later commands and its close as commands of their
+ * own). Undefined for every other command, which is read as it stands.
  */
 export const runsBehind = (c: { words: readonly string[] }): { text: string } | undefined => {
   let i = 0
-  while (i < c.words.length && RUNS_NEXT_WORD.has(c.words[i] as string)) i++
+  let coproc = false
+  for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) if (c.words[i] === 'coproc') coproc = true
+  if (coproc && c.words[i] === '{') i++
   if (i === 0 || i >= c.words.length) return undefined
   return { text: c.words.slice(i).map(quotedWord).join(' ') }
 }

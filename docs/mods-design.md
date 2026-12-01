@@ -5906,6 +5906,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   one word it was (quoted whole), so a commit named through a value the shell fills in is still a
   name the guard cannot hand to git, and is held as it is on the merge alone. bash runs none of
   the zsh words; the merge is asked about all the same.
+- **`coproc`.** Read past the same way, with the brace a group opens with: mod-kit gives
+  `coproc { git merge x; }` as `coproc { git merge x` and `}`, and a group's later commands as
+  commands of their own, which were already read. `coproc NAME { ...; }` is a parse error in zsh
+  5.9 and bash 3.2, and `coproc ( ... )` was already read as a merge with a command before it.
 
 ## Picker manners (#615), built 2026-10-04
 
