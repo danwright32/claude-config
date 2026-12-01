@@ -2664,7 +2664,12 @@ done
 # seconds one run may take (a setting, not measured), counted from its own start, and neither is
 # given what the other left, so nothing here depends on how long the first took.
 # test-base-readings.sh holds the gate's numbers and the stop of each run.
-WT="$(mkrepo two3906)"; add_scanner "$WT" alpha 0; commit_all "$WT"
+#
+# One of the fixture's scanners runs through unless its hold file is there, so the one push is
+# judged twice below: allowed with no hold, and with the hold as a push whose first run does not
+# finish. That second case is what gives the allowed one's silence about a stopped run a meaning.
+WT="$(mkrepo two3906)"; add_scanner "$WT" alpha 0
+TWO_HOLD="$TMPROOT/two3906.hold"; add_held_scanner "$WT" two3906held "$TWO_HOLD" 0; commit_all "$WT"
 git init -q --bare "$WT.origin.git"
 git -C "$WT" branch -M main; git -C "$WT" remote add origin "$WT.origin.git"
 git -C "$WT" push -q origin main >/dev/null 2>&1; git -C "$WT" fetch -q origin >/dev/null 2>&1
@@ -2674,9 +2679,18 @@ wn_commit "$WT" "Say what the reader does"
 sbf_apply "$WT" default-branch && check "#3906 two runs: fixture holds" ok \
   || check "#3906 two runs: fixture holds" "the shape does not hold on this repository"
 out="$(wn_fire "$WT" "git push")"; rc=$?
-[ "$rc" -eq 0 ] && grep -q -F "scan(s) passed" <<< "$out" && ! grep -q -F "was not judged" <<< "$out" && ! grep -q -F "less busy" <<< "$out" \
-  && check "#3906 two runs: the push both runs allow is allowed, with nothing said about time" ok \
-  || check "#3906 two runs: the push both runs allow is allowed, with nothing said about time" "exit=$rc out=${out:0:600}"
+[ "$rc" -eq 0 ] && grep -q -F "scan(s) passed" <<< "$out" && ! grep -q -F "was not judged" <<< "$out" \
+  && check "#3906 two runs: the push both runs allow is allowed, and no run is said to have been stopped" ok \
+  || check "#3906 two runs: the push both runs allow is allowed, and no run is said to have been stopped" "exit=$rc out=${out:0:600}"
+# The same push with the hold in place, and a state folder of its own so the scans are not taken
+# as passed already. The suite says all but 2 of the 180 seconds one run may take are spent
+# (settings, not measured), so the stop lands at once and the refusal still names the 180.
+: > "$TWO_HOLD"
+out="$(PS_BASE_SPENT=178 SCANNERS_STATE_DIR="$TMPROOT/two3906-stop-state" wn_fire "$WT" "git push")"; rc=$?
+rm -f "$TWO_HOLD"; note_held two3906held
+[ "$rc" -eq 2 ] && grep -q -F "The reading by short names did not finish in the 180 seconds one run of this gate may take and was stopped, so it was not judged." <<< "$out" \
+  && check "#3906 two runs: a run that does not finish in one run's time is stopped, and the push is refused as not judged" ok \
+  || check "#3906 two runs: a run that does not finish in one run's time is stopped, and the push is refused as not judged" "exit=$rc out=${out:0:600}"
 # The same suite, armed, goes through.
 dl_branch add-armed; dl_armed "$RD/tests/test-armed.sh" armed; commit_all "$RD"
 out="$(wn_fire "$RD" "git push -u origin add-armed")"; rc=$?
