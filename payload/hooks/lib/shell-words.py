@@ -147,7 +147,7 @@ SHLEX_DQ_ESCAPE = re.compile(r'\\([\\"])')
 def shlex_quoted_split(text):
     """shlex.split(text, posix=True), answering and raising as it does, for a text holding a quote or a
     backslash: read a piece at a time by SHLEX_PIECE, where shlex reads a character at a time through
-    four method calls, the third of a judgement of the claude-sync suite in shell_split's 28,000 splits
+    four method calls, the third of a judgment of the claude-sync suite in shell_split's 28,000 splits
     (claude-config#2918). A quote never closed or a backslash ending the text is left to shlex, so it
     raises what shlex raises."""
     words, word, quoted, at, n = [], [], False, 0, len(text)
@@ -3213,8 +3213,8 @@ def _named(text):
 
 def _named_more(a, b):
     """The names counted more times in a than in b (_named), each with how many more. A plain
-    dict and not collections.Counter: this file is loaded by the gate whose judgements
-    lib/judgement-cache.py keeps, which lists every module the gate's libraries import, and a
+    dict and not collections.Counter: this file is loaded by the gate whose judgments
+    lib/judgment-cache.py keeps, which lists every module the gate's libraries import, and a
     count of names is no reason to add one to that list."""
     return {k: n - b.get(k, 0) for k, n in a.items() if n > b.get(k, 0)}
 
