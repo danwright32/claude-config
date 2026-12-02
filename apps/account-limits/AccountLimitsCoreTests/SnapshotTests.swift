@@ -19,6 +19,10 @@ struct DesignFrameView: View {
 
   let fractions: [Double]
   let list: FullListView?
+  /// The Settings window, which the design draws as a frame's last block, so on its foot and under
+  /// whatever the frame holds between it and the list. Such a frame takes all the height it is given.
+  var settings: SettingsModel?
+  var theme: Theme = .dark
 
   private let ink = Color(.sRGB, red: 0.949, green: 0.949, blue: 0.949)
 
@@ -43,10 +47,16 @@ struct DesignFrameView: View {
           .frame(maxWidth: .infinity, alignment: .trailing)
           .padding(.top, 6).padding(.trailing, 150)
       }
+      if let settings {
+        Spacer(minLength: 0)
+        DesignSettingsWindow(model: settings, theme: theme)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.top, 6).padding(.leading, DesignSettingsWindow.left)
+      }
     }
     .padding(.bottom, 34)
     .frame(width: Self.width, alignment: .top)
-    .frame(minHeight: Self.minHeight, alignment: .top)
+    .frame(minHeight: Self.minHeight, maxHeight: settings == nil ? nil : .infinity, alignment: .top)
     .background(DesignDesktop())
   }
 }
@@ -68,22 +78,33 @@ struct DesignDesktop: View {
 }
 
 /// A design frame of the Settings window alone: the window in dark and under it in light, on the
-/// desktop. The title bar and the window's edge are macOS's own, drawn as the design draws them,
-/// for context; what the window holds is the app's SettingsView.
+/// desktop.
 struct DesignSettingsFrameView: View {
   let model: SettingsModel
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       ForEach(Theme.allCases, id: \.self) { theme in
-        window(theme).padding(.top, 6)
+        DesignSettingsWindow(model: model, theme: theme).padding(.top, 6)
       }
     }
-    .padding(.leading, 162).padding(.bottom, 34)
+    .padding(.leading, DesignSettingsWindow.left).padding(.bottom, 34)
     .frame(width: DesignFrameView.width, alignment: .topLeading)
     .frame(minHeight: DesignFrameView.minHeight, alignment: .top)
     .background(DesignDesktop())
   }
+}
+
+/// The Settings window as a design frame draws it. The title bar and the window's edge are macOS's
+/// own, drawn as the design draws them, for context; what the window holds is the app's SettingsView.
+struct DesignSettingsWindow: View {
+  /// How far in from a frame's left edge the design puts the window.
+  static let left: CGFloat = 162
+
+  let model: SettingsModel
+  let theme: Theme
+
+  var body: some View { window(theme) }
 
   private func window(_ theme: Theme) -> some View {
     let palette = Palette.of(theme)
@@ -136,7 +157,16 @@ struct Picture {
   static func draw(_ view: some View, scale: Int = Picture.scale) throws -> Picture {
     let renderer = ImageRenderer(content: view)
     renderer.scale = CGFloat(scale)
-    let image = try #require(renderer.cgImage, "the view could not be drawn offscreen")
+    return try read(try #require(renderer.cgImage, "the view could not be drawn offscreen"))
+  }
+
+  /// A picture read back from a PNG file, such as the one the design score's helper writes.
+  static func read(_ url: URL) throws -> Picture {
+    let rep = try #require(NSBitmapImageRep(data: Data(contentsOf: url)), "\(url.path) is not a picture")
+    return try read(try #require(rep.cgImage, "\(url.path) could not be read"))
+  }
+
+  private static func read(_ image: CGImage) throws -> Picture {
     var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
     let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
       guard let context = CGContext(
