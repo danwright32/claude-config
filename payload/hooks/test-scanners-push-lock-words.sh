@@ -326,6 +326,24 @@ case "$line2" in *"another push held its lock for $(says "$waited2") while"*) ;;
 [ -n "$said" ] && [ -n "$waited1" ] && [ -n "$waited2" ] && [ "$waited1" != "$waited2" ] \
   && check "(words) and each refusal names the seconds the take that gave up was handed, which differ between the two" ok \
   || check "(words) and each refusal names the seconds the take that gave up was handed, which differ between the two" "handed '$waited1': $line1 | handed '$waited2': $line2"
+# With nothing set, the gate's own five seconds are asked of the take as well, and the refusal is
+# held to them: a gate that hands its helper fewer seconds than its words name fails here on any
+# machine, where the clock around a push says so only on a fast one.
+push_rec_unset(){   # -> OUT and RC as push gives them, and the takes in $WAITS
+  : > "$WAITS"
+  bounded_run "$CALL_DEADLINE" env -u SCANNERS_PIDLOCK_WAIT_SECONDS bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
+  OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
+}
+push_rec_unset
+rc3="$RC"; handed3="$(handed)"; gave3="$(gave_up)"; line3="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+waited3="$(gave_up_handed)"; waited3="${waited3% }"
+[ "$rc3" -eq 2 ] && [ "$(holds "$SLOT")" = "$$" ] && [ "$(runs)" = "$before" ] && [ "$gave3" -ge 1 ] && [ "$handed3" = "5 " ] \
+  && check "(decision) with no deadline set by a test, the gate hands the lock helper five seconds on every take, and refuses the push on the held lock" ok \
+  || check "(decision) with no deadline set by a test, the gate hands the lock helper five seconds on every take, and refuses the push on the held lock" "handed '$handed3' with nothing set, exit $rc3, lock holds '$(holds "$SLOT")', kappa runs=$(runs), $before before, takes that gave up: $gave3, out=$OUT"
+case "$line3" in *"another push held its lock for $(says "$waited3") while"*) said=1 ;; *) said="" ;; esac
+[ -n "$said" ] && [ -n "$waited3" ] \
+  && check "(words) and its refusal names the seconds the take that gave up was handed" ok \
+  || check "(words) and its refusal names the seconds the take that gave up was handed" "handed '$waited3': $line3"
 rm -f "$SLOT"
 
 echo "no lock held (the control)"
