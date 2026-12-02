@@ -72,6 +72,7 @@ REFUSING=(
   amend-force-push-gate.sh
   temp-worktree-gate.sh
   fresh-worktree-base-gate.sh
+  builder-project-rules-gate.sh
   check-rtk-init.sh
   check-zsh-builtins.sh
   check-screenshot-window.sh
@@ -308,9 +309,11 @@ done <<< "$ROWS"
 # each gate is expected to receive from the main session. A gate not listed must get only Bash.
 EXPECTED_SAMPLES="payload-write-gate.sh Bash,Edit,Write,MultiEdit,NotebookEdit
 no-verify-gate.sh Bash,Edit,Write,MultiEdit,NotebookEdit
+lessons-merge-gate.sh Bash,Edit,Write,MultiEdit,NotebookEdit
 scratchpad-subagent-gate.sh Write,Bash
 temp-worktree-gate.sh Bash,EnterWorktree
 fresh-worktree-base-gate.sh Edit,Write,MultiEdit,NotebookEdit
+builder-project-rules-gate.sh Edit,Write,MultiEdit,NotebookEdit
 monitor-action-gate.sh Monitor
 handback-claims-gate.sh SubagentHandback
 agent-leftovers-gate.sh SubagentHandback

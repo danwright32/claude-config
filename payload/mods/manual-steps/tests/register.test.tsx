@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import type { Mounted as KitMounted } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type { ModKitBandRow, ModKitPane } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { DROPPED_AFTER_MS } from '../hooks/card.ts'
+import { DROPPED_AFTER_MS, EARLIER_SESSION } from '../hooks/card.ts'
 import { PAGE_MARK } from '../hooks/page.ts'
 import { ASKED_PANE, FOLLOW_MS, UNASKED_PANE } from '../hooks/place.ts'
 import { PROSE_MARK, REFUSED_MARK } from '../hooks/turn.ts'
@@ -1726,6 +1726,11 @@ const caller: { name: string; register: Register } = {
   register: on => {
     on('tool.call', async ($, e, next) => {
       const tool = String(e.tool)
+      // The card as manual steps holds it in the session's state, which no surface draws while held.
+      if (tool === 'HeldCard') {
+        const card = (await $.state.get({ plugin: 'manual-steps', key: 'card' } as never)).value ?? null
+        return { result: card, text: JSON.stringify(card) } as never
+      }
       if (tool !== 'AddStep' && tool !== 'FinishStep' && tool !== 'WithdrawStep') return next(e)
       const input = (e as unknown as { input: object }).input
       try {
@@ -1925,7 +1930,7 @@ test('a card carried from an earlier session takes the step but stays held, and 
   const card: StepsCard = { heading: 'Cloudflare WAF', steps: [{ title: 'Purge the cache', url: 'https://b.example' }] }
   const w = world(on, {}, { [`card:${ROOT}`]: card })
   await start($)
-  expect(await addStep($)).toEqual({ isShown: false, reason: 'the steps carried from an earlier session are held until Claude checks them again' })
+  expect(await addStep($)).toEqual({ isShown: false, held: 'unchecked', reason: 'the steps carried from an earlier session are held until Claude checks them again' })
   expect(await band($)).toBeUndefined()
   expect(stored(w.mem)?.steps.map(s => s.title)).toEqual(['Purge the cache', MORNING.title])
   // Taken off a held card too, so a review done elsewhere never leaves it behind.
@@ -1934,6 +1939,197 @@ test('a card carried from an earlier session takes the step but stays held, and 
     ['Purge the cache', undefined],
     [MORNING.title, 'checked'],
   ])
+})
+
+// #3817: what the goal box does to a held card, driven through the noun as it drives it. At each
+// quiet turn end it adds its close step, is answered held, and takes the step back; then the
+// session pins the carried steps. The close card can follow only for steps that stay the earlier
+// session's, which they do when pinned under the title and the link or location they were kept
+// with. One pinned under another title, or with a link where it was kept with a location, becomes
+// this session's own step, which the goal box counts as one Dan still has to do. Its prompt tells
+// the session to keep them (tests/test-close-card-carried-reason.sh holds the two together).
+test("a held card the goal box adds its close step to and takes it back from, twice, and the session then pins: a step pinned as it was kept stays the earlier session's, one reworded or given a link for its location becomes this session's, and no taken back step comes along (#3817)", withCaller, async ($, on) => {
+  const card: StepsCard = {
+    heading: 'Kept',
+    steps: [
+      { title: 'Rotate the key', url: 'https://a.example', pinnedBy: 's0' },
+      { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+      { title: 'Purge the cache', url: 'https://c.example', pinnedBy: 's0' },
+    ],
+  }
+  const w = world(on, {}, { [`card:${ROOT}`]: card })
+  await start($)
+  for (let i = 0; i < 2; i++) {
+    expect(await addClose($)).toEqual({ isShown: false, held: 'unchecked', reason: 'the steps carried from an earlier session are held until Claude checks them again' })
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  }
+  expect(await band($)).toBeUndefined()
+  // The close step is for this session alone, so the kept steps are still the three carried in.
+  const kept = [
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 's0'],
+    ['Purge the cache', 's0'],
+  ]
+  expect(owners(w.mem)).toEqual(kept)
+  await hand($, [step({ title: 'Rotate the key', url: 'https://a.example' }), step({ title: 'Renew the certificate', url: 'https://certs.example' }), step({ title: 'Purge the CDN cache', url: 'https://c.example' })], 'Kept')
+  expect(owners(w.mem)).toEqual([
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 's1'],
+    ['Purge the CDN cache', 's1'],
+  ])
+  // Shown now, with neither of the two close steps taken back while it was held.
+  expect((await bandText($)).join('\n')).not.toContain(CLOSE.title)
+  expect(await addClose($)).toEqual({ isShown: true })
+})
+
+// #3817 (Dan, 2026-11-27, by picker: "Ask only if unchecked"). A card is held for one of two
+// reasons: its steps were carried from an earlier session and nobody has checked them, or this
+// session pinned it while Dan was away. A mod adding a step is told which by a value, `held`,
+// beside the reason's words, so the goal box asks the session to check only in the first case.
+// Scope modes stands in for both of its parts here: Dan away or home, and the caller of the noun.
+// Each stand in above takes its name, so the two cannot be loaded together, and a stand in is
+// loaded from its own register alone, so the hooks of both are written out again in this one.
+const awayCaller: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const hold = async ({ label, prompt }: { label: string; prompt: string }) => {
+        if ((await built.env.get('AWAY')) !== '1') return { isHeld: false }
+        built.ui.toast(`held: ${label} | ${prompt}`)
+        return { isHeld: true }
+      }
+      return { ...built, scopeModes: { hold } }
+    })
+    on('tool.call', async ($, e, next) => {
+      const tool = String(e.tool)
+      if (tool !== 'AddStep' && tool !== 'WithdrawStep') return next(e)
+      const input = (e as unknown as { input: object }).input
+      try {
+        const r = tool === 'AddStep' ? await $.manualSteps.add(input as never) : await $.manualSteps.withdraw(input as never)
+        return { result: r, text: JSON.stringify(r) } as never
+      } catch (err) {
+        return { deny: `threw: ${String((err as Error)?.message ?? err)}` }
+      }
+    })
+  },
+}
+const withAwayCaller = { plugins: [modKit, awayCaller] }
+const KEPT: StepsCard = {
+  heading: 'Kept',
+  steps: [
+    { title: 'Rotate the key', url: 'https://a.example', pinnedBy: 's0' },
+    { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+  ],
+}
+// The session's check: each kept step pinned under the title and the link or location it had.
+const pinKept = ($: Engine) =>
+  hand($, [{ title: 'Rotate the key', url: 'https://a.example', checked: 'not-done' }, { title: 'Renew the certificate', location: 'The certificates page', checked: 'not-done' }], 'Kept')
+type Added = { isShown: boolean; held?: string; reason?: string }
+
+test('carried steps nobody has checked and a card held because Dan is away answer an added step by two values and in two sentences: unchecked until this session pins the carried steps, away from then for as long as the card is held, and shown once he is home and they are pinned again (#3817)', withAwayCaller, async ($, on) => {
+  const env: Record<string, string> = { AWAY: '1' }
+  const w = world(on, {}, { [`card:${ROOT}`]: KEPT }, env)
+  await start($)
+  const unchecked = (await addClose($)) as Added
+  expect(unchecked).toEqual({ isShown: false, held: 'unchecked', reason: 'the steps carried from an earlier session are held until Claude checks them again' })
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  // The session checks the carried steps and pins them as they were kept. Dan is away, so the
+  // card is held for him.
+  expect(await pinKept($)).toMatch(/Dan is away/)
+  const away = (await addClose($)) as Added
+  expect(away).toEqual({ isShown: false, held: 'away', reason: 'the steps this session pinned while Dan was away or asleep are held until they are pinned again once he is home and awake' })
+  // Two answers, never one: a caller that acts on the first must not act on the second.
+  expect(away.held).not.toBe(unchecked.held)
+  expect(away.reason).not.toBe(unchecked.reason)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  // Added again, as at the quiet end of his next request: nothing has changed, so the same answer.
+  expect(await addClose($)).toEqual(away)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(await band($)).toBeUndefined()
+  // They stay the earlier session's steps, and the store keeps no mark of this session's check.
+  expect(owners(w.mem)).toEqual([
+    ['Rotate the key', 's0'],
+    ['Renew the certificate', 's0'],
+  ])
+  expect(stored(w.mem)).not.toHaveProperty('isPinnedAway')
+  expect(stored(w.mem)).not.toHaveProperty('isCarried')
+  // Home again and pinned once more: the card shows, and a step added to it shows with it.
+  env.AWAY = ''
+  expect(await pinKept($)).toMatch(/step 1 of 2 is next/)
+  expect(await addClose($)).toEqual({ isShown: true })
+})
+
+test('whether this session has checked its carried steps is never read from the store: a kept card carrying the mark is unchecked at the next session start (#3817)', withAwayCaller, async ($, on) => {
+  world(on, {}, { [`card:${ROOT}`]: { ...KEPT, isPinnedAway: true } }, { AWAY: '1' })
+  await start($)
+  expect(await addClose($)).toMatchObject({ isShown: false, held: 'unchecked' })
+})
+
+// #3817: the store's entry is the folder's, shared by every session started in it, and a session
+// holds only the copy it read at its start. A change that alters nothing of what is kept must write
+// nothing, or that old copy replaces what another session has kept since.
+const FOLDER = `card:${ROOT}`
+const THEIRS: StepsCard = {
+  heading: 'Kept',
+  steps: [
+    { title: 'Renew the certificate', location: 'The certificates page', pinnedBy: 's0' },
+    { title: 'Purge the cache', url: 'https://c.example', pinnedBy: 's2' },
+  ],
+}
+
+test('a held card the goal box adds its close step to and takes it back from, twice, writes nothing to the store: a step another session in this folder has marked done since stays done, and a step it added stays kept (#3817)', withCaller, async ($, on) => {
+  const w = world(on, {}, { [FOLDER]: KEPT })
+  await start($)
+  // Another session in this folder checks the same kept steps: one found done, and one new step.
+  w.mem[FOLDER] = THEIRS
+  for (let i = 0; i < 2; i++) {
+    expect(await addClose($)).toMatchObject({ isShown: false, held: 'unchecked' })
+    expect(w.mem[FOLDER]).toEqual(THEIRS)
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+    expect(w.mem[FOLDER]).toEqual(THEIRS)
+  }
+})
+
+test('a step for this session alone, shown and then taken back in a session with no steps of its own, leaves what another session kept for this folder in the store (#3817)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.mem[FOLDER] = THEIRS
+  expect(await addClose($)).toEqual({ isShown: true })
+  expect(w.mem[FOLDER]).toEqual(THEIRS)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(w.mem[FOLDER]).toEqual(THEIRS)
+})
+
+test('steps pinned through the steps tool are always kept, the same steps pinned a second time included, since a pin is what this session found left to do (#3817)', withCaller, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await pinKept($)
+  const pinned = stored(w.mem)
+  expect(pinned?.steps.map(s => s.title)).toEqual(['Rotate the key', 'Renew the certificate'])
+  // Another session found them all done, which removes the folder's entry.
+  delete w.mem[FOLDER]
+  await pinKept($)
+  expect(stored(w.mem)).toEqual(pinned)
+})
+
+test('a close step taken back from a held card leaves the card as it was, however many times it is added and taken back (#3817)', withCaller, async ($, on) => {
+  world(on, {}, { [FOLDER]: KEPT })
+  await start($)
+  const before = await askNoun($, 'HeldCard', {})
+  for (let i = 0; i < 3; i++) {
+    await addClose($)
+    expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  }
+  expect(await askNoun($, 'HeldCard', {})).toEqual(before)
+  expect((before as StepsCard).steps.map(s => s.title)).toEqual(['Rotate the key', 'Renew the certificate'])
+})
+
+test('steps this session pins for the first time while Dan is away are held for him too, and a step added says away, never unchecked (#3817)', withAwayCaller, async ($, on) => {
+  world(on, {}, {}, { AWAY: '1' })
+  await start($)
+  expect(await hand($, [step()])).toMatch(/Dan is away/)
+  expect(await addStep($)).toMatchObject({ isShown: false, held: 'away' })
 })
 
 test('nothing is added where nobody is at the prompt, and a step with no place is refused loudly (#1107)', withCaller, async ($, on) => {
@@ -2286,6 +2482,139 @@ test('a held Done answered not done, pressed again while idle, goes once and is 
   await turnEnd($, 't2')
   await w.clock.settle()
   expect(w.prompts).toEqual(['step 1 done'])
+})
+
+// ---- The record that the card emptied (#3864) ----
+// The goal box asks the session about its box once the last open step has been recorded through
+// steps_done. This mod keeps, in its state, when that happened and how many of this session's own
+// steps were done, so the goal box can tell a card Dan worked through from one taken off undone.
+const emptiedSets = (on: On) => {
+  const sets: unknown[] = []
+  on('state.set', async ($s, e, next) => {
+    const x = e as { key?: string; value?: unknown }
+    if (x.key === 'emptied') sets.push(x.value)
+    return next(e)
+  })
+  return sets
+}
+const EMPTIED_AT = Date.UTC(2026, 10, 27, 20, 0)
+
+test('the last open step recorded as done leaves a record of when, and of how many steps were done; a step still open leaves none (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/^Step 1 recorded/)
+  expect(sets).toEqual([])
+  expect(await call($, VERDICT, { step: 2, checked: 'per-you' })).toBe('Every step is finished, so the card is gone.')
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 2 }])
+})
+
+test('a card whose every step was taken off undone leaves a record that says none was done; one done beside one taken off says one (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+  await hand($, [step(), step({ title: 'Purge the cache' })])
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await call($, VERDICT, { step: 2, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }, { at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step found done when it was pinned is not counted as done in this session (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step({ checked: 'already-done' }), step({ title: 'Purge the cache' })])
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step another session pinned, carried in and pinned again here, is not counted as this session\'s (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign in again', url: 'https://b.example', pinnedBy: 's0' }] }
+  world(on, {}, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign in again', url: 'https://b.example' })], 'Chrome sign out')
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+})
+
+test('a step pinned while the session\'s id could not be read is counted: whose it is cannot be told, and it was done here (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on, { sessionFails: true })
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('a step another mod finishes or takes off through the noun leaves no record, though the card goes (#3864)', withCaller, async ($, on) => {
+  const sets = emptiedSets(on)
+  const w = world(on)
+  await start($)
+  await addStep($)
+  expect(await finishStep($)).toEqual({ isFinished: true })
+  expect(stored(w.mem)).toBeUndefined()
+  await addClose($)
+  expect(await withdrawStep($)).toEqual({ isWithdrawn: true })
+  expect(await band($)).toBeUndefined()
+  expect(sets).toEqual([])
+})
+
+test('a step another mod added and finished is not counted when the session then records the last step (#3864)', withCaller, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  world(on)
+  await start($)
+  await hand($, [step()])
+  await addStep($)
+  expect(await finishStep($)).toEqual({ isFinished: true })
+  expect(await call($, VERDICT, { step: 1, checked: 'withdrawn' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 0 }])
+})
+
+test('the record cannot be kept: the step is recorded all the same, and the debug log says the goal box is not told (#3864)', withKit, async ($, on) => {
+  const w = world(on)
+  on('state.set', async ($s, e, next) => ((e as { key?: string }).key === 'emptied' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  await start($)
+  await hand($, [step()])
+  expect(await call($, VERDICT, { step: 1, checked: 'checked' })).toBe('Every step is finished, so the card is gone.')
+  expect(stored(w.mem)).toBeUndefined()
+  expect(w.logs.filter(l => l.startsWith('manual-steps: could not record that the last step on the card was recorded, so the goal box is not told: '))).toHaveLength(1)
+})
+
+test('a step finished in an earlier session, pinned again here as already done, is not counted as done in this session (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign out', url: 'https://a.example', finished: 'per-you', finishedAt: EMPTIED_AT - 3 * 86_400_000 }, { title: 'Sign in again', url: 'https://b.example' }] }
+  const w = world(on, {}, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign out', url: 'https://a.example', checked: 'already-done' }), step({ title: 'Clear the cookies' })], 'Chrome sign out')
+  // The carried step keeps how it finished, marked as an earlier session's; the new one is this session's.
+  expect(stored(w.mem)?.steps[0]).toMatchObject({ finished: 'per-you', isEarlier: true })
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
+})
+
+test('while the session\'s id cannot be read, a carried in step that names a session is counted, and one that names none is an earlier session\'s and is not (#3864)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  const sets = emptiedSets(on)
+  const kept: StepsCard = { heading: 'Chrome sign out', steps: [{ title: 'Sign out', url: 'https://a.example', pinnedBy: 's0' }, { title: 'Sign in again', url: 'https://b.example' }] }
+  const w = world(on, { sessionFails: true }, { [`card:${ROOT}`]: kept })
+  await start($)
+  await hand($, [step({ title: 'Sign out', url: 'https://a.example' }), step({ title: 'Sign in again', url: 'https://b.example' })], 'Chrome sign out')
+  expect(stored(w.mem)?.steps.map(s => s.pinnedBy)).toEqual(['s0', EARLIER_SESSION])
+  await call($, VERDICT, { step: 1, checked: 'checked' })
+  expect(await call($, VERDICT, { step: 2, checked: 'checked' })).toMatch(/card is gone/)
+  expect(sets).toEqual([{ at: EMPTIED_AT, done: 1 }])
 })
 
 // ---- #3842: a call the permission check refused, with no step pinned after it ----

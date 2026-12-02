@@ -614,6 +614,793 @@ refused "#3855 control: the second with a real payload folder given to the scrip
 runbash "bash $FIX/scripts/gone.sh" "$FIX/dev/payload/hooks"
 refused "#3855 control: a script that is not there, run inside a payload folder and naming no payload path, is still refused"
 
+echo "a redirection of a script file's link command is no file the link command is given"
+
+# A REDIRECTION IS NO WORD OF THE PROGRAM (claude-config#3775). Every word of a link command of a
+# script file that was no option was placed as a file it writes, a redirection among them, and a
+# relative one lands in the folder the command runs in. So a suite run from inside a payload folder
+# was refused for a write to a file named 2>/dev/null, which no command makes. The redirections are
+# taken out before the words are read now, and what an output redirection writes is still judged.
+# Every script here is made up and none is run: only the gate reads them.
+HOOKS_DIR="$FIX/dev/payload/hooks"
+mkscript(){ # mkscript <name> <line>...
+  local f="$FIX/scripts/$1"; shift
+  { printf '#!/bin/bash\n'; printf '%s\n' "$@"; } > "$f"
+}
+mklarge(){ # mklarge <name> <line>: larger than the shared reader takes, so read as text
+  { python3 -c 'print("# pad\n" * 60000)'; printf '%s\n' "$2"; } > "$FIX/scripts/$1"
+}
+mkscript r1.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null"
+runbash "bash $FIX/scripts/r1.sh 2>&1 | tail -3" "$HOOKS_DIR"
+allowed "#3775 a link command with its errors sent to /dev/null, in a script run inside a payload folder, is let through"
+mkscript r2.sh "ln -s \"\$A\" \"\$B/t\" >/dev/null 2>&1"
+runbash "bash $FIX/scripts/r2.sh" "$HOOKS_DIR"
+allowed "#3775 so is one with its output sent there and its errors after it"
+mkscript r3.sh "ln -s \"\$A\" \"\$B/t\" > /dev/null"
+runbash "bash $FIX/scripts/r3.sh" "$HOOKS_DIR"
+allowed "#3775 and with the operator a word of its own"
+mkscript r4.sh "ln -s \"\$A\" \"\$B/t\" < in.txt"
+runbash "bash $FIX/scripts/r4.sh" "$HOOKS_DIR"
+allowed "#3775 a link command reading its input from a file writes nothing there"
+mklarge r6.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null"
+runbash "bash $FIX/scripts/r6.sh" "$HOOKS_DIR"
+allowed "#3775 a script larger than the shared reader takes, its link command's errors sent to /dev/null"
+mklarge r7.sh "ln -s \"\$A\" \"\$B/t\" 2>&1"
+runbash "bash $FIX/scripts/r7.sh" "$HOOKS_DIR"
+allowed "#3775 and with its errors sent after its output"
+# shellcheck disable=SC2016  # the names reach the made up script with their values unfilled
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\n' > "$FIX/scripts/r8.py"
+runbash "python3 $FIX/scripts/r8.py" "$HOOKS_DIR"
+allowed "#3775 a python script file that runs such a link command as one string"
+runbash "bash $FIX/scripts/r1.sh" "$FIX/dev"
+allowed "#3775 control: the first of those run from the root was let through before, and is"
+
+# What a redirection WRITES is a write. Each of these was refused before, for a file named after
+# the redirection or the operator, and is refused now, most for the file itself.
+mkscript w1.sh "ln -s \"\$A\" \"\$B/t\" > log.txt"
+runbash "bash $FIX/scripts/w1.sh" "$HOOKS_DIR"
+refused "#3775 control: a link command's output sent to a file in the payload folder it runs in"
+says "#3775 and the refusal names the file the output is sent to" "a write to $HOOKS_DIR/log.txt."
+mkscript w2.sh "ln -s \"\$A\" \"\$B/t\" >log.txt"
+runbash "bash $FIX/scripts/w2.sh" "$HOOKS_DIR"
+refused "#3775 control: the same with the name against the operator"
+says "#3775 naming the file" "a write to $HOOKS_DIR/log.txt."
+mkscript w3.sh "ln -s \"\$A\" \"\$B/t\" 2>>err.log"
+runbash "bash $FIX/scripts/w3.sh" "$HOOKS_DIR"
+refused "#3775 control: errors added to a file there"
+mkscript w4.sh "ln -s \"\$A\" \"\$B/t\" > payload/hooks/log.txt"
+runbash "bash $FIX/scripts/w4.sh" "$FIX/dev"
+refused "#3775 control: output sent to a payload file, run from the root"
+# With its name against the operator the same write was let through: read as one word,
+# >payload/hooks/log.txt names a folder called >payload, which is no payload folder.
+mkscript w4glued.sh "ln -s \"\$A\" \"\$B/t\" >payload/hooks/log.txt"
+runbash "bash $FIX/scripts/w4glued.sh" "$FIX/dev"
+refused "#3775 output sent to a payload file with its name against the operator, run from the root, is refused"
+says "#3775 naming the file" "a write to $FIX/dev/payload/hooks/log.txt."
+mkscript w5.sh "ln -s \"\$A\" \"\$B/t\" &> all.log"
+runbash "bash $FIX/scripts/w5.sh" "$HOOKS_DIR"
+refused "#3775 control: both outputs sent to a file there"
+mkscript w6.sh "ln -s \"\$A\" \"\$B/t\" >& both.log"
+runbash "bash $FIX/scripts/w6.sh" "$HOOKS_DIR"
+refused "#3775 control: and with the other spelling of that"
+mkscript w7.sh "ln -s \"\$A\" \"\$B/t\" <> both.txt"
+runbash "bash $FIX/scripts/w7.sh" "$HOOKS_DIR"
+refused "#3775 control: a file there opened for reading and writing"
+mkscript w8.sh "ln -s \"\$A\" \"\$B/t\" >| log.txt"
+runbash "bash $FIX/scripts/w8.sh" "$HOOKS_DIR"
+refused "#3775 control: output forced over a file there"
+mkscript w9.sh "ln -s \"\$A\" b>out.txt"
+runbash "bash $FIX/scripts/w9.sh" "$HOOKS_DIR"
+refused "#3775 control: a redirection against the name of a link made there"
+mkscript w10.sh "ln -s \"\$A\" \"\$B/t\" > -x.log"
+runbash "bash $FIX/scripts/w10.sh" "$HOOKS_DIR"
+refused "#3775 control: output sent to a file there whose name starts with a dash"
+mkscript w11.sh "ln -s \"\$A\" \"\$B/t\" > pay\\load/hooks/x.sh"
+runbash "bash $FIX/scripts/w11.sh" "$FIX/dev"
+refused "#3775 control: output sent to a payload file written with a backslash in its name, from the root"
+mkscript w12.sh "ln -s \"\$A\" \"\$B/t\" {fd}>named.txt"
+runbash "bash $FIX/scripts/w12.sh" "$HOOKS_DIR"
+refused "#3775 control: output sent to a file there through a named descriptor"
+mklarge w13.sh "ln -s \"\$A\" \"\$B/t\" > log.txt"
+runbash "bash $FIX/scripts/w13.sh" "$HOOKS_DIR"
+refused "#3775 control: a large script whose link command sends its output to a file there"
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t > log.txt")\n' > "$FIX/scripts/w14.py"
+runbash "python3 $FIX/scripts/w14.py" "$HOOKS_DIR"
+refused "#3775 control: a python script file whose link command sends its output to a file there"
+# Where a redirection writes cannot be told from its words when they hold a value or run a
+# command. Those are placed as they were before, so nothing that was refused is let through.
+mkscript w15.sh "ln -s \"\$A\" \"\$B/t\" > \"\$V/log\""
+runbash "bash $FIX/scripts/w15.sh" "$HOOKS_DIR"
+refused "#3775 kept as it was: output sent to a file named through a value, the operator a word of its own"
+mkscript w16.sh "ln -s \"\$A\" \"\$B/t\" 2> >(tee e.log)"
+runbash "bash $FIX/scripts/w16.sh" "$HOOKS_DIR"
+refused "#3775 kept as it was: errors sent to a command that writes a file there"
+mkscript w17.sh "ln -s \"\$A\" \"\$B/t\" < <(echo x > made.txt)"
+runbash "bash $FIX/scripts/w17.sh" "$HOOKS_DIR"
+refused "#3775 kept as it was: input read from a command that writes a file there"
+# The shared reader cuts a command at the | of >|, so the link command reaches this gate ending
+# in an operator with nothing after it, and what that writes cannot be told.
+mkscript w18.sh "ln -s \"\$A\" \"\$B/t\" >| /dev/null"
+runbash "bash $FIX/scripts/w18.sh" "$HOOKS_DIR"
+refused "#3775 kept as it was: output forced over /dev/null with >|, which is cut at its |"
+
+# The links themselves, with a redirection beside them, and every kind of link the reading of a
+# script file refuses: each run inside a payload folder and from the root.
+mkscript k1.sh "ln -s x.sh l 2>/dev/null"
+runbash "bash $FIX/scripts/k1.sh" "$HOOKS_DIR"
+refused "#3775 control: a link made in the payload folder, its errors sent to /dev/null"
+says "#3775 naming a file there" "a write to $HOOKS_DIR/"
+mkscript k2.sh "ln -s $FIX/dev/payload/hooks $FIX/elsewhere/k2 2>/dev/null"
+runbash "bash $FIX/scripts/k2.sh" "$FIX/elsewhere"
+refused "#3775 control: a link to the payload folder, its errors sent to /dev/null"
+mkscript k3.sh "ln -s \"\$A\" \">x\""
+runbash "bash $FIX/scripts/k3.sh" "$HOOKS_DIR"
+refused "#3775 control: a link there whose quoted name starts like a redirection"
+mkscript k4in.sh "ln x.sh \"\$B/h\" 2>/dev/null"
+runbash "bash $FIX/scripts/k4in.sh" "$HOOKS_DIR"
+refused "#3775 control: a hard link of a payload file by a relative name, inside the payload folder"
+mkscript k4root.sh "ln payload/LESSONS.md \"\$B/h\" 2>/dev/null"
+runbash "bash $FIX/scripts/k4root.sh" "$FIX/dev"
+refused "#3775 control: and from the root"
+mkscript k5in.sh "link x.sh \"\$B/h\""
+runbash "bash $FIX/scripts/k5in.sh" "$HOOKS_DIR"
+refused "#3775 control: the link command, inside the payload folder"
+mkscript k5root.sh "link payload/LESSONS.md \"\$B/h\""
+runbash "bash $FIX/scripts/k5root.sh" "$FIX/dev"
+refused "#3775 control: and from the root"
+mkscript k6in.sh "bash $FIX/scripts/k4in.sh"
+runbash "bash $FIX/scripts/k6in.sh" "$HOOKS_DIR"
+refused "#3775 control: a script file that runs the script file that links, inside the payload folder"
+mkscript k6root.sh "bash $FIX/scripts/k4root.sh"
+runbash "bash $FIX/scripts/k6root.sh" "$FIX/dev"
+refused "#3775 control: and from the root"
+printf 'import os\nos.link("./x.sh", "%s")\n' "$FIX/elsewhere/k7in" > "$FIX/scripts/k7in.py"
+runbash "python3 $FIX/scripts/k7in.py" "$HOOKS_DIR"
+refused "#3775 control: a python script file linking a file by a relative path, inside the payload folder"
+printf 'import os\nos.link("payload/LESSONS.md", "%s")\n' "$FIX/elsewhere/k7root" > "$FIX/scripts/k7root.py"
+runbash "python3 $FIX/scripts/k7root.py" "$FIX/dev"
+refused "#3775 control: and from the root"
+printf 'import os\nos.system("ln -s x.sh l 2>/dev/null")\n' > "$FIX/scripts/k8in.py"
+runbash "python3 $FIX/scripts/k8in.py" "$HOOKS_DIR"
+refused "#3775 control: a python script file running ln as one string, inside the payload folder"
+printf 'import os\nos.system("ln -s payload/hooks %s 2>/dev/null")\n' "$FIX/elsewhere/k8root" > "$FIX/scripts/k8root.py"
+runbash "python3 $FIX/scripts/k8root.py" "$FIX/dev"
+refused "#3775 control: and from the root"
+printf 'symlink "./x.sh", "%s";\n' "$FIX/elsewhere/k9in" > "$FIX/scripts/k9in.pl"
+runbash "perl $FIX/scripts/k9in.pl" "$HOOKS_DIR"
+refused "#3775 control: a perl script file linking a file by a relative path, inside the payload folder"
+printf 'symlink "payload/hooks/x.sh", "%s";\n' "$FIX/elsewhere/k9root" > "$FIX/scripts/k9root.pl"
+runbash "perl $FIX/scripts/k9root.pl" "$FIX/dev"
+refused "#3775 control: and from the root"
+printf 'require("fs").symlinkSync("./x.sh", "%s");\n' "$FIX/elsewhere/k10in" > "$FIX/scripts/k10in.js"
+runbash "node $FIX/scripts/k10in.js" "$HOOKS_DIR"
+refused "#3775 control: a node script file linking a file by a relative path, inside the payload folder"
+printf 'require("fs").symlinkSync("payload/hooks/x.sh", "%s");\n' "$FIX/elsewhere/k10root" > "$FIX/scripts/k10root.js"
+runbash "node $FIX/scripts/k10root.js" "$FIX/dev"
+refused "#3775 control: and from the root"
+mklarge k11in.sh "ln -s x.sh l 2>/dev/null"
+runbash "bash $FIX/scripts/k11in.sh" "$HOOKS_DIR"
+refused "#3775 control: a large script that makes a link, inside the payload folder"
+mklarge k11root.sh "ln payload/LESSONS.md \"\$B/h\" 2>/dev/null"
+runbash "bash $FIX/scripts/k11root.sh" "$FIX/dev"
+refused "#3775 control: and from the root"
+runbash "bash \"\$S\"" "$HOOKS_DIR"
+refused "#3775 control: a script file named by a value, run inside the payload folder"
+says "#3775 in words that say it could not read the script" "could not read the script file"
+
+# The same word typed directly is judged by the reading of a typed command, which main has too
+# and which refuses it. Taking it out there lets through commands main refuses, so it is left.
+runbash "ln -s \"\$A\" \"\$B/t\" 2>/dev/null" "$HOOKS_DIR"
+refused "#3775 kept until decided: a link command typed directly with its errors sent to /dev/null, inside a payload folder"
+runbash "python3 -c 'import os; os.system(\"ln -s \$A \$B/t 2>/dev/null\")'" "$HOOKS_DIR"
+refused "#3775 kept until decided: and an inline script typed directly that runs it as one string"
+
+# KEPT UNTIL DECIDED (claude-config#3775). Two more words of a script are taken for a write that
+# may be none, and for neither is there a reading that is right for every script, so both are
+# refused as they were and the choice is Dan's (the pull request that added these lines).
+# The text a symbolic link holds is read from the folder the LINK is in. Here that folder is a
+# value, so it may be the payload folder the script runs in, and the text is placed there.
+mkscript b1.sh "ln -s 999999 \"\$STATE/remove.lock\""
+runbash "bash $FIX/scripts/b1.sh" "$HOOKS_DIR"
+refused "#3775 kept until decided: a symbolic link holding a plain word, in a folder named by a value, run inside a payload folder"
+says "#3775 the word is named as the write" "a write to $HOOKS_DIR/999999."
+runbash "bash $FIX/scripts/b1.sh" "$FIX/dev"
+allowed "#3775 control: the same script run from the root is let through"
+# A command a script hands to a function of its own as a quoted string, as the suites of this gate
+# hand theirs to a helper, is read as an inline script that makes a link: the function may run it.
+mkscript d1.sh "helper(){ :; }" "helper \"a label\" \"python3 -c \\\"import os; os.link('payload/LESSONS.md', '\$T/h1')\\\"\""
+runbash "bash $FIX/scripts/d1.sh" "$FIX/dev"
+refused "#3775 kept until decided: a made up link command handed to a function as a string, run from the root of a checkout"
+says "#3775 the payload file it names is named as the write" "a write to $FIX/dev/payload/LESSONS.md."
+runbash "bash $FIX/scripts/d1.sh" "$FIX/elsewhere"
+allowed "#3775 control: the same script run from a folder that is no checkout is let through"
+# And an inline script that holds a call that makes a link, with a quoted word that may be a path.
+mkscript e1.sh "python3 -c 'import os, re" "re.search(r\"(^|/)payload(/|\$)\", \"x\")" "# os.symlink(a, b) is read elsewhere" "'"
+runbash "bash $FIX/scripts/e1.sh" "$HOOKS_DIR"
+refused "#3775 kept until decided: an inline script in a script file, holding a link call and a quoted pattern with a slash, run inside a payload folder"
+
+echo "what the redirection word was hiding inside a payload folder is refused for itself"
+
+# WHAT A REFUSAL FOR THE WORD ALSO COVERED (claude-config#3775). A script refused for a redirection
+# word is refused whatever else it does. With the word no longer placed, each write such a script
+# really makes inside a payload folder has to be read for what it is. Every script here is made
+# up and none is run.
+#
+# A link command given ONE name makes the link in the folder it runs in, under that name's last part.
+mkscript o1.sh "ln -s $FIX/elsewhere/a.txt 2>/dev/null"
+runbash "bash $FIX/scripts/o1.sh" "$HOOKS_DIR"
+refused "#3775 a link command given one name, its errors sent to /dev/null, run inside a payload folder: the link lands there"
+says "#3775 naming the link it makes there" "a write to $HOOKS_DIR/a.txt."
+mkscript o2.sh "ln -s $FIX/elsewhere/a.txt"
+runbash "bash $FIX/scripts/o2.sh" "$HOOKS_DIR"
+refused "#3775 the same with no redirection"
+mkscript o3.sh "ln -s \"\$p\" 2>/dev/null"
+runbash "bash $FIX/scripts/o3.sh" "$HOOKS_DIR"
+refused "#3775 one name that is a value: what the link is called cannot be told, the folder it lands in can"
+says "#3775 naming the folder" "a write to $HOOKS_DIR"
+mkscript o3b.sh "ln -s \"\$T/a.txt\" >/dev/null 2>&1"
+runbash "bash $FIX/scripts/o3b.sh" "$HOOKS_DIR"
+refused "#3775 one name under a value: its last part is what the link is called"
+says "#3775 naming the link" "a write to $HOOKS_DIR/a.txt."
+printf 'import os\nos.system("ln -s %s/elsewhere/a.txt 2>/dev/null")\n' "$FIX" > "$FIX/scripts/o4.py"
+runbash "python3 $FIX/scripts/o4.py" "$HOOKS_DIR"
+refused "#3775 a python script file running a link command given one name as one string"
+mklarge o5.sh "ln -s $FIX/elsewhere/a.txt 2>&1"
+runbash "bash $FIX/scripts/o5.sh" "$HOOKS_DIR"
+refused "#3775 a large script whose link command is given one name"
+mkscript o6.sh "cd $HOOKS_DIR" "ln -s $FIX/elsewhere/a.txt 2>/dev/null"
+runbash "bash $FIX/scripts/o6.sh" "$FIX/elsewhere"
+refused "#3775 a link command given one name after the script moves into a payload folder"
+runbash "bash $FIX/scripts/o1.sh" "$FIX/elsewhere"
+allowed "#3775 control: a link command given one name, run outside any checkout, is let through"
+runbash "bash $FIX/scripts/o1.sh" "$FIX/dev"
+allowed "#3775 control: so is one run at the root of the checkout, where the link is no payload file"
+mkscript o8.sh "cd \"\$T\"" "ln -s $FIX/elsewhere/a.txt 2>/dev/null"
+runbash "bash $FIX/scripts/o8.sh" "$HOOKS_DIR"
+allowed "#3775 control: and one run after the script moves to a folder named by a value"
+
+# A redirection written against the target of the one before it is a redirection of its own.
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t </dev/null>out.txt")\n' > "$FIX/scripts/g1.py"
+runbash "python3 $FIX/scripts/g1.py" "$HOOKS_DIR"
+refused "#3775 a python string whose link command writes a file there, the redirection written against the one before it"
+says "#3775 naming the file" "a write to $HOOKS_DIR/out.txt."
+mklarge g2.sh "ln -s \"\$A\" \"\$B/t\" </dev/null>out.txt"
+runbash "bash $FIX/scripts/g2.sh" "$HOOKS_DIR"
+refused "#3775 a large script whose link command does the same"
+says "#3775 naming the file" "a write to $HOOKS_DIR/out.txt."
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null;echo>c")\n' > "$FIX/scripts/g3.py"
+runbash "python3 $FIX/scripts/g3.py" "$HOOKS_DIR"
+refused "#3775 a python string whose second command writes a file there, written against the first"
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t </dev/null;tee>out.txt")\n' > "$FIX/scripts/g4.py"
+runbash "python3 $FIX/scripts/g4.py" "$HOOKS_DIR"
+refused "#3775 and with a tee whose output is sent to a file there"
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t </dev/null>payload/hooks/out.txt")\n' > "$FIX/scripts/g5.py"
+runbash "python3 $FIX/scripts/g5.py" "$FIX/dev"
+refused "#3775 the same write to a payload file, from the root"
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t >/dev/null</dev/null")\n' > "$FIX/scripts/g6.py"
+runbash "python3 $FIX/scripts/g6.py" "$HOOKS_DIR"
+allowed "#3775 control: two redirections written together that write nothing there are let through"
+mklarge g7.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null</dev/null"
+runbash "bash $FIX/scripts/g7.sh" "$HOOKS_DIR"
+allowed "#3775 control: and in a large script"
+
+# A string cut into words by the script itself is run with no shell, so nothing is a redirection:
+# each of its words is a word of the link command, as written.
+printf 'import subprocess\nsubprocess.run("ln -s %s/elsewhere/a.txt <b".split())\n' "$FIX" > "$FIX/scripts/x1.py"
+runbash "python3 $FIX/scripts/x1.py" "$HOOKS_DIR"
+refused "#3775 a python script file running a split string: no shell reads it, so <b is the link's name"
+says "#3775 naming that link" "a write to $HOOKS_DIR/<b."
+printf 'import subprocess\nsubprocess.run("ln -s %s/elsewhere/a.txt 2>&1".split())\n' "$FIX" > "$FIX/scripts/x2.py"
+runbash "python3 $FIX/scripts/x2.py" "$HOOKS_DIR"
+refused "#3775 and with 2>&1 for the link's name"
+printf 'import subprocess\nsubprocess.run("ln -s %s/elsewhere/a.txt %s/elsewhere/b.txt <b".split())\n' "$FIX" "$FIX" > "$FIX/scripts/x3.py"
+runbash "python3 $FIX/scripts/x3.py" "$HOOKS_DIR"
+refused "#3775 a split string naming two files and <b, which is then the folder the links are made in"
+printf 'import subprocess\nsubprocess.check_call("ln -s %s/elsewhere/a.txt %s/elsewhere/b.txt 2>&1".split(" "))\n' "$FIX" "$FIX" > "$FIX/scripts/x4.py"
+runbash "python3 $FIX/scripts/x4.py" "$HOOKS_DIR"
+refused "#3775 and split at a blank it is given"
+printf 'exec("ln -s %s/elsewhere/a.txt %s/elsewhere/b.txt <b".split)\n' "$FIX" "$FIX" > "$FIX/scripts/x5.rb"
+runbash "ruby $FIX/scripts/x5.rb" "$HOOKS_DIR"
+refused "#3775 and split with no brackets, as ruby writes it"
+printf 'import subprocess\nsubprocess.run("ln -s %s/elsewhere/a.txt %s/elsewhere/l 2>/dev/null", shell=True)\n' "$FIX" "$FIX" > "$FIX/scripts/x6.py"
+runbash "python3 $FIX/scripts/x6.py" "$HOOKS_DIR"
+allowed "#3775 control: the same words run by a shell, which takes the redirection out, are let through"
+# A string is read up to the first quote mark of either kind. One that stops at a mark unlike the
+# one it opened with is not read to its end, so its words are placed as they were before: nothing
+# says how many names the link command is given, or that what follows the mark is no name.
+printf 'import os\nos.system("ln -s %s/elsewhere/a.txt 2>/dev/null \x27b\x27")\n' "$FIX" > "$FIX/scripts/c1.py"
+runbash "python3 $FIX/scripts/c1.py" "$HOOKS_DIR"
+refused "#3775 a python string whose link command names the link in quotes after a redirection, which is not read that far"
+printf 'import os\nos.system("ln -s %s/elsewhere/a.txt \x27%s/elsewhere/my link\x27")\n' "$FIX" "$FIX" > "$FIX/scripts/c2.py"
+runbash "python3 $FIX/scripts/c2.py" "$HOOKS_DIR"
+allowed "#3775 control: a string stopped at a quote mark before the name of a link made elsewhere is not taken for a link command given one name"
+
+# What an output redirection of ANY command of a shell script file writes is a write, read by the
+# same reading. Every other write a script file makes is named after the call, as before.
+mkscript l1.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null" "echo hi > out.txt"
+runbash "bash $FIX/scripts/l1.sh" "$HOOKS_DIR"
+refused "#3775 a script whose link command has a redirection and whose next line writes a file there"
+says "#3775 naming the file that line writes" "a write to $HOOKS_DIR/out.txt."
+mkscript l2.sh "echo hi > out.txt"
+runbash "bash $FIX/scripts/l2.sh" "$HOOKS_DIR"
+refused "#3775 the line that writes there with no link command beside it"
+mkscript l3.sh "echo hi >> payload/hooks/out.txt"
+runbash "bash $FIX/scripts/l3.sh" "$FIX/dev"
+refused "#3775 a line of a script file adding to a payload file, run from the root"
+mkscript l4.sh "echo hi > \"\$T/out.txt\"" "echo hi > /dev/null 2>&1" "echo hi >&2" "cat < in.txt"
+runbash "bash $FIX/scripts/l4.sh" "$HOOKS_DIR"
+allowed "#3775 control: lines writing under a value, to /dev/null and to a descriptor, and one reading a file there"
+mkscript l5.sh "if [[ \"\$a\" > b ]]; then :; fi" "if (( n > 5 )); then :; fi" "x=\$(( n > 5 ))" "echo \"a > b\" 'c > d'"
+runbash "bash $FIX/scripts/l5.sh" "$HOOKS_DIR"
+allowed "#3775 control: a > in a test, in an arithmetic and in quotes is no redirection"
+mkscript l5b.sh "if [[ \$x > 3 || \$y > 4 ]]; then :; fi"
+runbash "bash $FIX/scripts/l5b.sh" "$HOOKS_DIR"
+allowed "#3775 control: nor is one in the second half of a test, which the reader cuts at its ||"
+mkscript l5c.sh ">lead.txt echo hi"
+runbash "bash $FIX/scripts/l5c.sh" "$HOOKS_DIR"
+refused "#3775 a line whose redirection is written before its command name"
+says "#3775 naming the file" "a write to $HOOKS_DIR/lead.txt."
+mkscript l6.sh "cd \"\$T\"" "echo hi > out.txt"
+runbash "bash $FIX/scripts/l6.sh" "$HOOKS_DIR"
+allowed "#3775 control: a line writing a relative file after the script moves to a folder named by a value"
+runbash "bash $FIX/scripts/l2.sh" "$FIX/elsewhere"
+allowed "#3775 control: the line that writes a relative file, run outside any checkout"
+
+# Two forms of bash and zsh in which a > writes nothing: the old square bracket arithmetic, and a
+# test whose first half holds its closing brackets only inside quotes. Both are read so only in a
+# script file bash or zsh is named to run. A shell with neither form runs the same line as a
+# command with a redirection, so there it stays refused, and so does every line where a real
+# redirection stands beside the form.
+# shellcheck disable=SC2016  # the made up lines reach the script as written
+mkscript l7.sh 'echo $[ 1 > 0 ]'
+runbash "bash $FIX/scripts/l7.sh" "$HOOKS_DIR"
+allowed "#3775 a > inside the old square bracket arithmetic, in a script bash is named to run, is no redirection"
+runbash "dash $FIX/scripts/l7.sh" "$HOOKS_DIR"
+refused "#3775 the same line in a script a shell with no such arithmetic is named to run"
+# shellcheck disable=SC2016
+mkscript l7b.sh 'echo $[ 1 > 0 ] > out.txt'
+runbash "bash $FIX/scripts/l7b.sh" "$HOOKS_DIR"
+refused "#3775 an old arithmetic and then a redirection that writes a file there"
+# shellcheck disable=SC2016
+mkscript l7c.sh 'echo hi > out$[ 1 > 0 ]'
+runbash "bash $FIX/scripts/l7c.sh" "$HOOKS_DIR"
+refused "#3775 a redirection whose target holds an old arithmetic"
+# shellcheck disable=SC2016
+mkscript l7d.sh 'echo $$[ 1 > 0 ]'
+runbash "bash $FIX/scripts/l7d.sh" "$HOOKS_DIR"
+refused "#3775 a bracket after the process number opens no arithmetic, so the > is a redirection"
+# shellcheck disable=SC2016
+mkscript l7e.sh 'echo \$[ 1 > 0 ]'
+runbash "bash $FIX/scripts/l7e.sh" "$HOOKS_DIR"
+refused "#3775 nor does one after an escaped dollar sign"
+# shellcheck disable=SC2016
+mkscript l7f.sh "echo '\$[' 1 > out.txt ']'"
+runbash "bash $FIX/scripts/l7f.sh" "$HOOKS_DIR"
+refused "#3775 nor do the two characters inside quotes, where the > after them is a redirection"
+# shellcheck disable=SC2016
+mkscript l8.sh '[[ $a == "]]" || $b > c ]] && echo y'
+runbash "bash $FIX/scripts/l8.sh" "$HOOKS_DIR"
+allowed "#3775 a test whose first half holds its closing brackets only in quotes is still open in its second half"
+runbash "dash $FIX/scripts/l8.sh" "$HOOKS_DIR"
+refused "#3775 the same line in a script a shell with no such test is named to run"
+# shellcheck disable=SC2016
+mkscript l8b.sh '[[ $a == "]]" || $b > c ]] > out.txt'
+runbash "bash $FIX/scripts/l8b.sh" "$HOOKS_DIR"
+refused "#3775 such a test with a redirection after its closing brackets"
+# shellcheck disable=SC2016
+mkscript l8c.sh '[[x "]]" || echo hi > c ]]'
+runbash "bash $FIX/scripts/l8c.sh" "$HOOKS_DIR"
+refused "#3775 a command whose name only starts with two brackets opens no test"
+# shellcheck disable=SC2016
+mkscript l8d.sh '[[ $a == "]]"'
+mkscript l8e.sh 'echo hi > out.txt ]]'
+runbash "bash $FIX/scripts/l8d.sh; bash $FIX/scripts/l8e.sh" "$HOOKS_DIR"
+refused "#3775 a test left open at the end of one script file covers no line of the next"
+mkscript l8f.sh "bash $FIX/scripts/l8d.sh" 'echo hi > out.txt ]]'
+runbash "bash $FIX/scripts/l8f.sh" "$HOOKS_DIR"
+refused "#3775 nor a line of the script file that ran it"
+mkscript l8g.sh '[[ -f a &&'
+mkscript l8h.sh 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8g.sh; bash $FIX/scripts/l8h.sh" "$HOOKS_DIR"
+refused "#3775 a test one script file never closes covers no line of the next script file"
+says "#3775 naming the file the next one writes" "a write to $HOOKS_DIR/out.txt."
+mkscript l8i.sh "bash $FIX/scripts/l8g.sh" 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8i.sh" "$HOOKS_DIR"
+refused "#3775 nor a line of the script file that ran the one that never closes it"
+# shellcheck disable=SC2016
+mkscript l8j.sh '[[ -f a &&' '$b > c ]]'
+runbash "bash $FIX/scripts/l8j.sh" "$HOOKS_DIR"
+allowed "#3775 control: a test closed two lines on in the same script file is still one test"
+mkscript l8k.sh '[[ -f a &&' 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8k.sh" "$HOOKS_DIR"
+refused "#3775 a test no later line of its script file closes hides no line after it"
+says "#3775 naming the file the later line writes" "a write to $HOOKS_DIR/out.txt."
+mkscript l8l.sh 'cat <<EOF' '[[ see notes' 'EOF' 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8l.sh" "$HOOKS_DIR"
+refused "#3775 control: a heredoc body line opening with two brackets is no command, so the line after the heredoc is read"
+mkscript l8m.sh 'bash <<EOF' '[[ see notes' 'EOF' 'echo hi > out.txt'
+runbash "bash $FIX/scripts/l8m.sh" "$HOOKS_DIR"
+refused "#3775 control: nor does one in a heredoc a shell is handed hide the line after it"
+mkscript l8n.sh '[[ -f a &&' "bash $FIX/scripts/l8h.sh" '-f b ]]'
+runbash "bash $FIX/scripts/l8n.sh" "$HOOKS_DIR"
+refused "#3775 a test open in one script file hides no line of a script file run from inside it"
+# Quotes that nest are not read flat: read so, every ]] of the first line stands inside quotes,
+# and the test it closes would be taken to cover the line after it.
+cat > "$FIX/scripts/l8g.sh" <<'L8G'
+#!/bin/bash
+[[ "$(echo '"')" == x ]] > "$(echo '"').txt"
+echo hi > out2.txt ]]
+L8G
+runbash "bash $FIX/scripts/l8g.sh" "$HOOKS_DIR"
+refused "#3775 a closed test whose quotes nest leaves the line after it read"
+
+# LET THROUGH UNTIL DECIDED (claude-config#3775). 3808's head refused each of these inside a
+# payload folder, only for the redirection word of the link command beside it; main lets each
+# through, and so does this gate with no link command in the script. What a program writes by its
+# own arguments is not read from a script file, and a link whose name is a value is not judged
+# (the pull request of #3689): both are named after the call. Refusing them before it is Dan's
+# choice (the pull request that added these lines).
+mkscript u1.sh "ln -s \"\$A\" \"\$B/t\" 2>/dev/null" "touch out.txt"
+runbash "bash $FIX/scripts/u1.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command with a redirection, then a touch of a file there"
+mkscript u2.sh "ln -s \"\$A\" \"\$B/t\" 2>&1 | tee log.txt"
+runbash "bash $FIX/scripts/u2.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command whose output is piped to a tee writing a file there"
+mklarge u3.sh "echo hi > out.txt"
+runbash "bash $FIX/scripts/u3.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a large script, read as text for its links alone, whose line writes a file there"
+# shellcheck disable=SC2016
+printf 'import os\nos.system("ln -s $A $B/t 2>/dev/null")\nopen("out.txt", "w").write("x")\n' > "$FIX/scripts/u4.py"
+runbash "python3 $FIX/scripts/u4.py" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a python script file with such a link command that also opens a file there for writing"
+mkscript u5.sh "ln -s $FIX/elsewhere/a.txt \"\$N\" 2>/dev/null"
+runbash "bash $FIX/scripts/u5.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link whose name is a value, with a redirection, run inside a payload folder"
+mkscript u6.sh "ln -s $FIX/elsewhere/a.txt \"\$N\""
+runbash "bash $FIX/scripts/u6.sh" "$HOOKS_DIR"
+allowed "#3775 control: the same link with no redirection is let through, as it was"
+
+# LET THROUGH UNTIL DECIDED, SEVEN MORE KINDS (claude-config#3775). Each of these makes a link or
+# writes a file in the payload folder it is run in. 3808's head refused each only for the
+# redirection word of the link command it holds; main lets each through, and so does this gate.
+# Each case asserts the answer given today and no intended one: refusing any of them before the
+# call is Dan's choice (the pull request that added these lines).
+# 1. One name in a string, with a second command written against the redirection: the target is
+#    read to the next blank, so what follows is counted as a second name.
+printf 'import os\nos.system("ln -s %s/elsewhere/a.txt 2>/dev/null;true %s/elsewhere/b")\n' "$FIX" "$FIX" > "$FIX/scripts/v1.py"
+runbash "python3 $FIX/scripts/v1.py" "$HOOKS_DIR"
+allowed "#3775 let through until decided: one name in a python string, a second command written against its redirection"
+# 2. One name beside a value that holds the options: the value is counted as a name.
+# shellcheck disable=SC2016  # the name reaches the made up script with its value unfilled
+mkscript v2.sh 'ln $LN_FLAGS '"$FIX"'/elsewhere/a.txt 2>/dev/null'
+runbash "bash $FIX/scripts/v2.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: one name beside a value that holds the options, with a redirection"
+# 3. A name that starts with a dash after --: every word starting with a dash is dropped as an option.
+mkscript v3.sh "ln -s -- -a 2>/dev/null"
+runbash "bash $FIX/scripts/v3.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link named by a word starting with a dash after --, with a redirection"
+# 4. An output redirection whose target holds a value and still lands in the folder: the link
+#    command's own, and another line's.
+# shellcheck disable=SC2016
+mkscript v4.sh "ln -s $FIX/elsewhere/a.txt $FIX/elsewhere/b 2>/dev/null >out."'$$'
+runbash "bash $FIX/scripts/v4.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command whose second redirection names a relative file ending in a value"
+# shellcheck disable=SC2016
+mkscript v4b.sh "ln -s $FIX/elsewhere/a.txt $FIX/elsewhere/b 2>/dev/null" 'echo hi > out.$$'
+runbash "bash $FIX/scripts/v4b.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command with a redirection, then a line writing a relative file ending in a value"
+# 5. >| on another line: the shared reader cuts the line at the | of the operator.
+mkscript v5.sh "ln -s $FIX/elsewhere/a.txt $FIX/elsewhere/b 2>/dev/null" "echo hi >| out.txt"
+runbash "bash $FIX/scripts/v5.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command with a redirection, then a line writing a file there with >|"
+# 6. An output redirection of a test: a line that opens with a test is not read for redirections.
+mkscript v6.sh "ln -s $FIX/elsewhere/a.txt $FIX/elsewhere/b 2>/dev/null" "[[ -d x ]] > out.txt"
+runbash "bash $FIX/scripts/v6.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command with a redirection, then a test whose output is sent to a file there"
+# 7. A write after a move this gate follows and the shell does not make.
+mkscript v7.sh "ln -s $FIX/elsewhere/a.txt $FIX/elsewhere/b 2>/dev/null" "cd $FIX/elsewhere/no-such-folder 2>/dev/null || true" "echo hi > out.txt"
+runbash "bash $FIX/scripts/v7.sh" "$HOOKS_DIR"
+allowed "#3775 let through until decided: a link command with a redirection, a move to a folder that is not there, then a line writing a file"
+
+# Three readings no case above holds: a quoted name is one word, &> in a large script is read to
+# its end, and an input copied from a descriptor or closed is a read.
+mkdir -p "$FIX/elsewhere/my dir"
+mkscript q1.sh "ln -s $FIX/elsewhere/a.txt \"$FIX/elsewhere/my dir/l\" 2>/dev/null"
+runbash "bash $FIX/scripts/q1.sh" "$HOOKS_DIR"
+allowed "#3775 a link elsewhere whose quoted name holds a blank is one word, and is let through"
+mklarge q2.sh "ln -s \"\$A\" \"\$B/t\" &>out.txt"
+runbash "bash $FIX/scripts/q2.sh" "$HOOKS_DIR"
+refused "#3775 a large script whose link command sends both outputs to a file there with &>"
+says "#3775 naming the file" "a write to $HOOKS_DIR/out.txt."
+mklarge q2root.sh "ln -s \"\$A\" \"\$B/t\" &>payload/hooks/out.txt"
+runbash "bash $FIX/scripts/q2root.sh" "$FIX/dev"
+refused "#3775 and to a payload file, from the root"
+mkscript q3.sh "ln -s \"\$A\" \"\$B/t\" <&3"
+runbash "bash $FIX/scripts/q3.sh" "$HOOKS_DIR"
+allowed "#3775 a link command whose input is copied from a descriptor writes nothing there"
+mkscript q4.sh "ln -s \"\$A\" \"\$B/t\" <&-"
+runbash "bash $FIX/scripts/q4.sh" "$HOOKS_DIR"
+allowed "#3775 nor does one whose input is closed"
+
+# A named descriptor is a descriptor: what follows its operator is read as after a number.
+mkscript n1.sh "ln -s \"\$A\" \"\$B/t\" {fd}>/dev/null"
+runbash "bash $FIX/scripts/n1.sh" "$HOOKS_DIR"
+allowed "#3775 output sent to /dev/null through a named descriptor writes nothing there"
+runbash "bash $FIX/scripts/w12.sh" "$HOOKS_DIR"
+says "#3775 and the file one writes there is named by its own name" "a write to $HOOKS_DIR/named.txt."
+# KEPT UNTIL DECIDED (claude-config#3775): a target that is a value, its operator a word of its
+# own. Written against its operator the same target is let through by main, by 3808's head and
+# here, as any value is. Letting the spaced spelling through lets a write to a value through that
+# 3808's head refuses, so it is refused as it was and the choice is Dan's.
+mkscript n2.sh "ln -s \"\$A\" \"\$B/t\" 2> \"\$T/err\""
+runbash "bash $FIX/scripts/n2.sh" "$HOOKS_DIR"
+refused "#3775 kept until decided: errors sent to a file named through a value, the operator a word of its own"
+mkscript n3.sh "ln -s \"\$A\" \"\$B/t\" 2> \$T/err"
+runbash "bash $FIX/scripts/n3.sh" "$HOOKS_DIR"
+refused "#3775 kept until decided: the same with the value unquoted"
+mkscript n4.sh "ln -s \"\$A\" \"\$B/t\" 2> \$(mktemp)"
+runbash "bash $FIX/scripts/n4.sh" "$HOOKS_DIR"
+refused "#3775 kept until decided: errors sent to a file a command names"
+mkscript n5.sh "ln -s \"\$A\" \"\$B/t\" 2>\$T/err"
+runbash "bash $FIX/scripts/n5.sh" "$HOOKS_DIR"
+allowed "#3775 control: the value written against its operator is let through, as it was"
+
+echo "the text a symbolic link holds is no file the script writes"
+
+# THE TEXT A SYMBOLIC LINK HOLDS IS NOT WRITTEN (claude-config#3775). ln -s A B writes one thing, the
+# link B, and A is only the text B holds. The reading of a script file placed A as a file the
+# script writes, so a script that links to a file with more than one name was refused under the
+# rule for such a file, whatever folder it ran in: a test script of another repository that makes
+# a link to a system program in a temporary folder could not be run. The text is still judged by
+# where it is, since a link INTO a payload folder is a second name for it; it is no longer judged
+# for how many names the file there has. The link's own name is a write as before, and so is a
+# hard link. twice.txt has two names, a.txt one. No script here is run: only the gate reads them.
+TW="$FIX/elsewhere/twice.txt"
+mkscript t1.sh "T=\$(mktemp -d)" "run \"ln -s $TW \$T/tool\""
+runbash "bash $FIX/scripts/t1.sh" "$FIX/dev"
+allowed "#3775 a line in a quoted string that links to a file with two names, in a script run from a checkout a watcher could overwrite"
+mkscript t2.sh "T=\$(mktemp -d)" "write_file \"\$T/setup.py\" \"os.symlink('$TW', bin + '/tool')\""
+runbash "bash $FIX/scripts/t2.sh" "$FIX/dev"
+allowed "#3775 the same as a line of python in a quoted string handed to a function"
+# shellcheck disable=SC2016  # the names reach the made up script with their values unfilled
+{ printf 'T=$(mktemp -d)\nwrite_stub "$T/setup.sh" \x27\nln -s %s "$BIN/tool"\n\x27\n' "$TW"; python3 -c 'print("# pad\n" * 60000)'; } > "$FIX/scripts/t3.sh"
+runbash "bash $FIX/scripts/t3.sh" "$FIX/dev"
+allowed "#3775 and on a line of its own inside a string of many lines, in a script larger than the shared reader takes"
+mkscript t4.sh "T=\$(mktemp -d)" "ln -s $TW \"\$T/tool\""
+runbash "bash $FIX/scripts/t4.sh" "$FIX/dev"
+allowed "#3775 the same line outside a string: a symbolic link to a file with two names writes only the link"
+mkscript t5.sh "ln -sf $TW $FIX/elsewhere/t5-link 2>/dev/null"
+runbash "bash $FIX/scripts/t5.sh" "$FIX/dev"
+allowed "#3775 and with both words plain, the link landing outside any checkout"
+mkscript t6.sh "T=\$(mktemp -d)" "python3 -c \"import os; os.symlink('$TW', '\$T/tool')\""
+runbash "bash $FIX/scripts/t6.sh" "$FIX/dev"
+allowed "#3775 an inline python script in a script file that makes such a symbolic link"
+printf 'import os, tempfile\nos.symlink("%s", os.path.join(tempfile.mkdtemp(), "tool"))\n' "$TW" > "$FIX/scripts/t7.py"
+runbash "python3 $FIX/scripts/t7.py" "$FIX/dev"
+allowed "#3775 a python script file that makes such a symbolic link"
+printf 'require("fs").symlinkSync("%s", process.env.T + "/tool");\n' "$TW" > "$FIX/scripts/t8.js"
+runbash "node $FIX/scripts/t8.js" "$FIX/dev"
+allowed "#3775 a node script file that makes such a symbolic link"
+printf 'import os, tempfile\nos.system("ln -s %s " + tempfile.mkdtemp() + "/tool")\n' "$TW" > "$FIX/scripts/t9.py"
+runbash "python3 $FIX/scripts/t9.py" "$FIX/dev"
+allowed "#3775 a python script file that runs such a link command as one string"
+mkscript t10.sh "T=\$(mktemp -d)" "bash -c 'ln -s $TW \"\$1/tool\"' _ \"\$T\""
+runbash "bash $FIX/scripts/t10.sh" "$FIX/dev"
+allowed "#3775 a script file that hands such a link command to a shell as a string"
+printf 'import subprocess, tempfile\nsubprocess.run(["ln", "-s", "%s", tempfile.mkdtemp() + "/tool"])\n' "$TW" > "$FIX/scripts/t12.py"
+runbash "python3 $FIX/scripts/t12.py" "$FIX/dev"
+allowed "#3775 a python script file that runs such a link command as a list of words"
+printf 'require "fileutils"\nFileUtils.ln_s("%s", ENV["T"] + "/tool")\n' "$TW" > "$FIX/scripts/t13.rb"
+runbash "ruby $FIX/scripts/t13.rb" "$FIX/dev"
+allowed "#3775 a ruby script file that makes such a symbolic link with ln_s"
+mkscript t14.sh "ln -s twice.txt $FIX/elsewhere/t14-link"
+runbash "bash $FIX/scripts/t14.sh" "$FIX/dev"
+allowed "#3775 a symbolic link whose text, read from the folder the link is in, names a file with two names"
+printf 'import os\nos.symlink("twice.txt", "%s/elsewhere/t15-link")\n' "$FIX" > "$FIX/scripts/t15.py"
+runbash "python3 $FIX/scripts/t15.py" "$FIX/dev"
+allowed "#3775 and the same link made by a python script file"
+mkscript t11.sh "T=\$(mktemp -d)" "ln -s $FIX/elsewhere/a.txt \"\$T/tool\""
+runbash "bash $FIX/scripts/t11.sh" "$FIX/dev"
+allowed "#3775 control: a symbolic link to a file with one name was let through, and is"
+
+# The link's own name is a write, and a link into a payload folder is refused, as before.
+mkscript u1.sh "ln -s $TW payload/hooks/t-link"
+runbash "bash $FIX/scripts/u1.sh" "$FIX/dev"
+refused "#3775 a symbolic link to a file with two names whose own name lands in a payload folder is refused"
+says "#3775 for the link's own name" "a write to $FIX/dev/payload/hooks/t-link."
+mkscript u2.sh "ln -s $TW"
+runbash "bash $FIX/scripts/u2.sh" "$HOOKS_DIR"
+refused "#3775 and one given a single name, which makes the link in the payload folder it runs in"
+says "#3775 for the link made there" "a write to $HOOKS_DIR/twice.txt."
+mkscript u3.sh "T=\$(mktemp -d)" "ln -s payload/LESSONS.md \"\$T/l\""
+runbash "bash $FIX/scripts/u3.sh" "$FIX/dev"
+refused "#3775 control: a symbolic link whose text is a payload file is still refused"
+says "#3775 naming the payload file" "a write to $FIX/dev/payload/LESSONS.md."
+mkscript u4.sh "run \"ln -s $TW payload/hooks/t-link\""
+runbash "bash $FIX/scripts/u4.sh" "$FIX/dev"
+refused "#3775 control: a link command in a quoted string whose name is a payload path is still refused"
+mkscript u5.sh "ln $TW payload/hooks/t-hard"
+runbash "bash $FIX/scripts/u5.sh" "$FIX/dev"
+refused "#3775 control: a hard link to a file with two names landing in a payload folder is refused"
+mkscript u6.sh "T=\$(mktemp -d)" "ln $TW \"\$T/h\""
+runbash "bash $FIX/scripts/u6.sh" "$FIX/dev"
+refused "#3775 kept as it was: a hard link to a file with two names, made elsewhere"
+says "#3775 in the words of the rule for such a file" "a file with more than one name"
+mkscript u7.sh "T=\$(mktemp -d)" "python3 -c \"import os; os.link('$TW', '\$T/h')\""
+runbash "bash $FIX/scripts/u7.sh" "$FIX/dev"
+refused "#3775 kept as it was: an inline python script in a script file that makes such a hard link"
+mkscript u8.sh "T=\$(mktemp -d)" "ln -s -t \"\$T\" $TW"
+runbash "bash $FIX/scripts/u8.sh" "$FIX/dev"
+refused "#3775 kept as it was: a symbolic link command that names its folder first with -t"
+mkscript u9.sh "T=\$(mktemp -d)" "ln \$LN_FLAGS $TW \"\$T/tool\""
+runbash "bash $FIX/scripts/u9.sh" "$FIX/dev"
+refused "#3775 kept as it was: a link command whose options are a value, so it may make a hard link"
+mkscript u13.sh "ln -s --target-directory=payload/hooks $TW 2>/dev/null"
+runbash "bash $FIX/scripts/u13.sh" "$FIX/dev"
+refused "#3775 a symbolic link made in a payload folder named against --target-directory= is refused"
+says "#3775 for the folder the link is made in" "a write to $FIX/dev/payload/hooks."
+mkscript u14.sh "T=\$(mktemp -d)" "ln -s --target-directory=$FIX/elsewhere $FIX/elsewhere/a.txt 2>/dev/null"
+runbash "bash $FIX/scripts/u14.sh" "$HOOKS_DIR"
+allowed "#3775 control: the same into a folder that is no checkout, run inside a payload folder, is let through"
+mkscript u10.sh "T=\$(mktemp -d)" "ln -- -s $TW \"\$T\""
+runbash "bash $FIX/scripts/u10.sh" "$FIX/dev"
+refused "#3775 kept as it was: a word -s after -- is a file name, so the command makes hard links"
+printf 'import subprocess, tempfile\nsubprocess.run(["ln", "%s", tempfile.mkdtemp() + "/h"])\n' "$TW" > "$FIX/scripts/u11.py"
+runbash "python3 $FIX/scripts/u11.py" "$FIX/dev"
+refused "#3775 kept as it was: a python script file that runs a hard link command as a list of words"
+printf 'require "fileutils"\nFileUtils.ln("%s", ENV["T"] + "/h")\n' "$TW" > "$FIX/scripts/u12.rb"
+runbash "ruby $FIX/scripts/u12.rb" "$FIX/dev"
+refused "#3775 kept as it was: a ruby script file that makes such a hard link"
+runbash "ln -s $TW $FIX/elsewhere/typed-link" "$FIX/dev"
+refused "#3775 kept as it was: the same symbolic link typed directly, which the reading of a typed command refuses"
+
+# A hard link in a quoted string is judged whatever the string is handed to. The gate cannot tell
+# a function that only prints its words from one that runs them, nor name every program that runs
+# a string, so the file with two names is refused as the hard link rule refuses it anywhere else.
+mkscript v1.sh "T=\$(mktemp -d)" "run \"ln $TW \$T/h\""
+runbash "bash $FIX/scripts/v1.sh" "$FIX/dev"
+refused "#3775 kept as it was: a hard link command in a quoted string handed to a function"
+says "#3775 in the words of the rule for a file with two names" "a file with more than one name"
+mkscript v2.sh "T=\$(mktemp -d)" "write_file \"\$T/setup.py\" \"os.link('$TW', dst)\""
+runbash "bash $FIX/scripts/v2.sh" "$FIX/dev"
+refused "#3775 kept as it was: a line of python that makes a hard link, in a quoted string handed to a function"
+mkscript v3.sh "T=\$(mktemp -d)" "python3 -c \"import os; os.system('ln $TW \$T/h')\""
+runbash "bash $FIX/scripts/v3.sh" "$FIX/dev"
+refused "#3775 control: the same hard link command in a string an interpreter is handed is refused"
+mkscript v4.sh "T=\$(mktemp -d)" "echo \"os.link('$TW', '\$T/h')\" | python3"
+runbash "bash $FIX/scripts/v4.sh" "$FIX/dev"
+refused "#3775 control: and a line of python that makes a hard link, printed into an interpreter"
+mkscript v5.sh "T=\$(mktemp -d)" "bash -c 'ln $TW \"\$1/h\"' _ \"\$T\""
+runbash "bash $FIX/scripts/v5.sh" "$FIX/dev"
+refused "#3775 control: and a hard link command in a string a shell is handed"
+
+echo "a hard link in text that runs is judged whatever program runs the text"
+
+# The program that runs a string is not always one a list can name: it may be held in a value,
+# stand behind another program, carry a version in its name, or read what a pipe or a file hands
+# it lines later. Each of these makes a hard link to a file with two names outside any payload
+# folder, and each is refused. RH is the name the hard link would get.
+RH="$FIX/elsewhere/rv-hard"
+mkscript rw1.sh "PY=python3" "\"\$PY\" -c \"import os; os.link('$TW', '$RH')\""
+runbash "bash $FIX/scripts/rw1.sh" "$FIX/dev"
+refused "#3775 a hard link made by an inline script of python held in a value"
+says "#3775 in the words of the rule for a file with two names" "a file with more than one name"
+mkscript rw1c.sh "PY=python3" "\"\$PY\" -c \"import os; os.symlink('$TW', '$FIX/elsewhere/rv-soft')\""
+runbash "bash $FIX/scripts/rw1c.sh" "$FIX/dev"
+allowed "#3775 control: the same inline script making a symbolic link is let through"
+mkscript rw2.sh "\${PYTHON:-python3} -c \"import os; os.link('$TW', '$RH')\""
+runbash "bash $FIX/scripts/rw2.sh" "$FIX/dev"
+refused "#3775 and of python behind a default value"
+mkscript rw3.sh "arch -arm64 python3 -c \"import os; os.link('$TW', '$RH')\""
+runbash "bash $FIX/scripts/rw3.sh" "$FIX/dev"
+refused "#3775 and of python behind arch"
+mkscript rw4.sh "xcrun python3 -c \"import os; os.link('$TW', '$RH')\""
+runbash "bash $FIX/scripts/rw4.sh" "$FIX/dev"
+refused "#3775 and of python behind xcrun"
+mkscript rw5.sh "poetry run python -c \"import os; os.link('$TW', '$RH')\""
+runbash "bash $FIX/scripts/rw5.sh" "$FIX/dev"
+refused "#3775 and of python behind poetry run"
+mkscript rw6.sh "pypy3 -c \"import os; os.link('$TW', '$RH')\""
+runbash "bash $FIX/scripts/rw6.sh" "$FIX/dev"
+refused "#3775 and of python by another name"
+mkscript rw7.sh "pnpm exec node -e 'require(\"fs\").linkSync(\"$TW\", \"$RH\")'"
+runbash "bash $FIX/scripts/rw7.sh" "$FIX/dev"
+refused "#3775 and of node behind pnpm exec"
+mkscript rw8.sh "perl5.34 -e 'system(\"ln $TW $RH\")'"
+runbash "bash $FIX/scripts/rw8.sh" "$FIX/dev"
+refused "#3775 a hard link command run by perl named with its version"
+mkscript rw9.sh "lua -e 'os.execute(\"ln $TW $RH\")'"
+runbash "bash $FIX/scripts/rw9.sh" "$FIX/dev"
+refused "#3775 and by lua"
+mkscript rw10.sh "nawk 'BEGIN { system(\"ln $TW $RH\") }'"
+runbash "bash $FIX/scripts/rw10.sh" "$FIX/dev"
+refused "#3775 and by nawk"
+mkscript rw11.sh "printf '%s\\n' \"import os; os.link('$TW', '$RH')\" | tee /dev/null | python3 -"
+runbash "bash $FIX/scripts/rw11.sh" "$FIX/dev"
+refused "#3775 a line of python that makes a hard link, printed through tee into python"
+mkscript rw12.sh "echo 'run \"ln $TW $RH\"' > $FIX/elsewhere/rv-gen.sh" "chmod +x $FIX/elsewhere/rv-gen.sh" "bash $FIX/elsewhere/rv-gen.sh"
+runbash "bash $FIX/scripts/rw12.sh" "$FIX/dev"
+refused "#3775 a hard link command written to a file that a later line runs"
+
+echo "a link is symbolic only where ln is seen to be given -s as an option of its own"
+
+# The names of a link command are text the link holds only where the program is ln and -s or
+# --symbolic stands among its options before its first name, as the shell hands them. The link
+# program makes hard links only. A -s in a comment, in a quoted name, after the names, glued
+# behind an option that takes a word, after a value, or picked by a condition in a list of words
+# is not seen to be that option: the link is judged as the hard link it may be.
+mkscript rv0.sh "ln -s $TW $FIX/elsewhere/rv-soft"
+runbash "bash $FIX/scripts/rv0.sh" "$FIX/dev"
+allowed "#3775 control: ln -s to a file with two names, in a script, outside any payload folder, is let through"
+mkscript rv0h.sh "ln $TW $RH"
+runbash "bash $FIX/scripts/rv0h.sh" "$FIX/dev"
+refused "#3775 control: the same without -s is a hard link, and is refused"
+mkscript rv1.sh "link $TW -s"
+runbash "bash $FIX/scripts/rv1.sh" "$FIX/dev"
+refused "#3775 the link program makes hard links only, so a -s among its words is a name"
+says "#3775 in the words of the rule for a file with two names" "a file with more than one name"
+mkscript rv1b.sh "link -s $TW"
+runbash "bash $FIX/scripts/rv1b.sh" "$FIX/dev"
+refused "#3775 and a -s written first among them is a name too"
+mklarge rv2.sh "ln $TW $RH # not -s on purpose"
+runbash "bash $FIX/scripts/rv2.sh" "$FIX/dev"
+refused "#3775 a large script: a -s in a comment after a hard link command is no option"
+mklarge rv2c.sh "ln -s $TW $FIX/elsewhere/rv-soft # a symbolic link"
+runbash "bash $FIX/scripts/rv2c.sh" "$FIX/dev"
+allowed "#3775 control: a large script whose link command is given -s before its names is let through"
+mklarge rv3.sh "ln -f $TW $RH   # a hard link on purpose, ln -s would break the test"
+runbash "bash $FIX/scripts/rv3.sh" "$FIX/dev"
+refused "#3775 a large script: nor is one in a comment after a hard link command given -f"
+mklarge rv4.sh "ln $TW \"$FIX/elsewhere/my -s file\""
+runbash "bash $FIX/scripts/rv4.sh" "$FIX/dev"
+refused "#3775 a large script: a -s inside a quoted name is no option"
+mklarge rv4l.sh "link -s $TW"
+runbash "bash $FIX/scripts/rv4l.sh" "$FIX/dev"
+refused "#3775 a large script: the link program given a -s makes a hard link"
+printf 'import os\nos.system("ln %s %s # -s")\n' "$TW" "$RH" > "$FIX/scripts/rv5.py"
+runbash "python3 $FIX/scripts/rv5.py" "$FIX/dev"
+refused "#3775 a python file: a -s in a comment inside the command string is no option"
+printf 'import os\nos.system("ln -s %s %s/elsewhere/rv-soft")\n' "$TW" "$FIX" > "$FIX/scripts/rv5c.py"
+runbash "python3 $FIX/scripts/rv5c.py" "$FIX/dev"
+allowed "#3775 control: a python file whose command string gives ln -s before its names is let through"
+printf 'import subprocess\nsubprocess.run("ln %s %s  # keep hard, never -s", shell=True)\n' "$TW" "$RH" > "$FIX/scripts/rv6.py"
+runbash "python3 $FIX/scripts/rv6.py" "$FIX/dev"
+refused "#3775 a python file: nor in a string handed to a shell"
+printf 'import subprocess, sys\nsoft = len(sys.argv) > 1\nsubprocess.run(["ln", "-sf" if soft else "-f", "%s", "%s"])\n' "$TW" "$RH" > "$FIX/scripts/rv7.py"
+runbash "python3 $FIX/scripts/rv7.py" "$FIX/dev"
+refused "#3775 a python file: a list of words whose option is picked by a condition may make a hard link"
+printf 'import subprocess\nsubprocess.run(["ln", "-sf", "%s", "%s/elsewhere/rv-soft"])\n' "$TW" "$FIX" > "$FIX/scripts/rv7c.py"
+runbash "python3 $FIX/scripts/rv7c.py" "$FIX/dev"
+allowed "#3775 control: a list of words whose second word is plainly -sf is let through"
+mkscript rv8.sh "ln -ts $TW"
+runbash "bash $FIX/scripts/rv8.sh" "$FIX/dev"
+refused "#3775 an s glued behind -t is the folder that option names, so the link may be hard"
+mkscript rv9.sh "ln -tscratchdirs $TW"
+runbash "bash $FIX/scripts/rv9.sh" "$FIX/dev"
+refused "#3775 and so is a longer folder name that holds an s"
+mkscript rv12.sh "ln -t -s $TW"
+runbash "bash $FIX/scripts/rv12.sh" "$FIX/dev"
+refused "#3775 a -s written after -t is the folder that option names"
+mkscript rv13.sh "ln --suffix -s $TW"
+runbash "bash $FIX/scripts/rv13.sh" "$FIX/dev"
+refused "#3775 and a -s written after --suffix is the ending that option names"
+mklarge rv14.sh "link -s payload/hooks ../rv-l5"
+runbash "bash $FIX/scripts/rv14.sh" "$FIX/dev/tests"
+refused "#3775 a large script: the words of the link program given -s are read from the link's folder as those of ln are"
+says "#3775 and the refusal names the payload folder" "$FIX/dev/payload/hooks"
+mkscript rv10.sh "ln $TW $RH -s"
+runbash "bash $FIX/scripts/rv10.sh" "$FIX/dev"
+refused "#3775 kept as it was: a -s written after the names is a name to the ln of this system"
+mkscript rv11.sh "ln \$KEEP -s $TW $RH"
+runbash "bash $FIX/scripts/rv11.sh" "$FIX/dev"
+refused "#3775 kept as it was: a -s after a value, which may be the first name"
+
 echo "a path in a command string takes nothing from the read of the whole command"
 
 # WHAT A STRING'S SEGMENTS PLACE (claude-config#3775, found in review 2026-11-27). An open( call
