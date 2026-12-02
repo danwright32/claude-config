@@ -127,6 +127,19 @@ public func itemPressLeavesOpen(listOpen: Bool, sight: ListSight) -> Bool {
   !(listOpen && sight == .whollyInView)
 }
 
+/// What a press asks of the list's window beyond what `sync` does for the open state.
+public enum ListWindowMove: Equatable, Sendable {
+  case none
+  case toFront
+  /// Off the screen and in again: macOS orders a window in on the desktop in use.
+  case ontoThisDesktop
+}
+
+public func itemPressMove(listOpen: Bool, sight: ListSight) -> ListWindowMove {
+  guard itemPressLeavesOpen(listOpen: listOpen, sight: sight), sight != .notShowing else { return .none }
+  return sight == .onAnotherDesktop ? .ontoThisDesktop : .toFront
+}
+
 /// A press on the menu bar item is the one thing that opens or closes the list.
 public func reduce(_ state: ListWindowState, _ event: ListWindowEvent) -> ListWindowState {
   var next = state
@@ -394,10 +407,16 @@ public final class ListWindowDriver {
 
   public func itemPressed() {
     let sight = list.sight
+    let move = itemPressMove(listOpen: state.open, sight: sight)
     state = reduce(state, .itemPressed(sight))
     sync()
-    // `sync` shows a list that is not showing; one that is shown but out of sight is put in front.
-    if state.open, sight != .notShowing { list.show() }
+    switch move {
+    case .none: break
+    case .toFront: list.show()
+    case .ontoThisDesktop:
+      list.hide()
+      list.show()
+    }
   }
 
   public func pinPressed() {

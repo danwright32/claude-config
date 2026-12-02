@@ -589,6 +589,38 @@ final class Hand {
     }
   }
 
+  @Test func aPressOnAListOnAnotherDesktopOrdersItInAgainAndACoveredOneOnlyComesToTheFront() {
+    let asked: [ListSight: [String]] = [
+      .onAnotherDesktop: ["hide", "show"], .partlyCovered: ["show"], .whollyCovered: ["show"],
+    ]
+    for (sight, expected) in asked {
+      let rig = Rig()
+      let driver = rig.launch()
+      driver.pinPressed()
+      rig.list.outOfSight = sight
+      rig.list.forget()
+      rig.pressItem(driver)
+      #expect(rig.list.asked == expected, "\(sight): \(rig.list.asked)")
+      #expect(driver.state.open && rig.list.sight == .whollyInView, "\(sight)")
+      #expect(rig.item.looksPressed, "\(sight)")
+    }
+  }
+
+  @Test func whatAPressAsksOfTheWindowIsAFunctionOfWhatCouldBeSeen() {
+    for open in [true, false] {
+      for sight in ListSight.allCases {
+        let expected: ListWindowMove =
+          switch sight {
+          case .notShowing: .none
+          case .whollyInView: open ? .none : .toFront
+          case .partlyCovered, .whollyCovered: .toFront
+          case .onAnotherDesktop: .ontoThisDesktop
+          }
+        #expect(itemPressMove(listOpen: open, sight: sight) == expected, "\(open ? "open" : "closed"), \(sight)")
+      }
+    }
+  }
+
   @Test func aPressOnAListThatMacOSHidWhileItWasOpenShowsIt() {
     let rig = Rig()
     let driver = rig.launch()
