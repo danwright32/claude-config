@@ -347,7 +347,9 @@ public final class SettingsWindow: NSWindow, SettingsWindowSurface {
 
   // The app has no menu bar of its own, so nothing else would close the window from the keyboard.
   public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "w" {
+    // Caps Lock is a state, not a key held with W, so it does not stop Command W.
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command,
+      event.charactersIgnoringModifiers?.lowercased() == "w" {
       performClose(nil)
       return true
     }

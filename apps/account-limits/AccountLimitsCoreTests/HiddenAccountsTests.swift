@@ -625,7 +625,7 @@ final class FakeSettingsWindow: SettingsWindowSurface {
 
   // The key events are made here and handed to the window object; nothing is posted to the system.
   @MainActor
-  @Test func commandWClosesTheSettingsWindowAndNeitherWAloneNorCommandQDoes() throws {
+  @Test func commandWClosesTheSettingsWindowWithCapsLockOnOrOffAndNeitherWAloneNorCommandQDoes() throws {
     let window = SettingsWindow()
     let closeAsked = CloseAsked()
     window.delegate = closeAsked
@@ -640,6 +640,10 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     #expect(closeAsked.asked == 0)
     #expect(window.performKeyEquivalent(with: try key("w", code: 13, .command)))
     #expect(closeAsked.asked == 1)
+    #expect(window.performKeyEquivalent(with: try key("w", code: 13, [.command, .capsLock])))
+    #expect(closeAsked.asked == 2)
+    #expect(!window.performKeyEquivalent(with: try key("w", code: 13, [.command, .shift])))
+    #expect(closeAsked.asked == 2)
   }
 
   @MainActor

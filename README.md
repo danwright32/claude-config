@@ -10312,8 +10312,9 @@ account room mod only reads it. A file the app cannot use hides nothing and is s
 error, and the app never replaces the only copy of it, as with `list-window.json` above.
 
 Which accounts are shown is judged in two places, because the list has to follow a switch at once:
-`shownOn` in the mod's `hooks/board.ts`, which the card and the helper read, and `shownOn` in the
-app's `AccountLimitsCore/HiddenAccounts.swift`. One committed file of cases,
+`isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
+the helper's shown cases are written from `shownOn`), and their twins in the app's
+`AccountLimitsCore/HiddenAccounts.swift`. One committed file of cases,
 `payload/mods/account-room/tests/shown-cases.ts`, holds the two to each other: the mod's tests and
 the app's tests both read it, and `tests/test-account-limits-board.sh` fails when it is not what
 the helper answers now. After changing either, write it again with
