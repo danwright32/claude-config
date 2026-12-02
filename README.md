@@ -13555,7 +13555,7 @@ replacing the one before, with the notes and `attached`, the look's count of car
 attached (null when it gave none): in a session with connected servers a 0 there is a look that
 saw no environment at all, and nothing is decided from it. The next turn start takes the card
 down as withdrawn; it comes back only after the next box. A steps card carried from an earlier
-session and not yet checked (#3817; Dan, 2026-11-27: "Ask the session to check first"): manual
+session and still unchecked (#3817; Dan, 2026-11-27: "Ask the session to check first"): manual
 steps holds such a card, and any step added to it, until the session has checked the steps and
 pinned them again, so the pin comes back not shown, with a value saying why the card is held
 (`held`, here `unchecked`). The goal box decides by that value alone (`heldKind` in
