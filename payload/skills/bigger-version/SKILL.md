@@ -63,7 +63,9 @@ Dan decided these three cases on 2026-12-02.
   so he can pick it then. Never wait on a picker nobody can answer.
 - **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
   version its brief names and puts any bigger idea in its report for the session that dispatched
-  it, which offers it to Dan.
+  it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
+  one. It then starts work on neither version, and hands the offer's id back in its report with
+  both versions: the tool says the same, and only the main session asks Dan.
 
 ## Find the ceiling
 
@@ -95,11 +97,13 @@ option to look again for a ceiling, with the basis for why there is none in the 
 Each version states, in this order:
 
 - **What it is**, in a sentence Dan could repeat.
-- **Size**: roughly how many files and lines, or, for one too large for a single reviewable change,
-  how many phases.
+- **Size**: roughly how many files and lines in all, the two numbers the offer tool takes. One too
+  large for a single reviewable change gives the same two numbers for the whole of it, and says
+  how many phases in its What sentence.
 - **Risk**: what could break and who would see it.
 - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
-  entry in that list, and so its own line of the picker, never folded into the rest.
+  entry in that list, never folded into another entry or into the rest. The picker shows a
+  version's entries together on its one Removes line, with a semicolon between them.
 - **New recurring cost**: money, minutes, calls to a paid service, or "none".
 - **Safety controls**: each security, permission, compliance or data safety control it touches, or
   "none touched".
@@ -113,8 +117,8 @@ reason to recommend the version asked for, and saying so is the job.
 
 Hard limits on a bigger version:
 
-- No recurring cost Dan did not ask for, unless it is named in the option and a free route sits
-  beside it.
+- No recurring cost Dan did not ask for, unless the bigger version's New recurring cost line names
+  it and the version asked for carries none, so a free route sits beside it.
 - No loosened security, permission, compliance or data safety control. A bigger version that needs
   one is not offered.
 - One too large for a single reviewable change is offered as a milestone, one phase per reviewable
@@ -164,16 +168,22 @@ so what you recommend is written after what it rests on.
 Where the version asked for is already at its ceiling, send `noBigger` with its `basis` (what you
 measured, read or counted) in place of `bigger`, and leave out `reason` and `recommended`.
 
-Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Keep each
-field to about 50 characters and it stays on one row, and put no line break in any field. The guard
-refuses an offer whose picker would run past 20 rows or 1,500 characters, and names the fields that
-run past one row.
+Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Put no
+line break in any field. A line longer than that wraps onto a second row, and rows are what the
+guard counts. Two versions are 16 lines and every picker is held to 20 rows, so four of the lines
+may wrap once. This picker has two rows more, for the two facts Dan weighs most (his answer of
+2026-12-02): the second row of `ceilingBasis`, or of `basis` where there is no bigger version, and
+the second row of `reason` are not counted against the 20. So write the basis and the reason in
+full, up to two rows each, which is about 120 characters, and keep every other field to about 50
+characters, which is one row. The guard refuses an offer whose picker would run past 22 rows or
+1,500 characters, and names the fields that run past their rows.
 
 ### What gets refused
 
 The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
-a size is not whole numbers, a field holds something Dan could not read as written, or a basis or
-reason is one word or only repeats its label ("estimated", "the bigger one"). The refusal names
+a size is not whole numbers, a field the tool has no place for is sent, a field holds something Dan
+could not read as written, or a basis or reason holds no word, is one word or only repeats its
+label ("estimated", "the bigger one"). The refusal names
 every problem at once. Put each right and send the whole offer again.
 
 ### Asking
@@ -193,8 +203,9 @@ What Dan does next decides what is recorded:
 - The dialog closes by itself or comes back empty: nothing is recorded. Ask again when he is back.
 
 A two version picker is taller than a 24 row window, so the first rows of the question scroll off
-the top and Dan reaches them with Page Up. Do not shorten a field to make it fit: a fact left out
-is worse than a fact one key press away.
+the top and Dan reaches them with Page Up. That is expected, and the row limits above are the only
+ones to write to. Never drop a fact, or cut a field shorter than those limits ask, to make the
+picker fit the window: a fact left out is worse than a fact one key press away.
 
 When the guard itself fails it says so in a line Dan can see, every time, and the call goes ahead.
 Tell Dan what that line said. A picker that went ahead unchecked records no pick, so make the offer

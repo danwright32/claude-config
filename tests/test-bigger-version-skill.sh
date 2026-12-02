@@ -8,6 +8,11 @@
 #     every entry word for word, none missing, none the tool would refuse.
 #   - The skill names the offer tool as the mod registers it.
 #   - The skill's example is an offer the guard accepts, with a picker the dialog shows whole.
+#   - "Making an offer" names every field of the tool's schema, and writes as code no word that is
+#     not a field, a listed value or a tool, so it cannot tell a session to send a field the tool
+#     refuses.
+#   - The limits it gives for the picker (columns, rows, characters) are the shared check's own
+#     numbers, read from the mod's copy of it.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -30,12 +35,13 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-version-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=4
+EXPECTED=6
 
 cat >"$TMP/run.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
-const [offerPath, skillPath] = process.argv.slice(2)
+const [offerPath, skillPath, shownPath] = process.argv.slice(2)
 const O = await import(offerPath)
+const K = await import(shownPath)
 const skill = readFileSync(skillPath, 'utf8')
 const say = (name, ok, evidence) => console.log(ok ? `PASS\t${name}` : `FAIL\t${name}\t${evidence}`)
 let n = 0
@@ -81,10 +87,47 @@ for (const [field, list, what] of [['kindOfWork', O.KINDS_OF_WORK, 'the kinds of
   }
   say("the skill's example is an offer the guard accepts, with a picker the dialog shows whole", verdict === 'ok', String(verdict).replace(/\s+/g, ' '))
 }
+// "Making an offer" up to its example: the part that says what to send.
+const from = skill.indexOf('\n## Making an offer\n')
+const to = from === -1 ? -1 : skill.indexOf('\n### An example', from)
+const making = to === -1 ? '' : skill.slice(from, to)
+{
+  n++
+  const fields = new Set()
+  const walk = (schema) => {
+    for (const [name, inner] of Object.entries(schema?.properties ?? {})) {
+      fields.add(name)
+      walk(inner)
+    }
+  }
+  walk(O.OFFER_SCHEMA)
+  const ticked = [...making.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, ...O.CEILING_LABELS, ...O.RECOMMENDED, ...O.DIRECTIONS, O.OFFER_TOOL, 'AskUserQuestion'])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [...fields].filter(f => !ticked.includes(f))
+  say(
+    'the skill names every field the tool takes, and writes as code nothing the tool would refuse',
+    making !== '' && fields.size > 0 && refused.length === 0 && unnamed.length === 0,
+    making === '' ? 'the skill has no "Making an offer" section ending at its example' : `written as code and not a field, a listed value or a tool: ${JSON.stringify(refused)}; fields the skill never names: ${JSON.stringify(unnamed)}`,
+  )
+}
+{
+  n++
+  const most = K.MAX_QUESTION_ROWS + K.MAX_SPARE_ROWS
+  const wants = [`${K.QUESTION_COLUMNS} columns`, `past ${most} rows`, `${K.MAX_QUESTION.toLocaleString('en-US')} characters`, `${K.MAX_QUESTION_ROWS} rows`]
+  const missing = wants.filter(w => !making.includes(w))
+  const limits = [...making.matchAll(/past (\d+) rows/g)].map(m => Number(m[1]))
+  const wrong = limits.filter(x => x !== most)
+  say(
+    "the skill gives the picker's limits as the code holds them",
+    making !== '' && missing.length === 0 && wrong.length === 0,
+    `the picker may be ${most} rows (${K.MAX_QUESTION_ROWS} and ${K.MAX_SPARE_ROWS} more) of ${K.QUESTION_COLUMNS} columns and ${K.MAX_QUESTION} characters; the skill lacks ${JSON.stringify(missing)} and gives as the limit ${JSON.stringify(limits)} rows`,
+  )
+}
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-version/hooks/offer.ts" "$ROOT/payload/skills/bigger-version/SKILL.md" 2>&1)"; rc=$?
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-version/hooks/offer.ts" "$ROOT/payload/skills/bigger-version/SKILL.md" "$ROOT/payload/mods/bigger-version/hooks/mod-kit/shown.ts" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the skill was read against the guard's code under node" "exit=$rc out=$out"
 else

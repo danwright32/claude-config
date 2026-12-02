@@ -7225,14 +7225,30 @@ change, claims, exemptions, results and reviews are later phases of the same mil
   `bigger.ceilingBasis` reached the hook and was refused in the mod's words.
 - **What is refused, every fault named at once.** A field missing or holding only spaces; a label
   outside its list, in another case or with a space after it; a size that is not two whole
-  numbers written as numbers; a reason, a ceiling basis or a no bigger version basis that does
-  not begin with a word, is one word, or says nothing but its own label and filler; a promised
+  numbers written as numbers; a reason, a ceiling basis or a no bigger version basis that holds
+  no word, is one word, or says nothing but its own label and filler (one may begin with a
+  quote, a dollar sign or a backtick: what it begins with is not judged); a promised
   number without its unit and direction; a field the offer has no place for, so nothing a
   session sent is dropped quietly; a line break in a field, since each fact is one line of the
   picker; any character Dan could not see and any markup a surface would hide (mod-kit's
   `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
-  `askFault` would refuse, naming the fields that run past one row. All of it is refused before
-  anything is stored.
+  `askFault` would refuse, naming the fields that run past their rows (two for the ceiling's
+  basis and the reason, one for every other). All of it is refused before anything is stored.
+- **The picker may be 22 rows, two more than any other (Dan, 2026-12-02).** Every picker is
+  held to 20 question rows in a window 80 columns wide. For this one the second row of the line
+  saying what the ceiling rests on, and the second row of the line giving the reason, are not
+  counted against the 20, so a fuller basis and a fuller reason do not have to be paid for by
+  shortening the other facts. Nothing else is given: a third row of either line counts, and so
+  does every row of every other line. mod-kit's `askFault` takes the rows as a third argument,
+  `spare`, clamps it to a whole number from 0 to 2, and gives it to the question alone; every
+  other text of the call is held as before. The count is `biggerSpareRows` in mod-kit's new
+  `hooks/biggerversion.ts`, which reads the source and the question: 0 for any source that is
+  not `bigger-version:<id>`, else one for the first line beginning "  Ceiling, " or "Already at
+  its ceiling: " when it takes more than one row, and one for the first line beginning
+  "Recommended: " when it does. The same file holds those three beginnings and the source's
+  reader, and `hooks/offer.ts` words its lines and reads its source from them, so the two
+  cannot drift. Picker manners, which judges every picker that names an issue, gives the same
+  rows through the same function ("What another mod now treats differently" below).
 - **The two labels are fixed lists**, kind of work (number goal, new feature, bug fix, visual
   design, upkeep) and what it is for (customer screen, internal tool screen, alert or automated
   message, background job, config and tooling, integration or data). They are constants in
@@ -7249,6 +7265,14 @@ change, claims, exemptions, results and reviews are later phases of the same mil
   the words it sent, that the offer is still pending and that its fields did not change while
   the dialog was open, and only then writes the pick and reads it back. So the words Dan read
   are the fields on record, or no pick is recorded and a line says why.
+- **A stored offer is believed only when it is whole.** `storedOffer`, the one reader, throws
+  unless the record carries the id it is kept under, a state an offer has, the fields of an
+  offer, a pick that offer has where it is marked picked, and a record of the refusal where it
+  is marked declined, which only an offer of no bigger version can be. A record that fails any
+  of these is the mod's own failure: the picker goes ahead unchecked with the failure line and
+  nothing is recorded. A missing pick is never read as "As asked". It is a `function`
+  declaration because it takes `$` and is called from the tool's hook, the picker's hook and
+  the catch.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
@@ -7277,6 +7301,20 @@ change, claims, exemptions, results and reviews are later phases of the same mil
   visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
   was sent and its answer is not recorded; the session is told so in the dialog's own result. A
   hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
+- **A cut picker hook.** The hook on AskUserQuestion hears every picker, so its catch is given
+  `mine`, true only under the guard's source: cut ahead of anybody else's picker it refuses
+  nothing and says nothing. Cut ahead of the guard's own, before the dialog, it refuses the
+  call. Cut after Dan answered, a bare replay of the dialog's result would hand the session an
+  answer no record stands behind, so the catch is given `after`, which reads the store and
+  adds a line to the result, said to Dan too. An offer still pending, or gone: his answer is
+  not recorded, an `unanswered` line is written with `why: hook-cut`, and the session is told
+  to start on neither version and to ask again with the same call. An answer in the store
+  other than the one this dialog gave: both are named and the session builds what he then
+  says. The same answer in the store: it stands, and its decisions line is written if it was
+  missing. A store that cannot be read: whether the answer is recorded is not known, and the
+  session is told to send the same call again. Nothing is recorded from the dialog's result at
+  this point. The tests call the registered catch directly with a stand in engine; no test
+  makes Claude Code cut a hook.
 
 ### What a 24 row window shows of the picker
 
@@ -7292,11 +7330,13 @@ terminal of 80 columns by 24 rows (what Apple Terminal's Basic profile opens at)
   replacement mark and the lines run together. An answer's `preview` draws a side box 42 columns
   wide that a 24 row window clips ("3 lines hidden"), and it replaces "Type something." with
   notes. So the facts stand in the question, one to a line, and the answers have no description.
-- Two versions are at least 16 lines, so the picker is 28 rows at the least and 32 at the most
-  (the shared cap of 20 question rows). It never fits 24 rows. The window cuts it from the top
-  and nothing goes to the scrollback: the first 4 rows of the dialog and the first 0 to 4 rows
-  of the question are above the top edge. Page Up brings the top into view, and the answers
-  then leave the bottom edge.
+- Two versions are at least 16 lines, so the picker is 28 rows at the least and 34 at the most
+  (22 question rows, the shared cap of 20 and this picker's two). It never fits 24 rows. The
+  window cuts it from the top and nothing goes to the scrollback: the first 4 rows of the
+  dialog and the first 0 to 6 rows of the question are above the top edge. Page Up brings the
+  top into view, and the answers then leave the bottom edge. Only a picker of up to 20 question
+  rows was drawn in a real window: the two more rows are counted by the same `rowsAt`, and
+  were not drawn.
 - What is hidden first is the line holding the two labels, then the start of the version Dan
   asked for, which is the part he knows already. The bigger version, the recommendation and the
   answers stay in view. The mod records the count on every `offered` line (`rows`, with
@@ -7383,11 +7423,50 @@ Four rules of the engine shaped this, each a load that failed when it was tried 
 - It does not judge whether the version asked for was written fairly, whether a ceiling labeled
   measured was measured well, or whether a safety control is loosened: the picker shows the
   safety controls line and Dan reads it.
-- Picker manners writes a question that names an issue onto that issue's Open questions, and it
-  hears this picker like any other, so an offer whose text names an issue number is written
-  there whole with his answer. Whether this picker should be left out of that is not decided.
-- An old offer is never removed from the store. How long one lives is decided with the claims
-  that read it.
+- An old offer is never removed from the store, a pending one a session abandoned included. How
+  long one lives is decided with the claims that read it, and that phase has a limit to decide
+  inside: Claude Code refuses a write that takes a mod's store past 4 MiB of JSON text in all
+  (the pinned types, `.claude-plugin/types/claude-code/index.d.ts`, on `$.store.set`: "Rejects
+  a function, a cycle, or a store over 4 MiB of JSON text in all"). A stored offer measured
+  1,261 bytes for the tests' two version fixture, answered, with its key, and is about 2.5 KB
+  at the most the picker's own limits let through, so the store holds between about 1,700 and
+  3,300 offers. At 20 offers a day that is 12 weeks to 5 months, and at 40 a day 6 to 12 weeks.
+  No rate is written in the plan; tens a day is the review's reading of it. Once the store is
+  full every new offer is refused with the mod's failure line ("store the offer", "nothing was
+  stored") and an `errors.jsonl` line, each time, and offers already answered go on being read.
+  It fails loud and it stops every offer, so removal has to ship before then.
+
+### What another mod now treats differently
+
+Two changes outside this mod, both for a picker under a `bigger-version:<id>` source and for no
+other (Dan, 2026-12-02).
+
+- **Picker manners gives the same two rows.** It refuses any picker that names an issue and
+  that Dan could not read whole, with mod-kit's `askFault`. That call now passes
+  `biggerSpareRows(source, question)`, so the guard's picker is asked at 21 and 22 question
+  rows and refused at 23, and every other picker is refused at 21 as before (its tests: "an
+  ordinary picker naming an issue is still refused at 21 rows", and mod-kit's "a caller may
+  give one question a row or two past the limit, never more, and every other text is held as
+  before"). `tools/picker-check-count.ts` counts past pickers with the same rows.
+- **What it cannot tell.** Picker manners reads the source and the question, never the bigger
+  version guard's store. When that mod is loaded, its own hook lets only its own words through
+  under that source. When it is not loaded, any picker a session sends under a
+  `bigger-version:` source whose lines begin as the guard's two do gets up to two more
+  question rows from picker manners, 22 in place of 20. It is not closed here because closing
+  it means picker manners asking whether another mod is loaded, or an entry in a list of what
+  a mod may do, and neither is this phase's to add. It is put to Dan with the pull request.
+- **Picker manners writes the guard's picker only onto an issue in the session's own
+  repository.** A question that names an issue is written onto that issue's Open questions
+  with Dan's answer. For the guard's picker, `ownRepoIssues` keeps only the issues in the
+  repository the session is working in, named as `owner/name#N` in any case or as "issue #N",
+  and with that repository not known it keeps none: it fails toward not writing. Each issue
+  left off is said to Dan in a line and to the session in the dialog's result, with the
+  repository or why it is not known. A picker naming no issue asks nothing of the repository.
+  Every other picker is written as before, one naming another repository's issue included.
+  Two things are as they were for every picker: a bare "#N" without the word "issue" names no
+  issue to this reader, and the refusal of an unreadable picker still says its answer "is
+  written onto" each issue it names, which for the guard's picker naming another repository's
+  issue is no longer what would have happened.
 
 ## Not design decisions
 
