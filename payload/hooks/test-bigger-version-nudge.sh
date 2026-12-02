@@ -93,6 +93,20 @@ if [ -f "$SKILL" ]; then
       && check "the skill has its section '$section'" ok \
       || check "the skill has its section '$section'" "missing from $SKILL"
   done
+  # The labels are a fixed list that later phases refuse anything outside of, so the skill must
+  # spell each one exactly as that list does. A kind starts a bullet, so only its case may differ.
+  for kind in 'number goal' 'new feature' 'bug fix' 'visual design' 'upkeep'; do
+    grep -qiF "**$kind**" "$SKILL" \
+      && check "the skill names the kind '$kind' as the fixed list spells it" ok \
+      || check "the skill names the kind '$kind' as the fixed list spells it" "no '**$kind**' in $SKILL"
+  done
+  # A label can wrap across a line break, so the skill is read as one line.
+  skill_flat="$(tr '\n' ' ' < "$SKILL")"
+  for purpose in 'customer screen' 'internal tool screen' 'alert or automated message' 'background job' 'config and tooling' 'integration or data'; do
+    grep -qF "$purpose" <<< "$skill_flat" \
+      && check "the skill names the purpose '$purpose' as the fixed list spells it" ok \
+      || check "the skill names the purpose '$purpose' as the fixed list spells it" "no '$purpose' in $SKILL"
+  done
   # The skill grows one section per phase so it never names a tool that does not exist yet (L703).
   # A tool of the guard's own named before its mod is in the payload sends a session after nothing.
   if grep -q 'mcp__bigger-version' "$SKILL" && [ ! -d "$PAYLOAD/mods/bigger-version" ]; then

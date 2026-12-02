@@ -42,8 +42,8 @@ means:
 - **Upkeep** (an upgrade, a cleanup, a migration, a config change): the version that removes the
   reason the upkeep keeps coming back, not one more round of it.
 
-Then name what the thing is for, one of six: a customer screen, an internal tool screen, an alert or
-automated message, a background job, config and tooling, or integration and data. What it is for
+Then name what the thing is for, one of six: customer screen; internal tool screen; alert or
+automated message; background job; config and tooling; integration or data. What it is for
 sets where the ceiling sits and what the risk is: a customer screen's risk is what customers see, an
 alert's ceiling is that it speaks only when Dan has something to look into, a background job's is
 that it never needs a person.
