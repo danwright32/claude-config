@@ -24,10 +24,13 @@
 #      only when the reading before the takeover and the one under the break lock both settle that
 #      no claude-sync holds it (claude-config#3584). That holds through a pull's own take of the
 #      claim, for a process the shell may not signal (#3601).
-#   9. A suite being stopped whose state ps cannot read is KILLed after its grace, never left to a
-#      bare wait until it ends by itself, and the stop says so (claude-config#3601).
+#   9. A suite being stopped whose state ps cannot read is KILLed after its whole grace, never at
+#      the first look and never left to a bare wait until it ends by itself, and the stop says so
+#      (claude-config#3601).
 #  10. A suite whose kill -0 is refused, as under a sandbox that refuses signals, is still held to
 #      its deadline rather than waited on until it ends by itself (claude-config#3601).
+#  11. A suite that cannot be read and survives KILL is given up on at the reap's bound, never
+#      waited on until it ends by itself (claude-config#3601).
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, so
 # claude-sync touches nothing that belongs to the Mac (README "A fixture home touches nothing that
@@ -88,6 +91,7 @@ RRT="$WORK/t"; mkdir -p "$RRT"
 cat > "$RRR/payload/hooks/run-all-tests.sh" <<RRRUN
 #!/usr/bin/env bash
 echo run >> "$RRT/runs"
+echo "\$\$" > "$RRT/suite.pid"
 case "\$(cat "$RRT/mode" 2>/dev/null)" in
   hang) while :; do sleep 3600 & wait "\$!" || true; done ;;
   # A suite that does not end on TERM, bounded by its own count so a run that never KILLs it
@@ -448,6 +452,17 @@ check "#3601 a suite whose state ps cannot read is KILLed after its grace, never
   "[ ! -e '$RRT/outlived' ]" "$out9"
 check "#3601 and the stop says it could not read whether the suite had ended, naming the command" \
   "line_has \"\$out9\" 'could not be read' 'ps -o stat= -p'" "$out9"
+# The grace runs its whole time while the suite cannot be read: KILL comes only once it is over, never
+# at the first look. The deadline clock moves 1000 seconds a read, so a grace of 5000 is five looks,
+# and a ps that notes each question asked of the suite's state counts them.
+mkdir -p "$RRT/countps"
+printf '#!/bin/sh\ncase "$*" in *stat=*) echo stat >> "%s" ;; esac\necho "ps: operation not permitted" >&2\nexit 1\n' "$RRT/stat-asked" > "$RRT/countps/ps"
+chmod +x "$RRT/countps/ps"
+rm -f "$RRR/.hook-tests-rerun" "$RRT/outlived" "$RRT/stat-asked"; rr_forge "$(date +%s)"; echo stubborn > "$RRT/mode"
+out9b="$(rr_pull 1 PATH="$RRT/countps:$PATH" SYNC_SUITE_STOP_GRACE=5000)"
+check "#3601 a suite whose state ps cannot read is looked at through its whole grace before the KILL" \
+  "[ \"\$(grep -c . '$RRT/stat-asked' 2>/dev/null)\" -ge 5 ] && [ ! -e '$RRT/outlived' ]" "$out9b
+looks: $(grep -c . "$RRT/stat-asked" 2>/dev/null)"
 echo pass > "$RRT/mode"
 
 # ---- 10. a suite whose kill -0 is refused is held to its deadline (claude-config#3601) ----
@@ -473,6 +488,24 @@ check "(fixture) the pull ran the stubborn stand in suite under the refusing kil
   "[ \"\$(rr_runs)\" = $(( rr10_runs + 1 )) ]" "$out10"
 check "#3601 a suite whose kill -0 is refused is stopped at its deadline, never waited on until it ends by itself" \
   "[ ! -e '$RRT/outlived' ] && line_has \"\$out10\" 'still running after 1800s'" "$out10"
+echo pass > "$RRT/mode"
+
+# ---- 11. a suite that cannot be read and does not go after KILL is not waited on (claude-config#3601) ----
+# Under a sandbox that refuses every signal, the suite survives the KILL, and with ps refused too
+# whether it has ended could not be told. The reap must give up on its bound and say so, never fall
+# to a bare wait on a suite that may run for as long as it likes. The sandbox is stood in for by a
+# kill that refuses every signal to the suite's own pid, which the stand in runner records, and
+# passes everything else to the real one.
+RR_SANDBOX_DEF='kill(){ local sp; sp="$(cat "$RR_SUITE_PID_FILE" 2>/dev/null)"; if [ -n "$sp" ] && [ "${!#}" = "$sp" ]; then echo "bash: kill: ($sp) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }'
+rr_sandboxed(){ eval "$RR_SANDBOX_DEF"; export -f kill; export RR_SUITE_PID_FILE="$RRT/suite.pid"; rr_pull 1 "$@"; }
+rm -f "$RRR/.hook-tests-rerun" "$RRT/outlived" "$RRT/suite.pid"; rr_forge "$(date +%s)"; echo stubborn > "$RRT/mode"
+out11="$(rr_sandboxed PATH="$RR_BADPS")"
+check "#3601 a suite that cannot be read and survives KILL is given up on at the reap's bound, never waited on until it ends by itself" \
+  "[ ! -e '$RRT/outlived' ] && line_has \"\$out11\" 'whether it has ended could not be read' 'without waiting for it'" "$out11"
+# The stand in suite outlives this pull by design; it is ended here so no later case reads its line.
+rr11_pid="$(cat "$RRT/suite.pid" 2>/dev/null)"
+[ -n "$rr11_pid" ] && kill -9 "$rr11_pid" 2>/dev/null
+rm -f "$RRT/outlived"
 echo pass > "$RRT/mode"
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----

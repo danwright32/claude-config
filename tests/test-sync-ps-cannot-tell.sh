@@ -26,8 +26,9 @@
 #   5. status names "could not be read" as the likely cause of mods lagging, never "installed but
 #      not running", which nothing measured.
 #   6. The sync lock of a run whose pid the shell may not signal is not broken, from this Mac or a
-#      fresh one from elsewhere, and the refusal says so; one that has gone, one holding no pid, and
-#      one from elsewhere older than the age rule are still broken (#3601).
+#      fresh one from elsewhere, and the refusal says so and names the step that frees it; one that
+#      has gone, one holding no pid, and one from elsewhere older than the age rule are still
+#      broken. A place at the front of its queue held by such a pid is kept (#3601).
 #   7. status says when the process table itself could not be read (#3601).
 #   8. A restarting watcher that cannot confirm fswatch is its own says it did not signal it (#3601).
 #   9. The lesson reservations lock and the hold lock keep a holder this shell may not signal, and
@@ -449,6 +450,13 @@ else
   out_so="$(send_once SYNC_LOCK_MAX_AGE=60)"
   check "#3601 (recovery) and one older than SYNC_LOCK_MAX_AGE is broken by the age rule, as before" \
     "[ \"\$(cat '$SL/pid' 2>/dev/null)\" != 1 ] && line_has \"\$out_so\" 'broke a stale lock'" "$out_so"
+  # The place at the front of the queue for the lock is judged by the same reading: a pull waiting
+  # its turn whose pid could not be tested keeps its place, even with the lock itself free.
+  rm -rf "$SL"; printf '1\n' > "$SL.next"
+  out_sq="$(send_once)"
+  check "#3601 a place at the front held by a process that may not be signalled is kept, and the send does not go in front of it" \
+    "[ \"\$(cat '$SL.next' 2>/dev/null)\" = 1 ] && [ ! -d '$SL' ] && line_has \"\$out_sq\" '(process 1)' 'holds the place ahead'" "$out_sq"
+  rm -f "$SL.next"
 fi
 # The recovery the safe side keeps: a run that HAS gone is said to be gone, and its lock is broken.
 perl -e 'exit 0' & SL_DEAD=$!; wait "$SL_DEAD"
