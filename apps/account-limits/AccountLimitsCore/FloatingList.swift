@@ -1,0 +1,427 @@
+import AppKit
+
+// The list as a window that stays open: whether it is open, whether its pin keeps it above other
+// apps, where it sits, what this Mac remembers of that, and what the menu bar item shows meanwhile.
+// All of it is decided here, so the app's wiring only hands over the real window, the real menu bar
+// item and the real screens. What macOS then does with what is asked of it is not decided here.
+
+/// The screens connected, each as its whole frame and the part of it a window may cover, in the
+/// screen space macOS uses, where y grows upward. The main screen comes first.
+public struct ScreenArrangement: Equatable, Sendable {
+  public struct Screen: Equatable, Sendable {
+    public let frame: CGRect
+    public let visible: CGRect
+
+    public init(frame: CGRect, visible: CGRect) {
+      self.frame = frame
+      self.visible = visible
+    }
+  }
+
+  public let screens: [Screen]
+
+  public init(_ screens: [Screen]) {
+    self.screens = screens
+  }
+
+  /// Names the arrangement: the same screens in the same places give the same key, whatever order
+  /// macOS lists them in and wherever the Dock is.
+  public var key: String {
+    screens.map(\.frame)
+      .sorted { ($0.minX, $0.minY, $0.width, $0.height) < ($1.minX, $1.minY, $1.width, $1.height) }
+      .map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width)),\(Int($0.height))" }
+      .joined(separator: "|")
+  }
+}
+
+/// What this Mac remembers of the list's window.
+public struct ListWindowState: Equatable, Sendable, Codable {
+  /// The list's top left corner.
+  public struct Place: Equatable, Sendable, Codable {
+    public var x: Double
+    public var y: Double
+
+    public init(_ point: CGPoint) {
+      x = Double(point.x)
+      y = Double(point.y)
+    }
+
+    public var point: CGPoint { CGPoint(x: x, y: y) }
+  }
+
+  public var open: Bool
+  /// Whether the list stays above other apps' windows.
+  public var pinned: Bool
+  /// Where the list was last put, for each arrangement of screens it was put on.
+  public var places: [String: Place]
+
+  public init(open: Bool, pinned: Bool, places: [String: Place]) {
+    self.open = open
+    self.pinned = pinned
+    self.places = places
+  }
+
+  /// A Mac that has never run this: the list open, its pin on, nowhere remembered.
+  public static let firstStart = ListWindowState(open: true, pinned: true, places: [:])
+}
+
+public enum ListWindowEvent: Equatable, Sendable {
+  /// A press on the menu bar item.
+  case itemPressed
+  case pinPressed
+  /// The list was put somewhere while these screens were connected.
+  case moved(topLeft: CGPoint, arrangement: String)
+}
+
+/// A press on the menu bar item is the one thing that opens or closes the list.
+public func reduce(_ state: ListWindowState, _ event: ListWindowEvent) -> ListWindowState {
+  var next = state
+  switch event {
+  case .itemPressed: next.open.toggle()
+  case .pinPressed: next.pinned.toggle()
+  case .moved(let topLeft, let arrangement): next.places[arrangement] = .init(topLeft)
+  }
+  return next
+}
+
+/// What the app asks of macOS for the list's window.
+public struct ListWindowLook: Equatable, Sendable {
+  /// Above the windows of other apps, where an ordinary window is among them.
+  public let aboveOtherApps: Bool
+  public let onEverySpace: Bool
+
+  public static let overFullScreenApps = false
+  public static let takesKeyboard = false
+  public static let closeControl = false
+  public static let shownInSharing = true
+
+  public static func of(pinned: Bool) -> ListWindowLook {
+    ListWindowLook(aboveOtherApps: pinned, onEverySpace: pinned)
+  }
+}
+
+/// Whether the menu bar item is asked to look pressed.
+public func menuBarItemLooksPressed(listOpen: Bool) -> Bool {
+  listOpen
+}
+
+/// The pin at the end of the list's heading line: the switch that keeps the list above other apps.
+public struct PinLook: Equatable, Sendable {
+  /// The pin shows no words, so this is its name for a tooltip and a screen reader.
+  public static let name = "Keep on top"
+  public static let size = CGSize(width: 24, height: 20)
+  /// The pin's drawing inside its box, and how far it stands from the box's left and top.
+  public static let drawing: CGFloat = 14
+  public static let drawingInset = CGPoint(x: 5, y: 3)
+
+  /// On, a filled box with a solid pin; off, an empty box with the pin as an outline.
+  public let solid: Bool
+  public let tone: RGBA
+  public let fill: RGBA?
+  public let edge: RGBA
+  /// What a screen reader says the switch is set to.
+  public let spoken: String
+
+  public static func of(pinned: Bool, palette: Palette) -> PinLook {
+    PinLook(
+      solid: pinned, tone: pinned ? palette.blue : palette.quiet, fill: pinned ? palette.buttonFill : nil,
+      edge: palette.buttonEdge, spoken: pinned ? "on" : "off")
+  }
+
+  /// The pin's box in a list of this width, measured from the list's top left corner with y
+  /// growing downward: its right edge on the heading line's right end, its top on that line's top.
+  public static func frame(listWidth: CGFloat) -> CGRect {
+    CGRect(x: listWidth - ListMetrics.sideInset - size.width, y: ListMetrics.topInset, width: size.width, height: size.height)
+  }
+}
+
+public enum ListPlacement {
+  /// The first place's distance under the menu bar and from the screen's right edge.
+  public static let underMenuBar: CGFloat = 10
+  public static let fromRightEdge: CGFloat = 16
+
+  /// The top left corner of a list never put anywhere: the top right of the part of the screen a
+  /// window may cover.
+  public static func firstPlace(list: CGSize, visible: CGRect) -> CGPoint {
+    CGPoint(x: visible.maxX - fromRightEdge - list.width, y: visible.maxY - underMenuBar)
+  }
+
+  /// The list's top left corner as it opens: where it was last put, moved only as far as brings
+  /// all of it onto a screen. A list on no screen that is connected comes back on the main one,
+  /// and a list larger than its screen keeps its top left corner on, where the heading and the
+  /// names start. With no screen known there is nothing to keep it on.
+  public static func topLeft(remembered: CGPoint?, list: CGSize, screens: ScreenArrangement) -> CGPoint {
+    guard let main = screens.screens.first else { return remembered ?? .zero }
+    guard let remembered else { return kept(firstPlace(list: list, visible: main.visible), list: list, on: main.visible) }
+    let rect = CGRect(x: remembered.x, y: remembered.y - list.height, width: list.width, height: list.height)
+    var home = main.visible
+    var most: CGFloat = 0
+    for screen in screens.screens {
+      let shared = screen.visible.intersection(rect)
+      let area = shared.isNull ? 0 : shared.width * shared.height
+      if area > most {
+        most = area
+        home = screen.visible
+      }
+    }
+    return kept(remembered, list: list, on: home)
+  }
+
+  private static func kept(_ topLeft: CGPoint, list: CGSize, on visible: CGRect) -> CGPoint {
+    CGPoint(
+      x: max(visible.minX, min(topLeft.x, visible.maxX - list.width)),
+      y: min(visible.maxY, max(topLeft.y, visible.minY + list.height)))
+  }
+}
+
+/// This Mac's file for the list's window. It is read once at launch and written whole.
+public enum ListWindowStore {
+  public static let version = 1
+
+  public struct Loaded: Equatable, Sendable {
+    public let state: ListWindowState
+    /// Why the file could not be used, when it is there and could not.
+    public let problem: String?
+  }
+
+  struct CouldNotWrite: Error, CustomStringConvertible {
+    let description: String
+  }
+
+  private struct File: Codable {
+    var v: Int
+    var open: Bool
+    var pinned: Bool
+    var places: [String: ListWindowState.Place]
+  }
+
+  /// No file is a Mac's first start. A file that cannot be used also starts the list open and
+  /// pinned, where it can be seen, and says why.
+  public static func load(files: FileStore, path: String) -> Loaded {
+    let data: Data?
+    do { data = try files.read(path) } catch {
+      return Loaded(state: .firstStart, problem: "could not read \(path): \(error.localizedDescription)")
+    }
+    guard let data else { return Loaded(state: .firstStart, problem: nil) }
+    guard let file = try? JSONDecoder().decode(File.self, from: data) else {
+      return Loaded(state: .firstStart, problem: "\(path) is not a list window file this app can read, so the list starts open with its pin on")
+    }
+    guard file.v == version else {
+      return Loaded(state: .firstStart, problem: "\(path) is version \(file.v) and this app reads version \(version), so the list starts open with its pin on")
+    }
+    return Loaded(state: ListWindowState(open: file.open, pinned: file.pinned, places: file.places), problem: nil)
+  }
+
+  public static func save(_ state: ListWindowState, files: FileStore, path: String) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    do {
+      try files.write(try encoder.encode(File(v: version, open: state.open, pinned: state.pinned, places: state.places)), to: path)
+    } catch {
+      throw CouldNotWrite(description: "could not write \(path): \(error.localizedDescription)")
+    }
+  }
+}
+
+/// The list's window, as the driver uses it.
+@MainActor
+public protocol ListWindowSurface: AnyObject {
+  var isShown: Bool { get }
+  var topLeft: CGPoint { get }
+  var size: CGSize { get }
+  func apply(_ look: ListWindowLook)
+  /// Takes the size of what the list holds now.
+  func fit()
+  func move(topLeft: CGPoint)
+  /// Shows the list without making it the window that takes the keyboard.
+  func show()
+  func hide()
+}
+
+/// The menu bar item, as the driver uses it.
+@MainActor
+public protocol MenuBarItemSurface: AnyObject {
+  var looksPressed: Bool { get }
+  func setPressed(_ pressed: Bool)
+}
+
+/// Keeps the list's window and the menu bar item as the state says. `sync` may be called at any
+/// time and any number of times: it asks only for what is not already so.
+@MainActor
+public final class ListWindowDriver {
+  public struct World {
+    public var screens: @MainActor () -> ScreenArrangement
+    public var mouseIsDown: @MainActor () -> Bool
+    /// Runs its argument on the next turn of the main loop.
+    public var nextTurn: @MainActor (@escaping @MainActor () -> Void) -> Void
+    public var save: @MainActor (ListWindowState) throws -> Void
+    public var report: @MainActor (String) -> Void
+
+    public init(
+      screens: @escaping @MainActor () -> ScreenArrangement, mouseIsDown: @escaping @MainActor () -> Bool,
+      nextTurn: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void,
+      save: @escaping @MainActor (ListWindowState) throws -> Void, report: @escaping @MainActor (String) -> Void
+    ) {
+      self.screens = screens
+      self.mouseIsDown = mouseIsDown
+      self.nextTurn = nextTurn
+      self.save = save
+      self.report = report
+    }
+  }
+
+  public private(set) var state: ListWindowState
+  private let list: any ListWindowSurface
+  private let item: any MenuBarItemSurface
+  private let world: World
+  /// What the file holds, and a state whose write failed, which is not tried again until it changes.
+  private var saved: ListWindowState
+  private var refused: ListWindowState?
+  private var syncing = false
+
+  public init(state: ListWindowState, list: any ListWindowSurface, item: any MenuBarItemSurface, world: World) {
+    self.state = state
+    self.list = list
+    self.item = item
+    self.world = world
+    saved = state
+  }
+
+  public func itemPressed() {
+    state = reduce(state, .itemPressed)
+    sync()
+    // macOS puts the item back at rest when a press's action returns, so what is asked for inside
+    // the action is lost. It is asked for again once the press is over.
+    world.nextTurn { [weak self] in self?.sync() }
+  }
+
+  public func pinPressed() {
+    state = reduce(state, .pinPressed)
+    sync()
+  }
+
+  /// The list's window moved. Only a drag is the person putting the list somewhere; any other move
+  /// is put back by `sync`.
+  public func listMoved() {
+    guard state.open, world.mouseIsDown() else { return }
+    state = reduce(state, .moved(topLeft: list.topLeft, arrangement: world.screens().key))
+  }
+
+  public func sync() {
+    // Sizing or moving the list makes its window report back, which must not start this again.
+    guard !syncing else { return }
+    syncing = true
+    defer { syncing = false }
+    let pressed = menuBarItemLooksPressed(listOpen: state.open)
+    if item.looksPressed != pressed { item.setPressed(pressed) }
+    if state.open {
+      list.apply(.of(pinned: state.pinned))
+      if !list.isShown { list.fit() }
+      // A drag under way is never fought: the list is settled once the mouse is let go. A list not
+      // yet shown cannot be under a drag, and is placed before anybody sees it.
+      if !list.isShown || !world.mouseIsDown() { settle() }
+      if !list.isShown { list.show() }
+    } else if list.isShown {
+      list.hide()
+    }
+    if !world.mouseIsDown() { keep() }
+  }
+
+  /// Puts the list where it was last put for the screens now connected, wholly on a screen, and
+  /// remembers that place.
+  private func settle() {
+    let screens = world.screens()
+    let target = ListPlacement.topLeft(remembered: state.places[screens.key]?.point, list: list.size, screens: screens)
+    if list.topLeft != target { list.move(topLeft: target) }
+    state = reduce(state, .moved(topLeft: target, arrangement: screens.key))
+  }
+
+  private func keep() {
+    guard state != saved, state != refused else { return }
+    do {
+      try world.save(state)
+      saved = state
+      refused = nil
+    } catch {
+      refused = state
+      world.report("the list's place and pin were not kept: \(error)")
+    }
+  }
+}
+
+/// The list's window: no title bar and no close control, never the window that takes the keyboard,
+/// dragged by any part of it, and still there when another app is the active one.
+public final class FloatingListPanel: NSPanel, ListWindowSurface {
+  public init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = true
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    isMovableByWindowBackground = true
+  }
+
+  public override var canBecomeKey: Bool { ListWindowLook.takesKeyboard }
+  public override var canBecomeMain: Bool { ListWindowLook.takesKeyboard }
+
+  /// Called when the pin is pressed and let go.
+  public var onPin: (() -> Void)?
+  private var pressOnPin = false
+
+  /// Whether a mouse event is over the pin's box.
+  public func isOnPin(_ locationInWindow: CGPoint) -> Bool {
+    PinLook.frame(listWidth: frame.width).contains(CGPoint(x: locationInWindow.x, y: frame.height - locationInWindow.y))
+  }
+
+  // The pin is answered here, before the window hands the press to its views: a window that is
+  // never the key window gives its views a first click only if they ask for it, and a press that
+  // reached the views would also start dragging the list.
+  public override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown where isOnPin(event.locationInWindow):
+      pressOnPin = true
+    case .leftMouseDragged where pressOnPin:
+      break
+    case .leftMouseUp where pressOnPin:
+      pressOnPin = false
+      if isOnPin(event.locationInWindow) { onPin?() }
+    default:
+      super.sendEvent(event)
+    }
+  }
+
+  public var isShown: Bool { isVisible }
+  public var topLeft: CGPoint { CGPoint(x: frame.minX, y: frame.maxY) }
+  public var size: CGSize { frame.size }
+
+  public func apply(_ look: ListWindowLook) {
+    let level: NSWindow.Level = look.aboveOtherApps ? .floating : .normal
+    if self.level != level { self.level = level }
+    // Never a window of its own in full screen, and never one cycled to from the keyboard.
+    var behavior: NSWindow.CollectionBehavior = [.fullScreenNone, .ignoresCycle]
+    if look.onEverySpace { behavior.insert(.canJoinAllSpaces) }
+    if ListWindowLook.overFullScreenApps { behavior.insert(.fullScreenAuxiliary) }
+    if collectionBehavior != behavior { collectionBehavior = behavior }
+    let sharing: NSWindow.SharingType = ListWindowLook.shownInSharing ? .readOnly : .none
+    if sharingType != sharing { sharingType = sharing }
+  }
+
+  public func fit() {
+    guard let view = contentViewController?.view else { return }
+    view.layoutSubtreeIfNeeded()
+    setContentSize(view.fittingSize)
+  }
+
+  public func move(topLeft: CGPoint) {
+    setFrameTopLeftPoint(topLeft)
+  }
+
+  public func show() {
+    orderFrontRegardless()
+  }
+
+  public func hide() {
+    orderOut(nil)
+  }
+}

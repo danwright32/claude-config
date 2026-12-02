@@ -74,18 +74,113 @@ extension Picture {
     ListModel(heading: ListWords.headingAlone, columns: [], box: box, body: body, footNote: nil, menuBar: [0, 0, 0])
   }
 
-  // The design's list starts 32 down its frame and its heading's line of words is 13 tall, so its
-  // first row's line is at 65 under a heading with column labels, and at 64 under a heading alone.
+  // The design's list starts 32 down its frame and its heading line is as tall as the pin, 20, so
+  // its first row's line is at 72 under a heading with column labels, and at 71 under a heading alone.
   @Test(arguments: scales)
   func theLineUnderTheHeadingIsWhereTheSettledDesignDrawsIt(scale: Int) throws {
     // A column in the gap between the names and the first gauge, which only lines cross.
     let gap = 230 * scale
     let labeled = try list(fixture.listModel("normal"), scale: scale).marks(downColumn: gap, from: 2 * scale)
-    #expect(labeled.first == 33 * scale, "under a heading with column labels the first line is \(labeled.first ?? -1) pixels down at \(scale)x")
+    #expect(labeled.first == 40 * scale, "under a heading with column labels the first line is \(labeled.first ?? -1) pixels down at \(scale)x")
     let alone = try list(bare(body: .skeleton(rows: 1, foot: "")), scale: scale).marks(downColumn: gap, from: 2 * scale)
-    #expect(alone.first == 32 * scale, "under a heading alone the first line is \(alone.first ?? -1) pixels down at \(scale)x")
-    #expect(ListMetrics.firstLine(columnLabels: true) == 33)
-    #expect(ListMetrics.firstLine(columnLabels: false) == 32)
+    #expect(alone.first == 39 * scale, "under a heading alone the first line is \(alone.first ?? -1) pixels down at \(scale)x")
+    #expect(ListMetrics.firstLine(columnLabels: true) == 40)
+    #expect(ListMetrics.firstLine(columnLabels: false) == 39)
+  }
+
+  // MARK: the pin
+
+  private static let pinLeft = 470 - 17 - 24
+  private static let pinTop = 13
+
+  /// The list drawn twice, with its pin on and with it off.
+  private func pinPictures(_ model: ListModel, theme: Theme, scale: Int) throws -> (on: Picture, off: Picture) {
+    (try Picture.draw(FullListView(model: model, theme: theme, pinned: true), scale: scale),
+     try Picture.draw(FullListView(model: model, theme: theme, pinned: false), scale: scale))
+  }
+
+  // The design's pin is a box 24 by 20 whose right edge is the heading line's right end, 17 inside
+  // the list's edge, and whose top is the heading line's top, 13 under the list's. On, the box is
+  // filled, under its edge as a browser fills it; off, it is not: so the two pictures differ over
+  // the whole box and nowhere else.
+  @Test(arguments: ["normal", "loading", "empty"], scales)
+  func thePinIsABox24By20AtTheEndOfTheHeadingLineOfEveryList(scenario: String, scale: Int) throws {
+    for theme in Theme.allCases {
+      let drawn = try pinPictures(fixture.listModel(scenario), theme: theme, scale: scale)
+      #expect(drawn.on.width == 470 * scale)
+      #expect(drawn.on.height == drawn.off.height)
+      let differs = try #require(differing(drawn.on, drawn.off), "\(scenario) \(theme): the pin on and off are drawn the same at \(scale)x")
+      let left = Self.pinLeft * scale, top = Self.pinTop * scale
+      #expect(differs.left == left, "\(scenario) \(theme): the box starts \(differs.left) across at \(scale)x")
+      #expect(differs.right == left + 24 * scale - 1, "\(scenario) \(theme): the box ends \(differs.right) across at \(scale)x")
+      #expect(differs.top == top, "\(scenario) \(theme): the box starts \(differs.top) down at \(scale)x")
+      #expect(differs.bottom == top + 20 * scale - 1, "\(scenario) \(theme): the box ends \(differs.bottom) down at \(scale)x")
+      // The box has its edge on and off, and nothing of the pin is drawn past the box.
+      let background = drawn.on.color(4 * scale, 20 * scale)
+      for picture in [drawn.on, drawn.off] {
+        for (x, y) in [(left, top + 10 * scale), (left + 24 * scale - 1, top + 10 * scale), (left + 12 * scale, top), (left + 12 * scale, top + 20 * scale - 1)] {
+          #expect(Picture.drawnDifferently(picture.color(x, y), background), "\(scenario) \(theme): no edge at \(x), \(y) at \(scale)x")
+        }
+        #expect(!Picture.drawnDifferently(picture.color(left - 1, top + 10 * scale), background), "\(scenario) \(theme): something is drawn just left of the pin at \(scale)x")
+        #expect(!Picture.drawnDifferently(picture.color(left + 24 * scale, top + 10 * scale), background), "\(scenario) \(theme): something is drawn just right of the pin at \(scale)x")
+      }
+    }
+  }
+
+  /// The smallest box holding every pixel two pictures of one size draw differently.
+  private func differing(_ one: Picture, _ other: Picture) -> (left: Int, top: Int, right: Int, bottom: Int)? {
+    guard one.width == other.width, one.height == other.height else { return nil }
+    var found: (left: Int, top: Int, right: Int, bottom: Int)?
+    for y in 0..<one.height {
+      for x in 0..<one.width where Picture.drawnDifferently(one.color(x, y), other.color(x, y)) {
+        found = found.map { (min($0.left, x), min($0.top, y), max($0.right, x), max($0.bottom, y)) } ?? (x, y, x, y)
+      }
+    }
+    return found
+  }
+
+  // On, the pin is solid in the accent blue; off, it is a thin outline in the quiet control gray,
+  // so the two differ in shape as well as in color. The colors are the design's, read from the
+  // middle of the pin's own drawing, 14 by 14, 5 in from the box's left and 3 under its top.
+  @Test(arguments: Theme.allCases)
+  func thePinIsSolidBlueWhenOnAndAGrayOutlineWhenOff(theme: Theme) throws {
+    let scale = 2
+    let drawn = try pinPictures(fixture.listModel("normal"), theme: theme, scale: scale)
+    let columns = ((Self.pinLeft + 5) * scale)..<((Self.pinLeft + 19) * scale), rows = ((Self.pinTop + 3) * scale)..<((Self.pinTop + 17) * scale)
+    let blue: [UInt8] = theme == .dark ? [64, 156, 255] : [10, 98, 201]
+    let gray: [UInt8] = theme == .dark ? [180, 180, 186] : [92, 92, 98]
+    func count(_ picture: Picture, _ want: [UInt8]) -> Int {
+      var found = 0
+      for y in rows { for x in columns where !Picture.drawnDifferently(picture.color(x, y), want) { found += 1 } }
+      return found
+    }
+    let solid = count(drawn.on, blue), outline = count(drawn.off, gray)
+    #expect(solid > 60, "\(theme): only \(solid) pixels of the pin on are its blue")
+    #expect(count(drawn.off, blue) == 0, "\(theme): the pin off has blue in it")
+    #expect(count(drawn.on, gray) == 0, "\(theme): the pin on has the outline's gray in it")
+    #expect(outline > 8 && outline < solid, "\(theme): \(outline) pixels of the pin off are its gray, against \(solid) of the solid pin")
+    // The drawing stays inside its 14 by 14.
+    let inked = try #require(drawn.on.box(columns: (Self.pinLeft * scale)..<((Self.pinLeft + 24) * scale), rows: (Self.pinTop * scale)..<((Self.pinTop + 20) * scale)) { !Picture.drawnDifferently($0, blue) })
+    #expect(inked.left >= columns.lowerBound && inked.right < columns.upperBound && inked.top >= rows.lowerBound && inked.bottom < rows.upperBound)
+  }
+
+  // With no button column the pin lies over the end of the Fable column, so that label ends 30
+  // before its gauges and 6 before the pin, and 5 hr and Week still end where their gauges end.
+  @Test(arguments: scales)
+  func theFableLabelEndsBeforeThePinAndTheOtherLabelsEndWhereTheirGaugesDo(scale: Int) throws {
+    let picture = try list(fixture.listModel("normal"), scale: scale)
+    let rows = (Self.pinTop * scale)..<((Self.pinTop + 14) * scale)
+    // Each label's letters, looked for across its own column of gauges; the pin's box is left out.
+    func letters(endingAt right: Int) throws -> Int {
+      let columns = ((right - 66) * scale)..<(min(right, Self.pinLeft) * scale)
+      return try #require(picture.box(columns: columns, rows: rows) { $0[0] > 120 }, "no label was drawn before \(right) at \(scale)x").right
+    }
+    let fable = Double(try letters(endingAt: 453) + 1) / Double(scale)
+    #expect(fable <= 423 && fable >= 420, "the Fable label ends \(fable) across at \(scale)x, and the design's ends 423, 30 before its gauges and 6 before the pin")
+    for right in [301, 377] {
+      let ends = Double(try letters(endingAt: right) + 1) / Double(scale)
+      #expect(ends <= Double(right) && ends >= Double(right) - 3, "the label over the gauges ending \(right) ends \(ends) across at \(scale)x")
+    }
   }
 
   /// Where the box under the heading starts under the list's top edge and how tall it is drawn, in
@@ -104,7 +199,7 @@ extension Picture {
   // 16.8 apart (12 point text at 1.4): 32.8 tall with one line, 66.4 with three. The app's box is held
   // to within half a point of that, the nearest a picture at one pixel a point can show, so the row
   // under a box starts where the design's does. Both of the design's boxes start where a first row
-  // would, 65 down the frame, and take three lines.
+  // would, 72 down the frame, and take three lines.
   @Test(arguments: scales)
   func aProblemBoxIsTheHeightTheSettledDesignGivesThatManyLines(scale: Int) throws {
     let rows = try fixture.listModel("noreader").body
@@ -112,7 +207,7 @@ extension Picture {
     #expect(abs(oneLine.height - 32.8) <= 0.5, "a one line box is \(oneLine.height) tall at \(scale)x, and the design's is 32.8")
     for scenario in ["noreader", "stopped"] {
       let drawn = try box(fixture.listModel(scenario), scale: scale)
-      #expect(drawn.top == 33, "\(scenario): the box starts \(drawn.top) under the list's top edge at \(scale)x")
+      #expect(drawn.top == 40, "\(scenario): the box starts \(drawn.top) under the list's top edge at \(scale)x")
       let lines = ((drawn.height - 16) / 16.8).rounded()
       #expect(lines == 3, "\(scenario): the box takes \(Int(lines)) lines at \(scale)x, and the design's takes 3")
       #expect(abs(drawn.height - 66.39) <= 0.5, "\(scenario): the box is \(drawn.height) tall at \(scale)x, and the design's is 66.39")
@@ -145,7 +240,8 @@ extension Picture {
     let picture = try list(oneRow(RowModel(id: "0", name: "Studio", inUse: false, stale: false, words: .lastSeen("Nov 20"), gauges: gauges)), scale: scale)
     let under = Double(ListMetrics.firstLine(columnLabels: true))
     // The column labels, 5 hr, Week and Fable, hang nothing under their line; the heading's comma does.
-    let heading = try standsOn(picture, columns: ((17 + 218) * scale)..<(453 * scale), rows: (4 * scale)..<(Int(under) * scale), scale: scale)
+    // The band stops before the pin, whose box is taller than the labels.
+    let heading = try standsOn(picture, columns: ((17 + 218) * scale)..<(Self.pinLeft * scale), rows: (4 * scale)..<(Int(under) * scale), scale: scale)
     #expect(heading == 24, "the heading stands \(heading) under the list's top edge at \(scale)x, and the design's 24")
     let name = try standsOn(picture, columns: (17 * scale)..<((17 + 44) * scale), rows: rowBand(scale: scale), scale: scale) - under
     #expect(name == 23, "the name stands \(name) under its row's line at \(scale)x, and the design's 23")
@@ -253,8 +349,9 @@ extension Picture {
   }
 
   // Read from the design: the empty list's title, then a sentence of 11 point words in lines 15.4
-  // apart. The sentence's two lines of letters stand 71 and 86 points under the list's top edge, and
-  // the two lines are 30.78 tall, so what comes under an empty list starts 95.78 under the top.
+  // apart. Under a heading line as tall as the pin, the sentence's two lines of letters stand 78 and
+  // 93 points under the list's top edge, and the two lines are 30.78 tall, so what comes under an
+  // empty list starts 102.78 under the top.
   @Test(arguments: scales)
   func theEmptyListsSentenceStandsOnTheSettledDesignsLinesAndIsItsHeight(scale: Int) throws {
     // Words that hang nothing under their line, and a foot note, whose line shows where the sentence ends.
@@ -262,14 +359,14 @@ extension Picture {
       heading: ListWords.headingAlone, columns: [], box: nil, body: .empty(title: "NONE", text: "HALT\nHALT"), footNote: "NOTE", menuBar: [0, 0, 0])
     let picture = try list(model, scale: scale)
     let words = (17 * scale)..<(300 * scale)
-    let first = try standsOn(picture, columns: words, rows: (58 * scale)..<(74 * scale), scale: scale)
-    let second = try standsOn(picture, columns: words, rows: (75 * scale)..<(91 * scale), scale: scale)
-    #expect(first == 71, "the sentence's first line stands \(first) under the list's top edge at \(scale)x, and the design's 71")
-    #expect(second == 86, "the sentence's second line stands \(second) under the list's top edge at \(scale)x, and the design's 86")
+    let first = try standsOn(picture, columns: words, rows: (65 * scale)..<(81 * scale), scale: scale)
+    let second = try standsOn(picture, columns: words, rows: (82 * scale)..<(98 * scale), scale: scale)
+    #expect(first == 78, "the sentence's first line stands \(first) under the list's top edge at \(scale)x, and the design's 78")
+    #expect(second == 93, "the sentence's second line stands \(second) under the list's top edge at \(scale)x, and the design's 93")
     // A column right of every word, which only the foot note's line crosses.
     let line = try #require(picture.marks(downColumn: 400 * scale, from: 2 * scale).first, "no line was drawn under the empty list at \(scale)x")
     let under = Double(line) / Double(scale)
-    #expect(abs(under - 95.78) <= 0.5, "what is under the empty list starts \(under) under the list's top edge at \(scale)x, and the design's 95.78")
+    #expect(abs(under - 102.78) <= 0.5, "what is under the empty list starts \(under) under the list's top edge at \(scale)x, and the design's 102.78")
   }
 
   /// Text sizes and line heights the design uses, with where its browser stands each line of letters
