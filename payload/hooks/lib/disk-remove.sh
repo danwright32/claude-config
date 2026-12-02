@@ -108,6 +108,7 @@ HOOKS="${LIB%/*}"
 . "$LIB/disk-clean-predicates.sh" || { echo "disk-remove: lib/disk-clean-predicates.sh is missing beside it, so it removed nothing."; exit 2; }
 . "$LIB/disk-clean-record.sh" || { echo "disk-remove: lib/disk-clean-record.sh is missing beside it, so it removed nothing."; exit 2; }
 . "$LIB/disk-clean-units.sh" || { echo "disk-remove: lib/disk-clean-units.sh is missing beside it, so it removed nothing."; exit 2; }
+. "$LIB/pid-lock.sh" || { echo "disk-remove: lib/pid-lock.sh is missing beside it, so it removed nothing."; exit 2; }
 
 refuse() { # <exit code> <reason>
   local code="$1"; shift
@@ -423,12 +424,16 @@ path_checks() { # <target> [<category> <method>]
 
 # ---------- the lock: one run at a time ----------
 take_lock() {
-  local holder
+  local holder alive=0
   LOCK="$STATE/remove.lock"
   if ln -s "$$" "$LOCK" 2>/dev/null; then LOCK_HELD=1; return 0; fi
   holder="$(readlink "$LOCK" 2>/dev/null)"
   case "$holder" in ''|*[!0-9]*) refuse 75 "its lock $LOCK is held but names no process, so it removed nothing; if no disk-remove is running, remove that file." ;; esac
-  kill -0 "$holder" 2>/dev/null && refuse 75 "another disk-remove run (pid $holder) is removing things now, so this one removed nothing."
+  # Taken over only on the shell's word that the holder has gone (lib/pid-lock.sh): a kill -0 refused
+  # rather than answered is a holder that may still be removing things (claude-config#3601).
+  pid_running "$holder" || alive=$?
+  [ "$alive" -ne 0 ] || refuse 75 "another disk-remove run (pid $holder) is removing things now, so this one removed nothing."
+  [ "$alive" -eq 1 ] || refuse 75 "its lock $LOCK is held by process $holder, and whether that process is still running could not be told (kill -0 $holder was refused rather than answered), which is not the same as it having gone, so this run removed nothing. Remove that file once ps -p $holder shows no disk-remove run there."
   # Taking over is a rename, never rm then ln: two runs can both see the dead holder, and an rm by
   # the slower one would delete the lock the faster one had just taken. Whoever renames away a link
   # that no longer names the dead holder has moved a live run's lock, so puts it back and refuses.
