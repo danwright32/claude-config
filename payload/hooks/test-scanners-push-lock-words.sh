@@ -144,6 +144,11 @@ else
     *'an error or nothing'*'could not look'*'leave the lock'*) said=1 ;;
     *) said="" ;;
   esac
+  # The row below passes on a search that finds nothing, so the same search is first shown to
+  # find the plain form in a sentence that holds it.
+  grep -q 'ps -p 1 ' <<< "delete the lock once  ps -p 1  shows no scanners-before-push.sh there" \
+    && check "(fixture) the search for the plain ps finds it in a sentence that gives it" ok \
+    || check "(fixture) the search for the plain ps finds it in a sentence that gives it" "the search did not find the plain form in its own example"
   [ -n "$said" ] && ! grep -q 'ps -p 1 ' <<< "$OUT" \
     && check "(words) and the step gives the ps that prints the whole command line, and says an error or an empty answer leaves the lock where it is" ok \
     || check "(words) and the step gives the ps that prints the whole command line, and says an error or an empty answer leaves the lock where it is" "out=$OUT"
