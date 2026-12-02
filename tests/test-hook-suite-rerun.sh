@@ -827,7 +827,10 @@ rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2
       # A removal by another takeover frees the lock for a run, which can take it at once, so the
       # two are made as one move: a takeover that lets go of its folder before its rm is caught
       # only by both falling between two of its steps.
-      elif [ -e "$O" ]; then command rm -f "$L" "$O"; rmdir "$L.break"; printf '%s\n' "$$" > "$L"; echo removed-by-the-folder-holder >> "$RRT/sched.moves"
+      elif [ -e "$O" ]; then
+        # The folder is the other takeover's until this move, so it must still be there for it.
+        [ -d "$L.break" ] || echo folder-lost
+        command rm -f "$L" "$O"; rmdir "$L.break" 2>/dev/null; printf '%s\n' "$$" > "$L"; echo removed-by-the-folder-holder >> "$RRT/sched.moves"
       # An empty lock under this takeover's own folder is one no other run may touch.
       elif [ ! -d "$L.break" ]; then command rm -f "$L"; printf '%s\n' "$$" > "$L"; echo removed-by-a-takeover >> "$RRT/sched.moves"; fi
     }
@@ -835,6 +838,8 @@ rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2
     trap rr14_move DEBUG
     hook_record_lock_drop_empty
     trap - DEBUG
+    # Another takeover that has not yet made its removal still holds its folder.
+    if [ -e "$O" ] && [ ! -d "$L.break" ]; then echo folder-lost; fi
   )
 }
 rm -f "$RRT/sched.steps"
@@ -852,13 +857,14 @@ rr14_every=$(( (1 << rr14_steps) - 1 ))
 rr14_drop_sched "$rr14_every" empty; rr14_eall=gone
 if [ -e "$RRT/sched.lock" ]; then rr14_eall=still-empty; [ ! -s "$RRT/sched.lock" ] || rr14_eall=taken-since; fi
 check "(fixture) and with a move asked before every step the empty lock is out of the way too" "[ '$rr14_eall' != still-empty ]" "$rr14_eall"
-rr14_bad=""; rr14_unheld=""
+rr14_bad=""; rr14_unheld=""; rr14_lost=""
 for rr14_from in held empty folder; do
   rr14_s=0
   while [ "$rr14_s" -le "$rr14_every" ]; do
     rr14_got="$(rr14_drop_sched "$rr14_s" "$rr14_from")"
     case "$rr14_got" in *bad*) rr14_bad="$rr14_bad $rr14_from:$rr14_s" ;; esac
     case "$rr14_got" in *unheld*) rr14_unheld="$rr14_unheld $rr14_from:$rr14_s" ;; esac
+    case "$rr14_got" in *folder-lost*) rr14_lost="$rr14_lost $rr14_from:$rr14_s" ;; esac
     rr14_s=$(( rr14_s + 1 ))
   done
 done
@@ -868,6 +874,8 @@ check "#3601 the takeover of an empty record lock removes no lock a run holds, w
   "[ -z '$rr14_bad' ]" "schedules (the start, then the moves as a bit mask) in which a lock holding a number was removed:$rr14_bad"
 check "#3601 and it removes nothing while another takeover holds the takeover folder" \
   "[ -z '$rr14_unheld' ]" "schedules (the start, then the moves as a bit mask) in which its rm ran while another takeover held the folder:$rr14_unheld"
+check "#3601 and the takeover folder another takeover holds is still there for it afterwards" \
+  "[ -z '$rr14_lost' ]" "schedules (the start, then the moves as a bit mask) in which the folder another takeover held was gone before that takeover let go of it:$rr14_lost"
 rm -rf "$RRT/sched.lock" "$RRT/sched.lock.break" "$RRT/sched.other" "$RRT/sched.moves" "$RRT/sched.steps"
 
 # A holder that could not be read keeps the lock: pid 1 with ps refused, as in case 13.
