@@ -6602,7 +6602,16 @@ that only wrote a marker (one run of each shape). `python3 -i quiet.py < posts.p
 on its input once the script ends, as it does after code given by `-c` or a module given by
 `-m`: with `-i` among Python's own option letters, what the command is fed (a file, a pipe, a
 here string, a heredoc) is now read as the gate reads the input of a `python3` given no script,
-and input it cannot read is refused as unread. `node -i -e CODE` and `perl -d -e CODE` run
+and input it cannot read is refused as unread. Where nothing feeds the command, the line is not
+taken for its input, so an endpoint the line only mentions (in a comment, in an `echo` beside
+it) refuses nothing. That holds only where nothing around the command hands it a pipe or a file,
+it is not a line of a script on disk, and the line holds none of `<`, `|`, `>(`, `coproc`, a copy
+of another descriptor onto the input (`0>&3`), zsh's `sysopen`, or the name of a program found to
+type into the terminal of a program it started (`zpty`, `screen`): the list is `SH_MAY_FEED`,
+and it holds what was found so far. `python3 -i` ran a line typed by zsh's `zpty` (measured
+2026-12-01) and by `screen -p 0 -X stuff` (screen 4.00.03, measured 2026-12-02). Any other
+program that types into a terminal is not read (tmux, kitty, wezterm, zellij and dtach were not
+installed to measure; claude-config#4049). `node -i -e CODE` and `perl -d -e CODE` run
 their input the same way and are read the same way (`input_after_code` in
 `lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,
 one for each filter of its comma separated list, and `PYTHONSTARTUP` names a file `python3 -i`
@@ -6643,7 +6652,9 @@ read for every file it matches, since zsh feeds the program each one in turn (`b
 ran both files the pattern names; bash stops at more than one match). A pattern glued to the
 `<` (`bash <pos*.sh`, `bash 0<-?.sh`) is read as one written apart from it is (`pattern_bare`),
 with or without a dash: only after a `<` or `0<` of the input, and never a pattern in quotes,
-which the shell hands on as written. Not covered, each measured on
+which the shell hands on as written. A pattern glued to the `<` straight after another
+redirection (`bash 2>&1<pos*.sh`) is not read, on main either: bash 3.2 ran the one match
+(measured 2026-12-01) and zsh stops with a parse error. Not covered, each measured on
 2026-11-25 as run and as allowed where the file posts: `sitecustomize.py` and
 `usercustomize.py` in a folder `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`),
 `BASH_ENV`, `ENV` for a shell given `-i`, and `.zshenv` in the folder `ZDOTDIR` names

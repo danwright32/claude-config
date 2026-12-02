@@ -1176,6 +1176,45 @@ h_run "echo https://slack.com/api/chat.postMessage | perl -d -e 1"
 refused "#3600 an endpoint piped to perl given -d and code is still refused"
 h_run "python3 -i # https://slack.com/api/chat.postMessage"
 refused "#3600 python3 given -i and nothing to run, which reads its input for its script, is refused as it was"
+# A program can type into the terminal of a program it started, with no redirection and no pipe on
+# the line. A line that names one found to do so is read as before, as what the program given -i
+# is fed. Measured with stand ins that only write a marker file (Python 3.14.4): python3 -i ran the
+# line zsh 5.9's zpty typed (2026-12-01) and the line screen 4.00.03 typed with `-p 0 -X stuff`
+# (2026-12-02). The gate allowed both lines at 35b5f4307, as main does.
+h_run "zmodload zsh/zpty; zpty w python3 -i quiet.py; zpty -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+refused "#3600 code naming an endpoint that zpty types to a script given -i it started is refused"
+h_run "zmodload zsh/zpty; zpty w python3 -i quiet.py; zpty -w w 'print(1)'"
+allowed "#3600 the same where the typed code names no endpoint passes"
+h_run "zmodload zsh/zpty; zpty w python3 -i -c 'print(1)'; zpty -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+refused "#3600 the same typed to code given by -c after -i is refused"
+h_run "zmodload zsh/zpty; zpty w node -i -e 1; zpty -w w 'fetch(\"https://slack.com/api/chat.postMessage\", {method: \"POST\"})'"
+refused "#3600 code naming an endpoint that zpty types to node given -i and code is refused"
+h_run "zmodload zsh/zpty; zpty w node -i -e 1; zpty -w w 'console.log(1)'"
+allowed "#3600 the same typed to node where the code names no endpoint passes"
+h_run "zmodload zsh/zpty; zpty w perl -d -e 1; zpty -w w 'system(\"curl -d text=hi https://slack.com/api/chat.postMessage\")'"
+refused "#3600 code naming an endpoint that zpty types to perl given -d and code is refused"
+h_run "screen -dmS s3600 python3 -i quiet.py; screen -S s3600 -p 0 -X stuff 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+refused "#3600 code naming an endpoint that screen types to a script given -i it started is refused"
+h_run "screen -dmS s3600 python3 -i quiet.py; screen -S s3600 -p 0 -X stuff 'print(1)'"
+allowed "#3600 the same typed by screen where the code names no endpoint passes"
+# The input copied from another descriptor with 0>&, which holds no < (zsh opens one with sysopen,
+# with no redirection at all), is read as 0<& is above.
+h_run "python3 -i quiet.py 0>&3 # https://slack.com/api/chat.postMessage"
+refused "#3600 a script given -i whose input is copied from another descriptor with 0>& is refused where the line names an endpoint"
+h_run "python3 -i quiet.py 0>&3"
+allowed "#3600 the same where the line names no endpoint passes"
+h_run "exec 0>&3; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+refused "#3600 the same where exec copies the descriptor onto the shell's own input is refused"
+h_run "python3 -i quiet.py 0>&- # https://slack.com/api/chat.postMessage"
+allowed "#3600 a script given -i whose input is closed with 0>&- is fed nothing, and passes"
+h_run "python3 -i quiet.py 10>&3 # https://slack.com/api/chat.postMessage"
+allowed "#3600 descriptor 10 copied from another is not the input, and passes"
+h_run "python3 -i quiet.py 2>&1 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the errors copied onto the output are not the input, and pass"
+h_run "zmodload zsh/system; sysopen -r -u 0 posts.py; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+refused "#3600 a script given -i after zsh's sysopen, which can open a file as the shell's input, is refused where the line names an endpoint"
+h_run "zmodload zsh/system; sysopen -r -u 0 calmstart3600.py; python3 -i quiet.py"
+allowed "#3600 the same where the line names no endpoint passes"
 # A line of a script on disk is read as before too: its commands read what the command that runs
 # the script is fed, which the line does not show.
 printf '%s\n' 'python3 -i quiet.py # see https://slack.com/api/chat.postMessage' > "$H/runinote3600.sh"

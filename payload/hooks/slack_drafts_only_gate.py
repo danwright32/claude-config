@@ -1616,8 +1616,12 @@ SH_GLUED_INPUT = re.compile(r"(?<!<)<(?![<(&>\s])")
 # The redirections that give a command its input (Judge.input_redirs).
 SH_INPUT_OP = re.compile(r"0?(<<<|<<-|<<|<>|<&|<)")
 # What a line must hold for any of its text to reach a command's input: a redirection of the input,
-# a pipe, a process substitution or a coprocess (Judge.nothing_fed).
-SH_MAY_FEED = re.compile(r"[<|]|>\(|\bcoproc\b")
+# a pipe, a process substitution, a coprocess, zsh's sysopen (which opens a file on a descriptor
+# with no redirection at all), the name of a program found to type into the terminal of a program
+# it started (zpty, screen), or the input copied from another descriptor with `0>&` (`0>&-` closes
+# it and feeds nothing). A list of what was found, so any other program that types into a terminal
+# is not read (Judge.nothing_fed).
+SH_MAY_FEED = re.compile(r"[<|]|>\(|\b(?:coproc|sysopen|zpty|screen)\b|(?<!\d)0>&(?!\s*-)")
 # The programs whose output is exactly their words or the files they name (Judge.sh_prints).
 SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 # A directory the resolver does not know (claude-config#2465): where a command runs when that is not
@@ -2711,7 +2715,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         """Whether nothing the line writes can reach this command's input (claude-config#3600):
         what is around it hands it no pipe or file (held_input), it is not after a pipe or inside
         a process substitution, and neither it nor the line it is in holds an input redirection,
-        a pipe, a process substitution or a coprocess anywhere (SH_MAY_FEED). The line is then
+        a pipe, a process substitution, a coprocess or anything else SH_MAY_FEED lists. The line is then
         not what a program that goes on to run its input is fed (fed), so an endpoint the line
         only mentions, in a comment or in another command, is no script that program runs. Any
         doubt answers no, and the line is read as what feeds it, as it was: so does a line of
