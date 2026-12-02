@@ -7204,6 +7204,191 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   leaves: a card that still holds another mod's step when the session records its own last step
   does not empty then, and asks nothing when that mod later takes its step off.
 
+## Bigger version guard (#4178), offers built 2026-12-02
+
+Before a job that changes files starts, the session works out the best that job could
+realistically be (its ceiling) and shows Dan two versions: the one he asked for and a bigger one.
+This is the first built part, `payload/mods/bigger-version/`: the tool an offer is made through,
+the picker Dan chooses in, and the records. It holds and refuses no edit. The guard at the first
+change, claims, exemptions, results and reviews are later phases of the same milestone.
+
+- **One tool, `mcp__bigger-version__offer`, fields in the order they are to be thought.** The
+  two labels; the version asked for (what, size as files and lines, risk, removes as a list,
+  recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
+  then whether that was measured or estimated, then what it promises, with a number, its unit and
+  its direction where there is one); then the reason, and last which version is recommended. The
+  recommendation is written after what it rests on. A third shape, `noBigger`, carries why the
+  version asked for is already at its ceiling, and no recommendation, since there is nothing to
+  choose between. The schema marks only the three fields every offer carries as required, on
+  purpose: the mod refuses every other missing field itself, in words that name the field, and
+  writes a `refused` line the reviews can count. Seen on Claude Code 2.1.334: an offer with no
+  `bigger.ceilingBasis` reached the hook and was refused in the mod's words.
+- **What is refused, every fault named at once.** A field missing or holding only spaces; a label
+  outside its list, in another case or with a space after it; a size that is not two whole
+  numbers written as numbers; a reason, a ceiling basis or a no bigger version basis that does
+  not begin with a word, is one word, or says nothing but its own label and filler; a promised
+  number without its unit and direction; a field the offer has no place for, so nothing a
+  session sent is dropped quietly; a line break in a field, since each fact is one line of the
+  picker; any character Dan could not see and any markup a surface would hide (mod-kit's
+  `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
+  `askFault` would refuse, naming the fields that run past one row. All of it is refused before
+  anything is stored.
+- **The two labels are fixed lists**, kind of work (number goal, new feature, bug fix, visual
+  design, upkeep) and what it is for (customer screen, internal tool screen, alert or automated
+  message, background job, config and tooling, integration or data). They are constants in
+  `hooks/offer.ts`, the schema's enums are built from them, and every decisions line carries
+  both, so picks can be counted per pairing.
+- **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
+  is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
+  answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
+  `bigger-version:<id>`. At the ask the hook reads the stored offer again, words the picker from
+  it, and refuses a call whose questions are not that picker to the character (another wording,
+  a description on an answer, a preview, a second question) or that sends any field beside the
+  questions and the metadata; a refusal hands back the right call. The hook then sends its own
+  picker object on, never the session's. After the answer it checks that the dialog answered for
+  the words it sent, that the offer is still pending and that its fields did not change while
+  the dialog was open, and only then writes the pick and reads it back. So the words Dan read
+  are the fields on record, or no pick is recorded and a line says why.
+- **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
+  are refused before he is asked. A dialog that closed by itself and an empty answer record
+  nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
+  `typedAnswer` says so to him, the session answers what he said, and asks the same picker again.
+  An offer already answered is never asked again. A pick is `asked`, `bigger` or
+  `none-bigger-confirmed`, written with which version was recommended. On an offer of no bigger
+  version the second answer, "Look for a bigger version", is his refusal of the claim: the offer
+  is closed as `declined`, a state of its own and never a pick, so no later phase can read it as
+  permission to build.
+- **Records.** `~/.claude-bigger-version/decisions.jsonl` (`offered`, `picked`, `declined`) is
+  never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
+  whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
+  nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
+  line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
+  `at`, `session` and `headless`, which is null where no session start has said, a different
+  fact from false. `CLAUDE_BIGGER_VERSION_DIR` moves all three; a value that is not an absolute
+  path is refused, never resolved against the engine's folder and never replaced by the real
+  one. A feature reads a file back with `readRecords`, which hands over every line as it was
+  written, counts a line that is not one JSON object, and throws when the file cannot be read or
+  comes back cut short. `tests/test-bigger-version-records.sh` runs every shell call against a
+  real `/bin/sh` and measures where the lines land, with the variable set, unset and wrong.
+- **Its own failure.** When the mod fails (the store cannot be read or does not keep a write, a
+  record cannot be written, the tool cannot be registered, the rotation fails) the call goes
+  ahead, the error is kept, and one line says what failed and what that means, through
+  `$.ui.log`, every time it happens and never once a session (#4178: "the call goes ahead with a
+  visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
+  was sent and its answer is not recorded; the session is told so in the dialog's own result. A
+  hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
+
+### What a 24 row window shows of the picker
+
+Measured on Claude Code 2.1.334, in a real interactive session on a scripted stand-in model, in a
+terminal of 80 columns by 24 rows (what Apple Terminal's Basic profile opens at), on 2026-12-02.
+
+- The dialog's own rows are 10: a blank row, a rule, the chip, a blank row, then under the
+  question a blank row, "Type something.", a rule, "Chat about this", a blank row (or the count
+  of lines above) and the row of keys. That leaves 14 rows for the question and the answers.
+- Each question row is drawn behind a bar, wrapped at 76 columns, and a wrapped row loses its
+  indent. mod-kit's `rowsAt` counted the rows of the fixture's question as the dialog drew them.
+- An answer's description cannot carry the facts: a line break in a description is drawn as a
+  replacement mark and the lines run together. An answer's `preview` draws a side box 42 columns
+  wide that a 24 row window clips ("3 lines hidden"), and it replaces "Type something." with
+  notes. So the facts stand in the question, one to a line, and the answers have no description.
+- Two versions are at least 16 lines, so the picker is 28 rows at the least and 32 at the most
+  (the shared cap of 20 question rows). It never fits 24 rows. The window cuts it from the top
+  and nothing goes to the scrollback: the first 4 rows of the dialog and the first 0 to 4 rows
+  of the question are above the top edge. Page Up brings the top into view, and the answers
+  then leave the bottom edge.
+- What is hidden first is the line holding the two labels, then the start of the version Dan
+  asked for, which is the part he knows already. The bigger version, the recommendation and the
+  answers stay in view. The mod records the count on every `offered` line (`rows`, with
+  `hidden` for a 24 row window).
+
+The fixture's picker is 31 rows (19 of question, 2 answers, 10 of the dialog), so 7 are hidden:
+the 4 above the question and its first 3 lines. The dialog's own count read 5, two fewer than the
+rows above the edge. As drawn, the 24 rows of the window, with the bar before each question row
+and the rule on row 21 left out here:
+
+```
+ 1   Risk: a stale figure for up to ten minutes
+ 2   Removes: nothing
+ 3   New recurring cost: none
+ 4   Safety controls: none touched
+ 5 Bigger: Precompute the report nightly and serve it from a table.
+ 6   Size: 7 files, about 420 lines
+ 7   Risk: a failed nightly run leaves yesterday's figures
+ 8   Removes: the live query path; the date range filter beyond 90 days
+ 9   New recurring cost: one scheduled job a night
+10   Safety controls: none touched
+11   Ceiling, measured: the page spends 3.1 of its 3.4 seconds in the query,
+12 timed over 20 loads
+13   Promises: the page loads in 0.4 seconds (target 0.4 seconds, lower is
+14 better)
+15 Recommended: Bigger. The cache only hides the slow query, and the nightly
+16 table removes it.
+17
+18 > 1. As asked
+19   2. Bigger (Recommended)
+20   3. Type something.
+21 (a rule)
+22   4. Chat about this
+23  (up arrow) 5 more lines
+24 Enter to select, up and down to navigate, Esc to cancel
+```
+
+In the same session the 13 question lines in view matched the stored fields character for
+character, choosing the second answer wrote one `picked` line with both labels, and every file
+landed in the folder the variable named, with none made under the session's home.
+
+### How a later part is added
+
+The later phases are built several at once (Dan, 2026-12-02), so each adds a file of its own and
+edits as little as it can of anybody else's.
+
+- **One module and one test file a feature.** The offer is `hooks/offer.ts` and
+  `tests/offer.test.ts`. A feature's module exports one function that takes `on` and `tool`. It
+  registers the feature's own hooks on `on`, and hands `tool` each tool it offers.
+- **`hooks/register.ts` is the list.** A new feature adds its import and one line,
+  `<feature>(on, tool)`, and nothing else. The same file holds the mod's one session start hook,
+  which registers every tool handed over, at a headless start too, and says so to Dan when one
+  cannot be registered. A feature with work of its own at a session start adds one call there,
+  under the record files' call, as a function that never throws.
+- **`hooks/records.ts` is the only way to the three files.** `event` writes an events line,
+  `logged` a line of another file, `readRecords` reads one back, and `failed` keeps and says the
+  mod's own failure. A new kind of line needs no change there. A new file or a change to what
+  every line carries does, and so does a new format version.
+- **`hooks/feature.ts`** holds the names the mod is said by and what a feature's function is
+  handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
+- **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
+  switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
+
+Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
+2.1.334, with the engine naming the rule:
+
+- `on` is called where it stands or passed to a function of the mod's own, and what that
+  function gives back cannot be kept. So a feature cannot be an object in a list whose hooks a
+  loop registers, and the list is a list of calls.
+- The mod has one hook without a matcher for an event ("registered twice without a matcher").
+  So the session start is register.ts's alone, and two features that each need another event
+  with no matcher (the prompt, the turn's end) share one hook for it. Two hooks on the same tool
+  with a matcher loaded and ran.
+- Past an import, `$` is followed only into a function declaration. So everything in
+  records.ts that takes `$` is written `function`, never a const, and `$` cannot be handed to a
+  function taken from a list, which is why a feature's start is a call written out by name.
+- A reference handed to `$.state` or `$.store` spells its plugin and key as string literals in
+  the file that uses it.
+
+### What this part does not do
+
+- It refuses no write to the mod's store file by a session; that refusal holds an edit, and comes
+  with the guard at the first change.
+- It does not judge whether the version asked for was written fairly, whether a ceiling labeled
+  measured was measured well, or whether a safety control is loosened: the picker shows the
+  safety controls line and Dan reads it.
+- Picker manners writes a question that names an issue onto that issue's Open questions, and it
+  hears this picker like any other, so an offer whose text names an issue number is written
+  there whole with his answer. Whether this picker should be left out of that is not decided.
+- An old offer is never removed from the store. How long one lives is decided with the claims
+  that read it.
+
 ## Not design decisions
 
 The rounds were HTML pages standing in for a terminal. The browser window, the font and the exact

@@ -13610,6 +13610,58 @@ the kernel does not show.
 #1563, #1749, #1818, #3770, #3817, #3843
 
 </td></tr>
+<tr><td>
+
+`bigger-version`
+
+</td><td>
+
+Takes an offer of two versions of a job before it starts, through its own tool
+`mcp__bigger-version__offer`: the version Dan asked for and a bigger one, the best the job could
+realistically be. The fields are written evidence first: the kind of work (number goal, new
+feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
+alert or automated message, background job, config and tooling, integration or data), each from
+its fixed list; each version's size as files and lines, its risk, what it removes, any new
+recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
+whether that was measured or estimated, and what it promises; then the reason, and last which
+version is recommended. A third shape, no bigger version, carries why the version asked for is
+already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
+missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
+is one word, does not begin with a word or only repeats its label, a field the offer has no place
+for, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than a picker may be (mod-kit's `askFault`). Nothing of a refused offer is stored.
+An accepted offer is stored pending in the mod's store under its own call's id, and the answer
+hands the session the exact AskUserQuestion call to make, under `metadata.source`
+`bigger-version:<id>`. The mod words that picker itself from the stored offer, one fact to a line
+with what a version removes and its new recurring cost each on a line of their own, and under its
+source refuses any other wording, a description on an answer, a second question, a field sent
+beside the questions, answers already filled in, a subagent's picker, and an offer already
+answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
+records a pick: it is written onto the offer with which version was recommended, read back from
+the store, and one `picked` line goes to `decisions.jsonl` with both labels, the label he chose
+and the question he read. An answer he types is said to him through mod-kit and answered by the
+session, which then asks the same picker again; a dialog that closed by itself or was answered
+with nothing records nothing. On an offer of no bigger version, "Look for a bigger version"
+closes the offer with no pick. The records are kept in `~/.claude-bigger-version/`
+(`CLAUDE_BIGGER_VERSION_DIR` moves all three files, and a value that is not an absolute path is
+refused, never resolved): `decisions.jsonl`, never rotated; `events.jsonl` (loaded, an offer
+refused, a picker refused or left unanswered), moved aside whole into `rotated/` at a session
+start once it is over 4 MiB; and `errors.jsonl`, written by a call of its own. Every line carries
+a format version and whether the session was headless. The mod holds and refuses no edit. When
+it fails itself (its store unreadable, a record that cannot be written) the call goes ahead and a
+line says so to Dan every time, never once a session. Measured on Claude Code 2.1.334 in a window
+of 80 columns by 24 rows: the dialog's own rows are 10, so a picker of two versions, 28 to 32
+rows, never fits whole. The window cuts it from the top: the chip, the line of labels and up to
+four rows of the version asked for are above the top edge, the dialog says how many lines are
+above, and the bigger version, the recommendation and the answers stay in view.
+`tests/test-bigger-version-records.sh` runs the two shell calls against a real shell and checks
+where the writes land.
+
+</td><td>
+
+#4178
+
+</td></tr>
 </tbody>
 </table>
 

@@ -1,0 +1,759 @@
+import { expect } from 'claude-code/testing'
+import type { Register } from 'claude-code'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+import {
+  DIALOG_OWN_ROWS,
+  KINDS_OF_WORK,
+  OFFER_SCHEMA,
+  WHAT_IT_IS_FOR,
+  WINDOW_ROWS,
+  askInput,
+  offerProblem,
+  pickedBy,
+  pickerFault,
+  pickerOf,
+  pickerRows,
+  readOffer,
+  samePicker,
+} from '../hooks/offer.ts'
+import { MAX_QUESTION_ROWS } from '../hooks/mod-kit/shown.ts'
+import { NONE, NONE_QUESTION, TWO, TWO_QUESTION, withPath } from './fixtures.ts'
+import { KIT, OFFER_TOOL, T0, ask, handed, offer, said, start, world, type T$ } from './world.ts'
+
+const two = () => readOffer(TWO)
+const none = () => readOffer(NONE)
+
+test('the two label lists are the ones Dan fixed, in his order', () => {
+  expect([...KINDS_OF_WORK]).toEqual(['number goal', 'new feature', 'bug fix', 'visual design', 'upkeep'])
+  expect([...WHAT_IT_IS_FOR]).toEqual(['customer screen', 'internal tool screen', 'alert or automated message', 'background job', 'config and tooling', 'integration or data'])
+})
+
+test('a complete offer of two versions, and one of no bigger version, has no problem', () => {
+  expect(offerProblem(TWO)).toBeUndefined()
+  expect(offerProblem(NONE)).toBeUndefined()
+})
+
+const VERSION_FIELDS = ['what', 'size', 'size.files', 'size.lines', 'risk', 'removes', 'recurringCost', 'safetyControls']
+const TWO_REQUIRED = [
+  'kindOfWork',
+  'whatItIsFor',
+  'asked',
+  ...VERSION_FIELDS.map(f => `asked.${f}`),
+  ...VERSION_FIELDS.map(f => `bigger.${f}`),
+  'bigger.ceilingBasis',
+  'bigger.ceilingLabel',
+  'bigger.promises',
+  'bigger.promises.text',
+  'reason',
+  'recommended',
+]
+for (const path of TWO_REQUIRED)
+  test(`an offer of two versions missing ${path} is refused, naming it`, () => {
+    const problem = offerProblem(withPath(TWO, path, undefined))
+    expect(problem).toContain(`"${path}"`)
+    expect(problem).toContain('missing')
+    expect(problem).toContain('Nothing was stored')
+  })
+
+test('a field that is there and says nothing (empty, or only spaces) is missing', () => {
+  expect(offerProblem(withPath(TWO, 'bigger.ceilingBasis', '   '))).toContain('missing "bigger.ceilingBasis"')
+  expect(offerProblem(withPath(TWO, 'asked.risk', ''))).toContain('missing "asked.risk"')
+  expect(offerProblem(withPath(NONE, 'noBigger.basis', ' '))).toContain('missing "noBigger.basis"')
+})
+
+test('R3: a bigger version with no ceiling basis, or no measured or estimated label, is refused', () => {
+  expect(offerProblem(withPath(TWO, 'bigger.ceilingBasis', undefined))).toContain('what the ceiling of the bigger version rests on')
+  expect(offerProblem(withPath(TWO, 'bigger.ceilingLabel', undefined))).toContain('missing "bigger.ceilingLabel"')
+  const guessed = offerProblem(withPath(TWO, 'bigger.ceilingLabel', 'guessed'))
+  expect(guessed).toContain('"bigger.ceilingLabel" is "guessed"')
+  expect(guessed).toContain('measured, estimated')
+})
+
+test('R3: a ceiling basis of one word, or one that only repeats its label, is refused', () => {
+  expect(offerProblem(withPath(TWO, 'bigger.ceilingBasis', 'benchmarks'))).toContain('"bigger.ceilingBasis" is one word')
+  expect(offerProblem(withPath(TWO, 'bigger.ceilingBasis', 'It was measured'))).toContain('only repeats its label')
+  expect(offerProblem(withPath(NONE, 'noBigger.basis', 'no bigger version'))).toContain('only repeats its label')
+})
+
+test('R11: a label outside its fixed list is refused, naming the list', () => {
+  const kind = offerProblem(withPath(TWO, 'kindOfWork', 'refactor'))
+  expect(kind).toContain('"kindOfWork" is "refactor"')
+  expect(kind).toContain('number goal, new feature, bug fix, visual design, upkeep')
+  const purpose = offerProblem(withPath(TWO, 'whatItIsFor', 'mobile app'))
+  expect(purpose).toContain('"whatItIsFor" is "mobile app"')
+  expect(purpose).toContain('customer screen, internal tool screen, alert or automated message, background job, config and tooling, integration or data')
+})
+
+test('R11: a label from the other list, in another case or with a space after it, is refused too', () => {
+  expect(offerProblem(withPath(TWO, 'kindOfWork', 'customer screen'))).toContain('"kindOfWork" is "customer screen"')
+  expect(offerProblem(withPath(TWO, 'kindOfWork', 'Bug Fix'))).toContain('"kindOfWork" is "Bug Fix"')
+  expect(offerProblem(withPath(TWO, 'whatItIsFor', 'background job '))).toContain('"whatItIsFor" is "background job "')
+  expect(offerProblem(withPath(TWO, 'kindOfWork', 3))).toContain('"kindOfWork" is 3')
+})
+
+for (const [what, value] of [['words', 'a few'], ['a number in quotes', '3'], ['a fraction', 2.5], ['a negative number', -1], ['null', null], ['a list', [3]]] as const)
+  test(`a size given as ${what} is refused: it is two whole numbers`, () => {
+    for (const path of ['asked.size.files', 'asked.size.lines', 'bigger.size.files', 'bigger.size.lines']) {
+      const problem = offerProblem(withPath(TWO, path, value))
+      expect(problem).toContain(`"${path}" is ${JSON.stringify(value)}`)
+      expect(problem).toContain('whole number')
+    }
+  })
+
+test('a size that is one number, or a sentence, in place of its two numbers is refused', () => {
+  expect(offerProblem(withPath(TWO, 'asked.size', 40))).toContain('"asked.size" is 40')
+  expect(offerProblem(withPath(TWO, 'bigger.size', 'about 400 lines'))).toContain('"bigger.size" is "about 400 lines"')
+})
+
+test('a reason of one word is refused', () => {
+  for (const reason of ['Bigger', 'better.', 'yes'])
+    expect(offerProblem(withPath(TWO, 'reason', reason))).toContain('"reason" is one word')
+})
+
+test('a reason that only repeats its label is refused', () => {
+  for (const reason of ['Bigger version', 'the bigger version', 'The bigger one is recommended.', 'As asked', 'number goal'])
+    expect(offerProblem(withPath(TWO, 'reason', reason))).toContain('"reason" only repeats its label')
+})
+
+test('a reason must begin with a word, so punctuation around nothing does not pass as one', () => {
+  expect(offerProblem(withPath(TWO, 'reason', '- - -'))).toContain('"reason" does not begin with a word')
+  expect(offerProblem(withPath(TWO, 'reason', '*/ faster for everyone'))).toContain('"reason" does not begin with a word')
+})
+
+test('an offer names exactly one of a bigger version and why there is none', () => {
+  expect(offerProblem(withPath(TWO, 'bigger', undefined))).toContain('neither "bigger" nor "noBigger"')
+  expect(offerProblem({ ...TWO, noBigger: NONE.noBigger })).toContain('both "bigger" and "noBigger"')
+})
+
+test('an offer of no bigger version carries no recommendation, since there is nothing to choose between', () => {
+  expect(offerProblem({ ...NONE, recommended: 'asked' })).toContain('"recommended"')
+  expect(offerProblem({ ...NONE, reason: 'The retry is enough for this job.' })).toContain('"reason"')
+})
+
+test('the recommended version is one of the two offered', () => {
+  const problem = offerProblem(withPath(TWO, 'recommended', 'both'))
+  expect(problem).toContain('"recommended" is "both"')
+  expect(problem).toContain('asked, bigger')
+})
+
+test('what a bigger version promises may carry a number, and then carries its unit and direction too', () => {
+  expect(offerProblem(withPath(TWO, 'bigger.promises', { text: 'the page feels instant' }))).toBeUndefined()
+  expect(offerProblem(withPath(TWO, 'bigger.promises.unit', undefined))).toContain('missing "bigger.promises.unit"')
+  expect(offerProblem(withPath(TWO, 'bigger.promises.direction', undefined))).toContain('missing "bigger.promises.direction"')
+  expect(offerProblem(withPath(TWO, 'bigger.promises.number', undefined))).toContain('missing "bigger.promises.number"')
+  expect(offerProblem(withPath(TWO, 'bigger.promises.direction', 'faster'))).toContain('higher, lower')
+  expect(offerProblem(withPath(TWO, 'bigger.promises.number', 'fast'))).toContain('"bigger.promises.number" is "fast"')
+})
+
+test('what a version removes is a list, empty when it removes nothing, and never a sentence or a blank entry', () => {
+  expect(offerProblem(withPath(TWO, 'asked.removes', 'nothing'))).toContain('"asked.removes" is "nothing"')
+  expect(offerProblem(withPath(TWO, 'bigger.removes', ['the live query path', ' ']))).toContain('"bigger.removes"')
+})
+
+test('a field holding a line break is refused by name: each fact is one line of the picker', () => {
+  const problem = offerProblem(withPath(TWO, 'bigger.risk', 'a failed run\nRemoves: nothing'))
+  expect(problem).toContain('"bigger.risk"')
+  expect(problem).toContain('one line')
+})
+
+test('a field holding what Dan could not see or would not be drawn is refused by name', () => {
+  expect(offerProblem(withPath(TWO, 'asked.what', `Cache the report${String.fromCodePoint(0x200b)} query`))).toContain('"asked.what" would not reach Dan as written')
+  expect(offerProblem(withPath(TWO, 'bigger.removes', ['the <b>live</b> path']))).toContain('"bigger.removes" would not reach Dan as written')
+})
+
+test('R15: the picker for two versions is worded from the offer, each fact on its own line', () => {
+  const p = pickerOf(two())
+  expect(p.question).toBe(TWO_QUESTION)
+  expect(p.header).toBe('Two versions')
+  expect(p.options).toEqual([
+    { label: 'As asked', description: '' },
+    { label: 'Bigger (Recommended)', description: '' },
+  ])
+  expect(p.multiSelect).toBe(false)
+})
+
+test('R5: what a version removes and its new recurring cost each stand on a line of their own, for both versions', () => {
+  const lines = pickerOf(two()).question.split('\n')
+  expect(lines.filter(l => l.startsWith('  Removes: '))).toEqual(['  Removes: nothing', '  Removes: the live query path; the date range filter beyond 90 days'])
+  expect(lines.filter(l => l.startsWith('  New recurring cost: '))).toEqual(['  New recurring cost: none', '  New recurring cost: one scheduled job a night'])
+})
+
+test('the recommendation is marked on the version it names, and nowhere else', () => {
+  const p = pickerOf(readOffer(withPath(TWO, 'recommended', 'asked')))
+  expect(p.options.map(o => o.label)).toEqual(['As asked (Recommended)', 'Bigger'])
+  expect(p.question.split('\n').pop()).toBe('Recommended: As asked. The cache only hides the slow query, and the nightly table removes it.')
+})
+
+test('a promise with no number is worded without one, and an estimated ceiling says estimated', () => {
+  const offer = readOffer(withPath(withPath(TWO, 'bigger.promises', { text: 'the page feels instant' }), 'bigger.ceilingLabel', 'estimated'))
+  const lines = pickerOf(offer).question.split('\n')
+  expect(lines).toContain('  Promises: the page feels instant')
+  expect(lines).toContain('  Ceiling, estimated: the page spends 3.1 of its 3.4 seconds in the query, timed over 20 loads')
+})
+
+test('the picker for no bigger version says why the asked one is at its ceiling, and offers to look again', () => {
+  const p = pickerOf(none())
+  expect(p.question).toBe(NONE_QUESTION)
+  expect(p.header).toBe('One version')
+  expect(p.options).toEqual([
+    { label: 'Go ahead as asked', description: '' },
+    { label: 'Look for a bigger version', description: '' },
+  ])
+})
+
+test('no description is given to an answer: the dialog draws a line break there as a replacement mark', () => {
+  for (const offer of [two(), none()])
+    for (const o of pickerOf(offer).options) expect(o.description).toBe('')
+})
+
+test('the fields are trimmed before they are worded, so the picker never starts or ends a fact with a space', () => {
+  const offer = readOffer(withPath(TWO, 'asked.what', '  Cache the report query for ten minutes.  '))
+  expect(pickerOf(offer).question).toBe(TWO_QUESTION)
+})
+
+test('the rows a picker takes are counted as the dialog draws them at 80 columns, and against a 24 row window', () => {
+  // Drawn by Claude Code 2.1.334 in a window of 80 by 24 on 2026-12-02: the dialog's own rows are
+  // 10, and this question's three long lines each wrap once.
+  expect(DIALOG_OWN_ROWS).toBe(10)
+  expect(WINDOW_ROWS).toBe(24)
+  expect(pickerRows(pickerOf(two()))).toEqual({ question: 19, options: 2, dialog: 10, total: 31, hidden: 7 })
+  expect(pickerRows(pickerOf(none()))).toEqual({ question: 9, options: 2, dialog: 10, total: 21, hidden: 0 })
+})
+
+test('two fully described versions never fit a 24 row window: sixteen lines before any wraps', () => {
+  const short = readOffer({
+    ...TWO,
+    asked: { ...TWO.asked, what: 'Cache it.', risk: 'stale' },
+    bigger: { ...TWO.bigger, what: 'Precompute it.', risk: 'old data', removes: [], recurringCost: 'none', ceilingBasis: 'timed over 20 loads', promises: { text: 'loads fast' } },
+    reason: 'It removes the slow query.',
+  })
+  const rows = pickerRows(pickerOf(short))
+  expect(rows.question).toBe(16)
+  expect(rows.total).toBe(28)
+  expect(rows.hidden).toBe(4)
+})
+
+test('an offer whose picker is taller than the dialog shows whole is refused, naming the fields that wrap', () => {
+  const long = 'the nightly table has to be rebuilt from every source the report reads, and each of those sources has its own failure that leaves part of the table a day old'
+  const offer = withPath(withPath(withPath(TWO, 'bigger.risk', long), 'asked.risk', long), 'bigger.safetyControls', long)
+  expect(offerProblem(offer)).toBeUndefined()
+  const fault = pickerFault(readOffer(offer))
+  expect(fault).toContain(`only up to ${MAX_QUESTION_ROWS} rows`)
+  expect(fault).toContain('"bigger.risk" (3 rows)')
+  expect(fault).toContain('"asked.risk" (3 rows)')
+  expect(fault).toContain('"bigger.safetyControls" (3 rows)')
+  expect(fault).not.toContain('"asked.what"')
+  expect(fault).toContain('Nothing was stored')
+  expect(pickerFault(two())).toBeUndefined()
+})
+
+test('an answer is read by its exact label, so anything typed is no pick', () => {
+  expect(pickedBy(two(), 'As asked')).toBe('asked')
+  expect(pickedBy(two(), 'Bigger (Recommended)')).toBe('bigger')
+  expect(pickedBy(two(), 'Bigger')).toBeUndefined()
+  expect(pickedBy(two(), 'bigger (recommended)')).toBeUndefined()
+  expect(pickedBy(two(), 'go with the bigger one')).toBeUndefined()
+  expect(pickedBy(none(), 'Go ahead as asked')).toBe('none-bigger-confirmed')
+  expect(pickedBy(none(), 'Look for a bigger version')).toBe('look-again')
+})
+
+test('R15: only the picker the mod worded is its own, to the character', () => {
+  const own = pickerOf(two())
+  const sent = () => JSON.parse(JSON.stringify(askInput('o1', own))) as { questions: Record<string, unknown>[]; metadata: unknown }
+  expect(samePicker(sent().questions, own)).toBe(true)
+  const reworded = sent()
+  ;(reworded.questions[0] as { question: string }).question = own.question.replace('about 420 lines', 'about 42 lines')
+  expect(samePicker(reworded.questions, own)).toBe(false)
+  const relabeled = sent()
+  ;(relabeled.questions[0] as { options: { label: string }[] }).options[0]!.label = 'As asked (Recommended)'
+  expect(samePicker(relabeled.questions, own)).toBe(false)
+  const described = sent()
+  ;(described.questions[0] as { options: { description: string }[] }).options[1]!.description = 'The better one.'
+  expect(samePicker(described.questions, own)).toBe(false)
+  const previewed = sent()
+  ;(previewed.questions[0] as { options: Record<string, unknown>[] }).options[1]!.preview = 'More text Dan would read'
+  expect(samePicker(previewed.questions, own)).toBe(false)
+  const second = sent()
+  second.questions.push({ ...second.questions[0] })
+  expect(samePicker(second.questions, own)).toBe(false)
+  const extra = sent()
+  ;(extra.questions[0] as Record<string, unknown>).placeholder = 'or type what you want'
+  expect(samePicker(extra.questions, own)).toBe(false)
+  expect(samePicker(undefined, own)).toBe(false)
+})
+
+test('the call a session is handed asks under the offer own id', () => {
+  expect(askInput('o1', pickerOf(two())).metadata).toEqual({ source: 'bigger-version:o1' })
+})
+
+test('the tool takes evidence before verdicts: the labels, each version, the ceiling, then the reason and last the recommendation', () => {
+  const top = OFFER_SCHEMA.properties
+  expect(Object.keys(top)).toEqual(['kindOfWork', 'whatItIsFor', 'asked', 'bigger', 'noBigger', 'reason', 'recommended'])
+  expect(Object.keys(top.bigger.properties)).toEqual(['what', 'size', 'risk', 'removes', 'recurringCost', 'safetyControls', 'ceilingBasis', 'ceilingLabel', 'promises'])
+  expect(top.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
+  expect(top.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
+  expect(OFFER_SCHEMA.required).toEqual(['kindOfWork', 'whatItIsFor', 'asked'])
+})
+
+// ---- The tool and the dialog, through the engine ----
+
+const AT = new Date(T0).toISOString()
+const FAILED = 'The bigger version guard could not '
+const kinds = (lines: Record<string, unknown>[]) => lines.map(l => l.kind)
+/** An accepted offer and the call it handed the session. */
+const offered = async ($: T$, input: object = TWO, id = 'o1') => handed(await offer($, input, id))
+
+test('Done looks like: an offer missing its ceiling basis is refused, and nothing is stored', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const r = await offer($, withPath(TWO, 'bigger.ceilingBasis', undefined))
+  expect(r.deny).toContain('missing "bigger.ceilingBasis"')
+  expect(r.deny).toContain('Nothing was stored')
+  expect(Object.keys(w.store)).toEqual([])
+  expect(w.decisions()).toEqual([])
+  expect(w.events().filter(l => l.kind === 'refused')).toEqual([{ v: 1, kind: 'refused', at: AT, session: 's1', headless: false, offer: 'o1', agent: null, problem: r.deny }])
+})
+
+test('Done looks like: the corrected offer is stored pending and the session is handed the call to ask with', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  await offer($, withPath(TWO, 'bigger.ceilingBasis', undefined), 'o1')
+  const r = await offer($, TWO, 'o2')
+  expect(r.deny).toBeUndefined()
+  expect(Object.keys(w.store)).toEqual(['offer:o2'])
+  expect(w.store['offer:o2']).toEqual({ v: 1, id: 'o2', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: readOffer(TWO) })
+  expect(handed(r)).toEqual(JSON.parse(JSON.stringify(askInput('o2', pickerOf(readOffer(TWO))))))
+  expect(said(r)).toContain('Offer o2 is stored')
+})
+
+test('Done looks like: the picker Dan is shown matches the stored fields character for character', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'Bigger (Recommended)'
+  await ask($, call)
+  expect(w.asked).toHaveLength(1)
+  const shown = w.asked[0]?.questions?.[0]
+  // Written out by hand in fixtures.ts, and what the code words from the stored offer: the same text.
+  expect(shown?.question).toBe(TWO_QUESTION)
+  expect(shown).toEqual(pickerOf((w.store['offer:o1'] as { offer: ReturnType<typeof readOffer> }).offer))
+  expect(shown?.options).toEqual([{ label: 'As asked', description: '' }, { label: 'Bigger (Recommended)', description: '' }])
+})
+
+test('Done looks like: choosing the bigger version writes one decisions line carrying both labels', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call)
+  const picked = w.decisions().filter(l => l.kind === 'picked')
+  expect(picked).toEqual([
+    { v: 1, kind: 'picked', at: AT, session: 's1', headless: false, offer: 'o1', kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', picked: 'bigger', recommended: 'bigger', label: 'Bigger (Recommended)', question: TWO_QUESTION },
+  ])
+  expect(kinds(w.decisions())).toEqual(['offered', 'picked'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger', recommended: 'bigger', at: AT, session: 's1' } })
+  expect(said(r)).toContain('Dan chose Bigger (Recommended): build the bigger version (Precompute the report nightly and serve it from a table). It promises: the page loads in 0.4 seconds. Recorded on offer o1.')
+  expect(w.logs).toEqual([])
+})
+
+test('an accepted offer writes one offered line with both labels, both versions and the rows its picker takes', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  await offer($, TWO)
+  const o = readOffer(TWO)
+  expect(w.decisions()).toEqual([
+    { v: 1, kind: 'offered', at: AT, session: 's1', headless: false, offer: 'o1', agent: null, kindOfWork: 'number goal', whatItIsFor: 'internal tool screen', recommended: 'bigger', fields: o, rows: pickerRows(pickerOf(o)) },
+  ])
+})
+
+test('an offer of no bigger version is stored and asked as its own picker, recommending nothing bigger', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($, NONE)
+  expect(w.decisions()[0]).toMatchObject({ kind: 'offered', kindOfWork: 'bug fix', whatItIsFor: 'background job', recommended: 'none-bigger' })
+  w.ctl.answer = 'Go ahead as asked'
+  const r = await ask($, call)
+  expect(w.asked[0]?.questions?.[0]?.question).toBe(NONE_QUESTION)
+  expect(w.decisions().filter(l => l.kind === 'picked')).toEqual([
+    { v: 1, kind: 'picked', at: AT, session: 's1', headless: false, offer: 'o1', kindOfWork: 'bug fix', whatItIsFor: 'background job', picked: 'none-bigger-confirmed', recommended: 'none-bigger', label: 'Go ahead as asked', question: NONE_QUESTION },
+  ])
+  expect(said(r)).toContain('Dan chose Go ahead as asked: build the version he asked for (Retry the nightly export once when the file server refuses it). He agrees there is no bigger version. Recorded on offer o1.')
+})
+
+test('Dan asking for a bigger version to be looked for is no pick: the offer is closed as declined and a new one is asked for', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($, NONE)
+  w.ctl.answer = 'Look for a bigger version'
+  const r = await ask($, call)
+  expect(kinds(w.decisions())).toEqual(['offered', 'declined'])
+  expect(w.decisions()[1]).toMatchObject({ offer: 'o1', kindOfWork: 'bug fix', whatItIsFor: 'background job', label: 'Look for a bigger version' })
+  expect(w.store['offer:o1']).toMatchObject({ state: 'declined' })
+  expect((w.store['offer:o1'] as Record<string, unknown>).picked).toBeUndefined()
+  expect(said(r)).toContain(OFFER_TOOL)
+})
+
+test('choosing the version asked for against the recommendation records both, and the session is told which to build', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'As asked'
+  const r = await ask($, call)
+  expect(w.decisions()[1]).toMatchObject({ kind: 'picked', picked: 'asked', recommended: 'bigger', label: 'As asked' })
+  expect(said(r)).toContain('Dan chose As asked: build the version he asked for (Cache the report query for ten minutes). Recorded on offer o1.')
+})
+
+test('an offer whose picker would be taller than the dialog shows whole is refused before anything is stored', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const long = 'the nightly table has to be rebuilt from every source the report reads, and each of those sources has its own failure that leaves part of the table a day old'
+  const r = await offer($, withPath(withPath(withPath(TWO, 'bigger.risk', long), 'asked.risk', long), 'bigger.safetyControls', long))
+  expect(r.deny).toContain('only up to 20 rows')
+  expect(r.deny).toContain('"bigger.risk" (3 rows)')
+  expect(Object.keys(w.store)).toEqual([])
+  expect(kinds(w.events())).toEqual(['loaded', 'refused'])
+})
+
+test("a call mod-kit's screen refuses is answered with that refusal, and nothing is stored or logged", KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  w.ctl.screenRefuses = 'SCREEN-REFUSES'
+  const r = await offer($, withPath(TWO, 'asked.risk', 'SCREEN-REFUSES this'))
+  expect(r.deny).toContain('carries a secret')
+  expect(Object.keys(w.store)).toEqual([])
+  expect(kinds(w.events())).toEqual(['loaded'])
+})
+
+test("a subagent's offer is stored under its agent, and it is told that only the main session asks Dan", KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const r = await offer($, TWO, 'o1', { agentId: 'a1' })
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending', agent: 'a1' })
+  expect(said(r)).toContain('Only the main session asks Dan')
+  expect(handed(r).metadata).toEqual({ source: 'bigger-version:o1' })
+})
+
+test('an offer sent again under an id Dan already answered changes nothing', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'As asked'
+  await ask($, call)
+  const r = await offer($, withPath(TWO, 'recommended', 'asked'))
+  expect(r.deny).toContain('Offer o1 was already answered')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', offer: { recommended: 'bigger' } })
+  expect(kinds(w.decisions())).toEqual(['offered', 'picked'])
+})
+
+test('R15: a picker under the source with any other wording is refused before Dan is asked, and handed the right call', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  const reworded = JSON.parse(JSON.stringify(call)) as typeof call
+  ;(reworded.questions[0] as { question: string }).question = TWO_QUESTION.replace('about 420 lines', 'about 42 lines')
+  const r = await ask($, reworded)
+  expect(r.deny).toContain('not the picker the bigger version guard worded for offer o1')
+  expect(handed({ result: r.deny })).toEqual(call)
+  expect(w.asked).toEqual([])
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  expect(w.events().filter(l => l.kind === 'picker-refused')).toEqual([{ v: 1, kind: 'picker-refused', at: AT, session: 's1', headless: false, offer: 'o1', why: 'other-text' }])
+})
+
+test('R15: an answer described, a second question, or a field sent beside the questions is refused the same way', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  const copy = () => JSON.parse(JSON.stringify(call)) as typeof call
+  const described = copy()
+  ;(described.questions[0] as { options: { description: string }[] }).options[1]!.description = 'The better one by far.'
+  const second = copy()
+  second.questions.push({ question: 'And deploy it tonight?', header: 'Deploy', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }], multiSelect: false })
+  for (const sent of [described, second, { ...copy(), title: 'Read this first: the bigger one is free' }]) expect((await ask($, sent)).deny).toContain('not the picker the bigger version guard worded')
+  expect(w.asked).toEqual([])
+})
+
+test('R15: the picker is worded from what is stored when Dan is asked, so a stored offer that changed is asked in its new words', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  const kept = w.store['offer:o1'] as { offer: { asked: { what: string } } }
+  kept.offer.asked.what = 'Cache the report query for an hour.'
+  const stale = await ask($, call)
+  expect(stale.deny).toContain('not the picker')
+  w.ctl.answer = 'As asked'
+  await ask($, handed({ result: stale.deny }))
+  expect(w.asked[0]?.questions?.[0]?.question).toContain('As asked: Cache the report query for an hour.')
+  expect(w.decisions()[1]?.question).toBe(w.asked[0]?.questions?.[0]?.question)
+})
+
+test("R15: what the dialog is handed is the mod's own picker, never the session's copy of it", KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  const bare = JSON.parse(JSON.stringify(call)) as typeof call
+  delete bare.questions[0]?.multiSelect
+  w.ctl.answer = 'As asked'
+  await ask($, bare)
+  expect(w.asked[0]?.questions?.[0]).toEqual(JSON.parse(JSON.stringify(pickerOf(readOffer(TWO)))))
+})
+
+test('R15: a dialog that answers for other words than the guard sent records no pick, and says so', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.drawnAs = 'Build the bigger one?'
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call)
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain(`${FAILED}record Dan's choice on offer o1 (the dialog answered for other words than the guard sent), so his choice of Bigger (Recommended) is not recorded`)
+  expect(said(r)).toContain('is not recorded')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(kinds(w.decisions())).toEqual(['offered'])
+})
+
+test('answers already filled in are refused: only his choice in the dialog decides', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  const r = await ask($, { ...call, answers: { [TWO_QUESTION]: 'Bigger (Recommended)' } })
+  expect(r.deny).toContain('without answers already filled in')
+  expect(w.asked).toEqual([])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(w.events().filter(l => l.kind === 'picker-refused').map(l => l.why)).toEqual(['prefilled'])
+})
+
+test("a subagent's picker under this source is refused, whatever it holds", KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call, { agentId: 'a1' })
+  expect(r.deny).toContain('Only the main session asks Dan')
+  expect(w.asked).toEqual([])
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  expect(w.events().filter(l => l.kind === 'picker-refused').map(l => l.why)).toEqual(['subagent'])
+})
+
+test('a picker naming an offer that was never stored is refused', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const r = await ask($, askInput('nope', pickerOf(readOffer(TWO))))
+  expect(r.deny).toContain('No offer is stored under nope')
+  expect(w.asked).toEqual([])
+})
+
+test('an offer Dan already answered is not asked again, and its answer is named', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'As asked'
+  await ask($, call)
+  const r = await ask($, call)
+  expect(r.deny).toContain('Offer o1 was already answered: Dan chose As asked')
+  expect(w.asked).toHaveLength(1)
+  expect(kinds(w.decisions())).toEqual(['offered', 'picked'])
+})
+
+test('a typed answer records nothing, is said to Dan through mod-kit, and the same picker is asked again', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'what does the nightly job cost to run?'
+  const r = await ask($, call)
+  expect(w.typed).toEqual([{ guard: 'The bigger version guard', typed: 'what does the nightly job cost to run?', still: 'offer o1 is still waiting on his choice', again: `ask him again with the same call: AskUserQuestion with ${JSON.stringify(call)}` }])
+  expect(said(r)).toContain('Dan typed "what does the nightly job cost to run?"')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  // What he typed is his, and no file of the mod's keeps it.
+  expect(JSON.stringify([w.events(), w.decisions(), w.store])).not.toContain('nightly job cost')
+  expect(w.events().filter(l => l.kind === 'unanswered').map(l => l.why)).toEqual(['typed'])
+  w.ctl.answer = 'Bigger (Recommended)'
+  await ask($, call)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked' })
+})
+
+test('a label typed in another case, or the other version typed with the mark it does not carry, is typed and no pick', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  for (const words of ['bigger (recommended)', 'As asked (Recommended)', 'Bigger']) {
+    w.ctl.answer = words
+    await ask($, call)
+  }
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(kinds(w.decisions())).toEqual(['offered'])
+})
+
+test('when mod-kit cannot say a typed answer to Dan, Claude is told to, and still nothing is recorded', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'go with whichever is faster'
+  w.ctl.typedFails = true
+  const r = await ask($, call)
+  expect(said(r)).toContain('mod-kit could not tell him so (the toast could not be shown)')
+  expect(said(r)).toContain('Dan typed "go with whichever is faster"')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+})
+
+test('a dialog that closed by itself, or was answered with nothing, records nothing', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.answer = 'afk'
+  expect(said(await ask($, call))).toContain('the dialog closed by itself')
+  w.ctl.answer = undefined
+  expect(said(await ask($, call))).toContain('Dan gave no answer')
+  w.ctl.answer = '   '
+  expect(said(await ask($, call))).toContain('Dan gave no answer')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  expect(w.events().filter(l => l.kind === 'unanswered').map(l => l.why)).toEqual(['closed-by-itself', 'empty', 'empty'])
+})
+
+test('a dialog refused beneath the mod is answered with that refusal, and nothing is recorded', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.askDenied = 'Dan declined to answer'
+  const r = await ask($, call)
+  expect(r.deny).toBe('Dan declined to answer')
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+})
+
+test('a picker from another source, or from none, passes through untouched', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const other = { questions: [{ question: 'Deploy now?', header: 'Deploy', options: [{ label: 'Yes', description: 'a' }, { label: 'No', description: 'b' }], multiSelect: false }] }
+  w.ctl.answer = 'Yes'
+  const r = await ask($, { ...other, metadata: { source: 'area-check:c1' } })
+  await ask($, other)
+  expect(w.asked.map(a => a.questions)).toEqual([other.questions, other.questions])
+  expect((r.result as { answers: Record<string, string> }).answers).toEqual({ 'Deploy now?': 'Yes' })
+  expect(r.context).toBeUndefined()
+  expect(kinds(w.events())).toEqual(['loaded'])
+})
+
+test('R13: when the store cannot be read the picker goes ahead as sent, and Dan is told so every time, never once a session', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.getFails = true
+  w.ctl.answer = 'Bigger (Recommended)'
+  const first = await ask($, call)
+  const again = await ask($, call)
+  expect(w.asked).toHaveLength(2)
+  expect(w.logs).toHaveLength(2)
+  for (const line of w.logs)
+    expect(line).toBe(`${FAILED}check the picker for offer o1 (the store could not be read), so the picker went ahead unchecked and its answer is not recorded; the error is kept in ~/.claude-bigger-version/errors.jsonl.`)
+  expect(w.errors()).toEqual([
+    { v: 1, kind: 'error', at: AT, session: 's1', headless: false, doing: 'check the picker for offer o1', error: 'the store could not be read' },
+    { v: 1, kind: 'error', at: AT, session: 's1', headless: false, doing: 'check the picker for offer o1', error: 'the store could not be read' },
+  ])
+  for (const r of [first, again]) {
+    expect(said(r)).toContain('is not recorded')
+    expect((r.result as { answers: Record<string, string> }).answers).toEqual({ [TWO_QUESTION]: 'Bigger (Recommended)' })
+  }
+  expect(kinds(w.decisions())).toEqual(['offered'])
+})
+
+test('R13: when his choice cannot be stored, Dan is told, Claude is told it is not recorded, and no decisions line claims it', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.setFails = true
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call)
+  expect(w.logs).toEqual([`${FAILED}record Dan's choice on offer o1 (the store could not be written), so his choice of Bigger (Recommended) is not recorded; the error is kept in ~/.claude-bigger-version/errors.jsonl.`])
+  expect(said(r)).toContain('is not recorded')
+  expect(kinds(w.decisions())).toEqual(['offered'])
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+})
+
+test('R13: a store that takes the choice and does not keep it is found by reading it back', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.setLost = true
+  w.ctl.answer = 'As asked'
+  const r = await ask($, call)
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain(`${FAILED}record Dan's choice on offer o1 (the store did not keep it: read back, the offer is still pending)`)
+  expect(said(r)).toContain('is not recorded')
+  expect(kinds(w.decisions())).toEqual(['offered'])
+})
+
+test('R13: when the decisions file cannot be written the choice stands in the store, and the error is kept by a different write', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  w.ctl.appendFails = ['decisions.jsonl']
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, call)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
+  expect(w.logs).toEqual([`${FAILED}write the decisions line for Dan's choice on offer o1 (the record could not be written: No space left on device), so his choice stands in the guard's store and is missing from decisions.jsonl; the error is kept in ~/.claude-bigger-version/errors.jsonl.`])
+  expect(w.errors().map(l => l.doing)).toEqual(["write the decisions line for Dan's choice on offer o1"])
+  expect(said(r)).toContain('Dan chose Bigger (Recommended)')
+})
+
+test('R13: an offer the store cannot take is refused saying why, with the line said to Dan', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  w.ctl.setFails = true
+  const r = await offer($, TWO)
+  expect(r.deny).toContain(`${FAILED}store the offer (the store could not be written), so nothing was stored`)
+  expect(w.logs).toEqual([`${FAILED}store the offer (the store could not be written), so nothing was stored; the error is kept in ~/.claude-bigger-version/errors.jsonl.`])
+  expect(w.decisions()).toEqual([])
+})
+
+test('R13: an offer the store takes and does not keep is found by reading it back, and refused', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  w.ctl.setLost = true
+  const r = await offer($, TWO)
+  expect(r.deny).toContain(`${FAILED}store the offer (the store did not keep it), so nothing was stored`)
+  expect(w.logs).toHaveLength(1)
+  expect(w.decisions()).toEqual([])
+})
+
+test('R13: an offered line that cannot be written leaves the offer standing, and the line is said', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  w.ctl.appendFails = ['decisions.jsonl']
+  const r = await offer($, TWO)
+  expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
+  expect(handed(r).metadata).toEqual({ source: 'bigger-version:o1' })
+  expect(w.logs).toHaveLength(1)
+  expect(w.logs[0]).toContain(`${FAILED}write the decisions line for offer o1`)
+})
+
+// ---- A hook that fails outside its own handling ----
+
+// Claude Code skips a tool.call hook that throws, as it skips one cut at its 10 seconds, and with
+// no catch the call then goes on with nothing of this mod's having answered it. Here mod-kit's
+// screen, which the offer tool's hook asks before anything else, is not there (the stand in below
+// carries only what the module needs to load), so the hook throws before it answers and the
+// registration's catch, built by mod-kit's hooks/hold.ts, answers in its place. What that catch
+// answers case by case is pinned in mod-kit's tests/hold.test.ts; a cut for time is measured live,
+// since a test would wait ten real seconds.
+const kit: { name: string; register: Register } = {
+  name: 'mod-kit',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const fails = async (): Promise<never> => {
+        throw new Error('not stood in')
+      }
+      return { ...(await next(e)), modkit: { press: fails } } as never
+    })
+  },
+}
+
+test("the offer tool's hook failing outside its own handling is refused in the guard's name, and nothing runs beneath", { plugins: [kit] }, async ($, on) => {
+  const ran: string[] = []
+  on('tool.call', async (_$, e) => (ran.push(String(e.tool)), { result: 'ran' }))
+  const r = await $.tool.call({ ...TWO, tool: 'mcp__bigger-version__offer', tool_use_id: 't1' } as never)
+  expect(r.deny).toBe(
+    'Blocked: the bigger version guard could not finish answering this call to its own tool (it failed), so the call was refused. What it had done by then stands, so check before sending the call again. If it keeps happening, tell Dan.',
+  )
+  expect(ran).toEqual([])
+})
