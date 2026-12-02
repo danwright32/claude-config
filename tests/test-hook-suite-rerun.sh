@@ -36,6 +36,11 @@
 #  13. A record owed past the bound while its claim stays unread is given up on as an aged one is:
 #      recorded, one notification however many receives reach it at once, the claim left as it
 #      was; a record the holder settled meanwhile is not given up on (claude-config#3601).
+#  14. The lock every write of the record takes is never stuck in silence. One naming a process
+#      that has gone, or a running process that is no claude-sync, is taken over. One a running
+#      claude-sync holds, or whose holder could not be read, is left with it: no give up is
+#      notified until it is recorded, the receive and status name the lock and the step that frees
+#      it, and that is notified once (claude-config#3601).
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, so
 # claude-sync touches nothing that belongs to the Mac (README "A fixture home touches nothing that
@@ -79,8 +84,8 @@ line_has(){   # $1 = output  $2.. = fixed strings
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hook-suite-rerun.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
-STANDIN_PID=""
-trap '[ -n "$STANDIN_PID" ] && kill "$STANDIN_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
+STANDIN_PID=""; OTHER_PID=""
+trap '[ -n "$STANDIN_PID" ] && kill "$STANDIN_PID" 2>/dev/null; [ -n "$OTHER_PID" ] && kill "$OTHER_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 export SYNC_SCRATCH_ROOT="$WORK/scratch-root"; mkdir -p "$SYNC_SCRATCH_ROOT"
 export SYNC_MANAGED_SETTINGS="$WORK/managed-settings.json"
@@ -606,6 +611,140 @@ $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
   check "#3601 and the claim is still left as it was" "[ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]"
   rm -f "$RRR/.hook-tests-rerun"
 fi
+
+# ---- 14. the lock every write of the record takes is never stuck in silence (claude-config#3601) ----
+# That lock is held for the moment a write takes, so one still held after a writer's whole wait
+# names a holder that is not writing: a run that died holding it, whose number may since belong to
+# another process. A give up that cannot be recorded must not be notified, or every receive
+# notifies again; and a lock nothing can take must be said, with the step that frees it, or the
+# give up never arrives and nobody learns why. Each wait is one second (set here, not measured).
+RR_RLOCK="$RRR/.hook-tests-rerun-record.lock"
+rr14_reset(){ rm -rf "$RR_RLOCK" "$RR_RLOCK.break" "$RR_RLOCK.told" "$RRR/.hook-tests-rerun"; }
+rr14_pull(){ local load="$1"; shift; rr_pull "$load" SYNC_HOOK_RECORD_LOCK_WAIT=1 "$@"; }
+rr_last_told(){ tail -1 "$RRT/told" 2>/dev/null || true; }
+
+# A running process that is no claude-sync: the number of a run that has gone, given out again.
+sleep 300 >/dev/null 2>&1 < /dev/null & OTHER_PID=$!
+check "(fixture) ps reads the stand in for a reused number as something that is no claude-sync" \
+  "ps -o command= -p $OTHER_PID 2>/dev/null | grep -q sleep && ! ps -o command= -p $OTHER_PID 2>/dev/null | grep -q claude-sync"
+rr14_reset; rr_forge 1000; printf '%s\n' "$OTHER_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"
+out14a="$(rr14_pull 50)"; out14a2="$(rr14_pull 50)"
+check "#3601 a record lock naming a running process that is no claude-sync is taken over, and the give up is recorded" \
+  "[ \"\$(rr_field gave_up_why)\" = age ] && [ ! -e '$RR_RLOCK' ] && line_has \"\$out14a\" 'will not be run again by itself'" \
+  "$out14a
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+check "#3601 and two receives over it notify once, never once each" \
+  "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ]" "$out14a2
+$(cat "$RRT/told" 2>/dev/null)"
+check "#3601 and the process that held the number is left running" "kill -0 $OTHER_PID 2>/dev/null"
+kill "$OTHER_PID" 2>/dev/null; wait "$OTHER_PID" 2>/dev/null; OTHER_PID=""
+
+# The control: a lock left by a process that has gone is taken over, as lib/pid-lock.sh always did.
+( exit 0 ) & rr14_gone=$!
+wait "$rr14_gone"
+rr14_reset; rr_forge 1000; printf '%s\n' "$rr14_gone" > "$RR_RLOCK"; rr14_told="$(rr_told)"
+out14d="$(rr14_pull 50)"
+check "#3601 (control) a record lock left by a process that has gone is taken over and the give up is recorded, once" \
+  "[ \"\$(rr_field gave_up_why)\" = age ] && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ ! -e '$RR_RLOCK' ]" "$out14d"
+
+# A running claude-sync holds the lock for the whole wait: it may be writing, so the lock is its own.
+bash "$RRT/claude-sync-standin" >/dev/null 2>&1 < /dev/null & STANDIN_PID=$!
+rr14_reset; rr_forge 1000; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"
+out14b="$(rr14_pull 50)"
+check "#3601 a give up that could not be recorded, its lock held by a running claude-sync, is not said as given up" \
+  "[ -z \"\$(rr_field gave_up)\" ] && ! line_has \"\$out14b\" 'will not be run again by itself' && [ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = '$STANDIN_PID' ]" \
+  "$out14b
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+check "#3601 and the receive names the lock, the run holding it, and the ps -p step that settles it" \
+  "line_has \"\$out14b\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" 'a claude-sync run' \"ps -p $STANDIN_PID\" 'remove'" "$out14b"
+check "#3601 and what is notified is the lock, not a give up that did not happen" \
+  "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status' && ! line_has \"\$(rr_last_told)\" 'will not be run again by itself'" \
+  "$(cat "$RRT/told" 2>/dev/null)"
+out14b2="$(rr14_pull 50)"
+check "#3601 and a second receive meeting the same lock says it again and notifies nobody again" \
+  "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ -z \"\$(rr_field gave_up)\" ] && line_has \"\$out14b2\" '.hook-tests-rerun-record.lock' \"ps -p $STANDIN_PID\"" \
+  "$out14b2
+$(cat "$RRT/told" 2>/dev/null)"
+# Status speaks of a lock older than a write waits for it, so a write in progress is never reported.
+# The wait and the lock's age are both set here, never waited for.
+st14b0="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=600)"
+check "#3601 (control) status says nothing of a record lock younger than a write waits for it" \
+  "line_has \"\$st14b0\" 'hook suite' && ! line_has \"\$st14b0\" '.hook-tests-rerun-record.lock'" "$st14b0"
+touch -t 200001010000 "$RR_RLOCK"
+st14b="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
+check "#3601 status names the held lock, its holder and the step" \
+  "line_has \"\$st14b\" '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" \"ps -p $STANDIN_PID\" 'remove'" "$st14b"
+# The step, taken: with the lock removed, the give up is recorded and notified, once.
+rm -f "$RR_RLOCK"
+out14b3="$(rr14_pull 50)"; out14b4="$(rr14_pull 50)"
+check "#3601 once the lock is removed the give up is recorded and notified once" \
+  "[ \"\$(rr_field gave_up_why)\" = age ] && [ \"\$(rr_told)\" = $(( rr14_told + 2 )) ] && line_has \"\$(rr_last_told)\" 'will not be run again by itself'" \
+  "$out14b3
+$out14b4
+$(cat "$RRT/told" 2>/dev/null)"
+st14b3="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
+check "#3601 and status no longer speaks of the lock" "! line_has \"\$st14b3\" '.hook-tests-rerun-record.lock'" "$st14b3"
+
+# A deferral that could not be recorded says so too, and notifies nobody.
+rr14_reset; rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"
+out14h="$(rr14_pull 50)"
+check "#3601 a busy Mac's wait that could not be recorded says the lock and its step, and notifies nobody" \
+  "line_has \"\$out14h\" 'not run again yet' 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -p $STANDIN_PID\" && [ -z \"\$(rr_field deferred_at)\" ] && [ \"\$(rr_told)\" = $rr14_told ]" "$out14h"
+
+# A second stopped run whose give up could not be recorded is not said as given up either.
+rr14_reset; rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"; echo hang > "$RRT/mode"
+out14g="$(rr14_pull 1)"; echo pass > "$RRT/mode"
+check "#3601 a second stopped run is recorded though the lock stayed held, since a verdict is never dropped" \
+  "[ \"\$(rr_field stopped)\" = 2 ] && [ -z \"\$(rr_field gave_up)\" ]" "$out14g
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+check "#3601 and it is not said or notified as given up, and the receive names the lock and its step" \
+  "! line_has \"\$out14g\" 'will not be run again by itself' && line_has \"\$out14g\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -p $STANDIN_PID\" && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' && ! line_has \"\$(rr_last_told)\" 'nor when it was run again'" \
+  "$out14g
+$(cat "$RRT/told" 2>/dev/null)"
+kill "$STANDIN_PID" 2>/dev/null; wait "$STANDIN_PID" 2>/dev/null; STANDIN_PID=""
+
+# A takeover's own lock left behind stops every takeover, so it is named with the lock.
+( exit 0 ) & rr14_gone=$!
+wait "$rr14_gone"
+rr14_reset; rr_forge 1000; printf '%s\n' "$rr14_gone" > "$RR_RLOCK"; mkdir "$RR_RLOCK.break"; rr14_told="$(rr_told)"
+out14f="$(rr14_pull 50)"
+check "#3601 a record lock that cannot be taken over because a takeover's own lock was left behind names both" \
+  "[ -z \"\$(rr_field gave_up)\" ] && line_has \"\$out14f\" 'could not be recorded' '.hook-tests-rerun-record.lock.break' 'remove' && ! line_has \"\$out14f\" 'will not be run again by itself'" "$out14f"
+
+# A holder that could not be read keeps the lock: pid 1 with ps refused, as in case 13.
+if kill -0 1 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED the record lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
+else
+  rr14_reset; rr_forge 1000; printf '1\n' > "$RRR/.hook-tests-rerun"; printf '1\n' > "$RR_RLOCK"; rr14_told="$(rr_told)"
+  out14c="$(rr14_pull 1 PATH="$RR_BADPS")"
+  check "#3601 a record lock whose holder could not be read is left with it, and the unread claim's give up is not recorded" \
+    "[ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = 1 ] && [ -z \"\$(rr_field gave_up)\" ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]" \
+    "$out14c
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+  check "#3601 and the receive says the give up could not be recorded, the lock, why its holder could not be told, and the ps -p step" \
+    "line_has \"\$out14c\" 'could not be recorded' '.hook-tests-rerun-record.lock' 'could not be told' 'ps -p 1' 'remove' && ! line_has \"\$out14c\" 'will not be run again by itself'" "$out14c"
+  out14c2="$(rr14_pull 1 PATH="$RR_BADPS")"
+  check "#3601 and two receives meeting it notify once, about the lock" \
+    "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status'" "$out14c2
+$(cat "$RRT/told" 2>/dev/null)"
+  touch -t 200001010000 "$RR_RLOCK"
+  st14c="$(rr_status PATH="$RR_BADPS" SYNC_HOOK_RECORD_LOCK_WAIT=1)"
+  check "#3601 status names that lock, that its holder could not be told, and the step" \
+    "line_has \"\$st14c\" '.hook-tests-rerun-record.lock' 'could not be told' 'ps -p 1' 'remove'" "$st14c"
+  rm -f "$RR_RLOCK"
+  out14c3="$(rr14_pull 1 PATH="$RR_BADPS")"
+  check "#3601 once that lock is removed the unread claim's give up is recorded and notified once, the claim left as it was" \
+    "[ \"\$(rr_field gave_up_why)\" = unread ] && [ \"\$(rr_told)\" = $(( rr14_told + 2 )) ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]" \
+    "$out14c3
+$(cat "$RRT/told" 2>/dev/null)"
+  # With ps answering, pid 1 is read as a running process that is no claude-sync, so no run holds the lock.
+  rr14_reset; rr_forge 1000; printf '1\n' > "$RR_RLOCK"; rr14_told="$(rr_told)"
+  out14e="$(rr14_pull 50)"
+  check "#3601 a record lock naming a process the shell may not signal, which ps reads as no claude-sync, is taken over" \
+    "[ \"\$(rr_field gave_up_why)\" = age ] && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ ! -e '$RR_RLOCK' ]" "$out14e
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+fi
+rr14_reset
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
 check "every record and claim this suite caused is inside the fixture clone" \

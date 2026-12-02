@@ -3542,7 +3542,17 @@ again once the Mac was quiet. The choices:
   `.hook-tests-rerun-record.lock`, and an amendment (a deferral, a give up) is made only while the
   record's `at` is still the one read. The claim alone used to be enough, until a receive that
   could not read the claim could give the record up (below) while the claim's holder wrote its
-  verdict.
+  verdict. That lock is held for the moment a write takes and only claude-sync runs take it, so its
+  holder is read as the claim's is. One that has gone, or is a running process that is something
+  else (the number of a run that died holding it, given out again), is taken over under the break
+  lock. One that is a running claude-sync, or could not be read, keeps it. A give up is notified
+  only once it is on the record, so a lock that stays held cannot turn one give up into a
+  notification on every receive. The receive then says the give up could not be recorded, what
+  holds the lock and the step that frees it (remove it once `ps -p` shows no claude-sync run
+  there), and `status` says the same of any such lock older than a write waits for it. One
+  notification sends the reader to `status`; it is kept to one by a mark made with `mkdir`
+  (`.hook-tests-rerun-record.lock.told`), which the next take of the lock removes. The verdict
+  writer is the one writer that goes ahead without the lock, past its wait.
 - **A claim that stays unread still reaches the give up** (#3601). The give up below was decided
   under the claim, so a claim whose holder could not be read never reached it: skipped and said on
   every receive, nobody told. Dan decided on 2026-12-01 ("Same give up as today's") that it gives up

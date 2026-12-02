@@ -1641,7 +1641,12 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   `gave_up_why=unread`, and the claim is left as it was, since its holder may still be running the
   suite (#3601). That give up is decided without the claim, so it is made under a lock every write
   of the record takes (`.hook-tests-rerun-record.lock`): two receives reaching it at once notify
-  once, and a record the claim's holder settled meanwhile is not given up on.
+  once, and a record the claim's holder settled meanwhile is not given up on. A give up is notified
+  only once it is on the record. A lock naming a process that has gone, or a running process that
+  is no claude-sync, is taken over. If the lock stays held, by a running claude-sync or by a
+  process that could not be read, the receive says the give up could not be recorded and names the
+  lock, its holder and the step (remove the lock once `ps -p` shows no claude-sync run there),
+  `claude-sync status` says the same, and one notification points there.
 - **What status says.** `claude-sync status` says the run is owed and why it has not run (the load
   the last try found), that it is being run again now by a named pid, or that it was given up on and
   what to run.

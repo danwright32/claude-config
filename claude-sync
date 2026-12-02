@@ -11294,16 +11294,84 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
   [ "$locked" -ne 0 ] || hook_record_unlock
   return 0
 }
-# The lock every write of the record is made under (HOOK_RECORD_LOCK). 0 held, 1 another run held it
-# for the whole wait, 2 it could not be written, as lib/pid-lock.sh answers.
+# The lock every write of the record is made under (HOOK_RECORD_LOCK), held only for the moment a
+# write takes. 0 held, 1 not taken in the whole wait, 2 it could not be written, as lib/pid-lock.sh
+# answers. Only a claude-sync run takes it, so its holder is read as the rerun claim's is: one that
+# has gone, or is a running process that is something else, is taken over, and one that is a running
+# claude-sync, or could not be read, keeps it. At 1 and 2, what the last look found is left in
+# HOOK_RECORD_HOLDER_STATE, _PID and _WHY for hook_record_lock_words.
 hook_record_lock(){
-  local w
+  local w rc=0
+  # The claim's own reading stays the caller's: these are set by hook_lock_drop_other below.
+  local HOOK_RERUN_HOLDER_STATE="" HOOK_RERUN_HOLDER_PID="" HOOK_RERUN_HOLDER_WHY="" HOOK_RERUN_HOLDER_PROBE=""
   w="$(whole_above_zero "${SYNC_HOOK_RECORD_LOCK_WAIT:-5}")" || w=5
+  HOOK_RECORD_HOLDER_STATE=""; HOOK_RECORD_HOLDER_PID=""; HOOK_RECORD_HOLDER_WHY=""
   # Quiet: each caller decides what a lock it could not take means for its write.
-  take_pid_lock "$HOOK_RECORD_LOCK" "$w" 2>/dev/null
+  take_pid_lock "$HOOK_RECORD_LOCK" 0 2>/dev/null || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    hook_record_holder_read
+    [ "$HOOK_RECORD_HOLDER_STATE" != none ] || hook_lock_drop_other "$HOOK_RECORD_LOCK"
+    rc=0
+    take_pid_lock "$HOOK_RECORD_LOCK" "$w" 2>/dev/null || rc=$?
+    [ "$rc" -ne 1 ] || hook_record_holder_read
+  fi
+  case "$rc" in
+    # Taken, so a lock that was notified as stuck is stuck no longer.
+    0) rmdir "$HOOK_RECORD_LOCK.told" 2>/dev/null || true ;;
+    2) HOOK_RECORD_HOLDER_STATE=unwritable ;;
+  esac
+  return "$rc"
 }
 hook_record_unlock(){
   [ "$(cat "$HOOK_RECORD_LOCK" 2>/dev/null || true)" = "$$" ] && rm -f "$HOOK_RECORD_LOCK"
+  return 0
+}
+# Who holds the record's lock, through the claim's reader, whose three answers apply to any lock
+# only claude-sync runs take. The claim's own reading is left as the caller had it.
+hook_record_holder_read(){   # [$1 = the lock file] -> HOOK_RECORD_HOLDER_STATE, _PID, _WHY
+  local f="${1:-$HOOK_RECORD_LOCK}" p=""
+  local HOOK_RERUN_HOLDER_STATE="" HOOK_RERUN_HOLDER_PID="" HOOK_RERUN_HOLDER_WHY="" HOOK_RERUN_HOLDER_PROBE=""
+  hook_rerun_holder "$f" "the lock" || true
+  HOOK_RECORD_HOLDER_STATE="$HOOK_RERUN_HOLDER_STATE"; HOOK_RECORD_HOLDER_WHY="$HOOK_RERUN_HOLDER_WHY"
+  IFS= read -r p 2>/dev/null < "$f" || true
+  case "$p" in ''|*[!0-9]*) p="" ;; esac
+  HOOK_RECORD_HOLDER_PID="$p"
+  return 0
+}
+# What stopped a write of the record that could not take its lock, and the step that frees it, in
+# one wording for the receive and for status (L111). It says only what the last reading of the
+# holder found. No full stop at its end.
+hook_record_lock_words(){   # [$1 = the lock file]  after hook_record_lock answered 1 or 2, or hook_record_holder_read
+  local f="${1:-$HOOK_RECORD_LOCK}" p="${HOOK_RECORD_HOLDER_PID:-}"
+  case "${HOOK_RECORD_HOLDER_STATE:-}" in
+    unwritable)
+      printf 'the lock every write of the hook suite'"'"'s record takes could not be written at %s' "$f" ;;
+    held)
+      printf 'the lock every write of the hook suite'"'"'s record takes, %s, is held by process %s, which ps reads as a claude-sync run. A write holds that lock for a moment only, so once  ps -p %s  shows no claude-sync run there, remove that file (and %s.break if it is there)' \
+        "$f" "$p" "$p" "$f" ;;
+    unread)
+      if [ -n "$p" ]; then
+        printf '%s. So whether a claude-sync run still holds that lock, which every write of the hook suite'"'"'s record takes, could not be told, which is not the same as none holding it, and it was left as it was. Once  ps -p %s  shows no claude-sync run there, remove %s (and %s.break if it is there)' \
+          "${HOOK_RECORD_HOLDER_WHY:-the lock at $f could not be read}" "$p" "$f" "$f"
+      else
+        printf '%s, and every write of the hook suite'"'"'s record takes it. See what is wrong with it with  ls -l %s  and make it readable or remove it' \
+          "${HOOK_RECORD_HOLDER_WHY:-the lock at $f could not be read}" "$f"
+      fi ;;
+    *)
+      if [ -d "$f.break" ]; then
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, names no running claude-sync, and it could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a run stopped in the middle of one leaves it behind, so if the next pull says this again, remove it with  rmdir %s.break' \
+          "$f" "$f" "$f"
+      else
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, could not be taken in the time this run waited, though its last look found no running claude-sync holding it' "$f"
+      fi ;;
+  esac
+}
+# One notification for a give up that could not be recorded because the record's lock stayed held,
+# however many receives meet that lock. Its mark is made with mkdir, which only one of them can do,
+# and the next take of the lock removes it (hook_record_lock).
+hook_record_lock_stuck_notify(){
+  mkdir "$HOOK_RECORD_LOCK.told" 2>/dev/null || return 0
+  notify "giving up on the hook suite a pull left unverified could not be recorded: the lock on its record, $HOOK_RECORD_LOCK, stayed held. Run claude-sync status for the step that frees it"
   return 0
 }
 
@@ -11595,17 +11663,21 @@ hook_suite_chain_fields(){   # $1 = the outcome being recorded  $2 = now -> "<ta
 # Sets fields on the record's first line, keeping the rest of the file (the runner's own words), and
 # only while the record is still the one the caller read: its `at` is the check, so a verdict written
 # meanwhile by another run is never stamped with this one's deferral or give up.
+#
+# Returns 0 once set; 1 when the record is no longer the one read, so there is nothing of the
+# caller's left to say; 2 when the write itself failed; 3 when the record's lock was not taken in
+# the whole wait, which hook_record_lock_words then words. Nothing is set at 1, 2 or 3, so a caller
+# that notifies does so only at 0, or every receive that fails the same way notifies again.
 hook_suite_record_set(){   # $1 = the record's `at` as the caller read it  $2.. = key=value
   local lk=0 rc=0
   hook_record_lock || lk=$?
-  # Held by another run for the whole wait: nothing is set, as for a record that changed. A lock that
-  # cannot be written at all is not a reason to drop the write.
-  [ "$lk" -ne 1 ] || return 1
+  # A lock that cannot be written at all is not a reason to drop the write.
+  [ "$lk" -ne 1 ] || return 3
   hook_suite_record_set_held "$@" || rc=$?
   [ "$lk" -ne 0 ] || hook_record_unlock
   return "$rc"
 }
-hook_suite_record_set_held(){   # the same, for a caller already holding the record's lock
+hook_suite_record_set_held(){   # the same, for a caller already holding the record's lock: 0, 1 or 2
   local want="$1" line tmp kv k rest pair out
   shift
   [ -f "$HOOK_TESTS_FILE" ] || return 1
@@ -11620,9 +11692,9 @@ hook_suite_record_set_held(){   # the same, for a caller already holding the rec
     done
     line="$out"$'\t'"$kv"
   done
-  tmp="$(scratch_file)" || return 1
+  tmp="$(scratch_file)" || return 2
   { printf '%s\n' "$line"; tail -n +2 "$HOOK_TESTS_FILE" 2>/dev/null || true; } > "$tmp"
-  mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null || { rm -f "$tmp"; return 2; }
   return 0
 }
 
@@ -11660,13 +11732,14 @@ HOOK_RERUN_CLAIM="$SYNC_REPO/.hook-tests-rerun"
 #
 # Returns 0, 1 and 2 in that order. Call it in the caller's own shell, never in a command
 # substitution.
-hook_rerun_holder(){   # [$1 = the claim file] -> HOOK_RERUN_HOLDER_STATE, _PID, _WHY, _PROBE
-  local f="${1:-$HOOK_RERUN_CLAIM}" p=""
+hook_rerun_holder(){   # [$1 = the claim file  $2 = what that file is, in words] -> HOOK_RERUN_HOLDER_STATE, _PID, _WHY, _PROBE
+  local f="${1:-$HOOK_RERUN_CLAIM}" p="" what="${2:-}"
+  [ -n "$what" ] || what="the rerun's claim"
   HOOK_RERUN_HOLDER_STATE=none; HOOK_RERUN_HOLDER_PID=""; HOOK_RERUN_HOLDER_WHY=""; HOOK_RERUN_HOLDER_PROBE=""
   [ -f "$f" ] || return 1
   if [ ! -r "$f" ]; then
     HOOK_RERUN_HOLDER_STATE=unread
-    HOOK_RERUN_HOLDER_WHY="the rerun's claim at $f is there and cannot be read"
+    HOOK_RERUN_HOLDER_WHY="$what at $f is there and cannot be read"
     HOOK_RERUN_HOLDER_PROBE="ls -l $f"
     return 2
   fi
@@ -11683,7 +11756,7 @@ hook_rerun_holder(){   # [$1 = the claim file] -> HOOK_RERUN_HOLDER_STATE, _PID,
       return 1 ;;
   esac
   HOOK_RERUN_HOLDER_STATE=unread
-  HOOK_RERUN_HOLDER_WHY="the rerun's claim at $f names $PROC_WHY"
+  HOOK_RERUN_HOLDER_WHY="$what at $f names $PROC_WHY"
   HOOK_RERUN_HOLDER_PROBE="$PROC_PROBE"
   return 2
 }
@@ -11692,7 +11765,6 @@ hook_rerun_holder(){   # [$1 = the claim file] -> HOOK_RERUN_HOLDER_STATE, _PID,
 # over would start a second suite beside a run that may still be running the first. Leaves
 # hook_rerun_holder's state for the caller to say which.
 hook_rerun_claim(){
-  local p
   # No wait: a held claim is a run already acting on the record, and waiting out a whole suite
   # behind it would verify nothing it does not. Twice, because a takeover of a dead holder's claim
   # spends the first attempt.
@@ -11701,25 +11773,30 @@ hook_rerun_claim(){
   # Taken over only when it is SETTLED that no claude-sync holds it, checked again under the break
   # lock, so an unread holder, like any state this does not know, keeps its claim (L42).
   if [ "$HOOK_RERUN_HOLDER_STATE" = none ]; then
-    p="$(cat "$HOOK_RERUN_CLAIM" 2>/dev/null || true)"
-    case "$p" in
-      ''|*[!0-9]*) : ;;
-      # Settled as none and not gone: a running process that is something else, which lib/pid-lock.sh
-      # would leave alone when the shell may not signal it, so the takeover is made here, still
-      # under the lib's own break lock (#3601). A pid that has gone is the lib's to take over.
-      *) if ! { pid_running "$p"; [ "$?" -eq 1 ]; } && mkdir "$HOOK_RERUN_CLAIM.break" 2>/dev/null; then
-           if [ "$(cat "$HOOK_RERUN_CLAIM" 2>/dev/null || true)" = "$p" ]; then
-             hook_rerun_holder || true
-             [ "$HOOK_RERUN_HOLDER_STATE" != none ] || rm -f "$HOOK_RERUN_CLAIM"
-           fi
-           rmdir "$HOOK_RERUN_CLAIM.break" 2>/dev/null || true
-         fi ;;
-    esac
+    hook_lock_drop_other "$HOOK_RERUN_CLAIM"
     take_pid_lock "$HOOK_RERUN_CLAIM" 0 && return 0
     hook_rerun_holder || true
   fi
   case "$HOOK_RERUN_HOLDER_STATE" in held|none) return 1 ;; esac
   return 2
+}
+# Removes a lock only claude-sync runs take, once its holder is settled as none and has not gone: a
+# running process that is something else, which lib/pid-lock.sh would leave alone when the shell may
+# not signal it, so the takeover is made here, still under the lib's own break lock (#3601), on a
+# second reading there. A pid that has gone is the lib's to take over. Leaves hook_rerun_holder's
+# state as the last reading made it.
+hook_lock_drop_other(){   # $1 = the lock file, which the caller has just read as held by none
+  local p
+  p="$(cat "$1" 2>/dev/null || true)"
+  case "$p" in ''|*[!0-9]*) return 0 ;; esac
+  if ! { pid_running "$p"; [ "$?" -eq 1 ]; } && mkdir "$1.break" 2>/dev/null; then
+    if [ "$(cat "$1" 2>/dev/null || true)" = "$p" ]; then
+      hook_rerun_holder "$1" || true
+      [ "$HOOK_RERUN_HOLDER_STATE" != none ] || rm -f "$1"
+    fi
+    rmdir "$1.break" 2>/dev/null || true
+  fi
+  return 0
 }
 # The step that settles a holder that could not be read, in one wording for the receive and for
 # status (L111). recheck runs the suite whatever the claim says, so it is offered only for a
@@ -11768,7 +11845,7 @@ hook_rerun_give_up_after(){
 # printing nothing, when it does; exits 1 having printed the whole clause, the claim released, when
 # it does not.
 hook_rerun_begin(){
-  local line at since now bound age busy claimed=0
+  local line at since now bound age busy claimed=0 set_rc=0
   hook_rerun_claim || claimed=$?
   if [ "$claimed" -ne 0 ]; then
     # Not taken, and in one of two sets of words (claude-config#3584, L10): another run holds it, or
@@ -11794,16 +11871,26 @@ hook_rerun_begin(){
   age="$(age_in_words "$(( now - since ))")"
   bound="$(hook_rerun_give_up_after)"
   if [ "$(( now - since ))" -ge "$bound" ]; then
-    hook_suite_record_set "$at" "gave_up=$now" "gave_up_why=age" || true
-    notify "the hook suite has not verified what a pull installed, which has been waiting since a run $age, and it will not be run again by itself: run claude-sync recheck once the Mac is quieter"
-    printf ', and the hook suite has been unverified since a run %s, longer than the %s a rerun is given, so it will not be run again by itself: run  claude-sync recheck  once this Mac is quieter' \
-      "$age" "$(duration_in_words "$bound")"
+    hook_suite_record_set "$at" "gave_up=$now" "gave_up_why=age" || set_rc=$?
+    case "$set_rc" in
+      # Notified only once the give up is on the record, which is what stops the next receive from
+      # reaching this again.
+      0) notify "the hook suite has not verified what a pull installed, which has been waiting since a run $age, and it will not be run again by itself: run claude-sync recheck once the Mac is quieter"
+         printf ', and the hook suite has been unverified since a run %s, longer than the %s a rerun is given, so it will not be run again by itself: run  claude-sync recheck  once this Mac is quieter' \
+           "$age" "$(duration_in_words "$bound")" ;;
+      # Another run wrote the record meanwhile, and says what it found.
+      1) : ;;
+      *) printf ', and the hook suite has been unverified since a run %s, longer than the %s a rerun is given' "$age" "$(duration_in_words "$bound")"
+         hook_give_up_unrecorded "$set_rc" ;;
+    esac
     hook_rerun_release
     return 1
   fi
   if [ "$(hook_suite_field "$line" outcome)" = incomplete ] && busy="$(hook_rerun_busy)"; then
-    hook_suite_record_set "$at" "deferred_at=$now" "deferred_load=$busy" || true
+    hook_suite_record_set "$at" "deferred_at=$now" "deferred_load=$busy" || set_rc=$?
     printf ', and the hook suite left unverified %s was not run again yet: load average %s is more than this Mac has cores. The next pull or the receive timer'"'"'s sync tries again' "$age" "$busy"
+    # Status reads the load from the record, so a wait that is not on it is said here.
+    [ "$set_rc" -ne 3 ] || printf '. That it waited could not be recorded: %s' "$(hook_record_lock_words)"
     hook_rerun_release
     return 1
   fi
@@ -11816,35 +11903,57 @@ hook_rerun_begin(){
 # A record owed past the bound while the claim's holder cannot be read is given up on as an aged one
 # is (claude-config#3601), and the claim is never touched: that holder may still be running the suite.
 # This is decided without the claim, so it is decided under the record's lock instead, on the record
-# read again under it. A second receive here at the same moment then finds gave_up and says nothing
-# more, and a record the holder has settled meanwhile no longer matches the `at` read, so nothing is
-# set and nobody is told. Prints the clause and returns 0 when it gave up; returns 1, printing
-# nothing, otherwise.
+# read again under it. A second receive here at the same moment then finds gave_up, and a record
+# the holder has settled meanwhile no longer matches the `at` read, so nothing is set and nobody is
+# told. A lock that was not taken is no give up this time, since without it nothing keeps the
+# notification to one, and the clause says what holds the lock and the step that frees it.
+#
+# Returns 0 when it printed the whole clause: it gave up, or it could not record the give up and
+# said why. Returns 1, printing nothing, otherwise.
 hook_rerun_unread_give_up(){
-  local line="" since now bound n=0
+  local line="" since now bound n=0 lk=0 set_rc=0
   IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
   hook_suite_record_owed "$line" || return 1
   now="$(date +%s)"; bound="$(hook_rerun_give_up_after)"
   since="$(hook_rerun_owed_since "$line" "$now")"
   [ "$(( now - since ))" -ge "$bound" ] || return 1
-  # Without the lock nothing keeps the notification to one, so no lock is no give up this time.
-  hook_record_lock || return 1
-  line=""; IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
-  if ! hook_suite_record_owed "$line"; then hook_record_unlock; return 1; fi
-  since="$(hook_rerun_owed_since "$line" "$now")"
-  # A test holds this give up still here, between the reading and the write, until a file appears.
-  if [ -n "${SYNC_TEST_GIVE_UP_HOLD:-}" ]; then
-    : > "$SYNC_TEST_GIVE_UP_HOLD.reached"
-    while [ ! -e "$SYNC_TEST_GIVE_UP_HOLD" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
-  fi
-  if ! hook_suite_record_set_held "$(hook_suite_field "$line" at)" "gave_up=$now" "gave_up_why=unread"; then
+  hook_record_lock || lk=$?
+  if [ "$lk" -eq 0 ]; then
+    line=""; IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
+    if ! hook_suite_record_owed "$line"; then hook_record_unlock; return 1; fi
+    since="$(hook_rerun_owed_since "$line" "$now")"
+    # A test holds this give up still here, between the reading and the write, until a file appears.
+    if [ -n "${SYNC_TEST_GIVE_UP_HOLD:-}" ]; then
+      : > "$SYNC_TEST_GIVE_UP_HOLD.reached"
+      while [ ! -e "$SYNC_TEST_GIVE_UP_HOLD" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+    fi
+    hook_suite_record_set_held "$(hook_suite_field "$line" at)" "gave_up=$now" "gave_up_why=unread" || set_rc=$?
     hook_record_unlock
-    return 1
+    [ "$set_rc" -ne 1 ] || return 1
+  else
+    set_rc=3
   fi
-  hook_record_unlock
+  if [ "$set_rc" -ne 0 ]; then
+    printf ', and the hook suite has been unverified since a run %s, longer than the %s a rerun is given, and whether another run is running it again now could not be read (%s), which is not the same as no run holding it' \
+      "$(age_in_words "$(( now - since ))")" "$(duration_in_words "$bound")" "${HOOK_RERUN_HOLDER_WHY:-the reading gave no reason}"
+    hook_give_up_unrecorded "$set_rc"
+    return 0
+  fi
   notify "the hook suite has not verified what a pull installed, which has been waiting since a run $(age_in_words "$(( now - since ))"), and whether another run is running it could not be read, so it will not be run again by itself: run claude-sync recheck once the Mac is quieter"
   printf ', and the hook suite has been unverified since a run %s, longer than the %s a rerun is given, and whether another run is running it again now could not be read (%s), which is not the same as no run holding it. So it will not be run again by itself, and the claim was left as it was: run  claude-sync recheck  once this Mac is quieter, which runs the suite whatever the claim says' \
     "$(age_in_words "$(( now - since ))")" "$(duration_in_words "$bound")" "${HOOK_RERUN_HOLDER_WHY:-the reading gave no reason}"
+  return 0
+}
+# The rest of a clause for a give up that is due and could not be put on the record, so it is not
+# said or notified as one: why, the step where there is one, and that a later receive tries again.
+# A lock that stayed held is notified once, since the give up cannot arrive until it is freed.
+hook_give_up_unrecorded(){   # $1 = 3 when the record's lock was not taken, anything else when the write failed
+  if [ "$1" -eq 3 ]; then
+    [ "${HOOK_RECORD_HOLDER_STATE:-}" = unwritable ] || hook_record_lock_stuck_notify
+    printf ', but giving up on it could not be recorded: %s. The next pull or the receive timer'"'"'s sync tries again' "$(hook_record_lock_words)"
+  else
+    printf ', but giving up on it could not be recorded: the record at %s could not be rewritten. The next pull or the receive timer'"'"'s sync tries again' "$HOOK_TESTS_FILE"
+  fi
   return 0
 }
 # When a record became owed, as a time no later than now: owed_since, or the record's own time.
@@ -11860,17 +11969,24 @@ hook_rerun_owed_since(){   # $1 = the record's first line  $2 = now
 # What a run stopped at its deadline adds to its clause, once it is recorded (claude-config#3195):
 # owed a rerun, or, when the run before it was stopped too, given up on with the one notification.
 hook_suite_after_stopped(){
-  local line="" stopped at
+  local line="" stopped at set_rc=0
   IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
   stopped="$(hook_suite_field "$line" stopped)"
   at="$(hook_suite_field "$line" at)"
   case "$stopped" in ''|*[!0-9]*) stopped=1 ;; esac
   # A record just written never carries gave_up (hook_suite_chain_fields), so two stopped runs in
-  # one chain notify exactly once, here.
+  # one chain notify exactly once, here, and only once the give up is on the record: one that is
+  # not leaves the record owed, and the next receive runs the suite again.
   if [ "$stopped" -ge 2 ]; then
-    hook_suite_record_set "$at" "gave_up=$(date +%s)" "gave_up_why=twice" || true
-    notify "the hook suite could not be completed after a pull, nor when it was run again, so what landed is unverified: run claude-sync recheck once the Mac is quieter"
-    printf '. It could not be completed the time before either, so it will not be run again by itself: run  claude-sync recheck  once this Mac is quieter'
+    hook_suite_record_set "$at" "gave_up=$(date +%s)" "gave_up_why=twice" || set_rc=$?
+    case "$set_rc" in
+      0) notify "the hook suite could not be completed after a pull, nor when it was run again, so what landed is unverified: run claude-sync recheck once the Mac is quieter"
+         printf '. It could not be completed the time before either, so it will not be run again by itself: run  claude-sync recheck  once this Mac is quieter' ;;
+      # Another run wrote the record meanwhile, and says what it found.
+      1) : ;;
+      *) printf '. It could not be completed the time before either'
+         hook_give_up_unrecorded "$set_rc" ;;
+    esac
   else
     printf '. It is owed: the next pull or the receive timer'"'"'s sync runs it again once this Mac'"'"'s load average is no higher than its core count, and you are told only if that run fails or cannot finish either'
   fi
@@ -15069,7 +15185,7 @@ HSREOF
     notrun)
       echo "${prefix}could NOT be run $age, because hooks arrived and there was no $CLAUDE_HOME/hooks/run-all-tests.sh to check them with. Nothing that landed has been verified." ;;
     incomplete)
-      echo "${prefix}could NOT be completed $age, because it was still running when the run that started it stopped waiting. Nothing that landed has been verified. What it managed to say is in $1, and  claude-sync recheck  runs them again and records what they say$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" incomplete)" ;;
+      echo "${prefix}could NOT be completed $age, because it was still running when the run that started it stopped waiting. Nothing that landed has been verified. What it managed to say is in $1, and  claude-sync recheck  runs them again and records what they say$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" incomplete)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
     slotwait)
       # claude-config#2758: queued behind another full run for the whole of its bound, so it never
       # started. Its own words, never folded into "could not be completed", which reads as a hang.
@@ -15077,8 +15193,30 @@ HSREOF
       # instead, in hook_suite_owed_words, and the two must not both be said (L11).
       local sw_next="The next pull runs it again, and  claude-sync recheck  runs it now and records what it says"
       [ -z "$(hook_suite_field "$line" gave_up)" ] || sw_next="claude-sync recheck  runs it and records what it says"
-      echo "${prefix}did NOT run $age: it waited for this Mac's full suite slot, which another full run held, and ran nothing. Nothing that landed has been verified. ${sw_next}$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" slotwait)" ;;
+      echo "${prefix}did NOT run $age: it waited for this Mac's full suite slot, which another full run held, and ran nothing. Nothing that landed has been verified. ${sw_next}$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" slotwait)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
   esac
+  return 0
+}
+
+# What status adds to an owed record whose lock has been there longer than a write waits for it:
+# no give up or wait can be put on that record until the lock is free, so the holder and the step
+# are said here, where the stuck lock's one notification sends the reader. Read only: status never
+# takes the lock. A lock whose age cannot be read is said too, since saying nothing would read as no
+# lock. Starts with a full stop and ends without one, or is nothing.
+hook_record_lock_status_words(){   # $1 = the record's first line  $2 = its clone's record lock, or empty for this one
+  local f="${2:-$HOOK_RECORD_LOCK}" m now w since
+  [ -z "$(hook_suite_field "$1" gave_up)" ] || return 0
+  [ -e "$f" ] || return 0
+  w="$(whole_above_zero "${SYNC_HOOK_RECORD_LOCK_WAIT:-5}")" || w=5
+  m="$(file_mtime "$f")"; now="$(date +%s)"
+  case "$m" in
+    ''|*[!0-9]*) since="for a time that could not be read" ;;
+    *) [ "$(( now - m ))" -gt "$w" ] || return 0
+       since="since $(age_in_words "$(( now - m ))"), longer than the $(wait_in_words "$w") a write waits for it" ;;
+  esac
+  hook_record_holder_read "$f"
+  printf '. No give up or wait can be recorded on it for now: %s. That lock has been there %s' \
+    "$(hook_record_lock_words "$f")" "$since"
   return 0
 }
 
