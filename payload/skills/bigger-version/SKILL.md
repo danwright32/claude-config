@@ -113,14 +113,15 @@ only a pick of one of the two settles which version is built. Name the version p
 in the pull request description.
 
 An invented example. Asked to make a report page a tenth faster (number goal, internal tool screen),
-the session timed the page five times: 4.1 seconds on average, 3.2 of it waiting on 38 queries run
-one after another that one joined query returns in 0.2 seconds. The question reads "Report page
-speed (number goal, internal tool screen): which version?" and its two options are:
+the session timed the page five times: 4.1 seconds on average, 3.7 of it waiting on 38 queries run
+one after another that one joined query returns in 0.2 seconds, and the other 0.4 rendering the
+page. The slowest of the 38 queries takes 0.4 seconds. The question reads "Report page speed
+(number goal, internal tool screen): which version?" and its two options are:
 
-- **Version asked for**: cache the slowest query. 1 file, about 30 lines. Risk: a stale figure for
-  up to a minute. Removes nothing. Recurring cost none. Promises 4.1 to 3.7 seconds.
-- **Bigger version (Recommended)**: replace the 38 queries with one, and render the page before the
-  chart data arrives. 4 files, about 200 lines. Risk: the joined query is new, so the totals are
+- **Version asked for**: cache the slowest query, saving its 0.4 seconds. 1 file, about 30 lines.
+  Risk: a stale figure for up to a minute. Removes nothing. Recurring cost none. Promises 4.1 to
+  3.7 seconds.
+- **Bigger version (Recommended)**: replace the 38 queries with one. 4 files, about 200 lines. Risk: the joined query is new, so the totals are
   checked against the old page on the same data before it ships. Removes the per query loader.
   Recurring cost none. Ceiling measured: 0.6 seconds, set by the one query and the page render.
   Promises 4.1 to 0.6 seconds. Recommended because it reaches the measured floor for no recurring
