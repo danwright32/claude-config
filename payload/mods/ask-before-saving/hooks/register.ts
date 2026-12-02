@@ -743,14 +743,14 @@ const tell = async ($: EngineInterface, text: string) => {
   if (why !== undefined) $.ui.toast(`Claude was not told: ${text} (${why})`, { timeoutMs: 10_000 })
 }
 
-// What Dan reads when an approval lapses: unused, or sent and refused by another guard before it
-// was saved, which is never called unused (#764, L11).
 // A run as a sentence's first words (#3811): "The command that hands <file> to a script".
 const theRun = (files: readonly string[], run: NonNullable<AskBeforeSavingApproval['run']>): string => {
   const named = runNamed(files, run.unknown)
   return `${named.charAt(0).toUpperCase()}${named.slice(1)}`
 }
 
+// What Dan reads when an approval lapses: unused, or sent and refused by another guard before it
+// was saved, which is never called unused (#764, L11).
 const lapsedFor = (x: AskBeforeSavingApproval) => {
   // A removal's approval (#3402) lapses in its own words: no save was approved, and none was lost.
   // So does a run's (#3811).
