@@ -952,6 +952,8 @@ def make(py_nodes, unknown_dir):
             # The reader gives each leading assignment on a line of its own, its quotes taken off.
             pairs = [a for a in assigns.split("\n") if a] + before + ([] if runs or not words else words[1:])
             mods = list(kept or ())
+            # The modules this command sets for itself alone, which no later command on the line gets.
+            alone = []
             for m in filter(None, map(PY_ENV_ASSIGN.match, pairs)):
                 var = m.group(1)
                 value = re.sub(r"\$\{%s\}|\$%s(?!\w)" % (var, var), "", m.group(2))
@@ -985,8 +987,10 @@ def make(py_nodes, unknown_dir):
                         return reason
                 else:
                     into = mods if runs else self.py_env_warned()
-                    into.extend(mod for mod in map(self.py_warn_module, value.split(","))
-                                if mod and mod not in into)
+                    new = [mod for mod in map(self.py_warn_module, value.split(",")) if mod and mod not in into]
+                    into.extend(new)
+                    if runs:
+                        alone.extend(new)
             if not runs:
                 return None
             here = os.path.abspath(d or os.getcwd())
@@ -1010,9 +1014,12 @@ def make(py_nodes, unknown_dir):
                         f"{reason}; python3 looks for a warning class's module in the folders PYTHONPATH names "
                         "and in its own libraries, never in the folder the command runs in, and the gate found "
                         "this one only there")
-                # Asked of every command: a python among its first words may be a word another
-                # program is handed (`echo python3`).
-                if reason and not self.py_seen_started(text, judged, later):
+                # Asked of every command whose own program is not the python: one among its first
+                # words may be a word another program is handed (`echo python3`). The own program
+                # is the reader's, past redirections and a runner's options, which the text's
+                # spelling can hide from PY_NAMED.
+                own = bool(words) and words[0] == self.py_cmd.get("interp")
+                if reason and not own and not self.py_seen_started(text, judged, "" if mod in alone else later):
                     return self.unseen_run(
                         f"{reason}; a python3 imports that module as it starts, and the gate did not see "
                         "this command start one")

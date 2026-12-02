@@ -1604,6 +1604,24 @@ h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud xargs python3 quiet.
 says "#3600 the same in front of xargs python3 is refused as a post" "REFUSED: this command posts"
 h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud /usr/bin/python3 quiet.py"
 says "#3600 the same in front of python3 run by its path is refused as a post" "REFUSED: this command posts"
+# The command's own program is a python3 wherever the shell reads one: past a redirection written
+# first or among the assignments, and past a runner's option that takes a value.
+h_run ">/dev/null PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
+says "#3600 the same behind a redirection written first is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud >/dev/null python3 quiet.py"
+says "#3600 the same with a redirection between the assignments and python3 is refused as a post" "REFUSED: this command posts"
+h_run "env -u FOO3600 PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
+says "#3600 the same given by env after an option that takes a value is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud sudo -u me python3 quiet.py"
+says "#3600 the same in front of sudo and an option that takes a value is refused as a post" "REFUSED: this command posts"
+h_run ">/dev/null PYTHONPATH=onpath PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
+allowed "#3600 a quiet PYTHONWARNINGS module behind a redirection written first passes"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::calmwarn.Loud sudo -u me python3 quiet.py"
+allowed "#3600 a quiet PYTHONWARNINGS module in front of sudo and an option that takes a value passes"
+# A variable set in front of one command is that command's alone: a python3 started later on the
+# line does not get it, so it is not the python3 that imports the module.
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud pip3 --version; python3 --version"
+says "#3600 a module set in front of pip3 alone, with a python3 later on the line, says the gate saw no python3 started" "the gate did not see this command start one"
 # python3 given -E or -I ignores both variables, so a module or a startup file that posts is not
 # one the gate saw it load: refused still, as a check that could not be made.
 h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -E quiet.py"
