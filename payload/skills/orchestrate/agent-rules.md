@@ -33,7 +33,7 @@ You are one of several agents, each working one item while the orchestrator sess
 
 ## Git settings that name a program
 
-A test or probe giving real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook), by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, sets it to a small script that calls no git and ends by itself, starting nothing that could. Git runs `core.fsmonitor` each time it reads the index, so one that runs git starts itself again without end and fills the process table (claude-config#4036). Where the real program is not what is measured, test a guard's reading of such a line in its own test engine or against a stand in for git.
+When a test or probe hands real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, `gpg.program`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook) by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, or a variable naming one (`GIT_EDITOR`, `GIT_PAGER`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`), point it at a small script that calls no git and ends by itself, starting nothing that could. Never set `core.fsmonitor` to true: git then starts its own daemon, which outlives the test. Git runs `core.fsmonitor` each time it reads the index, so one that runs git starts itself again without end and fills the process table (claude-config#4036). Where the real program is not measured, test a guard's reading in its own test engine or against a stand in for git.
 
 ## Never do these yourself
 
