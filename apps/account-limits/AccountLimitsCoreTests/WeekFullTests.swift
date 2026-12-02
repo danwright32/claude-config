@@ -13,18 +13,26 @@ import Testing
     try #require(board.rows.first { $0.name == name }, "no row named \(name)")
   }
 
+  /// Where the board says this row's reset time goes and how it reads: the limit and the words.
+  func back(_ board: Board, _ row: BoardRow) -> [String]? {
+    board.resetOrder.first { $0.key == row.key }.map { [$0.window, WhenWords(zone: utc, now: board.at).reset($0.at)] }
+  }
+
   @Test func whileTheWeekIsFullThe5HourAndFableGaugesReadFullAndTheRowIsBackAtTheWeeksReset() throws {
     let board = try #require(try Fixtures.board("week-full.json").entries.first)
     let weekFull = try row(board, "user1@example.com (Org B)")
     #expect(gauges(for: weekFull) == [full, full, full])
-    #expect(rowWords(for: weekFull, now: board.at, zone: utc) == .backAt("1:13 AM"))
+    // 20 seconds past 1:13, so the account is not promised at 1:13.
+    #expect(back(board, weekFull) == ["week", "1:14 AM"])
+    #expect(rowWords(for: weekFull, now: board.at, zone: utc) == .nothing)
   }
 
   @Test func aFiveHourLimitThatIsItselfFullAndResetsAfterTheWeekSetsWhenTheRowIsBack() throws {
     let board = try #require(try Fixtures.board("week-full.json").entries.first)
     let both = try row(board, "user3@example.com (Org A)")
     #expect(gauges(for: both) == [full, full, full])
-    #expect(rowWords(for: both, now: board.at, zone: utc) == .backAt("3:53 AM"))
+    #expect(back(board, both) == ["five", "3:54 AM"])
+    #expect(rowWords(for: both, now: board.at, zone: utc) == .nothing)
   }
 
   @Test func theAccountWithRoomKeepsItsOwnGaugesAndTheMenuBarItemDrawsThem() throws {

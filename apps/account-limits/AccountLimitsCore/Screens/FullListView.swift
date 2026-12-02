@@ -17,6 +17,28 @@ public enum ListMetrics {
   /// The space above a name in its line, which sets the name's letters 23 points under the row's line.
   static let nameInset: CGFloat = 2
   static let columnGap: CGFloat = 10
+  /// The space above and below what a row holds, under its line.
+  static let rowPadding: CGFloat = 7
+  /// The reset time under a bar: the space between the bar and its line of words, and that line.
+  static let resetGap: CGFloat = 1
+  static let resetLine: CGFloat = 11
+  static let resetFontSize: CGFloat = 11
+  /// The space between the bar and the top of the time's own line of text, which stands the
+  /// time's letters 11 points under the bar: the system font's 11 point line is 14 tall with its
+  /// letters standing 11 under its top.
+  static let resetInset: CGFloat = 0
+
+  /// What a row holds under its padding: the name's line, and under the one row carrying the reset
+  /// time the line that time takes as well.
+  static func rowContent(carriesReset: Bool) -> CGFloat {
+    nameHeight + (carriesReset ? resetGap + resetLine : 0)
+  }
+
+  /// A row from its line to the next row's line.
+  static func rowHeight(carriesReset: Bool) -> CGFloat {
+    1 + rowPadding + rowContent(carriesReset: carriesReset) + rowPadding
+  }
+
   static let cornerRadius: CGFloat = 12
   /// The space above the heading: the settled padding, and a point for the edge line drawn inside the width.
   static let topInset: CGFloat = 13
@@ -228,15 +250,34 @@ struct RowView: View {
       }
       .padding(.trailing, -ListMetrics.nameLineRounding)
       .padding(.top, ListMetrics.nameInset)
-      .frame(maxWidth: .infinity, minHeight: ListMetrics.nameHeight, alignment: .topLeading)
-      ForEach(Array(row.gauges.enumerated()), id: \.offset) { _, gauge in
+      .frame(maxWidth: .infinity, minHeight: ListMetrics.rowContent(carriesReset: row.reset != nil), alignment: .topLeading)
+      ForEach(Array(row.gauges.enumerated()), id: \.offset) { index, gauge in
         GaugeView(gauge: gauge, palette: palette).frame(width: ListMetrics.gaugeWidth, height: ListMetrics.gaugeHeight)
+          .overlay(alignment: .top) {
+            if let reset = row.reset, reset.column == index { ResetTime(text: reset.text, palette: palette) }
+          }
       }
     }
-    .padding(.vertical, 7)
+    .padding(.vertical, ListMetrics.rowPadding)
     .topLine(palette)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(row.spoken)
+  }
+}
+
+/// The reset time under its bar: the muted grey of the words after a name, in the middle of the
+/// bar, on one line that is never cut, wrapped or shrunk. It is laid over the bar's own frame from
+/// the bar's top, so it takes no room in the row's line of gauges; the row carrying it is made
+/// taller by its name's column.
+struct ResetTime: View {
+  let text: String
+  let palette: Palette
+
+  var body: some View {
+    Text(text).font(.system(size: ListMetrics.resetFontSize)).monospacedDigit()
+      .foregroundStyle(palette.words(.plain).color)
+      .lineLimit(1).fixedSize()
+      .padding(.top, ListMetrics.gaugeHeight + ListMetrics.resetInset)
   }
 }
 

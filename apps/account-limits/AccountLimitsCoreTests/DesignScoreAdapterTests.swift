@@ -14,8 +14,8 @@ private func rows(of model: ListModel) -> [RowModel] {
   if case .rows(let rows) = model.body { rows } else { [] }
 }
 
-private func changed(_ row: RowModel, words: RowWords? = nil, gauges: [Gauge]? = nil) -> RowModel {
-  RowModel(id: row.id, name: row.name, inUse: row.inUse, stale: row.stale, words: words ?? row.words, gauges: gauges ?? row.gauges)
+private func changed(_ row: RowModel, words: RowWords? = nil, gauges: [Gauge]? = nil, reset: RowReset?? = nil) -> RowModel {
+  RowModel(id: row.id, name: row.name, inUse: row.inUse, stale: row.stale, words: words ?? row.words, gauges: gauges ?? row.gauges, reset: reset ?? row.reset)
 }
 
 private func changingRows(_ model: ListModel, _ change: (RowModel) -> RowModel) -> ListModel {
@@ -43,8 +43,37 @@ struct Broken: CustomTestStringConvertible, Sendable {
     .list("D5", "f5", "an account is left off the list", says: "and the design says") { model in
       changed(model, body: .rows(Array(rows(of: model).dropLast())))
     },
-    .list("D5", "f7", "a reset time is written outside a row's words", says: "a time is written outside a row's words") { model in
+    .list("D5", "f7", "a reset time is written outside a row's words", says: "a time is written outside a row's words and its bars") { model in
       changed(model, heading: "Claude limits, resets 4:10 PM")
+    },
+    .list("D5", "f5", "a second full row carries a reset time", says: "2 rows carry a reset time, and the design allows one: Work, Client") { model in
+      changingRows(model) { $0.name == "Work" ? changed($0, reset: .some(RowReset(column: 0, text: "5:55 PM"))) : $0 }
+    },
+    .list("D5", "f5", "the reset time is under a bar that is not full", says: "a reset time is not under a full bar: Client") { model in
+      changingRows(model) { $0.reset == nil ? $0 : changed($0, reset: .some(RowReset(column: 1, text: "4:10 PM"))) }
+    },
+    .list("D23", "f5", "the account back later carries the time", says: "and the design says [[\"Client\", \"5 hr\", \"4:10 PM\"]]") { model in
+      changingRows(model) { row in
+        row.name == "Work" ? changed(row, reset: .some(RowReset(column: 0, text: "5:55 PM"))) : changed(row, reset: .some(nil))
+      }
+    },
+    .list("D23", "f5", "no row carries the time", says: "the reset times the list draws is []") { model in
+      changingRows(model) { changed($0, reset: .some(nil)) }
+    },
+    .list("D23", "f12", "the time is under another limit's bar", says: "the reset times the list draws is [[\"Work\", \"Week\", \"5:55 PM\"]]") { model in
+      changingRows(model) { $0.reset == nil ? $0 : changed($0, reset: .some(RowReset(column: 1, text: "5:55 PM"))) }
+    },
+    .list("D23", "f21", "a reset on another day reads as its exact time", says: "the reset times the list draws is [[\"Work\", \"Week\", \"10:40 AM\"]]") { model in
+      changingRows(model) { $0.reset == nil ? $0 : changed($0, reset: .some(RowReset(column: 1, text: "10:40 AM"))) }
+    },
+    .list("D23", "f5", "a row says back at after its name", says: "rows reading back at: Client") { model in
+      changingRows(model) { $0.name == "Client" ? changed($0, words: .asOf("noon, back at 4:10 PM")) : $0 }
+    },
+    .list("D24", "f5", "two rows carry the time and are tall", says: "how many rows carry the reset time is 2") { model in
+      changingRows(model) { $0.name == "Work" ? changed($0, reset: .some(RowReset(column: 0, text: "5:55 PM"))) : $0 }
+    },
+    .list("D24", "f21", "no row carries the time, so none is tall", says: "how many rows carry the reset time is 0") { model in
+      changingRows(model) { changed($0, reset: .some(nil)) }
     },
     .list("D9", "f8", "the list shows two placeholder rows", says: "the list's placeholder rows is 2") { model in
       changed(model, body: .skeleton(rows: 2, foot: "reading your accounts, 8 s"))
@@ -235,13 +264,13 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 20)
+    #expect(design.frameIDs.count == 21)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 
   @Test func everyDecisionVerifiedByACheckHasOneOrIsListedWithTheIssueThatBuildsIt() {
     let checked = design.decisions.filter(\.isChecked).map(\.id)
-    #expect(checked.count == 17)
+    #expect(checked.count == 19)
     #expect(Set(decisionChecks.map(\.id)).union(uncheckedDecisions.map(\.id)) == Set(checked))
     #expect(Set(decisionChecks.map(\.id)).isDisjoint(with: uncheckedDecisions.map(\.id)))
     #expect(decisionChecks.count + uncheckedDecisions.count == checked.count)
@@ -255,7 +284,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
     }
     #expect(ran == [
       "D3": ["f5"], "D5": ["f5", "f7"], "D9": ["f8"], "D10": ["f9"], "D11": ["f10", "f11"], "D12": ["f12"], "D13": ["f13"],
-      "D15": ["f15", "f16"], "D16": ["f17"], "D18": ["f7"], "D22": ["f20"],
+      "D15": ["f15", "f16"], "D16": ["f17"], "D18": ["f7"], "D22": ["f20"], "D23": ["f5", "f12", "f21"], "D24": ["f5", "f21"],
     ])
     // The frames the map names that no check ran on are the ones that show only a tile.
     for decision in design.decisions where ran[decision.id] != nil {
@@ -276,7 +305,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
     }
     #expect(held == [
       "D3": true, "D5": true, "D9": false, "D10": false, "D11": true, "D12": true, "D13": false, "D15": true, "D16": true,
-      "D18": true, "D22": true,
+      "D18": true, "D22": true, "D23": false, "D24": false,
     ])
   }
 

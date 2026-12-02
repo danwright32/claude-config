@@ -355,6 +355,108 @@ extension Picture {
     #expect(empty.start == .top && empty.end == .bottom)
   }
 
+  /// A list's rows with where each row's line is drawn, in pixels down the picture, read from the
+  /// gap between the names and the first gauge, which only lines cross.
+  private func rowLines(_ model: ListModel, in picture: Picture, scale: Int) throws -> [(row: RowModel, line: Int)] {
+    guard case .rows(let rows) = model.body else { Issue.record("the list holds no rows"); return [] }
+    let lines = picture.marks(downColumn: 230 * scale, from: 2 * scale)
+    try #require(lines.count >= rows.count, "\(lines.count) lines were found for \(rows.count) rows at \(scale)x")
+    return Array(zip(rows, lines))
+  }
+
+  /// The same list with no row carrying the reset time.
+  private func withNoResetTime(_ model: ListModel) -> ListModel {
+    guard case .rows(let rows) = model.body else { return model }
+    let plain = rows.map { RowModel(id: $0.id, name: $0.name, inUse: $0.inUse, stale: $0.stale, words: $0.words, gauges: $0.gauges) }
+    return ListModel(heading: model.heading, columns: model.columns, box: model.box, body: .rows(plain), footNote: model.footNote, menuBar: model.menuBar)
+  }
+
+  // Read from the design's own pictures of the list at one pixel a point (frames f5 and f21): each
+  // row's line is 36 under the line before it, but for the one row carrying the reset time, whose
+  // next line is 48 under its own. With no row carrying the time every row is 36.
+  @Test(arguments: scales)
+  func theRowCarryingTheResetTimeIs48TallAndEveryOtherRowIs36(scale: Int) throws {
+    for scenario in ["normal", "otherday"] {
+      let model = try fixture.listModel(scenario)
+      let rows = try rowLines(model, in: list(model, scale: scale), scale: scale)
+      #expect(rows.filter { $0.row.reset != nil }.count == 1, "\(scenario) has \(rows.filter { $0.row.reset != nil }.count) rows carrying the time")
+      let apart = zip(rows, rows.dropFirst()).map { ($0.row.name, Double($1.line - $0.line) / Double(scale)) }
+      let want = rows.dropLast().map { ($0.row.name, $0.row.reset == nil ? 36.0 : 48.0) }
+      #expect(apart.map(\.0) == want.map(\.0) && apart.map(\.1) == want.map(\.1), "\(scenario) at \(scale)x: the rows are \(apart), and the design's \(want)")
+      #expect(want.map(\.1).contains(48), "\(scenario): the row carrying the time is the last, so its height is not read here")
+
+      let plain = withNoResetTime(model)
+      let even = try rowLines(plain, in: list(plain, scale: scale), scale: scale)
+      #expect(zip(even, even.dropFirst()).allSatisfy { $1.line - $0.line == 36 * scale }, "\(scenario) at \(scale)x with no time: the rows are not all 36")
+    }
+    #expect(ListMetrics.rowHeight(carriesReset: true) == 48)
+    #expect(ListMetrics.rowHeight(carriesReset: false) == 36)
+  }
+
+  // Read from the design's picture of f5 at one pixel a point: under Client's 5 hr bar the letters
+  // of 4:10 PM stand 39 under the row's line (a point of line, 7, the 20 bar, and 11 more), are 8
+  // tall, lie within half a point of the middle of the bar, and are the muted grey of the words
+  // after a name. Nothing is drawn under any other bar.
+  @Test(arguments: scales)
+  func theResetTimeStandsUnderItsBarWhereTheSettledDesignDrawsIt(scale: Int) throws {
+    let muted = Palette.of(.dark).words(.plain)
+    let grey = [muted.red, muted.green, muted.blue].map { Int(($0 * 255).rounded()) }
+    for scenario in ["normal", "otherday"] {
+      let model = try fixture.listModel(scenario)
+      let picture = try list(model, scale: scale)
+      let rows = try rowLines(model, in: picture, scale: scale)
+      let timed = try #require(rows.first { $0.row.reset != nil }, "\(scenario) has no row carrying the time")
+      let reset = try #require(timed.row.reset)
+      // Under the bars: from the bar's lower edge to the row's last pixel.
+      let under = (timed.line + 28 * scale)..<(timed.line + 48 * scale)
+      for column in limitColumns.indices {
+        let left = 17 + 208 + 10 + column * 76
+        let bar = (left * scale)..<((left + 66) * scale)
+        // Anything lighter than the list under this bar, looked for a little past its sides too.
+        let drawn = picture.box(columns: ((left - 5) * scale)..<((left + 71) * scale), rows: under) { $0[0] > 60 }
+        guard column == reset.column else {
+          #expect(drawn == nil, "\(scenario) at \(scale)x: something is drawn under the \(limitColumns[column].label) bar, which carries no time")
+          continue
+        }
+        let all = try #require(drawn, "\(scenario) at \(scale)x: no time is drawn under the \(limitColumns[column].label) bar")
+        #expect(bar.contains(all.left) && bar.contains(all.right), "\(scenario) at \(scale)x: the time runs from \(all.left) to \(all.right), past its bar \(bar)")
+        let ink = try #require(picture.box(columns: bar, rows: under) { $0[0] > 120 })
+        let stands = Double(ink.bottom + 1 - timed.line) / Double(scale)
+        #expect(stands == 39, "\(scenario) at \(scale)x: the time stands \(stands) under its row's line, and the design's 39")
+        let tall = Double(ink.bottom + 1 - ink.top) / Double(scale)
+        #expect(abs(tall - 8) <= 0.5, "\(scenario) at \(scale)x: the time's letters are \(tall) tall, and the design's 8")
+        let middle = Double(all.left + all.right + 1) / 2 / Double(scale)
+        #expect(abs(middle - Double(left + 33)) <= 1, "\(scenario) at \(scale)x: the time's middle is at \(middle), and its bar's at \(left + 33)")
+        // Its lightest pixel is the muted grey itself, and none is lighter, as the white of a name is.
+        var lightest = [0, 0, 0]
+        for y in under { for x in bar where Int(picture.color(x, y)[0]) > lightest[0] { lightest = picture.color(x, y).map(Int.init) } }
+        #expect(zip(lightest, grey).allSatisfy { abs($0 - $1) <= 6 }, "\(scenario) at \(scale)x: the time's lightest pixel is \(lightest), and the muted grey \(grey)")
+      }
+    }
+  }
+
+  // The widest time a list can show is under its bar whole: the bar is 66 wide and the time is
+  // never cut, wrapped or shrunk.
+  @Test(arguments: scales)
+  func theWidestResetTimeIsDrawnWholeUnderItsBar(scale: Int) throws {
+    let gauges: [AccountLimitsCore.Gauge] = [.figure(text: "100", fraction: 1, level: .full), .figure(text: "100", fraction: 1, level: .full), .figure(text: "100", fraction: 1, level: .full)]
+    func drawn(_ text: String, column: Int) throws -> (left: Int, top: Int, right: Int, bottom: Int) {
+      let model = oneRow(RowModel(id: "0", name: "Work", inUse: false, stale: false, words: .nothing, gauges: gauges, reset: RowReset(column: column, text: text)))
+      let line = Int(ListMetrics.firstLine(columnLabels: true))
+      let left = 17 + 208 + 10 + column * 76
+      return try #require(try list(model, scale: scale).box(columns: ((left - 20) * scale)..<((left + 86) * scale), rows: ((line + 28) * scale)..<((line + 48) * scale)) { $0[0] > 60 })
+    }
+    for column in limitColumns.indices {
+      let left = 17 + 208 + 10 + column * 76
+      let wide = try drawn("Wed 12 AM", column: column)
+      #expect(wide.left >= left * scale && wide.right < (left + 66) * scale, "Wed 12 AM under bar \(column) runs from \(wide.left) to \(wide.right) at \(scale)x")
+      // A shorter time is narrower, so the wide one was not shrunk to the short one's size or cut to it.
+      let short = try drawn("4 PM", column: column)
+      #expect(wide.right - wide.left > 2 * (short.right - short.left), "Wed 12 AM is \(wide.right - wide.left) wide and 4 PM \(short.right - short.left) at \(scale)x")
+      #expect(wide.bottom - wide.top >= short.bottom - short.top, "the wide time's letters are shorter than the short one's at \(scale)x")
+    }
+  }
+
   // The design's clock is not set as preformatted text, so a browser shows one space between its
   // words however many the markup holds.
   @Test func theTestsMenuBarClockHasTheSingleSpacesABrowserShows() {

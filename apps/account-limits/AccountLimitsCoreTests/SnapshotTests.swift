@@ -176,7 +176,8 @@ struct Picture {
         seen.insert(account.words.components(separatedBy: " ").prefix(2).joined(separator: " "))
       }
     }
-    #expect(seen.isSuperset(of: ["current", "use by", "as of", "back at", "last seen", "not read", "reading\u{2026}", "sign in"]))
+    #expect(seen.isSuperset(of: ["current", "use by", "as of", "last seen", "not read", "reading\u{2026}", "sign in"]))
+    #expect(!seen.contains("back at"))
   }
 
   // The app's own words for the states the fixture spells out are the fixture's, letter for letter.
