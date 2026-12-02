@@ -1985,8 +1985,9 @@ _sc_record_merge(){   # -> 0 once the tree's file holds every pass it held and t
 _sc_record_unwritten=""
 if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_passed_now" ]; then
   _sc_record_why=""
-  # What follows the sentence when the lock's holder could not be read: said after it, so the step
-  # that frees the lock is never read as the reason a retry runs the scanners again.
+  # What follows the sentence when the lock was not taken: said after it, so the step that frees
+  # the lock is never read as the reason a retry runs the scanners again. It ends the line with no
+  # full stop, since it can end on a command to copy, and a full stop there is copied with it.
   _sc_record_step=""
   if [ -z "$_sc_have_pidlock" ]; then
     _sc_record_why="the record is written only under the lock lib/pid-lock.sh gives, and it could not be loaded"
@@ -2001,9 +2002,10 @@ if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_p
       1) _sc_record_step="$(_sc_lock_unread_words "$_sc_record_dir/pidlock")"
          if [ -n "$_sc_record_step" ]; then
            _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in $(_sc_pidlock_waited)"
-           _sc_record_step=" $_sc_record_step."
+           _sc_record_step=" $_sc_record_step"
          else
-           _sc_record_why="another push held its lock for $(_sc_pidlock_waited); if this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
+           _sc_record_why="another push held its lock for $(_sc_pidlock_waited)"
+           _sc_record_step=" If this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
          fi ;;
       *) _sc_record_why="its lock could not be taken in $_sc_record_dir" ;;
     esac

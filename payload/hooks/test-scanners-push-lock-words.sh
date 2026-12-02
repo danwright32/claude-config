@@ -278,6 +278,14 @@ why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered,
 [ -z "$why" ] && grep -q -F -- "$RECORD" <<< "$OUT" && ! grep -q 'another push held its lock' <<< "$OUT" \
   && check "(words) the pass not remembered says the record lock is an empty file no push holds, and the command that removes it" ok \
   || check "(words) the pass not remembered says the record lock is an empty file no push holds, and the command that removes it" "$why out=$OUT"
+# A command to copy ends its line: a full stop or a comma straight after it is copied with it.
+ends_line(){     # $1 = what the gate printed  $2 = a pattern -> nothing when a line of its systemMessage ends on it
+  hook_notice_verdict "$1" "(?m)$2\$"
+}
+why="$(ends_line "$OUT" 'It is an empty file.* Remove it with  rm [^ ]+/pidlock')"
+[ -z "$why" ] \
+  && check "(words) and the command that removes it ends its line, with no full stop or comma after it to be copied with it" ok \
+  || check "(words) and the command that removes it ends its line, with no full stop or comma after it to be copied with it" "$why"
 rm -f "$RECORD"
 
 echo "record lock: a symbolic link to an empty file"
@@ -290,6 +298,10 @@ why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered,
 [ -z "$why" ] && link_said "$OUT" "$RECORD" \
   && check "(words) the pass not remembered says the record lock is a symbolic link, which no push makes, and the command that removes the link" ok \
   || check "(words) the pass not remembered says the record lock is a symbolic link, which no push makes, and the command that removes the link" "$why out=$OUT"
+why="$(ends_line "$OUT" 'It is a symbolic link.* Remove it with  rm [^ ]+/pidlock')"
+[ -z "$why" ] \
+  && check "(words) and the command that removes the link ends its line, with no full stop or comma after it to be copied with it" ok \
+  || check "(words) and the command that removes the link ends its line, with no full stop or comma after it to be copied with it" "$why"
 rm -f "$RECORD" "$TMPROOT/aim"
 
 echo "record lock: a holder that has gone, with a takeover's folder left behind"
@@ -302,7 +314,23 @@ why="$(hook_notice_verdict "$OUT" "The scanners that passed were not remembered,
 [ -z "$why" ] && grep -q -F -- "$RECORD.break" <<< "$OUT" && ! grep -q 'another push held its lock' <<< "$OUT" \
   && check "(words) the pass not remembered says the record lock's holder has gone, what stops the takeover, and the command that removes that folder" ok \
   || check "(words) the pass not remembered says the record lock's holder has gone, what stops the takeover, and the command that removes that folder" "$why out=$OUT"
+why="$(ends_line "$OUT" 'remove that folder with  rmdir [^ ]+[.]break')"
+[ -z "$why" ] \
+  && check "(words) and the command that removes the folder ends its line, with no full stop or comma after it to be copied with it" ok \
+  || check "(words) and the command that removes the folder ends its line, with no full stop or comma after it to be copied with it" "$why"
 rmdir "$RECORD.break" 2>/dev/null; rm -f "$RECORD"
+
+echo "record lock: a holder seen running"
+printf '%s\n' "$$" > "$RECORD"; before="$(runs)"
+push_stdout
+[ "$RC" -eq 0 ] && [ "$(holds "$RECORD")" = "$$" ] && [ ! -e "$RECORD.break" ] && [ "$(( $(runs) - before ))" -eq 1 ] && [ -z "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
+  && check "(decision) with the record lock held by a process seen running, the scanner runs, the push goes through, the lock is left and no pass is written" ok \
+  || check "(decision) with the record lock held by a process seen running, the scanner runs, the push goes through, the lock is left and no pass is written" "exit=$RC lock holds '$(holds "$RECORD")' kappa runs=$(runs), $before before, record: $(cat "$STATE/$KEY"/*.txt 2>/dev/null | tr '\n' ';') out=$OUT"
+why="$(ends_line "$OUT" 'The scanners that passed were not remembered, because another push held its lock for 1 second, so a retry runs them again[.] If this repeats, remove it with  rm [^ ]+  and, if [^ ]+[.]break is there, remove that folder with  rmdir [^ ]+[.]break')"
+[ -z "$why" ] && grep -q -F -- "rm $RECORD " <<< "$OUT" && ! grep -q -E 'could not be told|was not taken in' <<< "$OUT" \
+  && check "(words) the pass not remembered says another push held the record lock, then the commands that remove it, which end the line with no full stop or comma after either" ok \
+  || check "(words) the pass not remembered says another push held the record lock, then the commands that remove it, which end the line with no full stop or comma after either" "$why out=$OUT"
+rm -f "$RECORD"
 
 echo "the wait the gate hands the lock helper"
 # Whether the setting reaches the wait is asked of the take, never of the clock around a push,

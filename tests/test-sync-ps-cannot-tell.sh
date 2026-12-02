@@ -588,6 +588,19 @@ else
   # an empty answer for a holder that has gone.
   check "#3601 and its step gives the ps that prints the whole command line, never one whose empty answer reads as gone" \
     "line_has \"\$rv_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove it with  rm ' 'remove that folder with  rmdir ' 'an error or nothing' 'leave the lock' && ! line_has \"\$rv_out\" 'shows that process has gone'" "$rv_out"
+  # A command to copy is followed by a space and words, or ends its line: a full stop or a comma
+  # straight after it is copied with it.
+  rv_glued='(^| )(rm|rmdir) +[^ ]+[.,]( |$)'
+  check "#3601 and what follows the commands that remove the lock is a space and words, never a comma" \
+    "line_has \"\$rv_out\" \"rmdir $RVF.lock.break  and then ask again\" && ! grep -qE \"\$rv_glued\" <<< \"\$rv_out\"" "$rv_out"
+  # The same lock held by a process seen running is another ask's, and its refusal ends on the
+  # commands that remove it.
+  printf '%s\n' "$$" > "$RVF.lock"
+  rv_rc=0; rv_out="$(env SYNC_HOSTNAME=MacWork SYNC_NO_GIT=1 CLAUDE_HOME="$RVH" SYNC_REPO="$RVR" SYNC_LESSON_LOCK_WAIT=1 bash "$SCRIPT" next-lesson 2>&1)" || rv_rc=$?
+  check "#3601 a reservations lock a running process holds is kept as another ask's, and no number is minted" \
+    "[ \"\$rv_rc\" -ne 0 ] && [ \"\$(cat '$RVF.lock' 2>/dev/null)\" = $$ ] && line_has \"\$rv_out\" 'another ask for a lesson number' && ! grep -qE '^L[0-9]+\$' <<< \"\$rv_out\"" "$rv_out"
+  check "#3601 and its refusal ends on the commands that remove the lock, with no full stop or comma straight after either" \
+    "grep -qE \"if this repeats, remove it with  rm $RVF.lock  and, if $RVF.lock.break is there, remove that folder with  rmdir $RVF.lock.break\$\" <<< \"\$rv_out\" && ! grep -qE \"\$rv_glued\" <<< \"\$rv_out\"" "$rv_out"
   printf '1\n' > "$WORK/hold.lock"
   hl_out="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOLD_LOCK_WAIT=1 bash "$SCRIPT" hold 5 a test 2>&1 || true)"
   check "#3601 a hold lock whose holder may not be signalled is kept, and no hold is taken" \

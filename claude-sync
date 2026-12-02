@@ -4964,8 +4964,10 @@ take_reservations_lock(){
     0) ;;
     2) die "could not write $lock.$$, so no lesson number could be reserved. NOTHING was minted." ;;
     # A holder whose pid could not be tested is said to be that, never another ask (#3601, L11).
-    *) [ -z "${PID_LOCK_UNREAD:-}" ] || die "$lock is held by process $PID_LOCK_UNREAD, and this ask stopped after $(duration_in_words "$max") rather than take it. $(pid_lock_unread_sentence) NOTHING was minted. To free it, $(pid_lock_look_step "$PID_LOCK_UNREAD" claude-sync "$(pid_lock_remove_words "$lock"), then ask again")."
-       die "another ask for a lesson number has held $lock for $(duration_in_words "$max"), so this one stopped rather than risk handing out the same number. NOTHING was minted. Ask again; if this repeats, $(pid_lock_remove_words "$lock")." ;;
+    # No full stop or comma comes straight after a command to copy, which would be copied with
+    # it: the remove words are followed by a space and words, or end the refusal.
+    *) [ -z "${PID_LOCK_UNREAD:-}" ] || die "$lock is held by process $PID_LOCK_UNREAD, and this ask stopped after $(duration_in_words "$max") rather than take it. $(pid_lock_unread_sentence) NOTHING was minted. To free it, $(pid_lock_look_step "$PID_LOCK_UNREAD" claude-sync "$(pid_lock_remove_words "$lock")  and then ask again")."
+       die "another ask for a lesson number has held $lock for $(duration_in_words "$max"), so this one stopped rather than risk handing out the same number. NOTHING was minted. Ask again; if this repeats, $(pid_lock_remove_words "$lock")" ;;
   esac
 }
 release_reservations_lock(){ rm -f "$LESSON_RESERVATIONS_FILE.lock"; }
