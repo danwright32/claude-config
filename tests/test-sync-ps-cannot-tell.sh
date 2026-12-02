@@ -588,12 +588,27 @@ check "#3601 a third refused start inside the window stays up, so launchd has no
   "[ ! -e '$RF_DONE' ] && kill -0 $RF_PID 2>/dev/null && [ ! -s '$HITS' ]" "$(cat "$RF_OUT" 2>&1)"
 check "#3601 and says why on one line, naming the watcher beside it, how often it was refused, and that it starts once that one has gone" \
   "line_has \"\$(cat '$RF_OUT')\" 'NOT watching' \"process $RF_W\" 'refused 3 times' 'once no other watcher is running'" "$(cat "$RF_OUT" 2>&1)"
+# status sees the waiting start as a second watcher root. It reacts to no edit, so it must not be
+# described as an earlier watcher that was never stopped. The table names both as roots.
+printf '%s 1 01:00 bash %s watch\n%s 1 00:10 bash %s watch\n' "$RF_W" "$SCRIPT" "$RF_PID" "$SCRIPT" > "$WORK/rf-table"
+st_rf="$(env SYNC_PS_FIXTURE="$WORK/rf-table" CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_WATCH_PID_FILE="$WPID" bash "$SCRIPT" status 2>&1 || true)"
+check "#3601 status names the waiting start as one that watches nothing and starts by itself" \
+  "line_has \"\$st_rf\" \"pid $RF_PID\" 'waiting beside another watcher' 'watches nothing'" "$st_rf"
+check "#3601 and does not call it an earlier watcher that was never stopped, which reacts to no edit" \
+  "! line_has \"\$st_rf\" 'never stopped'" "$st_rf"
+# The control: a second root that is not a waiting start is still the watcher that was never stopped.
+printf '%s 1 01:00 bash %s watch\n%s 1 00:10 bash %s watch\n' "$RF_W" "$SCRIPT" 424242 "$SCRIPT" > "$WORK/rf-table2"
+st_rf2="$(env SYNC_PS_FIXTURE="$WORK/rf-table2" CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_WATCH_PID_FILE="$WPID" bash "$SCRIPT" status 2>&1 || true)"
+check "#3601 (control) a second root that is no waiting start is still said to be one never stopped" \
+  "line_has \"\$st_rf2\" 'never stopped' && ! line_has \"\$st_rf2\" 'waiting beside another watcher'" "$st_rf2"
 end_process "$RF_W"
 hang_wait '[ -e "$RF_DONE" ]'
 check "#3601 once that watcher has gone, the waiting start goes on by itself and sends" \
   "[ -e '$RF_DONE' ] && [ -s '$HITS' ] && line_has \"\$(cat '$RF_OUT')\" 'no other watcher is running now'" "$(cat "$RF_OUT" 2>&1)"
 check "#3601 and is not taken for a copy that keeps ending as soon as it starts" \
   "! line_has \"\$(cat '$RF_OUT')\" 'NOT watching' 'ended each time'" "$(cat "$RF_OUT" 2>&1)"
+check "#3601 and once it goes on, status has no waiting start of it to show" \
+  "[ ! -e '$WPID.waiting-$RF_PID' ]" "$(ls -la "$WORK" 2>&1)"
 [ -e "$RF_DONE" ] || kill -9 "$RF_PID" 2>/dev/null
 # The control: starts that were refused are not starts that ran, so once the other watcher has gone
 # the next start is not parked as a loop because of them (L93).

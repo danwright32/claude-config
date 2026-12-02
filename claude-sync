@@ -16481,14 +16481,18 @@ sync_process_list(){
 # run that spawned a run that spawned a run grows ONE process at a time, so the real runaway
 # peaked at seven and an alarm set at six never fired once. A chain is one root nested deep, and
 # depth is the thing that makes it visible.
+# Roots named in $6 are starts waiting beside another watcher (claude-config#3601): listed as that,
+# never counted against ok_roots, and explained by $7 instead of $5.
 report_process_family(){
-  local pattern="$1" label="$2" ok_roots="$3" ok_depth="$4" advice="$5" table out summary n roots maxd
+  local pattern="$1" label="$2" ok_roots="$3" ok_depth="$4" advice="$5" waiting="${6:-}" waiting_advice="${7:-}"
+  local table out summary n roots maxd wroots
   table="$(sync_process_list)"
   # Each age is said with its units by the library's one conversion (claude-config#3033). Without
   # the library there is no table either, and sync_process_list has already said so, so there is
   # nothing here to lay out.
   [ -n "${SUITE_PILE_AWK_ETIME:-}" ] || return 0
-  out="$(awk -v pat="$pattern" "$SUITE_PILE_AWK_ETIME"'
+  out="$(awk -v pat="$pattern" -v waiting="$waiting" "$SUITE_PILE_AWK_ETIME"'
+    BEGIN { nw = split(waiting, wl, " "); for (i = 1; i <= nw; i++) w[wl[i]] = 1 }
     {
       p=$1; pp=$2; et=$3; cmd=""
       for (i = 4; i <= NF; i++) cmd = cmd (i > 4 ? " " : "") $i
@@ -16496,33 +16500,41 @@ report_process_family(){
       if (index(cmd, pat) > 0 && index(cmd, "awk") == 0) matched[p] = 1
     }
     END {
-      n = 0; roots = 0; maxd = 0
+      n = 0; roots = 0; maxd = 0; wroots = 0
       for (p in matched) {
         n++
         d = 0; q = parent[p]
         # Bounded, because a process table read while things are exiting can present a cycle, and
         # an unbounded ancestry walk over one would hang the very command you run to diagnose it.
         while ((q in parent) && d < 64) { if (q in matched) d++; q = parent[q] }
-        if (d == 0) roots++
+        note = ""
+        if (d == 0 && (p in w)) { wroots++; note = ", a start waiting beside another watcher: it watches nothing and sends nothing" }
+        else if (d == 0) roots++
         if (d > maxd) maxd = d
-        printf "  pid %s, running %s%s\n", p, etime_units(age[p]), (d > 0 ? ", nested " d " deep inside another" : "")
+        printf "  pid %s, running %s%s%s\n", p, etime_units(age[p]), (d > 0 ? ", nested " d " deep inside another" : ""), note
       }
-      printf "SUMMARY %d %d %d\n", n, roots, maxd
+      printf "SUMMARY %d %d %d %d\n", n, roots, maxd, wroots
     }' <<< "$table")"
   summary="$(printf '%s' "$out" | grep '^SUMMARY ' || true)"
   n="$(printf '%s' "$summary" | awk '{print $2}')"; roots="$(printf '%s' "$summary" | awk '{print $3}')"
-  maxd="$(printf '%s' "$summary" | awk '{print $4}')"
+  maxd="$(printf '%s' "$summary" | awk '{print $4}')"; wroots="$(printf '%s' "$summary" | awk '{print $5}')"
   [ -n "$n" ] || return 0
+  case "$wroots" in ''|*[!0-9]*) wroots=0 ;; esac
   # Silent when the machine looks the way it should. What "should" means is MEASURED per family,
   # not assumed to be one process: a healthy watcher is a parent plus one forked helper, both
   # matching, and a rule of "nothing nested" reported every healthy machine on the first try. A
   # line printed on every status stops being read long before a real pile-up appears, which is
   # exactly how the seventeen went unnoticed (L36, L147).
-  [ "$roots" -le "$ok_roots" ] && [ "$maxd" -le "$ok_depth" ] && return 0
+  [ "$roots" -le "$ok_roots" ] && [ "$maxd" -le "$ok_depth" ] && [ "$wroots" -eq 0 ] && return 0
   echo "--- $label the tool left running ---"
   grep -v '^SUMMARY ' <<< "$out"
-  echo "  $n in total, $roots started independently, nested up to $maxd deep."
-  echo "  $advice"
+  if [ "$wroots" -gt 0 ]; then
+    echo "  $n in total, $roots started independently and $wroots waiting, nested up to $maxd deep."
+  else
+    echo "  $n in total, $roots started independently, nested up to $maxd deep."
+  fi
+  if [ "$roots" -gt "$ok_roots" ] || [ "$maxd" -gt "$ok_depth" ]; then echo "  $advice"; fi
+  [ "$wroots" -eq 0 ] || echo "  $waiting_advice"
 }
 
 # ---------- scratch a killed run left behind (#36) ----------
@@ -17226,8 +17238,21 @@ report_stray_processes(){
   # the same command line, so one healthy watcher mid-send reads 3 or 4 deep: that is the "nested up
   # to 4 deep" of 2026-10-03. A second watcher always shows as a second ROOT, including the loop of a
   # killed one, which is reparented away from it. So only roots are judged here.
+  # A start refused beside another watcher past the loop bound stays up and waits, and is a second
+  # root too, so the mark it leaves while it waits is what tells it from one never stopped.
+  local waiting="" f wp
+  if [ -n "${SYNC_WATCH_PID_FILE:-}" ]; then
+    for f in "$SYNC_WATCH_PID_FILE".waiting-*; do
+      [ -f "$f" ] || continue
+      wp="${f##*.waiting-}"
+      case "$wp" in ''|*[!0-9]*) continue ;; esac
+      waiting="$waiting $wp"
+    done
+  fi
   report_process_family "claude-sync watch" "watcher processes" 1 64 \
-    "One watcher is expected, which is one root however deep its sends nest. A second root, including the leftover loop of a watcher that was killed, means an earlier one was never stopped, and they all react to the same edit."
+    "One watcher is expected, which is one root however deep its sends nest. A second root, including the leftover loop of a watcher that was killed, means an earlier one was never stopped, and they all react to the same edit." \
+    "$waiting" \
+    "A waiting start was refused beside another watcher so often that it stays up instead of being started again by launchd every ten seconds. It reacts to no edit, and starts watching by itself once no other watcher is running. Why it was refused is on its NOT watching line, in ~/.claude-sync.log for a start launchd made."
   # One run, permitted to have spawned one child, which is what the suite's own depth limit allows
   # (SUITE_MAX_DEPTH defaults to 1 in tests/test-claude-sync.sh). Deeper than that is the runaway
   # that limit exists to stop, so seeing it here means the limit has been removed or bypassed.
@@ -17432,11 +17457,27 @@ watch_refuse_beside_another(){   # $1 = what to say of a live one, with @PID@ wh
   [ -n "$WATCH_LOADED_DIGEST" ] || WATCH_LOADED_DIGEST="$(script_digest || true)"
   watch_start_is_loop refused || die "$said"
   echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: NOT watching: $said This start has been refused $WATCH_LOOP_STARTS times in $(duration_in_words "$WATCH_LOOP_WINDOW"), so it stays up rather than stop and be started again by launchd every ten seconds. It sends nothing, and starts by itself once no other watcher is running."
+  # A mark naming this waiting start, so status can tell it from a watcher that was never stopped:
+  # both are a second root in the process table. One left by a start killed while it waited names a
+  # pid that has gone, and is cleared by the next start that waits.
+  local mark="" old op op_alive
+  if [ -n "$SYNC_WATCH_PID_FILE" ]; then
+    for old in "$SYNC_WATCH_PID_FILE".waiting-*; do
+      [ -f "$old" ] || continue
+      op="${old##*.waiting-}"; op_alive=0
+      case "$op" in ''|*[!0-9]*) continue ;; esac
+      pid_running "$op" || op_alive=$?
+      [ "$op_alive" -ne 1 ] || rm -f "$old" 2>/dev/null || true
+    done
+    mark="$SYNC_WATCH_PID_FILE.waiting-$$"
+    printf '%s\n' "$$" > "$mark" 2>/dev/null || mark=""
+  fi
   while :; do
     sleep "$WATCH_PARK_POLL" 2>/dev/null || sleep 60
     watch_already_running || true
     [ "$WATCH_OTHER_STATE" = none ] && break
   done
+  [ -z "$mark" ] || rm -f "$mark" 2>/dev/null || true
   echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: no other watcher is running now, so this start goes on."
   return 0
 }
