@@ -75,7 +75,7 @@ describe('asksQuiet', () => {
   })
 })
 
-// #4178: the bigger version guard's picker goes onto an issue only in the session's own repository.
+// #4178: the bigger is better guard's picker goes onto an issue only in the session's own repository.
 describe('ownRepoIssues', () => {
   test("an issue named in the session's own repository is written, by owner/name#N in any case and by issue #N", () => {
     expect(ownRepoIssues('For o/r#7 and issue #8, which version?', 'o/r')).toEqual({ write: [{ repo: 'o/r', issue: 7 }, { repo: 'o/r', issue: 8 }], left: [] })

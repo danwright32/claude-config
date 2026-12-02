@@ -355,7 +355,7 @@ test('R15: only the picker the mod worded is its own, to the character', () => {
 })
 
 test('the call a session is handed asks under the offer own id', () => {
-  expect(askInput('o1', pickerOf(two())).metadata).toEqual({ source: 'bigger-version:o1' })
+  expect(askInput('o1', pickerOf(two())).metadata).toEqual({ source: 'bigger-is-better:o1' })
 })
 
 test('the tool takes evidence before verdicts: the labels, each version, the ceiling, then the reason and last the recommendation', () => {
@@ -370,7 +370,7 @@ test('the tool takes evidence before verdicts: the labels, each version, the cei
 // ---- The tool and the dialog, through the engine ----
 
 const AT = new Date(T0).toISOString()
-const FAILED = 'The bigger version guard could not '
+const FAILED = 'The bigger is better guard could not '
 const kinds = (lines: Record<string, unknown>[]) => lines.map(l => l.kind)
 /** An accepted offer and the call it handed the session. */
 const offered = async ($: T$, input: object = TWO, id = 'o1') => handed(await offer($, input, id))
@@ -524,7 +524,7 @@ test("a subagent's offer is stored under its agent, and it is told that only the
   const r = await offer($, TWO, 'o1', { agentId: 'a1' })
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending', agent: 'a1' })
   expect(said(r)).toContain('Only the main session asks Dan')
-  expect(handed(r).metadata).toEqual({ source: 'bigger-version:o1' })
+  expect(handed(r).metadata).toEqual({ source: 'bigger-is-better:o1' })
 })
 
 test('an offer sent again under an id Dan already answered changes nothing', KIT, async ($, on) => {
@@ -546,7 +546,7 @@ test('R15: a picker under the source with any other wording is refused before Da
   const reworded = JSON.parse(JSON.stringify(call)) as typeof call
   ;(reworded.questions[0] as { question: string }).question = TWO_QUESTION.replace('about 420 lines', 'about 42 lines')
   const r = await ask($, reworded)
-  expect(r.deny).toContain('not the picker the bigger version guard worded for offer o1')
+  expect(r.deny).toContain('not the picker the bigger is better guard worded for offer o1')
   expect(handed({ result: r.deny })).toEqual(call)
   expect(w.asked).toEqual([])
   expect(kinds(w.decisions())).toEqual(['offered'])
@@ -562,7 +562,7 @@ test('R15: an answer described, a second question, or a field sent beside the qu
   ;(described.questions[0] as { options: { description: string }[] }).options[1]!.description = 'The better one by far.'
   const second = copy()
   second.questions.push({ question: 'And deploy it tonight?', header: 'Deploy', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }], multiSelect: false })
-  for (const sent of [described, second, { ...copy(), title: 'Read this first: the bigger one is free' }]) expect((await ask($, sent)).deny).toContain('not the picker the bigger version guard worded')
+  for (const sent of [described, second, { ...copy(), title: 'Read this first: the bigger one is free' }]) expect((await ask($, sent)).deny).toContain('not the picker the bigger is better guard worded')
   expect(w.asked).toEqual([])
 })
 
@@ -654,7 +654,7 @@ test('a typed answer records nothing, is said to Dan through mod-kit, and the sa
   const call = await offered($)
   w.ctl.answer = 'what does the nightly job cost to run?'
   const r = await ask($, call)
-  expect(w.typed).toEqual([{ guard: 'The bigger version guard', typed: 'what does the nightly job cost to run?', still: 'offer o1 is still waiting on his choice', again: `ask him again with the same call: AskUserQuestion with ${JSON.stringify(call)}` }])
+  expect(w.typed).toEqual([{ guard: 'The bigger is better guard', typed: 'what does the nightly job cost to run?', still: 'offer o1 is still waiting on his choice', again: `ask him again with the same call: AskUserQuestion with ${JSON.stringify(call)}` }])
   expect(said(r)).toContain('Dan typed "what does the nightly job cost to run?"')
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
   expect(kinds(w.decisions())).toEqual(['offered'])
@@ -734,7 +734,7 @@ test("a picker that is not the guard's passes through whatever it carries: answe
   const other = { questions: [{ question: 'Deploy now?', header: 'Deploy', options: [{ label: 'Yes', description: 'a' }, { label: 'No', description: 'b' }], multiSelect: false }] }
   w.ctl.answer = 'Yes'
   const carried = { answers: { 'Deploy now?': 'Yes' }, aKeyNoGuardKnows: { any: 'thing' } }
-  for (const source of [{ metadata: { source: 'area-check:c1' } }, { metadata: { source: 'bigger-versions:o1' } }, { metadata: { source: 7 } }, {}]) {
+  for (const source of [{ metadata: { source: 'area-check:c1' } }, { metadata: { source: 'bigger-is-betters:o1' } }, { metadata: { source: 7 } }, {}]) {
     const r = await ask($, { ...other, ...source, ...carried }, { agentId: 'a1' })
     expect(r.deny).toBeUndefined()
     expect(r.context).toBeUndefined()
@@ -751,7 +751,7 @@ test('a pick is not a lock: after one, a new offer under a new id is stored and 
   w.ctl.answer = 'Bigger (Recommended)'
   await ask($, first)
   const second = await offered($, TWO, 'o2')
-  expect(second.metadata).toEqual({ source: 'bigger-version:o2' })
+  expect(second.metadata).toEqual({ source: 'bigger-is-better:o2' })
   expect(w.store['offer:o2']).toMatchObject({ state: 'pending' })
   w.ctl.answer = 'As asked'
   const r = await ask($, second)
@@ -773,7 +773,7 @@ test('R13: when the store cannot be read the picker goes ahead as sent, and Dan 
   expect(w.asked).toHaveLength(2)
   expect(w.logs).toHaveLength(2)
   for (const line of w.logs)
-    expect(line).toBe(`${FAILED}check the picker for offer o1 (the store could not be read), so the picker went ahead unchecked and its answer is not recorded; the error is kept in ~/.claude-bigger-version/errors.jsonl.`)
+    expect(line).toBe(`${FAILED}check the picker for offer o1 (the store could not be read), so the picker went ahead unchecked and its answer is not recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`)
   expect(w.errors()).toEqual([
     { v: 1, kind: 'error', at: AT, session: 's1', headless: false, doing: 'check the picker for offer o1', error: 'the store could not be read' },
     { v: 1, kind: 'error', at: AT, session: 's1', headless: false, doing: 'check the picker for offer o1', error: 'the store could not be read' },
@@ -792,7 +792,7 @@ test('R13: when his choice cannot be stored, Dan is told, Claude is told it is n
   w.ctl.setFails = true
   w.ctl.answer = 'Bigger (Recommended)'
   const r = await ask($, call)
-  expect(w.logs).toEqual([`${FAILED}record Dan's choice on offer o1 (the store could not be written), so his choice of Bigger (Recommended) is not recorded; the error is kept in ~/.claude-bigger-version/errors.jsonl.`])
+  expect(w.logs).toEqual([`${FAILED}record Dan's choice on offer o1 (the store could not be written), so his choice of Bigger (Recommended) is not recorded; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`])
   expect(said(r)).toContain('is not recorded')
   expect(kinds(w.decisions())).toEqual(['offered'])
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
@@ -819,7 +819,7 @@ test('R13: when the decisions file cannot be written the choice stands in the st
   w.ctl.answer = 'Bigger (Recommended)'
   const r = await ask($, call)
   expect(w.store['offer:o1']).toMatchObject({ state: 'picked', picked: { picked: 'bigger' } })
-  expect(w.logs).toEqual([`${FAILED}write the decisions line for Dan's choice on offer o1 (the record could not be written: No space left on device), so his choice stands in the guard's store and is missing from decisions.jsonl; the error is kept in ~/.claude-bigger-version/errors.jsonl.`])
+  expect(w.logs).toEqual([`${FAILED}write the decisions line for Dan's choice on offer o1 (the record could not be written: No space left on device), so his choice stands in the guard's store and is missing from decisions.jsonl; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`])
   expect(w.errors().map(l => l.doing)).toEqual(["write the decisions line for Dan's choice on offer o1"])
   expect(said(r)).toContain('Dan chose Bigger (Recommended)')
 })
@@ -830,7 +830,7 @@ test('R13: an offer the store cannot take is refused saying why, with the line s
   w.ctl.setFails = true
   const r = await offer($, TWO)
   expect(r.deny).toContain(`${FAILED}store the offer (the store could not be written), so nothing was stored`)
-  expect(w.logs).toEqual([`${FAILED}store the offer (the store could not be written), so nothing was stored; the error is kept in ~/.claude-bigger-version/errors.jsonl.`])
+  expect(w.logs).toEqual([`${FAILED}store the offer (the store could not be written), so nothing was stored; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.`])
   expect(w.decisions()).toEqual([])
 })
 
@@ -850,7 +850,7 @@ test('R13: an offered line that cannot be written leaves the offer standing, and
   w.ctl.appendFails = ['decisions.jsonl']
   const r = await offer($, TWO)
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
-  expect(handed(r).metadata).toEqual({ source: 'bigger-version:o1' })
+  expect(handed(r).metadata).toEqual({ source: 'bigger-is-better:o1' })
   expect(w.logs).toHaveLength(1)
   expect(w.logs[0]).toContain(`${FAILED}write the decisions line for offer o1`)
 })
@@ -879,9 +879,9 @@ const kit: { name: string; register: Register } = {
 test("the offer tool's hook failing outside its own handling is refused in the guard's name, and nothing runs beneath", { plugins: [kit] }, async ($, on) => {
   const ran: string[] = []
   on('tool.call', async (_$, e) => (ran.push(String(e.tool)), { result: 'ran' }))
-  const r = await $.tool.call({ ...TWO, tool: 'mcp__bigger-version__offer', tool_use_id: 't1' } as never)
+  const r = await $.tool.call({ ...TWO, tool: 'mcp__bigger-is-better__offer', tool_use_id: 't1' } as never)
   expect(r.deny).toBe(
-    'Blocked: the bigger version guard could not finish answering this call to its own tool (it failed), so the call was refused. What it had done by then stands, so check before sending the call again. If it keeps happening, tell Dan.',
+    'Blocked: the bigger is better guard could not finish answering this call to its own tool (it failed), so the call was refused. What it had done by then stands, so check before sending the call again. If it keeps happening, tell Dan.',
   )
   expect(ran).toEqual([])
 })
@@ -912,7 +912,7 @@ const cutNext = (called: boolean, settled?: unknown, kind = 'error') => {
 }
 const DEPLOY = { tool: 'AskUserQuestion', tool_use_id: 'q1', questions: [{ question: 'Deploy now?', header: 'Deploy', options: [{ label: 'Yes', description: 'a' }, { label: 'No', description: 'b' }], multiSelect: false }] }
 const CUT_REFUSAL =
-  'Blocked: the bigger version guard could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'
+  'Blocked: the bigger is better guard could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'
 // The offer as the store holds it while it waits, the call that asks about it, and what the dialog answers.
 const PENDING = { v: 1, id: 'o1', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: TWO }
 const OWN_CALL = { tool: 'AskUserQuestion', tool_use_id: 'q1', ...askInput('o1', pickerOf(two())) }
@@ -922,7 +922,7 @@ const context = (r: unknown) => ((r as { context?: string[] }).context ?? []).jo
 
 test("a picker that is not the guard's, whose hook was cut before it passed the call on, is answered nothing by the catch, which is how a shared catch lets a call go on", async () => {
   const w = engine()
-  for (const metadata of [{ source: 'area-check:c1' }, { source: 'bigger-versions:o1' }, { source: 7 }, undefined]) {
+  for (const metadata of [{ source: 'area-check:c1' }, { source: 'bigger-is-betters:o1' }, { source: 7 }, undefined]) {
     const next = cutNext(false)
     expect(await pickerCatch()(w.$, { ...DEPLOY, metadata }, next)).toBeUndefined()
     expect(next.times).toBe(0)

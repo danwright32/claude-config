@@ -7,7 +7,7 @@ import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, w
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { askFault } from './mod-kit/shown.ts'
-import { biggerOffer, biggerSpareRows } from './mod-kit/biggerversion.ts'
+import { biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { isOwnDialog } from './mod-kit/asked.ts'
 
 // Picker manners (#615), agreed with Dan on 2026-10-03 (docs/mods-design.md, "Picker manners (#615)").
@@ -205,7 +205,7 @@ export const register: Register = on => {
     let ownUnread = false
     const source = (e.metadata as { source?: unknown } | undefined)?.source
     if (writtenOnIssue(question, source)) {
-      // The bigger version guard's picker alone may take a second row for what its ceiling rests on
+      // The bigger is better guard's picker alone may take a second row for what its ceiling rests on
       // and one for its reason past the rows every other picker is held to (#4178).
       const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
@@ -248,7 +248,7 @@ export const register: Register = on => {
       $.ui.log(`Picker manners: a mod's own question was not added to ${where}, since it would not have reached you as written.`)
       return r
     }
-    // The bigger version guard's picker goes onto an issue only in the session's own repository
+    // The bigger is better guard's picker goes onto an issue only in the session's own repository
     // (#4178), so with that repository not known it goes onto none. The repository is read here,
     // on the dialog's path, so the session is told in this answer which issues were left off.
     if (biggerOffer(source) !== undefined && issuesNamedIn(question).length > 0) {

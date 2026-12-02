@@ -1,7 +1,7 @@
-// The bigger version guard's record files, and the one way any feature of the mod writes or reads
+// The bigger is better guard's record files, and the one way any feature of the mod writes or reads
 // them: where they are kept, what every line carries, the shell calls that write, read and rotate
 // them, and the mod's own failure line. The first half is pure, so the mod's tests and the
-// repository's shell suite (tests/test-bigger-version-records.sh, which runs these scripts against a
+// repository's shell suite (tests/test-bigger-is-better-records.sh, which runs these scripts against a
 // real /bin/sh) read the same words the mod runs. The second half is what a feature calls.
 //
 // Three files, in a folder beside ~/.claude and never inside it, so the sync never carries them and
@@ -20,8 +20,8 @@ import { GUARD_SAID, MOD } from './feature.ts'
 import { errorText } from './mod-kit/skew.ts'
 
 /** The variable that moves all three files, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
-export const DIR_ENV = 'CLAUDE_BIGGER_VERSION_DIR'
-const HOME_DIR = '.claude-bigger-version'
+export const DIR_ENV = 'CLAUDE_BIGGER_IS_BETTER_DIR'
+const HOME_DIR = '.claude-bigger-is-better'
 export const DIR_SHOWN = `~/${HOME_DIR}`
 export const DECISIONS = 'decisions.jsonl'
 export const EVENTS = 'events.jsonl'
@@ -141,7 +141,7 @@ const APPEND_MS = 5_000
 const READ_MS = 10_000
 const ROTATE_MS = 30_000
 // The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
-const headlessRef = { plugin: 'bigger-version', key: 'headless' } as const
+const headlessRef = { plugin: 'bigger-is-better', key: 'headless' } as const
 
 const msg = (err: unknown) => errorText(err, MOD)
 const firstLine = (s: string) => s.trim().split('\n')[0] ?? ''
@@ -152,7 +152,7 @@ async function homeOf($: EngineInterface) {
 // Read on every use, so every write of one run agrees. The engine needs the variable's name
 // written out here, so it is the literal spelling of DIR_ENV.
 async function overrideOf($: EngineInterface) {
-  return (await $.env.get('CLAUDE_BIGGER_VERSION_DIR')) ?? undefined
+  return (await $.env.get('CLAUDE_BIGGER_IS_BETTER_DIR')) ?? undefined
 }
 async function folderOf($: EngineInterface) {
   const f = recordFolder(await homeOf($), await overrideOf($))

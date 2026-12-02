@@ -16,7 +16,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
 import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
-import { AT_CEILING_LINE, BIGGER_VERSION_SOURCE, CEILING_LINE, REASON_LINE, biggerOffer, biggerSpareRows } from './mod-kit/biggerversion.ts'
+import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, CEILING_LINE, REASON_LINE, biggerOffer, biggerSpareRows } from './mod-kit/biggerisbetter.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
@@ -320,7 +320,7 @@ const read = (input: unknown): { offer?: Offer; problems: string[] } => {
 }
 
 const refusal = (problems: readonly string[]): string =>
-  `The bigger version guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
+  `The bigger is better guard refused this offer: ${problems.join('; ')}. Nothing was stored. Put ${problems.length === 1 ? 'that' : 'each of those'} right and send the whole offer again.`
 
 /** Why an input is no offer, naming every field at fault, or undefined when it is one. */
 export const offerProblem = (input: unknown): string | undefined => {
@@ -356,7 +356,7 @@ const BIGGER_NAME = 'Bigger'
 // Every line of the question, each beside the field it words, so a refusal can name the field
 // that runs long. What a version removes and what it newly costs each have a line of their own in
 // both versions, and no field is worded anywhere but here. The lines for what the ceiling rests on
-// and for the reason begin as mod-kit's hooks/biggerversion.ts says, which is how their second
+// and for the reason begin as mod-kit's hooks/biggerisbetter.ts says, which is how their second
 // rows are found (biggerSpareRows).
 const linesOf = (offer: Offer): Line[] => {
   const labels = `${offer.kindOfWork}, ${offer.whatItIsFor}`
@@ -426,7 +426,7 @@ const SPARE_FOR_ANY = MAX_QUESTION_ROWS - 16
  * the line for what the ceiling rests on runs to a second row, one where the reason's does, and
  * none for any other line. Read from the question by the one reader picker manners uses too.
  */
-export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_VERSION_SOURCE}:`, picker.question)
+export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_IS_BETTER_SOURCE}:`, picker.question)
 
 /**
  * Why the picker for an offer would not reach Dan as written, or undefined when it would: the one
@@ -444,7 +444,7 @@ export const pickerFault = (offer: Offer): string | undefined => {
   const shorten = long.length
     ? ` Past the first row of each fact the picker has ${SPARE_FOR_ANY} more rows, and one each for a second row of the ceiling's basis and of the reason. These run past ${long.some(l => TWO_ROW_PATHS.some(p => l.startsWith(`"${p}"`))) ? 'their rows' : 'one row'}: ${long.join(', ')}. Shorten some of them.`
     : ''
-  return `The bigger version guard refused this offer: its picker would not reach Dan as written. ${fault.what}: ${fault.fault}.${shorten} Nothing was stored. Send the whole offer again.`
+  return `The bigger is better guard refused this offer: its picker would not reach Dan as written. ${fault.what}: ${fault.fault}.${shorten} Nothing was stored. Send the whole offer again.`
 }
 
 /** What choosing an answer means, by its exact label; undefined for anything else, which is words Dan typed. */
@@ -472,7 +472,7 @@ export const samePicker = (sent: unknown, own: Picker): boolean => {
   return options.every((o: unknown, i) => isFields(o) && hasOnly(o, ['label', 'description']) && o.label === own.options[i]?.label && o.description === own.options[i]?.description)
 }
 
-export const SOURCE = BIGGER_VERSION_SOURCE
+export const SOURCE = BIGGER_IS_BETTER_SOURCE
 
 /** The AskUserQuestion call that asks Dan about offer `id`: the mod's picker under the offer's own source. */
 export const askInput = (id: string, picker: Picker): { questions: Picker[]; metadata: { source: string } } => ({ questions: [picker], metadata: { source: `${SOURCE}:${id}` } })

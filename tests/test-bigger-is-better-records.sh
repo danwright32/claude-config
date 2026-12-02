@@ -1,12 +1,12 @@
 #!/bin/bash
-# The bigger version guard's record files (claude-config#4178), written, read and rotated by a REAL
+# The bigger is better guard's record files (claude-config#4178), written, read and rotated by a REAL
 # /bin/sh on throwaway folders, with the folder rule and every shell call imported from
-# payload/mods/bigger-version/hooks/records.ts itself, never a copy. The mod's own tests run with no
+# payload/mods/bigger-is-better/hooks/records.ts itself, never a copy. The mod's own tests run with no
 # shell, so they answer for these calls with a fake (tests/world.ts); this suite holds the calls to
 # what that fake assumes, and measures where the writes LAND rather than trusting the variable that
 # is meant to move them (L322, L528).
-#   - With CLAUDE_BIGGER_VERSION_DIR's value handed in, every line lands in that folder and nothing
-#     is made under HOME; with none, the lines land in HOME's .claude-bigger-version; a value that
+#   - With CLAUDE_BIGGER_IS_BETTER_DIR's value handed in, every line lands in that folder and nothing
+#     is made under HOME; with none, the lines land in HOME's .claude-bigger-is-better; a value that
 #     is no absolute path gives no folder at all.
 #   - An append adds a line and never replaces the file, and a decisions file that cannot be written
 #     does not stop the errors file being written by its own call (L561).
@@ -30,12 +30,12 @@ check(){   # $1 = name  $2 = "ok" or the evidence of failure
 }
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "FAIL: node is not installed, so the bigger version guard's record calls could not be run"
+  echo "FAIL: node is not installed, so the bigger is better guard's record calls could not be run"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-version-records.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-records.XXXXXX")"
 trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 EXPECTED=15
 
@@ -62,7 +62,7 @@ const append = (h, set, file, rest) => {
   return { dir: f.dir, r: run(appendArgv(f.dir, file), JSON.stringify(lineOf('offered', Date.UTC(2026, 11, 2, 15, 0, 0), 's1', false, rest)) + '\n') }
 }
 // The rotation with a bound a test can reach without writing megabytes; the last check runs the mod's own.
-const rotate = (dir, stamp, max) => run(['/bin/sh', '-c', ROTATE_SCRIPT, 'bigger-version', dir, stamp, String(max)])
+const rotate = (dir, stamp, max) => run(['/bin/sh', '-c', ROTATE_SCRIPT, 'bigger-is-better', dir, stamp, String(max)])
 // A file that is not there reads as a marker, and a line that is no JSON stays in the list as one,
 // so the check reading it fails by its own name with evidence, where a throw would end the run and
 // lose every verdict.
@@ -93,7 +93,7 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
   const a = append(h, undefined, DECISIONS, { offer: 'o1' })
   const b = append(h, '', EVENTS, { offer: 'o1' })
   const landed = tree(h)
-  say('with the variable unset or empty, the lines land in the folder beside ~/.claude', a.r?.status === 0 && b.r?.status === 0 && landed === '.claude-bigger-version,.claude-bigger-version/decisions.jsonl,.claude-bigger-version/events.jsonl', `landed=${landed}`)
+  say('with the variable unset or empty, the lines land in the folder beside ~/.claude', a.r?.status === 0 && b.r?.status === 0 && landed === '.claude-bigger-is-better,.claude-bigger-is-better/decisions.jsonl,.claude-bigger-is-better/events.jsonl', `landed=${landed}`)
 }
 {
   n++
@@ -108,7 +108,7 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
   const h = home()
   append(h, undefined, DECISIONS, { offer: 'o1' })
   append(h, undefined, DECISIONS, { offer: 'o2' })
-  const got = lines(`${h}/.claude-bigger-version/${DECISIONS}`)
+  const got = lines(`${h}/.claude-bigger-is-better/${DECISIONS}`)
   say('a second append adds a line and keeps the first, each carrying its version and whether the session was headless', got.length === 2 && got[0].offer === 'o1' && got[1].offer === 'o2' && got.every(l => l.v === 1 && l.headless === false && l.kind === 'offered'), JSON.stringify(got))
 }
 {
@@ -116,7 +116,7 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
   if (isRoot) unmeasured('a decisions file that cannot be written does not stop the errors file', 'running as root, which no file mode refuses')
   else {
     const h = home()
-    const d = `${h}/.claude-bigger-version`
+    const d = `${h}/.claude-bigger-is-better`
     append(h, undefined, DECISIONS, { offer: 'o1' })
     chmodSync(`${d}/${DECISIONS}`, 0o444)
     const refused = append(h, undefined, DECISIONS, { offer: 'o2' })
@@ -129,7 +129,7 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
 {
   n++
   const h = home()
-  const d = `${h}/.claude-bigger-version`
+  const d = `${h}/.claude-bigger-is-better`
   append(h, undefined, DECISIONS, { offer: 'o1' })
   append(h, undefined, DECISIONS, { offer: 'o2' })
   writeFileSync(`${d}/${DECISIONS}`, text(`${d}/${DECISIONS}`) + '{"v":1,"kind":"off\n')
@@ -141,7 +141,7 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
 {
   n++
   const h = home()
-  const d = `${h}/.claude-bigger-version`
+  const d = `${h}/.claude-bigger-is-better`
   const none = run(readArgv(d, EVENTS))
   const made = tree(h)
   if (isRoot) unmeasured('a file that cannot be read fails its read', 'running as root, which no file mode refuses')
@@ -157,7 +157,7 @@ const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
 // ---- The rotation ----
 const filled =(bytes) => 'x'.repeat(bytes - 1) + '\n'
 const seeded = () => {
-  const d = `${home()}/.claude-bigger-version`
+  const d = `${home()}/.claude-bigger-is-better`
   mkdirSync(d, { recursive: true })
   return d
 }
@@ -188,7 +188,7 @@ const seeded = () => {
   const d = seeded()
   writeFileSync(`${d}/${EVENTS}`, filled(500))
   rotate(d, 'stamp', 100)
-  const h = d.slice(0, -'/.claude-bigger-version'.length)
+  const h = d.slice(0, -'/.claude-bigger-is-better'.length)
   append(h, undefined, EVENTS, { offer: 'after' })
   const got = lines(`${d}/${EVENTS}`)
   say('the first line written after a rotation begins a new events file', got.length === 1 && got[0].offer === 'after' && tree(d) === 'events.jsonl,rotated,rotated/stamp.events.jsonl', `tree=${tree(d)} got=${JSON.stringify(got)}`)
@@ -238,7 +238,7 @@ const seeded = () => {
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-version/hooks/records.ts" "$TMP" 2>&1)"; rc=$?
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/records.ts" "$TMP" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the record calls ran under node" "exit=$rc out=$out"
 else

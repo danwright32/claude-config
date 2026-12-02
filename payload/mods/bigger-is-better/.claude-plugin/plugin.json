@@ -1,5 +1,5 @@
 {
-  "name": "bigger-version",
+  "name": "bigger-is-better",
   "version": "0.1.0",
   "description": "Takes an offer of two versions of a job before it starts, the one Dan asked for and a bigger one, through the mod's offer tool: each with its size, risk, what it removes, any new recurring cost and its safety controls, the bigger one with what its ceiling rests on and whether that was measured or estimated. An offer missing a field, labeled outside the two fixed lists, sized in anything but numbers, or recommended for no stated reason is refused. The mod words the picker itself from the stored offer, refuses any other text under its source, and records only Dan's own choice in the dialog. Offers are kept in the mod's store, and every offer and pick is logged outside ~/.claude. It holds no edit; when the mod itself fails the call goes ahead with a line saying so every time (#4178).",
   "author": { "name": "Dan Wright" },

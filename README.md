@@ -10854,10 +10854,10 @@ included, is judged before he is asked: a character he cannot see, more than 1,5
 units, more than 20 rows as a window 76 columns wide wraps, a run of blank lines, a tag, a link, a
 link definition, a character reference or a link to a file. There is one set of limits for every
 picker, and a picker too long for one is asked in parts. One picker has two rows more, by Dan's
-answer of 2026-12-02: the bigger version guard's, under a `bigger-version:<id>` source, where the
-second row of the line saying what the ceiling rests on and of the line giving the reason are
+answer of 2026-12-02: the bigger is better guard's, under a `bigger-is-better:<id>` source, where
+the second row of the line saying what the ceiling rests on and of the line giving the reason are
 not counted against the 20. `askFault` takes those rows from its caller as `spare`, never more
-than two and for the question alone, and `biggerSpareRows` in `hooks/biggerversion.ts` is the
+than two and for the question alone, and `biggerSpareRows` in `hooks/biggerisbetter.ts` is the
 one place that counts them, 0 for every other source. The lesson and memory save pickers, the
 design round guard's two questions, the area check's restructure question, sleep mode's recorded
 morning pickers (`hooks/unread.ts` in scope modes) and picker manners, for a picker whose answer it
@@ -12857,8 +12857,8 @@ written to the issue only once the guard says it recorded Dan's answer (`$.desig
 and then checked off with that answer; an answer the guard records nothing for on the issue (Run
 design rounds, Not yet, Not a look change, a typed answer, a dialog closed while Dan was
 away) writes nothing, and a question in the
-guard's words asked any other way is never written as settled (#2253, #2261). The bigger version
-guard's picker (a `bigger-version:<id>` source) is written only onto an issue in the session's own
+guard's words asked any other way is never written as settled (#2253, #2261). The bigger is better
+guard's picker (a `bigger-is-better:<id>` source) is written only onto an issue in the session's own
 repository, named as `owner/name#N` or as `issue #N`; an issue in any other repository is left
 off, and so is every issue when the session's repository cannot be told. Dan is told in a line
 which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). Every other
@@ -13693,12 +13693,12 @@ the kernel does not show.
 </td></tr>
 <tr><td>
 
-`bigger-version`
+`bigger-is-better`
 
 </td><td>
 
 Takes an offer of two versions of a job before it starts, through its own tool
-`mcp__bigger-version__offer`: the version Dan asked for and a bigger one, the best the job could
+`mcp__bigger-is-better__offer`: the version Dan asked for and a bigger one, the best the job could
 realistically be. The fields are written evidence first: the kind of work (number goal, new
 feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
 alert or automated message, background job, config and tooling, integration or data), each from
@@ -13716,7 +13716,7 @@ the line giving the reason, are not counted, and no other row is given (Dan, 202
 Nothing of a refused offer is stored.
 An accepted offer is stored pending in the mod's store under its own call's id, and the answer
 hands the session the exact AskUserQuestion call to make, under `metadata.source`
-`bigger-version:<id>`. The mod words that picker itself from the stored offer, one fact to a line
+`bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
 with what a version removes and its new recurring cost each on a line of their own, and under its
 source refuses any other wording, a description on an answer, a second question, a field sent
 beside the questions, answers already filled in, a subagent's picker, and an offer already
@@ -13734,7 +13734,7 @@ which issues it left off; every other picker is written as before. An offer is n
 from the store in this part, and Claude Code refuses a write past 4 MiB of store, which is
 about 1,700 to 3,300 offers; once full, every new offer is refused with the failure line
 (`docs/mods-design.md`, "What this part does not do"). The records are kept in
-`~/.claude-bigger-version/` (`CLAUDE_BIGGER_VERSION_DIR` moves all three files, and a value
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
@@ -13746,7 +13746,7 @@ rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The w
 from the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
-`tests/test-bigger-version-records.sh` runs the three shell calls (append, read, rotate) against
+`tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
 a real shell and checks where the writes land.
 
 </td><td>

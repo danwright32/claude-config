@@ -77,7 +77,7 @@ yes to cannot merge under another label unless he declines in a picker.
 
 Once you and the user share a clear picture of the feature, continue down the normal
 pipeline rather than building ad hoc. First, where it applies, offer a picture of the parts.
-Then, before the hand off, offer the two versions as the `bigger-version` skill says, so the design
+Then, before the hand off, offer the two versions as the `bigger-is-better` skill says, so the design
 and the plan are written for the version Dan picked.
 
 ### Offer a picture of the parts

@@ -19,7 +19,7 @@ export const issuesNamedIn = (question: string): string[] => [...issueRefsIn(que
 export const writtenOnIssue = (question: string, source: unknown): boolean => question !== '' && !guardAsks(source) && !guardIgnores(question, source) && issuesNamedIn(question).length > 0
 
 /**
- * Which of the issues a bigger version guard's picker names it is written onto, and which it is
+ * Which of the issues the bigger is better guard's picker names it is written onto, and which it is
  * left off (#4178): only an issue in the session's own repository is written, named as
  * owner/name#N in any case or as issue #N, and with that repository not known (null) none is.
  * `left` says each one as issuesNamedIn does.
@@ -31,9 +31,9 @@ export const ownRepoIssues = (question: string, sessionRepo: string | null): { w
   return { write: refs.filter(own), left: refs.filter(ref => !own(ref)).map(ref => `${ref.repo}#${ref.issue}`) }
 }
 
-/** What Dan and the session are told when a bigger version picker is left off issues it names. `here` is the session's repository, or why it is not known. */
+/** What Dan and the session are told when the bigger is better guard's picker is left off issues it names. `here` is the session's repository, or why it is not known. */
 export const leftOffIssues = (left: readonly string[], here: { repo: string } | { why: string }): string =>
-  `Picker manners did not add this bigger version picker to ${left.map(x => `${x}'s`).join(', ')} Open questions: a bigger version picker is written only onto an issue in this session's own repository, ${'repo' in here ? `which is ${here.repo}` : `and that repository is not known (${here.why})`}.`
+  `Picker manners did not add this picker to ${left.map(x => `${x}'s`).join(', ')} Open questions: the bigger is better guard's picker is written only onto an issue in this session's own repository, ${'repo' in here ? `which is ${here.repo}` : `and that repository is not known (${here.why})`}.`
 
 /**
  * The refusal of a picker Dan could not read as written whose answer would be written onto an

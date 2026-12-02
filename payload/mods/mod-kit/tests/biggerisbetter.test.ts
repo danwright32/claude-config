@@ -1,35 +1,35 @@
 import { expect } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
-import { AT_CEILING_LINE, BIGGER_VERSION_SOURCE, CEILING_LINE, REASON_LINE, biggerOffer, biggerSpareRows } from '../hooks/biggerversion.ts'
+import { AT_CEILING_LINE, BIGGER_IS_BETTER_SOURCE, CEILING_LINE, REASON_LINE, biggerOffer, biggerSpareRows } from '../hooks/biggerisbetter.ts'
 import { MAX_SPARE_ROWS, QUESTION_COLUMNS, rowsAt } from '../hooks/shown.ts'
 
-// The bigger version guard asks its picker under its own metadata source, and picker manners
+// The bigger is better guard asks its picker under its own metadata source, and picker manners
 // writes such a picker onto an issue only in the session's repository. One place reads the
 // source, so the guard and the recorder cannot come to disagree about which picker is the guard's.
 
 test("the guard's picker is told by its source, which carries the offer's id after a colon", () => {
-  expect(BIGGER_VERSION_SOURCE).toBe('bigger-version')
-  expect(biggerOffer('bigger-version:o1')).toBe('o1')
-  expect(biggerOffer('bigger-version:a:b')).toBe('a:b')
+  expect(BIGGER_IS_BETTER_SOURCE).toBe('bigger-is-better')
+  expect(biggerOffer('bigger-is-better:o1')).toBe('o1')
+  expect(biggerOffer('bigger-is-better:a:b')).toBe('a:b')
   // A source that names no offer is still asked under the guard's source, which refuses it.
-  expect(biggerOffer('bigger-version:')).toBe('')
+  expect(biggerOffer('bigger-is-better:')).toBe('')
 })
 
 test("a picker under any other source, or under none, is not the guard's", () => {
-  expect(biggerOffer('bigger-version')).toBeUndefined()
-  expect(biggerOffer('xbigger-version:o1')).toBeUndefined()
-  expect(biggerOffer('Bigger-Version:o1')).toBeUndefined()
+  expect(biggerOffer('bigger-is-better')).toBeUndefined()
+  expect(biggerOffer('xbigger-is-better:o1')).toBeUndefined()
+  expect(biggerOffer('Bigger-Is-Better:o1')).toBeUndefined()
   expect(biggerOffer('design-round-guard:toolu_1')).toBeUndefined()
   expect(biggerOffer('next-issue')).toBeUndefined()
   expect(biggerOffer(undefined)).toBeUndefined()
   expect(biggerOffer(7)).toBeUndefined()
-  expect(biggerOffer({ source: 'bigger-version:o1' })).toBeUndefined()
+  expect(biggerOffer({ source: 'bigger-is-better:o1' })).toBeUndefined()
 })
 
 // The guard's picker may be taller than any other by the second row of two of its lines: the one
 // the ceiling rests on and the one giving the reason. Those rows are counted here, from the lines
 // as the guard begins them, and handed to the one check of a picker's text (askFault's `spare`).
-const SRC = 'bigger-version:o1'
+const SRC = 'bigger-is-better:o1'
 const fill = (start: string, columns: number) => `${start}${'x'.repeat(columns - start.length)}`
 const ONE = QUESTION_COLUMNS
 const TWO = QUESTION_COLUMNS + 1
@@ -66,5 +66,5 @@ test('no other line earns a spare row however long it runs, and a second line be
 test("a picker that is not the guard's gets no spare row, whatever its lines say", () => {
   const tall = picker(fill(`${CEILING_LINE}measured: `, TWO), fill(`${REASON_LINE}Bigger. `, TWO))
   expect(biggerSpareRows(SRC, tall)).toBe(2)
-  for (const source of [undefined, 'bigger-version', 'next-issue', 'design-round-guard:toolu_1', 7, 'xbigger-version:o1']) expect(biggerSpareRows(source, tall)).toBe(0)
+  for (const source of [undefined, 'bigger-is-better', 'next-issue', 'design-round-guard:toolu_1', 7, 'xbigger-is-better:o1']) expect(biggerSpareRows(source, tall)).toBe(0)
 })

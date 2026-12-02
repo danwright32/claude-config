@@ -1,4 +1,4 @@
-// The bigger version guard: the list of its features, and the one session start hook the engine
+// The bigger is better guard: the list of its features, and the one session start hook the engine
 // takes from a mod. A feature is one module beside this file (feature.ts says what one is), so a
 // new one adds its import and its line in the list here. One with work of its own at a session
 // start adds one more line, where the start says; nothing else in this file changes.

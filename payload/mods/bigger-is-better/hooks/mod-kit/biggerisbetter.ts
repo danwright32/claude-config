@@ -1,14 +1,14 @@
-// The bigger version guard's picker (claude-config#4178) and how another mod tells it apart. The
+// The bigger is better guard's picker (claude-config#4178) and how another mod tells it apart. The
 // guard words its picker itself and asks it under a metadata source no other picker carries, so
 // picker manners reads the source here before deciding which issue the question is written onto,
 // and both read here how many rows past the limit the picker may take.
 // Pure. Kept here once and copied byte for byte into each mod that asks it
-// (hooks/mod-kit/biggerversion.ts, which tools/check-mod-shared-parts.sh holds to this one),
+// (hooks/mod-kit/biggerisbetter.ts, which tools/check-mod-shared-parts.sh holds to this one),
 // since a mod cannot import another mod's files.
 import { rowsAt } from './shown.ts'
 
 /** `metadata.source` of the guard's picker, followed by `:<the offer's id>`. */
-export const BIGGER_VERSION_SOURCE = 'bigger-version'
+export const BIGGER_IS_BETTER_SOURCE = 'bigger-is-better'
 
 /**
  * The offer a picker's `metadata.source` names, or undefined for a picker that is not the guard's.
@@ -16,7 +16,7 @@ export const BIGGER_VERSION_SOURCE = 'bigger-version'
  * names no offer, and it is still asked under the guard's source.
  */
 export const biggerOffer = (source: unknown): string | undefined =>
-  typeof source === 'string' && source.startsWith(`${BIGGER_VERSION_SOURCE}:`) ? source.slice(BIGGER_VERSION_SOURCE.length + 1) : undefined
+  typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_SOURCE.length + 1) : undefined
 
 // How the guard begins the three lines of its picker that the spare rows are for. The guard words
 // its picker with these, so the reader below and the picker cannot come to differ.

@@ -1,4 +1,4 @@
-// What one feature of the bigger version guard is, and the names the mod is said by.
+// What one feature of the bigger is better guard is, and the names the mod is said by.
 //
 // A feature is one module under hooks/ with one test file under tests/. It exports one function
 // that takes `on` and `tool`, and register.ts lists that function; nothing else in the mod names
@@ -17,11 +17,11 @@
 
 import type { EngineInterface } from 'claude-code'
 
-export const MOD = 'bigger-version'
+export const MOD = 'bigger-is-better'
 /** How a shared catch names this mod in a refusal. */
-export const GUARD = 'the bigger version guard'
+export const GUARD = 'the bigger is better guard'
 /** How a line said to Dan about this mod starts. */
-export const GUARD_SAID = 'The bigger version guard'
+export const GUARD_SAID = 'The bigger is better guard'
 
 export type Tool = Parameters<EngineInterface['tool']['register']>[0]
 

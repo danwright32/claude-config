@@ -2,7 +2,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { KIT, start, world } from './world.ts'
 
-const FAILED = 'The bigger version guard could not '
+const FAILED = 'The bigger is better guard could not '
 
 test('a session start registers the offer tool, undeferred, with the fields in their order', KIT, async ($, on) => {
   const w = world($, on)

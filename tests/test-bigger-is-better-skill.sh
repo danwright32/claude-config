@@ -1,9 +1,9 @@
 #!/bin/bash
-# The bigger-version skill against the bigger version guard's own code (claude-config#4178). The
+# The bigger-is-better skill against the bigger is better guard's own code (claude-config#4178). The
 # skill tells a session what to send the offer tool, and the tool refuses whatever is outside its
 # lists, so prose that drifts from the code sends every session into a refusal. Each side is read
 # from where it lives: the two fixed lists, the tool's name and the check of an offer are imported
-# from payload/mods/bigger-version/hooks/offer.ts, never copied here.
+# from payload/mods/bigger-is-better/hooks/offer.ts, never copied here.
 #   - The skill lists the kinds of work, and what the work is for, exactly as the tool takes them:
 #     every entry word for word, none missing, none the tool would refuse.
 #   - The skill names the offer tool as the mod registers it.
@@ -28,12 +28,12 @@ check(){   # $1 = name  $2 = "ok" or the evidence of failure
 }
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "FAIL: node is not installed, so the skill could not be read against the bigger version guard's code"
+  echo "FAIL: node is not installed, so the skill could not be read against the bigger is better guard's code"
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-version-skill.XXXXXX")"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 EXPECTED=6
 
@@ -127,7 +127,7 @@ const making = to === -1 ? '' : skill.slice(from, to)
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-version/hooks/offer.ts" "$ROOT/payload/skills/bigger-version/SKILL.md" "$ROOT/payload/mods/bigger-version/hooks/mod-kit/shown.ts" 2>&1)"; rc=$?
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the skill was read against the guard's code under node" "exit=$rc out=$out"
 else

@@ -7204,15 +7204,15 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   leaves: a card that still holds another mod's step when the session records its own last step
   does not empty then, and asks nothing when that mod later takes its step off.
 
-## Bigger version guard (#4178), offers built 2026-12-02
+## Bigger is better guard (#4178), offers built 2026-12-02
 
 Before a job that changes files starts, the session works out the best that job could
 realistically be (its ceiling) and shows Dan two versions: the one he asked for and a bigger one.
-This is the first built part, `payload/mods/bigger-version/`: the tool an offer is made through,
+This is the first built part, `payload/mods/bigger-is-better/`: the tool an offer is made through,
 the picker Dan chooses in, and the records. It holds and refuses no edit. The guard at the first
 change, claims, exemptions, results and reviews are later phases of the same milestone.
 
-- **One tool, `mcp__bigger-version__offer`, fields in the order they are to be thought.** The
+- **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
   two labels; the version asked for (what, size as files and lines, risk, removes as a list,
   recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
   then whether that was measured or estimated, then what it promises, with a number, its unit and
@@ -7242,8 +7242,8 @@ change, claims, exemptions, results and reviews are later phases of the same mil
   does every row of every other line. mod-kit's `askFault` takes the rows as a third argument,
   `spare`, clamps it to a whole number from 0 to 2, and gives it to the question alone; every
   other text of the call is held as before. The count is `biggerSpareRows` in mod-kit's new
-  `hooks/biggerversion.ts`, which reads the source and the question: 0 for any source that is
-  not `bigger-version:<id>`, else one for the first line beginning "  Ceiling, " or "Already at
+  `hooks/biggerisbetter.ts`, which reads the source and the question: 0 for any source that is
+  not `bigger-is-better:<id>`, else one for the first line beginning "  Ceiling, " or "Already at
   its ceiling: " when it takes more than one row, and one for the first line beginning
   "Recommended: " when it does. The same file holds those three beginnings and the source's
   reader, and `hooks/offer.ts` words its lines and reads its source from them, so the two
@@ -7257,7 +7257,7 @@ change, claims, exemptions, results and reviews are later phases of the same mil
 - **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
   is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
   answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
-  `bigger-version:<id>`. At the ask the hook reads the stored offer again, words the picker from
+  `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
   it, and refuses a call whose questions are not that picker to the character (another wording,
   a description on an answer, a preview, a second question) or that sends any field beside the
   questions and the metadata; a refusal hands back the right call. The hook then sends its own
@@ -7282,17 +7282,17 @@ change, claims, exemptions, results and reviews are later phases of the same mil
   version the second answer, "Look for a bigger version", is his refusal of the claim: the offer
   is closed as `declined`, a state of its own and never a pick, so no later phase can read it as
   permission to build.
-- **Records.** `~/.claude-bigger-version/decisions.jsonl` (`offered`, `picked`, `declined`) is
+- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
   never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
   nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
   line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
   `at`, `session` and `headless`, which is null where no session start has said, a different
-  fact from false. `CLAUDE_BIGGER_VERSION_DIR` moves all three; a value that is not an absolute
+  fact from false. `CLAUDE_BIGGER_IS_BETTER_DIR` moves all three; a value that is not an absolute
   path is refused, never resolved against the engine's folder and never replaced by the real
   one. A feature reads a file back with `readRecords`, which hands over every line as it was
   written, counts a line that is not one JSON object, and throws when the file cannot be read or
-  comes back cut short. `tests/test-bigger-version-records.sh` runs every shell call against a
+  comes back cut short. `tests/test-bigger-is-better-records.sh` runs every shell call against a
   real `/bin/sh` and measures where the lines land, with the variable set, unset and wrong.
 - **Its own failure.** When the mod fails (the store cannot be read or does not keep a write, a
   record cannot be written, the tool cannot be registered, the rotation fails) the call goes
@@ -7438,7 +7438,7 @@ Four rules of the engine shaped this, each a load that failed when it was tried 
 
 ### What another mod now treats differently
 
-Two changes outside this mod, both for a picker under a `bigger-version:<id>` source and for no
+Two changes outside this mod, both for a picker under a `bigger-is-better:<id>` source and for no
 other (Dan, 2026-12-02).
 
 - **Picker manners gives the same two rows.** It refuses any picker that names an issue and
@@ -7449,9 +7449,9 @@ other (Dan, 2026-12-02).
   give one question a row or two past the limit, never more, and every other text is held as
   before"). `tools/picker-check-count.ts` counts past pickers with the same rows.
 - **What it cannot tell.** Picker manners reads the source and the question, never the bigger
-  version guard's store. When that mod is loaded, its own hook lets only its own words through
+  is better guard's store. When that mod is loaded, its own hook lets only its own words through
   under that source. When it is not loaded, any picker a session sends under a
-  `bigger-version:` source whose lines begin as the guard's two do gets up to two more
+  `bigger-is-better:` source whose lines begin as the guard's two do gets up to two more
   question rows from picker manners, 22 in place of 20. Closing it would mean picker manners
   asking whether another mod is loaded, or an entry in a list of what a mod may do. Dan allowed
   it as it is (2026-12-02, by picker, "Yes, allow it"; the option read "Picker manners gives

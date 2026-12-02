@@ -232,9 +232,9 @@ export const MAX_QUESTION_ROWS = 20
 
 /**
  * The most rows past MAX_QUESTION_ROWS a caller may give one question (the `spare` of shownFault
- * and askFault). Two, for the one picker given any: the bigger version guard's, whose line for
+ * and askFault). Two, for the one picker given any: the bigger is better guard's, whose line for
  * what the ceiling rests on and whose line for the reason may each run to a second row
- * (biggerSpareRows in hooks/biggerversion.ts, #4178). Held here, so no caller can hand the check
+ * (biggerSpareRows in hooks/biggerisbetter.ts, #4178). Held here, so no caller can hand the check
  * a larger number, and anything that is no whole number above zero gives none.
  */
 export const MAX_SPARE_ROWS = 2

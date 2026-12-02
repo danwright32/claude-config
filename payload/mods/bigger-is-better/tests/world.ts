@@ -4,7 +4,7 @@ import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 
-// The world the bigger version guard's tests run in: mod-kit standing in, the mod's store, the
+// The world the bigger is better guard's tests run in: mod-kit standing in, the mod's store, the
 // record files it appends to and the dialog, each answered here and each able to fail on request.
 
 // mod-kit, standing in: a mod cannot import another mod's files. A plugin in a test runs apart from
@@ -38,14 +38,14 @@ export const kit: { name: string; register: Register } = {
 export const KIT = { plugins: [kit] }
 
 export const HOME = `${'/Users'}/dan`
-export const DIR = `${HOME}/.claude-bigger-version`
+export const DIR = `${HOME}/.claude-bigger-is-better`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
-export const OFFER_TOOL = 'mcp__bigger-version__offer'
+export const OFFER_TOOL = 'mcp__bigger-is-better__offer'
 /** What the offer tool's answer says before the call it hands the session. */
 export const HANDED = 'exactly this input: '
 
 export type Run = { exitCode: number; stdout: string; stderr: string }
-/** `dir` is what CLAUDE_BIGGER_VERSION_DIR names for the run; unset, the files are kept under HOME. */
+/** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
 export type Init = { dir?: string; home?: string }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
 
@@ -87,7 +87,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     stateFails?: boolean
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
-  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_VERSION_DIR' ? init.dir : undefined }) as never)
+  on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
   on('session.id', () => ({ value: 's1' }) as never)
   on('session.cwd', () => ({ value: '/w/app' }) as never)
   on('store.get', ($, e) => (ctl.getFails ? ({ deny: 'the store could not be read' } as never) : ({ value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) } as never)))
@@ -110,7 +110,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     if (ctl.registerFails) return { deny: 'the tool could not be registered' } as never
     const x = e as unknown as { name: string; description?: string; inputSchema?: unknown; isDeferred?: unknown }
     tools.push({ name: x.name, description: String(x.description ?? ''), inputSchema: x.inputSchema, isDeferred: x.isDeferred })
-    return { value: { tool: `mcp__bigger-version__${x.name}` } } as never
+    return { value: { tool: `mcp__bigger-is-better__${x.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('state.set', ($, e, next) => (ctl.stateFails ? ({ deny: 'the state could not be kept' } as never) : next(e)))
@@ -150,7 +150,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
       return answer(ok(''))
     }
     // The rotation at session start: the events file moved whole once over argv[6] bytes. The real
-    // script is proved against a real shell by tests/test-bigger-version-records.sh.
+    // script is proved against a real shell by tests/test-bigger-is-better-records.sh.
     if (argv[0] === '/bin/sh' && argv[2] === ROTATE_SCRIPT) {
       if (ctl.rotateFails) return answer({ exitCode: 1, stdout: '', stderr: ctl.rotateFails })
       const file = `${argv[4]}/events.jsonl`

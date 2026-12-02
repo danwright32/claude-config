@@ -744,13 +744,13 @@ test('issue #N whose repository cannot be told is said, never dropped silently (
   expect(w.logs).toEqual([])
 })
 
-// #4178: the bigger version guard's picker, asked under its own source, is written only onto an
+// #4178: the bigger is better guard's picker, asked under its own source, is written only onto an
 // issue in the session's own repository (o/r in this world). Every other picker is written as before.
-const BIGGER = { source: 'bigger-version:o1' }
+const BIGGER = { source: 'bigger-is-better:o1' }
 const context = (r: Answered) => ((r as { context?: string[] }).context ?? []).join(' ')
-const ONLY_OWN = "a bigger version picker is written only onto an issue in this session's own repository"
+const ONLY_OWN = "the bigger is better guard's picker is written only onto an issue in this session's own repository"
 
-test("a bigger version picker naming an issue in the session's repository is added to it, as owner/name#N and as issue #N (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
+test("the bigger is better guard's picker naming an issue in the session's repository is added to it, as owner/name#N and as issue #N (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, 'Bigger (Recommended)', { 7: SECTION, 8: SECTION })
   const r = await askWith($ as never, 'Which version of this job for o/r#7?', BIGGER)
   await w.settle()
@@ -766,12 +766,12 @@ test("a bigger version picker naming an issue in the session's repository is add
   expect(context(r)).toBe('')
 })
 
-test('a bigger version picker naming an issue in another repository is not written there, and both Dan and the session are told (#4178)', { plugins: [kitWithRepo] }, async ($, on) => {
+test("the bigger is better guard's picker naming an issue in another repository is not written there, and both Dan and the session are told (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, 'As asked', { 7: SECTION, 9: SECTION })
   const r = await askWith($ as never, 'Which version of this job for x/y#9?', BIGGER)
   await w.settle()
   expect(w.edits).toEqual([])
-  const said = `Picker manners did not add this bigger version picker to x/y#9's Open questions: ${ONLY_OWN}, which is o/r.`
+  const said = `Picker manners did not add this picker to x/y#9's Open questions: ${ONLY_OWN}, which is o/r.`
   expect(w.logs).toEqual([said])
   expect(context(r)).toBe(`${said} His answer is as the dialog gave it; only the note on that issue is left out.`)
   expect(r.result?.answers).toEqual({ 'Which version of this job for x/y#9?': 'As asked' })
@@ -780,22 +780,22 @@ test('a bigger version picker naming an issue in another repository is not writt
   const both = await askWith($ as never, 'Which version of this job for o/r#7, which x/y#9 waits on?', BIGGER)
   await w.settle()
   expect(w.edits.map(x => `${x.repo}#${x.issue}`)).toEqual(['o/r#7'])
-  expect(w.logs).toEqual([`Picker manners did not add this bigger version picker to x/y#9's Open questions: ${ONLY_OWN}, which is o/r.`])
+  expect(w.logs).toEqual([`Picker manners did not add this picker to x/y#9's Open questions: ${ONLY_OWN}, which is o/r.`])
   expect(context(both)).toContain("x/y#9's Open questions")
 })
 
-test("a bigger version picker is written onto no issue when the session's repository cannot be told, whichever way the issue is named (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
+test("the bigger is better guard's picker is written onto no issue when the session's repository cannot be told, whichever way the issue is named (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, 'As asked', { 7: SECTION })
   w.noRepo = true
   const r = await askWith($ as never, 'Which version of this job for o/r#7 and issue #7?', BIGGER)
   await w.settle()
   expect(w.edits).toEqual([])
-  const said = `Picker manners did not add this bigger version picker to o/r#7's, issue #7's Open questions: ${ONLY_OWN}, and that repository is not known (this session is in no repository GitHub knows).`
+  const said = `Picker manners did not add this picker to o/r#7's, issue #7's Open questions: ${ONLY_OWN}, and that repository is not known (this session is in no repository GitHub knows).`
   expect(w.logs).toEqual([said])
   expect(context(r)).toContain(said)
 })
 
-test("a bigger version picker is written onto no issue when mod-kit cannot read the session's repository (#4178)", { plugins: [kitWithoutRepo] }, async ($, on) => {
+test("the bigger is better guard's picker is written onto no issue when mod-kit cannot read the session's repository (#4178)", { plugins: [kitWithoutRepo] }, async ($, on) => {
   const w = issueWorld(on, 'As asked', { 7: SECTION })
   const r = await askWith($ as never, 'Which version of this job for o/r#7?', BIGGER)
   await w.settle()
@@ -813,7 +813,7 @@ test('an ordinary picker naming an issue in another repository is still written 
   expect(context(r)).toBe('')
   // A source that only looks like the guard's is any other picker.
   w.bodies[9] = SECTION
-  await askWith($ as never, 'For x/y#9, ship it now?', { source: 'bigger-version' })
+  await askWith($ as never, 'For x/y#9, ship it now?', { source: 'bigger-is-better' })
   await askWith($ as never, 'For x/y#9, ship it today?', { source: 'next-issue' })
   await w.settle()
   expect(w.edits.length).toBe(3)
@@ -841,7 +841,7 @@ test('an ordinary picker naming an issue is still refused at 21 rows, lines begu
   expect(rowsAt(tallPicker(21, 1, 1))).toBe(21)
   const fits = await askAbout($ as never, tallPicker(20, 2, 2))
   expect(fits.deny).toBeUndefined()
-  for (const metadata of [undefined, { source: 'next-issue' }, { source: 'bigger-version' }]) {
+  for (const metadata of [undefined, { source: 'next-issue' }, { source: 'bigger-is-better' }]) {
     const r = await askWith($ as never, tallPicker(21, 2, 2), metadata)
     expect(r.deny).toContain('it takes 21 rows in a window 76 columns wide, and text is asked only up to 20 rows')
     expect(r.result).toBeUndefined()
@@ -850,7 +850,7 @@ test('an ordinary picker naming an issue is still refused at 21 rows, lines begu
   expect(w.edits.length).toBe(1)
 })
 
-test("a bigger version picker naming an issue is asked at 21 and 22 rows where the basis and the reason take the rows past 20, and refused at 23 (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
+test("the bigger is better guard's picker naming an issue is asked at 21 and 22 rows where the basis and the reason take the rows past 20, and refused at 23 (#4178)", { plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, 'Bigger (Recommended)', { 7: SECTION })
   for (const [rows, basis, reason] of [[21, 2, 1], [21, 1, 2], [22, 2, 2]] as const) {
     const question = tallPicker(rows, basis, reason)
@@ -873,7 +873,7 @@ test('the rows past 20 are only the second row of the basis and of the reason: a
   expect(one.deny).toContain('it takes 22 rows in a window 76 columns wide, and text is asked only up to 21 rows')
 })
 
-test('a bigger version picker naming no issue asks nothing of the repository and says nothing (#4178)',{ plugins: [kitWithRepo] }, async ($, on) => {
+test("the bigger is better guard's picker naming no issue asks nothing of the repository and says nothing (#4178)",{ plugins: [kitWithRepo] }, async ($, on) => {
   const w = issueWorld(on, 'As asked')
   const r = await askWith($ as never, 'Which version of this job?', BIGGER)
   await w.settle()

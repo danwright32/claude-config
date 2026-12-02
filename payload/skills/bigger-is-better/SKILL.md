@@ -1,9 +1,9 @@
 ---
-name: bigger-version
+name: bigger-is-better
 description: Use before any job that changes files (a number goal, a new feature or screen, a bug fix, a visual design, upkeep), after any interview and before the plan or the first change. Finds the ceiling of what was asked for and offers two versions, the one asked for and a bigger one, as a picker of their own. Not for a lookup, an answer, a draft message or a small mechanical edit.
 ---
 
-# Bigger version
+# Bigger is better
 
 Dan's request, in his words (2026-12-02): "anytime we build something, I want you to upgrade it to
 a delusionally good version of it. Like if I ask you to help me increase speed by 10%, your job is
@@ -133,7 +133,7 @@ picked in the plan and in the pull request description.
 
 ## Making an offer
 
-Call the offer tool, `mcp__bigger-version__offer`, once for the job. Write its fields in the order
+Call the offer tool, `mcp__bigger-is-better__offer`, once for the job. Write its fields in the order
 the tool lists them. The order is the point: the evidence comes first and the recommendation last,
 so what you recommend is written after what it rests on.
 
