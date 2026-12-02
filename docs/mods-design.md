@@ -6249,11 +6249,19 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     ASCII letters, digits or underscores, followed by `=`; zsh takes more, and the reader takes
     such a word for the command and reads nothing behind it: `NAME+=value` (#4149),
     `NAME[1]=value`, a name with a letter outside ASCII (`é=1`) and a positional name (`1=x`),
-    in front of the command or in the text eval or rtk hands over. A form this record calls
-    held can run written after one of these, so "held" in it means held with none of them
-    before it. zsh 5.9 ran a command behind `NAME+=value` (the seventh review) and, in the
-    locale a Bash call runs in, behind a name outside ASCII and a positional name (the ninth
-    review); none of these words was tried with git.
+    in front of the command or in the text eval or rtk hands over. Four more kinds run with
+    nothing asked here and on main in the test engine (the tenth review, fix round 10): a
+    setting word whose value holds a blank outside quotes (`FOO=(a b) git merge x`,
+    `FOO+=(a b)`, `FOO=${X:-a b}`); behind `env`, a setting word env takes and the reader's
+    pattern does not (`env a.b=1 git merge x`, a dashed name); zsh's short `if` and `while`,
+    with the command straight after `]]` (`if [[ -n 1 ]] git merge x`,
+    `if [[ -n 1 ]] then git merge x; fi`); and `xcrun` in front of git, or zsh's `=git` as the
+    plain command word (`xcrun git merge x`, `=git merge x`). A form this record calls held can
+    run written after one of these, so "held" in it means held with none of them before it.
+    zsh 5.9 ran a command behind `NAME+=value` (the seventh review) and, in the locale a Bash
+    call runs in, behind a name outside ASCII and a positional name (the ninth review), and a
+    harmless command behind one example of each of the four kinds (fix round 10); none of these
+    words was tried with git.
   - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
     them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
     alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
@@ -6288,15 +6296,22 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`, so it
     takes the value for git's own word, and nothing after it in that git command is read,
     neither a setting nor the move itself (`git --attr-source HEAD -c
-    core.fsmonitor='git merge x' status` runs). Where the value is a plain word (a letter, then
-    letters, digits or dashes: `HEAD`, `main`), the guard takes it for a git word it does not
-    know: it asks git for an alias of that name and runs where there is none, and it holds the
-    command where it could not ask, as behind a setting before it that it does not read in full
-    (`git -c alias.zz=merge --attr-source HEAD zz x`). A value of another shape (`HEAD~1`,
-    `origin/main`, `v1.0`) is asked about nowhere, and the command runs there too
+    core.fsmonitor='git merge x' status` runs). What the guard does then turns on the value. A
+    plain word (a letter, then letters, digits or dashes) that is not one of git's own commands
+    on the guard's list (`HEAD`, `main`) it takes for a git word it does not know: it asks git
+    for an alias of that name and runs where there is none, and it holds the command where it
+    could not ask, as behind a setting before it that it does not read in full
+    (`git -c alias.zz=merge --attr-source HEAD zz x`). A value that is one of git's own commands
+    on that list (`stash`, `status`, `tag`, `log`, `archive`) is asked about nowhere: the guard
+    reads the words after it as that command's words, so the command runs, also behind a
+    setting it does not read in full and after another command
+    (`git -c alias.zz=merge --attr-source stash zz x`,
+    `npm test && git --attr-source stash merge x`), and is held only where that command with
+    those words is one the guard holds (`git --attr-source merge x`; `rebase`, `switch` or
+    `pull` as the value before `zz x`). A value of another shape (`HEAD~1`, `origin/main`,
+    `v1.0`) is asked about nowhere either, and the command runs there too
     (`git -c alias.zz=merge --attr-source HEAD~1 zz x`). The one word `--attr-source=HEAD`
-    holds a move. Main runs each form that runs here. A
-    comment on issue #4120 holds it.
+    holds a move. Main runs each form that runs here. A comment on issue #4120 holds it.
   - a value the shell fills in where the text names no git: `eval "$CMD"`,
     `eval "$(cat cmd.txt)"`, `zsh -c "$CMD"`. Where the text does name git, a `$` in a command's
     first word is held (`eval 'g=git; $g merge x'`, `eval '${GIT:-git} merge x'`).
