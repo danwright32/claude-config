@@ -434,7 +434,7 @@ take_lock() {
   # rather than answered is a holder that may still be removing things (claude-config#3601).
   pid_running "$holder" || alive=$?
   [ "$alive" -ne 0 ] || refuse 75 "another disk-remove run (pid $holder) is removing things now, so this one removed nothing."
-  [ "$alive" -eq 1 ] || refuse 75 "its lock $LOCK is held by process $holder, and whether that process is still running could not be told (kill -0 $holder was refused rather than answered), which is not the same as it having gone, so this run removed nothing. Remove that file once ps -p $holder shows no disk-remove run there."
+  [ "$alive" -eq 1 ] || refuse 75 "its lock $LOCK is held by process $holder, and whether that process is still running could not be told (kill -0 $holder was refused rather than answered), which is not the same as it having gone, so this run removed nothing. To free it, $(pid_lock_look_step "$holder" disk-remove "remove that file")."
   # Taking over is a rename, never rm then ln: two runs can both see the dead holder, and an rm by
   # the slower one would delete the lock the faster one had just taken. Whoever renames away a link
   # that no longer names the dead holder has moved a live run's lock, so puts it back and refuses.

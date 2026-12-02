@@ -1009,6 +1009,10 @@ else
     "$([ "$RC" -eq 75 ] && [ -e "$H/w/l1" ] && [ "$(readlink "$STATE/remove.lock" 2>/dev/null)" = 1 ] && echo ok || echo "exit $RC: $OUT_TEXT")"
   check "#3601 and says whether that run is still running could not be told, never that it stopped" \
     "$(has "$OUT_TEXT" "could not be told")"
+  check "#3601 and its step gives the ps that prints the whole command line, and what to look for in it" \
+    "$(has "$OUT_TEXT" "ps -ww -o command= -p 1  which prints the whole command line")"
+  check "#3601 and says an error or an empty answer from ps leaves the lock where it is" \
+    "$(has "$OUT_TEXT" "names no disk-remove, remove that file. If it prints an error or nothing, ps could not look")"
   rm -f "$STATE/remove.lock"; ln -s "$holder" "$STATE/remove.lock"
 fi
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null

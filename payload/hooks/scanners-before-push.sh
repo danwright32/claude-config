@@ -1399,8 +1399,8 @@ _sc_lock(){   # $1 = the lock file -> 0 once this push holds it
 # locks, so the step asks whether the process is one.
 _sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed on it
   [ -n "${PID_LOCK_UNREAD:-}" ] || return 0
-  printf '%s If  ps -p %s  shows no scanners-before-push.sh there, delete %s (and %s.break if it is there)' \
-    "$(pid_lock_unread_sentence)" "$PID_LOCK_UNREAD" "$1" "$1"
+  printf '%s To free it, %s' \
+    "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "delete $1 (and $1.break if it is there)")"
 }
 
 # Starts the run for an index, in its folder, and waits on it. Called with the slot's lock held.

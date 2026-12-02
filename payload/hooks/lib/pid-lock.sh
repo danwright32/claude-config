@@ -71,6 +71,17 @@ pid_lock_unread_sentence(){
   printf 'Whether process %s, which holds it, is still running could not be told: %s, so the lock was left with it. That is not the same as it having gone.' "$PID_LOCK_UNREAD" "$(pid_unread_cause "$PID_LOCK_UNREAD")"
 }
 
+# The look a refusal sends a person to before they remove a lock that was kept, in one wording for
+# every caller, so each step is safe to follow where ps answers badly. A plain ps cuts its line at
+# the window's width, which can end before the program's name, and a ps that cannot start (inside a
+# sandbox, say) prints nothing about a holder that is running. So the step names the form that
+# prints the whole line, and says that an error or an empty answer is no answer. A holder that has
+# gone needs no step: the next take says so itself and takes the lock over. No full stop at its end.
+pid_lock_look_step(){   # $1 = the holder's pid  $2 = the program a holder's command line names  $3 = what to do when it names none
+  printf 'run  ps -ww -o command= -p %s  which prints the whole command line of that process however narrow the window. If the line it prints names no %s, %s. If it prints an error or nothing, ps could not look, or the process ended as it looked, and neither says the lock is free: leave the lock where it is and try again' \
+    "$1" "$2" "$3"
+}
+
 # Taking over a lock whose holder died is itself serialised. Two waiters can both read the same dead
 # pid, and if each simply removed the lock, the second would remove the one the first had just
 # taken, and both would go ahead at once. So a takeover first takes $lock.break (mkdir, atomic), then

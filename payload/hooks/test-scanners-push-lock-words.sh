@@ -121,12 +121,21 @@ else
     || check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
   line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
   case "$line" in
-    *"its lock, $SLOT, was not taken in 5 seconds"*'could not be told'*'kill -0 1 was refused'*'ps -p 1 '*"delete $SLOT "*) said=1 ;;
+    *"its lock, $SLOT, was not taken in 5 seconds"*'could not be told'*'kill -0 1 was refused'*'ps -ww -o command= -p 1 '*'names no scanners-before-push.sh, delete '*"$SLOT "*) said=1 ;;
     *) said="" ;;
   esac
   [ -n "$said" ] && ! grep -q 'another push held its lock' <<< "$OUT" \
     && check "(words) the refusal says whether the holder is running could not be told, why, the step and the lock, never that another push held it" ok \
     || check "(words) the refusal says whether the holder is running could not be told, why, the step and the lock, never that another push held it" "out=$OUT"
+  # The step is safe to follow where ps answers badly: a line cut at the window's width can end
+  # before the program's name, and a ps that cannot start names nothing for a holder that is running.
+  case "$line" in
+    *'an error or nothing'*'could not look'*'leave the lock'*) said=1 ;;
+    *) said="" ;;
+  esac
+  [ -n "$said" ] && ! grep -q 'ps -p 1 ' <<< "$OUT" \
+    && check "(words) and the step gives the ps that prints the whole command line, and says an error or an empty answer leaves the lock where it is" ok \
+    || check "(words) and the step gives the ps that prints the whole command line, and says an error or an empty answer leaves the lock where it is" "out=$OUT"
 fi
 
 echo "scanner lock: a holder seen running (the control)"
@@ -154,7 +163,7 @@ else
   [ "$RC" -eq 0 ] && [ "$(holds "$RECORD")" = "1" ] && [ "$(runs)" = "1" ] && [ -z "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
     && check "(decision) with the record lock naming a process that could not be read, the scanner runs, the push goes through, the lock is left and no pass is written" ok \
     || check "(decision) with the record lock naming a process that could not be read, the scanner runs, the push goes through, the lock is left and no pass is written" "exit=$RC lock holds '$(holds "$RECORD")' kappa runs=$(runs) record: $(cat "$STATE/$KEY"/*.txt 2>/dev/null | tr '\n' ';') out=$OUT"
-  why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered, because its lock, .* was not taken in 5 seconds, so a retry runs them again[.] Whether process 1, .*could not be told.*kill -0 1 was refused.*ps -p 1 ')"
+  why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered, because its lock, .* was not taken in 5 seconds, so a retry runs them again[.] Whether process 1, .*could not be told.*kill -0 1 was refused.*ps -ww -o command= -p 1 .*names no scanners-before-push[.]sh, delete .*an error or nothing.*leave the lock')"
   [ -z "$why" ] && grep -q -F -- "$RECORD" <<< "$OUT" && ! grep -q 'another push held its lock' <<< "$OUT" \
     && check "(words) the pass not remembered says whether the record lock's holder is running could not be told, why, the step and the lock" ok \
     || check "(words) the pass not remembered says whether the record lock's holder is running could not be told, why, the step and the lock" "$why out=$OUT"

@@ -2214,8 +2214,12 @@ a holder that really has gone on a Mac where its pid now belongs to a process th
 signal: `lib/pid-lock.sh` has no age rule, so its lock waits for a person (each caller's refusal
 names the file), and the sync lock from another Mac is still broken by its one hour age rule. The
 sync lock from this Mac has no age rule either, so its refusal opens with who holds it rather than
-with "another run is already running", and names the folder to remove once `ps -p` shows no
-claude-sync run there.
+with "another run is already running", and names the folder to remove once the process is seen to
+be no claude-sync run. Every such step is one sentence from `lib/pid-lock.sh`
+(`pid_lock_look_step`), because a person follows it: it gives `ps -ww -o command= -p`, which prints
+the whole command line however narrow the window (a plain `ps -p` cuts the line, sometimes before
+the program's name), and says that an error or an empty answer means ps could not look, as inside
+a sandbox where it cannot run, so the lock stays.
 A pid nobody holds is still said to be gone even under that sandbox, so an ordinary crash is
 recovered as before. `stop_suite_tree` read the suite with `ps -o stat=` and took an empty answer
 for an ended suite, so a `ps` that could not run skipped the KILL and left a bare `wait`. It now
@@ -3548,8 +3552,9 @@ again once the Mac was quiet. The choices:
   lock. One that is a running claude-sync, or could not be read, keeps it. A give up is notified
   only once it is on the record, so a lock that stays held cannot turn one give up into a
   notification on every receive. The receive then says the give up could not be recorded, what
-  holds the lock and the step that frees it (remove it once `ps -p` shows no claude-sync run
-  there), and `status` says the same of any such lock older than a write waits for it. One
+  holds the lock and the step that frees it (remove it once `ps -ww -o command= -p` prints a
+  command line that names no claude-sync; an error or an empty answer leaves the lock where it
+  is), and `status` says the same of any such lock older than a write waits for it. One
   notification sends the reader to `status`; it is kept to one by a mark made with `mkdir`
   (`.hook-tests-rerun-record.lock.told`), which the next take of the lock removes.
 - **A claim that stays unread still reaches the give up** (#3601). The give up below was decided

@@ -434,12 +434,12 @@ else
   # in the words the hold, reservations and disk-remove refusals use for theirs.
   # The lock is a folder, so the step names the command that removes one.
   check "#3601 and it names the step that frees the lock, which is a folder" \
-    "line_has \"\$out_sl\" 'ps -p 1  shows no claude-sync run there' \"remove that folder with  rm -r $SL\"" "$out_sl"
+    "line_has \"\$out_sl\" 'ps -ww -o command= -p 1 ' \"names no claude-sync, remove that folder with  rm -r $SL \" 'an error or nothing' 'leave the lock'" "$out_sl"
   # A pull waits its turn and gives up at its own deadline: the same holder, the same words.
   out_sp="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOSTNAME=fixturehost \
     SYNC_PULL_LOCK_WAIT=0 SYNC_POLL_INTERVAL=0.05 bash "$SCRIPT" pull 2>&1 || true)"
   check "#3601 a pull that waited on that lock says the same, never that it waited for the run to finish" \
-    "line_has \"\$out_sp\" \"$SL is held by process 1\" 'could not be told' 'ps -p 1  shows no claude-sync run there' \"remove that folder with  rm -r $SL\" && ! line_has \"\$out_sp\" 'to finish, and it still holds'" "$out_sp"
+    "line_has \"\$out_sp\" \"$SL is held by process 1\" 'could not be told' 'ps -ww -o command= -p 1 ' \"names no claude-sync, remove that folder with  rm -r $SL \" 'an error or nothing' 'leave the lock' && ! line_has \"\$out_sp\" 'to finish, and it still holds'" "$out_sp"
   # From elsewhere the pid means nothing here, and the age rule is what recovers it, unchanged.
   sync_lock_as 1 elsewherehost
   out_se="$(send_once)"
@@ -451,7 +451,7 @@ else
   sync_lock_as 1 ""
   out_sn="$(send_once)"
   check "#3601 a lock that records no Mac is not said to be this Mac's, and its refusal names the age rule" \
-    "line_has \"\$out_sn\" 'records no Mac' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE' \"remove that folder with  rm -r $SL\" && ! line_has \"\$out_sn\" 'taken on this Mac'" "$out_sn"
+    "line_has \"\$out_sn\" 'records no Mac' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE' 'ps -ww -o command= -p 1 ' \"remove that folder with  rm -r $SL \" && ! line_has \"\$out_sn\" 'taken on this Mac'" "$out_sn"
   sync_lock_as 1 elsewherehost; touch -t 202001010000 "$SL/pid"
   out_so="$(send_once SYNC_LOCK_MAX_AGE=60)"
   check "#3601 (recovery) and one older than SYNC_LOCK_MAX_AGE is broken by the age rule, as before" \
@@ -488,6 +488,10 @@ check "#3601 (fixture) with lib/pid-lock.sh missing, a sync lock naming a pid th
   "[ \"\$(cat '$SL/pid' 2>/dev/null)\" = '$SL_NL' ]" "$out_nl"
 check "#3601 and the refusal names the missing library, never a kill -0 that was not run" \
   "line_has \"\$out_nl\" \"held by process $SL_NL\" 'lib/pid-lock.sh' 'is missing' && ! line_has \"\$out_nl\" \"kill -0 $SL_NL was refused\"" "$out_nl"
+# The step it then gives is the safe one too. The script carries its own copy of that sentence for
+# this state, which payload/hooks/test-pid-lock.sh holds to the library's wording.
+check "#3601 and the step it gives for that lock is the one safe to follow where ps answers badly" \
+  "line_has \"\$out_nl\" \"ps -ww -o command= -p $SL_NL \" \"names no claude-sync, remove that folder with  rm -r $SL \" 'an error or nothing' 'could not look' 'leave the lock'" "$out_nl"
 rm -rf "$SL"
 
 # ---- 7. status, when the process table cannot be read (claude-config#3601) ----
@@ -579,12 +583,17 @@ else
     "[ \"\$rv_rc\" -ne 0 ] && [ \"\$(cat '$RVF.lock' 2>/dev/null)\" = 1 ] && ! grep -qE '^L[0-9]+\$' <<< \"\$rv_out\"" "$rv_out"
   check "#3601 and the refusal says whether process 1 is running could not be told, not that another ask holds it" \
     "line_has \"\$rv_out\" 'held by process 1' 'could not be told' 'not the same as it having gone' && ! line_has \"\$rv_out\" 'another ask for a lesson number'" "$rv_out"
+  # A ps that cannot run shows nothing, which read as "has gone" for a holder that is running.
+  check "#3601 and its step gives the ps that prints the whole command line, never one whose empty answer reads as gone" \
+    "line_has \"\$rv_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, delete that file' 'an error or nothing' 'leave the lock' && ! line_has \"\$rv_out\" 'shows that process has gone'" "$rv_out"
   printf '1\n' > "$WORK/hold.lock"
   hl_out="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOLD_LOCK_WAIT=1 bash "$SCRIPT" hold 5 a test 2>&1 || true)"
   check "#3601 a hold lock whose holder may not be signalled is kept, and no hold is taken" \
     "[ \"\$(cat '$WORK/hold.lock' 2>/dev/null)\" = 1 ] && line_has \"\$hl_out\" 'no hold was taken'" "$hl_out"
   check "#3601 and the refusal says whether process 1 is running could not be told, not that it ran too long" \
     "line_has \"\$hl_out\" 'held by process 1' 'could not be told' 'not the same as it having gone' && ! line_has \"\$hl_out\" 'for too long'" "$hl_out"
+  check "#3601 and its step gives the ps that prints the whole command line, never one whose empty answer reads as gone" \
+    "line_has \"\$hl_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, delete that file' 'an error or nothing' 'leave the lock' && ! line_has \"\$hl_out\" 'shows it has gone'" "$hl_out"
   rm -f "$WORK/hold.lock"
 fi
 

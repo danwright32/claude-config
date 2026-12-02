@@ -108,6 +108,69 @@ want "a lock whose holder is running is left alone, with nothing said of an unre
 printf '\n' > "$FIX/empty.lock"
 want "a lock with no pid in it is never broken on a guess" "1  " "$(take "$FIX/empty.lock")"
 
+echo "pid lock: the look a person is sent to before removing a kept lock"
+# The step is followed by a person, so it has to be safe where ps is cut short or cannot run: a
+# command line cut before the program's name reads as some other program, and a ps that could not
+# start prints nothing about a holder that is running.
+step="$(pid_lock_look_step 77 claude-sync 'remove the thing' 2>/dev/null || true)"
+case "$step" in
+  *'ps -ww -o command= -p 77 '*'names no claude-sync, remove the thing'*) check "the step gives the command that prints the whole command line, what to look for, and what to do then" ok ;;
+  *) check "the step gives the command that prints the whole command line, what to look for, and what to do then" "got '$step'" ;;
+esac
+case "$step" in
+  *'an error or nothing'*'could not look'*'leave the lock'*) check "and it says an error or an empty answer means ps could not look, so the lock stays" ok ;;
+  *) check "and it says an error or an empty answer means ps could not look, so the lock stays" "got '$step'" ;;
+esac
+# The command the step names, measured: at a width that cuts the plain form, it prints the whole line.
+long="$FIX/a-folder-with-a-long-name-so-the-command-line-is-wider-than-the-window/claude-sync-standin"
+mkdir -p "$(dirname "$long")"; ln -s "$(command -v sleep)" "$long"
+( "$long" 120 </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$FIX/long.pid" ) </dev/null >/dev/null 2>&1
+LONG_PID="$(cat "$FIX/long.pid")"; LIVE="$LIVE $LONG_PID"
+# ps cuts a line only when it writes to a terminal, so each form is run on one that is 40 columns wide.
+on_terminal(){   # on_terminal <columns> <command...> -> what the command printed there
+  python3 -I -c '
+import fcntl, os, pty, struct, sys, termios
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(1, termios.TIOCSWINSZ, struct.pack("HHHH", 24, int(sys.argv[1]), 0, 0))
+    os.environ.pop("COLUMNS", None)
+    os.execvp(sys.argv[2], sys.argv[2:])
+said = b""
+while True:
+    try:
+        piece = os.read(fd, 4096)
+    except OSError:
+        break
+    if not piece:
+        break
+    said += piece
+os.waitpid(pid, 0)
+sys.stdout.write(said.decode("utf-8", "replace").replace("\r", ""))
+' "$@" 2>/dev/null
+}
+cut_line="$(on_terminal 40 ps -o command= -p "$LONG_PID" || true)"
+whole_line="$(on_terminal 40 ps -ww -o command= -p "$LONG_PID" || true)"
+case "$cut_line" in
+  ''|*claude-sync-standin*) echo "SUITE-PART-UNMEASURED whether the step's command prints a whole line where the plain one is cut: no terminal could be made here, or this ps did not cut a line at 40 columns (it printed '$cut_line')" ;;
+  *) case "$whole_line" in
+       *claude-sync-standin*) check "at a width that cuts the plain ps before the program's name, the step's command prints the whole line" ok ;;
+       *) check "at a width that cuts the plain ps before the program's name, the step's command prints the whole line" "got '$whole_line'" ;;
+     esac ;;
+esac
+# And where ps cannot run at all it says nothing of a holder that is running, which is the answer
+# the step tells its reader to take as no answer.
+if [ "$(sandbox-exec -p "$NOSIGNAL" /bin/bash -c 'kill -0 "$1" 2>/dev/null && echo signalled || echo refused' _ "$ALIVE" 2>/dev/null)" = refused ]; then
+  boxed_rc=0
+  boxed="$(sandbox-exec -p "$NOSIGNAL" /bin/bash -c 'ps -ww -o command= -p "$1" 2>/dev/null' _ "$ALIVE" 2>/dev/null)" || boxed_rc=$?
+  if [ -z "$boxed" ] && [ "$boxed_rc" -ne 0 ]; then
+    check "under a sandbox that refuses signals the step's command fails and names nothing for a holder that is running" ok
+  else
+    echo "SUITE-PART-UNMEASURED what the step's command says under a sandbox that refuses signals: ps answered there (exit $boxed_rc)"
+  fi
+else
+  echo "SUITE-PART-UNMEASURED what the step's command says under a sandbox that refuses signals: sandbox-exec is not here, or could not start, or did not refuse the signal"
+fi
+
 echo "pid lock: one reading of a pid, in one place (L370)"
 # claude-sync and lib/sync-clone.sh each had their own copy of the three answer reading (#3601 item
 # 6). Both now take it from here.
@@ -116,6 +179,12 @@ PL_CHECKOUT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 if [ -n "$PL_CHECKOUT" ] && [ -f "$PL_CHECKOUT/claude-sync" ]; then
   n="$(cat "$PL_CHECKOUT/claude-sync" "$DIR/lib/sync-clone.sh" | grep -c -E '^(pid_running|process_read|sc_pid_running)\(\)')"
   want "neither claude-sync nor lib/sync-clone.sh defines a pid reading of its own" 0 "$n"
+  # claude-sync carries the look step's sentence a second time, for a run that finds this library
+  # missing, and a copy that drifted would hand out an older step there.
+  look_words="$(grep -m1 -F "printf 'run  ps -ww -o command= -p %s " "$LIB" || true)"
+  [ -n "$look_words" ] && grep -q -F -- "$look_words" "$PL_CHECKOUT/claude-sync" \
+    && check "and the look step claude-sync says without this library is this library's sentence, word for word" ok \
+    || check "and the look step claude-sync says without this library is this library's sentence, word for word" "the library's line: '$look_words'"
 else
   echo "SUITE-PART-UNMEASURED whether claude-sync keeps a pid reading of its own: this copy of the hooks is in no checkout of the repository"
 fi

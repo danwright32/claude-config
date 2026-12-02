@@ -684,14 +684,14 @@ check "#3601 a give up that could not be recorded, its lock held by a running cl
   "[ -z \"\$(rr_field gave_up)\" ] && ! line_has \"\$out14b\" 'will not be run again by itself' && [ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = '$STANDIN_PID' ]" \
   "$out14b
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
-check "#3601 and the receive names the lock, the run holding it, and the ps -p step that settles it" \
-  "line_has \"\$out14b\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" 'a claude-sync run' \"ps -p $STANDIN_PID\" 'remove'" "$out14b"
+check "#3601 and the receive names the lock, the run holding it, and the step that settles it, with the ps that prints the whole command line" \
+  "line_has \"\$out14b\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" 'a claude-sync run' \"ps -ww -o command= -p $STANDIN_PID \" 'names no claude-sync, remove' 'an error or nothing' 'leave the lock'" "$out14b"
 check "#3601 and what is notified is the lock, not a give up that did not happen" \
   "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status' && ! line_has \"\$(rr_last_told)\" 'will not be run again by itself'" \
   "$(cat "$RRT/told" 2>/dev/null)"
 out14b2="$(rr14_pull 50)"
 check "#3601 and a second receive meeting the same lock says it again and notifies nobody again" \
-  "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ -z \"\$(rr_field gave_up)\" ] && line_has \"\$out14b2\" '.hook-tests-rerun-record.lock' \"ps -p $STANDIN_PID\"" \
+  "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ -z \"\$(rr_field gave_up)\" ] && line_has \"\$out14b2\" '.hook-tests-rerun-record.lock' \"ps -ww -o command= -p $STANDIN_PID \"" \
   "$out14b2
 $(cat "$RRT/told" 2>/dev/null)"
 # Status speaks of a lock older than a write waits for it, so a write in progress is never reported.
@@ -702,7 +702,7 @@ check "#3601 (control) status says nothing of a record lock younger than a write
 touch -t 200001010000 "$RR_RLOCK"
 st14b="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
 check "#3601 status names the held lock, its holder and the step" \
-  "line_has \"\$st14b\" '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" \"ps -p $STANDIN_PID\" 'remove'" "$st14b"
+  "line_has \"\$st14b\" '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" \"ps -ww -o command= -p $STANDIN_PID \" 'names no claude-sync, remove' 'an error or nothing' 'leave the lock'" "$st14b"
 # The step, taken: with the lock removed, the give up is recorded and notified, once.
 rm -f "$RR_RLOCK"
 out14b3="$(rr14_pull 50)"; out14b4="$(rr14_pull 50)"
@@ -718,7 +718,7 @@ check "#3601 and status no longer speaks of the lock" "! line_has \"\$st14b3\" '
 rr14_reset; rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"
 out14h="$(rr14_pull 50)"
 check "#3601 a busy Mac's wait that could not be recorded says the lock and its step, and notifies nobody" \
-  "line_has \"\$out14h\" 'not run again yet' 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -p $STANDIN_PID\" && [ -z \"\$(rr_field deferred_at)\" ] && [ \"\$(rr_told)\" = $rr14_told ]" "$out14h"
+  "line_has \"\$out14h\" 'not run again yet' 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -ww -o command= -p $STANDIN_PID \" && [ -z \"\$(rr_field deferred_at)\" ] && [ \"\$(rr_told)\" = $rr14_told ]" "$out14h"
 
 # A second stopped run whose give up could not be recorded is not said as given up either.
 rr14_reset; rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"; echo hang > "$RRT/mode"
@@ -727,7 +727,7 @@ check "#3601 a second stopped run is recorded though the lock stayed held, since
   "[ \"\$(rr_field stopped)\" = 2 ] && [ -z \"\$(rr_field gave_up)\" ]" "$out14g
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
 check "#3601 and it is not said or notified as given up, and the receive names the lock and its step" \
-  "! line_has \"\$out14g\" 'will not be run again by itself' && line_has \"\$out14g\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -p $STANDIN_PID\" && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' && ! line_has \"\$(rr_last_told)\" 'nor when it was run again'" \
+  "! line_has \"\$out14g\" 'will not be run again by itself' && line_has \"\$out14g\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -ww -o command= -p $STANDIN_PID \" && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' && ! line_has \"\$(rr_last_told)\" 'nor when it was run again'" \
   "$out14g
 $(cat "$RRT/told" 2>/dev/null)"
 kill "$STANDIN_PID" 2>/dev/null; wait "$STANDIN_PID" 2>/dev/null; STANDIN_PID=""
@@ -750,8 +750,8 @@ else
     "[ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = 1 ] && [ -z \"\$(rr_field gave_up)\" ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]" \
     "$out14c
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
-  check "#3601 and the receive says the give up could not be recorded, the lock, why its holder could not be told, and the ps -p step" \
-    "line_has \"\$out14c\" 'could not be recorded' '.hook-tests-rerun-record.lock' 'could not be told' 'ps -p 1' 'remove' && ! line_has \"\$out14c\" 'will not be run again by itself'" "$out14c"
+  check "#3601 and the receive says the give up could not be recorded, the lock, why its holder could not be told, and the step" \
+    "line_has \"\$out14c\" 'could not be recorded' '.hook-tests-rerun-record.lock' 'could not be told' 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove' 'an error or nothing' 'leave the lock' && ! line_has \"\$out14c\" 'will not be run again by itself'" "$out14c"
   out14c2="$(rr14_pull 1 PATH="$RR_BADPS")"
   check "#3601 and two receives meeting it notify once, about the lock" \
     "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status'" "$out14c2
@@ -759,7 +759,7 @@ $(cat "$RRT/told" 2>/dev/null)"
   touch -t 200001010000 "$RR_RLOCK"
   st14c="$(rr_status PATH="$RR_BADPS" SYNC_HOOK_RECORD_LOCK_WAIT=1)"
   check "#3601 status names that lock, that its holder could not be told, and the step" \
-    "line_has \"\$st14c\" '.hook-tests-rerun-record.lock' 'could not be told' 'ps -p 1' 'remove'" "$st14c"
+    "line_has \"\$st14c\" '.hook-tests-rerun-record.lock' 'could not be told' 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove' 'an error or nothing' 'leave the lock'" "$st14c"
   rm -f "$RR_RLOCK"
   out14c3="$(rr14_pull 1 PATH="$RR_BADPS")"
   check "#3601 once that lock is removed the unread claim's give up is recorded and notified once, the claim left as it was" \
