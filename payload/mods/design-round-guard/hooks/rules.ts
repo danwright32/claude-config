@@ -5524,7 +5524,8 @@ const settingsGiven = (words: readonly string[], lead: number): { option: '-c' |
  * program may be a git command the guard never reads; the setting that names a remote's helper
  * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
  * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
- * on the same command that has git run a program for an address (runsAddress); and a setting
+ * on the same command that has git run a program for an address (runsAddress), or beside a
+ * GIT_ALLOW_PROTOCOL written on the command that lists the ext transport; and a setting
  * whose own name it cannot read. `address` marks a reason that is about an address, which is no
  * program and is told a way on of its own. Undefined where the command gives none of those: a
  * program written out that names no git runs as it would from git's files, and so does an
@@ -5538,11 +5539,17 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
   const given = settingsGiven(words, lead)
   // What a `--config-env` setting's variable holds, where the command sets it.
   const fromEnv = (name: string): string | undefined => [...env].reverse().find(e => e.startsWith(`${name}=`))?.slice(name.length + 1)
-  // The first setting on the command that has git run a program for an address, and what it does.
-  const beside = given.flatMap(s => {
-    const does = runsAddress(s.key, s.option === '-c' ? s.rest : fromEnv(s.rest ?? ''))
-    return does === undefined ? [] : [{ option: s.option, key: s.key, does }]
-  })[0]
+  // GIT_ALLOW_PROTOCOL written on the command allows the transports it lists, parted by colons,
+  // whatever git's settings say. Taken in any capitals, and as allowing where a shell fills it in.
+  const allowList = fromEnv('GIT_ALLOW_PROTOCOL')
+  const allowedByEnv = allowList === undefined ? undefined : filled(allowList) ? runsAddress('protocol.ext.allow', undefined) : allowList.toLowerCase().split(':').includes('ext') ? runsAddress('protocol.ext.allow', 'always') : undefined
+  // The first thing on the command that has git run a program for an address, where it stands
+  // and what it does: a setting, or with none that variable.
+  const beside =
+    given.flatMap(s => {
+      const does = runsAddress(s.key, s.option === '-c' ? s.rest : fromEnv(s.rest ?? ''))
+      return does === undefined ? [] : [{ where: `${s.option} ${s.key}`, does }]
+    })[0] ?? (allowedByEnv === undefined ? undefined : { where: 'GIT_ALLOW_PROTOCOL', does: allowedByEnv })
   for (const { option, key, rest } of given) {
     const viaEnv = option === '--config-env'
     // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
@@ -5567,7 +5574,7 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
       // The address is the value, and for a `url.` setting the middle part of its name as well.
       const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
       if (beside !== undefined && parts.some(p => /\bgit\b/i.test(p)))
-        return held(`${named}, and the address holds git, and the same command ${beside.does} (${beside.option} ${beside.key}), so git may run the address as a command, and that command may be a git command the guard does not read`, true)
+        return held(`${named}, and the address holds git, and the same command ${beside.does} (${beside.where}), so git may run the address as a command, and that command may be a git command the guard does not read`, true)
       continue
     }
     // git runs `git-remote-<value>` for the remote and hands it the remote's address.

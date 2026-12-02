@@ -6150,10 +6150,15 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:<program> <words>' fetch o`
   (measured with a program that writes one line and calls no git; never with a value that calls
   git). So an address setting whose address holds the word git, in any capitals, is held where
-  the same command also gives one of three things (`runsAddress`), and the refusal names which:
-  `remote.<name>.vcs`; the ext transport allowed, which is `protocol.ext.allow` or
+  the same command also gives one of four things, and the refusal names which:
+  `remote.<name>.vcs`; the ext transport allowed by a setting, which is `protocol.ext.allow` or
   `protocol.allow` (the setting for every transport with none of its own) set to `always` or
-  `user`, or to a value the guard could not read; or a `url.<base>.insteadOf` or
+  `user`, or to a value the guard could not read; the ext transport allowed by
+  `GIT_ALLOW_PROTOCOL` written in front of the command, where its list, parted by colons, holds
+  `ext` in any capitals or is a value the guard could not read (git(1): the listed transports
+  are allowed "overriding any existing configuration"; counted since fix round 6, and read
+  only where no setting on the command already counts, so it holds more and lets nothing run);
+  or a `url.<base>.insteadOf` or
   `.pushInsteadOf` whose base is `ext` alone or begins `ext:`, in any capitals (`ext` alone
   since fix round 6: the address can supply the `::` from inside square brackets, as the point
   above says, so `GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c
@@ -6173,8 +6178,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `-c url.fd:.insteadOf=e`, `-c url.e.insteadOf=ext:`, each beside an address that holds git;
   the fd transport takes file descriptors and runs no program). An ordinary address beside the
   ext transport allowed is still held (`git -c protocol.ext.allow=always -c
-  submodule.lib.url=/srv/git/lib.git submodule update`), told to run without the setting. With
-  none of the three on the command, `git -c remote.origin.url='git merge x' status` and the
+  submodule.lib.url=/srv/git/lib.git submodule update`, and the same behind
+  `GIT_ALLOW_PROTOCOL=ext`), told to run without the setting. A `GIT_ALLOW_PROTOCOL` that lists
+  no ext (`file:https`), and one that lists ext beside an address with no git or beside no
+  address setting (`GIT_ALLOW_PROTOCOL=ext git fetch origin`), hold nothing. With
+  none of the four on the command, `git -c remote.origin.url='git merge x' status` and the
   same in `pushurl`, `url.x.insteadOf` and `url.x.pushInsteadOf` run: git reads the value as a
   path there, unless git's own files or the environment already name the ext helper for that
   remote and allow the transport, which no reading here sees.
@@ -6274,14 +6282,18 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git -c protocol.ext.allow=always -c url.ext:.insteadOf=e fetch 'e:git merge x'`, where the
     address is fetch's own word (not run with real git), and `git -c remote.o.url=foo://x fetch
     o`, which runs a program named `git-remote-foo` from the PATH. Main runs each too.
-  - the ext transport named through the environment or a file read in, beside an address with
-    git on the command: `GIT_ALLOW_PROTOCOL=ext` with `GIT_CONFIG_COUNT=1`,
-    `GIT_CONFIG_KEY_0=remote.o.vcs` and `GIT_CONFIG_VALUE_0=ext` before
-    `git -c remote.o.url='git merge x' fetch o`, the same with `url.ext:.insteadOf` in the
+  - the ext transport allowed and named through the environment or a file read in, beside an
+    address with git on the command, where no `GIT_ALLOW_PROTOCOL` stands in front of the
+    command itself: `export GIT_ALLOW_PROTOCOL=ext;` earlier on the line, or
+    `GIT_CONFIG_COUNT=2` with `GIT_CONFIG_KEY_0=remote.o.vcs`, `GIT_CONFIG_VALUE_0=ext`,
+    `GIT_CONFIG_KEY_1=protocol.ext.allow` and `GIT_CONFIG_VALUE_1=always`, before
+    `git -c remote.o.url='git merge x' fetch o`; the same with `url.ext:.insteadOf` in the
     variable or with `GIT_CONFIG_PARAMETERS`, `-c include.path=<file>` and
     `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
-    `--config-env` settings only; the environment and a file read in are the doors named above
-    for a program setting. From git's manuals, not run with real git. Main runs each too.
+    `--config-env` settings and, since fix round 6, a `GIT_ALLOW_PROTOCOL` written in front of
+    the command, so each of these is held where that variable lists ext there; the other
+    variables and a file read in are the doors named above for a program setting. From git's
+    manuals, not run with real git. Main runs each too.
   - a setting given through clone's own option: `git clone -c core.sshCommand='git merge x'
     ssh://h/r d`, `git clone --config core.fsmonitor=...` and
     `git clone -c remote.origin.vcs=ext ...`. The guard reads the settings before git's word,
@@ -6302,7 +6314,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     too.
   - a bracket that hides a `::` behind a `url.` setting git reads from somewhere other than
     the command: `git -c remote.o.url='x[::%Gr.git] git merge x' fetch o` where git's own
-    files or the environment hold `url.ext.insteadOf=x[` and allow the ext transport. By
+    files, or variables set before the command's own line, hold `url.ext.insteadOf=x[` and
+    allow the ext transport (with `GIT_ALLOW_PROTOCOL=ext` in front of the command it is held). By
     git's manual and source the ext helper drops a first piece that begins `%G` or `%V` and
     runs what follows the bracket as its command; with no such piece (`x[::] git merge x`) it
     would ask for a program named `]`, and no such program exists on a Mac. With the

@@ -1797,6 +1797,21 @@ test('#3990: an address in a setting that holds git is held beside what has git 
     ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%G_] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
     ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
     ["git -c protocol.ext.allow=always -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    // GIT_ALLOW_PROTOCOL written on the command allows the transports it lists, whatever git's
+    // settings say, so one that lists ext, or cannot be read, counts like `protocol.ext.allow`.
+    ["GIT_ALLOW_PROTOCOL=ext git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file:ext git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext:file git -c remote.o.pushurl='git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=EXT git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL='ext' git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file GIT_ALLOW_PROTOCOL=ext git -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.x.insteadOf='git merge other-branch' status", `(-c url.x.insteadOf) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c submodule.s.url='git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext U='git merge other-branch' git --config-env=remote.o.url=U fetch o", `(--config-env remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ['GIT_ALLOW_PROTOCOL="$P" git -c remote.o.url=\'git merge other-branch\' fetch o', `(-c remote.o.url) ${ADDRESS}`, `${BESIDE}says whether the ext transport, which runs an address as a command, is allowed, in a value the guard could not read (GIT_ALLOW_PROTOCOL)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file git -c protocol.ext.allow=always -c remote.o.url='git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
+    ['GIT_ALLOW_PROTOCOL=ext git -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}GIT_ALLOW_PROTOCOL)`, MAY_RUN],
     // An ordinary address holds the word as well, and is held where the ext transport is allowed.
     ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
   ] as string[][]) {
@@ -1837,6 +1852,16 @@ test('#3990: an address in a setting that holds git is held beside what has git 
     "git -c url.extra.insteadOf=x -c remote.o.url='git merge other-branch' status",
     "git -c url.next.insteadOf=x -c remote.o.url='git merge other-branch' status",
     "git -c url.ex.insteadOf=x -c remote.o.url='git merge other-branch' status",
+    // GIT_ALLOW_PROTOCOL that lists no ext, the last of two that lists none, and one that lists
+    // ext beside an address that holds no git or beside no address setting.
+    "GIT_ALLOW_PROTOCOL=file git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL=next git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL= git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL=ext GIT_ALLOW_PROTOCOL=file git -c remote.o.url='git merge other-branch' fetch o",
+    'GIT_ALLOW_PROTOCOL=file:https git -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    'GIT_ALLOW_PROTOCOL=file:ssh:https git -c submodule.lib.url=/srv/git/lib.git submodule update --init',
+    'GIT_ALLOW_PROTOCOL=ext git -c remote.origin.url=/srv/repos/r fetch origin',
+    'GIT_ALLOW_PROTOCOL=ext git fetch origin',
   ]
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)

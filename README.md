@@ -11449,8 +11449,9 @@ an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held where the ad
 that has git run a program for an address (`remote.<name>.vcs`, which is held itself,
 `protocol.ext.allow` or `protocol.allow` set to `always` or `user`, a `url.` setting whose
 address is `ext` alone or begins `ext:`, which puts the ext transport in front of another address
-even where that address hides its `::` in square brackets), since git then may run the address
-as a command, and an ordinary one
+even where that address hides its `::` in square brackets), or beside `GIT_ALLOW_PROTOCOL`
+written in front of the command where it lists ext or cannot be read, since git then may run the
+address as a command, and an ordinary one
 runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
 one set to `never`
 (`git -c remote.origin.url=https://github.com/o/r.git fetch`); a command in a shell alias's
