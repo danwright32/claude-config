@@ -458,8 +458,9 @@ check "#3601 a suite whose state ps cannot read is KILLed after its grace, never
 check "#3601 and the stop says it could not read whether the suite had ended, naming the command" \
   "line_has \"\$out9\" 'could not be read' 'ps -o stat= -p'" "$out9"
 # The grace runs its whole time while the suite cannot be read: KILL comes only once it is over, never
-# at the first look. The deadline clock moves 1000 seconds a read, so a grace of 5000 is five looks,
-# and a ps that notes each question asked of the suite's state counts them.
+# at the first look. The deadline clock moves 1000 seconds a read, so a grace of 5000 is five looks
+# (both set by this suite, not measured), and a ps that notes each question asked of the suite's
+# state counts them.
 mkdir -p "$RRT/countps"
 printf '#!/bin/sh\ncase "$*" in *stat=*) echo stat >> "%s" ;; esac\necho "ps: operation not permitted" >&2\nexit 1\n' "$RRT/stat-asked" > "$RRT/countps/ps"
 chmod +x "$RRT/countps/ps"
@@ -518,7 +519,8 @@ echo pass > "$RRT/mode"
 # once. A reading that still says the number is there, or could not tell, is about whatever holds it
 # now. The stand in kill answers kill -0 of the suite's number as refused for as long as this pull
 # runs, as a number another account's process took over would be, and notes every other signal sent
-# to it. The suite passes at once; a deadline of 100000 seconds is a hundred looks, plenty for it to end.
+# to it. The suite passes at once; a deadline of 100000 seconds is a hundred looks on this suite's
+# clock (set here, not measured), plenty for it to end.
 RR_REUSED_DEF='kill(){ local sp; sp="$(cat "$RR_SUITE_PID_FILE" 2>/dev/null)"; if [ -n "$sp" ] && [ "${!#}" = "$sp" ]; then if [ "${1:-}" = -0 ]; then echo "bash: kill: ($sp) - Operation not permitted" >&2; return 1; fi; echo "$*" >> "$RR_SIGNALS"; return 1; fi; builtin kill "$@"; }'
 rr_reused(){ eval "$RR_REUSED_DEF"; export -f kill; export RR_SUITE_PID_FILE="$RRT/suite.pid" RR_SIGNALS="$RRT/signals"; rr_pull 1 "$@"; }
 rm -f "$RRR/.hook-tests-rerun" "$RRT/suite.pid" "$RRT/signals"; rr_forge "$(date +%s)"; echo pass > "$RRT/mode"
