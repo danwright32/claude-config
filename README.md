@@ -6611,9 +6611,18 @@ type into the terminal of a program it started (`zpty`, `screen`): the list is `
 and it holds what was found so far. `python3 -i` ran a line typed by zsh's `zpty` (measured
 2026-12-01) and by `screen -p 0 -X stuff` (screen 4.00.03, measured 2026-12-02). A listed name
 counts as the shell reads the word, with the quotes and backslashes inside it taken out
-(`SH_WORD_QUOTING`): zsh 5.9 ran `z''pty` as `zpty` (measured 2026-12-02). A name built from a
-variable (`m=zpt; ${m}y`), a substitution or an escape is not read, and neither is any other
-program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
+(`SH_WORD_QUOTING`): zsh 5.9 ran `z''pty` as `zpty` (measured 2026-12-02). The list's two
+operators, `0>&` and `>(`, are not made by taking quotes out, since a quote keeps its character
+out of the operator: `echo "exit 0">&2` beside the command copies nothing onto the input and
+refuses nothing. They are read with the quoting taken out in two places only: across a backslash
+and line break, which bash 3.2 joined into a real copy, and on a line that holds a word found to
+make the shell read text a second time (`SH_READS_AGAIN`: `eval`, `alias` and zsh's alias
+tables, `trap`, `source`, the dot command, zsh's `functions` table and `emulate`), where
+`eval exec 0\>\&3` copied descriptor 3 onto the input and `python3 -i` ran what it held (zsh 5.9
+and bash 3.2, measured 2026-12-02). Any other word that makes the shell read text again is not
+read, and on a line that holds a listed one the harmless `echo "exit 0">&2` stays refused. A
+name built from a variable (`m=zpt; ${m}y`), a substitution or an escape is not read, and
+neither is any other program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
 installed to measure; claude-config#4049). `node -i -e CODE` and `perl -d -e CODE` run
 their input the same way and are read the same way (`input_after_code` in
 `lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,

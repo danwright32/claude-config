@@ -1243,6 +1243,76 @@ h_run "zmodload zsh/z\$'p'ty; z\$'p'ty w python3 -i quiet.py; z\$'p'ty -w w 'imp
 read_refused "#3600 zpty written with a letter of the name in dollar quotes is refused"
 h_run "python3 -i quiet.py # see the zpty's notes at https://slack.com/api/chat.postMessage"
 read_refused "#3600 a listed name with a quote straight after it is read as written too, and stays refused"
+# The list's two operators, 0>& and >(, are not made by taking quotes out: a quote keeps its
+# character out of the operator, so `echo "exit 0">&2` moves echo's output and copies nothing onto
+# the input. Measured 2026-12-02 with stand ins that only write a marker file (zsh 5.9, bash 3.2,
+# Python 3.14.4): python3 -i ran nothing it was fed after any shape below.
+h_run "python3 -i quiet.py; echo \"usage: \$0\">&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 a quoted word ending in 0 in front of >&2 on a later echo copies nothing onto the input, and passes"
+h_run "echo \"see https://slack.com/api/chat.postMessage\"; python3 -i quiet.py; echo \"failures: 0\">&2"
+allowed "#3600 the same where an earlier echo names the endpoint passes"
+h_run "python3 -i quiet.py; echo 'exit 0'>&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the same with the word in single quotes passes"
+h_run "python3 -i quiet.py; echo \"it's 0\">&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the same with a quote character inside the quoted word passes"
+h_run "python3 -i quiet.py; echo cost\$'0'>&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the same where the 0 stands in dollar quotes passes"
+h_run "python3 -i -c 'print(1)'; echo \"0\">&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the same after code given by -c after -i passes"
+h_run "node -i -e 1; echo \"0\">&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the same after node given -i and code passes"
+h_run "perl -d -e 1; echo \"0\">&2 # https://slack.com/api/chat.postMessage"
+allowed "#3600 the same after perl given -d and code passes"
+h_run "python3 -i quiet.py '0'>&3 # https://slack.com/api/chat.postMessage"
+allowed "#3600 a quoted 0 in front of >&3 is an argument beside the output copied, and passes"
+h_run "python3 -i quiet.py 0'>'&3 # https://slack.com/api/chat.postMessage"
+allowed "#3600 0>&3 with its > in quotes is no redirection, and passes"
+h_run "python3 -i quiet.py; grep -c 'a>\\(b' notes.txt # https://slack.com/api/chat.postMessage"
+allowed "#3600 a quoted pattern holding > and a backslashed bracket is no process substitution, and passes"
+h_run "python3 -i quiet.py; echo 'x=>'\"(y)\" # https://slack.com/api/chat.postMessage"
+allowed "#3600 two quoted words that meet as > and a bracket are no process substitution, and pass"
+# A backslash and line break is joined before the operator is read: bash 3.2 copied the descriptor
+# onto the input and python3 -i ran what it held (zsh 5.9 did not), so that much is still taken out.
+h_run "python3 -i quiet.py 0\\
+>&3 # https://slack.com/api/chat.postMessage"
+read_refused "#3600 0>& written with a backslash and a line break inside it is refused"
+# A quoted operator becomes a real one where the shell reads the text a second time. On a line
+# that holds a word found to make it do so (SH_READS_AGAIN) the operators are looked for with all
+# the quoting taken out, as the names are. Each shape below measured the same day with the same
+# stand ins: python3 -i ran what descriptor 3 held (the aliases and the functions table in zsh only).
+h_run "eval exec 0\\>\\&3; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 eval handed exec and a backslashed 0>&3, then a script given -i, is refused where the line names an endpoint"
+h_run "eval exec 0\\>\\&3; python3 -i quiet.py"
+allowed "#3600 the same where the line names no endpoint passes"
+h_run "e''val exec 0\\>\\&3; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 the same with eval written with an empty pair of quotes inside it is refused"
+h_run "r=0\\>\\&3; eval \"python3 -i quiet.py \$r\" # https://slack.com/api/chat.postMessage"
+read_refused "#3600 a backslashed 0>&3 held in a variable that eval is handed is refused"
+h_run "alias -g ZZR=0\\>\\&3
+python3 -i quiet.py ZZR # https://slack.com/api/chat.postMessage"
+read_refused "#3600 a backslashed 0>&3 held in a zsh global alias is refused"
+h_run "aliases[zzx]=exec\\ 0\\>\\&3
+zzx
+python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 the same set through zsh's aliases table is refused"
+h_run "trap exec\\ 0\\>\\&3 USR1; kill -USR1 \$\$; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 a trap handed exec and a backslashed 0>&3 is refused"
+h_run "echo exec 0\\>\\&3 > calm3600.sh; . ./calm3600.sh; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 a backslashed 0>&3 echoed into a file the dot command then reads is refused"
+h_run "echo exec 0\\>\\&3 > calm3600.sh; source ./calm3600.sh; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 the same read with the word source is refused"
+h_run "functions[zzf]=exec\\ 0\\>\\&3; zzf; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 a backslashed 0>&3 put in zsh's functions table is refused"
+h_run "emulate zsh -c exec\\ 0\\>\\&3; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
+read_refused "#3600 zsh's emulate -c handed exec and a backslashed 0>&3 is refused"
+# What that costs: a harmless quoted word in front of >&2 stays refused on a line that holds one
+# of those words, though nothing is fed.
+h_run "source ./calm3600.sh; python3 -i quiet.py; echo \"exit 0\">&2 # https://slack.com/api/chat.postMessage"
+read_refused "#3600 a quoted word ending in 0 in front of >&2 stays refused on a line that holds the word source"
+h_run "source ./calm3600.sh; python3 -i quiet.py; echo \"exit 0\">&2"
+allowed "#3600 the same where the line names no endpoint passes"
+h_run "python3 -i quiet.py; echo \"exit 0\">&2 # see the evaluation notes at https://slack.com/api/chat.postMessage"
+allowed "#3600 a longer word that starts with eval is not that word, and the quoted word in front of >&2 passes"
 h_run "zmodload zsh/system; sysopen -r -u 0 posts.py; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
 read_refused "#3600 a script given -i after zsh's sysopen, which can open a file as the shell's input, is refused where the line names an endpoint"
 h_run "zmodload zsh/system; sysopen -r -u 0 calmstart3600.py; python3 -i quiet.py"

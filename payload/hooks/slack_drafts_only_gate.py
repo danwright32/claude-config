@@ -1621,11 +1621,16 @@ SH_INPUT_OP = re.compile(r"0?(<<<|<<-|<<|<>|<&|<)")
 # it started (zpty, screen), or the input copied from another descriptor with `0>&` (`0>&-` closes
 # it and feeds nothing). A list of what was found, so any other program that types into a terminal
 # is not read (Judge.nothing_fed).
-SH_MAY_FEED = re.compile(r"[<|]|>\(|\b(?:coproc|sysopen|zpty|screen)\b|(?<!\d)0>&(?!\s*-)")
+SH_FEED_NAME = re.compile(r"\b(?:coproc|sysopen|zpty|screen)\b")
+SH_MAY_FEED = re.compile(r"[<|]|>\(|" + SH_FEED_NAME.pattern + r"|(?<!\d)0>&(?!\s*-)")
 # The quoting the shell takes out of a word: a quote, a backslash, a backslash and line break, and
-# the `$` of `$'..'`. The list above is looked for again without it, so `z''pty` counts as zpty.
+# the `$` of `$'..'`. The list's names are looked for again without it, so `z''pty` counts as zpty.
 # A name built from a variable, a substitution or an escape is not read (Judge.nothing_fed).
 SH_WORD_QUOTING = re.compile(r"""\\\n|\$(?=['"])|['"\\]""")
+# Words that make the shell read text a second time, which turns a quoted operator into a real
+# one: `eval exec 0\>\&3` copies descriptor 3 onto the input, where `echo "exit 0">&2` alone
+# copies nothing. A list of what was found, so any other such word is not read (Judge.nothing_fed).
+SH_READS_AGAIN = re.compile(r"\b(?:eval|[gs]?alias(?:es)?|trap|source|functions|emulate)\b|(?<![^\s;&|({])\.(?=[ \t])")
 # The programs whose output is exactly their words or the files they name (Judge.sh_prints).
 SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 # A directory the resolver does not know (claude-config#2465): where a command runs when that is not
@@ -2728,7 +2733,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 or self.held_input(whole) is not None:
             return False
         line = "\n".join((text, whole, fed_by))
-        return not (SH_MAY_FEED.search(line) or SH_MAY_FEED.search(SH_WORD_QUOTING.sub("", line)))
+        bare = SH_WORD_QUOTING.sub("", line)
+        if SH_MAY_FEED.search(line) or SH_FEED_NAME.search(bare):
+            return False
+        # An operator that shows only with the quoting taken out is real where the shell joins a
+        # backslash and line break, or where a word on the line makes it read the text again.
+        return not (SH_MAY_FEED.search(bare)
+                    and (SH_MAY_FEED.search(line.replace("\\\n", "")) or SH_READS_AGAIN.search(bare)))
 
     def pieces_reason(self, name, pieces, d, depth, shell_hint, lang, file_how="runs what it reads on its input",
                       text_how="runs commands from its input", unread=None):
