@@ -467,6 +467,38 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     #expect((Int(frame.minX)..<Int(frame.maxX)).contains { lit(with, x: $0, y: Int(frame.midY)) && $0 > Int(frame.minX) + 8 && $0 < Int(frame.maxX) - 8 }, "the button holds no words")
   }
 
+  /// The rows a column of a picture is lit in, near the box the list's window answers for the button.
+  static func litRows(_ picture: Picture, x: Int, from: Int, to: Int) -> [Int] {
+    (max(0, from)..<min(picture.height, to)).filter { picture.pixels[($0 * picture.width + x) * 4] > 0x40 }
+  }
+
+  // The window answers a press at SettingsButtonLook.frame, so the button must be drawn there even
+  // when the quiet line beside it wraps, as the line saying the app is older than its code does.
+  @MainActor
+  @Test func theSettingsButtonIsDrawnOnTheBoxTheWindowAnswersWhenTheQuietLineBesideItWraps() throws {
+    let state = reduce(Self.state(inUse: "Work"), .codeChecked(.behind))
+    let model = list(state, hidden: [])
+    #expect(model.footNote == ListWords.behind)
+    #expect(model.settingsButton)
+    let picture = try Picture.draw(FullListView(model: model, theme: .dark), scale: 1)
+    #expect(picture.width == Int(ListMetrics.width))
+    let frame = SettingsButtonLook.frame(list: CGSize(width: picture.width, height: picture.height))
+    // Past the left corner and before the word, the column crosses only the button's top and bottom edges.
+    let x = Int(frame.minX) + 6
+    let lit = Self.litRows(picture, x: x, from: Int(frame.minY) - 6, to: Int(frame.maxY) + 4)
+    #expect(lit.first == Int(frame.minY), "the button's edges are drawn in rows \(lit), the window answers \(frame)")
+    #expect(lit.last == Int(frame.maxY) - 1, "the button's edges are drawn in rows \(lit), the window answers \(frame)")
+    // Pictures to look at: the list in this state, and with a one line note and with none.
+    let shortNote = ListModel(heading: model.heading, columns: model.columns, box: nil, body: model.body, footNote: "Rebuild soon.", settingsButton: true, menuBar: model.menuBar)
+    let noNote = ListModel(heading: model.heading, columns: model.columns, box: nil, body: model.body, footNote: nil, settingsButton: true, menuBar: model.menuBar)
+    try FileManager.default.createDirectory(at: SnapshotTests.folder, withIntermediateDirectories: true)
+    for theme in Theme.allCases {
+      for (name, drawn) in [("list-behind-settings", model), ("list-short-note-settings", shortNote), ("list-no-note-settings", noNote)] {
+        try Picture.draw(FullListView(model: drawn, theme: theme)).png.write(to: SnapshotTests.folder.appendingPathComponent("\(name)-\(theme).png"))
+      }
+    }
+  }
+
   // MARK: D38: the switches
 
   @Test(arguments: Theme.allCases)

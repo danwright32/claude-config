@@ -214,9 +214,10 @@ public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: Ti
   }
 
   if let accounts = facts.accounts {
-    // A hidden account's problem is not told and not remembered as told, so it is told once the
-    // account is shown again if it still stands. The account itself stays known, so showing it
-    // again never makes it a new one.
+    // A hidden account is told nothing. A sign in that ran out is not remembered as told, so it is
+    // told once the account is shown again if it still stands. An account that is not live is told
+    // only as it first arrives, and a hidden account still joins the known accounts, so one that
+    // first arrived while hidden is never told as new.
     let told = accounts.filter { !facts.hidden.contains($0.key) }
     let ranOut = told.filter { $0.lookup == .signInRanOut }
     let stillOut = Set(ranOut.map { NoticeProblem.signIn(account: $0.key).id })

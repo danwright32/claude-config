@@ -448,9 +448,13 @@ struct ListFoot: View {
   let onSettings: () -> Void
 
   var body: some View {
-    HStack(alignment: .center, spacing: 12) {
+    // The list's window answers a press at SettingsButtonLook.frame, at the list's foot, so the button
+    // sits on the row's bottom however many lines the note wraps to. The note is centered in a box at
+    // least as tall as the button, so a one line note reads as centered on it.
+    HStack(alignment: .bottom, spacing: 12) {
       if let note {
         Text(note).font(.system(size: 11)).foregroundStyle(palette.quiet.color).fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: SettingsButtonLook.size.height)
       }
       Spacer(minLength: 0)
       Text(SettingsWords.button).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.text.color).lineLimit(1)
