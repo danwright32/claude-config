@@ -8082,8 +8082,7 @@ edits as little as it can of anybody else's.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
   phase that tightens a rule, adds a field or changes either list of labels leaves
   `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
-  new format. The list was read off the type errors of a format 2 made in a copy of the mod
-  (#4178). Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
+  new format. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
   where the new format's offer differs in type, for the type arguments of step 5 once its entry
   is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
   Nothing asks for the rest of step 3.
