@@ -6,14 +6,16 @@
 # skill sends every agent it dispatches to that file, reviewers included, and the builder agent
 # type carries the section in its own prompt, where render-builder-type.py writes it from that
 # file. This holds:
-#   1. the agent rules hold the section once, with the words only that rule has;
+#   1. the agent rules hold the section once, as an order, naming every setting, route and
+#      variable it covers and every clause on what the script may not do, each its own row;
 #   2. the orchestrate skill carries the rule, or points every brief at the file that does;
-#   3. the builder prompt rendered from the files beside this suite carries it, and so does the
-#      prompt a Mac has written, when this runs from an installed copy that has one;
-#   4. no second copy of the sentence is kept in the skill, the type's head or the global rules.
-# Each judgment is first seen to fail on a fixture that lacks what it looks for (L1).
+#   3. the builder prompt rendered from the files beside this suite carries the section exactly
+#      once, and so does the prompt a Mac has written, when this runs from an installed copy;
+#   4. no second copy, reworded or not, is kept in the skill, the type's head or the global rules.
+# Each judgment is first seen to fail on a sample file that has the fault it looks for (L1).
 #
-# It reads text files and renders the prompt. It never runs git with any setting.
+# It reads text files, asks lib/checkout-root.sh where the checkout is, and renders the prompt. It
+# never hands git any setting.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -32,18 +34,32 @@ GLOBAL_RULES="${PROGRAM_SETTING_GLOBAL_RULES:-$DIR/../../CLAUDE.md}"
 WRITTEN="$DIR/../../agents/builder.md"
 RULES="${PROGRAM_SETTING_AGENT_RULES:-$DIR/agent-rules.md}"
 SKILL="${PROGRAM_SETTING_SKILL:-$DIR/SKILL.md}"
+HEAD_FILE="${PROGRAM_SETTING_HEAD:-$DIR/builder-type-head.md}"
+# A prompt to judge in place of the one rendered here.
+PROMPT="${PROGRAM_SETTING_PROMPT:-}"
 RENDER="$DIR/render-builder-type.py"
 HEADING="## Git settings that name a program"
 POINTER='1. `Read ~/.claude/skills/orchestrate/agent-rules.md before anything else and follow it.`'
-# Words only this rule produces, so a file that merely talks about git or fsmonitor does not pass.
-WORDS=(
-  "a small script that calls no git and ends by itself"
-  "starts itself again without end and fills the process table"
-  '`--config-env`'
-  '`GIT_CONFIG_*`'
-  "a stand in for git"
-  "claude-config#4036"
+# Every setting, route and variable the rule names. Cutting one from the rule fails its own row.
+NAMES=(
+  '`core.fsmonitor`' '`core.pager`' '`core.editor`' '`core.sshCommand`' '`gpg.program`'
+  'a `!` alias' 'a credential helper' 'a diff or merge driver' 'a filter' 'a hook'
+  '`-c`' '`--config-env`' '`GIT_CONFIG_*`' 'an include'
+  '`GIT_EDITOR`' '`GIT_PAGER`' '`GIT_SSH_COMMAND`' '`GIT_EXTERNAL_DIFF`' '`GIT_ASKPASS`'
 )
+# What the script must be and must not do, the reason, and where else to test. One row each.
+CLAUSES=(
+  'point it at a small script'
+  'calls no git'
+  'ends by itself'
+  'starting nothing that could'
+  'Never set `core.fsmonitor` to true'
+  'starts itself again without end and fills the process table'
+  'a stand in for git'
+  'claude-config#4036'
+)
+# The marks a copy is found by, reworded or not: a line with the word program and three of these.
+SIGNS="core.fsmonitor core.pager core.editor core.sshCommand gpg.program GIT_EDITOR GIT_PAGER GIT_SSH_COMMAND GIT_EXTERNAL_DIFF GIT_ASKPASS"
 
 pass=0
 fail=0
@@ -52,90 +68,152 @@ check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/program-setting-rule.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# $1 = a file -> ok, or which of the rule's words it lacks.
-carries() {
-  local w missing=""
-  [ -s "$1" ] || { echo "$(basename "$1") is missing or empty"; return 0; }
-  for w in "${WORDS[@]}"; do
-    grep -qF -- "$w" "$1" || missing="$missing '$w'"
-  done
-  [ -z "$missing" ] && echo ok || echo "$(basename "$1") lacks$missing"
+# $1 = a file -> how many of its lines read as this rule: a heading naming a program setting, or a
+# line holding the word program and at least three of SIGNS.
+copies() {
+  awk -v signs="$SIGNS" '
+    BEGIN { n = split(signs, s, " ") }
+    /^#+ .*[Nn]ames? a program/ { c++; next }
+    tolower($0) ~ /program/ { k = 0; for (i = 1; i <= n; i++) if (index($0, s[i])) k++; if (k >= 3) c++ }
+    END { print c + 0 }' "$1" 2>/dev/null
 }
 
-# $1 = an agent rules file -> ok when it holds the heading once and the rule's words under it.
-judge_rules() {
+# $1 = a file, $2 = a phrase -> ok, or that the file lacks it.
+holds() { grep -qF -- "$2" "$1" 2>/dev/null && echo ok || echo "$(basename "$1") lacks '$2'"; }
+
+# $1 = a file -> ok when its words read as an order: no may, can, should, might, could or would
+# in front of the order.
+imperative() {
+  [ "$(holds "$1" 'point it at a small script')" = ok ] || { echo "$(basename "$1") gives no order to point it at a small script"; return 0; }
+  grep -q -i -E '(may|can|should|might|could|would)( also| only| just)? (point it at|never set|not set)' "$1" \
+    && echo "$(basename "$1") softens the order" || echo ok
+}
+
+# $1 = an agent rules file -> the section, in $WORK/section.txt, or why there is none.
+section_of() {
   local n
   n="$(grep -c -x -F -- "$HEADING" "$1" 2>/dev/null || true)"
   [ "${n:-0}" -eq 1 ] || { echo "'$HEADING' is a heading ${n:-0} times in $(basename "$1")"; return 0; }
   awk -v h="$HEADING" '$0 == h { on = 1; next } on && /^#/ { exit } on { print }' "$1" > "$WORK/section.txt"
-  carries "$WORK/section.txt"
+  echo ok
 }
 
-# $1 = a skill, $2 = the agent rules it would point at -> ok when the skill carries the rule, or
-# points every brief at agent rules that hold it.
+# $1 = an agent rules file -> ok when the section is there once, as an order, with every name and
+# clause; otherwise the first thing wrong.
+judge_rules() {
+  local r w
+  r="$(section_of "$1")"; [ "$r" = ok ] || { echo "$r"; return 0; }
+  for w in "${NAMES[@]}" "${CLAUSES[@]}"; do
+    r="$(holds "$WORK/section.txt" "$w")"; [ "$r" = ok ] || { echo "$r"; return 0; }
+  done
+  imperative "$WORK/section.txt"
+}
+
+# $1 = a skill, $2 = the agent rules it would point at -> ok when the skill points every brief at
+# agent rules that hold the rule. A skill carrying the rule itself is the second copy the one
+# home rows below refuse.
 judge_skill() {
   [ -s "$1" ] || { echo "$(basename "$1") is missing or empty"; return 0; }
-  [ "$(carries "$1")" = ok ] && { echo ok; return 0; }
-  grep -qF -- "$POINTER" "$1" || { echo "$(basename "$1") neither carries the rule nor points every brief at agent-rules.md"; return 0; }
+  grep -qF -- "$POINTER" "$1" || { echo "$(basename "$1") does not point every brief at agent-rules.md"; return 0; }
   local r
   r="$(judge_rules "$2")"
   [ "$r" = ok ] && echo ok || echo "$(basename "$1") points at agent rules that do not hold the rule: $r"
 }
 
-# $1 = a rendered builder prompt -> ok when it holds the section with the rule's words.
+# $1 = a rendered builder prompt -> ok when it holds the section exactly once, whole.
 judge_prompt() {
   [ -s "$1" ] || { echo "$(basename "$1") is missing or empty"; return 0; }
-  grep -qx -F -- "$HEADING" "$1" || { echo "$(basename "$1") has no '$HEADING'"; return 0; }
-  carries "$1"
+  local n c
+  n="$(grep -c -x -F -- "$HEADING" "$1" || true)"
+  [ "${n:-0}" -eq 1 ] || { echo "'$HEADING' is in $(basename "$1") ${n:-0} times"; return 0; }
+  c="$(copies "$1")"
+  [ "$c" -eq 2 ] || { echo "$(basename "$1") reads as the rule on $c lines, where its heading and its paragraph make 2"; return 0; }
+  judge_rules "$1"
 }
 
-# ---- each judgment seen to fail first ----
+# $1 = a file that must hold no copy -> ok, or how many lines read as the rule.
+no_copy() {
+  local c
+  c="$(copies "$1")"
+  [ "$c" -eq 0 ] && echo ok || echo "$c lines of $(basename "$1") read as the rule"
+}
+
+# ---- each judgment seen to fail first, on a sample that has the fault ----
+section_text() {   # the real section's paragraph, the sample faults are made from
+  awk -v h="$HEADING" '$0 == h { on = 1; next } on && /^#/ { exit } on && NF { print }' "$RULES"
+}
+PARA="$(section_text)"
+sample_rules() { printf '# Rules\n\n## Building\n\n- Test first.\n\n%s\n\n%s\n\n## Tools\n\n- tabs\n' "$HEADING" "$1" > "$2"; }
+
+sample_rules "$PARA" "$WORK/rules-with.md"
+check "agent rules holding the section pass" "$(judge_rules "$WORK/rules-with.md")"
 printf '# Rules\n\n## Building\n\n- Test first.\n' > "$WORK/rules-without.md"
 check "agent rules without the section are caught" "$([ "$(judge_rules "$WORK/rules-without.md")" != ok ] && echo ok || echo "they passed")"
-{ printf '# Rules\n\n%s\n\nA test that hands git core.fsmonitor uses a script.\n' "$HEADING"; } > "$WORK/rules-thin.md"
-check "a section that names fsmonitor but lacks the rule's words is caught" "$([ "$(judge_rules "$WORK/rules-thin.md")" != ok ] && echo ok || echo "it passed")"
-{ printf '# Rules\n\n%s\n\n' "$HEADING"; printf '%s.\n' "${WORDS[@]}"; printf '\n%s\n\nagain\n' "$HEADING"; } > "$WORK/rules-twice.md"
+{ cat "$WORK/rules-with.md"; printf '\n%s\n\nagain\n' "$HEADING"; } > "$WORK/rules-twice.md"
 check "agent rules holding the section twice are caught" "$([ "$(judge_rules "$WORK/rules-twice.md")" != ok ] && echo ok || echo "they passed")"
-{ printf '# Rules\n\n%s\n\n' "$HEADING"; printf '%s.\n' "${WORDS[@]}"; printf '\n## Tools\n\n- tabs\n'; } > "$WORK/rules-with.md"
-check "agent rules holding the section pass" "$(judge_rules "$WORK/rules-with.md")"
+sample_rules "$(printf '%s' "$PARA" | sed 's/point it at a small script/may point it at a small script/')" "$WORK/rules-may.md"
+check "an order softened to may is caught" "$([ "$(judge_rules "$WORK/rules-may.md")" != ok ] && echo ok || echo "it passed")"
+sample_rules "$(printf '%s' "$PARA" | sed 's/Never set/You should never set/')" "$WORK/rules-should.md"
+check "an order softened to should is caught" "$([ "$(judge_rules "$WORK/rules-should.md")" != ok ] && echo ok || echo "it passed")"
+sample_rules "$(printf '%s' "$PARA" | sed 's/(`core.fsmonitor`, [^)]*)/(`core.fsmonitor`)/')" "$WORK/rules-one-name.md"
+check "a settings list cut to one name is caught" "$([ "$(judge_rules "$WORK/rules-one-name.md")" != ok ] && echo ok || echo "it passed")"
+sample_rules "$(printf '%s' "$PARA" | sed 's/, starting nothing that could//')" "$WORK/rules-no-clause.md"
+check "the clause on starting nothing that could run git, removed, is caught" "$([ "$(judge_rules "$WORK/rules-no-clause.md")" != ok ] && echo ok || echo "it passed")"
 printf '# orchestrate\n\n## 3. Briefs\n\n1. Something else.\n' > "$WORK/skill-without.md"
-check "a skill that neither carries the rule nor points at the agent rules is caught" \
+check "a skill that does not point at the agent rules is caught" \
   "$([ "$(judge_skill "$WORK/skill-without.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
 printf '# orchestrate\n\n## 3. Briefs\n\n%s\n' "$POINTER" > "$WORK/skill-pointing.md"
 check "a skill pointing at agent rules that lack the rule is caught" \
   "$([ "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-without.md")" != ok ] && echo ok || echo "it passed")"
 check "a skill pointing at agent rules that hold the rule passes" "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-with.md")"
+{ cat "$WORK/skill-pointing.md"; printf '\nWhen git runs a program from `core.fsmonitor`, `core.pager` or `gpg.program`, use a script without git.\n'; } > "$WORK/skill-reworded.md"
+check "a reworded copy of the rule in a skill is caught" "$([ "$(no_copy "$WORK/skill-reworded.md")" != ok ] && echo ok || echo "it passed")"
+check "a skill that only points at the agent rules holds no copy" "$(no_copy "$WORK/skill-pointing.md")"
 printf -- '---\nname: builder\n---\n\nopening words\n' > "$WORK/prompt-without.md"
 check "a builder prompt without the section is caught" "$([ "$(judge_prompt "$WORK/prompt-without.md")" != ok ] && echo ok || echo "it passed")"
+{ cat "$WORK/prompt-without.md"; printf '\n%s\n\n%s\n' "$HEADING" "$PARA"; } > "$WORK/prompt-once.md"
+check "a builder prompt holding the section once passes" "$(judge_prompt "$WORK/prompt-once.md")"
+{ cat "$WORK/prompt-once.md"; printf '\n%s\n' "$PARA"; } > "$WORK/prompt-twice.md"
+check "a builder prompt holding the rule's paragraph twice is caught" "$([ "$(judge_prompt "$WORK/prompt-twice.md")" != ok ] && echo ok || echo "it passed")"
 
 # ---- the real files ----
-check "the agent rules hold the section once, with the rule's words" "$(judge_rules "$RULES")"
-check "the orchestrate skill carries the rule or points every brief at the file that does" "$(judge_skill "$SKILL" "$RULES")"
+r="$(section_of "$RULES")"
+check "the agent rules hold the section once" "$r"
+if [ "$r" = ok ]; then
+  for w in "${NAMES[@]}"; do check "the rule names $w" "$(holds "$WORK/section.txt" "$w")"; done
+  for w in "${CLAUSES[@]}"; do check "the rule says '$w'" "$(holds "$WORK/section.txt" "$w")"; done
+  check "the rule is an order, with nothing softening it" "$(imperative "$WORK/section.txt")"
+  check "the agent rules read as the rule on two lines, its heading and its paragraph" \
+    "$(c="$(copies "$RULES")"; [ "$c" -eq 2 ] && echo ok || echo "$c lines")"
+fi
+check "the orchestrate skill points every brief at the agent rules that hold the rule" "$(judge_skill "$SKILL" "$RULES")"
 
-python3 -I "$RENDER" > "$WORK/rendered.md" 2> "$WORK/render-err.txt"
-rc=$?
-check "the builder prompt renders from the files beside this suite" "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(head -2 "$WORK/render-err.txt" | tr '\n' ' ' | cut -c1-300)")"
-check "the rendered builder prompt carries the rule" "$(judge_prompt "$WORK/rendered.md")"
+if [ -n "$PROMPT" ]; then
+  cp "$PROMPT" "$WORK/rendered.md" 2>/dev/null
+else
+  python3 -I "$RENDER" > "$WORK/rendered.md" 2> "$WORK/render-err.txt"
+  rc=$?
+  check "the builder prompt renders from the files beside this suite" "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(head -2 "$WORK/render-err.txt" | tr '\n' ' ' | cut -c1-300)")"
+fi
+check "the builder prompt carries the section exactly once, whole" "$(judge_prompt "$WORK/rendered.md")"
 # The section sits above the generated rules mark, whose words say everything below it comes from
 # the global rules, so the mark stays true.
 above="$(awk -v h="$HEADING" '$0 == h { seen = 1 } /^# Global rules and lessons for a builder/ { print (seen ? "above" : "below"); exit }' "$WORK/rendered.md")"
 check "the section is above the mark that says the rest comes from the global rules" "$([ "$above" = above ] && echo ok || echo "it is ${above:-not found}")"
 
-# Installed, the config root has no checkout above it, and the prompt the sync wrote is the one
-# builders run with.
+# Installed, there is no checkout, and the prompt the sync wrote is the one builders run with.
 if [ -n "$REPO" ]; then
   :
 elif [ -f "$WRITTEN" ]; then
-  check "the builder prompt this Mac wrote carries the rule" "$(judge_prompt "$WRITTEN")"
+  check "the builder prompt this Mac wrote carries the section exactly once" "$(judge_prompt "$WRITTEN")"
 else
   echo "test-git-program-setting-rule: no written builder prompt at $WRITTEN, so only the rendered one was judged."
 fi
 
 # ---- one home ----
-for f in "$SKILL" "$DIR/builder-type-head.md" "$GLOBAL_RULES"; do
-  [ -f "$f" ] || continue
-  check "$(basename "$f") keeps no second copy of the rule" \
-    "$(grep -qF -- "${WORDS[0]}" "$f" && echo "it holds '${WORDS[0]}'" || echo ok)"
+for f in "$SKILL" "$HEAD_FILE" "$GLOBAL_RULES"; do
+  [ -f "$f" ] || { check "$(basename "$f") is there to be judged" "it is not at $f"; continue; }
+  check "$(basename "$f") keeps no second copy of the rule, reworded or not" "$(no_copy "$f")"
 done
 
 echo ""
