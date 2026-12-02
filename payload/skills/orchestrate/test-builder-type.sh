@@ -6,7 +6,8 @@
 # own prompt, the lessons core and the rules a builder must still follow from the global CLAUDE.md.
 # That prompt is a COPY of rules whose home is elsewhere, so it is never kept by hand (L244):
 # render-builder-type.py writes it from CLAUDE.md, the files CLAUDE.md imports,
-# builder-type-head.md and builder-type-rules.tsv, and its --check says when a written copy has
+# builder-type-head.md, builder-type-rules.tsv and the sections of agent-rules.md it names
+# (AGENT_RULES_SECTIONS), and its --check says when a written copy has
 # gone stale. No rendered copy is committed (L554): CLAUDE.md and the lessons core files changed in
 # 103 commits in the 30 days to 2026-11-25, 76 of them made by the sync on one Mac or the other
 # with no pull request, and a committed rendering would be stale after each one.
@@ -16,7 +17,10 @@
 #      kept items present, and anything the table does not name CARRIED and said, never dropped;
 #   2. its failures: a missing source renders nothing and leaves an earlier copy alone;
 #   3. --check passes on a fresh copy and fails, naming the line, once a source has moved;
-#   4. the real payload: every section of CLAUDE.md has a recorded choice, every entry of the table
+#   4. the agent rules: each named section carried whole, after the head and above the mark, no
+#      other section carried, and a section missing or there twice, or a missing file, renders
+#      nothing;
+#   5. the real payload: every section of CLAUDE.md has a recorded choice, every entry of the table
 #      still matches, the tool list names no connected server, no model is set, and the rendered
 #      prompt is inside its size budget.
 set -uo pipefail
@@ -38,14 +42,10 @@ REPO="$(bash "$DIR/../../hooks/lib/checkout-root.sh" "$DIR/../.." 2>/dev/null ||
 PAYLOAD=""
 [ -n "$REPO" ] && PAYLOAD="$REPO/payload"
 
-# The most bytes the rendered prompt may hold. On 2026-11-25 the payload rendered to 88,281 (two
-# readings), once the two UI sections were left out (93,942 before, one reading): 55,485 are the
-# 355 lessons of the core with its table of contents, 26,357 the carried rules, and the rest the
-# head and the tool notes. The budget leaves room for about 23 more core lessons at their present
-# average of 156, or 3,700 characters of new rules. Past it somebody decides what a builder stops
-# carrying, because every byte here is read again on every request a builder makes: at the 2.85
-# characters a token that claude-config#3389's trial measured for this text (58,216 characters
-# removed for 20,398 tokens, three runs), 3,700 is about 1,300 tokens.
+# The most bytes the rendered prompt may hold. Every byte here is read again on every request a
+# builder makes, so past the budget somebody decides what a builder stops carrying rather than the
+# prompt growing unseen. claude-config#3389's trial on 2026-11-25 measured 2.85 characters a token
+# for this text (three runs). The payload rendered to 91,600 bytes on 2026-12-02 (one reading).
 BUDGET="${BUILDER_TYPE_BUDGET:-92000}"
 
 pass=0
