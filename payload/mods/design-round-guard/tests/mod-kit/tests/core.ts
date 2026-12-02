@@ -8,7 +8,7 @@
 // into the tool.call hooks, so the stand-in raised the chain there. 2.1.307's kit raises it itself
 // before any tool.call hook, and only an allowed call reaches them (measured 2026-10-22 with a probe
 // mod on both builds). Raising it again judged every call twice, and spent a one time approval on
-// the first judgement. So the rules beneath every plugin's tool.check hook note each call the kit
+// the first judgment. So the rules beneath every plugin's tool.check hook note each call the kit
 // checked, and the stand-in raises the chain only for a call they did not see.
 //
 // A call the kit checked is told from a test's own $.tool.check by its tool_use_id key: the kit's
