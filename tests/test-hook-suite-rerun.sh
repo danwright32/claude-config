@@ -26,6 +26,8 @@
 #      claim, for a process the shell may not signal (#3601).
 #   9. A suite being stopped whose state ps cannot read is KILLed after its grace, never left to a
 #      bare wait until it ends by itself, and the stop says so (claude-config#3601).
+#  10. A suite whose kill -0 is refused, as under a sandbox that refuses signals, is still held to
+#      its deadline rather than waited on until it ends by itself (claude-config#3601).
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, so
 # claude-sync touches nothing that belongs to the Mac (README "A fixture home touches nothing that
@@ -446,6 +448,31 @@ check "#3601 a suite whose state ps cannot read is KILLed after its grace, never
   "[ ! -e '$RRT/outlived' ]" "$out9"
 check "#3601 and the stop says it could not read whether the suite had ended, naming the command" \
   "line_has \"\$out9\" 'could not be read' 'ps -o stat= -p'" "$out9"
+echo pass > "$RRT/mode"
+
+# ---- 10. a suite whose kill -0 is refused is held to its deadline (claude-config#3601) ----
+# The loop that holds the suite to its deadline went on only while kill -0 of the suite succeeded,
+# and kill -0 is refused for a running process under a sandbox that refuses signals exactly as it
+# fails for one that has gone. So the loop ended at its first look and the pull waited on the suite
+# with a bare wait, however long it ran. The sandbox is stood in for by a kill that answers kill -0
+# of a running process as a refusal, in bash's words, and passes everything else to the real one,
+# so a gone process is still gone and TERM and KILL still land.
+# Defined and exported only inside the command substitution each use runs in, so this suite's own
+# kill is never the stand in.
+RR_KILL_DEF='kill(){ if [ "${1:-}" = -0 ] && [ "$#" -eq 2 ] && builtin kill -0 "$2" 2>/dev/null; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }'
+rr_refusing_kill(){ eval "$RR_KILL_DEF"; export -f kill; rr_pull 1 "$@"; }
+rr_kill_says(){ eval "$RR_KILL_DEF"; export -f kill; bash -c 'kill -0 "$1" 2>&1 && echo signalled' _ "$1"; }
+check "(fixture) the stand in kill refuses kill -0 of a running process, in bash's words" \
+  "line_has \"\$(rr_kill_says \$\$)\" 'Operation not permitted' && ! line_has \"\$(rr_kill_says \$\$)\" 'signalled'" "$(rr_kill_says $$)"
+check "(fixture) and says a process that has gone is gone" \
+  "line_has \"\$(rr_kill_says $rr8_dead)\" 'No such process'" "$(rr_kill_says "$rr8_dead")"
+rm -f "$RRR/.hook-tests-rerun" "$RRT/outlived"; rr_forge "$(date +%s)"; echo stubborn > "$RRT/mode"
+rr10_runs="$(rr_runs)"
+out10="$(rr_refusing_kill)"
+check "(fixture) the pull ran the stubborn stand in suite under the refusing kill" \
+  "[ \"\$(rr_runs)\" = $(( rr10_runs + 1 )) ]" "$out10"
+check "#3601 a suite whose kill -0 is refused is stopped at its deadline, never waited on until it ends by itself" \
+  "[ ! -e '$RRT/outlived' ] && line_has \"\$out10\" 'still running after 1800s'" "$out10"
 echo pass > "$RRT/mode"
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----

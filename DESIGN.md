@@ -2215,8 +2215,14 @@ recovered as before. `stop_suite_tree` read the suite with `ps -o stat=` and too
 for an ended suite, so a `ps` that could not run skipped the KILL and left a bare `wait`. It now
 reads the suite with `suite_state`, three answers again: the grace runs its whole bounded time, the
 KILL is sent (the pid is this run's own child, not yet waited on, so it cannot belong to anything
-else), and the reap waits only on a suite seen to have ended. Status says when the process table
-itself could not be read, rather than reporting nothing left running.
+else), and the reap waits only on a suite seen to have ended. The loops that hold a suite to its
+deadline, in the receive and in the send gate, went on only while `kill -0` of the suite succeeded,
+so a refused `kill -0` ended them at the first look and the suite was waited on with no deadline at
+all; they now end only on the shell's word that the suite has gone (`suite_child_running`). Status
+says when the process table itself could not be read, rather than reporting nothing left running.
+The disk clean skill's `disk-remove` lock had the same fault and now reads its holder with
+`lib/pid-lock.sh`'s `pid_running`: a holder it could not test keeps the lock and the run removes
+nothing, saying so.
 
 ## A watcher older than the claude-sync on disk restarts itself (#420, #1569)
 
@@ -2287,6 +2293,17 @@ before anything else a start does:
   window by setting it.
 - **Counted per copy.** Four updates landing in a minute are four copies each started once, which is
   progress, not a loop.
+- **A start refused beside another watcher is counted too, apart** (#3601). The refusal, beside a
+  live watcher or one that could not be read, came before the count, so launchd started a refused
+  watcher again every ten seconds for as long as the other stood, and each refusal notified. A
+  refused start is recorded with the word `refused` after it and counted only with other refused
+  starts, so starts that were refused never make a later start beside nothing look like a copy that
+  keeps ending. Past the same bound a refused start stays up instead of ending: it claims nothing,
+  sends nothing, logs `NOT watching` with the refusal and the count, reads the pid file again every
+  `SYNC_WATCH_PARK_POLL` seconds, and once no other watcher is running goes on as any start does.
+  This answers the issue's question (exit 0, or a conditional `KeepAlive`) with neither: `KeepAlive`
+  is unconditional, so an exit code changes nothing, and a conditional one would leave no watcher at
+  all once the other ended. While it waits, status counts it as a second watcher root.
 - **More than three starts of one copy in five minutes** (`SYNC_WATCH_LOOP_MAX`,
   `SYNC_WATCH_LOOP_WINDOW`) is a loop. Three is more than an ordinary day gives one copy (a login, a
   pull's restart, the one restart onto it), and launchd's throttle passes it in about thirty

@@ -11473,6 +11473,16 @@ suite_state(){   # $1 = the suite's pid
   return 2
 }
 
+# Whether a loop holding a suite this run started to its deadline goes on. Only the shell's word that
+# the suite has gone ends it: a kill -0 refused rather than answered, as under a sandbox that refuses
+# signals, leaves the suite to its deadline, where it is stopped, instead of handing it to a wait
+# that has none (claude-config#3601).
+suite_child_running(){   # $1 = the suite's pid
+  local alive=0
+  pid_running "$1" || alive=$?
+  [ "$alive" -ne 1 ]
+}
+
 # Is the last verdict a run the full suite slot kept from running (claude-config#2758)? Then the
 # hooks it was for are still unverified, and the next receive runs the suite even when it carries
 # no hook of its own. Not in the change watcher: it receives on every local change, and each tick
@@ -11862,7 +11872,7 @@ hook_suite_verdict(){   # prints the clause to fold into the closing line, or no
     SYNC_NO_HOOK_TESTS=1 RUN_ALL_TESTS_CHECKOUT="$SYNC_REPO" bash "$runner" > "$out" 2>&1 &
   pid=$!
   started="$(date +%s)"
-  while kill -0 "$pid" 2>/dev/null; do
+  while suite_child_running "$pid"; do
     # Against the clock, never by adding up the sleeps below: a timer built from its own sleeps
     # measures iterations rather than elapsed time (L226).
     now="$(suite_clock_now)" || suite_clock_stop_run "$pid"
@@ -13426,7 +13436,7 @@ LOOP_INPUT
           SYNC_NO_SEND_TESTS=1 SYNC_NO_HOOK_TESTS=1 bash "$path" > "$out" 2>&1 &
       fi
       pid=$!
-      while kill -0 "$pid" 2>/dev/null; do
+      while suite_child_running "$pid"; do
         now="$(suite_clock_now)" || suite_clock_stop_run "$pid"
         if [ "$(( now - started ))" -ge "$limit" ]; then
           killed=1
@@ -17381,18 +17391,38 @@ watch_unread_sentence(){
 # the caller's words. Beside one that could not be read it stops as well (claude-config#3584),
 # since none is the only answer that makes a start safe, and it names the step that changes that:
 # the record is removed only by a person who has seen what the process it names is (L111).
-watch_refuse_beside_another(){   # $1 = what to say of a live one, with @PID@ wherever its pid goes
-  local step
+#
+# With $2 = wait, a start past the loop bound waits instead (claude-config#3601). The watch agent's
+# KeepAlive is unconditional, so a start that stops here is started again by launchd about every ten
+# seconds for as long as the other watcher stands, and each stop notifies. So a refused start is
+# counted, apart from starts that ran (a later start beside nothing must not read them as a copy
+# that keeps ending), and past the same bound it stays up, which leaves launchd nothing to restart.
+# It sends nothing and claims nothing while it waits, and returns once none is running, so the start
+# goes on as any start does.
+watch_refuse_beside_another(){   # $1 = what to say of a live one, with @PID@ wherever its pid goes  [$2 = wait]
+  local step said
   watch_already_running || true
   case "$WATCH_OTHER_STATE" in
     none) return 0 ;;
-    live) die "${1//@PID@/$WATCH_OTHER_PID}" ;;
+    live) said="${1//@PID@/$WATCH_OTHER_PID}" ;;
+    *)
+      case "$WATCH_OTHER_PROBE" in
+        "ps "*) step="Run  $WATCH_OTHER_PROBE  where ps answers: if that process is a claude-sync watcher, one is already running and there is nothing to start; if it is anything else, remove the record it left (rm $SYNC_WATCH_PID_FILE) and start the watcher again." ;;
+        *) step="See what is wrong with that file with  ${WATCH_OTHER_PROBE:-ls -l $SYNC_WATCH_PID_FILE} , and make it readable or remove it (rm $SYNC_WATCH_PID_FILE) once no watcher is running, then start the watcher again." ;;
+      esac
+      said="$(watch_unread_sentence) Several watchers all react to the same edit. Nothing was started. $step" ;;
   esac
-  case "$WATCH_OTHER_PROBE" in
-    "ps "*) step="Run  $WATCH_OTHER_PROBE  where ps answers: if that process is a claude-sync watcher, one is already running and there is nothing to start; if it is anything else, remove the record it left (rm $SYNC_WATCH_PID_FILE) and start the watcher again." ;;
-    *) step="See what is wrong with that file with  ${WATCH_OTHER_PROBE:-ls -l $SYNC_WATCH_PID_FILE} , and make it readable or remove it (rm $SYNC_WATCH_PID_FILE) once no watcher is running, then start the watcher again." ;;
-  esac
-  die "$(watch_unread_sentence) Several watchers all react to the same edit. Nothing was started. $step"
+  [ "${2:-}" = wait ] || die "$said"
+  [ -n "$WATCH_LOADED_DIGEST" ] || WATCH_LOADED_DIGEST="$(script_digest || true)"
+  watch_start_is_loop refused || die "$said"
+  echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: NOT watching: $said This start has been refused $WATCH_LOOP_STARTS times in $(duration_in_words "$WATCH_LOOP_WINDOW"), so it stays up rather than stop and be started again by launchd every ten seconds. It sends nothing, and starts by itself once no other watcher is running."
+  while :; do
+    sleep "$WATCH_PARK_POLL" 2>/dev/null || sleep 60
+    watch_already_running || true
+    [ "$WATCH_OTHER_STATE" = none ] && break
+  done
+  echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: no other watcher is running now, so this start goes on."
+  return 0
 }
 
 # WHETHER THIS LOOP SHOULD GO ON AT ALL (claude-config#604). The refusal above stops a second watcher
@@ -17460,7 +17490,7 @@ do_watch(){
   command -v "$fs" >/dev/null 2>&1 || \
     die "fswatch not installed — run: brew install fswatch, then: claude-sync install-autosync"
   # Refused beside a live watcher, and beside one that could not be read (claude-config#3584).
-  watch_refuse_beside_another 'a claude-sync watcher is already running on this Mac (process @PID@), and several watchers all react to the same edit. Nothing was started. End that one first if you meant to replace it: kill @PID@'
+  watch_refuse_beside_another 'a claude-sync watcher is already running on this Mac (process @PID@), and several watchers all react to the same edit. Nothing was started. End that one first if you meant to replace it: kill @PID@' wait
   # CLAIMED, not merely written (claude-config#604): with noclobber the write fails when another
   # watcher has written the file since the check above, so two watchers starting together cannot both
   # proceed. A record left by a watcher that has gone is REPLACED by a rename, never removed first: a
@@ -18049,24 +18079,28 @@ watch_now(){
   case "${SYNC_WATCH_NOW:-}" in ''|*[!0-9]*) date +%s ;; *) printf '%s' "$SYNC_WATCH_NOW" ;; esac
 }
 # Records this start against the copy this watcher runs, drops every start of another copy or from
-# outside the window, and returns 0 when this start is one too many. Sets WATCH_LOOP_STARTS.
-watch_start_is_loop(){
-  local me now t d kept=""
+# outside the window, and returns 0 when this start is one too many. Sets WATCH_LOOP_STARTS. A start
+# refused beside another watcher is recorded with the word refused after it and counted only with
+# other refused starts, so it never counts toward the bound on starts that ran, nor they toward its.
+watch_start_is_loop(){   # [$1 = refused]
+  local me now t d k kind="${1:-}" kept="" n=0
   me="${WATCH_LOADED_DIGEST:0:12}"
   # A watcher that could not read which copy it runs has said so already, and has nothing to count
   # its starts against.
   [ -n "$me" ] || return 1
   now="$(watch_now)"
   if [ -f "$WATCH_STARTS_FILE" ]; then
-    while read -r t d _; do
+    while read -r t d k _; do
       case "$t" in ''|*[!0-9]*) continue ;; esac
       [ "$d" = "$me" ] || continue
       # A start "in the future" is a clock that went back, and is not evidence of anything.
       [ "$t" -le "$now" ] && [ $(( now - t )) -lt "$WATCH_LOOP_WINDOW" ] || continue
-      kept="$kept$t $d"$'\n'
+      kept="$kept$t $d${k:+ $k}"$'\n'
+      [ "$k" != "$kind" ] || n=$(( n + 1 ))
     done < "$WATCH_STARTS_FILE"
   fi
-  kept="$kept$now $me"$'\n'
+  kept="$kept$now $me${kind:+ $kind}"$'\n'
+  n=$(( n + 1 ))
   if ! { printf '%s' "$kept" > "$WATCH_STARTS_FILE.$$" && mv -f "$WATCH_STARTS_FILE.$$" "$WATCH_STARTS_FILE"; } 2>/dev/null; then
     rm -f "$WATCH_STARTS_FILE.$$" 2>/dev/null || true
     # Said, because a bound that cannot count is no bound, and a silent one reads as a watcher that
@@ -18074,7 +18108,7 @@ watch_start_is_loop(){
     echo "claude-sync: could not record this watcher's start in $WATCH_STARTS_FILE, so a claude-sync that keeps ending as soon as it starts would be started again by launchd for ever without being stopped. Watching anyway." >&2
     return 1
   fi
-  WATCH_LOOP_STARTS="$(printf '%s' "$kept" | grep -c .)" || true
+  WATCH_LOOP_STARTS="$n"
   [ "$WATCH_LOOP_STARTS" -gt "$WATCH_LOOP_MAX" ]
 }
 

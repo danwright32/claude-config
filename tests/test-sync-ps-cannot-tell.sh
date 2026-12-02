@@ -32,6 +32,8 @@
 #   8. A restarting watcher that cannot confirm fswatch is its own says it did not signal it (#3601).
 #   9. The lesson reservations lock and the hold lock keep a holder this shell may not signal, and
 #      their refusals say that whether it is running could not be told (#3601).
+#  10. A start refused beside another watcher is counted apart from starts that ran, and past the
+#      loop bound it stays up and waits for that watcher to go, then starts by itself (#3601).
 #
 # The claim on a hook suite rerun had the same fault and is covered where its other cases are,
 # tests/test-hook-suite-rerun.sh, and retire's line about a watcher in tests/test-sync-retire.sh.
@@ -521,6 +523,65 @@ else
     "line_has \"\$hl_out\" 'held by process 1' 'could not be told' 'not the same as it having gone' && ! line_has \"\$hl_out\" 'for too long'" "$hl_out"
   rm -f "$WORK/hold.lock"
 fi
+
+# ---- 10. a start refused beside another watcher is counted, and past the bound stays up (claude-config#3601) ----
+# The watch agent's KeepAlive is unconditional, so a start refused beside another watcher is started
+# again by launchd about every ten seconds for as long as that one stands. The refusal came before
+# the loop check (#1594) counted the start, so nothing bounded it. Each start here is run in the
+# background with the end it reaches recorded, so a start that stays up is seen staying up rather
+# than hanging the suite. Every start reads one clock far past every start recorded above, so only
+# this case's starts are inside the window, and the bound is two.
+RF_N=0
+# A ps that answers as the real one does and notes each question, so a start that waits is seen
+# reading the record again and again rather than only once.
+RF_ASKED="$WORK/rf-asked"
+mkdir -p "$WORK/countps"
+printf '#!/bin/sh\necho asked >> "%s"\nexec /bin/ps "$@"\n' "$RF_ASKED" > "$WORK/countps/ps"; chmod +x "$WORK/countps/ps"
+rf_start(){ # rf_start <clock> -> one watcher started in the background: RF_OUT what it said, RF_DONE once it ended, RF_PID
+  RF_N=$((RF_N + 1)); RF_OUT="$WORK/rf-$RF_N.out"; RF_DONE="$WORK/rf-$RF_N.done"; : > "$HITS"; : > "$RF_ASKED"
+  ( env PATH="$WORK/countps:$PATH" SYNC_WATCH_LOOP_MAX=2 SYNC_WATCH_NOW="$1" SYNC_WATCH_PARK_POLL=0.1 CLAUDE_HOME="$WH" SYNC_REPO="$WR" \
+      SYNC_FSWATCH="$WORK/fswatch-once" SYNC_WATCH_PID_FILE="$WPID" SYNC_WATCH_SEND="printf 'x\n' >> '$HITS'" \
+      bash "$SCRIPT" watch > "$RF_OUT" 2>&1 < /dev/null &
+    p=$!; printf '%s\n' "$p" > "$RF_OUT.pid"; wait "$p"; printf '%s\n' "$?" > "$RF_DONE" ) < /dev/null > /dev/null 2>&1 &
+  hang_wait '[ -s "$RF_OUT.pid" ]'
+  RF_PID="$(cat "$RF_OUT.pid" 2>/dev/null)"; LIVE_PIDS="$LIVE_PIDS $RF_PID"
+  # Ended, or said it is not watching, which a start that stays up says before it waits.
+  hang_wait '[ -e "$RF_DONE" ] || grep -qF "NOT watching" "$RF_OUT" 2>/dev/null'
+}
+RF_T1=$(( $(date +%s) + 100000 ))
+start_watcher_like; RF_W="$LAST_PID"; printf '%s\n' "$RF_W" > "$WPID"
+rf_start "$RF_T1"
+check "#3601 (fixture) a start beside a live watcher is refused, under the bound" \
+  "[ -e '$RF_DONE' ] && [ ! -s '$HITS' ] && line_has \"\$(cat '$RF_OUT')\" 'already running' 'Nothing was started'" "$(cat "$RF_OUT" 2>&1)"
+rf_start "$RF_T1"
+check "#3601 (fixture) and so is a second, the bound being two" \
+  "[ -e '$RF_DONE' ] && [ ! -s '$HITS' ] && line_has \"\$(cat '$RF_OUT')\" 'already running' 'Nothing was started'" "$(cat "$RF_OUT" 2>&1)"
+rf_start "$RF_T1"
+# Several readings after the one that refused it, so a start that gave up waiting has had its chance.
+hang_wait '[ -e "$RF_DONE" ] || [ "$(grep -c . "$RF_ASKED" 2>/dev/null)" -ge 6 ] 2>/dev/null'
+check "#3601 a third refused start inside the window stays up, so launchd has nothing to start again, and sends nothing" \
+  "[ ! -e '$RF_DONE' ] && kill -0 $RF_PID 2>/dev/null && [ ! -s '$HITS' ]" "$(cat "$RF_OUT" 2>&1)"
+check "#3601 and says why on one line, naming the watcher beside it, how often it was refused, and that it starts once that one has gone" \
+  "line_has \"\$(cat '$RF_OUT')\" 'NOT watching' \"process $RF_W\" 'refused 3 times' 'once no other watcher is running'" "$(cat "$RF_OUT" 2>&1)"
+end_process "$RF_W"
+hang_wait '[ -e "$RF_DONE" ]'
+check "#3601 once that watcher has gone, the waiting start goes on by itself and sends" \
+  "[ -e '$RF_DONE' ] && [ -s '$HITS' ] && line_has \"\$(cat '$RF_OUT')\" 'no other watcher is running now'" "$(cat "$RF_OUT" 2>&1)"
+check "#3601 and is not taken for a copy that keeps ending as soon as it starts" \
+  "! line_has \"\$(cat '$RF_OUT')\" 'NOT watching' 'ended each time'" "$(cat "$RF_OUT" 2>&1)"
+[ -e "$RF_DONE" ] || kill -9 "$RF_PID" 2>/dev/null
+# The control: starts that were refused are not starts that ran, so once the other watcher has gone
+# the next start is not parked as a loop because of them (L93).
+RF_T2=$(( RF_T1 + 100000 ))
+start_watcher_like; RF_W="$LAST_PID"; printf '%s\n' "$RF_W" > "$WPID"
+rf_start "$RF_T2"; rf_start "$RF_T2"
+end_process "$RF_W"
+rf_start "$RF_T2"
+check "#3601 (control) two refused starts do not make the next start, beside nothing, a loop: it runs and sends" \
+  "[ -e '$RF_DONE' ] && [ -s '$HITS' ] && ! line_has \"\$(cat '$RF_OUT')\" 'NOT watching'" "$(cat "$RF_OUT" 2>&1)"
+[ -e "$RF_DONE" ] || kill -9 "$RF_PID" 2>/dev/null
+rm -f "$WPID"
+
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
 check "the record of each watcher start this suite caused is inside the fixture clone" \
   "[ -s '$WR/.watch-starts' ] && [ ! -e '$HERE/../.watch-starts' ]"
