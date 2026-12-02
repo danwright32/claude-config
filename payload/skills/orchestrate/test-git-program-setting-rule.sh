@@ -99,11 +99,15 @@ holds() { grep -qF -- "$2" "$1" 2>/dev/null && echo ok || echo "$(basename "$1")
 
 # $1 = a section -> ok when every name it puts in backticks is in NAMES, or the names NAMES lacks.
 unlisted() {
-  local name w missing=""
+  local name w found missing=""
+  found="$(grep -o '`[^`]*`' "$1" 2>/dev/null | sort -u)"
   while IFS= read -r name; do
+    [ -n "$name" ] || continue
     for w in "${NAMES[@]}"; do [[ "$w" == *"$name"* ]] && continue 2; done
     missing="$missing $name"
-  done < <(grep -o '`[^`]*`' "$1" 2>/dev/null | sort -u)
+  done <<EOF
+$found
+EOF
   [ -z "$missing" ] && echo ok || echo "NAMES lacks$missing"
 }
 
