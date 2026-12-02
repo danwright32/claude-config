@@ -5335,15 +5335,20 @@ export const workedOutWord = (words: readonly string[]): string | undefined => {
 }
 
 // The part this rule takes of what zsh reads as a parameter written without braces, after its
-// name: subscripts with no bracket inside them (`$x[1]`), then modifiers, each a colon and letters,
-// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text on one line whose two halves any one
-// character parts, which may hold blanks and no backslash before that character (`$1:s/a/b c/`,
+// name: subscripts with no `]` inside them (`$x[1]`), then modifiers, each a colon and letters,
+// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text whose halves one character parts,
+// any but one outside the Basic Multilingual Plane (`(.)` takes one UTF-16 unit), which may hold
+// blanks and no backslash before that character, and which holds no line break, carriage return
+// or Unicode line or paragraph separator, since `.` takes none of them (`$1:s/a/b c/`,
 // `$x:gs.a.b.`). zsh takes more as part of the parameter, and git after any of it is not taken
-// (#4041): a subscript that holds brackets (`$x[(r)[ab]]`, `$x[y[1]]`, `$x[\]]`), a swap that
-// quotes its delimiter with a backslash (`$1:s/a\/b/c/`), a swap with a line break in either half
-// or as its delimiter, `:F` or `:W` with a delimiter other than a colon or with more than letters
-// and digits between its colons (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), and `f` or `w` straight
-// before a swap (`$1:fs/a/b/`).
+// by this pattern (#4041), though the word is still seen where a bracket or a delimiter stands
+// straight before it. Kinds found so far: a subscript that holds brackets (`$x[(r)[ab]]`,
+// `$x[y[1]]`, `$x[\]]`), a swap that quotes its delimiter with a backslash (`$1:s/a\/b/c/`), a
+// swap parted by a character outside that plane or holding any of those breaks, `:F` or `:W`
+// with a delimiter other than a colon or with more than letters and digits between its colons
+// (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), `f` or `w` straight before a swap (`$1:fs/a/b/`), a `g`
+// doubled before a swap (`$1:ggs/a/b/`), and, before all of this, a name with a letter outside
+// ASCII, which `\w` does not take.
 const AFTER_PARAMETER = String.raw`(?:\[[^\]]*\])*(?::(?:g?s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1|[\w&]*))*`
 // The flags zsh takes between the `$` and the name (`$=1`, `$~x`, `$^^x`), and the parameters the
 // shell sets that are no name (`$*`, `$?`).
@@ -5366,8 +5371,9 @@ export const namesGit = (text: string): boolean => GIT_AS_WRITTEN.test(text)
 
 /**
  * The same for text put together from words mod-kit read (runsBehind), which shows no quote any
- * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name is taken as the
- * word too, with the same flags and the same subscripts and modifiers, and no others.
+ * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name of ASCII
+ * letters, digits and underscores is taken as the word too, with the same flags and the same
+ * subscripts and modifiers, and no others.
  */
 export const wordsNameGit = (text: string): boolean => GIT_IN_WORDS.test(text)
 
@@ -5533,7 +5539,8 @@ const settingsGiven = (words: readonly string[], lead: number): { option: '-c' |
  * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
  * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
  * on the same command that has git run a program for an address (runsAddress), or beside a
- * GIT_ALLOW_PROTOCOL written on the command that lists the ext transport; and a setting
+ * `GIT_ALLOW_PROTOCOL=` written in front of the command that lists the ext transport (mod-kit
+ * reads no command written behind a `NAME+=value`); and a setting
  * whose own name it cannot read. `address` marks a reason that is about an address, which is no
  * program and is told a way on of its own. Undefined where the command gives none of those: a
  * program written out that names no git runs as it would from git's files, and so does an
@@ -5547,8 +5554,9 @@ export const givesGitProgram = (words: readonly string[], lead: number, env: rea
   const given = settingsGiven(words, lead)
   // What a `--config-env` setting's variable holds, where the command sets it.
   const fromEnv = (name: string): string | undefined => [...env].reverse().find(e => e.startsWith(`${name}=`))?.slice(name.length + 1)
-  // GIT_ALLOW_PROTOCOL written on the command allows the transports it lists, parted by colons,
-  // whatever git's settings say. Taken in any capitals, and as allowing where a shell fills it in.
+  // `GIT_ALLOW_PROTOCOL=` written in front of the command allows the transports it lists,
+  // parted by colons, whatever git's settings say. Taken in any capitals, and as allowing where
+  // a shell fills it in.
   const allowList = fromEnv('GIT_ALLOW_PROTOCOL')
   const allowedByEnv = allowList === undefined ? undefined : filled(allowList) ? runsAddress('protocol.ext.allow', undefined) : allowList.toLowerCase().split(':').includes('ext') ? runsAddress('protocol.ext.allow', 'always') : undefined
   // The first thing on the command that has git run a program for an address, where it stands
