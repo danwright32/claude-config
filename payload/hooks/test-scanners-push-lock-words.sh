@@ -31,9 +31,13 @@ H="$DIR/scanners-before-push.sh"
 pass=0; fail=0
 check(){ if [[ "$2" == "ok" ]]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $1 ($2)"; fi; }
 
+# What the EXIT trap removes must be a folder made for this suite, never nothing, the folder this
+# suite was started from, the root, the home folder or the temporary folder itself, however that
+# one is named. test-lock-suites-scratch-guard.sh runs this suite against each of those answers.
 TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-config-scanner-lock-words.XXXXXXXX")" || TMPROOT=""
+_tmp="${TMPDIR:-/tmp}"
 case "${TMPROOT%/}" in
-  ''|/|"${HOME%/}"|"${TMPDIR:-/tmp}"|"${TMPDIR:-/tmp}"/)
+  ''|.|/|"${HOME%/}"|"${_tmp%/}")
     echo "test-scanners-push-lock-words: refusing to run: throwaway directory came back as '${TMPROOT}'." >&2
     exit 2 ;;
 esac

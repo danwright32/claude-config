@@ -36,11 +36,13 @@ want(){ if [ "$2" = "$3" ]; then check "$1" ok; else check "$1" "wanted '$2', go
 # shellcheck source=lib/pid-lock.sh
 . "$LIB"
 
-# A failed mktemp must not leave FIX as the folder this suite was started from, which the EXIT trap
-# would then delete: refuse to run instead.
+# What the EXIT trap removes must be a folder made for this suite, never nothing, the folder this
+# suite was started from, the root, the home folder or the temporary folder itself: refuse to run
+# instead. test-lock-suites-scratch-guard.sh runs this suite against each of those answers.
 FIX="$(mktemp -d "${TMPDIR:-/tmp}/pid-lock.XXXXXXXX")" || FIX=""
+_tmp="${TMPDIR:-/tmp}"
 case "${FIX%/}" in
-  ''|/|"${HOME%/}") echo "test-pid-lock: refusing to run: throwaway directory came back as '$FIX'." >&2; exit 2 ;;
+  ''|.|/|"${HOME%/}"|"${_tmp%/}") echo "test-pid-lock: refusing to run: throwaway directory came back as '$FIX'." >&2; exit 2 ;;
 esac
 FIX="$(cd "$FIX" && pwd -P)" || exit 2
 LIVE=""
