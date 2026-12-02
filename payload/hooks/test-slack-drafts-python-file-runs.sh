@@ -1642,6 +1642,26 @@ h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -W E quiet.p
 says "#3600 the letter E as the value of -W is no -E, and the refusal claims the post" "REFUSED: this command posts"
 h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py -E"
 says "#3600 the word -E after the script is the script's argument, and the refusal claims the post" "REFUSED: this command posts"
+# The word after a bare -W or -X is that option's value, whatever it looks like: python3 -W -E
+# prints "Invalid -W option ignored" and reads the variables (measured 2026-12-02, Python 3.14.4:
+# sys.flags.ignore_environment 0, and isolated 0 for -X -I).
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -W -E quiet.py"
+says "#3600 the word -E after a bare -W is that option's value, and the refusal claims the post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -X -I quiet.py"
+says "#3600 the word -I after a bare -X is that option's value, and the refusal claims the post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -BW -E quiet.py"
+says "#3600 the same where -W ends a run of letters, and the refusal claims the post" "REFUSED: this command posts"
+h_run "PYTHONSTARTUP=startup3600.py python3 -W -E -i"
+says "#3600 a PYTHONSTARTUP file in front of python3 -W -E -i, which reads the variable, is refused as a post" "REFUSED: this command posts"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -W -E -E quiet.py"
+says "#3600 a real -E after a bare -W and its value still says the check could not be made" "REFUSED: the gate could not check"
+says "#3600 and names the option" "given -E"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -Wignore -E quiet.py"
+says "#3600 a real -E after a -W with its value glued on still says the check could not be made" "REFUSED: the gate could not check"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud python3 -W"
+refused "#3600 a bare -W with no word after it, in front of a module that posts, is refused"
+h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::calmwarn.Loud python3 -W -E quiet.py"
+allowed "#3600 a quiet PYTHONWARNINGS module in front of python3 -W -E passes"
 h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::calmwarn.Loud python3 -E quiet.py"
 allowed "#3600 a quiet PYTHONWARNINGS module in front of python3 -E passes"
 # A python3 is named by a word of its own: the letters inside another word are that word's.

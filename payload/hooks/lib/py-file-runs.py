@@ -1060,19 +1060,28 @@ def make(py_nodes, unknown_dir):
             """The option, -E or -I, by which the python3 the command runs ignores PYTHONWARNINGS
             and PYTHONSTARTUP, or None: one of Python's own option letters, before what it
             runs (py_cmdline). A letter after -W, -X, -c or -m in one word is that option's
-            value, and a word after the script is the script's."""
+            value, so is the whole next word where -W or -X ends its own (`-W -E` is -W with
+            the value -E, and python3 reads the variables: measured), and a word after the
+            script is the script's."""
             interp = self.py_cmd.get("interp")
             if not interp or interp not in words:
                 return None
             own = list(words[words.index(interp):])
             _, at, _, end, _, theirs, _ = self.py_cmdline(own)
+            value = False  # the word being read is the value of the -W or -X before it
             for j, w in enumerate(own[1:end if at is None else at], 1):
-                if j in theirs or not re.fullmatch(r"-[A-Za-z]+", w):
+                if j in theirs:
                     continue
-                for ch in w[1:]:
+                if value:
+                    value = False
+                    continue
+                if not re.fullmatch(r"-[A-Za-z]+", w):
+                    continue
+                for k, ch in enumerate(w[1:], 2):
                     if ch in "EI":
                         return "-" + ch
                     if ch in "WXcm":
+                        value = ch in "WX" and k == len(w)
                         break
             return None
 
