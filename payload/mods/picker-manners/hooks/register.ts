@@ -20,6 +20,10 @@ import { isOwnDialog } from './mod-kit/asked.ts'
 // - A picker whose answer would be written onto an issue is refused when Dan could not read it as
 //   written (mod-kit's askFault; #3321, Dan, 2026-11-21: "Refuse outright"), unless it is a mod's
 //   own dialog, which is asked and written onto no issue (ownDialog).
+// - The bigger is better guard's picker, told by its source, may take a second row for what its
+//   ceiling rests on and one for its reason past the rows that check holds every other picker to,
+//   and is written only onto an issue in the session's own repository: onto none where that
+//   repository cannot be told (#4178).
 // - "no next issue" or "just give me the list" turns next issue pickers off for the session;
 //   /pickers on brings them back.
 

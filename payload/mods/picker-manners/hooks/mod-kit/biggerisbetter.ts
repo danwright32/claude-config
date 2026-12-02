@@ -18,7 +18,7 @@ export const BIGGER_IS_BETTER_SOURCE = 'bigger-is-better'
 export const biggerOffer = (source: unknown): string | undefined =>
   typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_SOURCE.length + 1) : undefined
 
-// How the guard begins the three lines of its picker that the spare rows are for. The guard words
+// How the guard begins the lines of its picker that the spare rows are for. The guard words
 // its picker with these, so the reader below and the picker cannot come to differ.
 /** The line for what the bigger version's ceiling rests on: this, the ceiling's label, a colon and the basis. */
 export const CEILING_LINE = '  Ceiling, '

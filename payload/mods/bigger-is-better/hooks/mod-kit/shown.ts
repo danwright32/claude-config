@@ -232,10 +232,10 @@ export const MAX_QUESTION_ROWS = 20
 
 /**
  * The most rows past MAX_QUESTION_ROWS a caller may give one question (the `spare` of shownFault
- * and askFault). Two, for the one picker given any: the bigger is better guard's, whose line for
- * what the ceiling rests on and whose line for the reason may each run to a second row
- * (biggerSpareRows in hooks/biggerisbetter.ts, #4178). Held here, so no caller can hand the check
- * a larger number, and anything that is no whole number above zero gives none.
+ * and askFault): one for the second row of a line saying what a ceiling rests on and one for the
+ * second row of a line giving a reason, which is what the bigger is better guard's picker may
+ * take (biggerSpareRows in hooks/biggerisbetter.ts, #4178). Held here, so no caller can hand the
+ * check a larger number, and anything that is no whole number above zero gives none.
  */
 export const MAX_SPARE_ROWS = 2
 const spareRows = (spare: unknown): number => (typeof spare === 'number' && Number.isInteger(spare) && spare > 0 ? Math.min(spare, MAX_SPARE_ROWS) : 0)
