@@ -18,7 +18,7 @@ suite_deadline_arm || exit $?
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$ROOT/apps/account-limits/AccountLimits.xcodeproj"
 # The fewest tests a whole run can hold; fewer means tests were lost, not passed (L288).
-MIN_TESTS=341
+MIN_TESTS=352
 # The snapshot test among them draws the full list's design frames to PNG files, offscreen. They go to
 # the temporary directory unless TEST_RUNNER_ACCOUNT_LIMITS_SNAPSHOT_DIR names a folder, which
 # xcodebuild hands to the tests as ACCOUNT_LIMITS_SNAPSHOT_DIR.
