@@ -171,6 +171,41 @@ test('a field holding what Dan could not see or would not be drawn is refused by
   expect(offerProblem(withPath(TWO, 'bigger.removes', ['the <b>live</b> path']))).toContain('"bigger.removes" would not reach Dan as written')
 })
 
+test('a field the offer has no place for is named up to a length, as a value is, so a key of any length makes the refusal no longer', () => {
+  const problem = offerProblem({ ...TWO, ['k'.repeat(5000)]: 1 }) ?? ''
+  expect(problem).toContain(`"${'k'.repeat(76)}... is not a field of an offer`)
+  expect(problem.length).toBeLessThan(400)
+  const inside = offerProblem(withPath(TWO, `asked.${'k'.repeat(5000)}`, 1)) ?? ''
+  expect(inside).toContain(`"asked.${'k'.repeat(70)}... is not a field of an offer`)
+  expect(inside.length).toBeLessThan(400)
+})
+
+test('fields the offer has no place for are named up to five to a part of the offer, and the rest are counted', () => {
+  const extras = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`extra${i}`, i]))
+  const problem = offerProblem({ ...TWO, ...extras }) ?? ''
+  for (const i of [0, 1, 2, 3, 4]) expect(problem).toContain(`"extra${i}" is not a field of an offer`)
+  expect(problem).not.toContain('"extra5"')
+  expect(problem).toContain('it holds 35 more that are not fields of an offer')
+  const one = offerProblem(withPath(TWO, 'asked', { ...TWO.asked, a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 })) ?? ''
+  expect(one).toContain('"asked.e" is not a field of an offer')
+  expect(one).toContain('"asked" holds 1 more that is not a field of an offer')
+  // A real fault is still named beside them.
+  expect(offerProblem(withPath({ ...TWO, ...extras }, 'reason', undefined))).toContain('missing "reason"')
+})
+
+test('an offer with faults past thirty has the first thirty named and the rest counted, so no input makes the refusal as long as itself', () => {
+  const problem = offerProblem(withPath(TWO, 'asked.removes', Array.from({ length: 200 }, () => ' '))) ?? ''
+  expect(problem).toContain('(entry 1)')
+  expect(problem).toContain('(entry 30)')
+  expect(problem).not.toContain('(entry 31)')
+  expect(problem).toContain('170 more faults are not named')
+  expect(problem.length).toBeLessThan(3000)
+  // An offer with every field of both versions missing has fewer faults than that, and each is named.
+  const bare = offerProblem({ kindOfWork: 'x', whatItIsFor: 'y', asked: { size: {} }, bigger: { size: {} } }) ?? ''
+  expect(bare).not.toContain('more faults are not named')
+  for (const path of ['asked.what', 'asked.size.files', 'bigger.size.lines', 'bigger.promises', 'reason', 'recommended']) expect(bare).toContain(`"${path}"`)
+})
+
 test('R15: the picker for two versions is worded from the offer, each fact on its own line', () => {
   const p = pickerOf(two())
   expect(p.question).toBe(TWO_QUESTION)
@@ -741,6 +776,19 @@ test('when mod-kit cannot say a typed answer to Dan, Claude is told to, and stil
   expect(w.store['offer:o1']).toMatchObject({ state: 'pending' })
 })
 
+test("a long typed answer is said back up to a length where the guard words the line itself, and the dialog's own result still carries it whole", KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  const call = await offered($)
+  const typed = `go with ${'whichever is faster and '.repeat(200)}tell me`
+  w.ctl.answer = typed
+  w.ctl.typedFails = true
+  const r = await ask($, call)
+  expect((r.context ?? []).join(' ')).toContain(`Dan typed "${typed.slice(0, 77)}..." instead of choosing`)
+  expect((r.context ?? []).join(' ').length).toBeLessThan(typed.length)
+  expect(JSON.stringify(r.result)).toContain(typed)
+})
+
 test('a dialog that closed by itself, or was answered with nothing, records nothing', KIT, async ($, on) => {
   const w = world($, on)
   await start($, w)
@@ -1055,6 +1103,14 @@ test('R15: where the store holds another answer than the dialog gave when the ho
   expect(w.decisions()).toEqual([])
 })
 
+test('where the dialog answered with long words of his own when the hook was cut, they are said back up to a length', async () => {
+  const w = engine({ 'offer:o1': PICKED('asked') })
+  const typed = 'neither of these, '.repeat(300)
+  const r = await pickerCatch()(w.$, OWN_CALL, cutNext(true, dialogSaid(typed)))
+  expect(context(r)).toContain(`this dialog answered ${typed.slice(0, 77)}...`)
+  expect(context(r).length).toBeLessThan(typed.length)
+})
+
 test('R13: where the store cannot be read after such a cut, the session is told his answer may not be recorded and to send the same call again', async () => {
   const w = engine({ 'offer:o1': PENDING })
   w.ctl.getFails = true
@@ -1132,11 +1188,45 @@ for (const kept of [FORMAT_1_PICKED, FORMAT_1_DECLINED])
     const w = world($, on)
     await start($, w)
     w.store[`offer:${kept.id}`] = JSON.parse(JSON.stringify(kept))
-    const r = await ask($, askInput(kept.id, pickerOf(readOffer(kept.offer))))
+    const r = await ask($, askInput(kept.id, pickerOf(kept.offer as never)))
     expect(r.deny).toContain(`Offer ${kept.id} was already answered: Dan chose ${FORMAT_1_CHOSE[kept.id as keyof typeof FORMAT_1_CHOSE]}.`)
     expect(w.asked).toEqual([])
     expect(w.logs).toEqual([])
   })
+
+// ---- What a new offer must satisfy is asked of no stored one ----
+
+// A zero width space, which the check of what Dan can read refuses in a new offer.
+const UNSEEN_RISK = `a stale figure${String.fromCodePoint(0x200b)} for up to ten minutes`
+
+test('an answered offer of format 1 holding text a new offer would be refused for still reads whole, and its picker is refused naming the answer Dan gave', KIT, async ($, on) => {
+  const kept = withPath(FORMAT_1_PICKED, 'offer.asked.risk', UNSEEN_RISK)
+  expect(offerProblem(kept.offer)).toContain('"asked.risk" would not reach Dan as written')
+  const stored = engine({ 'offer:f1picked': kept })
+  expect(await storedOffer(stored.$ as never, 'f1picked')).toEqual(kept)
+  const w = world($, on)
+  await start($, w)
+  w.store['offer:f1picked'] = JSON.parse(JSON.stringify(kept))
+  const r = await ask($, askInput('f1picked', pickerOf(kept.offer as never)))
+  expect(r.deny).toContain(`Offer f1picked was already answered: Dan chose ${FORMAT_1_CHOSE.f1picked}.`)
+  expect(w.asked).toHaveLength(0)
+  expect(w.logs).toHaveLength(0)
+})
+
+test('an offer of format 1 still waiting, holding text Dan could not read, is read from the store and its picker is refused before he is asked: that check is made on the picker, on the day it is asked', KIT, async ($, on) => {
+  const w = world($, on)
+  await start($, w)
+  await offered($)
+  const kept = withPath(w.store['offer:o1'], 'offer.asked.risk', UNSEEN_RISK)
+  w.store['offer:o1'] = kept
+  w.ctl.answer = 'Bigger (Recommended)'
+  const r = await ask($, askInput('o1', pickerOf(kept.offer as never)))
+  expect(r.deny).toContain('The question would not reach Dan as written')
+  expect(w.asked).toHaveLength(0)
+  expect(w.logs).toHaveLength(0)
+  expect(w.events().filter(l => l.kind === 'picker-refused').map(l => l.why)).toEqual(['unreadable'])
+  expect(kinds(w.decisions())).toEqual(['offered'])
+})
 
 test('a hook cut after Dan refused that there is no bigger version says the offer is closed with no pick, and gives no leave to build', async () => {
   const w = engine({ 'offer:o1': { v: 1, id: 'o1', state: 'declined', at: AT, session: 's1', headless: false, agent: null, offer: NONE, declined: { at: AT, session: 's1' } } })

@@ -7286,11 +7286,20 @@ change, claims, exemptions, results and reviews are later phases of the same mil
 - **A stored offer is read by the format that wrote it.** Every stored offer names its format in
   `v` (`STORED_FORMAT` in `hooks/offer.ts`), and `storedOffer` hands it to that format's reader
   and to no other. A record naming a format this version has no reader for, or naming none, is
-  the mod's own failure in words of its own, and none of its fields is judged. So a rule a later
-  phase adds to what an offer may hold is a new format with its own reader, and an offer Dan
-  already answered goes on reading with his answer. `tests/stored-format-1.ts` holds offers as
-  format 1 wrote them, written out by hand and read back under test, so a change that would
-  unread them fails there.
+  the mod's own failure in words of its own, and none of its fields is judged. A format's rules
+  are a module of their own, `hooks/offer-format-1.ts` for format 1: what each field may hold,
+  the two fixed lists of labels, and how an offer lies in the store with its answer. The module
+  imports nothing, and the reader `storedOffer` uses for format 1 is that module's own function
+  with nothing put around it, so no change made anywhere else can change how a format 1 offer is
+  read. What a new offer must satisfy is the current format's checks, reached through that same
+  module, so the rules have one copy. The one check that is no rule of a format is whether a
+  text would reach Dan as written (mod-kit's `shownFault`): the offer tool asks it of a new
+  offer, a stored offer is read without it, and the picker hook judges every picker again
+  before he is asked. Two things hold the format still. `tests/stored-format-1.ts` holds offers
+  as format 1 wrote them, written out by hand and read back under test, so a change that would
+  unread them fails there. `tests/test-bigger-is-better-format-frozen.sh`, at the repository's
+  root, holds the module to the text it shipped with and fails on any edit to it, saying that a
+  rule change is a new format. "How a later part is added" below says how one is added.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
@@ -7419,6 +7428,18 @@ edits as little as it can of anybody else's.
   handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
   switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
+- **A rule about what an offer may hold changes by adding a format, never by editing one.** A
+  phase that tightens a rule, adds a field or changes either list of labels does four things and
+  leaves `hooks/offer-format-1.ts` as it is. It adds `hooks/offer-format-2.ts`, a module that
+  imports nothing and carries the whole of the new format's rules, its own lists of labels
+  included. It adds that module's reader to `STORED_READERS` in `hooks/offer.ts`, under the
+  new number, beside format 1's. It points what a new offer is checked with (`read` in
+  `hooks/offer.ts`) and `STORED_FORMAT` at the new module. And it adds the new module to the
+  list in `tests/test-bigger-is-better-format-frozen.sh` with the digest of its text, in the
+  change that ships it, with a file of offers as the new format wrote them beside
+  `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from its
+  list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
+  anything but the module's own reader.
 
 Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
 2.1.334, with the engine naming the rule:
