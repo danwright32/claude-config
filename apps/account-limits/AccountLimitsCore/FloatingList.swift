@@ -65,19 +65,86 @@ public struct ListWindowState: Equatable, Sendable, Codable {
   public static let firstStart = ListWindowState(open: true, pinned: true, places: [:])
 }
 
+/// How much of the list the person can see, as its window reports it at the moment of a press.
+public enum ListSight: Equatable, Sendable, CaseIterable {
+  case notShowing
+  case whollyInView
+  case partlyCovered
+  case whollyCovered
+  case onAnotherDesktop
+}
+
+/// A window macOS lists above the list's own, as the window server describes it: where it is, its
+/// layer and how see-through it is. Never its name, its owner's name or what it shows.
+public struct WindowAbove: Equatable, Sendable {
+  /// In the window server's screen space, where y grows downward from the top of the main screen.
+  public let frame: CGRect
+  public let layer: Int
+  /// 0 is wholly see-through.
+  public let alpha: Double
+
+  public init(frame: CGRect, layer: Int, alpha: Double) {
+    self.frame = frame
+    self.layer = layer
+    self.alpha = alpha
+  }
+}
+
+public enum ListSightReading {
+  /// The Dock's layer. The Dock's window spans the screen and is mostly see-through, and the menu
+  /// bar sits above it, so nothing at this layer or higher counts as covering the list.
+  public static let dockLayer = 20
+
+  /// Whether a window above the list hides some of it.
+  public static func covers(_ window: WindowAbove, list: CGRect, listLayer: Int) -> Bool {
+    window.layer >= listLayer && window.layer < dockLayer && window.alpha > 0 && !window.frame.intersection(list).isEmpty
+  }
+
+  /// The list's sight from macOS's answers. `anyPartVisible` is the window server's own answer, false
+  /// when the list is wholly covered; `listFrame` is in the same space as the windows above, which
+  /// are read only when nothing earlier settles the answer.
+  public static func sight(
+    shown: Bool, onActiveSpace: Bool, anyPartVisible: Bool, listFrame: CGRect, listLayer: Int, above: () -> [WindowAbove]
+  ) -> ListSight {
+    guard shown else { return .notShowing }
+    guard onActiveSpace else { return .onAnotherDesktop }
+    guard anyPartVisible else { return .whollyCovered }
+    return above().contains { covers($0, list: listFrame, listLayer: listLayer) } ? .partlyCovered : .whollyInView
+  }
+}
+
 public enum ListWindowEvent: Equatable, Sendable {
-  /// A press on the menu bar item.
-  case itemPressed
+  /// A press on the menu bar item, with what the person could then see of the list.
+  case itemPressed(ListSight)
   case pinPressed
   /// The list was put somewhere while these screens were connected.
   case moved(topLeft: CGPoint, arrangement: String)
+}
+
+/// Whether a press on the menu bar item leaves the list open: it closes only a list the person can
+/// see all of, and every other press ends with the list open and in front.
+public func itemPressLeavesOpen(listOpen: Bool, sight: ListSight) -> Bool {
+  !(listOpen && sight == .whollyInView)
+}
+
+/// What a press asks of the list's window beyond what `sync` does for the open state.
+public enum ListWindowMove: Equatable, Sendable {
+  case none
+  case toFront
+  /// Off the screen and in again: macOS orders a window in on the desktop in use.
+  case ontoThisDesktop
+}
+
+public func itemPressMove(listOpen: Bool, sight: ListSight) -> ListWindowMove {
+  guard itemPressLeavesOpen(listOpen: listOpen, sight: sight), sight != .notShowing else { return .none }
+  return sight == .onAnotherDesktop ? .ontoThisDesktop : .toFront
 }
 
 /// A press on the menu bar item is the one thing that opens or closes the list.
 public func reduce(_ state: ListWindowState, _ event: ListWindowEvent) -> ListWindowState {
   var next = state
   switch event {
-  case .itemPressed: next.open.toggle()
+  case .itemPressed(let sight): next.open = itemPressLeavesOpen(listOpen: state.open, sight: sight)
   case .pinPressed: next.pinned.toggle()
   case .moved(let topLeft, let arrangement): next.places[arrangement] = .init(topLeft)
   }
@@ -274,6 +341,8 @@ public enum ListWindowStore {
 @MainActor
 public protocol ListWindowSurface: AnyObject {
   var isShown: Bool { get }
+  /// What the person can see of the list now.
+  var sight: ListSight { get }
   var topLeft: CGPoint { get }
   var size: CGSize { get }
   func apply(_ look: ListWindowLook)
@@ -337,8 +406,17 @@ public final class ListWindowDriver {
   }
 
   public func itemPressed() {
-    state = reduce(state, .itemPressed)
+    let sight = list.sight
+    let move = itemPressMove(listOpen: state.open, sight: sight)
+    state = reduce(state, .itemPressed(sight))
     sync()
+    switch move {
+    case .none: break
+    case .toFront: list.show()
+    case .ontoThisDesktop:
+      list.hide()
+      list.show()
+    }
   }
 
   public func pinPressed() {
@@ -494,6 +572,33 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
   }
 
   public var isShown: Bool { isVisible }
+
+  /// Read from macOS's own answers for this window. None of them asks for any permission. When the
+  /// windows above cannot be listed, none counts as covering the list, so a press closes it.
+  public var sight: ListSight {
+    // The window server's space has y growing downward from the top of the main screen.
+    let top = NSScreen.screens.first?.frame.maxY ?? frame.maxY
+    let listFrame = CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+    return ListSightReading.sight(
+      shown: isVisible, onActiveSpace: isOnActiveSpace, anyPartVisible: occlusionState.contains(.visible),
+      listFrame: listFrame, listLayer: level.rawValue
+    ) { windowsAbove() }
+  }
+
+  /// Each window macOS has on screen above this one: its frame, layer and alpha, nothing else.
+  private func windowsAbove() -> [WindowAbove] {
+    guard windowNumber > 0,
+      let windows = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, CGWindowID(windowNumber)) as? [[String: Any]]
+    else { return [] }
+    return windows.compactMap { window in
+      guard let layer = window[kCGWindowLayer as String] as? Int,
+        let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+        let frame = CGRect(dictionaryRepresentation: bounds)
+      else { return nil }
+      return WindowAbove(frame: frame, layer: layer, alpha: window[kCGWindowAlpha as String] as? Double ?? 1)
+    }
+  }
+
   public var topLeft: CGPoint { CGPoint(x: frame.minX, y: frame.maxY) }
   public var size: CGSize { frame.size }
 

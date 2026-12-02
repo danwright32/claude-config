@@ -14,6 +14,10 @@ import Testing
 @MainActor
 final class FakeList: ListWindowSurface {
   var isShown = false
+  /// What another window or another desktop hides of the list while it is shown. Showing the list
+  /// puts it in front, wholly in view.
+  var outOfSight: ListSight?
+  var sight: ListSight { isShown ? outOfSight ?? .whollyInView : .notShowing }
   var topLeft = CGPoint(x: -1, y: -1)
   var size = CGSize(width: 470, height: 300)
   private(set) var look: ListWindowLook?
@@ -33,7 +37,7 @@ final class FakeList: ListWindowSurface {
   func apply(_ look: ListWindowLook) { self.look = look }
   func fit() { asked.append("fit") }
   func move(topLeft: CGPoint) { self.topLeft = topLeft; asked.append("move") }
-  func show() { isShown = true; asked.append("show") }
+  func show() { isShown = true; outOfSight = nil; asked.append("show") }
   func hide() { isShown = false; asked.append("hide") }
   func forget() { asked = [] }
 }
@@ -272,8 +276,8 @@ final class Hand {
       for pinned in [true, false] {
         let state = ListWindowState(open: open, pinned: pinned, places: [:])
         for event in others { #expect(reduce(state, event).open == open, "\(event) with the list \(open ? "open" : "closed")") }
-        #expect(reduce(state, .itemPressed).open == !open)
-        #expect(reduce(state, .itemPressed).pinned == pinned)
+        #expect(reduce(state, .itemPressed(open ? .whollyInView : .notShowing)).open == !open)
+        for sight in ListSight.allCases { #expect(reduce(state, .itemPressed(sight)).pinned == pinned, "\(sight)") }
       }
     }
   }
@@ -522,6 +526,180 @@ final class Hand {
     #expect(worked == [control])
     #expect(panel.topLeft == start)
     #expect(!panel.isVisible)
+  }
+
+  // MARK: R71: a press closes the list only when all of it can be seen
+
+  @Test func aPressWhileTheOpenListIsCoveredByAnotherAppsWindowBringsItForwardInsteadOfClosingIt() {
+    let rig = Rig()
+    let driver = rig.launch()
+    #expect(rig.list.isShown && driver.state.open)
+    driver.pinPressed()
+    #expect(!driver.state.pinned)
+    // The list is open and ordered in, and another app's window now covers it.
+    rig.list.outOfSight = .whollyCovered
+    rig.list.forget()
+    rig.pressItem(driver)
+    #expect(rig.list.isShown, "a press on the item closed a list the person could not see")
+    #expect(driver.state.open, "a press on the item recorded a covered list as closed")
+    #expect(rig.list.asked.last == "show", "the covered list was not put in front: \(rig.list.asked)")
+    #expect(rig.list.sight == .whollyInView)
+    #expect(rig.item.looksPressed, "the list is open, so the item looks pressed")
+  }
+
+  @Test func aPressClosesTheListOnlyWhenAllOfItCanBeSeenAndOtherwisePutsItInFront() {
+    for pinned in [true, false] {
+      for sight in ListSight.allCases {
+        let rig = Rig()
+        let driver = rig.launch()
+        if !pinned { driver.pinPressed() }
+        if sight == .notShowing { rig.pressItem(driver) } else if sight != .whollyInView { rig.list.outOfSight = sight }
+        #expect(rig.list.sight == sight, "the stand in was not put in \(sight)")
+        rig.list.forget()
+        rig.pressItem(driver)
+        let what = "\(sight), pin \(pinned ? "on" : "off")"
+        #expect(driver.state.pinned == pinned, "\(what)")
+        if sight == .whollyInView {
+          #expect(!driver.state.open, "\(what): a list wholly in view was not closed")
+          #expect(rig.list.asked == ["hide"], "\(what): \(rig.list.asked)")
+          #expect(!rig.item.looksPressed, "\(what)")
+        } else {
+          #expect(driver.state.open, "\(what): the press left the list closed")
+          #expect(rig.list.sight == .whollyInView, "\(what): the list was not put in front")
+          #expect(rig.list.asked.last == "show", "\(what): \(rig.list.asked)")
+          #expect(rig.item.looksPressed, "\(what): the list is open, so the item looks pressed")
+          // Now all of it can be seen, so the next press closes it and the one after opens it.
+          rig.pressItem(driver)
+          #expect(!driver.state.open && !rig.list.isShown, "\(what): the next press did not close it")
+          rig.pressItem(driver)
+          #expect(driver.state.open && rig.list.sight == .whollyInView, "\(what): the press after did not open it")
+        }
+      }
+    }
+  }
+
+  @Test func aPressLeavesTheListOpenUnlessItWasOpenAndWhollyInView() {
+    for open in [true, false] {
+      for pinned in [true, false] {
+        for sight in ListSight.allCases {
+          let after = reduce(ListWindowState(open: open, pinned: pinned, places: [:]), .itemPressed(sight))
+          #expect(after.open == !(open && sight == .whollyInView), "\(open ? "open" : "closed"), pin \(pinned ? "on" : "off"), \(sight)")
+        }
+      }
+    }
+  }
+
+  @Test func aPressOnAListOnAnotherDesktopOrdersItInAgainAndACoveredOneOnlyComesToTheFront() {
+    let asked: [ListSight: [String]] = [
+      .onAnotherDesktop: ["hide", "show"], .partlyCovered: ["show"], .whollyCovered: ["show"],
+    ]
+    for (sight, expected) in asked {
+      let rig = Rig()
+      let driver = rig.launch()
+      driver.pinPressed()
+      rig.list.outOfSight = sight
+      rig.list.forget()
+      rig.pressItem(driver)
+      #expect(rig.list.asked == expected, "\(sight): \(rig.list.asked)")
+      #expect(driver.state.open && rig.list.sight == .whollyInView, "\(sight)")
+      #expect(rig.item.looksPressed, "\(sight)")
+    }
+  }
+
+  @Test func whatAPressAsksOfTheWindowIsAFunctionOfWhatCouldBeSeen() {
+    for open in [true, false] {
+      for sight in ListSight.allCases {
+        let expected: ListWindowMove =
+          switch sight {
+          case .notShowing: .none
+          case .whollyInView: open ? .none : .toFront
+          case .partlyCovered, .whollyCovered: .toFront
+          case .onAnotherDesktop: .ontoThisDesktop
+          }
+        #expect(itemPressMove(listOpen: open, sight: sight) == expected, "\(open ? "open" : "closed"), \(sight)")
+      }
+    }
+  }
+
+  @Test func aPressOnAListThatMacOSHidWhileItWasOpenShowsIt() {
+    let rig = Rig()
+    let driver = rig.launch()
+    rig.list.isShown = false
+    rig.pressItem(driver)
+    #expect(driver.state.open)
+    #expect(rig.list.sight == .whollyInView)
+  }
+
+  static let listFrame = CGRect(x: 954, y: 35, width: 470, height: 316)
+
+  @Test func aWindowAboveCoversTheListOnlyWhenItOverlapsItIsNotSeeThroughAndIsBelowTheDock() {
+    let frame = Self.listFrame
+    let cases: [(String, WindowAbove, listLayer: Int, covers: Bool)] = [
+      ("an ordinary window over part of it", .init(frame: CGRect(x: 1200, y: 200, width: 800, height: 600), layer: 0, alpha: 1), 0, true),
+      ("an ordinary window over all of it", .init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1), 0, true),
+      ("a floating window over an unpinned list", .init(frame: frame, layer: 3, alpha: 1), 0, true),
+      ("a half see-through window", .init(frame: frame, layer: 0, alpha: 0.5), 0, true),
+      ("a window above that does not overlap it", .init(frame: CGRect(x: 0, y: 35, width: 400, height: 300), layer: 0, alpha: 1), 0, false),
+      ("a window that only touches its edge", .init(frame: CGRect(x: 554, y: 35, width: 400, height: 300), layer: 0, alpha: 1), 0, false),
+      ("the Dock's window, the whole screen", .init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 20, alpha: 1), 0, false),
+      ("the menu bar", .init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 24, alpha: 1), 0, false),
+      ("a wholly see-through window", .init(frame: frame, layer: 0, alpha: 0), 0, false),
+      ("a window below the list's level", .init(frame: frame, layer: -1, alpha: 1), 0, false),
+      ("an ordinary window under a pinned list", .init(frame: frame, layer: 0, alpha: 1), 3, false),
+      ("a floating window over a pinned list", .init(frame: frame, layer: 3, alpha: 1), 3, true),
+    ]
+    for (what, window, listLayer, covers) in cases {
+      #expect(ListSightReading.covers(window, list: frame, listLayer: listLayer) == covers, "\(what)")
+    }
+  }
+
+  @Test func theListsSightIsReadFromMacOSsAnswersAndTheWindowsAboveOnlyWhenNeeded() {
+    let frame = Self.listFrame
+    let over = WindowAbove(frame: CGRect(x: 1200, y: 200, width: 800, height: 600), layer: 0, alpha: 1)
+    let harmless = [
+      WindowAbove(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), layer: 20, alpha: 1),
+      WindowAbove(frame: frame, layer: 0, alpha: 0),
+      WindowAbove(frame: CGRect(x: 0, y: 35, width: 400, height: 300), layer: 0, alpha: 1),
+    ]
+    var read = 0
+    func sight(shown: Bool = true, space: Bool = true, visible: Bool = true, layer: Int = 0, _ above: [WindowAbove] = []) -> ListSight {
+      ListSightReading.sight(shown: shown, onActiveSpace: space, anyPartVisible: visible, listFrame: frame, listLayer: layer) {
+        read += 1
+        return above
+      }
+    }
+    #expect(sight(shown: false, space: false, visible: false, [over]) == .notShowing)
+    #expect(sight(space: false, visible: false, [over]) == .onAnotherDesktop)
+    #expect(sight(visible: false, [over]) == .whollyCovered)
+    #expect(read == 0, "the windows above were read when macOS's own answer settled it")
+    #expect(sight(harmless + [over]) == .partlyCovered)
+    #expect(sight(harmless) == .whollyInView)
+    #expect(sight() == .whollyInView)
+    #expect(read == 3)
+  }
+
+  @Test func aPressOnAPinnedListInViewStillClosesIt() {
+    // With the pin on the list floats above other apps' windows, which therefore never cover it.
+    let underIt = WindowAbove(frame: Self.listFrame, layer: 0, alpha: 1)
+    let sight = ListSightReading.sight(shown: true, onActiveSpace: true, anyPartVisible: true, listFrame: Self.listFrame, listLayer: 3) { [underIt] }
+    #expect(sight == .whollyInView)
+    #expect(!reduce(.firstStart, .itemPressed(sight)).open)
+  }
+
+  @Test func aListThatWasNeverShownReadsAsNotShowing() {
+    #expect(FloatingListPanel().sight == .notShowing)
+  }
+
+  @Test func readingWhatCoversTheListNeverReadsAWindowsNameOrPictureOrAsksForPermission() throws {
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimitsCore/FloatingList.swift")
+    let source = try String(contentsOf: file, encoding: .utf8)
+    #expect(source.contains("CGWindowListCopyWindowInfo"), "the list's window does not read the windows above it")
+    for forbidden in [
+      "kCGWindowName", "kCGWindowOwnerName", "CGWindowListCreateImage", "ScreenCaptureKit", "SCShareableContent",
+      "CGPreflightScreenCaptureAccess", "CGRequestScreenCaptureAccess", "AXIsProcessTrusted",
+    ] {
+      #expect(!source.contains(forbidden), "the list's window uses \(forbidden)")
+    }
   }
 
   // MARK: R45, D34: closed stays closed
