@@ -5244,6 +5244,52 @@ resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `o
 git cannot work out the merge (it needs 2.38 or later), the whole push is judged as before, never
 none of it, and a refusal says main's changes were in it and why.
 
+A commit can also reach main under another commit id, and then no merge brings it: a branch cut
+from another branch that main took as one squash commit still holds that branch's commits, and so
+does a branch that copied one of main's commits (#3901). The diff was already right, because it is
+read against the main commit the push stands on, which holds those changes. The list of commit
+subjects was not: on 2026-11-27 a push was refused for a change named only by the nine subjects of
+a base branch main had squash merged that evening, after the same push had passed three minutes
+earlier. Every subject the gates listed before is still listed. Right under the list both gates now
+print a note, kept in `lib/push-changes.sh` (`PC_MESSAGES_NOTE`), and under the note a list of every
+path git reports as changed in the range the gate judges, from where the range starts to the tree
+the gate works out the push will deliver, a path that tree lacks marked deleted (`pc_paths`). The
+list is of what the gate read of the command before it ran, as the code shown is: a file the
+command writes and then adds is in neither, and `git commit <path>` or a `git revert` in the
+command is read as it was before there was a note. The range is the checked out branch's whatever
+the command pushes, so a push that deletes another branch changes none of the listed paths. So the
+list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and neither its name nor its heading
+says that the push changes each path. The note tells the judge how to read the
+subjects: they are context only, work a subject describes that is in none of the listed paths is
+treated as context and asked nothing, and every change in a listed path must be judged whatever a
+subject says. The note rests on that list and not on the code shown, because the code is cut at a
+size limit and the gates' other lists name only test and source files: a script or a deleted file
+past the cut is in the list of paths. The test gate's judge is told that such a path changed in
+the range and that its changes are not shown, and nothing about how to count it. The intent is
+that it judges what it is shown, as it did before there was a note. That is not measured: no real
+judge has read the wording, a stand in that reads it to the letter refuses two honest long pushes
+that pass with no note, and one that ignores every title allows five that the strictest reading
+with no note refuses (a fourth review, 2026-11-29; DESIGN.md has both). No note and no list are
+printed where the list cannot be built whole and true: git failed a listing, the list is over
+20,000 bytes (`PC_PATHS_MAX`), the tree the push delivers could not be worked out, the check of
+the list against the code read could not run, the command's `git add` could not be read (the
+whole working tree is then counted, so a listed path could be one the commit does not take), a
+path's own name ends in the words of one of the list's marks, or in those words and then only
+blanks or the closing quote git puts round a name it prints in quotes (its line would read as
+another path carrying that mark), the
+push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
+read the push as other paths than it delivers (a file a commit adds and the command's own commit
+removes again, or a working tree change that commit does not take). The
+judge then reads exactly what it read before there was a note, and the gate says so under a
+refusal, on its record's line, and in a visible line on a pass when the cause is a fault. A gate
+beside a library older than itself is such a fault too, though its record cannot say so. This
+change takes nothing out of what the judge was shown before it. What
+a local merge driver already kept out of the code shown, it still keeps out, and out of the list of
+paths (#3908). Leaving such subjects out was built first and taken out: whether main holds a commit
+can only be asked of the pusher's own repository, where a merge driver or a history built by hand
+answered for git and an own commit lost its subject. The note rests on the judge following it,
+which no test here can show, since the judge in the suites is a stand in.
+
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
 apart the same way (#3015), through the one answer every gate reads, `ps_merged_apart` in

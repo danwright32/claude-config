@@ -2983,6 +2983,114 @@ base's commits. Every doubt falls to the default branch, the range both gates re
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
 
+Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
+read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
+a commit the default branch already held under another id (a base branch main had squash merged),
+which is in no diff. Two designs were weighed and the first was built, reviewed and taken out.
+
+Leaving such subjects out needs something to say a commit is main's. A commit id cannot, because
+this repository squash merges. Content can, by asking `git merge-tree` whether merging the commit
+into main gives main's own tree back, and that was built. An independent review then showed the
+answer is the pusher's to move: a merge driver in local settings made git answer that main held an
+own, untested commit; an own commit added and then removed again adds nothing to main either; and a
+copy of main's commit lost its subject while the diff showed its file. The one rule that is certain
+(leave a subject out only when no file its commit touched is in the diff) left the push that was
+refused exactly as it was, since all nine stray commits touch files the branch's own work is in,
+which is what a branch stacked on another normally does.
+
+So no subject is left out for it, and this change takes nothing out of what the judge was shown
+before it. What a local merge driver already kept out of the code shown, it still keeps out, and
+out of the list of paths below too (claude-config#3908).
+
+The note (`PC_MESSAGES_NOTE` in `lib/push-changes.sh`, with a sentence or two of each gate's own)
+rests on a list and not on the code shown. It first said that what the push changes is "the files
+and the code shown below, and nothing else", and a second review showed that false wherever the
+code is cut at the size limit: the gates' own file lists name only test and source files that were
+added or changed, so a script, a template or a deleted file past the cut was named by its subject
+alone, and the note told the judge to disregard it. A cut is not rare: of 3,084 pushes the test gate
+had put to a judge on one Mac, up to 1,374 were long enough to be cut. So under the subjects each
+gate now prints every path git reports as changed in the range the gate judges (`pc_paths`), with
+what that whole range does to it: one listing from where the range starts to the tree the gate works
+out the push will deliver, the command's own commit included as far as the gate reads the command,
+with no pathspec and no exclude, a path that tree lacks marked deleted, a renamed file as its old
+path deleted and its new path, and a path no gate shows marked never shown. The note says the
+subjects are context only, that work a subject describes which is in none of the listed paths is
+treated as context and asked nothing, and that every change in a listed path must be judged
+whatever a subject says. The test gate adds three sentences, each a fact: a listed path may have
+none or only part of its changes shown; a path marked never shown, and the changes past the point
+where a heading says the code is cut, are not shown; and a listed path whose changes are not shown
+still changed in the range the gate judges. None of the three tells the judge what to do, but the
+shared sentence before them does ("must be judged"), and it applies to the paths those facts are
+about. The gate first told the judge to count such a path as a change with no test seen where it is
+code and no test shown is for it, and a third review's stand in judge then refused 3 of 8 honest
+long pushes the gate passed before there was a note (a migration, an email template and a release
+script past the cut). A note made to stop false requests for tests must not add them, so the intent
+is that the judge judges what it is shown, as it did with no note. That is the intent and it is not
+measured: no real judge has read this wording, and the stand in's readings pull both ways (a fourth
+review, 2026-11-29). A stand in that takes "must be judged" and "still changed" to the letter
+refuses two honest long pushes the gate passed before there was a note, a nightly job script and a
+migration past the cut. A stand in that ignores every title once a note is there allows five pushes
+that the strictest reading of the gate with no note refuses, each an own untested change past the
+cut, or in a file no gate shows, that only its subject names. The simplify gate, which shows source
+files only, adds that no finding is raised about code it is not shown.
+
+The list is of what the gate read, which is not always what the command then does. The gates read
+the command before it runs. A file the command itself writes and then adds is in neither the list
+nor the code shown, `git commit <path>` is read as taking the index too, and a `git revert` in the
+command is not read at all. In each the code shown to the judge is wrong the same way with no note,
+and the list names the same paths as that code. The range is also the checked out branch's whatever
+the command pushes: a push that deletes another branch, or pushes another branch only, changes none
+of the listed paths, and the gate with no note judges the same range there. So neither the list's
+name, nor its heading, nor any sentence of the note says of a listed path that this push changes
+it. The list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and the rest say git reports
+the path as changed in that range, which holds in all of these. The list was first named for the
+push, and a fifth review showed that name untrue on a push that deletes another branch. Telling
+those command shapes apart was not built, because each earlier reading of more of the command
+opened a new way to be wrong.
+
+Every sentence of the note and every line of the list has to be true whenever they are printed.
+Where that cannot be had, the gate prints no note and no list, and the judge's input is byte for
+byte what it was before there was a note. That is so when git failed a listing, when the list is
+longer than `PC_PATHS_MAX`, when the tree the push delivers cannot be worked out, when the
+command's `git add` could not be read (the gates then count the whole working tree in its place, so
+a listed path could be a new file the commit does not take), when the check of the list against the
+code read could not run (awk failing to start is a fault and is said as one, never recorded as the
+paths disagreeing), when a path's own name ends in the words of one of the list's marks (a mark
+follows its path with nothing between them, so a new file named `lib/zed.js (deleted)` would read
+as `lib/zed.js` removed; a fifth review made that line, and a seventh showed it must also hold for
+a name that goes on past those words only with what a reader of the line cannot tell from its end,
+blanks or the closing quote git puts round a name it prints in quotes; a name that holds a mark's
+words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in two more cases. One is a push holding a copy the test gate counted as
+tested (#2258): such a copy is never
+named to the judge, and a list without it is not every path. The other is a push the gates read as
+other paths than it delivers. The code is read in parts (the committed range, then the working tree
+against HEAD), so a file one commit adds and the command's own commit removes is shown as added and
+then removed while the push does nothing to it, and a working tree change the command's commit does
+not take is shown though the push does not carry it. A third review found the list marking a file
+deleted that an earlier commit removed and the command added back, because each path took the
+state of the last part that named it. The list is now the one listing, and it is printed only when
+every path any part names is in it and, for a command that commits first, each listed path is in
+the working tree exactly when the listing says the push keeps it.
+
+The bound is 20,000 bytes: a third of the 60,000 bytes of diff a gate shows at most, and above the
+longest list any of the last 3,000 commits on this repository's default branch would have made
+(measured 2026-11-28 and again 2026-11-29 with the marks the list prints, each commit a whole pull
+request: 100 bytes at the median, 1,819 at the 99th percentile, 13,972 at the longest, which changed
+126 paths). The bound does not keep the list the smaller part of what the judge reads. On a push
+with little code and many paths the list is most of it: measured on a small tested change beside 60
+lock files with paths of 200 bytes, with the note as it is worded now, the test gate's judge was
+handed 17,097 bytes, 15,157 of them the list, where it was handed 915 before there was a note. A
+judge that read the subjects with no note
+is said under a refusal, in a visible line on a pass when the reason is a fault (such as a failed
+listing, a delivered tree that could not be worked out, or a gate beside a library older than
+itself, which has no note to print), and on the record's line, except beside such an older library,
+whose record cannot carry it.
+
+No subject is marked as held by main: a mark would rest on the same question the review showed local
+settings can move, and a wrong mark on an own commit could lead a judge to discount code it is
+shown. What this rests on is the judge following the note, which is a rule in a prompt and not a
+check in code.
+
 ### What the thresholds measured
 
 Each is in its hook header with the date; the two that decided a design are here because they cut
