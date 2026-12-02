@@ -68,7 +68,7 @@ take_pid_lock(){   # $1 = lock file  $2 = seconds to wait
 # gone. Nothing when the last take read its holder, so a caller can always append it.
 pid_lock_unread_sentence(){
   [ -n "${PID_LOCK_UNREAD:-}" ] || return 0
-  printf 'Whether process %s, which holds it, is still running could not be told: kill -0 %s was refused rather than answered, so the lock was left with it. That is not the same as it having gone.' "$PID_LOCK_UNREAD" "$PID_LOCK_UNREAD"
+  printf 'Whether process %s, which holds it, is still running could not be told: %s, so the lock was left with it. That is not the same as it having gone.' "$PID_LOCK_UNREAD" "$(pid_unread_cause "$PID_LOCK_UNREAD")"
 }
 
 # Taking over a lock whose holder died is itself serialised. Two waiters can both read the same dead
@@ -115,6 +115,11 @@ pid_running(){   # $1 = a pid
   err="$( (LC_ALL=C; kill -0 "$1") 2>&1 )" && return 0
   case "$err" in *"No such process"*) return 1 ;; esac
   return 2
+}
+# Why pid_running answered could not tell, as a clause a sentence can carry. A caller without this
+# file defines its own, naming the missing file, since then no test was made at all.
+pid_unread_cause(){   # $1 = a pid
+  printf 'kill -0 %s was refused rather than answered' "$1"
 }
 
 # WHAT A PROCESS IS, WITH THREE ANSWERS, NEVER TWO (claude-config#3584, #3547, L10). A guard that

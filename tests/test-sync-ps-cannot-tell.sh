@@ -462,6 +462,18 @@ sync_lock_as notapid fixturehost
 out_sg="$(send_once)"
 check "#3601 (recovery) a sync lock whose pid file holds no number is still broken, and the send goes ahead" \
   "[ \"\$(cat '$SL/pid' 2>/dev/null)\" != notapid ] && ! line_has \"\$out_sg\" 'still holds'" "$out_sg"
+# Without lib/pid-lock.sh no process is tested at all, so a refusal that says kill -0 was refused
+# names a test that was never made, about a pid that may have gone. A copy of the script alone has
+# no payload beside it, and the fixture home has no lib either.
+mkdir -p "$WORK/nolib"; cp "$SCRIPT" "$WORK/nolib/claude-sync"
+perl -e 'exit 0' & SL_NL=$!; wait "$SL_NL"
+sync_lock_as "$SL_NL" fixturehost
+out_nl="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOSTNAME=fixturehost SYNC_LOCK_WAIT=0 \
+  SYNC_POLL_INTERVAL=0.05 bash "$WORK/nolib/claude-sync" send 2>&1 || true)"
+check "#3601 (fixture) with lib/pid-lock.sh missing, a sync lock naming a pid that has gone is kept" \
+  "[ \"\$(cat '$SL/pid' 2>/dev/null)\" = '$SL_NL' ]" "$out_nl"
+check "#3601 and the refusal names the missing library, never a kill -0 that was not run" \
+  "line_has \"\$out_nl\" \"held by process $SL_NL\" 'lib/pid-lock.sh' 'is missing' && ! line_has \"\$out_nl\" \"kill -0 $SL_NL was refused\"" "$out_nl"
 rm -rf "$SL"
 
 # ---- 7. status, when the process table cannot be read (claude-config#3601) ----
