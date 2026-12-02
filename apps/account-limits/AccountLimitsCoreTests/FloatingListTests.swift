@@ -45,7 +45,7 @@ final class FakeItem: MenuBarItemSurface {
 
 @MainActor
 final class Rig {
-  static let path = AppPaths(home: "/Users/someone", bundleID: "local.accountlimits.AccountLimits").listWindow
+  static let path = AppPaths(home: "/home", bundleID: "local.accountlimits.AccountLimits").listWindow
   static let laptop = ScreenArrangement([.init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))])
   static let withMonitor = ScreenArrangement(laptop.screens + [.init(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055))])
 
@@ -126,8 +126,8 @@ final class Rig {
   }
 
   @Test func theFileIsInThisMacsOwnFolderAndHoldsOnlyTheWindowsOwnFacts() throws {
-    let paths = AppPaths(home: "/Users/someone", bundleID: "local.accountlimits.AccountLimits")
-    #expect(paths.listWindow == "/Users/someone/Library/Application Support/local.accountlimits.AccountLimits/list-window.json")
+    let paths = AppPaths(home: "/home", bundleID: "local.accountlimits.AccountLimits")
+    #expect(paths.listWindow == "/home/Library/Application Support/local.accountlimits.AccountLimits/list-window.json")
     // Nothing the two Macs share is under the app's own folder: not the synced settings, not iCloud.
     for shared in ["/.claude", "/claude-config-sync", "/Mobile Documents", "/Library/Preferences"] {
       #expect(!paths.listWindow.contains(shared), "the file is under \(shared)")

@@ -10289,6 +10289,15 @@ never add it. Each launch writes one line to `login-item.log` beside it, and
 login and why not when it is not; a switch Dan turned off never fails the install. Nothing in this
 repository removes the app, so nothing removes its login item either.
 
+The app's list is a window that stays open (#4033). Only a press on the menu bar item opens or
+closes it; a press elsewhere or a key does not, and it never takes the keyboard. The pin at the end
+of its heading line keeps it above other apps' windows on every Space, and switched off leaves it an
+ordinary window others can cover. Whether the list is open, whether its pin is on and where it was
+last put for each arrangement of screens are kept in `list-window.json` in the same Application
+Support folder, so they are each Mac's own and the sync never carries them. With no such file the
+list starts open with its pin on, and a file the app cannot read starts it the same way and says
+why on standard error. The rules live in `AccountLimitsCore/FloatingList.swift`.
+
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
 the end of its turn when busy. When one delivery changes mod-kit and
