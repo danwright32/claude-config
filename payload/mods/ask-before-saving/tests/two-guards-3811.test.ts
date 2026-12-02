@@ -396,3 +396,71 @@ test('#3811: the index line a For good covers is not used up by a send another g
   // The cover is for the one line, once.
   expect(refusalOf(await call($, LINE))).toContain(ASKS)
 })
+
+// And for the answer to a run's own question: a command that only hands a memory file to a script,
+// which Dan answered Run it for. It is kept through another guard's hold by the same code, in the
+// words of a run.
+const RUN = { tool: 'Bash', command: 'python3 tools/rerank.py payload/LESSONS.md' }
+const RUN_NAMED = 'the command that hands ~/Apps/slate/payload/LESSONS.md to a script'
+// The run sent, refused with its question, and Dan answering Run it in the dialog.
+const runApproved = async ($: Caller, w: W) => {
+  const refused = refusalOf(await call($, RUN))
+  expect(refused).toContain('with the options Run it and Do not run it')
+  const id = /"source": "ask-before-saving:([^"]+)"/.exec(refused)?.[1]
+  if (!id) throw new Error(`no id in: ${refused}`)
+  w.ctl.answer = 'Run it'
+  await call($, {
+    tool: 'AskUserQuestion',
+    questions: [{ question: 'Run the lesson ranking on ~/Apps/slate/payload/LESSONS.md: it prints a table?', header: 'Run', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }],
+    metadata: { source: `ask-before-saving:${id}` },
+  })
+  expect(w.asked.length).toBe(1)
+}
+
+test('#3811: Run it is not used up by a send another guard holds, so the run goes once that guard is settled and Dan is asked once', withGuards, async ($, on) => {
+  const w = world($, on)
+  await runApproved($, w)
+  w.files['/above/holds'] = '1'
+  const held = await call($, RUN)
+  expect(refusalOf(held)).toBe(HELD)
+  expect(w.ran).toEqual([])
+  w.files['/above/decided'] = '1'
+  const again = await call($, RUN)
+  expect(refusalOf(again)).toBe('')
+  expect(w.ran).toEqual([RUN.command])
+  expect(contextOf(again)).toContain(`Ran ${RUN_NAMED}, as Dan answered Run it.`)
+  expect(w.asked.length).toBe(1)
+  // One answer, one run: the same command once more is asked about.
+  expect(refusalOf(await call($, RUN))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([RUN.command])
+  // At the hold Dan was told it did not run, and Claude that his answer stands, neither as a save.
+  expect(w.toasts.join('\n')).toContain(`The command that hands ~/Apps/slate/payload/LESSONS.md to a script did not run: `)
+  expect(w.toasts.join('\n')).not.toContain('ran and failed')
+  expect(contextOf(held)).toContain("Not run. Dan's Run it still stands until it lapses: send the same call again once what refused it is settled, and it runs without asking him.")
+  // The mod's own name aside, which Claude Code puts before the other guard's refusal.
+  expect([w.toasts.join('\n'), contextOf(held), contextOf(again)].join('\n')).not.toMatch(/(?<!before[- ])\bsav(e|ed|es|ing)\b/i)
+})
+
+test('#3811: a Run it kept through a hold ends ten minutes after Dan gave it, and one stopped by a guard that draws no blocked card is used up', withGuards, async ($, on) => {
+  const w = world($, on)
+  await runApproved($, w)
+  await w.clock.advance(4 * 60_000)
+  w.files['/above/holds'] = '1'
+  expect(refusalOf(await call($, RUN))).toBe(HELD)
+  w.files['/above/decided'] = '1'
+  await w.clock.advance(APPROVAL_MS - 4 * 60_000)
+  expect(refusalOf(await call($, RUN))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  const said = [w.toasts.join('\n'), w.notes.join('\n')].join('\n')
+  expect(said).not.toContain('unused')
+  expect(said).toContain(`The Run it you gave for running ${RUN_NAMED} lapsed after 10 minutes: Claude sent the command, but it was refused before it ran (`)
+  // A second answer, sent on and stopped above by a guard nothing vouches for: used up, as a failed command's is.
+  w.asked.length = 0
+  delete w.files['/above/decided']
+  await runApproved($, w)
+  w.files['/above/silent'] = '1'
+  expect(refusalOf(await call($, RUN))).toBe(HELD)
+  w.files['/above/decided'] = '1'
+  expect(refusalOf(await call($, RUN))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+})

@@ -11474,9 +11474,13 @@ changes, #1883), an inline python program whose text names every file it writes 
 files alone, never by paths its text only quotes (#830), any other program the reader read judged by
 what its own text and arguments name, a bare name placed in the folder it runs in, never by another
 command's heredoc data in the same call (#1155), a file handed to a script file as its argument
-(`python3 tool.py <a memory file>`) asked about as an Edit of it, the refusal saying it is handed to
-a script (#1592), and a target the words cannot name, such as a variable or a command's output, when
-the command mentions lasting memory anywhere; one in a command that mentions none goes through;
+(`python3 tool.py <a memory file>`) asked about, the refusal saying it is handed to a script (#1592;
+since #3811 a command that does nothing else with lasting memory is asked about as a run and never
+as a save: a question of its own with the answers Run it and Do not run it, Run it letting that one
+command through once within the same 10 minutes, with no For good and no Just this session for it,
+and a result that says Ran, not Saved), and a target the words cannot name, such as a variable or a
+command's output, when the command mentions lasting memory anywhere; one in a command that mentions
+none goes through;
 since #1241 a write through a variable the command opens by setting to one plain absolute folder (or
 one under home by an unquoted `~/`), names nowhere else and never runs text as shell code beside (no
 eval, source or `.`), is judged by where it lands, read by the guard itself and matched against
