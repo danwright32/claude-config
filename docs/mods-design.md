@@ -6253,9 +6253,11 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     so `git --config-env x.y=Z -c remote.o.url='ext::git merge x' fetch o` and the same before
     `-c remote.o.vcs=ext` run, where the one word `--config-env=x.y=Z` holds them, and so does
     `GIT_ALLOW_PROTOCOL=ext X='x[' git --config-env url.ext.insteadOf=X -c
-    remote.o.url='x[::%Gr.git] git merge x' fetch o`. The two word setting itself is read when
-    no setting follows it (with the address setting before it, that form is held). Main runs
-    each too. Recorded for an issue of its own.
+    remote.o.url='x[::%Gr.git] git merge x' fetch o`. The first two word setting itself is
+    read, with or without a setting after it (with the address setting before it, that form is
+    held); a second one is not. A plain move written after it runs too
+    (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
+    runs each too. Issue #4120 holds it.
   - a value the shell fills in where the text names no git: `eval "$CMD"`,
     `eval "$(cat cmd.txt)"`, `zsh -c "$CMD"`. Where the text does name git, a `$` in a command's
     first word is held (`eval 'g=git; $g merge x'`, `eval '${GIT:-git} merge x'`).
@@ -6355,14 +6357,19 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     git's manual and source the ext helper drops a first piece that begins `%G` or `%V` and
     runs what follows the bracket as its command; with no such piece (`x[::] git merge x`) it
     would ask for a program named `]`, and no such program exists on a Mac. With the
-    `url.ext` setting on the command itself, written with `-c`, with `--config-env=` as one
-    word, or with `--config-env` as two words and no setting after it, every such form whose
-    address holds the word git is held since fix round 6. Two are not: an address setting
-    written after a two word `--config-env` (no setting after that spelling is read, above), and
-    an address that spells the word with quotes inside it (`x[::%Gr.x] sh -c g"i"t% merge% x`),
-    which is a program holding no git as the rule reads it. Main runs each too. Before
-    that it ran: since the IPv6 rule with a zone of letters, and since fix round 5 with a zone
-    that holds a dash or a dot. Not run with real git. Main runs each too.
+    `url.ext` setting on the command itself, such a form is held since fix round 6 where the
+    address holds the word git and the guard reads both settings. It reads a setting written
+    with `-c`, or with `--config-env=` as one word, only where it stands before any
+    `--config-env` written with its value as two words, and of the two word spelling it reads
+    only the first setting (above). Three kinds run, as on main: the address setting written
+    after a two word `--config-env`; the `url.ext` setting written after one, however it is
+    written, where nothing else the guard reads on the command allows the ext transport
+    (`git -c remote.o.url='x[::%Gr.git] git merge x' --config-env x.y=Z -c
+    url.ext.insteadOf='x[' fetch o`); and an address that spells the word with quotes inside it
+    (`x[::%Gr.x] sh -c g"i"t% merge% x`), which is a program holding no git as the rule reads
+    it. Main runs every form of this item. On this branch before fix round 6 such a form ran
+    too: since the IPv6 rule with a zone of letters, and since fix round 5 with a zone that
+    holds a dash or a dot. Not run with real git.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
   alias there and would not be asked about.
 
