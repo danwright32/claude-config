@@ -208,6 +208,24 @@ esac
   || check "(words) the refusal says the holder has gone, what stops the takeover, and the command that removes that folder, never that another push held it" "out=$OUT"
 rmdir "$SLOT.break" 2>/dev/null; rm -f "$SLOT"
 
+# The folder left behind says nothing of the holder: one seen running is another push with or
+# without it, and is never said to have gone.
+echo "scanner lock: a holder seen running, with a takeover's folder left behind"
+printf '%s\n' "$$" > "$SLOT"; mkdir "$SLOT.break"; before="$(runs)"
+push
+[ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "$$" ] && [ -d "$SLOT.break" ] && [ "$(runs)" = "$before" ] \
+  && check "(decision) a scanner whose lock is held by a running process, with a takeover's folder left, is not started, both are left, and the push is refused" ok \
+  || check "(decision) a scanner whose lock is held by a running process, with a takeover's folder left, is not started, both are left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs), $before before, out=$OUT"
+line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+case "$line" in
+  *'another push held its lock for 1 second'*"rmdir $SLOT.break"*) said=1 ;;
+  *) said="" ;;
+esac
+[ -n "$said" ] && ! grep -q -E 'has gone|could not be told|was not taken in' <<< "$OUT" \
+  && check "(words) a holder seen running with a takeover's folder left is still another push holding the lock, never a process that has gone" ok \
+  || check "(words) a holder seen running with a takeover's folder left is still another push holding the lock, never a process that has gone" "out=$OUT"
+rmdir "$SLOT.break" 2>/dev/null; rm -f "$SLOT"
+
 echo "record lock: a holder that could not be read"
 if [ -z "$UNREAD" ]; then
   echo "SUITE-PART-UNMEASURED the record lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
