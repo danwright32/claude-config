@@ -11418,8 +11418,8 @@ parameter that may be empty counting as the word (`eval "$1git merge x"`, where 
 and in zsh a parameter whose name is ASCII letters, digits and underscores, with a flag before
 its name, or with a subscript that holds no `]`, modifiers written as a colon and letters, or a
 swap of text (`:s`, `:gs`) after it, where one character from Unicode's Basic Multilingual Plane
-parts the swap and it holds no line break, carriage return or Unicode line or paragraph
-separator: `eval "$=1git merge x"`, `eval "$1:lgit merge x"`, `eval "$x[1]:lgit merge x"`; the
+parts the swap with no backslash before it and the swap holds no line break, carriage return or
+Unicode line or paragraph separator: `eval "$=1git merge x"`, `eval "$1:lgit merge x"`, `eval "$x[1]:lgit merge x"`; the
 other spellings zsh takes as part of the parameter are not read, issue #4041), in an
 eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
 substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and

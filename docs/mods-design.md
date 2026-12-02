@@ -6013,8 +6013,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   modifiers, not all of them: a subscript that holds no `]` (`[1]`, `[1,2]`, `[(r)a]`), and
   modifiers that are each a colon and letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or
   a swap of text (`:s`, `:gs`) whose halves one character parts, any but one outside the Basic
-  Multilingual Plane, and which holds no line break, carriage return or Unicode line or
-  paragraph separator (the pattern's `.`) and may hold a blank. The sixth
+  Multilingual Plane, with no backslash before that character, and which holds no line break,
+  carriage return or Unicode line or paragraph separator (the pattern's `.`) and may hold a
+  blank. The sixth
   review found four kinds zsh also takes as part of the parameter that the two tests do not, 27
   of its 86 forms, each of which runs at main too and is left to issue #4041: a swap that quotes
   its delimiter with a backslash (`$1:s/a\/b/c/:lgit`), a subscript that holds brackets
@@ -6033,7 +6034,7 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   plane, U+2705 among them, is read), and a swap that holds a carriage return or a Unicode line
   or paragraph separator, none of which is a line break to zsh. zsh 5.9 printed `true` alone
   for an example of each, the paragraph separator in fix round 8. These are kinds found so far,
-  not a full list. Each runs where a letter of a modifier stands straight before the word
+  not a full list. Each runs where a letter or a digit of a modifier stands straight before the word
   (`:lgit`); with the word straight after a bracket or a delimiter instead, the text names git
   as written and the command is held, for the `$` in its first word. In a
   call's own text a name counts only with a subscript or a modifier after it, so `$digit`
@@ -6280,8 +6281,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `GIT_ALLOW_PROTOCOL=ext X='x[' git --config-env url.ext.insteadOf=X -c
     remote.o.url='x[::%Gr.git] git merge x' fetch o`. The first two word setting itself is
     read where no two word `--attr-source` stands before it, with or without a setting after it
-    (with the address setting before it, that form is held); a second one is not. A plain move written after it runs too
-    (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
+    (with the address setting before it, that form is held); a second one is not. A plain
+    move written after it runs too (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
     runs each too. Issue #4120 holds it.
   - `--attr-source` and its value written as two words (`git --attr-source HEAD merge x`),
     found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`, so it
@@ -6392,8 +6393,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     (`eval "$1:s/a/b<line break>c/:lgit merge x"`), `eval "$1:ggs/a/b/:lgit merge x"`, a name
     with a letter outside ASCII (`eval "$é:lgit merge x"`), and a swap parted by an emoji
     outside the Basic Multilingual Plane or holding a carriage return or a Unicode line or
-    paragraph separator. Each runs where a letter of a modifier stands straight before the
-    word; with the word straight after a bracket or a delimiter the command is held, for the
+    paragraph separator. Each runs where a letter or a digit of a modifier stands straight
+    before the word; with the word straight after a bracket or a delimiter the command is held, for the
     `$` in its first word. zsh takes each as part of the parameter (zsh's manual and source,
     and an example of each kind printed with zsh 5.9 by the seventh and eighth reviews and fix
     round 8), so with the value empty the word is git; none ran in a shell with git. Main runs
