@@ -2218,8 +2218,12 @@ A pid nobody holds is still said to be gone even under that sandbox, so an ordin
 recovered as before. `stop_suite_tree` read the suite with `ps -o stat=` and took an empty answer
 for an ended suite, so a `ps` that could not run skipped the KILL and left a bare `wait`. It now
 reads the suite with `suite_state`, three answers again: the grace runs its whole bounded time, the
-KILL is sent (the pid is this run's own child, not yet waited on, so it cannot belong to anything
-else), and the reap waits only on a suite seen to have ended. The loops that hold a suite to its
+KILL is sent, and the reap waits only on a suite seen to have ended. A child that has ended is
+collected by bash before any `wait`, which frees its number for reuse at once (measured on this Mac:
+`ps` shows nothing, `kill -0` says no such process, and `wait` still returns the code). So a suite
+this shell no longer lists as a running or stopped job (`jobs -rp`, `jobs -sp`) is taken as ended
+before anything is read of its number, and a signal goes only to a pid the shell has not collected.
+Plain `jobs -p` is not enough: inside a command substitution it goes on listing a job that is Done. The loops that hold a suite to its
 deadline, in the receive and in the send gate, went on only while `kill -0` of the suite succeeded,
 so a refused `kill -0` ended them at the first look and the suite was waited on with no deadline at
 all; they now end only on the shell's word that the suite has gone (`suite_child_running`). Status

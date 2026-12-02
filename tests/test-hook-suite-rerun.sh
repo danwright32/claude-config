@@ -31,6 +31,8 @@
 #      its deadline rather than waited on until it ends by itself (claude-config#3601).
 #  11. A suite that cannot be read and survives KILL is given up on at the reap's bound, never
 #      waited on until it ends by itself (claude-config#3601).
+#  12. A suite this run's shell has already collected is ended, whatever kill -0 says of its old
+#      number, and is never signalled by that number (claude-config#3601).
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, so
 # claude-sync touches nothing that belongs to the Mac (README "A fixture home touches nothing that
@@ -507,6 +509,21 @@ rr11_pid="$(cat "$RRT/suite.pid" 2>/dev/null)"
 [ -n "$rr11_pid" ] && kill -9 "$rr11_pid" 2>/dev/null
 rm -f "$RRT/outlived"
 echo pass > "$RRT/mode"
+
+# ---- 12. a suite this run has already collected is not signalled by its old number (claude-config#3601) ----
+# bash collects a background child that has ended before any wait, so its number is free again at
+# once. A reading that still says the number is there, or could not tell, is about whatever holds it
+# now. The stand in kill answers kill -0 of the suite's number as refused for as long as this pull
+# runs, as a number another account's process took over would be, and notes every other signal sent
+# to it. The suite passes at once; a deadline of 100000 seconds is a hundred looks, plenty for it to end.
+RR_REUSED_DEF='kill(){ local sp; sp="$(cat "$RR_SUITE_PID_FILE" 2>/dev/null)"; if [ -n "$sp" ] && [ "${!#}" = "$sp" ]; then if [ "${1:-}" = -0 ]; then echo "bash: kill: ($sp) - Operation not permitted" >&2; return 1; fi; echo "$*" >> "$RR_SIGNALS"; return 1; fi; builtin kill "$@"; }'
+rr_reused(){ eval "$RR_REUSED_DEF"; export -f kill; export RR_SUITE_PID_FILE="$RRT/suite.pid" RR_SIGNALS="$RRT/signals"; rr_pull 1 "$@"; }
+rm -f "$RRR/.hook-tests-rerun" "$RRT/suite.pid" "$RRT/signals"; rr_forge "$(date +%s)"; echo pass > "$RRT/mode"
+out12r="$(rr_reused SYNC_HOOK_TESTS_TIMEOUT=100000)"
+check "#3601 a suite that ended is taken as ended once this run has collected it, whatever kill -0 says of its number" \
+  "grep -q '^outcome=passed' '$RRR/.hook-tests' && ! line_has \"\$out12r\" 'still running after'" "$out12r"
+check "#3601 and no signal is sent to that number afterwards" \
+  "[ ! -s '$RRT/signals' ]" "$(cat "$RRT/signals" 2>/dev/null)"
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
 check "every record and claim this suite caused is inside the fixture clone" \

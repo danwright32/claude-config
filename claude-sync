@@ -11414,9 +11414,10 @@ suite_clock_stop_run(){   # $1 = pid of the suite already started, or nothing
 # with `ps -o stat=` alone and an empty answer taken for an ended suite, so a ps that could not run
 # ended the grace at its first look, skipped the KILL, and left the bare wait this exists to remove.
 # Now a suite that could not be read is never taken as ended: the grace runs its whole bounded time,
-# the KILL is sent, and the reap waits only on a suite seen to have ended. Signalling on "could not
-# tell" is safe here and only here, because the pid is this run's own child and has not been waited
-# on, so the number cannot yet belong to any other process.
+# the KILL is sent, and the reap waits only on a suite seen to have ended. bash collects a child that
+# has ended before any wait, so its number is free for reuse from then on; suite_state answers ended
+# for a pid this shell no longer lists as a job, so a signal sent on running or could not tell goes
+# only to a pid the shell has not collected, which is still the suite's.
 stop_suite_tree(){   # $1 = pid of the suite  [$2 = noclock: the clock has already failed]
   local pid="$1" t0="" now n st=0 rc=1 clock_failed=0
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
@@ -11438,7 +11439,7 @@ stop_suite_tree(){   # $1 = pid of the suite  [$2 = noclock: the clock has alrea
     done
     st=0; suite_state "$pid" || st=$?
     if [ "$st" -ne 1 ]; then
-      [ "$st" -eq 0 ] || echo "claude-sync: whether suite $pid had ended could not be read ($SUITE_STATE_WHY), so it was KILLed at the end of its grace rather than taken as ended." >&2
+      [ "$st" -eq 0 ] || echo "claude-sync: whether suite $pid had ended could not be read ($SUITE_STATE_WHY), so KILL was sent to it at the end of its grace rather than it being taken as ended." >&2
       kill -STOP "$pid" 2>/dev/null
       bash "$KILL_TREE_LIB" "$pid" 2>/dev/null
       kill -KILL "$pid" 2>/dev/null
@@ -11459,9 +11460,9 @@ stop_suite_tree(){   # $1 = pid of the suite  [$2 = noclock: the clock has alrea
   done
   if [ "$rc" -ne 0 ]; then
     if [ "$st" -eq 2 ]; then
-      echo "claude-sync: suite $pid was killed, and whether it has ended could not be read ($SUITE_STATE_WHY), so this run went on without waiting for it. That is not the same as it having ended." >&2
+      echo "claude-sync: suite $pid was sent KILL, and whether it has ended could not be read ($SUITE_STATE_WHY), so this run went on without waiting for it. That is not the same as it having ended." >&2
     else
-      echo "claude-sync: suite $pid was killed but had still not ended, so this run went on without waiting for it." >&2
+      echo "claude-sync: suite $pid was sent KILL but had still not ended, so this run went on without waiting for it." >&2
     fi
   fi
   [ "$clock_failed" -eq 0 ] || exit 1
@@ -11469,13 +11470,15 @@ stop_suite_tree(){   # $1 = pid of the suite  [$2 = noclock: the clock has alrea
 }
 
 # Has a suite this run started ended? Three answers: 0 it is running, 1 it has ended (a zombie, or
-# gone), 2 that could not be read, with SUITE_STATE_WHY saying what failed (claude-config#3601). ps
-# is asked first, because only ps tells a zombie from a running suite. When ps does not answer, the
-# shell's own word that the pid has gone settles it, since this run has not waited on it and so
-# nothing else can hold the number; anything else is could not tell, never ended.
+# gone), 2 that could not be read, with SUITE_STATE_WHY saying what failed (claude-config#3601). A pid
+# this shell no longer lists as a job has ended: bash collected it, and whatever holds the number now
+# is something else, so nothing read of the number is asked. Otherwise ps is asked first, because
+# only ps tells a zombie from a running suite. When ps does not answer, the shell's own word that the
+# pid has gone settles it; anything else is could not tell, never ended.
 suite_state(){   # $1 = the suite's pid
   local stat rc=0 alive=0
   SUITE_STATE_WHY=""
+  suite_is_our_job "$1" || return 1
   stat="$(ps -o stat= -p "$1" 2>/dev/null)" || rc=$?
   case "$stat" in
     Z*) return 1 ;;
@@ -11490,13 +11493,25 @@ suite_state(){   # $1 = the suite's pid
 }
 
 # Whether a loop holding a suite this run started to its deadline goes on. Only the shell's word that
-# the suite has gone ends it: a kill -0 refused rather than answered, as under a sandbox that refuses
+# the suite has gone ends it, that word being its job gone from this shell's list or kill -0 saying
+# there is no such process: a kill -0 refused rather than answered, as under a sandbox that refuses
 # signals, leaves the suite to its deadline, where it is stopped, instead of handing it to a wait
 # that has none (claude-config#3601).
 suite_child_running(){   # $1 = the suite's pid
   local alive=0
+  suite_is_our_job "$1" || return 1
   pid_running "$1" || alive=$?
   [ "$alive" -ne 1 ]
+}
+# Does this shell list the pid as a job still running or stopped? bash collects a background child
+# that has ended before any wait, and from then on lists it as Done, or not at all, and the number
+# can go to another process. Inside a command substitution a Done job stays in plain `jobs -p`,
+# which is why only the running and stopped lists are read. Asked of the shell that started the
+# suite.
+suite_is_our_job(){   # $1 = a pid this shell started with &
+  local j
+  for j in $(jobs -rp) $(jobs -sp); do [ "$j" = "$1" ] && return 0; done
+  return 1
 }
 
 # Is the last verdict a run the full suite slot kept from running (claude-config#2758)? Then the
