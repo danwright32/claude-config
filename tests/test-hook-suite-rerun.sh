@@ -787,12 +787,12 @@ check "#3601 status says of an empty record lock that no run holds it and the ne
 # The takeover of an empty lock must remove no lock a run holds, whatever other runs do between its
 # steps. Another run can do three things to this lock: let go of one it holds; take one that is not
 # there, which then appears already holding a number; and, as a takeover of its own, remove an empty
-# one while it holds the takeover folder. So the takeover is run with the next of those moves made,
-# or not, before each of its steps up to its own rm, in every combination, from a lock a run holds,
-# from an empty one, and from an empty one whose folder another takeover holds. Its rm is watched:
-# what it removes must be empty at that moment, and it must not run at all while another takeover
-# holds the folder. The steps are counted from the takeover as it is read, so the moves reach every
-# step it has, however many looks it takes.
+# one while it holds the takeover folder, after which a run may take it. So the takeover is run
+# with the next of those moves made, or not, before each of its steps up to its own rm, in every
+# combination, from a lock a run holds, from an empty one, and from an empty one whose folder
+# another takeover holds. Its rm is watched: what it removes must be empty at that moment, and it
+# must not run at all while another takeover holds the folder. The steps are counted from the
+# takeover as it is read, so the moves reach every step it has, however many looks it takes.
 rr14_fn="$(sed -n '/^hook_lock_is_empty_file(){/,/^}/p; /^hook_record_lock_drop_empty(){/,/^}/p' "$SCRIPT")"
 rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2 = held|empty|folder -> "bad" for each lock removed while it held a number, "unheld" for each rm run while another takeover held the folder
   (
@@ -824,9 +824,12 @@ rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2
       [ $(( (sched >> (n - 1)) & 1 )) -eq 1 ] || return 0
       if [ -s "$L" ]; then command rm -f "$L"; echo let-go >> "$RRT/sched.moves"
       elif [ ! -e "$L" ]; then printf '%s\n' "$$" > "$L"; echo taken >> "$RRT/sched.moves"
-      elif [ -e "$O" ]; then command rm -f "$L" "$O"; rmdir "$L.break"; echo removed-by-the-folder-holder >> "$RRT/sched.moves"
+      # A removal by another takeover frees the lock for a run, which can take it at once, so the
+      # two are made as one move: a takeover that lets go of its folder before its rm is caught
+      # only by both falling between two of its steps.
+      elif [ -e "$O" ]; then command rm -f "$L" "$O"; rmdir "$L.break"; printf '%s\n' "$$" > "$L"; echo removed-by-the-folder-holder >> "$RRT/sched.moves"
       # An empty lock under this takeover's own folder is one no other run may touch.
-      elif [ ! -d "$L.break" ]; then command rm -f "$L"; echo removed-by-a-takeover >> "$RRT/sched.moves"; fi
+      elif [ ! -d "$L.break" ]; then command rm -f "$L"; printf '%s\n' "$$" > "$L"; echo removed-by-a-takeover >> "$RRT/sched.moves"; fi
     }
     set -T
     trap rr14_move DEBUG
