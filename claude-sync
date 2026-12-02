@@ -11503,17 +11503,20 @@ suite_clock_stop_run(){   # $1 = pid of the suite already started, or nothing
 # clock fails during the grace, there is no grace: the suite is stopped outright, and a failed read
 # then ends the run once the suite is gone (claude-config#2778), as every other failed read does.
 #
-# Whether the suite has ended has three answers (claude-config#3601, suite_state below). It was read
-# with `ps -o stat=` alone and an empty answer taken for an ended suite, so a ps that could not run
-# ended the grace at its first look, skipped the KILL, and left the bare wait this exists to remove.
-# Now a suite that could not be read is never taken as ended: the grace runs its whole bounded time,
-# the KILL is sent, and the reap waits only on a suite seen to have ended. bash collects a child that
-# has ended before any wait, so its number is free for reuse from then on; suite_state answers ended
-# for a pid this shell no longer lists as a job, so a signal sent on running or could not tell goes
-# only to a pid the shell has not collected, which is still the suite's.
+# Whether the suite has ended has three answers (claude-config#3601, suite_state below), and a suite
+# that could not be read is never taken as ended, since a ps that could not run prints nothing just
+# as it does for a suite that has gone. So the grace runs its whole bounded time, the KILL is sent,
+# and the reap waits only on a suite seen to have ended.
+#
+# bash collects a child that has ended before any wait, and its number is free for reuse from then
+# on. So each group of signals here follows a look at this shell's job list that still found the
+# suite there: one on the way in, since a caller's last look comes before a read of the clock, and
+# suite_state's before the KILL. A suite the shell has collected is ended and is sent nothing. The
+# look and the signal are two steps, so a suite collected between them is not ruled out.
 stop_suite_tree(){   # $1 = pid of the suite  [$2 = noclock: the clock has already failed]
   local pid="$1" t0="" now n st=0 rc=1 clock_failed=0
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  if ! suite_is_our_job "$pid"; then wait "$pid" 2>/dev/null || true; return 0; fi
   if [ -f "$KILL_TREE_LIB" ]; then
     kill -STOP "$pid" 2>/dev/null
     bash "$KILL_TREE_LIB" "$pid" 2>/dev/null

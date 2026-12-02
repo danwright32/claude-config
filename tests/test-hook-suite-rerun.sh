@@ -113,6 +113,8 @@ case "\$(cat "$RRT/mode" 2>/dev/null)" in
   # A suite that does not end on TERM, bounded by its own count so a run that never KILLs it
   # still ends, and saying so in a file only a suite that was never KILLed writes (#3601).
   stubborn) trap '' TERM; n=0; while [ "\$n" -lt 150 ]; do sleep 0.1; n=\$(( n + 1 )); done; echo outlived >> "$RRT/outlived" ;;
+  # A suite that passes once a file appears, bounded by its own count.
+  held) n=0; while [ ! -e "$RRT/go" ] && [ "\$n" -lt 300 ]; do sleep 0.1; n=\$(( n + 1 )); done; echo "ALL 1 SUITES PASSED"; exit 0 ;;
   fail) echo "1 suite failed"; exit 1 ;;
   *) echo "ALL 1 SUITES PASSED"; exit 0 ;;
 esac
@@ -539,6 +541,28 @@ out12r="$(rr_reused SYNC_HOOK_TESTS_TIMEOUT=100000)"
 check "#3601 a suite that ended is taken as ended once this run has collected it, whatever kill -0 says of its number" \
   "grep -q '^outcome=passed' '$RRR/.hook-tests' && ! line_has \"\$out12r\" 'still running after'" "$out12r"
 check "#3601 and no signal is sent to that number afterwards" \
+  "[ ! -s '$RRT/signals' ]" "$(cat "$RRT/signals" 2>/dev/null)"
+# The stop itself looks before it signals: the loop's last look at the suite comes before a read of
+# the clock, and a suite can end and be collected during that read. The stand in clock answers its
+# first read at once; on the next it lets the suite end, waits until its number is free, and only
+# then answers a time past the deadline, so the stop is reached for a suite already collected.
+cat > "$RRT/clock-end" <<RRCLKEND
+#!/usr/bin/env bash
+if [ ! -e "$RRT/clock-end.started" ]; then : > "$RRT/clock-end.started"; echo 5000000; exit 0; fi
+n=0; while [ ! -s "$RRT/suite.pid" ] && [ "\$n" -lt 300 ]; do sleep 0.1; n=\$(( n + 1 )); done
+: > "$RRT/go"
+sp="\$(cat "$RRT/suite.pid" 2>/dev/null)"
+n=0; while [ -n "\$sp" ] && builtin kill -0 "\$sp" 2>/dev/null && [ "\$n" -lt 300 ]; do sleep 0.1; n=\$(( n + 1 )); done
+builtin kill -0 "\$sp" 2>/dev/null || : > "$RRT/clock-end.gone"
+echo 9000000
+RRCLKEND
+chmod +x "$RRT/clock-end"
+rm -f "$RRR/.hook-tests-rerun" "$RRT/suite.pid" "$RRT/signals" "$RRT/go" "$RRT/clock-end.started" "$RRT/clock-end.gone"
+rr_forge "$(date +%s)"; echo held > "$RRT/mode"
+out12s="$(rr_reused SYNC_TEST_SUITE_CLOCK="$RRT/clock-end")"; echo pass > "$RRT/mode"
+check "(fixture) the suite had ended, its number free, before the clock answered past the deadline, so the stop was reached" \
+  "[ -e '$RRT/clock-end.gone' ] && grep -q '^outcome=incomplete' '$RRR/.hook-tests'" "$out12s"
+check "#3601 a stop reached for a suite this run has already collected sends its old number nothing" \
   "[ ! -s '$RRT/signals' ]" "$(cat "$RRT/signals" 2>/dev/null)"
 
 # ---- 13. a claim that stays unread reaches the same give up, decided without the claim (claude-config#3601) ----
