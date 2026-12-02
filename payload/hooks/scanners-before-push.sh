@@ -1393,14 +1393,33 @@ _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it canno
 _sc_lock(){   # $1 = the lock file -> 0 once this push holds it
   take_pid_lock "$1" 5
 }
-# What a refusal adds when the take failed on a holder the shell could not read: the lock helper's
-# own sentence and the step that frees the lock, so a holder nobody saw running is never said to be
-# another push (claude-config#3601). Nothing when the holder was read. Only this gate takes these
-# locks, so the step asks whether the process is one.
+# What a refusal adds when the take failed and no push was seen holding the lock, so that such a
+# lock is never said to be another push's (claude-config#3601): what was found, and the step that
+# frees it. Nothing when the holder was seen running. Only this gate takes these locks, so the step
+# for a holder that could not be read asks whether the process is one. The lock is only read here,
+# never removed: which pushes are refused does not depend on these words.
 _sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed on it
-  [ -n "${PID_LOCK_UNREAD:-}" ] || return 0
-  printf '%s To free it, %s' \
-    "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "delete $1 (and $1.break if it is there)")"
+  local holder alive=0
+  if [ -n "${PID_LOCK_UNREAD:-}" ]; then
+    printf '%s To free it, %s' \
+      "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "delete $1 (and $1.break if it is there)")"
+    return 0
+  fi
+  [ -f "$1" ] || return 0
+  if [ ! -s "$1" ]; then
+    # lib/pid-lock.sh links the lock from a file that already holds the taker's number, so a push
+    # is never between making its lock and writing into it.
+    printf 'It is an empty file, which no push leaves there: a push'"'"'s lock holds its process number from the moment it exists. So no push holds it, and nothing takes it over. Remove it with  rm %s' "$1"
+    return 0
+  fi
+  holder="$(cat "$1" 2>/dev/null || true)"
+  case "$holder" in ''|*[!0-9]*) return 0 ;; esac
+  pid_running "$holder" || alive=$?
+  if [ "$alive" -eq 1 ] && [ -d "$1.break" ]; then
+    printf 'Process %s, which it names, has gone, and its lock could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a push stopped in the middle of one leaves it behind. If the next push says this again, remove that folder with  rmdir %s.break' \
+      "$holder" "$1" "$1"
+  fi
+  return 0
 }
 
 # Starts the run for an index, in its folder, and waits on it. Called with the slot's lock held.
@@ -1458,9 +1477,10 @@ _sc_claim(){   # $1 = run index   $2 = the runs in flight at once
   printf '%s' "$rd" > "$_sc_work/$1.dir"
   lock="$_sc_runs/$slot-pidlock"
   if ! _sc_lock "$lock"; then
-    # Another push is deciding about this very scanner right now, or the lock's holder could not be
-    # read. Nothing is started, so there is never a second copy, and the scanner is reported as not
-    # finished, which refuses this push. The mark holds what to say of a holder that was not read.
+    # Another push is deciding about this very scanner right now, or the lock could not be taken
+    # for another reason. Nothing is started, so there is never a second copy, and the scanner is
+    # reported as not finished, which refuses this push. The mark holds what to say when no push
+    # was seen holding the lock.
     _sc_lock_unread_words "$lock" > "$_sc_work/$1.busy"
     return 0
   fi
@@ -1953,9 +1973,10 @@ if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_p
       0)
         _sc_record_merge || _sc_record_why="$_sc_passed_file could not be read or written"
         rm -f "$_sc_record_dir/pidlock" ;;
-      1) if [ -n "${PID_LOCK_UNREAD:-}" ]; then
+      1) _sc_record_step="$(_sc_lock_unread_words "$_sc_record_dir/pidlock")"
+         if [ -n "$_sc_record_step" ]; then
            _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in 5 seconds"
-           _sc_record_step=" $(_sc_lock_unread_words "$_sc_record_dir/pidlock")."
+           _sc_record_step=" $_sc_record_step."
          else
            _sc_record_why="another push held its lock for 5 seconds; if this repeats, delete $_sc_record_dir/pidlock (and $_sc_record_dir/pidlock.break if it is there)"
          fi ;;

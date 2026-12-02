@@ -5,7 +5,9 @@
 # The gate takes a lock per scanner and one on its record of passes. A lock whose holder the shell
 # could not read is left with that holder (lib/pid-lock.sh), and a message may claim only what was
 # tested: of such a holder the gate says that whether it is running could not be told, and never
-# that another push held the lock. A holder seen running is still said to be another push.
+# that another push held the lock. The same holds for an empty lock file, and for a lock naming a
+# process that has gone whose takeover is stopped by a folder left behind: neither is another push.
+# A holder seen running is still said to be another push.
 #
 # Each case has a row for the decision (the exit code, the lock, whether the scanner ran) and a
 # separate row for the words, so a change to the words that moved a decision fails by name.
@@ -154,6 +156,42 @@ esac
   || check "(words) a holder seen running is still said to be another push holding the lock" "out=$OUT"
 rm -f "$SLOT"
 
+# Two locks no push was seen holding. Neither is another push, so neither may be said to be one.
+( exit 0 ) & GONE=$!
+wait "$GONE"
+
+echo "scanner lock: an empty file"
+: > "$SLOT"; before="$(runs)"
+push
+[ "$RC" -eq 2 ] && [ -f "$SLOT" ] && [ ! -s "$SLOT" ] && [ "$(runs)" = "$before" ] \
+  && check "(decision) a scanner whose lock is an empty file is not started, the lock is left, and the push is refused" ok \
+  || check "(decision) a scanner whose lock is an empty file is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs), $before before, out=$OUT"
+line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+case "$line" in
+  *"its lock, $SLOT, was not taken in 5 seconds"*'is an empty file'*'no push holds'*"rm $SLOT"*) said=1 ;;
+  *) said="" ;;
+esac
+[ -n "$said" ] && ! grep -q 'another push held its lock' <<< "$OUT" \
+  && check "(words) the refusal says the lock is an empty file no push holds, and the command that removes it, never that another push held it" ok \
+  || check "(words) the refusal says the lock is an empty file no push holds, and the command that removes it, never that another push held it" "out=$OUT"
+rm -f "$SLOT"
+
+echo "scanner lock: a holder that has gone, with a takeover's folder left behind"
+printf '%s\n' "$GONE" > "$SLOT"; mkdir "$SLOT.break"; before="$(runs)"
+push
+[ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "$GONE" ] && [ -d "$SLOT.break" ] && [ "$(runs)" = "$before" ] \
+  && check "(decision) a scanner whose lock names a process that has gone, with a takeover's folder left, is not started, both are left, and the push is refused" ok \
+  || check "(decision) a scanner whose lock names a process that has gone, with a takeover's folder left, is not started, both are left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs), $before before, out=$OUT"
+line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+case "$line" in
+  *"its lock, $SLOT, was not taken in 5 seconds"*"rocess $GONE, which it names, has gone"*"$SLOT.break is there"*"rmdir $SLOT.break"*) said=1 ;;
+  *) said="" ;;
+esac
+[ -n "$said" ] && ! grep -q 'another push held its lock' <<< "$OUT" \
+  && check "(words) the refusal says the holder has gone, what stops the takeover, and the command that removes that folder, never that another push held it" ok \
+  || check "(words) the refusal says the holder has gone, what stops the takeover, and the command that removes that folder, never that another push held it" "out=$OUT"
+rmdir "$SLOT.break" 2>/dev/null; rm -f "$SLOT"
+
 echo "record lock: a holder that could not be read"
 if [ -z "$UNREAD" ]; then
   echo "SUITE-PART-UNMEASURED the record lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
@@ -169,6 +207,30 @@ else
     || check "(words) the pass not remembered says whether the record lock's holder is running could not be told, why, the step and the lock" "$why out=$OUT"
   rm -f "$RECORD"
 fi
+
+echo "record lock: an empty file"
+: > "$RECORD"; before="$(runs)"
+push_stdout
+[ "$RC" -eq 0 ] && [ -f "$RECORD" ] && [ ! -s "$RECORD" ] && [ "$(( $(runs) - before ))" -eq 1 ] && [ -z "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
+  && check "(decision) with the record lock an empty file, the scanner runs, the push goes through, the lock is left and no pass is written" ok \
+  || check "(decision) with the record lock an empty file, the scanner runs, the push goes through, the lock is left and no pass is written" "exit=$RC lock holds '$(holds "$RECORD")' kappa runs=$(runs), $before before, record: $(cat "$STATE/$KEY"/*.txt 2>/dev/null | tr '\n' ';') out=$OUT"
+why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered, because its lock, .* was not taken in 5 seconds, so a retry runs them again[.] It is an empty file.*no push holds.* rm ')"
+[ -z "$why" ] && grep -q -F -- "$RECORD" <<< "$OUT" && ! grep -q 'another push held its lock' <<< "$OUT" \
+  && check "(words) the pass not remembered says the record lock is an empty file no push holds, and the command that removes it" ok \
+  || check "(words) the pass not remembered says the record lock is an empty file no push holds, and the command that removes it" "$why out=$OUT"
+rm -f "$RECORD"
+
+echo "record lock: a holder that has gone, with a takeover's folder left behind"
+printf '%s\n' "$GONE" > "$RECORD"; mkdir "$RECORD.break"; before="$(runs)"
+push_stdout
+[ "$RC" -eq 0 ] && [ "$(holds "$RECORD")" = "$GONE" ] && [ -d "$RECORD.break" ] && [ "$(( $(runs) - before ))" -eq 1 ] && [ -z "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
+  && check "(decision) with the record lock naming a process that has gone and a takeover's folder left, the scanner runs, the push goes through, both are left and no pass is written" ok \
+  || check "(decision) with the record lock naming a process that has gone and a takeover's folder left, the scanner runs, the push goes through, both are left and no pass is written" "exit=$RC lock holds '$(holds "$RECORD")' kappa runs=$(runs), $before before, record: $(cat "$STATE/$KEY"/*.txt 2>/dev/null | tr '\n' ';') out=$OUT"
+why="$(hook_notice_verdict "$OUT" "The scanners that passed were not remembered, because its lock, .* was not taken in 5 seconds, so a retry runs them again[.] Process $GONE, which it names, has gone.*[.]break is there.* rmdir ")"
+[ -z "$why" ] && grep -q -F -- "$RECORD.break" <<< "$OUT" && ! grep -q 'another push held its lock' <<< "$OUT" \
+  && check "(words) the pass not remembered says the record lock's holder has gone, what stops the takeover, and the command that removes that folder" ok \
+  || check "(words) the pass not remembered says the record lock's holder has gone, what stops the takeover, and the command that removes that folder" "$why out=$OUT"
+rmdir "$RECORD.break" 2>/dev/null; rm -f "$RECORD"
 
 echo "no lock held (the control)"
 before="$(runs)"
