@@ -400,7 +400,9 @@ public final class ListWindowDriver {
 /// dragged by any part of it, and still there when another app is the active one.
 public final class FloatingListPanel: NSPanel, ListWindowSurface {
   public init() {
-    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    var style: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
+    if ListWindowLook.closeControl { style.insert([.titled, .closable]) }
+    super.init(contentRect: .zero, styleMask: style, backing: .buffered, defer: true)
     isOpaque = false
     backgroundColor = .clear
     hasShadow = true
