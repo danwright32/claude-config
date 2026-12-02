@@ -1855,8 +1855,10 @@ test('#3990: an address in a setting that holds git is held beside what has git 
     "git -c url.next.insteadOf=x -c remote.o.url='git merge other-branch' status",
     "git -c url.ex.insteadOf=x -c remote.o.url='git merge other-branch' status",
     // GIT_ALLOW_PROTOCOL that lists no ext, the last of two that lists none, and one that lists
-    // ext beside an address that holds no git or beside no address setting.
+    // ext beside an address that holds no git or beside no address setting. git parts the list
+    // by colons only, so `file,ext` is one name and allows nothing.
     "GIT_ALLOW_PROTOCOL=file git -c remote.o.url='git merge other-branch' fetch o",
+    "GIT_ALLOW_PROTOCOL=file,ext git -c remote.o.url='git merge other-branch' fetch o",
     "GIT_ALLOW_PROTOCOL=next git -c remote.o.url='git merge other-branch' fetch o",
     "GIT_ALLOW_PROTOCOL= git -c remote.o.url='git merge other-branch' fetch o",
     "GIT_ALLOW_PROTOCOL=ext GIT_ALLOW_PROTOCOL=file git -c remote.o.url='git merge other-branch' fetch o",
