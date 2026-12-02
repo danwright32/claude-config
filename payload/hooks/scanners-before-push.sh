@@ -1390,8 +1390,21 @@ _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it canno
 # over. It is held only while the runs are looked at and one is started, which is milliseconds, so
 # five seconds is a deadline nobody waits out unless something is wrong, and then this push refuses
 # rather than starting a second copy.
+#
+# The deadline can be set by a test (L524), so a suite whose cases each wait it out does not spend
+# five seconds on every one. Like the poll delay above it is honoured only under the hooks' test
+# marker, which no real push carries, and only as a whole number above zero, so a real push always
+# waits five seconds. The refusals say the seconds that were waited.
+_sc_pidlock_wait=5
+if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+  case "${SCANNERS_PIDLOCK_WAIT_SECONDS:-}" in
+    ''|*[!0-9]*|0*) ;;
+    *) _sc_pidlock_wait="$SCANNERS_PIDLOCK_WAIT_SECONDS" ;;
+  esac
+fi
+_sc_pidlock_waited(){ if [ "$_sc_pidlock_wait" = 1 ]; then printf '1 second'; else printf '%s seconds' "$_sc_pidlock_wait"; fi; }
 _sc_lock(){   # $1 = the lock file -> 0 once this push holds it
-  take_pid_lock "$1" 5
+  take_pid_lock "$1" "$_sc_pidlock_wait"
 }
 # What a refusal adds when the take failed and no push was seen holding the lock, so that such a
 # lock is never said to be another push's (claude-config#3601): what was found, and the step that
@@ -1870,10 +1883,10 @@ while [ "$_sc_i" -le "$_sc_n" ]; do
     if [ -f "$_sc_work/$_sc_i.busy" ]; then
       _sc_lockname="$_sc_runs/$(_sc_slot "$_sc_i")-pidlock"
       if [ -s "$_sc_work/$_sc_i.busy" ]; then
-        unfinished="$unfinished    $_sc_label: its lock, $_sc_lockname, was not taken in 5 seconds while starting or reading it. $(cat "$_sc_work/$_sc_i.busy")
+        unfinished="$unfinished    $_sc_label: its lock, $_sc_lockname, was not taken in $(_sc_pidlock_waited) while starting or reading it. $(cat "$_sc_work/$_sc_i.busy")
 "
       else
-        unfinished="$unfinished    $_sc_label: another push held its lock for 5 seconds while starting or reading it; if this repeats, $(pid_lock_remove_words "$_sc_lockname")
+        unfinished="$unfinished    $_sc_label: another push held its lock for $(_sc_pidlock_waited) while starting or reading it; if this repeats, $(pid_lock_remove_words "$_sc_lockname")
 "
       fi
     elif [ -n "$_sc_detach" ]; then
@@ -1975,10 +1988,10 @@ if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_p
         rm -f "$_sc_record_dir/pidlock" ;;
       1) _sc_record_step="$(_sc_lock_unread_words "$_sc_record_dir/pidlock")"
          if [ -n "$_sc_record_step" ]; then
-           _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in 5 seconds"
+           _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in $(_sc_pidlock_waited)"
            _sc_record_step=" $_sc_record_step."
          else
-           _sc_record_why="another push held its lock for 5 seconds; if this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
+           _sc_record_why="another push held its lock for $(_sc_pidlock_waited); if this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
          fi ;;
       *) _sc_record_why="its lock could not be taken in $_sc_record_dir" ;;
     esac
