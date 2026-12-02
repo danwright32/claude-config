@@ -171,12 +171,13 @@ measured, read or counted) in place of `bigger`, and leave out `reason` and `rec
 Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Put no
 line break in any field. A line longer than that wraps onto a second row, and rows are what the
 guard counts. Two versions are 16 lines and every picker is held to 20 rows, so four of the lines
-may wrap once. This picker has two rows more, for the two facts Dan weighs most (his answer of
-2026-12-02): the second row of `ceilingBasis`, or of `basis` where there is no bigger version, and
-the second row of `reason` are not counted against the 20. So write the basis and the reason in
-full, up to two rows each, which is about 120 characters, and keep every other field to about 50
-characters, which is one row. The guard refuses an offer whose picker would run past 22 rows or
-1,500 characters, and names the fields that run past their rows.
+may wrap once. This picker may take at most 2 rows more, one each for the two facts Dan weighs
+most (his answer of 2026-12-02): the second row of `ceilingBasis`, or of `basis` where there is
+no bigger version, and the second row of `reason` are not counted against the 20. Neither row can
+go to any other line. So write the basis and the reason in full, up to two rows each, which is
+about 120 characters, and keep every other field to about 50 characters, which is one row. The
+guard refuses an offer whose picker would run past those rows, or past 1,500 characters, and
+names the fields that run past their rows.
 
 ### What gets refused
 
@@ -197,8 +198,8 @@ when answers are already filled in, or when a subagent sends it. Only the main s
 What Dan does next decides what is recorded:
 
 - He chooses a version: that is the pick, written with which version you recommended.
-- He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked. Look
-  again and make a new offer.
+- He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked, the
+  offer is closed and nothing is built on it. Look again and make a new offer.
 - He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
 - The dialog closes by itself or comes back empty: nothing is recorded. Ask again when he is back.
 

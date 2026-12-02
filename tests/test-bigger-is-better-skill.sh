@@ -11,8 +11,10 @@
 #   - "Making an offer" names every field of the tool's schema, and writes as code no word that is
 #     not a field, a listed value or a tool, so it cannot tell a session to send a field the tool
 #     refuses.
-#   - The limits it gives for the picker (columns, rows, characters) are the shared check's own
-#     numbers, read from the mod's copy of it.
+#   - The limits it gives for the picker (columns, rows, characters) are the code's own numbers,
+#     read from the mod and its copy of the shared check: it gives the rows every picker is held to
+#     and the rows more this one may take, and no count of rows the code does not hold. The numbers
+#     are held, never the sentence they stand in.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -113,15 +115,19 @@ const making = to === -1 ? '' : skill.slice(from, to)
 }
 {
   n++
-  const most = K.MAX_QUESTION_ROWS + K.MAX_SPARE_ROWS
-  const wants = [`${K.QUESTION_COLUMNS} columns`, `past ${most} rows`, `${K.MAX_QUESTION.toLocaleString('en-US')} characters`, `${K.MAX_QUESTION_ROWS} rows`]
+  // The rows are held as numbers, in whatever sentence gives them: every count of rows the section
+  // writes in figures is one the code holds, and the two that bound a picker are both there.
+  const held = { 'every picker': K.MAX_QUESTION_ROWS, 'more for this picker': K.MAX_SPARE_ROWS, 'the window': O.WINDOW_ROWS }
+  const numbers = Object.values(held)
+  const given = [...making.matchAll(/\b(\d+) (?:more )?rows?\b/g)].map(m => Number(m[1]))
+  const wants = [`${K.QUESTION_COLUMNS} columns`, `${K.MAX_QUESTION.toLocaleString('en-US')} characters`]
   const missing = wants.filter(w => !making.includes(w))
-  const limits = [...making.matchAll(/past (\d+) rows/g)].map(m => Number(m[1]))
-  const wrong = limits.filter(x => x !== most)
+  const ungiven = [K.MAX_QUESTION_ROWS, K.MAX_SPARE_ROWS].filter(x => !given.includes(x))
+  const unheld = [...new Set(given.filter(x => !numbers.includes(x)))]
   say(
     "the skill gives the picker's limits as the code holds them",
-    making !== '' && missing.length === 0 && wrong.length === 0,
-    `the picker may be ${most} rows (${K.MAX_QUESTION_ROWS} and ${K.MAX_SPARE_ROWS} more) of ${K.QUESTION_COLUMNS} columns and ${K.MAX_QUESTION} characters; the skill lacks ${JSON.stringify(missing)} and gives as the limit ${JSON.stringify(limits)} rows`,
+    making !== '' && numbers.every(x => Number.isInteger(x) && x > 0) && missing.length === 0 && ungiven.length === 0 && unheld.length === 0,
+    `the code holds, in rows, ${JSON.stringify(held)}, with ${K.QUESTION_COLUMNS} columns and ${K.MAX_QUESTION} characters; the skill lacks ${JSON.stringify(missing)}, gives no count of ${JSON.stringify(ungiven)} rows in figures, and gives ${JSON.stringify(unheld)} rows, which the code holds as no limit`,
   )
 }
 console.log(`DONE\t${n}`)
