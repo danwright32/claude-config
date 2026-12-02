@@ -308,11 +308,83 @@ struct Broken: CustomTestStringConvertible, Sendable {
       #expect(picture.pixelsWide == 860, "\(id)")
       #expect(picture.pixelsHigh == 900, "\(id)")
       #expect(picture.colorAt(x: 430, y: 0)?.alphaComponent == 1, "\(id) is not drawn from the top")
-      #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
+      // The two frames that end in the Settings window stand it on the picture's foot.
+      if ["f25", "f26"].contains(id) {
+        #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 1, "\(id) does not reach the picture's foot")
+      } else {
+        #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
+      }
     }
     // Every list frame, and the Settings window's own frame, in the design's order.
     #expect(built == design.frameIDs.filter { id in id == "f19" || listFrames.contains { $0.id == id } })
     #expect(built.count == listFrames.count + 1)
+  }
+
+  /// A length one rule of the design's own stylesheet sets, as `.winwrap { padding-left: 162px; }`
+  /// sets 162. The rule is the one that starts a line of the stylesheet with exactly this selector.
+  func designLength(_ selector: String, _ property: String) throws -> CGFloat {
+    let html = try String(contentsOf: SettledDesign.url, encoding: .utf8)
+    let rule = try #require(html.range(of: "\\n\(selector) {"), "the design's stylesheet has no \(selector) rule")
+    let close = try #require(html.range(of: "}", range: rule.upperBound..<html.endIndex))
+    let body = html[rule.upperBound..<close.lowerBound]
+    let pattern = try Regex("(?:^|[;\\s])\(property):\\s*([0-9.]+)px")
+    let value = body.firstMatch(of: pattern)?.output[1].substring.flatMap { Double(String($0)) }
+    return CGFloat(try #require(value, "\(selector) sets no length for \(property)"))
+  }
+
+  /// The app's picture of a frame, drawn by the score's own helper at the design picture's size.
+  func appPicture(_ id: String) throws -> Picture {
+    let size = try #require(design.frameSizes[id], "the design states no size for \(id)")
+    let view = try #require(DesignScoreAdapter.picture(of: designFrameBuilds[id], facts: fixture.facts(for: id)), "\(id) has no picture of the build")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("design-score-adapter-\(UUID().uuidString)-\(id).png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try DesignScoreCapture.render(view, width: Int(size.width), height: Int(size.height), to: file)
+    return try Picture.read(file)
+  }
+
+  /// Where the dark Settings window's body is in a picture drawn one pixel a point: the columns with
+  /// at least 100 pixels of the window's own color, and down the fullest of them, the longest unbroken
+  /// run of that color. The bottom rows of the body sit a level darker, so a color within 2 counts.
+  func windowBody(in picture: Picture) -> (minX: Int, maxX: Int, minY: Int, maxY: Int)? {
+    let color = Palette.of(.dark).window
+    let want = [color.red, color.green, color.blue].map { Int(($0 * 255).rounded()) }
+    func isWindow(_ x: Int, _ y: Int) -> Bool {
+      let at = (y * picture.width + x) * 4
+      return (0..<3).allSatisfy { abs(Int(picture.pixels[at + $0]) - want[$0]) <= 2 } && picture.pixels[at + 3] == 255
+    }
+    let counts = (0..<picture.width).map { x in (0..<picture.height).filter { isWindow(x, $0) }.count }
+    guard let fullest = counts.indices.max(by: { counts[$0] < counts[$1] }), counts[fullest] >= 100 else { return nil }
+    var minX = fullest, maxX = fullest
+    while minX > 0, counts[minX - 1] >= 100 { minX -= 1 }
+    while maxX < picture.width - 1, counts[maxX + 1] >= 100 { maxX += 1 }
+    var best = (start: 0, end: -1), start: Int?
+    for y in 0...picture.height {
+      if y < picture.height, isWindow(fullest, y) {
+        if start == nil { start = y }
+      } else if let began = start {
+        if y - 1 - began > best.end - best.start { best = (began, y - 1) }
+        start = nil
+      }
+    }
+    return (minX, maxX, best.start, best.end)
+  }
+
+  // The design's frames about a hidden account draw the Settings window as their last block: at the
+  // window wrap's left padding, its foot the frame's own bottom padding above the frame's foot. The
+  // app's pictures of them hold the app's real window there, as wide as the design's window and as
+  // tall as the app's own window in the Settings frame.
+  @Test(arguments: ["f25", "f26"])
+  func theHiddenAccountFramesHoldTheSettingsWindowWhereTheDesignsFramePutsIt(id: String) throws {
+    let height = try #require(design.frameSizes[id]?.height)
+    let border = try designLength(".win", "border")
+    let place = (left: try designLength(".winwrap", "padding-left"), foot: height - (try designLength(".desk9", "padding-bottom")))
+    let alone = try #require(windowBody(in: try appPicture("f19")), "the app's Settings frame holds no dark window")
+
+    let body = try #require(windowBody(in: try appPicture(id)), "\(id): the app's picture holds no Settings window")
+    #expect(CGFloat(body.minX) == place.left + border, "\(id): the window's body starts at \(body.minX)")
+    #expect(CGFloat(body.maxX - body.minX + 1) == (try designLength(".win", "width")), "\(id): the window's body is \(body.maxX - body.minX + 1) wide")
+    #expect(CGFloat(body.maxY + 1) + border == place.foot, "\(id): the window's foot is at \(CGFloat(body.maxY + 1) + border), and the design's at \(place.foot)")
+    #expect(body.maxY - body.minY == alone.maxY - alone.minY, "\(id): the window's body is \(body.maxY - body.minY + 1) tall, and in the Settings frame \(alone.maxY - alone.minY + 1)")
   }
 
   @Test func aFrameTheTableDoesNotKnowStopsTheCaptureAndLeavesItAsItWas() throws {

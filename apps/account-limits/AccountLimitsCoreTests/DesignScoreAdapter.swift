@@ -108,6 +108,8 @@ struct SettledDesign {
 
   let decisions: [Decision]
   let frameIDs: [String]
+  /// Each frame's size as the design file states it, which is the size of the design's picture.
+  let frameSizes: [String: CGSize]
   let exceptions: [Exception]
 
   /// The frames an exception skips whole, whose pictures the score never compares.
@@ -119,13 +121,19 @@ struct SettledDesign {
     let html = try String(contentsOf: url, encoding: .utf8)
     struct Map: Decodable { let decisions: [Decision] }
     struct Frames: Decodable {
-      struct Frame: Decodable { let id: String }
+      struct Frame: Decodable {
+        let id: String
+        let width: Double
+        let height: Double
+      }
       let frames: [Frame]
     }
     struct Exceptions: Decodable { let exceptions: [Exception] }
+    let frames = try JSONDecoder().decode(Frames.self, from: block("design-frames", in: html)).frames
     return SettledDesign(
       decisions: try JSONDecoder().decode(Map.self, from: block("decision-map", in: html)).decisions,
-      frameIDs: try JSONDecoder().decode(Frames.self, from: block("design-frames", in: html)).frames.map(\.id),
+      frameIDs: frames.map(\.id),
+      frameSizes: Dictionary(frames.map { ($0.id, CGSize(width: $0.width, height: $0.height)) }, uniquingKeysWith: { first, _ in first }),
       exceptions: try JSONDecoder().decode(Exceptions.self, from: block("design-exceptions", in: html)).exceptions)
   }
 
@@ -228,10 +236,7 @@ enum DesignScoreAdapter {
       guard let id = frame["id"] as? String else { throw DesignScoreAdapterError.unreadable("a frame has no id") }
       guard let build = designFrameBuilds[id] else { throw DesignScoreAdapterError.unknownFrame(id) }
       let facts = try fixture.facts(for: id)
-      if case .list(_, let theme) = build, let model = facts.model {
-        models[id] = AnyView(DesignFrameView(fractions: model.menuBar, list: FullListView(model: model, theme: theme)))
-      }
-      if case .settings = build, let settings = facts.settings { models[id] = AnyView(DesignSettingsFrameView(model: settings)) }
+      if let picture = picture(of: build, facts: facts) { models[id] = picture }
       found[id] = checks(on: facts, of: design)
       ids.append(id)
     }
@@ -246,12 +251,7 @@ enum DesignScoreAdapter {
         build: "FullListView",
         commit: ProcessInfo.processInfo.environment["DESIGN_SCORE_COMMIT"] ?? capture["commit"] as? String,
         dirty: ProcessInfo.processInfo.environment["DESIGN_SCORE_DIRTY"].map { $0 == "1" } ?? capture["dirty"] as? Bool,
-        view: { id in
-          guard let drawn = models[id] else { return AnyView(EmptyView()) }
-          // The design draws its frame from the top of the page, so the app's is put there too.
-          // Whatever the design's picture holds below the frame is left undrawn here.
-          return AnyView(drawn.frame(maxHeight: .infinity, alignment: .top))
-        },
+        view: { models[$0] ?? AnyView(EmptyView()) },
         checks: { found[$0] ?? [] })
       try putBack(ids: ids, frames: frames, found: found, at: captureURL)
     } catch {
@@ -259,6 +259,27 @@ enum DesignScoreAdapter {
       try original.write(to: captureURL, options: .atomic)
       throw error
     }
+  }
+
+  /// The app's picture of a frame as the score draws it at the design picture's size, or nil for a
+  /// frame with no picture of the build.
+  static func picture(of build: FrameBuild?, facts: FrameFacts) -> AnyView? {
+    let drawn: AnyView
+    switch build {
+    case .list(_, let theme)?:
+      guard let model = facts.model else { return nil }
+      // A list frame the fixture gives a Settings window to holds it too, in the list's theme.
+      drawn = AnyView(DesignFrameView(fractions: model.menuBar, list: FullListView(model: model, theme: theme), settings: facts.settings, theme: theme))
+    case .settings?:
+      guard let settings = facts.settings else { return nil }
+      drawn = AnyView(DesignSettingsFrameView(model: settings))
+    case .notBuilt?, .pictureExcepted?, nil:
+      return nil
+    }
+    // The design draws its frame from the top of the page, so the app's is put there too.
+    // Whatever the design's picture holds below the frame is left undrawn here, unless the frame
+    // ends in the Settings window, which takes all the picture's height to stand on its foot.
+    return AnyView(drawn.frame(maxHeight: .infinity, alignment: .top))
   }
 
   /// Writes the capture with every frame in its place: the helper's for a built frame, a record that
