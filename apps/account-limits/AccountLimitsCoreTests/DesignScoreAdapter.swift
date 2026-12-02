@@ -34,8 +34,38 @@ let designFrameBuilds: [String: FrameBuild] = {
   all["f19"] = .notBuilt(what: "the Lookups window", issue: buttonsIssue)
   // macOS draws a notification's banner, so the app has no picture of this frame to give.
   all["f20"] = .pictureExcepted
+  // These two show the list beside another app's window, which the app cannot draw.
+  for id in windowFrames.keys { all[id] = .pictureExcepted }
   return all
 }()
+
+/// The frames that show the list as a window among another app's, each with whether its pin is on.
+/// Both draw the fixture's ordinary day in the dark theme.
+let windowFrames: [String: Bool] = ["f22": true, "f23": false]
+let windowFramesScenario = "normal"
+
+/// What the app decides for a list's window with its pin on or off, from the app's own rules.
+func windowFacts(pinned: Bool, theme: Theme, columnLabels: Bool) throws -> WindowFacts {
+  let events: [(String, ListWindowEvent)] = [
+    ("a press on the menu bar item", .itemPressed), ("a press on the pin", .pinPressed),
+    ("a drag of the list", .moved(topLeft: CGPoint(x: 300, y: 500), arrangement: "screens")),
+  ]
+  let open = ListWindowState(open: true, pinned: pinned, places: ["screens": .init(CGPoint(x: 40, y: 700))])
+  let closed = reduce(open, .itemPressed)
+  let switched = reduce(open, .pinPressed)
+  // A restart: what was kept is written, and read as a new launch reads it.
+  let files = FakeFiles()
+  try ListWindowStore.save(closed, files: files, path: "list-window.json")
+  return WindowFacts(
+    pinned: pinned, theme: theme, pin: .of(pinned: pinned, palette: .of(theme)),
+    pinFrame: PinLook.frame(listWidth: ListMetrics.width), listWidth: ListMetrics.width,
+    headingTall: ListMetrics.firstLine(columnLabels: columnLabels) - ListMetrics.topInset, lastLabelInset: ListMetrics.lastLabelInset,
+    look: .of(pinned: pinned), overFullScreenApps: ListWindowLook.overFullScreenApps, closeControl: ListWindowLook.closeControl,
+    closedBy: events.filter { !reduce(open, $0.1).open }.map(\.0), openedBy: events.filter { reduce(closed, $0.1).open }.map(\.0),
+    openAfterPin: switched.open, samePlaceAfterPin: switched.places == open.places,
+    closedAfterRestart: !ListWindowStore.load(files: files, path: "list-window.json").state.open,
+    itemPressedWhileOpen: menuBarItemLooksPressed(listOpen: true), itemPressedWhileClosed: menuBarItemLooksPressed(listOpen: false))
+}
 
 enum DesignScoreAdapterError: Error, CustomStringConvertible {
   case unreadable(String)
@@ -128,9 +158,15 @@ extension DesignFixture {
   /// What the app decided for a design frame.
   func facts(for frame: String) throws -> FrameFacts {
     var facts = FrameFacts(frame: frame)
-    if case .list(let scenario, _)? = designFrameBuilds[frame] {
-      facts.model = try listModel(scenario)
-      facts.accounts = scenarios[scenario]?.accounts?.map(\.name) ?? []
+    // Every list the design draws has its pin on, but the one frame that shows it switched off.
+    var shown: (scenario: String, theme: Theme, pinned: Bool)?
+    if case .list(let scenario, let theme)? = designFrameBuilds[frame] { shown = (scenario, theme, true) }
+    if let pinned = windowFrames[frame] { shown = (windowFramesScenario, .dark, pinned) }
+    if let shown {
+      let model = try listModel(shown.scenario)
+      facts.model = model
+      facts.accounts = scenarios[shown.scenario]?.accounts?.map(\.name) ?? []
+      facts.window = try windowFacts(pinned: shown.pinned, theme: shown.theme, columnLabels: !model.columns.isEmpty)
     }
     if frame == "f16" {
       var state = reduce(AppState(), .boardRead(.board(boardFile([row("Work", inUse: true, cells: [cell("five", 82)])]))))

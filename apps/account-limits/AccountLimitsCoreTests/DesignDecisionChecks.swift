@@ -22,10 +22,39 @@ struct FrameFacts {
   var settledNotices: [DesignFixture.SettledNotice] = []
   /// The box the app's own rule writes for a reader that cannot start, on the frame that shows it.
   var appBox: ProblemBox?
+  /// The list as a window on this frame; nil for a frame that shows no list.
+  var window: WindowFacts?
 
   var rows: [RowModel] {
     if case .rows(let rows)? = model?.body { rows } else { [] }
   }
+}
+
+/// What the app decided for a frame's list as a window: its pin, what it asks of macOS, and what
+/// opens and closes it. These are what the app asks for. What macOS then shows is not read here.
+struct WindowFacts {
+  var pinned: Bool
+  var theme: Theme
+  var pin: PinLook
+  /// The pin's box, measured from the list's top left corner.
+  var pinFrame: CGRect
+  var listWidth: CGFloat
+  /// The heading line with the space under it, down to the first line across the list.
+  var headingTall: CGFloat
+  var lastLabelInset: CGFloat
+  /// What the app asks of macOS for the list with this frame's pin.
+  var look: ListWindowLook
+  var overFullScreenApps: Bool
+  var closeControl: Bool
+  /// Of everything the app answers, what closes an open list and what opens a closed one.
+  var closedBy: [String]
+  var openedBy: [String]
+  /// Once the pin is switched: whether the list is still open, and still where it was.
+  var openAfterPin: Bool
+  var samePlaceAfterPin: Bool
+  var closedAfterRestart: Bool
+  var itemPressedWhileOpen: Bool
+  var itemPressedWhileClosed: Bool
 }
 
 /// One finding of a check: what was read, and whether it is what the decision says.
@@ -96,7 +125,24 @@ private func textOutsideTheWords(_ model: ListModel, _ rows: [RowModel]) -> [Str
   return all
 }
 
-private let listOnly: Set<String> = ["f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f15", "f16", "f17", "f21"]
+private let listOnly: Set<String> = ["f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f15", "f16", "f17", "f21", "f22", "f23"]
+
+private let itemPress = "a press on the menu bar item"
+
+private func hex(_ color: RGBA) -> String {
+  func part(_ value: Double) -> String { String(format: "%02x", Int((value * 255).rounded())) }
+  return part(color.red) + part(color.green) + part(color.blue)
+}
+
+private func said(_ pin: PinLook) -> String {
+  "\(pin.fill == nil ? "an unfilled" : "a filled") box with \(pin.solid ? "a solid" : "an outlined") pin of \(hex(pin.tone))"
+}
+
+/// Runs `body` on a frame that shows the list as a window, and nothing on any other frame.
+private func onTheWindow(_ facts: FrameFacts, _ body: (WindowFacts) -> CheckResult) -> CheckResult? {
+  guard listOnly.contains(facts.frame), let window = facts.window else { return nil }
+  return body(window)
+}
 
 /// The rows carrying a reset time, each as its name, the limit whose bar the time is under and the
 /// time's words.
@@ -248,6 +294,78 @@ let decisionChecks: [DecisionCheck] = [
         .same("how many rows carry the reset time", tall.count, 1),
         .same("the height of every other row", others, [36]),
         .notBuilt("the tile's taller row", issue: tilesIssue),
+      ])
+    }
+  },
+  DecisionCheck(id: "D25") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("the accounts in the list that stays open", facts.rows.map(\.name), facts.accounts),
+        .same("what closes the open list", window.closedBy, [itemPress]),
+      ])
+    }
+  },
+  DecisionCheck(id: "D26") { facts in
+    onTheWindow(facts) { window in
+      let blue = window.theme == .dark ? "409cff" : "0a62c9", gray = window.theme == .dark ? "b4b4ba" : "5c5c62"
+      let want = window.pinned ? "a filled box with a solid pin of \(blue)" : "an unfilled box with an outlined pin of \(gray)"
+      return .all([
+        .same("the pin's name", PinLook.name, "Keep on top"),
+        .same("the pin switched \(window.pinned ? "on" : "off")", said(window.pin), want),
+      ])
+    }
+  },
+  DecisionCheck(id: "D27") { facts in
+    onTheWindow(facts) { window in
+      // Only the no accounts list has a heading with no column labels under it.
+      let labeled = facts.frame != "f9"
+      return .all([
+        .same("the pin's width and height", [window.pinFrame.width, window.pinFrame.height], [24, 20]),
+        .same("the pin's right edge, inside the list's", window.listWidth - window.pinFrame.maxX, 17),
+        .same("the pin's top, under the list's", window.pinFrame.minY, 13),
+        .same("the list's width with no button column", window.listWidth, 470),
+        .same("the heading line's height", window.headingTall, labeled ? 27 : 26),
+        .same("how far before its gauges the Fable label ends", window.lastLabelInset, 30),
+        .same("how far before the pin the Fable label ends", window.lastLabelInset - window.pinFrame.width, 6),
+        .notBuilt("the button column, with the list 548 wide and the pin above it", issue: buttonsIssue),
+      ])
+    }
+  },
+  DecisionCheck(id: "D28") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("the pin on this frame", window.pinned ? "on" : "off", "on"),
+        .same("whether the app asks for the list above other apps' windows", window.look.aboveOtherApps, true),
+        .same("whether the app asks for the list on every desktop Space", window.look.onEverySpace, true),
+        .same("whether the app asks for the list over an app in full screen", window.overFullScreenApps, false),
+      ])
+    }
+  },
+  DecisionCheck(id: "D29") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("the pin on this frame", window.pinned ? "on" : "off", "off"),
+        .same("whether the list is open once its pin is switched", window.openAfterPin, true),
+        .same("whether the list is where it was once its pin is switched", window.samePlaceAfterPin, true),
+        .same("whether the app asks for the list above other apps' windows", window.look.aboveOtherApps, false),
+      ])
+    }
+  },
+  DecisionCheck(id: "D34") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("whether the list has a close control", window.closeControl, false),
+        .same("what closes the open list", window.closedBy, [itemPress]),
+        .same("what opens the closed list", window.openedBy, [itemPress]),
+        .same("whether a closed list is closed after a restart", window.closedAfterRestart, true),
+      ])
+    }
+  },
+  DecisionCheck(id: "D35") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("whether the app asks for the item's pressed look while the list is open", window.itemPressedWhileOpen, true),
+        .same("whether the app asks for it while the list is closed", window.itemPressedWhileClosed, false),
       ])
     }
   },
