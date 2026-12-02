@@ -38,7 +38,8 @@ WHAT IS CARRIED FROM THE AGENT RULES. Each section named in AGENT_RULES_SECTIONS
 whole from agent-rules.md, after the head and above the mark, so the mark's words about the global
 rules stay true. Its home is that file because the orchestrate skill sends every agent there,
 reviewers included, and a builder of this type needs it even from a brief that does not. A named
-section that is not in the file renders nothing, like a missing import.
+section missing from the file, or there twice, stops the render with exit 2, and the previous
+prompt is kept.
 
 EVERY DOUBT IS SETTLED BY CARRYING. A section the table does not name is carried. A drop row that
 matches no item drops nothing. A keep row that matches no item carries its whole section. Each is

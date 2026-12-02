@@ -1547,8 +1547,8 @@ the process table was full, and after that the rule was retyped into each brief 
 `agent-rules.md` because every brief, a reviewer's included, sends its agent there and the global
 `CLAUDE.md` loads into every session in every project, where the rule matters only to this kind of
 work. The renderer writes the named section out above the generated rules mark, from that file on
-each run, so a builder has it even from a brief that skips the pointer, and a named section missing
-from the file renders nothing, like a missing import.
+each run, so a builder has it even from a brief that skips the pointer. A named section missing from
+the file, or there twice, stops the render with exit 2, and the previous prompt is kept.
 
 ## A fixture home touches nothing that belongs to the Mac (#1453, #1470, #1486)
 

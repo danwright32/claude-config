@@ -25,7 +25,11 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$DIR/../.." && pwd)"
+# The checkout, found by the one shared test, lib/checkout-root.sh (claude-config#1567, #1663).
+# Empty for an installed copy, where the prompt this Mac wrote is judged as well.
+REPO="$(bash "$DIR/../../hooks/lib/checkout-root.sh" "$DIR/../.." 2>/dev/null || true)"
+GLOBAL_RULES="${PROGRAM_SETTING_GLOBAL_RULES:-$DIR/../../CLAUDE.md}"
+WRITTEN="$DIR/../../agents/builder.md"
 RULES="${PROGRAM_SETTING_AGENT_RULES:-$DIR/agent-rules.md}"
 SKILL="${PROGRAM_SETTING_SKILL:-$DIR/SKILL.md}"
 RENDER="$DIR/render-builder-type.py"
@@ -119,16 +123,16 @@ check "the section is above the mark that says the rest comes from the global ru
 
 # Installed, the config root has no checkout above it, and the prompt the sync wrote is the one
 # builders run with.
-if bash "$DIR/../../hooks/lib/checkout-root.sh" "$ROOT" > /dev/null 2>&1; then
+if [ -n "$REPO" ]; then
   :
-elif [ -f "$ROOT/agents/builder.md" ]; then
-  check "the builder prompt this Mac wrote carries the rule" "$(judge_prompt "$ROOT/agents/builder.md")"
+elif [ -f "$WRITTEN" ]; then
+  check "the builder prompt this Mac wrote carries the rule" "$(judge_prompt "$WRITTEN")"
 else
-  echo "test-git-program-setting-rule: no written builder prompt at $ROOT/agents/builder.md, so only the rendered one was judged."
+  echo "test-git-program-setting-rule: no written builder prompt at $WRITTEN, so only the rendered one was judged."
 fi
 
 # ---- one home ----
-for f in "$SKILL" "$DIR/builder-type-head.md" "$ROOT/CLAUDE.md"; do
+for f in "$SKILL" "$DIR/builder-type-head.md" "$GLOBAL_RULES"; do
   [ -f "$f" ] || continue
   check "$(basename "$f") keeps no second copy of the rule" \
     "$(grep -qF -- "${WORDS[0]}" "$f" && echo "it holds '${WORDS[0]}'" || echo ok)"

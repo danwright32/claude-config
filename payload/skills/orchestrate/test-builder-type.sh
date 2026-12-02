@@ -265,6 +265,11 @@ render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/ar-wit
 rc=$?
 check "agent rules without the section are a failure that names it, with nothing printed" \
   "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "Git settings that name a program")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+{ cat "$AR"; printf '\n## Git settings that name a program\n\na second copy\n'; } > "$WORK/ar-twice.md"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/ar-twice.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "agent rules holding the section twice are a failure, with nothing printed" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "2 times")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
 render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/no-such-agent-rules.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
 rc=$?
 check "missing agent rules are a failure that names the file" \
