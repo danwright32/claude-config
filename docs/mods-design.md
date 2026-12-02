@@ -6109,7 +6109,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   is. Before any word, git's own included, it holds where what it names holds git in any capitals,
   holds a value a shell fills in or works out, or names a variable the command does not set
   (`--config-env=core.pager=PAGER`), and so does a setting whose own name cannot be read
-  (`-c "$SETTING"`); the same in the text eval runs and in a shell alias. A program written out
+  (`-c "$SETTING"`); the same in the text eval runs and in a shell alias. It reads no setting
+  written after `--config-env` or `--attr-source` and its value as two words, and nothing of a
+  command behind an appended assignment (both under "Seen and left"). A program written out
   that names no git runs before a word of git's own, as it does from git's files:
   `git -c core.pager=cat log`, `git -c core.editor=true commit --amend`. This newly holds, against
   main, each told to run without the setting: a helper, hooks folder, filter or key file whose
@@ -6259,6 +6261,16 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     held); a second one is not. A plain move written after it runs too
     (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
     runs each too. Issue #4120 holds it.
+  - `--attr-source` and its value written as two words (`git --attr-source HEAD merge x`),
+    found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`, so it
+    takes the value for git's own word, and nothing after it in that git command is read,
+    neither a setting nor the move itself (`git --attr-source HEAD -c
+    core.fsmonitor='git merge x' status` runs). The guard takes a value such as `HEAD` for a
+    git word it does not know: it asks git for an alias of that name and runs where there is
+    none, and it holds the command where it could not ask, as behind a setting before it that
+    it cannot read in full (`git -c remote.o.url='ext::git merge x' --attr-source HEAD fetch
+    o`). The one word `--attr-source=HEAD` holds a move. Main runs each form that runs here. A
+    comment on issue #4120 holds it.
   - a value the shell fills in where the text names no git: `eval "$CMD"`,
     `eval "$(cat cmd.txt)"`, `zsh -c "$CMD"`. Where the text does name git, a `$` in a command's
     first word is held (`eval 'g=git; $g merge x'`, `eval '${GIT:-git} merge x'`).
@@ -6315,7 +6327,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git -c remote.o.url='git merge x' fetch o`; the same with `url.ext:.insteadOf` in the
     variable or with `GIT_CONFIG_PARAMETERS`, `-c include.path=<file>` and
     `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
-    `--config-env` settings (none written after a two word `--config-env`, above) and, since fix
+    `--config-env` settings (none written after a two word `--config-env` or `--attr-source`,
+    above) and, since fix
     round 6, a `GIT_ALLOW_PROTOCOL=` written in front of the command, so each of these is held
     where that variable lists ext there and no appended assignment stands in front too (below);
     the other variables and a file read in are the doors

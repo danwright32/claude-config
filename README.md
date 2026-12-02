@@ -11456,7 +11456,9 @@ written in front of the command where it lists ext or cannot be read, since git 
 address as a command, and an ordinary one
 runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
 one set to `never`
-(`git -c remote.origin.url=https://github.com/o/r.git fetch`); nothing of a command written behind
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); nothing a git command holds after
+`--config-env` or `--attr-source` written with its value as two words is read, neither a setting
+nor the move itself, as on main (#4120); nothing of a command written behind
 an appended assignment is read, as on main, a move, a setting and a `GIT_ALLOW_PROTOCOL=` beside it
 included (`FOO+=x git merge x`), since mod-kit's reader takes the `+=` word for the command
 (#4149); a command in a shell alias's
