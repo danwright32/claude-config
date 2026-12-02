@@ -45,10 +45,13 @@ POINTER='1. `Read ~/.claude/skills/orchestrate/agent-rules.md before anything el
 ORDER='When a test or probe hands real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, `core.askPass`, `sequence.editor`, `diff.external`, `gpg.program`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook) by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, or a variable naming one (`GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `GIT_PAGER`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`), or any other setting or variable git runs, point it at a small script that calls no git and ends by itself, starting nothing that could.'
 # Every setting, route and variable the rule names. Cutting one from the rule fails its own row.
 NAMES=(
-  '`core.fsmonitor`' '`core.pager`' '`core.editor`' '`core.sshCommand`' '`gpg.program`'
+  '`core.fsmonitor`' '`core.pager`' '`core.editor`' '`core.sshCommand`' '`core.askPass`'
+  '`sequence.editor`' '`diff.external`' '`gpg.program`'
   'a `!` alias' 'a credential helper' 'a diff or merge driver' 'a filter' 'a hook'
-  '`-c`' '`--config-env`' '`GIT_CONFIG_*`' 'an include'
-  '`GIT_EDITOR`' '`GIT_PAGER`' '`GIT_SSH_COMMAND`' '`GIT_EXTERNAL_DIFF`' '`GIT_ASKPASS`'
+  '`-c`' '`--config-env`' '`GIT_CONFIG_*`' 'a config file' 'an include'
+  '`GIT_EDITOR`' '`GIT_SEQUENCE_EDITOR`' '`GIT_PAGER`' '`GIT_SSH`' '`GIT_SSH_COMMAND`'
+  '`GIT_EXTERNAL_DIFF`' '`GIT_ASKPASS`'
+  'or any other setting or variable git runs'
 )
 # What the script must be and must not do, the reason, and where else to test. One row each.
 CLAUSES=(
@@ -83,6 +86,16 @@ copies() {
 
 # $1 = a file, $2 = a phrase -> ok, or that the file lacks it.
 holds() { grep -qF -- "$2" "$1" 2>/dev/null && echo ok || echo "$(basename "$1") lacks '$2'"; }
+
+# $1 = a section -> ok when every name it puts in backticks is in NAMES, or the names NAMES lacks.
+unlisted() {
+  local name w missing=""
+  while IFS= read -r name; do
+    for w in "${NAMES[@]}"; do [[ "$w" == *"$name"* ]] && continue 2; done
+    missing="$missing $name"
+  done < <(grep -o '`[^`]*`' "$1" 2>/dev/null | sort -u)
+  [ -z "$missing" ] && echo ok || echo "NAMES lacks$missing"
+}
 
 # $1 = a file -> ok when it holds the order word for word.
 imperative() {
@@ -165,6 +178,8 @@ sample_rules "$(printf '%s' "$PARA" | sed 's/(`core.fsmonitor`, [^)]*)/(`core.fs
 check "a settings list cut to one name is caught" "$([ "$(judge_rules "$WORK/rules-one-name.md")" != ok ] && echo ok || echo "it passed")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/, starting nothing that could//')" "$WORK/rules-no-clause.md"
 check "the clause on starting nothing that could run git, removed, is caught" "$([ "$(judge_rules "$WORK/rules-no-clause.md")" != ok ] && echo ok || echo "it passed")"
+printf '%s Also `core.hooksPath`.\n' "$PARA" > "$WORK/section-extra-name.txt"
+check "a name the rule puts in backticks with no row here is caught" "$([ "$(unlisted "$WORK/section-extra-name.txt")" != ok ] && echo ok || echo "it passed")"
 printf '# orchestrate\n\n## 3. Briefs\n\n1. Something else.\n' > "$WORK/skill-without.md"
 check "a skill that does not point at the agent rules is caught" \
   "$([ "$(judge_skill "$WORK/skill-without.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
@@ -187,6 +202,7 @@ r="$(section_of "$RULES")"
 check "the agent rules hold the section once" "$r"
 if [ "$r" = ok ]; then
   for w in "${NAMES[@]}"; do check "the rule names $w" "$(holds "$WORK/section.txt" "$w")"; done
+  check "every name the rule puts in backticks has its own row here" "$(unlisted "$WORK/section.txt")"
   for w in "${CLAUSES[@]}"; do check "the rule says '$w'" "$(holds "$WORK/section.txt" "$w")"; done
   check "the rule gives its order word for word" "$(imperative "$WORK/section.txt")"
   check "the agent rules read as the rule on two lines, its heading and its paragraph" \
