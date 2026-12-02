@@ -7452,9 +7452,11 @@ other (Dan, 2026-12-02).
   version guard's store. When that mod is loaded, its own hook lets only its own words through
   under that source. When it is not loaded, any picker a session sends under a
   `bigger-version:` source whose lines begin as the guard's two do gets up to two more
-  question rows from picker manners, 22 in place of 20. It is not closed here because closing
-  it means picker manners asking whether another mod is loaded, or an entry in a list of what
-  a mod may do, and neither is this phase's to add. It is put to Dan with the pull request.
+  question rows from picker manners, 22 in place of 20. Closing it would mean picker manners
+  asking whether another mod is loaded, or an entry in a list of what a mod may do. Dan allowed
+  it as it is (2026-12-02, by picker, "Yes, allow it"; the option read "Picker manners gives
+  two extra rows to any picker marked as a bigger version offer. The worst case is a question
+  two lines longer than usual.").
 - **Picker manners writes the guard's picker only onto an issue in the session's own
   repository.** A question that names an issue is written onto that issue's Open questions
   with Dan's answer. For the guard's picker, `ownRepoIssues` keeps only the issues in the
