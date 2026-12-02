@@ -1094,8 +1094,9 @@ depends on the newer copy and on what else is happening:
 - **A start refused beside another watcher, again and again** (#3601): a refused start is counted
   apart from starts that ran, and the fourth inside five minutes stays up instead of ending, so
   launchd stops starting it again every ten seconds. It sends nothing, logs `NOT watching` with the
-  refusal, and starts by itself once no other watcher is running. While it waits, status shows two
-  watcher roots.
+  refusal, and starts by itself once no other watcher is running. While it waits it leaves a mark
+  beside the watcher's pid file, and status lists it as a start waiting beside another watcher,
+  which watches nothing, not as a second watcher left running.
 
 Until #1569 it only refused, and recovery waited for the daily timer or a pull by hand: on
 2026-10-22 to 23 the personal MacBook refused 84 times over 16 hours and sent and received nothing.

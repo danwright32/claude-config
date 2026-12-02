@@ -88,8 +88,9 @@
 #   removals/<scan_id>.log            INTENT and OUTCOME lines, tab separated, appended; a run killed
 #                                     midway leaves an INTENT with no OUTCOME, which the next run for
 #                                     that scan reports and settles
-#   remove.lock                       a symbolic link naming the pid of the run holding it; one whose
-#                                     pid is not running is taken over
+#   remove.lock                       a symbolic link naming the pid of the run holding it; taken over
+#                                     only from a holder the shell says has gone, and kept from one it
+#                                     could not test
 #
 # TEST MODE. When DISK_CLEAN_TEST_ROOT is set, this refuses to run unless HOME is physically inside
 # it by the harness's own predicate (lib/disk-clean-predicates.sh, dc_home_isolated), and only then
