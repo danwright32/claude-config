@@ -14,7 +14,7 @@ import Testing
   }
 
   func failing(awake: Int64) -> NoticeFacts {
-    NoticeFacts(now: At.now, awakeMs: awake, reader: readerDidNotStart)
+    NoticeFacts(now: At.now, awakeMs: awake, reader: readerDidNotStart, hidden: [])
   }
 
   /// The reader fails once a minute for this many minutes, with the Mac awake throughout.
@@ -32,8 +32,8 @@ import Testing
   @Test func nothingIsAskedShownOrWrittenUntilANoticeIsDue() async throws {
     let notifier = notifier()
     var awake: Int64 = 0
-    await notifier.consider(NoticeFacts(now: At.now, awakeMs: 0))
-    await notifier.consider(NoticeFacts(now: At.now, awakeMs: 0, reader: .working))
+    await notifier.consider(NoticeFacts(now: At.now, awakeMs: 0, hidden: []))
+    await notifier.consider(NoticeFacts(now: At.now, awakeMs: 0, reader: .working, hidden: []))
     await fail(notifier, minutes: 61, awake: &awake)
     #expect(await sender.asked == 0)
     #expect(await sender.shown == [])
@@ -68,7 +68,7 @@ import Testing
     // No second question in this run, for this problem or for another, whatever the answer would be.
     await sender.answer(allows: true)
     await fail(notifier, minutes: 30, awake: &awake)
-    await notifier.consider(NoticeFacts(now: At.now, awakeMs: awake, lookups: .stopped(at: At.now)))
+    await notifier.consider(NoticeFacts(now: At.now, awakeMs: awake, lookups: .stopped(at: At.now), hidden: []))
     #expect(await sender.asked == 1)
     #expect(await sender.shown == [])
     #expect(try kept()?.sent == [])
@@ -91,7 +91,7 @@ import Testing
     await fail(second, minutes: 120, awake: &awake)
     #expect(await sender.shown.count == 1)
 
-    await second.consider(NoticeFacts(now: At.now, awakeMs: awake, reader: .working))
+    await second.consider(NoticeFacts(now: At.now, awakeMs: awake, reader: .working, hidden: []))
     #expect(try kept()?.sent == [])
     await fail(second, minutes: 62, awake: &awake)
     #expect(await sender.shown.map(\.problem) == [.reader, .reader])
@@ -105,7 +105,7 @@ import Testing
     var state = reduce(AppState(), .started(at: At.now))
     for minute in Int64(0)...61 {
       state = reduce(state, finished(.exited(code: 4, stdout: "", stderr: stderr), at: At.now + minute * 60_000))
-      await notifier.consider(noticeFacts(state, now: At.now + minute * 60_000, awakeMs: minute * 60_000))
+      await notifier.consider(noticeFacts(state, now: At.now + minute * 60_000, awakeMs: minute * 60_000, hidden: []))
     }
     let shown = await sender.shown
     #expect(shown.map(\.body) == ["The reader did not start: node cannot run TypeScript. Ask a Claude Code session to run the account limits install again."])
@@ -180,7 +180,7 @@ import Testing
     // An hour of failures, one run that works, and another hour of failures: two notices in this
     // order, and one or none in any other.
     for minute in Int64(1)...62 { notifier.offer(failing(awake: minute * 60_000)) }
-    notifier.offer(NoticeFacts(now: At.now, awakeMs: 63 * 60_000, reader: .working))
+    notifier.offer(NoticeFacts(now: At.now, awakeMs: 63 * 60_000, reader: .working, hidden: []))
     for minute in Int64(64)...125 { notifier.offer(failing(awake: minute * 60_000)) }
     while await sender.shown.count < 2 { try await Task.sleep(for: .milliseconds(2)) }
     #expect(await sender.shown.map(\.problem) == [.reader, .reader])

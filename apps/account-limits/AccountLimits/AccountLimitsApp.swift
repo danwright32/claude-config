@@ -79,12 +79,14 @@ struct ListWindowRoot: View {
   }
 }
 
-/// The Settings window's rows, and the row the keyboard is on.
+/// The Settings window's rows, the row the keyboard is on, and the account whose switch could not
+/// be saved.
 @MainActor
 @Observable
 final class SettingsStore {
   var model = SettingsModel(rows: [])
   var focus = SettingsFocus()
+  var unsaved = SettingsUnsaved()
 }
 
 struct SettingsWindowRoot: View {
@@ -128,7 +130,8 @@ final class AppModel: NSObject, NSWindowDelegate {
     let paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
     self.paths = paths
     notifier = Notifier(sender: SystemNoticeSender(), files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent)
-    store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent))
+    // The list of an app that has read nothing yet: it knows no account, so there is none to hide.
+    store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent, hidden: []))
     super.init()
   }
 
@@ -144,7 +147,7 @@ final class AppModel: NSObject, NSWindowDelegate {
     let model = listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)
     if model != store.model { store.model = model }
     panel?.hasSettingsButton = model.settingsButton
-    let rows = settingsModel(state, now: now, hidden: hidden)
+    let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)
     if rows != settings.model { settings.model = rows }
     painter?.show(fractions: model.menuBar)
   }
@@ -188,8 +191,16 @@ final class AppModel: NSObject, NSWindowDelegate {
     host.sizingOptions = [.preferredContentSize]
     window.contentViewController = host
     window.onKey = { [weak self] key in self?.settingsKey(key) }
+    window.onClose = { [weak self] in self?.settingsClosed() }
     settingsWindow = window
     return window
+  }
+
+  /// The words about a switch that could not be saved were about one press, so a window opened
+  /// again shows none.
+  private func settingsClosed() {
+    settings.unsaved = settings.unsaved.after(.windowClosed)
+    redraw()
   }
 
   private func settingsKey(_ key: SettingsKey) {
@@ -201,8 +212,12 @@ final class AppModel: NSObject, NSWindowDelegate {
     }
   }
 
+  /// A press on a switch, by the mouse or the keyboard. The keeper is there from the start, before
+  /// any window can be opened.
   private func switchPressed(_ key: String, shown: Bool) {
-    keeper?.set(key, shown: shown)
+    guard let keeper else { return say("a Show in list switch was pressed before the hidden accounts were read") }
+    let announce: (String) -> Void = { words in AccessibilityNotification.Announcement(words).post() }
+    settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)
     redraw()
   }
 
