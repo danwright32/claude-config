@@ -35,8 +35,13 @@ not_run(){ # not_run <why>
 [ -f "$HOOK" ] || not_run "needs payload-write-gate.sh beside it"
 [ -f "$DIR/lib/pid-lock.sh" ] || not_run "needs lib/pid-lock.sh beside it, for the control"
 
-FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-no-pid-lock.XXXXXXXX")" && pwd -P)"
-case "$FIX" in ''|/) echo "test-payload-write-gate-no-pid-lock: refusing to run: no throwaway folder could be made." >&2; exit 2 ;; esac
+# A failed mktemp must not leave FIX as the folder this suite was started from, which the EXIT trap
+# would then delete: refuse to run instead.
+FIX="$(mktemp -d "${TMPDIR:-/tmp}/payload-write-gate-no-pid-lock.XXXXXXXX")" || FIX=""
+case "${FIX%/}" in
+  ''|/|"${HOME%/}") echo "test-payload-write-gate-no-pid-lock: refusing to run: throwaway directory came back as '$FIX'." >&2; exit 2 ;;
+esac
+FIX="$(cd "$FIX" && pwd -P)" || exit 2
 trap 'rm -rf "$FIX"' EXIT
 
 # A development checkout, which is what a watcher can reach: a real git checkout with a payload.

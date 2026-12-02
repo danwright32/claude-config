@@ -36,7 +36,13 @@ want(){ if [ "$2" = "$3" ]; then check "$1" ok; else check "$1" "wanted '$2', go
 # shellcheck source=lib/pid-lock.sh
 . "$LIB"
 
-FIX="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/pid-lock.XXXXXXXX")" && pwd -P)"
+# A failed mktemp must not leave FIX as the folder this suite was started from, which the EXIT trap
+# would then delete: refuse to run instead.
+FIX="$(mktemp -d "${TMPDIR:-/tmp}/pid-lock.XXXXXXXX")" || FIX=""
+case "${FIX%/}" in
+  ''|/|"${HOME%/}") echo "test-pid-lock: refusing to run: throwaway directory came back as '$FIX'." >&2; exit 2 ;;
+esac
+FIX="$(cd "$FIX" && pwd -P)" || exit 2
 LIVE=""
 trap 'for _p in $LIVE; do kill -9 "$_p" 2>/dev/null; done; rm -rf "$FIX"' EXIT
 
