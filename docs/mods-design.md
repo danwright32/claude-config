@@ -6025,7 +6025,17 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   a line break in either half or as its delimiter (`eval "$1:s/a/b<line break>c/:lgit merge
   x"`), which the pattern's `.` does not take. The seventh review printed one example of each
   of the five with zsh 5.9, glued to the word `true`, and zsh printed `true` alone each time;
-  for the rest of the 27 it is zsh's manual and source, not a print. In a
+  for the rest of the 27 it is zsh's manual and source, not a print. The eighth review found
+  more, also left to issue #4041 and also run at main: a `g` doubled before a swap
+  (`$1:ggs/a/b/:lgit`), a name with a letter outside ASCII (`$é:lgit`; JavaScript's `\w` is
+  ASCII, zsh's names are not), a swap parted by a character outside the Basic Multilingual
+  Plane, as most emoji are (the pattern's `(.)` takes one UTF-16 unit; a delimiter inside the
+  plane, U+2705 among them, is read), and a swap that holds a carriage return or a Unicode line
+  or paragraph separator, none of which is a line break to zsh. zsh 5.9 printed `true` alone
+  for an example of each, the paragraph separator in fix round 8. These are kinds found so far,
+  not a full list. Each runs where a letter of a modifier stands straight before the word
+  (`:lgit`); with the word straight after a bracket or a delimiter instead, the text names git
+  as written and the command is held, for the `$` in its first word. In a
   call's own text a name counts only with a subscript or a modifier after it, so `$digit`
   stays a name. `${...}git` needed nothing: the word follows a brace, which is a word boundary,
   whatever the braces hold (`${=1}`, `${(z)1}`, `${1:l}`). Not taken: the flags that count
@@ -6366,14 +6376,21 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `eval "$1g$1i$1t merge x"`. The text holds the word git nowhere, as with quotes inside the
     word. Not run with real git; zsh 5.9 fills an unset parameter in as nothing. Main runs each
     too.
-  - git after a parameter whose subscript or modifier the guard does not read, in the text
-    eval or rtk hands over (the five kinds named under "zsh's flags, subscripts and modifiers"
-    above): `eval "$1:s/a\/b/c/:lgit merge x"`, `eval "$x[(r)[ab]]:lgit merge x"`,
-    `eval "$1:F(2)lgit merge x"`, `eval "$1:fs/a/b/:lgit merge x"` and a swap with a line
-    break in it (`eval "$1:s/a/b<line break>c/:lgit merge x"`). By zsh's manual and source
-    each is part of the parameter, so with the value empty the word is git; the seventh review
-    printed one example of each with zsh 5.9, and none ran in a shell with git. Main runs each
-    too. Issue #4041 holds the list.
+  - git after a parameter written in a way the guard does not read, in the text eval or rtk
+    hands over (the kinds named under "zsh's flags, subscripts and modifiers" above, found so
+    far and not a full list): `eval "$1:s/a\/b/c/:lgit merge x"`,
+    `eval "$x[(r)[ab]]:lgit merge x"`, `eval "$1:F(2)lgit merge x"`,
+    `eval "$1:fs/a/b/:lgit merge x"`, a swap with a line break in it
+    (`eval "$1:s/a/b<line break>c/:lgit merge x"`), `eval "$1:ggs/a/b/:lgit merge x"`, a name
+    with a letter outside ASCII (`eval "$é:lgit merge x"`), and a swap parted by an emoji
+    outside the Basic Multilingual Plane or holding a carriage return or a Unicode line or
+    paragraph separator. Each runs where a letter of a modifier stands straight before the
+    word; with the word straight after a bracket or a delimiter the command is held, for the
+    `$` in its first word. zsh takes each as part of the parameter (zsh's manual and source,
+    and an example of each kind printed with zsh 5.9 by the seventh and eighth reviews and fix
+    round 8), so with the value empty the word is git; none ran in a shell with git. Main runs
+    each too.
+    Issue #4041 holds the list.
   - a bracket that hides a `::` behind a `url.` setting git reads from somewhere other than
     the command: `git -c remote.o.url='x[::%Gr.git] git merge x' fetch o` where git's own
     files, or variables set before the command's own line, hold `url.ext.insteadOf=x[` and
