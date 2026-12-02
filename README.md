@@ -1091,6 +1091,12 @@ depends on the newer copy and on what else is happening:
   `NOT watching`, records the stretch in `.watch-stale` (reported by `stuck`, status and the session
   notice as `watcher-looping`), and posts one desktop notification. It checks the file on disk every
   minute and hands over, as above, once a different `claude-sync` is there.
+- **A start refused beside another watcher, again and again** (#3601): a refused start is counted
+  apart from starts that ran, and the fourth inside five minutes stays up instead of ending, so
+  launchd stops starting it again every ten seconds. It sends nothing, logs `NOT watching` with the
+  refusal, and starts by itself once no other watcher is running. While it waits it leaves a mark
+  beside the watcher's pid file, and status lists it as a start waiting beside another watcher,
+  which watches nothing, not as a second watcher left running.
 
 Until #1569 it only refused, and recovery waited for the daily timer or a pull by hand: on
 2026-10-22 to 23 the personal MacBook refused 84 times over 16 hours and sent and received nothing.
@@ -1617,20 +1623,34 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   gone, or is now some other program after a restart, is taken over. Who holds it has three
   answers, held, none, or could not be read (#3584): what the process is comes from `ps`, and a
   `ps` that fails, is missing or says nothing about a running process used to read as nobody
-  holding it, so the claim was taken from a run that still held it. Now a claim held by a process
-  the shell can signal is left alone, the suite is not run, and the closing line says that it could
-  not be read, naming the `ps` command that failed and how it ended, that this is not the same as
-  no run holding it, and what settles it: that command run where `ps` answers, and
-  `claude-sync recheck` if the process is something else. `claude-sync status` says the same on its
-  hook suite line. A claim held by a process the shell may not signal is still taken over, because
-  `hooks/lib/pid-lock.sh` reads that process as gone before `ps` is asked.
+  holding it, so the claim was taken from a run that still held it. Now the claim is left alone,
+  the suite is not run, and the closing line says that it could not be read, naming the `ps`
+  command that failed and how it ended, that this is not the same as no run holding it, and what
+  settles it: that command run where `ps` answers, and `claude-sync recheck` if the process is
+  something else. `claude-sync status` says the same on its hook suite line. That holds for a
+  claim held by a process the shell may not signal as well: `hooks/lib/pid-lock.sh` no longer
+  reads such a process as gone (#3601).
 - **Who is told.** Nobody, for the first stopped run: a rerun usually clears it. A rerun that
   passes replaces the record with the pass; one that FAILS is notified like any failed run. A
   second run stopped at the deadline, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP`
   (default `172800` seconds, two days, a product choice so the daily timer has had a try), gives up:
   ONE desktop notification, `gave_up` stamped on the record, and nothing runs it again by itself.
   `claude-sync recheck` then runs it and replaces the record. A hook landing later starts a new
-  chain, owed again, since the config it checks is not what was given up on.
+  chain, owed again, since the config it checks is not what was given up on. A record still owed
+  after `SYNC_HOOK_RERUN_GIVE_UP` while its claim could not be read gives up the same way, with
+  `gave_up_why=unread`, and the claim is left as it was, since its holder may still be running the
+  suite (#3601). That give up is decided without the claim, so it is made under a lock every write
+  of the record takes (`.hook-tests-rerun-record.lock`): two receives reaching it at once notify
+  once, and a record the claim's holder settled meanwhile is not given up on. A give up is notified
+  only once it is on the record. A lock naming a process that has gone, or a running process that
+  is no claude-sync, is taken over. If the lock stays held, by a running claude-sync or by a
+  process that could not be read, the receive says the give up could not be recorded and names the
+  lock, its holder and the step (remove the lock once `ps -ww -o command= -p` prints a command
+  line that names no claude-sync; an error or an empty answer from ps means it could not look, so
+  the lock stays), `claude-sync status` says the same, and one notification points there. A second
+  stopped run's give up needs no such lock: it is written with that run's verdict, which is
+  written whatever the lock says, so a lock that stays held never makes a receive run the suite
+  again.
 - **What status says.** `claude-sync status` says the run is owed and why it has not run (the load
   the last try found), that it is being run again now by a named pid, or that it was given up on and
   what to run.
