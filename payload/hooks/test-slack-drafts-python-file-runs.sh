@@ -1471,6 +1471,13 @@ h_run "ruby <?.rb" "$H/fedrb3600"
 read_refused "#3600 a glued pattern fed to ruby, where the last match of three posts, is refused"
 h_run "ruby <?.rb" "$H/fedrbcalm3600"
 allowed "#3600 a glued pattern fed to ruby, where nothing it runs posts, passes"
+# A word that ends in a digit keeps its digits, so `python3<?.py` is python3 fed the pattern and
+# `a2<?.sh` the word a2 and then the pattern, never descriptor 3 or 2.
+h_run "python3<?.py" "$H/fedpy3600"
+read_refused "#3600 a pattern glued to the < straight after python3, a name that ends in a digit, is refused"
+h_run "python3<?.py" "$H/fedpycalm3600"
+allowed "#3600 the same pattern, where nothing it runs posts, passes"
+h_pair "a pattern glued to the < straight after a word of bash -s that ends in a digit" "cd fed3n3600 && bash -s -- a2<?.sh" "cd fed3ncalm3600 && bash -s -- a2<?.sh"
 # What is not a pattern fed on the input stays as it was, in a folder where the first match posts:
 # a pattern in quotes names no file, a here string and a heredoc's end word are text, a process
 # substitution is a command's output, and a redirection of another descriptor or of the output
@@ -1683,6 +1690,11 @@ says "#3600 the same after a plain assignment that is then exported is refused a
 h_pair "the same after a plain assignment never exported, in front of pip3" "PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud pip3 --version" "PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud pip3 --version"
 h_run "export PYTHONPATH=onpath; PYTHONPATH+=:nowhere3600 PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
 says "#3600 a second folder added with += after the export that finds the module is refused as a post" "REFUSED: this command posts"
+# The command's own PYTHONPATH= word is the value a += after it adds to, with no statement before
+# the command giving the variable anything.
+h_pair "a PYTHONWARNINGS module found through a PYTHONPATH the command sets and then adds to with +=, in front of pip3" "PYTHONPATH=on PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud pip3 --version" "PYTHONPATH=on PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud pip3 --version"
+h_run "PYTHONPATH=on PYTHONPATH+=path PYTHONWARNINGS=error::warnmod.Loud python3 quiet.py"
+says "#3600 the same in front of python3 is refused as a post" "REFUSED: this command posts"
 # The reading there was is kept, so the quiet commands it refuses, for a module it does not find,
 # stay refused: nothing this reading adds lets a command through.
 h_run "export PYTHONPATH=on; PYTHONPATH+=path PYTHONWARNINGS=error::calmwarn.Loud python3 quiet.py"
