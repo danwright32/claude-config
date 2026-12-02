@@ -517,7 +517,8 @@ RS="$WORK/restart"; mkdir -p "$RS/home/hooks" "$RS/clone"; echo '{"hooks":{}}' >
 cp "$SCRIPT" "$RS/clone/claude-sync"; chmod +x "$RS/clone/claude-sync"
 # The reading of a process ships beside the script; without it nothing is tested and every process is
 # could not tell.
-mkdir -p "$RS/clone/payload/hooks/lib"; cp "$HERE/../payload/hooks/lib/pid-lock.sh" "$RS/clone/payload/hooks/lib/"
+python3 "$HERE/../payload/hooks/lib/install-hook-libs.py" "$HERE/../payload/hooks/lib" "$RS/clone/payload/hooks/lib" pid-lock.sh >/dev/null \
+  || check "#3601 (fixture) pid-lock.sh could be installed beside the restart copy" false
 # fswatch's stand in: records its pid, moves a newer copy of the tool into place as a pull does,
 # reports one change, and lingers as the real one does, bounded by its own sleep.
 {
@@ -543,7 +544,8 @@ check "#3601 and says fswatch is still running only when the shell saw that it i
 # stand in kill refuses kill -0 of fswatch's own pid and passes everything else to the real one.
 RS2="$WORK/restart2"; mkdir -p "$RS2/home/hooks" "$RS2/clone"; echo '{"hooks":{}}' > "$RS2/home/settings.json"
 cp "$SCRIPT" "$RS2/clone/claude-sync"; chmod +x "$RS2/clone/claude-sync"
-mkdir -p "$RS2/clone/payload/hooks/lib"; cp "$HERE/../payload/hooks/lib/pid-lock.sh" "$RS2/clone/payload/hooks/lib/"
+python3 "$HERE/../payload/hooks/lib/install-hook-libs.py" "$HERE/../payload/hooks/lib" "$RS2/clone/payload/hooks/lib" pid-lock.sh >/dev/null \
+  || check "#3601 (fixture) pid-lock.sh could be installed beside the second restart copy" false
 sed "s#$RS/#$RS2/#g" "$RS/fswatch" > "$RS2/fswatch"; chmod +x "$RS2/fswatch"
 out_rs2="$(
   kill(){ if [ "${1:-}" = -0 ] && [ "${2:-}" = "$(cat "$RS_FS_FILE" 2>/dev/null)" ]; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
