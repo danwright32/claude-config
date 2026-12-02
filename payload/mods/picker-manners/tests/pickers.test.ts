@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { asksQuiet, issuesNamedIn, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
+import { asksQuiet, issuesNamedIn, ownRepoIssues, refusal, unreadRefusal, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -72,5 +72,24 @@ describe('asksQuiet', () => {
   test('ordinary messages do not', () => {
     expect(asksQuiet('give me the next issue')).toBe(false)
     expect(asksQuiet('list the files')).toBe(false)
+  })
+})
+
+// #4178: the bigger version guard's picker goes onto an issue only in the session's own repository.
+describe('ownRepoIssues', () => {
+  test("an issue named in the session's own repository is written, by owner/name#N in any case and by issue #N", () => {
+    expect(ownRepoIssues('For o/r#7 and issue #8, which version?', 'o/r')).toEqual({ write: [{ repo: 'o/r', issue: 7 }, { repo: 'o/r', issue: 8 }], left: [] })
+    expect(ownRepoIssues('For O/R#7, which version?', 'o/r')).toEqual({ write: [{ repo: 'O/R', issue: 7 }], left: [] })
+  })
+  test('an issue named in any other repository is left, and said as it was written', () => {
+    expect(ownRepoIssues('For x/y#9 and o/r#7, which version?', 'o/r')).toEqual({ write: [{ repo: 'o/r', issue: 7 }], left: ['x/y#9'] })
+    expect(ownRepoIssues('For o/rr#7 and oo/r#7, which version?', 'o/r')).toEqual({ write: [], left: ['o/rr#7', 'oo/r#7'] })
+  })
+  test("with the session's repository not known every issue named is left, the session's own way of naming one included", () => {
+    expect(ownRepoIssues('For o/r#7 and issue #8, which version?', null)).toEqual({ write: [], left: ['o/r#7', 'issue #8'] })
+  })
+  test('a question naming no issue writes and leaves nothing', () => {
+    expect(ownRepoIssues('Which version of this job?', 'o/r')).toEqual({ write: [], left: [] })
+    expect(ownRepoIssues('Merge PR #31?', null)).toEqual({ write: [], left: [] })
   })
 })

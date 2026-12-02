@@ -14,11 +14,12 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
-import { cutCall, cutOwn } from './mod-kit/hold.ts'
-import { askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
+import { cutCall, cutOwn, cutWhy, type Caught } from './mod-kit/hold.ts'
+import { MAX_QUESTION_ROWS, askFault, rowsAt, shownFault } from './mod-kit/shown.ts'
+import { AT_CEILING_LINE, BIGGER_VERSION_SOURCE, CEILING_LINE, REASON_LINE, biggerOffer, biggerSpareRows } from './mod-kit/biggerversion.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
-import { DECISIONS, event, failed, headlessOf, logged } from './records.ts'
+import { DECISIONS, event, failed, headlessOf, logged, readRecords } from './records.ts'
 
 /** The kind of work a job is. A fixed list: a label outside it is refused, so every pick on record can be counted by it. */
 export const KINDS_OF_WORK = ['number goal', 'new feature', 'bug fix', 'visual design', 'upkeep'] as const
@@ -195,8 +196,9 @@ class Reading {
   }
 }
 
-// A reason or a basis has to say something Dan can weigh: it begins with a word, is more than one
-// word, and is more than its own label said back.
+// A reason or a basis has to say something Dan can weigh: it is more than one word, and more than
+// its own label said back. What it begins with is not judged: a quoted word, a sum of money or a
+// file's name in backticks begins a reason as well as a letter does.
 const FILLERS = ['the', 'a', 'an', 'it', 'is', 'was', 'one', 'version', 'option', 'recommended', 'this', 'that', 'be', 'and', 'of']
 const wordsOf = (text: string): string[] =>
   text
@@ -205,9 +207,8 @@ const wordsOf = (text: string): string[] =>
     .filter(Boolean)
 const saysSomething = (r: Reading, path: string, text: string | undefined, labels: readonly string[]): string | undefined => {
   if (text === undefined) return undefined
-  if (!/^[\p{L}\p{N}]/u.test(text)) return r.says(`"${path}" does not begin with a word`)
   const said = wordsOf(text)
-  if (said.length < 2) return r.says(`"${path}" is one word, which gives Dan nothing to weigh`)
+  if (said.length < 2) return r.says(`"${path}" ${said.length ? 'is one word' : 'holds no word'}, which gives Dan nothing to weigh`)
   const empty = new Set([...FILLERS, ...labels.flatMap(wordsOf)])
   if (said.every(w => empty.has(w))) return r.says(`"${path}" only repeats its label, and says nothing more`)
   return text
@@ -354,22 +355,24 @@ const BIGGER_NAME = 'Bigger'
 
 // Every line of the question, each beside the field it words, so a refusal can name the field
 // that runs long. What a version removes and what it newly costs each have a line of their own in
-// both versions, and no field is worded anywhere but here.
+// both versions, and no field is worded anywhere but here. The lines for what the ceiling rests on
+// and for the reason begin as mod-kit's hooks/biggerversion.ts says, which is how their second
+// rows are found (biggerSpareRows).
 const linesOf = (offer: Offer): Line[] => {
   const labels = `${offer.kindOfWork}, ${offer.whatItIsFor}`
   if (!('bigger' in offer))
     return [
       { text: `No bigger version (${labels}). Go ahead?` },
       ...versionLines('asked', ASKED_NAME, offer.asked),
-      { path: 'noBigger.basis', text: `Already at its ceiling: ${offer.noBigger.basis}` },
+      { path: 'noBigger.basis', text: `${AT_CEILING_LINE}${offer.noBigger.basis}` },
     ]
   return [
     { text: `Which version of this job (${labels})?` },
     ...versionLines('asked', ASKED_NAME, offer.asked),
     ...versionLines('bigger', BIGGER_NAME, offer.bigger),
-    { path: 'bigger.ceilingBasis', text: `  Ceiling, ${offer.bigger.ceilingLabel}: ${offer.bigger.ceilingBasis}` },
+    { path: 'bigger.ceilingBasis', text: `${CEILING_LINE}${offer.bigger.ceilingLabel}: ${offer.bigger.ceilingBasis}` },
     { path: 'bigger.promises', text: promiseLine(offer.bigger.promises) },
-    { path: 'reason', text: `Recommended: ${offer.recommended === 'asked' ? ASKED_NAME : BIGGER_NAME}. ${offer.reason}` },
+    { path: 'reason', text: `${REASON_LINE}${offer.recommended === 'asked' ? ASKED_NAME : BIGGER_NAME}. ${offer.reason}` },
   ]
 }
 
@@ -391,7 +394,7 @@ export const pickerOf = (offer: Offer): Picker => {
  * The rows Claude Code's dialog draws beside a question and its answers, in a window 80 columns
  * wide: a blank row, a rule, the chip, a blank row, then under the question a blank row, the row
  * to type an answer on, a rule, the row to chat on, a blank row and the row of keys. Counted from
- * the dialog as 2.1.334 drew it on 2026-12-02; docs/mods-design.md holds the captures.
+ * the dialog as 2.1.334 drew it; docs/mods-design.md holds the captures.
  */
 export const DIALOG_OWN_ROWS = 10
 /** The window the rows are judged against: 24 rows, which is what Apple Terminal opens at. */
@@ -413,18 +416,34 @@ export const pickerRows = (picker: Picker): { question: number; options: number;
   return { question, options, dialog: DIALOG_OWN_ROWS, total, hidden: Math.max(0, total - WINDOW_ROWS) }
 }
 
+// The fields whose line may run to a second row past the rows every picker is held to.
+const TWO_ROW_PATHS: readonly string[] = ['bigger.ceilingBasis', 'noBigger.basis', 'reason']
+// The rows a question has past one for each of a two version offer's sixteen lines.
+const SPARE_FOR_ANY = MAX_QUESTION_ROWS - 16
+
+/**
+ * The rows past the limit every picker is held to that the guard's own picker may take: one where
+ * the line for what the ceiling rests on runs to a second row, one where the reason's does, and
+ * none for any other line. Read from the question by the one reader picker manners uses too.
+ */
+export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_VERSION_SOURCE}:`, picker.question)
+
 /**
  * Why the picker for an offer would not reach Dan as written, or undefined when it would: the one
- * check every guard's picker is held to (mod-kit's askFault), asked before the offer is stored, so
- * an offer that could never be asked about is refused while the session can still shorten it.
+ * check every guard's picker is held to (mod-kit's askFault), with the picker's spare rows, asked
+ * before the offer is stored, so an offer that could never be asked about is refused while the
+ * session can still shorten it.
  */
 export const pickerFault = (offer: Offer): string | undefined => {
-  const fault = askFault({ questions: [pickerOf(offer)] })
+  const picker = pickerOf(offer)
+  const fault = askFault({ questions: [picker] }, [], spareRows(picker))
   if (fault === undefined) return undefined
   const long = linesOf(offer)
-    .filter(l => l.path !== undefined && rowsAt(l.text) > 1)
+    .filter(l => l.path !== undefined && rowsAt(l.text) > (TWO_ROW_PATHS.includes(l.path) ? 2 : 1))
     .map(l => `"${l.path}" (${rowsAt(l.text)} rows)`)
-  const shorten = long.length ? ` Each fact is one line of the picker, and these run past one row: ${long.join(', ')}. Shorten them.` : ''
+  const shorten = long.length
+    ? ` Past the first row of each fact the picker has ${SPARE_FOR_ANY} more rows, and one each for a second row of the ceiling's basis and of the reason. These run past ${long.some(l => TWO_ROW_PATHS.some(p => l.startsWith(`"${p}"`))) ? 'their rows' : 'one row'}: ${long.join(', ')}. Shorten some of them.`
+    : ''
   return `The bigger version guard refused this offer: its picker would not reach Dan as written. ${fault.what}: ${fault.fault}.${shorten} Nothing was stored. Send the whole offer again.`
 }
 
@@ -453,7 +472,7 @@ export const samePicker = (sent: unknown, own: Picker): boolean => {
   return options.every((o: unknown, i) => isFields(o) && hasOnly(o, ['label', 'description']) && o.label === own.options[i]?.label && o.description === own.options[i]?.description)
 }
 
-export const SOURCE = 'bigger-version'
+export const SOURCE = BIGGER_VERSION_SOURCE
 
 /** The AskUserQuestion call that asks Dan about offer `id`: the mod's picker under the offer's own source. */
 export const askInput = (id: string, picker: Picker): { questions: Picker[]; metadata: { source: string } } => ({ questions: [picker], metadata: { source: `${SOURCE}:${id}` } })
@@ -488,23 +507,63 @@ export type Stored = {
 const keyOf = (id: string) => `offer:${id}`
 const recommendedOf = (offer: Offer): Recommended => ('bigger' in offer ? offer.recommended : 'none-bigger')
 
+// The picks an offer has: a version of the two, or that the one version goes ahead.
+const picksOf = (offer: Offer): readonly string[] => ('bigger' in offer ? ['asked', 'bigger'] : ['none-bigger-confirmed'])
+
 /**
  * An offer as the store holds it, or undefined where nothing is stored under the id. Anything else
- * there throws: a stored value is read as an offer again before any of it is compared or worded.
+ * there throws: a stored value is read as an offer again, its id and its answer with it, before
+ * any of it is compared or worded. So what comes back under an id carries that id, a picked offer
+ * carries a pick its own picker has, and a declined one is an offer of no bigger version with its
+ * record: a record that lost its answer is never read as one that has an answer.
  */
-export const storedOffer = async ($: EngineInterface, id: string): Promise<Stored | undefined> => {
+export async function storedOffer($: EngineInterface, id: string): Promise<Stored | undefined> {
   const v: unknown = await $.store.get(keyOf(id))
   if (v === undefined || v === null) return undefined
   const x = (typeof v === 'object' ? v : {}) as Partial<Stored>
-  if (!STATES.some(s => s === x.state) || offerProblem(x.offer) !== undefined) throw new Error(`what the store holds under ${keyOf(id)} no longer reads as an offer`)
-  return { ...(x as Stored), offer: readOffer(x.offer) }
+  const unread = (why: string) => new Error(`what the store holds under ${keyOf(id)} no longer reads as an offer: ${why}`)
+  if (!STATES.some(s => s === x.state)) throw unread('its state is none an offer has')
+  if (offerProblem(x.offer) !== undefined) throw unread('its fields are not those of an offer')
+  if (x.id !== id) throw unread(`it carries the id ${typeof x.id === 'string' && ID.test(x.id) ? x.id : 'of no offer'}`)
+  const offer = readOffer(x.offer)
+  const pick: unknown = isFields(x.picked) ? x.picked.picked : undefined
+  if (x.state === 'picked' && !picksOf(offer).some(p => p === pick)) throw unread('it is marked picked and holds no pick this offer has')
+  if (x.state === 'declined' && !isFields(x.declined)) throw unread('it is marked declined and holds no record of that')
+  if (x.state === 'declined' && 'bigger' in offer) throw unread('it is marked declined, which only an offer of no bigger version can be')
+  return { ...(x as Stored), offer }
 }
 
-// The answer Dan gave an offer, by the label he chose.
-const answered = (s: Stored): string => {
-  const labels = pickerOf(s.offer).options.map(o => o.label)
-  const chose = s.state === 'declined' ? labels[1] : s.picked?.picked === 'bigger' ? labels[1] : labels[0]
-  return `Offer ${s.id} was already answered: Dan chose ${chose ?? 'an answer'}.`
+// The label Dan chose on an answered offer. An offer still waiting has none, and saying one for it
+// would be an answer he never gave, so that throws.
+const chose = (s: Stored): string => {
+  const [first, second] = pickerOf(s.offer).options.map(o => o.label)
+  const label = s.state === 'declined' ? second : s.state === 'picked' && s.picked !== undefined ? (s.picked.picked === 'bigger' ? second : first) : undefined
+  if (label === undefined) throw new Error(`offer ${s.id} holds no answer`)
+  return label
+}
+const answered = (s: Stored): string => `Offer ${s.id} was already answered: Dan chose ${chose(s)}.`
+
+// The decisions line for an answered offer, worded from what the store holds and nothing else, so
+// the line and the store cannot say two things. Answers whether it was written; never throws.
+const decisionLine = async ($: EngineInterface, s: Stored): Promise<boolean> => {
+  const rest: Record<string, unknown> = { offer: s.id, kindOfWork: s.offer.kindOfWork, whatItIsFor: s.offer.whatItIsFor }
+  try {
+    if (s.state === 'picked' && s.picked !== undefined) Object.assign(rest, { picked: s.picked.picked, recommended: s.picked.recommended })
+    Object.assign(rest, { label: chose(s), question: pickerOf(s.offer).question })
+  } catch (err) {
+    await failed($, `word the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`, err)
+    return false
+  }
+  return logged($, DECISIONS, s.state === 'declined' ? 'declined' : 'picked', rest, `write the decisions line for Dan's choice on offer ${s.id}`, `his choice stands in the guard's store and is missing from ${DECISIONS}`)
+}
+
+// What the session is told to build once an offer is answered, from what the store holds.
+const builds = (s: Stored): string => {
+  const said = `Dan chose ${chose(s)}`
+  const offer = s.offer
+  if (s.state === 'declined') return `${said}: he does not accept that there is no bigger version, so offer ${s.id} is closed with no pick. Work out a bigger version and what its ceiling rests on, then make a new offer with ${OFFER_TOOL}.`
+  if (s.picked?.picked === 'bigger' && 'bigger' in offer) return `${said}: build the bigger version (${bare(offer.bigger.what)}). It promises: ${bare(offer.bigger.promises.text)}. Recorded on offer ${s.id}.`
+  return `${said}: build the version he asked for (${bare(offer.asked.what)}).${s.picked?.picked === 'none-bigger-confirmed' ? ' He agrees there is no bigger version.' : ''} Recorded on offer ${s.id}.`
 }
 
 const HANDED = 'exactly this input:'
@@ -554,7 +613,7 @@ const takeOffer = async ($: EngineInterface, input: Record<string, unknown>, cal
 
 type AskInput = { questions?: unknown; answers?: unknown; metadata?: { source?: unknown } }
 type AskResult = { answers?: Record<string, unknown>; questions?: { question?: unknown }[]; afkTimeoutMs?: unknown }
-type Ready = { stored: Stored; own: Picker; call: string }
+type Ready = { id: string; stored: Stored; own: Picker; call: string }
 type Unready = { deny: string; why: string }
 
 // What the mod must know before Dan is asked: the offer, still waiting, and that the call holds
@@ -574,13 +633,13 @@ const readied = async ($: EngineInterface, e: Record<string, unknown>, id: strin
       why: 'other-text',
       deny: `This is not the picker ${GUARD} worded for offer ${id}. Dan's choice is recorded against the words he reads, so under this source only the guard's own wording is asked, with nothing sent beside it. ${again}`,
     }
-  return { stored, own, call }
+  return { id, stored, own, call }
 }
 
 // Dan's answer, read from the dialog's own result, the one place it comes from him.
 const recorded = async <R extends { readonly result?: unknown; readonly context?: readonly string[] }>($: EngineInterface, r: R, ready: Ready): Promise<R> => {
-  const { stored, own, call } = ready
-  const id = stored.id
+  // The id is the one the picker's source named, never one read out of the stored value.
+  const { id, stored, own, call } = ready
   const say = (text: string): R => ({ ...r, context: [...(r.context ?? []), text] })
   const out = (r.result ?? {}) as AskResult
   const waits = `offer ${id} is still waiting on his choice`
@@ -605,6 +664,7 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
       return say(`Dan typed "${chosen}" instead of choosing, so nothing is recorded, and ${parts.still}; mod-kit could not tell him so (${msg(err)}). Tell him that in one line, answer what he said, then ${parts.again}.`)
     }
   }
+  let kept: Stored
   try {
     // The dialog answers with the question it drew. Other words there mean he read something the
     // mod did not word, and that choice is not one of this offer.
@@ -619,25 +679,67 @@ const recorded = async <R extends { readonly result?: unknown; readonly context?
     await $.store.set(keyOf(id), next)
     const back = await storedOffer($, id)
     if (back?.state !== next.state) throw new Error(`the store did not keep it: read back, the offer is ${back === undefined ? 'gone' : `still ${back.state}`}`)
+    if (chose(back) !== chosen) throw new Error(`the store did not keep it: read back, the offer holds ${chose(back)}`)
+    kept = back
   } catch (err) {
     const said = await failed($, `record Dan's choice on offer ${id}`, `his choice of ${chosen} is not recorded`, err)
     return say(`${said} Dan chose ${chosen}, and it is not recorded as his pick. Tell him so in one line; then, where the offer still waits, ask him again with the same call: AskUserQuestion with ${call}`)
   }
-  const offer = stored.offer
-  await logged(
-    $,
-    DECISIONS,
-    picked === 'look-again' ? 'declined' : 'picked',
-    { offer: id, kindOfWork: offer.kindOfWork, whatItIsFor: offer.whatItIsFor, ...(picked === 'look-again' ? {} : { picked, recommended: recommendedOf(offer) }), label: chosen, question: own.question },
-    `write the decisions line for Dan's choice on offer ${id}`,
-    `his choice stands in the guard's store and is missing from ${DECISIONS}`,
-  )
-  if (picked === 'look-again')
-    return say(`Dan chose ${chosen}: he does not accept that there is no bigger version, so offer ${id} is closed with no pick. Work out a bigger version and what its ceiling rests on, then make a new offer with ${OFFER_TOOL}.`)
-  if (picked === 'bigger' && 'bigger' in offer)
-    return say(`Dan chose ${chosen}: build the bigger version (${bare(offer.bigger.what)}). It promises: ${bare(offer.bigger.promises.text)}. Recorded on offer ${id}.`)
-  return say(`Dan chose ${chosen}: build the version he asked for (${bare(offer.asked.what)}).${picked === 'none-bigger-confirmed' ? ' He agrees there is no bigger version.' : ''} Recorded on offer ${id}.`)
+  await decisionLine($, kept)
+  return say(builds(kept))
 }
+
+type Answered = { readonly result?: unknown; readonly context?: readonly string[]; readonly deny?: unknown; readonly isError?: unknown }
+
+/**
+ * What the picker's catch answers when the hook was cut after Dan had answered: the dialog's own
+ * result, with a line for the session, said to Dan too, on where his answer stands. The cut can
+ * land before his choice reached the store, or after it and before its decisions line, so the
+ * store is read to find which, and a line the store's pick lacks is written here. Nothing is
+ * recorded from the dialog's result at this point: a hook that could not finish once is not
+ * trusted to on a second try, and asking again costs him one more key.
+ */
+const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next: ((e: E) => R | Promise<R>) & Caught): Promise<R> => {
+  const r = await next(e)
+  const id = offerOf(e)
+  if (r.deny !== undefined || r.isError || id === undefined || !ID.test(id)) return r
+  const say = (text: string): R => ({ ...r, context: [...(r.context ?? []), text] })
+  const cut = new Error(cutWhy(next.error))
+  const neither = 'start on neither version on the strength of this answer. Tell Dan so in one line'
+  let s: Stored | undefined
+  try {
+    s = await storedOffer($, id)
+  } catch {
+    const said = await failed($, `record Dan's answer on offer ${id}`, 'whether his answer is recorded is not known', cut)
+    return say(`${said} So ${neither}, then send the same call again: an offer still waiting is asked again, and one already answered is refused naming his answer.`)
+  }
+  if (s === undefined || s.state === 'pending') {
+    await event($, 'unanswered', { offer: id, why: 'hook-cut' })
+    const said = await failed($, `record Dan's answer on offer ${id}`, 'his answer is not recorded', cut)
+    const again = s === undefined ? `make the offer again with ${OFFER_TOOL}` : `ask him again with the same call: AskUserQuestion with ${JSON.stringify(askInput(id, pickerOf(s.offer)))}`
+    return say(`${said} So ${neither}, then ${again}`)
+  }
+  const out = (r.result ?? {}) as AskResult
+  const own = pickerOf(s.offer).question
+  const shown = out.questions?.[0]?.question
+  const gave = out.answers?.[typeof shown === 'string' ? shown : own] ?? out.answers?.[own]
+  if (gave !== chose(s)) {
+    const said = await failed($, `record Dan's answer on offer ${id}`, 'his answer in this dialog is not recorded', cut)
+    return say(`${said} For the store holds ${chose(s)} for offer ${id}, and this dialog answered ${typeof gave === 'string' && gave.trim() ? gave : 'nothing the guard can read'}. So ${neither}, with both answers, and build what he then says.`)
+  }
+  let line: string
+  try {
+    const there = (await readRecords($, DECISIONS)).lines.some(l => l.offer === id && (l.kind === 'picked' || l.kind === 'declined'))
+    line = there ? 'his choice was recorded before that' : (await decisionLine($, s)) ? `his choice stands in the guard's store and its ${DECISIONS} line, which was missing, is now written` : `his choice stands in the guard's store and its ${DECISIONS} line is still missing`
+  } catch {
+    line = `his choice stands in the guard's store, and whether ${DECISIONS} holds its line could not be read`
+  }
+  const said = await failed($, `finish answering after Dan's choice on offer ${id}`, line, cut)
+  return say(`${said} ${builds(s)}`)
+}
+
+// The offer a picker asks about, by its source; undefined for a picker that is not the guard's.
+const offerOf = (e: unknown): string | undefined => biggerOffer((e as AskInput | undefined)?.metadata?.source)
 
 /** The offer feature, as register.ts lists it: the offer tool, and the two hooks that take an offer and ask Dan about one. */
 export const offer = (on: On, tool: OffersTool) => {
@@ -653,11 +755,11 @@ export const offer = (on: On, tool: OffersTool) => {
 
   // Dan's choice between the versions, asked in Claude Code's own dialog. The hook sends the
   // picker it worded from the stored offer, and reads his choice from the dialog's own result.
+  // The hook hears every picker and judges only the guard's own, so its catch answers nothing for
+  // any other: a picker that is not the guard's is never refused because this hook was cut.
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    const ask = e as unknown as AskInput
-    const source = ask.metadata?.source
-    if (typeof source !== 'string' || !source.startsWith(`${SOURCE}:`)) return next(e)
-    const id = source.slice(SOURCE.length + 1)
+    const id = offerOf(e)
+    if (id === undefined) return next(e)
     if (!ID.test(id)) return { deny: `This source names no offer. Make the offer with ${OFFER_TOOL}; its answer hands you the call to ask with.` }
     if (e.agentId !== undefined) {
       await event($, 'picker-refused', { offer: id, why: 'subagent' })
@@ -680,7 +782,7 @@ export const offer = (on: On, tool: OffersTool) => {
     // He decides on the words he reads, so the call is judged as the dialog will get it, by the
     // one check of text a person approves in a picker, before he is asked.
     const sent = { ...e, questions: [ready.own] } as typeof e
-    const unread = askFault(sent as unknown as Record<string, unknown>)
+    const unread = askFault(sent as unknown as Record<string, unknown>, [], spareRows(ready.own))
     if (unread !== undefined) {
       await event($, 'picker-refused', { offer: id, why: 'unreadable' })
       return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. Nothing was asked and nothing is recorded. Make the offer again with ${OFFER_TOOL}, with that put right.` }
@@ -688,5 +790,5 @@ export const offer = (on: On, tool: OffersTool) => {
     const r = await next(sent)
     if (r.deny !== undefined || r.isError) return r
     return recorded($, r, ready)
-  }).catch(($, e, next) => cutCall(GUARD, e, next))
+  }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => offerOf(e) !== undefined, after: () => unfinished($, e, next) }))
 }

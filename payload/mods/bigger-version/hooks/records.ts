@@ -247,19 +247,22 @@ export async function failed($: EngineInterface, doing: string, so: string, err:
 }
 
 /**
- * One line appended to `file`. A line whose write fails is a failure of its own, said through
- * `failed` with `doing` and `so`: whatever the line was about stands. Never throws.
+ * One line appended to `file`, and whether it was written. A line whose write fails is a failure
+ * of its own, said through `failed` with `doing` and `so`: whatever the line was about stands.
+ * Never throws.
  */
-export async function logged($: EngineInterface, file: string, kind: string, rest: Record<string, unknown>, doing: string, so: string): Promise<void> {
+export async function logged($: EngineInterface, file: string, kind: string, rest: Record<string, unknown>, doing: string, so: string): Promise<boolean> {
   try {
     await append($, file, await lineFor($, kind, rest))
+    return true
   } catch (err) {
     await failed($, doing, so, err)
+    return false
   }
 }
 /** One line appended to the events file: what the mod did that is no decision. Never throws. */
-export function event($: EngineInterface, kind: string, rest: Record<string, unknown>): Promise<void> {
-  return logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
+export async function event($: EngineInterface, kind: string, rest: Record<string, unknown>): Promise<void> {
+  await logged($, EVENTS, kind, rest, `write its ${kind} line`, `the line is missing from ${EVENTS} and nothing else changed`)
 }
 
 async function rotate($: EngineInterface) {

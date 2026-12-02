@@ -2,7 +2,7 @@ import { mock } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
-import { APPEND_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
 
 // The world the bigger version guard's tests run in: mod-kit standing in, the mod's store, the
 // record files it appends to and the dialog, each answered here and each able to fail on request.
@@ -59,6 +59,8 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const asked: Sent[] = []
   const tools: { name: string; description: string; inputSchema: unknown; isDeferred: unknown }[] = []
   const typed: Record<string, unknown>[] = []
+  // Every picker the dialog was asked, whole, as it arrived beneath the mod.
+  const sentWhole: Record<string, unknown>[] = []
   const ctl: {
     // Dan's answer in the dialog: a label, words he typed, the dialog closing by itself, or nothing.
     answer?: string | 'afk'
@@ -116,6 +118,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     if (e.tool !== 'AskUserQuestion') return { result: 'ran beneath' } as never
     const sent = e as unknown as Sent
     asked.push(JSON.parse(JSON.stringify({ questions: sent.questions, metadata: sent.metadata })) as Sent)
+    sentWhole.push(JSON.parse(JSON.stringify(e)) as Record<string, unknown>)
     if (ctl.askDenied !== undefined) return { deny: ctl.askDenied } as never
     const first = (sent.questions ?? [])[0]
     const q = first && ctl.drawnAs !== undefined ? { ...first, question: ctl.drawnAs } : first
@@ -170,7 +173,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   const seedEvents = (bytes: number) => {
     appended[`${dir}/events.jsonl`] = (JSON.stringify({ v: 1, kind: 'loaded' }) + '\n').repeat(Math.ceil(bytes / 24) + 1)
   }
-  return { clock, ctl, store, logs, debug, appended, ran, asked, tools, typed, decisions, events, errors, written, seedEvents, dir }
+  return { clock, ctl, store, logs, debug, appended, ran, asked, sentWhole, tools, typed, decisions, events, errors, written, seedEvents, dir }
 }
 
 export type W = ReturnType<typeof world>
@@ -195,3 +198,44 @@ export const handed = (r: R): { questions: Record<string, unknown>[]; metadata: 
 export const ask = async ($: T$, input: object, extra: object = {}) => (await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q1', ...input, ...extra } as never)) as R
 /** Everything a call's answer says to Claude. */
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.deny ?? '', r.text ?? ''].join(' ')
+
+/**
+ * An engine for a hook's catch taken as registered and asked directly. No test can make the engine
+ * cut a hook, so a test that needs a cut one asks the catch itself, with a `next` it wrote, and the
+ * catch works on this: the store, the three record files, the clock and what Dan is shown, each
+ * held here and able to fail on request.
+ */
+export const engine = (store: Record<string, unknown> = {}) => {
+  const logs: string[] = []
+  const files: Record<string, string> = {}
+  const ctl: { readFails?: boolean; appendFails: string[]; getFails?: boolean } = { appendFails: [] }
+  const run = (r: Partial<Run>) => ({ exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...r })
+  const $ = {
+    env: { get: async (name: string) => (name === 'HOME' ? HOME : undefined) },
+    clock: { now: async () => T0 },
+    session: { id: async () => 's1' },
+    state: { get: async () => ({ value: false }) },
+    ui: { log: async (text: string, to?: { to?: string }) => void (to?.to === 'debug' || logs.push(text)) },
+    store: {
+      get: async (key: string) => {
+        if (ctl.getFails) throw new Error('the store could not be read')
+        return store[key] === undefined ? undefined : JSON.parse(JSON.stringify(store[key]))
+      },
+      set: async (key: string, value: unknown) => void (store[key] = JSON.parse(JSON.stringify(value))),
+    },
+    process: {
+      run: async (argv: string[], init?: { stdin?: string }) => {
+        if (argv[0] === '/bin/sh' && argv[2] === APPEND_SCRIPT) {
+          const file = argv[5] as string
+          if (ctl.appendFails.some(name => file.endsWith(`/${name}`))) return run({ exitCode: 1, stderr: 'No space left on device' })
+          files[file] = (files[file] ?? '') + (init?.stdin ?? '')
+          return run({})
+        }
+        if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.readFails ? run({ exitCode: 1, stderr: 'Permission denied' }) : run({ stdout: files[argv[4] as string] ?? '' })
+        throw new Error(`unexpected run: ${argv.join(' ')}`)
+      },
+    },
+  }
+  const lines = (name: string) => (files[`${DIR}/${name}`] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>)
+  return { $, ctl, store, logs, files, decisions: () => lines('decisions.jsonl'), events: () => lines('events.jsonl'), errors: () => lines('errors.jsonl') }
+}
