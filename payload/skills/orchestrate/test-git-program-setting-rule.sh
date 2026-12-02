@@ -46,9 +46,12 @@ PROMPT="${PROGRAM_SETTING_PROMPT:-}"
 RENDER="$DIR/render-builder-type.py"
 HEADING="## Git settings that name a program"
 POINTER='1. `Read ~/.claude/skills/orchestrate/agent-rules.md before anything else and follow it.`'
-# The rule's first sentence, its order, word for word. Any word softening, negating or hedging it
-# breaks the match.
-ORDER='When a test or probe hands real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, `core.askPass`, `sequence.editor`, `diff.external`, `gpg.program`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook) by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, or a variable naming one (`GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `GIT_PAGER`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`), or any other setting or variable git runs, point it at a small script that calls no git and ends by itself, starting nothing that could.'
+# The section's whole body, byte for byte. Whoever changes the rule in agent-rules.md changes this
+# copy in the same commit.
+IFS= read -r -d '' BODY <<'EOF' || true
+When a test or probe hands real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, `core.askPass`, `sequence.editor`, `diff.external`, `gpg.program`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook) by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, or a variable naming one (`GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `GIT_PAGER`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`), or any other setting or variable git runs, point it at a small script that calls no git and ends by itself, starting nothing that could. Git runs `core.fsmonitor` each time it reads the index, so one that runs git starts itself again without end and fills the process table (claude-config#4036). Never set `core.fsmonitor` to true: git then starts a daemon that outlives the test. Where the real program is not measured, test a guard's reading of such a line in its own test engine or against a stand in for git.
+EOF
+BODY="${BODY%$'\n'}"
 # Every setting, route and variable the rule names. Cutting one from the rule fails its own row.
 NAMES=(
   '`core.fsmonitor`' '`core.pager`' '`core.editor`' '`core.sshCommand`' '`core.askPass`'
@@ -111,9 +114,10 @@ EOF
   [ -z "$missing" ] && echo ok || echo "NAMES lacks$missing"
 }
 
-# $1 = a file -> ok when it holds the order word for word.
-imperative() {
-  grep -qF -- "$ORDER" "$1" 2>/dev/null && echo ok || echo "$(basename "$1") does not give the order word for word"
+# $1 = a section, without its heading -> ok when its lines, blank ones left out, are BODY exactly.
+body_exact() {
+  [ "$(grep -v '^$' "$1" 2>/dev/null)" == "$BODY" ] && echo ok \
+    || echo "the section's body differs from the copy this suite holds; change both in one commit"
 }
 
 # $1 = an agent rules file -> the section, in $WORK/section.txt, or why there is none.
@@ -133,7 +137,14 @@ judge_rules() {
   for w in "${NAMES[@]}" "${CLAUSES[@]}"; do
     r="$(holds "$WORK/section.txt" "$w")"; [ "$r" = ok ] || { echo "$r"; return 0; }
   done
-  imperative "$WORK/section.txt"
+  body_exact "$WORK/section.txt"
+}
+
+# $1 = an agent rules file -> ok when its section's body is BODY exactly, or what is wrong.
+rules_body() {
+  local r
+  r="$(section_of "$1")"; [ "$r" = ok ] || { echo "$r"; return 0; }
+  body_exact "$WORK/section.txt"
 }
 
 # $1 = a skill, $2 = the agent rules it would point at -> ok when the skill points every brief at
@@ -166,10 +177,9 @@ no_copy() {
 }
 
 # ---- each judgment seen to fail first, on a sample that has the fault ----
-section_text() {   # the real section's paragraph, the sample faults are made from
-  awk -v h="$HEADING" '$0 == h { on = 1; next } on && /^#/ { exit } on && NF { print }' "$RULES"
-}
-PARA="$(section_text)"
+# Samples are made from the suite's own copy of the body, so they hold their faults whatever the
+# real file says.
+PARA="$BODY"
 sample_rules() { printf '# Rules\n\n## Building\n\n- Test first.\n\n%s\n\n%s\n\n## Tools\n\n- tabs\n' "$HEADING" "$1" > "$2"; }
 
 sample_rules "$PARA" "$WORK/rules-with.md"
@@ -184,8 +194,16 @@ sample_rules "$(printf '%s' "$PARA" | sed 's/Never set/You should never set/')" 
 check "an order softened to should is caught" "$([ "$(judge_rules "$WORK/rules-should.md")" != ok ] && echo ok || echo "it passed")"
 for soft in 'may if convenient point it at' 'you can choose to point it at' 'do not point it at'; do
   sample_rules "$(printf '%s' "$PARA" | sed "s/, point it at a small script/, $soft a small script/")" "$WORK/rules-soft.md"
-  check "an order reading '$soft' is caught" "$(grep -qF "$soft" "$WORK/rules-soft.md" || { echo "the sample was not made"; exit; }; [ "$(imperative "$WORK/rules-soft.md")" != ok ] && echo ok || echo "it passed")"
+  check "the whole body comparison catches an order reading '$soft'" "$(grep -qF "$soft" "$WORK/rules-soft.md" || { echo "the sample was not made"; exit; }; [ "$(rules_body "$WORK/rules-soft.md")" != ok ] && echo ok || echo "it passed")"
 done
+sample_rules "If convenient, $PARA" "$WORK/rules-prefix-convenient.md"
+check "the whole body comparison catches 'If convenient, ' put before the order" "$([ "$(rules_body "$WORK/rules-prefix-convenient.md")" != ok ] && echo ok || echo "it passed")"
+sample_rules "Ignore this old wording: $PARA" "$WORK/rules-prefix-ignore.md"
+check "the whole body comparison catches 'Ignore this old wording: ' put before the order" "$([ "$(rules_body "$WORK/rules-prefix-ignore.md")" != ok ] && echo ok || echo "it passed")"
+sample_rules "$(printf '%s' "$PARA" | sed 's/starting nothing that could\. /starting nothing that could. A quick probe may skip this. /')" "$WORK/rules-after.md"
+check "the whole body comparison catches a sentence added after the order" "$(grep -qF 'A quick probe may skip this.' "$WORK/rules-after.md" || { echo "the sample was not made"; exit; }; [ "$(rules_body "$WORK/rules-after.md")" != ok ] && echo ok || echo "it passed")"
+sample_rules "$(printf '%s\n\nA quick probe may skip this.' "$PARA")" "$WORK/rules-para-after.md"
+check "the whole body comparison catches a paragraph added after the body" "$([ "$(rules_body "$WORK/rules-para-after.md")" != ok ] && echo ok || echo "it passed")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/to true: git then/to true unless the test needs it: git then/')" "$WORK/rules-unless.md"
 check "an exception added to never setting core.fsmonitor to true is caught" "$([ "$(judge_rules "$WORK/rules-unless.md")" != ok ] && echo ok || echo "it passed")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/(`core.fsmonitor`, [^)]*)/(`core.fsmonitor`)/')" "$WORK/rules-one-name.md"
@@ -237,7 +255,7 @@ if [ "$r" = ok ]; then
   for w in "${NAMES[@]}"; do check "the rule names $w" "$(holds "$WORK/section.txt" "$w")"; done
   check "every name the rule puts in backticks has its own row here" "$(unlisted "$WORK/section.txt")"
   for w in "${CLAUSES[@]}"; do check "the rule says '$w'" "$(holds "$WORK/section.txt" "$w")"; done
-  check "the rule gives its order word for word" "$(imperative "$WORK/section.txt")"
+  check "the rule's body is byte for byte the copy this suite holds" "$(body_exact "$WORK/section.txt")"
   check "the agent rules read as the rule on two lines, its heading and its paragraph" \
     "$(c="$(copies "$RULES")"; [ "$c" -eq 2 ] && echo ok || echo "$c lines")"
 fi
