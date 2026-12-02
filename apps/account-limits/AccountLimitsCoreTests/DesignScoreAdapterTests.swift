@@ -7,7 +7,7 @@ import Testing
 private func changed(_ model: ListModel, heading: String? = nil, box: ProblemBox?? = nil, body: ListBody? = nil, footNote: String?? = nil) -> ListModel {
   ListModel(
     heading: heading ?? model.heading, columns: model.columns, box: box ?? model.box, body: body ?? model.body,
-    footNote: footNote ?? model.footNote, menuBar: model.menuBar)
+    footNote: footNote ?? model.footNote, settingsButton: model.settingsButton, menuBar: model.menuBar)
 }
 
 private func rows(of model: ListModel) -> [RowModel] {
@@ -159,6 +159,32 @@ struct Broken: CustomTestStringConvertible, Sendable {
     Broken(decision: "D35", frame: "f23", how: "the item still looks pressed once the list is closed", says: "whether the app asks for it while the list is closed is true, and the design says false") { facts in
       facts.window?.itemPressedWhileClosed = true
     },
+    .list("D37", "f5", "the list's foot has no Settings button", says: "whether the list's foot carries the button is false, and the design says true") { model in
+      ListModel(heading: model.heading, columns: model.columns, box: model.box, body: model.body, footNote: model.footNote, settingsButton: false, menuBar: model.menuBar)
+    },
+    Broken(decision: "D37", frame: "f5", how: "the button ends short of the Fable gauge's right edge", says: "how far the button's right edge is from the Fable gauge's is 6.0, and the design says 0.0") { facts in
+      facts.settingsButton = facts.settingsButton?.offsetBy(dx: -6, dy: 0)
+    },
+    Broken(decision: "D38", frame: "f19", how: "the window leaves the hidden account out", says: "the accounts the window lists is [\"Work\", \"Side\", \"user4@example.com\", \"Studio\", \"Client\", \"Archive\"], and the design says") { facts in
+      facts.settings = facts.settings.map { SettingsModel(rows: $0.rows.filter(\.on)) }
+    },
+    Broken(decision: "D38", frame: "f25", how: "the hidden account's switch is on", says: "the accounts whose switch is off is [], and the design says [\"Personal\"]") { facts in
+      facts.settings = facts.settings.map { SettingsModel(rows: $0.rows.map { SettingsRow(id: $0.id, name: $0.name, on: true) }) }
+    },
+    Broken(decision: "D39", frame: "f25", how: "the hidden account still has a row", says: "and the design says [\"Work\", \"Side\", \"user4@example.com\", \"Studio\", \"Client\", \"Archive\"]") { facts in
+      facts.model = facts.model.map { model in
+        changed(model, body: .rows(rows(of: model) + [RowModel(id: "x", name: "Personal", inUse: false, stale: false, words: .nothing, gauges: [])]))
+      }
+    },
+    Broken(decision: "D39", frame: "f25", how: "the list says an account is hidden", says: "the list says an account is hidden: 1 hidden") { facts in
+      facts.model = facts.model.map { changed($0, footNote: "1 hidden") }
+    },
+    Broken(decision: "D40", frame: "f26", how: "the hidden account in use has no row", says: "whether Personal's row is on the list marked current is false, and the design says true") { facts in
+      facts.model = facts.model.map { model in changed(model, body: .rows(rows(of: model).filter { $0.name != "Personal" })) }
+    },
+    Broken(decision: "D40", frame: "f26", how: "the hidden account's switch comes on while it is in use", says: "whether Personal's switch is on is true, and the design says false") { facts in
+      facts.settings = facts.settings.map { SettingsModel(rows: $0.rows.map { SettingsRow(id: $0.id, name: $0.name, on: true) }) }
+    },
   ]
 }
 
@@ -220,7 +246,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
       #expect(!frame.keys.contains("builtImage"), "\(id) names a picture of the build")
       #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(id)-built.png").path), "\(id) has a picture of the build")
     }
-    #expect(notBuilt == ["f1", "f2", "f3", "f4", "f14", "f18", "f19"])
+    #expect(notBuilt == ["f1", "f2", "f3", "f4", "f14", "f18", "f24"])
   }
 
   @Test func aFrameAnExceptionSkipsWholeGetsNoPictureIsNotCalledNotBuiltAndKeepsItsChecks() throws {
@@ -284,7 +310,9 @@ struct Broken: CustomTestStringConvertible, Sendable {
       #expect(picture.colorAt(x: 430, y: 0)?.alphaComponent == 1, "\(id) is not drawn from the top")
       #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
     }
-    #expect(built == listFrames.map(\.id))
+    // Every list frame, and the Settings window's own frame, in the design's order.
+    #expect(built == design.frameIDs.filter { id in id == "f19" || listFrames.contains { $0.id == id } })
+    #expect(built.count == listFrames.count + 1)
   }
 
   @Test func aFrameTheTableDoesNotKnowStopsTheCaptureAndLeavesItAsItWas() throws {
@@ -310,13 +338,13 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 23)
+    #expect(design.frameIDs.count == 26)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 
   @Test func everyDecisionVerifiedByACheckHasOneOrIsListedWithTheIssueThatBuildsIt() {
     let checked = design.decisions.filter(\.isChecked).map(\.id)
-    #expect(checked.count == 26)
+    #expect(checked.count == 30)
     #expect(Set(decisionChecks.map(\.id)).union(uncheckedDecisions.map(\.id)) == Set(checked))
     #expect(Set(decisionChecks.map(\.id)).isDisjoint(with: uncheckedDecisions.map(\.id)))
     #expect(decisionChecks.count + uncheckedDecisions.count == checked.count)
@@ -333,6 +361,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
       "D15": ["f15", "f16"], "D16": ["f17"], "D18": ["f7"], "D22": ["f20"], "D23": ["f5", "f12", "f21"], "D24": ["f5", "f21"],
       "D25": ["f22", "f23"], "D26": ["f5", "f6", "f22", "f23"], "D27": ["f5", "f8", "f9", "f10"], "D28": ["f22"], "D29": ["f23"],
       "D34": ["f22", "f23"], "D35": ["f5", "f22", "f23"],
+      "D37": ["f5", "f19"], "D38": ["f19", "f25"], "D39": ["f25"], "D40": ["f26"],
     ])
     // The frames the map names that no check ran on are the ones that show only a tile.
     for decision in design.decisions where ran[decision.id] != nil {
@@ -356,6 +385,8 @@ struct Broken: CustomTestStringConvertible, Sendable {
       "D18": true, "D22": true, "D23": false, "D24": false,
       // D27's sentence also covers the button column, which is not built.
       "D25": true, "D26": true, "D27": false, "D28": true, "D29": true, "D34": true, "D35": true,
+      // D39's and D40's sentences also cover the tiles, which are not built.
+      "D37": true, "D38": true, "D39": false, "D40": false,
     ])
   }
 

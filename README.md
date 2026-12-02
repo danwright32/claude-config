@@ -10346,6 +10346,25 @@ written by another version is first kept beside it as `list-window.unusable.json
 could not be read at all, or could not be kept, is left as it is until the app starts again. The
 rules live in `AccountLimitsCore/FloatingList.swift`.
 
+An account can be hidden on one Mac (#4052). The Settings button at the list's foot opens the
+Settings window, which lists every account that Mac knows with a Show in list switch. An account
+whose switch is off has no row in the list and is not on the menu bar item, except while it is the
+account in use, when it is shown marked current with its switch still off. It goes on being
+recorded as before, raises no notification on that Mac, and the account room card there never
+suggests it. The hidden accounts are kept in `~/.claude/state/account-room/hidden-accounts.json`,
+which is each Mac's own: the sync carries no part of that folder. The app writes the file and the
+account room mod only reads it. A file the app cannot use hides nothing and is said on standard
+error, and the app never replaces the only copy of it, as with `list-window.json` above.
+
+Which accounts are shown is judged in two places, because the list has to follow a switch at once:
+`isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
+the helper's shown cases are written from `shownOn`), and their twins in the app's
+`AccountLimitsCore/HiddenAccounts.swift`. One committed file of cases,
+`payload/mods/account-room/tests/shown-cases.ts`, holds the two to each other: the mod's tests and
+the app's tests both read it, and `tests/test-account-limits-board.sh` fails when it is not what
+the helper answers now. After changing either, write it again with
+`node tools/account-limits-board.ts shown-cases payload/mods/account-room/tests/shown-cases.ts`.
+
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
 the end of its turn when busy. When one delivery changes mod-kit and

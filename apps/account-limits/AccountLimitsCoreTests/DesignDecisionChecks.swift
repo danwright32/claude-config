@@ -15,8 +15,17 @@ struct FrameFacts {
   let frame: String
   /// The list the frame is drawn from; nil for a frame that shows no list.
   var model: ListModel?
-  /// The names of the accounts in the frame's fixture scenario, in order.
+  /// The names of the accounts the frame's fixture scenario shows, in order: every account but a
+  /// hidden one, and a hidden one that is in use.
   var accounts: [String] = []
+  /// The names of every account in the scenario, in order, and of those hidden in it.
+  var allAccounts: [String] = []
+  var hidden: [String] = []
+  /// The Settings window on this frame; nil for a frame that does not show it.
+  var settings: SettingsModel?
+  /// The Settings button at the foot of this frame's list, measured from the list's top left
+  /// corner; nil for a frame that shows no list.
+  var settingsButton: CGRect?
   /// The notifications the app's rule sends for the design's four cases, and the design's own.
   var notices: [Notice] = []
   var settledNotices: [DesignFixture.SettledNotice] = []
@@ -94,7 +103,7 @@ let buttonsIssue = 3983
 let uncheckedDecisions: [UncheckedDecision] = [
   UncheckedDecision(id: "D2", waitsFor: "the desktop tile", issue: tilesIssue),
   UncheckedDecision(id: "D6", waitsFor: "the Go live button and its column", issue: buttonsIssue),
-  UncheckedDecision(id: "D7", waitsFor: "the Lookups button and its window", issue: buttonsIssue),
+  UncheckedDecision(id: "D7", waitsFor: "the Stop live buttons in the Settings window", issue: buttonsIssue),
   UncheckedDecision(id: "D8", waitsFor: "the desktop tile", issue: tilesIssue),
   UncheckedDecision(id: "D14", waitsFor: "Go live under way", issue: buttonsIssue),
   UncheckedDecision(id: "D17", waitsFor: "the desktop tile", issue: tilesIssue),
@@ -368,5 +377,45 @@ let decisionChecks: [DecisionCheck] = [
         .same("whether the app asks for it while the list is closed", window.itemPressedWhileClosed, false),
       ])
     }
+  },
+  DecisionCheck(id: "D37") { facts in
+    if let model = facts.model, let window = facts.window, let button = facts.settingsButton {
+      return .all([
+        .same("whether the list's foot carries the button", model.settingsButton, true),
+        .same("the button's words", SettingsWords.button, "Settings\u{2026}"),
+        .same("how far the button's right edge is from the Fable gauge's", window.listWidth - ListMetrics.sideInset - button.maxX, 0),
+      ])
+    }
+    guard facts.settings != nil else { return nil }
+    return .same("the window's title", SettingsWords.title, "Settings")
+  },
+  DecisionCheck(id: "D38") { facts in
+    guard let settings = facts.settings else { return nil }
+    let fills = Theme.allCases.map { hex(SwitchLook.of(on: true, palette: .of($0)).fill) }
+    return .all([
+      .same("the accounts the window lists", settings.rows.map(\.name), facts.allAccounts),
+      .same("the heading over the switches", SettingsWords.showInList, "Show in list"),
+      .same("the accounts whose switch is off", settings.rows.filter { !$0.on }.map(\.name), facts.hidden),
+      .same("the fill of a switch that is on, dark and light", fills, ["409cff", "0a62c9"]),
+    ])
+  },
+  DecisionCheck(id: "D39") { facts in
+    guard let model = facts.model, !facts.hidden.isEmpty else { return nil }
+    let said = (textOutsideTheWords(model, facts.rows) + facts.rows.map(\.words.text)).filter { $0.localizedCaseInsensitiveContains("hidden") }
+    return .all([
+      .same("the accounts listed", facts.rows.map(\.name), facts.allAccounts.filter { !facts.hidden.contains($0) }),
+      CheckResult(ok: said.isEmpty, detail: said.isEmpty ? "nothing on the list says an account is hidden" : "the list says an account is hidden: \(said.joined(separator: ", "))"),
+      .notBuilt("the desktop tile", issue: tilesIssue),
+    ])
+  },
+  DecisionCheck(id: "D40") { facts in
+    guard let model = facts.model, let settings = facts.settings, let name = facts.hidden.first else { return nil }
+    let row = facts.rows.first { $0.name == name }
+    return .all([
+      .same("whether \(name)'s row is on the list marked current", row.map { $0.inUse && $0.words == .current } ?? false, true),
+      .same("the percents the menu bar item's three gauges show", model.menuBar.map { Int(($0 * 100).rounded()) }, [8, 22, 41]),
+      .same("whether \(name)'s switch is on", settings.rows.first { $0.name == name }?.on ?? true, false),
+      .notBuilt("the desktop tile", issue: tilesIssue),
+    ])
   },
 ]

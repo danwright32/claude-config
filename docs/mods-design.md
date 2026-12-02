@@ -6630,6 +6630,39 @@ Where this differs from the entries above, this wins.
   one, so nothing is written and the last board stands. What the helper prints goes through the
   same check a line at a time, since the app keeps that output in a log.
 
+### Accounts hidden on one Mac (#4052), built 2026-12-01
+
+Dan: "I just don't want to see it in the window/menu bar". An account can be hidden on one Mac. It
+goes on being recorded exactly as before, and the other Mac is not told.
+
+- **One file, each Mac's own.** `~/.claude/state/account-room/hidden-accounts.json`
+  (`hiddenPath` in `hooks/store.ts`), `{"v":1,"hidden":[<account key>, ...]}`. It is in the state
+  folder because claude-sync carries no part of that folder: the mods tree, where the nicknames
+  are, is mirrored to the other Mac, and the readings repository is read by both. The keys are the
+  hashes the nicknames use, so the file holds no email. The account limits app writes it; this mod
+  only reads it (`parseHidden`), and nothing reads or writes it when a reading is recorded.
+- **One judgment of what a surface shows.** `isShown` in `hooks/board.ts`: every account but a
+  hidden one, and a hidden one all the same while it is the account in use. `shownOn(board,
+  hidden)` gives a board as a surface draws it, the board without the rows and the reset times of
+  the accounts out of sight, so the one reset time and a tile's rows and count (`tile`) are what
+  they would be if those accounts did not exist. board.json is unchanged and still holds every
+  account, which is what the Settings window lists.
+- **Two places, held together.** Dan chose, by picker on 2026-12-01, that the app applies the
+  hidden accounts itself so its list follows a switch at once, over the helper writing an already
+  filtered board with a lag. So the rule lives twice: here, and in Swift in the app's
+  `AccountLimitsCore/HiddenAccounts.swift`. `tests/shown-cases.ts` holds the two to each other. It
+  is written by `node tools/account-limits-board.ts shown-cases` from the helper's own boards
+  (every set of hidden accounts over a board of three accounts at a limit and one with room, with
+  each account in use in turn and none) and holds the hidden accounts file as it is written and
+  read. The mod's board test and the app's `HiddenAccountsTests` both read it, and
+  `tests/test-account-limits-board.sh` fails when the committed copy is not what `shownOn` answers
+  now. It is a module, one line of code and then JSON, because the mod's test runner loads code
+  only.
+- **The card.** The accounts the card could suggest go through `isShown` first, so a hidden
+  account is never named on it: not as the account with room, not as the soonest reset, not as
+  unread. A hidden accounts file that cannot be read is said once in the transcript and no account
+  is left off the card.
+
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 
 Dan's 12 decisions and the plan from /plan-lite are on #1506; two more were settled with him the

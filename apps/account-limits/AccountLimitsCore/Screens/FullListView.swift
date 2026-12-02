@@ -149,12 +149,14 @@ public struct FullListView: View {
   public let theme: Theme
   public let pinned: Bool
   public let onPin: () -> Void
+  public let onSettings: () -> Void
 
-  public init(model: ListModel, theme: Theme, pinned: Bool = true, onPin: @escaping () -> Void = {}) {
+  public init(model: ListModel, theme: Theme, pinned: Bool = true, onPin: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
     self.model = model
     self.theme = theme
     self.pinned = pinned
     self.onPin = onPin
+    self.onSettings = onSettings
   }
 
   private var palette: Palette { .of(theme) }
@@ -181,12 +183,14 @@ public struct FullListView: View {
       case .nothing:
         EmptyView()
       }
-      if let note = model.footNote {
+      if model.settingsButton {
+        ListFoot(note: model.footNote, palette: palette, onSettings: onSettings)
+      } else if let note = model.footNote {
         FootLine(text: note, color: palette.quiet, palette: palette)
       }
     }
     // Each inset is a point more than the settled padding, for the edge line drawn inside the width.
-    .padding(EdgeInsets(top: ListMetrics.topInset, leading: ListMetrics.sideInset, bottom: 11, trailing: ListMetrics.sideInset))
+    .padding(EdgeInsets(top: ListMetrics.topInset, leading: ListMetrics.sideInset, bottom: SettingsButtonLook.below, trailing: ListMetrics.sideInset))
     .frame(width: ListMetrics.width, alignment: .leading)
     .background(palette.background.color)
     .clipShape(RoundedRectangle(cornerRadius: ListMetrics.cornerRadius))
@@ -216,15 +220,17 @@ public struct ThemedFullListView: View {
   public let model: ListModel
   public let pinned: Bool
   public let onPin: () -> Void
+  public let onSettings: () -> Void
 
-  public init(model: ListModel, pinned: Bool, onPin: @escaping () -> Void) {
+  public init(model: ListModel, pinned: Bool, onPin: @escaping () -> Void, onSettings: @escaping () -> Void) {
     self.model = model
     self.pinned = pinned
     self.onPin = onPin
+    self.onSettings = onSettings
   }
 
   public var body: some View {
-    FullListView(model: model, theme: scheme == .dark ? .dark : .light, pinned: pinned, onPin: onPin)
+    FullListView(model: model, theme: scheme == .dark ? .dark : .light, pinned: pinned, onPin: onPin, onSettings: onSettings)
   }
 }
 
@@ -429,6 +435,38 @@ struct FootLine: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.top, 8)
       .topLine(palette)
+  }
+}
+
+/// The foot of a list that carries the Settings button: the button at the right, on the gauges'
+/// right end, and the quiet line, when there is one, at the left of the same line. A press of the
+/// mouse on the button is answered by the list's window; here it only says what it is and answers
+/// a screen reader.
+struct ListFoot: View {
+  let note: String?
+  let palette: Palette
+  let onSettings: () -> Void
+
+  var body: some View {
+    // The list's window answers a press at SettingsButtonLook.frame, at the list's foot, so the button
+    // sits on the row's bottom however many lines the note wraps to. The note is centered in a box at
+    // least as tall as the button, so a one line note reads as centered on it.
+    HStack(alignment: .bottom, spacing: 12) {
+      if let note {
+        Text(note).font(.system(size: 11)).foregroundStyle(palette.quiet.color).fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: SettingsButtonLook.size.height)
+      }
+      Spacer(minLength: 0)
+      Text(SettingsWords.button).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.text.color).lineLimit(1)
+        .frame(width: SettingsButtonLook.size.width, height: SettingsButtonLook.size.height)
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.buttonEdge.color, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SettingsWords.button)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onSettings() }
+    }
+    .padding(.top, SettingsButtonLook.above)
+    .topLine(palette)
   }
 }
 

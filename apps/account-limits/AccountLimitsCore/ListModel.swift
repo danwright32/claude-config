@@ -80,8 +80,21 @@ public struct ListModel: Equatable, Sendable {
   public let body: ListBody
   /// The quiet line at the foot.
   public let footNote: String?
+  /// Whether the foot carries the Settings button: whenever this Mac knows an account, shown or
+  /// not, since the window it opens is the only way back to a hidden one.
+  public let settingsButton: Bool
   /// How far each of the menu bar item's three gauges fills.
   public let menuBar: [Double]
+
+  public init(heading: String, columns: [String], box: ProblemBox?, body: ListBody, footNote: String?, settingsButton: Bool = false, menuBar: [Double]) {
+    self.heading = heading
+    self.columns = columns
+    self.box = box
+    self.body = body
+    self.footNote = footNote
+    self.settingsButton = settingsButton
+    self.menuBar = menuBar
+  }
 }
 
 public enum ListWords {
@@ -125,9 +138,14 @@ public func currentBoard(_ file: BoardFile, now: Int64) -> Board? {
   file.entries.last { $0.at <= now } ?? file.entries.first
 }
 
-public func listModel(_ state: AppState, now: Int64, zone: TimeZone) -> ListModel {
+/// `hidden` is the accounts hidden on this Mac. The rows, the one reset time and the menu bar item's
+/// gauges are all taken from the board as `shownOn` leaves it, so none of them decides for itself
+/// which accounts are shown. A Mac whose accounts are all hidden still knows them: its list has
+/// no row, and is never the list of a Mac with no accounts.
+public func listModel(_ state: AppState, now: Int64, zone: TimeZone, hidden: Set<String> = []) -> ListModel {
   let when = WhenWords(zone: zone, now: now)
-  let board = state.board.flatMap { currentBoard($0, now: now) }
+  let whole = state.board.flatMap { currentBoard($0, now: now) }
+  let board = whole.map { shownOn($0, hidden: hidden) }
   let rows = board?.rows ?? []
   let box = problemBox(state, showing: board, when: when)
   let body: ListBody
@@ -153,6 +171,7 @@ public func listModel(_ state: AppState, now: Int64, zone: TimeZone) -> ListMode
     box: box,
     body: body,
     footNote: state.code == .behind ? ListWords.behind : nil,
+    settingsButton: !alone && whole?.rows.isEmpty == false,
     menuBar: menuBarFractions(rows))
 }
 

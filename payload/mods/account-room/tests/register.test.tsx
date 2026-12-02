@@ -1856,3 +1856,83 @@ test('a waiting question is said once per account, so a later ask for another on
   const said = transcript.filter(t => /^Account room: The nickname question for /.test(t))
   expect(said.map(t => /for (\S+)/.exec(t)?.[1])).toEqual(['home@example.com', 'work@example.com'])
 })
+
+// Accounts hidden on this Mac (#4052): the card asks the one function every surface asks.
+
+const HIDDEN = `${HOME}/.claude/state/account-room/hidden-accounts.json`
+const hiding = async (...accounts: string[]) => `${JSON.stringify({ v: 1, hidden: await Promise.all(accounts.map(a => accountKey(a, 'org-1'))) })}\n`
+// Two other accounts with room, Work with more of it than Side on both limits.
+const workAndSide = async () => {
+  const at = (five: number, week: number) => ({ takenAt: T0 - 2 * HOUR, five: { used: five, resetsAt: Date.UTC(2026, 9, 4, 22, 40) }, week: { used: week, resetsAt: Date.UTC(2026, 9, 8, 13, 0) } })
+  return JSON.stringify({
+    v: 2,
+    mac: 'Dans-MacBook-Pro',
+    accounts: {
+      [await accountKey('acct-work', 'org-1')]: { email: 'work@example.com', org: 'Acme', seenAt: T0 - 2 * HOUR, reading: at(12, 30) },
+      [await accountKey('acct-side', 'org-1')]: { email: 'side@example.com', org: 'Acme', seenAt: T0 - 2 * HOUR, reading: at(20, 40) },
+    },
+  })
+}
+const THREE_NAMED = { 'acct-home': 'Home', 'acct-work': 'Work', 'acct-side': 'Side' }
+
+test('with no account hidden the card suggests the account with the most room', withKit, async ($, on) => {
+  const { clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide() } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(95, 50))
+  expect(await shown(ui)).toContain('This account is low. Work has room')
+  await ui.unmount()
+})
+
+test('the card never suggests an account hidden on this Mac, and still suggests one that is shown and has room (R64)', withKit, async ($, on) => {
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide(), [HIDDEN]: await hiding('acct-work') } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(95, 50))
+  expect(await shown(ui)).toContain('This account is low. Side has room   20% of 5 hour used · 40% of week used')
+  expect(await shown(ui)).not.toContain('Work')
+  expect(transcript.filter(l => /hidden/.test(l))).toEqual([])
+  await ui.unmount()
+})
+
+test('with every other account hidden the card says no other account has room and names none of them (R64)', withKit, async ($, on) => {
+  const { clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide(), [HIDDEN]: await hiding('acct-work', 'acct-side') } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(95, 50))
+  const text = await shown(ui)
+  expect(text).toContain("This account is low. No other account has room  This account's 5 hour resets first")
+  expect(text).not.toContain('Work')
+  expect(text).not.toContain('Side')
+  await ui.unmount()
+})
+
+test('a hidden accounts file that cannot be read is said once in the transcript, and no account is taken as hidden (L215)', withKit, async ($, on) => {
+  const { clock, transcript } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide(), [HIDDEN]: '{"v":1,"hidden":["0a1b' } })
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(95, 50))
+  expect(await shown(ui)).toContain('This account is low. Work has room')
+  await clock.advance(MIN)
+  await measure($, clock, limits(96, 50))
+  expect(transcript.filter(l => l.includes(`Account room: this Mac's hidden accounts could not be read (${HIDDEN}): not readable JSON`) && l.endsWith('so no account is left off the card'))).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('an account hidden on this Mac is recorded exactly as before, and reading the hidden accounts writes nothing (R61, R63)', withKit, async ($, on) => {
+  const hidden = await hiding('acct-home', 'acct-work')
+  const { w, clock } = world(on, { files: { [LOGIN]: login('acct-home', 'home@example.com'), [NICKNAMES]: await named(THREE_NAMED), [OTHER]: await workAndSide(), [HIDDEN]: hidden } })
+  const before = Object.keys(w.files).sort()
+  await start($, clock)
+  const ui = await mountBand($ as never)
+  await measure($, clock, limits(95, 50))
+  // The session's own account is hidden, and its figures are saved as any account's are.
+  expect((await owned(w))?.reading).toMatchObject({ five: { used: 95 }, week: { used: 50 } })
+  // The card of the account in use still shows.
+  expect(await shown(ui)).toContain('This account is low.')
+  // Nothing was written but this Mac's readings, and nothing sent to GitHub says which accounts are hidden.
+  expect(Object.keys(w.files).sort()).toEqual([...before, OWN].sort())
+  expect(w.files[HIDDEN]).toBe(hidden)
+  expect(w.files[OWN]).not.toContain('hidden')
+  await ui.unmount()
+})

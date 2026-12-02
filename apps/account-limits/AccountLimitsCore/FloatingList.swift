@@ -414,27 +414,51 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
   public override var canBecomeKey: Bool { ListWindowLook.takesKeyboard }
   public override var canBecomeMain: Bool { ListWindowLook.takesKeyboard }
 
+  /// A control on the list that a press of the mouse works.
+  public enum Control: Equatable, Sendable {
+    case pin
+    case settings
+  }
+
   /// Called when the pin is pressed and let go.
   public var onPin: (() -> Void)?
-  private var pressOnPin = false
+  /// Called when the Settings button is pressed and let go.
+  public var onSettings: (() -> Void)?
+  /// Whether the list being shown carries the Settings button at its foot.
+  public var hasSettingsButton = false
+  private var pressed: Control?
 
   /// Whether a mouse event is over the pin's box.
   public func isOnPin(_ locationInWindow: CGPoint) -> Bool {
-    PinLook.frame(listWidth: frame.width).contains(CGPoint(x: locationInWindow.x, y: frame.height - locationInWindow.y))
+    control(at: locationInWindow) == .pin
   }
 
-  // The pin is answered here, before the window hands the press to its views: a window that is
-  // never the key window gives its views a first click only if they ask for it, and a press that
-  // reached the views would also start dragging the list.
+  /// The control a mouse event is over, if any.
+  public func control(at locationInWindow: CGPoint) -> Control? {
+    let point = CGPoint(x: locationInWindow.x, y: frame.height - locationInWindow.y)
+    if PinLook.frame(listWidth: frame.width).contains(point) { return .pin }
+    if hasSettingsButton, SettingsButtonLook.frame(list: frame.size).contains(point) { return .settings }
+    return nil
+  }
+
+  // The pin and the Settings button are answered here, before the window hands the press to its
+  // views: a window that is never the key window gives its views a first click only if they ask
+  // for it, and a press that reached the views would also start dragging the list.
   public override func sendEvent(_ event: NSEvent) {
     switch event.type {
-    case .leftMouseDown where isOnPin(event.locationInWindow):
-      pressOnPin = true
-    case .leftMouseDragged where pressOnPin:
+    case .leftMouseDown where control(at: event.locationInWindow) != nil:
+      pressed = control(at: event.locationInWindow)
+    case .leftMouseDragged where pressed != nil:
       break
-    case .leftMouseUp where pressOnPin:
-      pressOnPin = false
-      if isOnPin(event.locationInWindow) { onPin?() }
+    case .leftMouseUp where pressed != nil:
+      let began = pressed
+      pressed = nil
+      guard control(at: event.locationInWindow) == began else { break }
+      switch began {
+      case .pin?: onPin?()
+      case .settings?: onSettings?()
+      case nil: break
+      }
     default:
       super.sendEvent(event)
     }
