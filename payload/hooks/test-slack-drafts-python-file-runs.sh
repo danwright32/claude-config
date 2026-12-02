@@ -1180,7 +1180,7 @@ refused "#3600 python3 given -i and nothing to run, which reads its input for it
 # the line. A line that names one found to do so is read as before, as what the program given -i
 # is fed. Measured with stand ins that only write a marker file (Python 3.14.4): python3 -i ran the
 # line zsh 5.9's zpty typed (2026-12-01) and the line screen 4.00.03 typed with `-p 0 -X stuff`
-# (2026-12-02). The gate allowed both lines at 35b5f4307, as main does.
+# (2026-12-02).
 h_run "zmodload zsh/zpty; zpty w python3 -i quiet.py; zpty -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
 read_refused "#3600 code naming an endpoint that zpty types to a script given -i it started is refused"
 h_run "zmodload zsh/zpty; zpty w python3 -i quiet.py; zpty -w w 'print(1)'"

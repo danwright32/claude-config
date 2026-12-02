@@ -444,8 +444,7 @@ case "$ERR" in
 esac
 # A marker that holds a dollar quote (claude-config#3566): bash and zsh read the quote, dash takes
 # the $ for a character of the marker, so no line ends the body in every shell and the reader names
-# the heredoc. That marker is quoted, so the reason must not say it is not: measured on main at
-# e4cf5e9919 on 2026-11-25, it said "the end marker is not quoted" (claude-config#3600).
+# the heredoc. That marker is quoted, so the reason must not say it is not (claude-config#3600).
 run_bash "python3 <<\$'EOF'${NL}pass${NL}EOF${NL}import quiet" "$T/fed"
 refused "python3 fed after a marker that holds a dollar quote is refused"
 says "and as a check it could not make" "$COULD_NOT"
