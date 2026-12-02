@@ -99,8 +99,10 @@ Each version states, in this order:
   how many phases.
 - **Risk**: what could break and who would see it.
 - **What it removes**: a list, or "nothing" said outright. Removing something people use is its own
-  line at the start of that option's description, never folded into the rest.
+  entry in that list, and so its own line of the picker, never folded into the rest.
 - **New recurring cost**: money, minutes, calls to a paid service, or "none".
+- **Safety controls**: each security, permission, compliance or data safety control it touches, or
+  "none touched".
 
 The bigger version also states its ceiling, labeled measured or estimated with its basis, and what it
 promises: a number with its unit and direction where there is one, otherwise a sentence.
@@ -118,25 +120,117 @@ Hard limits on a bigger version:
 - One too large for a single reviewable change is offered as a milestone, one phase per reviewable
   change, never as one change.
 
-Show the two versions as one AskUserQuestion picker of their own, never folded into another question.
-Show it even when Dan's message already said how far to go: what he asked for is one of the two
-options, and the picker is how he sees the other. The question names the kind and what it is for.
-Each option's label names the version and carries the recommendation; its description carries the
-fields above. When Dan types an answer instead of picking, answer it, then show the picker again:
-only a pick of one of the two settles which version is built. Name the version picked in the plan and
-in the pull request description.
+The two versions reach Dan as one picker of their own, never folded into another question, and the
+guard words it: you make the offer with its tool and send the call the tool hands back, as "Making
+an offer" below says. Never write this picker yourself. Make the offer even when Dan's message
+already said how far to go: what he asked for is one of the two versions, and the picker is how he
+sees the other. Only a pick of one of the two settles which version is built. Name the version
+picked in the plan and in the pull request description.
 
-An invented example. Asked to make a report page a tenth faster (number goal, internal tool screen),
-the session timed the page five times: 4.1 seconds on average, 3.7 of it waiting on 38 queries run
-one after another that one joined query returns in 0.2 seconds, and the other 0.4 rendering the
-page. The slowest of the 38 queries takes 0.4 seconds. The question reads "Report page speed
-(number goal, internal tool screen): which version?" and its two options are:
+## Making an offer
 
-- **Version asked for**: cache the slowest query, saving its 0.4 seconds. 1 file, about 30 lines.
-  Risk: a stale figure for up to a minute. Removes nothing. Recurring cost none. Promises 4.1 to
-  3.7 seconds.
-- **Bigger version (Recommended)**: replace the 38 queries with one. 4 files, about 200 lines. Risk: the joined query is new, so the totals are
-  checked against the old page on the same data before it ships. Removes the per query loader.
-  Recurring cost none. Ceiling measured: 0.6 seconds, set by the one query and the page render.
-  Promises 4.1 to 0.6 seconds. Recommended because it reaches the measured floor for no recurring
-  cost, and the risk is caught by one comparison.
+Call the offer tool, `mcp__bigger-version__offer`, once for the job. Write its fields in the order
+the tool lists them. The order is the point: the evidence comes first and the recommendation last,
+so what you recommend is written after what it rests on.
+
+1. **The two labels**, each from its fixed list.
+   - `kindOfWork`, one of:
+     - number goal
+     - new feature
+     - bug fix
+     - visual design
+     - upkeep
+   - `whatItIsFor`, one of:
+     - customer screen
+     - internal tool screen
+     - alert or automated message
+     - background job
+     - config and tooling
+     - integration or data
+2. **`asked`**, the version Dan asked for, as he asked for it and never made weaker so the bigger
+   one looks better: `what` (one sentence), `size` (`files` and `lines`, whole numbers),
+   `risk`, `removes` (a list, one entry for each thing people use that it takes away, empty when it
+   takes nothing), `recurringCost` ("none" when there is none) and `safetyControls` ("none touched"
+   when it touches none).
+3. **`bigger`**, the best this job could realistically be: the same six fields, then
+   `ceilingBasis` (what you measured, read or counted to know this is the ceiling), then
+   `ceilingLabel` (`measured` or `estimated`), then `promises` (`text`, and where the promise is a
+   number, `number`, `unit` and `direction`, which is `higher` or `lower`).
+4. **`reason`**, why the version you recommend is the one to build, in a sentence that says more
+   than its name.
+5. **`recommended`**, `asked` or `bigger`. Decide it last. It is your honest recommendation, and
+   recommending the version asked for is a fine answer.
+
+Where the version asked for is already at its ceiling, send `noBigger` with its `basis` (what you
+measured, read or counted) in place of `bigger`, and leave out `reason` and `recommended`.
+
+Each fact is one line of the picker, and a line is 76 columns wide with its label on it. Keep each
+field to about 50 characters and it stays on one row, and put no line break in any field. The guard
+refuses an offer whose picker would run past 20 rows or 1,500 characters, and names the fields that
+run past one row.
+
+### What gets refused
+
+The guard refuses an offer and stores nothing when a field is missing, a label is outside its list,
+a size is not whole numbers, a field holds something Dan could not read as written, or a basis or
+reason is one word or only repeats its label ("estimated", "the bigger one"). The refusal names
+every problem at once. Put each right and send the whole offer again.
+
+### Asking
+
+An accepted offer is stored, and the tool's answer ends with the exact `AskUserQuestion` call to
+make. Send that call as it is. The guard words the question and the answers from the stored offer:
+the question holds both labels and every field, one fact to a line, and each answer is a label
+with no description. It refuses the call when the text under its source differs by a character,
+when answers are already filled in, or when a subagent sends it. Only the main session asks.
+
+What Dan does next decides what is recorded:
+
+- He chooses a version: that is the pick, written with which version you recommended.
+- He chooses "Look for a bigger version" on an offer with no bigger one: nothing is picked. Look
+  again and make a new offer.
+- He types an answer: nothing is recorded. Answer what he typed, then make the same call again.
+- The dialog closes by itself or comes back empty: nothing is recorded. Ask again when he is back.
+
+A two version picker is taller than a 24 row window, so the first rows of the question scroll off
+the top and Dan reaches them with Page Up. Do not shorten a field to make it fit: a fact left out
+is worse than a fact one key press away.
+
+When the guard itself fails it says so in a line Dan can see, every time, and the call goes ahead.
+Tell Dan what that line said. A picker that went ahead unchecked records no pick, so make the offer
+again once the fault is cleared.
+
+### An example (invented)
+
+Asked to make a report page a tenth faster, the session timed the page five times: 4.1 seconds on
+average, 3.7 of it waiting on 38 queries run one after another that one joined query returns in
+0.2 seconds, and the other 0.4 rendering the page. The slowest of the 38 queries takes 0.4
+seconds. The offer it makes:
+
+```json
+{
+  "kindOfWork": "number goal",
+  "whatItIsFor": "internal tool screen",
+  "asked": {
+    "what": "Cache the slowest query, saving its 0.4 seconds",
+    "size": { "files": 1, "lines": 30 },
+    "risk": "A stale figure for up to a minute",
+    "removes": [],
+    "recurringCost": "none",
+    "safetyControls": "none touched"
+  },
+  "bigger": {
+    "what": "Replace the 38 queries with one joined query",
+    "size": { "files": 4, "lines": 200 },
+    "risk": "New query: totals are checked against the old page first",
+    "removes": ["The per query loader"],
+    "recurringCost": "none",
+    "safetyControls": "none touched",
+    "ceilingBasis": "Timed 5 times: the one query 0.2 s, the render 0.4 s",
+    "ceilingLabel": "measured",
+    "promises": { "text": "Loads in 0.6 seconds", "number": 0.6, "unit": "seconds", "direction": "lower" }
+  },
+  "reason": "It reaches the measured floor for no recurring cost",
+  "recommended": "bigger"
+}
+```
