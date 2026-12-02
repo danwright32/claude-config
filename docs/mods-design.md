@@ -6246,9 +6246,10 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     and on main. mod-kit's reader reads nothing a git command holds after `--config-env` or
     `--attr-source` written with its value as a second word, for the values the points on those
     two options below name as leaving the rest unread (#4120). A value that begins with a dash
-    the reader read past in every form tried (`git --attr-source -x merge x` and
-    `git --config-env -x merge x` are held), and the `--config-env` point names more values
-    that hold the command. "A two word `--config-env` or `--attr-source`" in this record means
+    the reader reads past, as one more option (`git --attr-source -x merge x` and
+    `git --config-env -x merge x` are held); the points on those two options name the forms
+    where the command runs all the same, and the `--config-env` point names more values that
+    hold the command. "A two word `--config-env` or `--attr-source`" in this record means
     one with a value those points name as leaving the rest unread. It takes a word in front
     of a command for a setting only where it is a name, an ASCII letter or underscore and then
     ASCII letters, digits or underscores, followed by `=`; zsh takes more, and the reader takes
@@ -6266,12 +6267,15 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `while [[ -z $done ]] { git merge x; done=1 }`,
     `while [[ -z $done ]] do git merge x; done=1; done`,
     `until [[ -n $done ]] { git merge x; done=1 }` and
-    `until [[ -n $done ]] do git merge x; done=1; done`; with `;` before `then` or `do`, and
+    `until [[ -n $done ]] do git merge x; done=1; done`, and `if [[ -n 1 ]] { git merge x }`
+    followed by `; true`, a line break, a comment (`# c`), `else { true }` or
+    `elif [[ -n 1 ]] { true } else { true }`; with `;` before `then` or `do`, and
     `if (( 1 )) git merge x`, they were held); one of these in front of git: `xcrun`,
     `lockf /tmp/l`, `sandbox-exec -n no-network`, `taskpolicy -b`, `direnv exec .`,
-    `mise exec --` and `op run --` (`lockf /tmp/l git merge x`); and zsh's `=git` as the plain
-    command word (`=git merge x`). Behind `until ... {`, `while ... do`, `sudo a.b=1` and each
-    of those seven programs, `git -c core.fsmonitor='git merge x' status` ran too, which this
+    `mise exec --`, `op run --`, `watch -n1`, `npx` and `ssh localhost`
+    (`lockf /tmp/l git merge x`); and zsh's `=git` as the plain command word (`=git merge x`).
+    Behind `until ... {`, `while ... do`, `if [[ -n 1 ]] { ... }; true`, `sudo a.b=1` and each
+    of those ten programs, `git -c core.fsmonitor='git merge x' status` ran too, which this
     branch holds alone.
     A form this record calls held can run written after one of these, so "held" in it means
     held with none of them before it. zsh 5.9 ran a command behind `NAME+=value` (the seventh
@@ -6279,9 +6283,13 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     positional name (the ninth review); it ran a harmless command behind one example of each
     of the four kinds fix round 10 named, and behind `until ... {`, `while ... do`, `lockf` and
     `sandbox-exec` (the eleventh review). None of these words was tried with git, and `sudo`,
-    `taskpolicy`, `direnv`, `mise` and `op` were not run in a shell. `if [[ -n 1 ]] { git
-    merge x }` and `if true { git merge x }` run in the test engine too, and zsh 5.9 refuses
-    both as a parse error (the eleventh review).
+    `taskpolicy`, `direnv`, `mise`, `op`, `watch`, `npx` and `ssh` were not run in a shell.
+    `if [[ -n 1 ]] { git merge x }` runs in the test engine with nothing after the closing
+    brace too. zsh 5.9 refused it as a parse error where nothing follows that brace, and where
+    `&& true`, `| cat` or `2>&1` follows it; with `; true`, a line break, a comment or an else
+    part after the brace it ran a harmless `echo` inside (the twelfth review, fix round 12).
+    `if true { git merge x }` runs in the test engine too, and zsh 5.9 refused it as a parse
+    error in every form tried, with or without something after the brace.
   - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
     them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
     alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
@@ -6313,14 +6321,20 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     move written after it runs too (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
     runs each too. Issue #4120 holds it. The values measured leaving the rest unread, each
     with `merge x` after it, here and on main (fix round 11): `x.y=Z`, `X.Y=Z`, `1.y=Z`,
-    `x.y=$Z`, `'x.y=Z'`, `x.y\=Z` and an empty word. Held at this head in every form tried but
-    one: a value that begins with a dash (`-x`, `-x.y=Z`, `--`), which the reader reads past,
-    and one that begins with `$` or a backquote, quoted or not (`$X`, `"$X"`, `$(echo x.y=Z)`,
-    `$(echo a b)`, `${X:-x.y=Z}`, `` `echo x.y=Z` ``, `$((1 + 2))`), whose setting the guard
-    cannot read. The one is `git --config-env -x --config-env x.y=Z merge x`, which runs here
-    and on main: past `-x` the reader meets a second two word `--config-env`. Main holds the
-    forms with a dash value and `merge x` straight after it, and runs the others. Nothing
-    beyond these forms was measured.
+    `x.y=$Z`, `'x.y=Z'`, `x.y\=Z` and an empty word. Held at this head, each with `merge x`
+    straight after it: a value that begins with a dash (`-x`, `-X`, `-`, `-x.y=Z`, `--`, `-c`,
+    `-C`, `'-x'`), which the reader reads past; one that begins with `$` or a backquote, quoted
+    or not (`$X`, `"$X"`, `$'-x'`, `$'x.y=Z'`, `$(echo x.y=Z)`, `$(echo a b)`, `${X:-x.y=Z}`,
+    `` `echo x.y=Z` ``, `$((1 + 2))`), whose setting the guard cannot read; and a plain word
+    (`xy`, `HEAD`, `merge`). Main holds `-x`, `-X`, `-`, `-x.y=Z`, `--`, `'-x'` and `merge`
+    there, and runs the others. Run here and on main: `stash` as the value
+    (`git --config-env stash merge x`), and three forms where a later word stands before the
+    move: `git --config-env -x --config-env x.y=Z merge x` (past `-x` the reader meets a second
+    two word `--config-env`), `git --config-env -x HEAD~1 merge x` and
+    `git --config-env -x stash merge x`; `git --config-env -x HEAD merge x` is held here and
+    runs on main. Each value and form in these last four sentences answered the same written
+    alone, after `npm test &&` and behind `HOME=` (fix round 12). Nothing beyond these forms
+    was measured.
   - `--attr-source` and its value written as two words (`git --attr-source HEAD merge x`),
     found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`. What
     the guard does turns on the value. This is what the test engine answered at this head and
@@ -6335,13 +6349,14 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
       alias of that name and ran where there was none (and held where the alias is a move:
       `git --attr-source mg x` with `mg` an alias of merge), and it held the command where it
       could not ask, as behind a setting before it that it does not read in full
-      (`git -c alias.zz=merge --attr-source HEAD zz x`) or after `npm test &&`. Main runs
-      each of these. A value that
+      (`git -c alias.zz=merge --attr-source HEAD zz x`), after `npm test &&` or behind `HOME=`.
+      Main runs each of these. A value that
       is one of git's own commands on that list is asked about nowhere, and the guard reads the
       words after it as that command's words: of the 166 names, each tried as the value in two
-      forms by the eleventh review, 160 run in both, also behind a setting it does not read in
-      full and after another command (`git -c alias.zz=merge --attr-source stash zz x`,
-      `npm test && git --attr-source stash merge x`), and six are held in both, here and on
+      forms by the eleventh review and written alone by fix round 12, 160 run in all three,
+      alone, behind a setting it does not read in full and after another command
+      (`git --attr-source stash merge x`, `git -c alias.zz=merge --attr-source stash zz x`,
+      `npm test && git --attr-source stash merge x`), and six are held in all three, here and on
       main: `merge`, `rebase`, `pull`, `switch`, `cherry-pick` and `revert`. The other values
       tried that begin with no dash were asked about nowhere, and each form tried with them
       runs, here and on main: `HEAD~1`, `origin/main`, `v1.0`, `HEAD^`, `HEAD:`, `@`, `+x`,
@@ -6353,24 +6368,33 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
       (`git -c alias.zz=merge --attr-source HEAD~1 zz x`,
       `git --attr-source HEAD~1 -c core.fsmonitor='git merge x' status`).
     - A value that begins with a dash the reader reads past, as one more option, so what
-      follows is read. Held at this head, each with a move after it: `-x`, `-X`, `-1`, `-`,
-      `--`, `-HEAD`, `--no-pager`, `--git-dir=.git`, `-c`, `-C`, and `-x` in quotes, after a
-      backslash, twice, before `-C .` or `--attr-source=HEAD`, after `npm test &&`, behind
-      `HOME=`, and in eval's or rtk err's text (`git --attr-source -x merge x`); and with a
-      setting before or after it (`git -c alias.zz=merge --attr-source -x zz x`,
+      follows is read. Held at this head with `merge x` straight after it, each written alone,
+      after `npm test &&` and behind `HOME=` (fix round 12): `-x`, `-X`, `-1`, `-`, `--`,
+      `-HEAD`, `--no-pager`, `--git-dir=.git`, `--git-dir`, `--work-tree`, `-c`, and `-x` in
+      single or double quotes, after a backslash or `""`, twice, and before `-C .` or
+      `--attr-source=HEAD`; also `-x` in eval's or rtk err's text
+      (`eval "git --attr-source -x merge x"`); and with a setting before or after it
+      (`git -c alias.zz=merge --attr-source -x zz x`,
       `git --attr-source -x -c core.fsmonitor='git merge x' status`,
       `git --attr-source -x -c remote.o.url='ext::git merge x' fetch o`). Main holds those
-      with `-x` (also quoted or after a backslash), `-X`, `-1`, `-`, `--`, `-HEAD`,
+      with `-x` (also quoted, after a backslash or `""`), `-X`, `-1`, `-`, `--`, `-HEAD`,
       `--no-pager` or `--git-dir=.git` straight before the move (and `-x -x`, `-x -C .`,
-      `-x --attr-source=HEAD`), in the plain command, after `npm test &&` or behind `HOME=`,
-      and runs every other form here. Run at this head and on main:
-      `git --attr-source -x status`, `git --attr-source -x stash`,
-      `git --attr-source -x zz x` with no alias (asked once here), and these, where the move
-      comes after a later word the reader takes for git's own:
-      `git --attr-source -x HEAD merge x` (asked once here), `-x HEAD~1 merge x`,
-      `-x $(echo merge) x`, `-x --config-env x.y=Z merge x`, and the option twice with a
-      second value that begins with no dash (`git --attr-source -x --attr-source HEAD merge
-      x`). Real git 2.51.1 refuses such a value: `git --attr-source -x check-attr -a
+      `-x --attr-source=HEAD`), alone, after `npm test &&` or behind `HOME=`, and runs every
+      other form here. With `-C` or `--namespace` as the value the reader takes `merge` for
+      that option's own value and `x` for git's own word: `git --attr-source -C merge x` and
+      `git --attr-source --namespace merge x` run at this head (asked once, as `x` is no alias)
+      and on main; after `npm test &&` or behind `HOME=`, where the guard cannot ask, they are
+      held here and run on main. `$'-x'` as the value (`git --attr-source $'-x' merge x`), a
+      `$'...'` word, runs here and on main, alone, after `npm test &&` and behind `HOME=`.
+      Run at this head and on main, each the same alone, after `npm test &&` and behind
+      `HOME=`: `git --attr-source -x status`, `git --attr-source -x stash`, and these, where
+      the move comes after a later word the reader takes for git's own: `-x HEAD~1 merge x`,
+      `-x $(echo merge) x` and `-x --config-env x.y=Z merge x`. Run at this head written alone
+      (asked once here) and on main, and held here after `npm test &&` or behind `HOME=`:
+      `git --attr-source -x zz x` with no alias, `git --attr-source -x HEAD merge x`, and the
+      option twice with a second value that begins with no dash
+      (`git --attr-source -x --attr-source HEAD merge x`). Real git 2.51.1 refuses such a
+      value: `git --attr-source -x check-attr -a
       README.md` answered "bad --attr-source or GIT_ATTR_SOURCE" (the eleventh review).
     The one word `--attr-source=HEAD` holds a move, and so do `--attr-source=-x` and every
     other value tried in that form. A comment on issue #4120 holds it.
