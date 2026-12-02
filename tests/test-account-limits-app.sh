@@ -76,9 +76,7 @@ passed="$(printf '%s' "$summary" | sed -n 's/.*"passedTests":\([0-9][0-9]*\),"re
 failed="$(printf '%s' "$summary" | sed -n 's/.*"failedTests":\([0-9][0-9]*\),"finishTime".*/\1/p')"
 if [ -z "$passed" ] || [ -z "$failed" ]; then
   fail=$((fail + 1))
-  echo "FAIL: the result bundle gave no test counts (xcodebuild exit $rc); the build's errors:"
-  grep -E 'error:' "$log" | sort -u | sed -n 1,20p
-  tail -20 "$log"
+  echo "FAIL: the result bundle gave no test counts (xcodebuild exit $rc)"
 else
   same "xcodebuild test exits 0" "0" "$rc"
   same "no Swift test failed" "0" "$failed"
@@ -86,6 +84,14 @@ else
     || { fail=$((fail + 1)); echo "FAIL: only $((passed + failed)) Swift tests ran, fewer than $MIN_TESTS"; }
   echo "Swift tests: $passed passed, $failed failed"
   if [ "$failed" != 0 ]; then grep -E 'Test .* recorded an issue' "$log" | sed -n 1,40p; fi
+fi
+# A test bundle that never compiled still leaves counts, of zero, so the reason is printed on the exit
+# code and not on the counts.
+if [ "$rc" -ne 0 ] || [ -z "$passed" ] || [ -z "$failed" ]; then
+  echo "xcodebuild test exited $rc. The log's distinct error lines, first 20:"
+  grep -E 'error:' "$log" | sort -u | sed -n 1,20p
+  echo "The log's last 20 lines:"
+  tail -20 "$log"
 fi
 
 printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"
