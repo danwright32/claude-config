@@ -1,6 +1,6 @@
 /** A Goal accomplished box shown in this session: what it was for, and when. */
 export type GoalBoxShown = {
-  /** `goal:<the met judgement's id>` for a /goal met, `request:<Dan's request count>` for a request finished. */
+  /** `goal:<the met judgment's id>` for a /goal met, `request:<Dan's request count>` for a request finished. */
   key: string
   kind: 'goal' | 'request'
   /** When it was shown, ms since the epoch. */
@@ -42,7 +42,7 @@ declare module 'claude-code' {
       cardAsked: number
       /** Every box shown in this session, oldest first. */
       shown: GoalBoxShown[]
-      /** The met goals the session has already been told to show the box for, by judgement id. */
+      /** The met goals the session has already been told to show the box for, by judgment id. */
       asked: string[]
       /**
        * #3770: counts every turn start and every message of any origin, so a quiet period armed at a
