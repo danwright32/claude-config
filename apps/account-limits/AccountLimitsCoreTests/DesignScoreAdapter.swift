@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 @testable import AccountLimitsCore
@@ -17,6 +18,9 @@ enum FrameBuild: Equatable {
   case list(scenario: String, theme: Theme)
   /// The Settings window alone, in dark and in light, from this fixture scenario.
   case settings(scenario: String)
+  /// The menu bar alone, the list closed and open, on a light and on a dark menu bar, with the
+  /// gauges of this fixture scenario.
+  case menuBars(scenario: String)
   case notBuilt(what: String, issue: Int)
   /// No picture of the build is drawn, because an exception in the design file skips this whole
   /// frame's picture. Its decisions are still checked.
@@ -24,7 +28,7 @@ enum FrameBuild: Equatable {
 
   var isBuilt: Bool {
     switch self {
-    case .list, .settings: true
+    case .list, .settings, .menuBars: true
     case .notBuilt, .pictureExcepted: false
     }
   }
@@ -42,6 +46,7 @@ let designFrameBuilds: [String: FrameBuild] = {
   all["f20"] = .pictureExcepted
   // These two show the list beside another app's window, which the app cannot draw.
   for id in windowFrames.keys { all[id] = .pictureExcepted }
+  all["f27"] = .menuBars(scenario: "normal")
   return all
 }()
 
@@ -69,8 +74,71 @@ func windowFacts(pinned: Bool, theme: Theme, columnLabels: Bool) throws -> Windo
     look: .of(pinned: pinned), overFullScreenApps: ListWindowLook.overFullScreenApps, closeControl: ListWindowLook.closeControl,
     closedBy: events.filter { !reduce(open, $0.1).open }.map(\.0), openedBy: events.filter { reduce(closed, $0.1).open }.map(\.0),
     openAfterPin: switched.open, samePlaceAfterPin: switched.places == open.places,
-    closedAfterRestart: !ListWindowStore.load(files: files, path: "list-window.json").state.open,
-    itemPressedWhileOpen: menuBarItemLooksPressed(listOpen: true), itemPressedWhileClosed: menuBarItemLooksPressed(listOpen: false))
+    closedAfterRestart: !ListWindowStore.load(files: files, path: "list-window.json").state.open)
+}
+
+extension ItemRead {
+  /// Reads the menu bar item's picture as its button draws it on a menu bar of this tone.
+  @MainActor
+  static func read(_ image: NSImage, bar: DesignBar, listOpen: Bool) throws -> ItemRead {
+    guard let appearance = bar.appearance else { throw DesignScoreAdapterError.unreadable("macOS has no \(bar) appearance to draw the menu bar item in") }
+    let scale = Picture.scale
+    let picture = try Picture.draw(image, in: appearance, scale: scale)
+    guard picture.width >= 6 * scale, picture.height >= 6 * scale else {
+      throw DesignScoreAdapterError.unreadable("the menu bar item's picture is \(picture.width) by \(picture.height) pixels, too small to hold its gauges")
+    }
+    /// A pixel's color without its alpha, as six hex digits.
+    func hex(_ pixel: [UInt8]) -> String {
+      pixel.prefix(3).map { String(format: "%02x", Int((Double($0) * 255 / Double(pixel[3])).rounded())) }.joined()
+    }
+    func points(_ pixels: Int) -> Double { Double(pixels) / Double(scale) }
+
+    var read = ItemRead(bar: bar.rawValue, listOpen: listOpen, size: [Double(image.size.width), Double(image.size.height)])
+    // Two points in and half way down, where no gauge is drawn.
+    let clear = picture.rgba(2 * scale, picture.height / 2)
+    if clear[3] > 0, let drawn = picture.box(columns: 0..<picture.width, rows: 0..<picture.height, alpha: { $0 > 0 }) {
+      // The gauges start six points in, so a square of six points at the top left corner holds
+      // nothing but the box. What a rounded corner leaves of it uncovered is its radius squared
+      // times (1 - pi / 4).
+      var uncovered = 0.0
+      for y in 0..<(6 * scale) {
+        for x in 0..<(6 * scale) { uncovered += 1 - min(Double(picture.rgba(x, y)[3]) / Double(clear[3]), 1) }
+      }
+      let radius = (uncovered / (1 - Double.pi / 4)).squareRoot() / Double(scale)
+      read.box = Box(
+        color: hex(clear), percent: Int((Double(clear[3]) / 255 * 100).rounded()),
+        size: [points(drawn.right - drawn.left + 1), points(drawn.bottom - drawn.top + 1)], corner: (radius * 2).rounded() / 2)
+    }
+    // The filled part of a gauge is the only thing drawn at full strength. The corner of the box
+    // around it is on a gauge's rounded end, so the tone is read from the first pixel that is.
+    if let fill = picture.box(columns: 0..<picture.width, rows: 0..<picture.height, alpha: { $0 == 255 }),
+       let across = (fill.left...fill.right).first(where: { picture.rgba($0, fill.top)[3] == 255 }) {
+      read.gauges = hex(picture.rgba(across, fill.top))
+    }
+    return read
+  }
+}
+
+/// The menu bar item as the app shows it once its driver is told the list is closed and then open:
+/// the app's own painter draws on a stand in button, and the picture it left there is read as the
+/// button draws it on each of these menu bars.
+@MainActor
+func itemReads(fractions: [Double], bars: [DesignBar]) throws -> [ItemRead] {
+  var reads: [ItemRead] = []
+  for bar in bars {
+    for open in [false, true] {
+      let button = FakeButton()
+      let painter = MenuBarItemPainter(button: button)
+      painter.show(fractions: fractions)
+      let driver = ListWindowDriver(
+        state: ListWindowState(open: open, pinned: true, places: [:]), list: FakeList(), item: painter,
+        world: .init(screens: { Rig.laptop }, mouseIsDown: { false }, save: { _ in }, report: { _ in }))
+      driver.sync()
+      guard let image = button.image else { throw DesignScoreAdapterError.unreadable("the menu bar item's button was given no picture") }
+      reads.append(try ItemRead.read(image, bar: bar, listOpen: open))
+    }
+  }
+  return reads
 }
 
 enum DesignScoreAdapterError: Error, CustomStringConvertible {
@@ -170,6 +238,7 @@ extension DesignFixture {
   }
 
   /// What the app decided for a design frame.
+  @MainActor
   func facts(for frame: String) throws -> FrameFacts {
     var facts = FrameFacts(frame: frame)
     // Every list the design draws has its pin on, but the one frame that shows it switched off.
@@ -182,10 +251,17 @@ extension DesignFixture {
       facts.model = model
       facts.window = try windowFacts(pinned: shown.pinned, theme: shown.theme, columnLabels: !model.columns.isEmpty)
       facts.settingsButton = SettingsButtonLook.frame(list: CGSize(width: ListMetrics.width, height: 300))
+      // Every frame that draws the list draws it under a dark menu bar.
+      facts.item = try itemReads(fractions: model.menuBar, bars: [.dark])
       // The two frames about a hidden account show the window under the list.
       if scenarios[shown.scenario]?.hidden != nil { window = shown.scenario }
     }
     if case .settings(let scenario)? = designFrameBuilds[frame] { window = scenario }
+    if case .menuBars(let scenario)? = designFrameBuilds[frame] {
+      let fractions = try listModel(scenario).menuBar
+      facts.menuBar = fractions
+      facts.item = try itemReads(fractions: fractions, bars: [.light, .dark])
+    }
     if let window { facts.settings = try settingsModel(window) }
     if let scenario = scenarios[shown?.scenario ?? window ?? ""] {
       // Which accounts the scenario shows is worked out here from the fixture's own words, apart
@@ -273,6 +349,9 @@ enum DesignScoreAdapter {
     case .settings?:
       guard let settings = facts.settings else { return nil }
       drawn = AnyView(DesignSettingsFrameView(model: settings))
+    case .menuBars?:
+      guard let fractions = facts.menuBar else { return nil }
+      drawn = AnyView(DesignBarsFrameView(fractions: fractions))
     case .notBuilt?, .pictureExcepted?, nil:
       return nil
     }
@@ -302,7 +381,7 @@ enum DesignScoreAdapter {
         // Saying this frame is not built would be dropped unread: the score skips an excepted
         // frame's picture before it reads why a build could not be drawn.
         return row
-      case .list?, .settings?, nil:
+      case .list?, .settings?, .menuBars?, nil:
         guard let helpers = drawn.first(where: { $0["id"] as? String == id }) else {
           throw DesignScoreAdapterError.unreadable("the helper wrote no frame \(id)")
         }

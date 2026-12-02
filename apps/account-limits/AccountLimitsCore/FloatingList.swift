@@ -100,7 +100,7 @@ public struct ListWindowLook: Equatable, Sendable {
   }
 }
 
-/// Whether the menu bar item is asked to look pressed.
+/// Whether the menu bar item looks pressed, in its box.
 public func menuBarItemLooksPressed(listOpen: Bool) -> Bool {
   listOpen
 }
@@ -303,19 +303,15 @@ public final class ListWindowDriver {
   public struct World {
     public var screens: @MainActor () -> ScreenArrangement
     public var mouseIsDown: @MainActor () -> Bool
-    /// Runs its argument on the next turn of the main loop.
-    public var nextTurn: @MainActor (@escaping @MainActor () -> Void) -> Void
     public var save: @MainActor (ListWindowState) throws -> Void
     public var report: @MainActor (String) -> Void
 
     public init(
       screens: @escaping @MainActor () -> ScreenArrangement, mouseIsDown: @escaping @MainActor () -> Bool,
-      nextTurn: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void,
       save: @escaping @MainActor (ListWindowState) throws -> Void, report: @escaping @MainActor (String) -> Void
     ) {
       self.screens = screens
       self.mouseIsDown = mouseIsDown
-      self.nextTurn = nextTurn
       self.save = save
       self.report = report
     }
@@ -343,9 +339,6 @@ public final class ListWindowDriver {
   public func itemPressed() {
     state = reduce(state, .itemPressed)
     sync()
-    // macOS puts the item back at rest when a press's action returns, so what is asked for inside
-    // the action is lost. It is asked for again once the press is over.
-    world.nextTurn { [weak self] in self?.sync() }
   }
 
   public func pinPressed() {
@@ -353,14 +346,8 @@ public final class ListWindowDriver {
     sync()
   }
 
-  /// The list's window moved. Only a drag is the person putting the list somewhere; any other move
-  /// is put back by `sync`.
-  public func listMoved() {
-    guard state.open, world.mouseIsDown() else { return }
-    state = reduce(state, .moved(topLeft: list.topLeft, arrangement: world.screens().key))
-  }
-
-  /// The list's window reported a move of its own drag. The mouse can already be up when the last
+  /// The list's window reported a move of its own drag, which is the person putting the list
+  /// somewhere; any other move is put back by `sync`. The mouse can already be up when the last
   /// move of a drag is handed over, so this does not ask whether it is down.
   private func listDragged() {
     state = reduce(state, .moved(topLeft: list.topLeft, arrangement: world.screens().key))

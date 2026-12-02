@@ -5,10 +5,10 @@ import Testing
 @testable import AccountLimitsCore
 
 // The list as a window that stays open: what the app asks of macOS for it, where it opens, how a
-// press and a move drag it, what it remembers, and what the menu bar item is asked to show
-// meanwhile. A test here can prove what the app asks for and never what macOS then draws, so no
-// window is ever shown: the real panel is only read and handed mouse events directly, and
-// everything that would show one goes through the two stand ins below.
+// press and a move drag it, and what it remembers. A test here can prove what the app asks for and
+// never what macOS then draws, so no window is ever shown: the real panel is only read and handed
+// mouse events directly, and everything that would show one goes through the two stand ins below.
+// The menu bar item's own picture, which the app draws itself, is read in MenuBarItemTests.
 
 /// Stands in for the list's window and keeps what the driver asked of it.
 @MainActor
@@ -38,22 +38,13 @@ final class FakeList: ListWindowSurface {
   func forget() { asked = [] }
 }
 
-/// Stands in for the menu bar item as macOS 27.2 was measured to treat it: a press shows the
-/// pressed look by itself and clears it once the press's action returns, whatever the action asked.
+/// Stands in for the menu bar item's button and keeps the picture the app's painter gave it. No
+/// menu bar item is ever made.
 @MainActor
-final class FakeItem: MenuBarItemSurface {
-  private(set) var looksPressed = false
-
-  func setPressed(_ pressed: Bool) { looksPressed = pressed }
-
-  func press(_ action: () -> Void) {
-    looksPressed = true
-    action()
-    looksPressed = false
-  }
-
-  /// macOS dropping the look for a reason of its own.
-  func drop() { looksPressed = false }
+final class FakeButton: MenuBarButtonSurface {
+  var image: NSImage? { didSet { handed += 1 } }
+  /// How many times it was handed a picture.
+  private(set) var handed = 0
 }
 
 @MainActor
@@ -62,14 +53,22 @@ final class Rig {
   static let path = paths.listWindow
   static let laptop = ScreenArrangement([.init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))])
   static let withMonitor = ScreenArrangement(laptop.screens + [.init(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055))])
+  /// The gauges of the design's ordinary day: the first is full, so its tone can be read.
+  static let fractions = [1, 0.17, 0.3]
 
   let list = FakeList()
-  let item = FakeItem()
+  let button = FakeButton()
+  /// The app's own painter, drawing on the stand in button.
+  let item: MenuBarItemPainter
   let files = FakeFiles()
   var screens = Rig.laptop
   var mouseDown = false
   var said: [String] = []
-  private var turns: [@MainActor () -> Void] = []
+
+  init() {
+    item = MenuBarItemPainter(button: button)
+    item.show(fractions: Self.fractions)
+  }
 
   /// The driver as the app makes it at launch, from what this Mac's file holds.
   func launch() -> ListWindowDriver {
@@ -80,7 +79,6 @@ final class Rig {
       world: .init(
         screens: { self.screens },
         mouseIsDown: { self.mouseDown },
-        nextTurn: { self.turns.append($0) },
         save: { try loaded.save($0) },
         report: { self.said.append($0) }))
     driver.sync()
@@ -95,17 +93,9 @@ final class Rig {
     return (next, next.launch())
   }
 
-  /// Runs what was put off to the next turn of the main loop.
-  func nextTurn() {
-    let due = turns
-    turns = []
-    due.forEach { $0() }
-  }
-
-  /// A press on the menu bar item, as macOS delivers it.
+  /// A press on the menu bar item.
   func pressItem(_ driver: ListWindowDriver) {
-    item.press { driver.itemPressed() }
-    nextTurn()
+    driver.itemPressed()
   }
 
   /// A whole drag of the list: the mouse goes down, the list is moved, and the mouse is let go.
@@ -555,56 +545,6 @@ final class Hand {
     #expect(again.rig.relaunched().rig.list.isShown)
   }
 
-  // MARK: R48, D35: the menu bar item's pressed look
-
-  @Test func theItemIsAskedToLookPressedExactlyWhileTheListIsOpen() {
-    let rig = Rig()
-    let driver = rig.launch()
-    #expect(rig.item.looksPressed, "at the first start, with the list open")
-    #expect(menuBarItemLooksPressed(listOpen: true) && !menuBarItemLooksPressed(listOpen: false))
-
-    driver.pinPressed()
-    #expect(rig.item.looksPressed, "with the pin off")
-    driver.pinPressed()
-    #expect(rig.item.looksPressed, "with the pin back on")
-
-    rig.pressItem(driver)
-    #expect(!rig.item.looksPressed, "with the list closed")
-    let closed = rig.relaunched()
-    #expect(!closed.rig.item.looksPressed, "after a restart with the list closed")
-
-    closed.rig.pressItem(closed.driver)
-    #expect(closed.rig.item.looksPressed, "with the list open again")
-    #expect(closed.rig.relaunched().rig.item.looksPressed, "after a restart with the list open")
-  }
-
-  // macOS clears the pressed look when a press's action returns, so asking inside the action is lost.
-  @Test func afterAPressThePressedLookIsAskedForAgainOnTheNextTurnOfTheMainLoop() {
-    let rig = Rig()
-    let driver = rig.launch()
-    rig.pressItem(driver)
-    #expect(!driver.state.open)
-
-    rig.item.press { driver.itemPressed() }
-    #expect(driver.state.open)
-    #expect(!rig.item.looksPressed, "the stand in did not clear the look as macOS does")
-    rig.nextTurn()
-    #expect(rig.item.looksPressed)
-  }
-
-  @Test func aPressedLookThatWasDroppedIsAskedForAgainAtTheNextRedraw() {
-    let rig = Rig()
-    let driver = rig.launch()
-    rig.item.drop()
-    driver.sync()
-    #expect(rig.item.looksPressed)
-
-    rig.pressItem(driver)
-    rig.item.setPressed(true)
-    driver.sync()
-    #expect(!rig.item.looksPressed, "a closed list's item is put back at rest")
-  }
-
   // MARK: R44, D31: where the list opens
 
   @Test func theListsFirstPlaceIsTheTopRightTenUnderTheMenuBarAndSixteenFromTheEdge() {
@@ -646,9 +586,9 @@ final class Hand {
     let place = rig.list.topLeft
     // The list grew, which moves its top left corner with no press of the mouse.
     rig.list.topLeft = CGPoint(x: place.x, y: place.y + 36)
-    driver.listMoved()
     driver.sync()
     #expect(rig.list.topLeft == place)
+    #expect(driver.state.places[Rig.laptop.key]?.point == place, "a move that was no drag was remembered as where the list was put")
   }
 
   @Test func aListDraggedPartlyOffAScreenIsBroughtWhollyBackOnWhenTheDragEnds() {
