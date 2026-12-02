@@ -386,6 +386,8 @@ TOOLS
   # sends a builder whose item works on a screen to them, by name, in the file that holds them.
   check "the Progress & Feedback (UI) section is not carried" "$(lacks "$REAL" "## Progress & Feedback (UI)")"
   check "the Building UI section is not carried" "$(lacks "$REAL" "## Building UI")"
+  # A builder cannot show a picker, so the rule to offer two versions as one stays with the session.
+  check "the rule to offer the bigger version as a picker is not carried" "$(lacks "$REAL" "Offer the bigger version")"
   check "the head tells a builder working on a screen to read the two UI sections first" \
     "$([ "$(has "$REAL" "anything a person sees on a screen")" = ok ] && [ "$(has "$REAL" '"Progress & Feedback (UI)" and "Building UI"')" = ok ] && [ "$(has "$REAL" 'the global rules file, `~/.claude/CLAUDE.md`')" = ok ] && echo ok || echo "the condition, a section name or the file is missing from the head")"
   size="$(wc -c < "$REAL" 2>/dev/null | tr -d ' ')"
