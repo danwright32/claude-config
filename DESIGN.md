@@ -3549,7 +3549,12 @@ again once the Mac was quiet. The choices:
   verdict. That lock is held for the moment a write takes and only claude-sync runs take it, so its
   holder is read as the claim's is. One that has gone, or is a running process that is something
   else (the number of a run that died holding it, given out again), is taken over under the break
-  lock. One that is a running claude-sync, or could not be read, keeps it. A give up is notified
+  lock. One that is a running claude-sync, or could not be read, keeps it. An empty lock file is no
+  run's: the lock is made by hard linking a file that already holds its taker's number, so no run
+  is ever between making it and writing into it, and an empty one is what a crash that lost the
+  file's contents leaves. It is taken over under the break lock, its size asked of the file system
+  and never read. A lock holding something that is no number was not written by a run either, but
+  by whom is not known, so it is kept and said, with the command that removes it. A give up is notified
   only once it is on the record, so a lock that stays held cannot turn one give up into a
   notification on every receive. The receive then says the give up could not be recorded, what
   holds the lock and the step that frees it (remove it once `ps -ww -o command= -p` prints a

@@ -11326,6 +11326,7 @@ hook_record_lock(){
   if [ "$rc" -eq 1 ]; then
     hook_record_holder_read
     [ "$HOOK_RECORD_HOLDER_STATE" != none ] || hook_lock_drop_other "$HOOK_RECORD_LOCK"
+    hook_record_lock_drop_empty
     rc=0
     take_pid_lock "$HOOK_RECORD_LOCK" "$w" 2>/dev/null || rc=$?
     [ "$rc" -ne 1 ] || hook_record_holder_read
@@ -11344,6 +11345,21 @@ hook_record_unlock(){
     # beside a free lock would keep the next lock that sticks from notifying anybody.
     rmdir "$HOOK_RECORD_LOCK.told" 2>/dev/null || true
   fi
+  return 0
+}
+# Removes the record's lock when it is an empty file. lib/pid-lock.sh makes a lock by hard linking
+# a file that already holds its taker's number, so the lock never exists empty while a run holds
+# it, and no run is ever between making it and writing into it. An empty one is what a crash that
+# lost the file's contents leaves, or a file somebody else put there. Its size is asked of the file
+# system, never read from it, so a read that failed is not taken for an empty file. It is removed
+# under the break lock, on a second look there: only a takeover, which holds that folder, or a
+# holder whose number is in the lock removes one, so nothing can put a run's lock in its place
+# between the look and the removal.
+hook_record_lock_drop_empty(){
+  [ -f "$HOOK_RECORD_LOCK" ] && [ ! -s "$HOOK_RECORD_LOCK" ] || return 0
+  mkdir "$HOOK_RECORD_LOCK.break" 2>/dev/null || return 0
+  if [ -f "$HOOK_RECORD_LOCK" ] && [ ! -s "$HOOK_RECORD_LOCK" ]; then rm -f "$HOOK_RECORD_LOCK"; fi
+  rmdir "$HOOK_RECORD_LOCK.break" 2>/dev/null || true
   return 0
 }
 # Who holds the record's lock, through the claim's reader, whose three answers apply to any lock
@@ -11381,8 +11397,12 @@ hook_record_lock_words(){   # [$1 = the lock file]  after hook_record_lock answe
       if [ -d "$f.break" ]; then
         printf 'the lock every write of the hook suite'"'"'s record takes, %s, names no running claude-sync, and it could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a run stopped in the middle of one leaves it behind, so if the next pull says this again, remove it with  rmdir %s.break' \
           "$f" "$f" "$f"
+      elif [ -z "$p" ] && [ -s "$f" ]; then
+        # Not empty and no number: no run wrote it, and who did is not known, so it is kept and said.
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, holds no process number, which no claude-sync run leaves there (a run'"'"'s lock holds its number from the moment it exists), so no run holds it and nothing takes it over. See what it holds with  cat %s  and remove it with  rm %s' \
+          "$f" "$f" "$f"
       else
-        printf 'the lock every write of the hook suite'"'"'s record takes, %s, could not be taken in the time this run waited, though its last look found no running claude-sync holding it' "$f"
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, is there though the last look at it found no running claude-sync holding it, so the next write of the record takes it over or finds it gone' "$f"
       fi ;;
   esac
 }

@@ -754,6 +754,37 @@ out14f="$(rr14_pull 50)"
 check "#3601 a record lock that cannot be taken over because a takeover's own lock was left behind names both" \
   "[ -z \"\$(rr_field gave_up)\" ] && line_has \"\$out14f\" 'could not be recorded' '.hook-tests-rerun-record.lock.break' 'remove' && ! line_has \"\$out14f\" 'will not be run again by itself'" "$out14f"
 
+# An empty lock is no run's: a run's lock is a hard link to a file that already holds its number,
+# so no run is ever between making the lock and writing into it. It is what a crash that lost the
+# file's contents leaves, and it is taken over, or it would stop every give up until a person came.
+rr14_reset; rr_forge 1000; : > "$RR_RLOCK"; rr14_told="$(rr_told)"
+out14i="$(rr14_pull 50)"; out14i2="$(rr14_pull 50)"
+check "#3601 an empty record lock is taken over, and the give up is recorded and notified once" \
+  "[ \"\$(rr_field gave_up_why)\" = age ] && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'will not be run again by itself' && line_has \"\$out14i\" 'will not be run again by itself'" \
+  "$out14i
+$out14i2
+$(cat "$RRT/told" 2>/dev/null)"
+check "#3601 and neither the lock nor a takeover's own folder is left behind" \
+  "[ ! -e '$RR_RLOCK' ] && [ ! -e '$RR_RLOCK.break' ] && [ ! -e '$RR_RLOCK.told' ]" "$(ls -a "$RRR" 2>&1)"
+# A lock holding something that is no number is nobody's either, but who wrote it is not known, so
+# it is kept and said, with what to look at and the command that removes it.
+rr14_reset; rr_forge 1000; printf 'not a number\n' > "$RR_RLOCK"; rr14_told="$(rr_told)"
+out14j="$(rr14_pull 50)"
+check "#3601 a record lock holding no number is kept, and the receive says so with the step that removes it" \
+  "[ -z \"\$(rr_field gave_up)\" ] && [ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = 'not a number' ] && line_has \"\$out14j\" 'could not be recorded' 'holds no process number' \"cat $RR_RLOCK \" \"rm $RR_RLOCK\"" \
+  "$out14j"
+check "#3601 and it is notified once, about the lock" \
+  "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status'" "$(cat "$RRT/told" 2>/dev/null)"
+touch -t 200001010000 "$RR_RLOCK"
+st14j="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
+check "#3601 and status says the same of it, never that a run waited for it" \
+  "line_has \"\$st14j\" 'holds no process number' \"rm $RR_RLOCK\" && ! line_has \"\$st14j\" 'this run waited'" "$st14j"
+# Status reads an empty lock before any receive has met it: it says the next write takes it over.
+rr14_reset; rr_forge 1000; : > "$RR_RLOCK"; touch -t 200001010000 "$RR_RLOCK"
+st14i="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
+check "#3601 status says of an empty record lock that no run holds it and the next write takes it over, never that a run waited" \
+  "line_has \"\$st14i\" '.hook-tests-rerun-record.lock' 'the next write of the record takes it over' && ! line_has \"\$st14i\" 'this run waited' && [ -e '$RR_RLOCK' ]" "$st14i"
+
 # A holder that could not be read keeps the lock: pid 1 with ps refused, as in case 13.
 if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED the record lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
