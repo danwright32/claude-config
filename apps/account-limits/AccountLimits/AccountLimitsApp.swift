@@ -167,8 +167,8 @@ final class AppModel: NSObject, NSWindowDelegate {
 
   /// Makes the list's window and the driver that keeps it and the menu bar item as this Mac's file says.
   private func makeList(for button: NSStatusBarButton) {
-    let loaded = ListWindowStore.load(files: files, path: paths.listWindow)
-    if let problem = loaded.problem { say(problem) }
+    let loaded = ListWindowStore.atLaunch(files: files, paths: paths)
+    for problem in loaded.problems { say(problem) }
     store.pinned = loaded.state.pinned
 
     let panel = FloatingListPanel()
@@ -179,7 +179,6 @@ final class AppModel: NSObject, NSWindowDelegate {
     panel.onPin = { [weak self] in self?.pinPressed() }
     self.panel = panel
 
-    let files = self.files, path = paths.listWindow
     let driver = ListWindowDriver(
       state: loaded.state, list: panel, item: MenuBarButton(button),
       world: .init(
@@ -187,7 +186,7 @@ final class AppModel: NSObject, NSWindowDelegate {
         screens: { ScreenArrangement(NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) }) },
         mouseIsDown: { NSEvent.pressedMouseButtons != 0 },
         nextTurn: { work in DispatchQueue.main.async { MainActor.assumeIsolated { work() } } },
-        save: { try ListWindowStore.save($0, files: files, path: path) },
+        save: { try loaded.save($0) },
         report: { [weak self] in self?.say($0) }))
     self.driver = driver
     screensChanged = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in

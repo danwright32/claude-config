@@ -90,6 +90,8 @@ public struct AppPaths: Equatable, Sendable {
   /// Whether the list is open, whether its pin is on and where it was put. This Mac's own: the
   /// folder is outside everything the two Macs share.
   public let listWindow: String
+  /// A list window file the app could not use, kept as it was before the app wrote a new one.
+  public let listWindowUnusable: String
 
   public init(home: String, bundleID: String) {
     self.home = home
@@ -100,6 +102,7 @@ public struct AppPaths: Equatable, Sendable {
     running = folder + "/running.json"
     notices = folder + "/notices.json"
     listWindow = folder + "/list-window.json"
+    listWindowUnusable = folder + "/list-window.unusable.json"
   }
 }
 

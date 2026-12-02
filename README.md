@@ -10295,8 +10295,11 @@ of its heading line keeps it above other apps' windows on every Space, and switc
 ordinary window others can cover. Whether the list is open, whether its pin is on and where it was
 last put for each arrangement of screens are kept in `list-window.json` in the same Application
 Support folder, so they are each Mac's own and the sync never carries them. With no such file the
-list starts open with its pin on, and a file the app cannot read starts it the same way and says
-why on standard error. The rules live in `AccountLimitsCore/FloatingList.swift`.
+list starts open with its pin on, and a file the app cannot use starts it the same way and says
+why on standard error. The app never replaces the only copy of such a file: one that is damaged or
+written by another version is first kept beside it as `list-window.unusable.json`, and one that
+could not be read at all, or could not be kept, is left as it is until the app starts again. The
+rules live in `AccountLimitsCore/FloatingList.swift`.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at

@@ -182,6 +182,17 @@ public enum ListWindowStore {
     public let state: ListWindowState
     /// Why the file could not be used, when it is there and could not.
     public let problem: String?
+    /// The bytes of a file that was read and could not be used.
+    public let unusable: Data?
+    /// Whether a file may be there that could not be read at all.
+    public let unread: Bool
+
+    init(state: ListWindowState, problem: String? = nil, unusable: Data? = nil, unread: Bool = false) {
+      self.state = state
+      self.problem = problem
+      self.unusable = unusable
+      self.unread = unread
+    }
   }
 
   struct CouldNotWrite: Error, CustomStringConvertible {
@@ -200,16 +211,52 @@ public enum ListWindowStore {
   public static func load(files: FileStore, path: String) -> Loaded {
     let data: Data?
     do { data = try files.read(path) } catch {
-      return Loaded(state: .firstStart, problem: "could not read \(path): \(error.localizedDescription)")
+      return Loaded(state: .firstStart, problem: "could not read \(path): \(error.localizedDescription), so the list starts open with its pin on", unread: true)
     }
-    guard let data else { return Loaded(state: .firstStart, problem: nil) }
+    guard let data else { return Loaded(state: .firstStart) }
     guard let file = try? JSONDecoder().decode(File.self, from: data) else {
-      return Loaded(state: .firstStart, problem: "\(path) is not a list window file this app can read, so the list starts open with its pin on")
+      return Loaded(state: .firstStart, problem: "\(path) is not a list window file this app can read, so the list starts open with its pin on", unusable: data)
     }
     guard file.v == version else {
-      return Loaded(state: .firstStart, problem: "\(path) is version \(file.v) and this app reads version \(version), so the list starts open with its pin on")
+      return Loaded(
+        state: .firstStart, problem: "\(path) is version \(file.v) and this app reads version \(version), so the list starts open with its pin on",
+        unusable: data)
     }
-    return Loaded(state: ListWindowState(open: file.open, pinned: file.pinned, places: file.places), problem: nil)
+    return Loaded(state: ListWindowState(open: file.open, pinned: file.pinned, places: file.places))
+  }
+
+  /// What the app starts from, and the one way it writes the file for the rest of this run.
+  public struct AtLaunch: Sendable {
+    public let state: ListWindowState
+    /// What to say about a file that is there and could not be used.
+    public let problems: [String]
+    public let save: @Sendable (ListWindowState) throws -> Void
+  }
+
+  /// Reads the file as the app starts. A file that is there and cannot be used may be one another
+  /// version of the app wrote, or a good one that could not be read this once, so the app never
+  /// replaces the only copy of it: a file it read is first kept beside it as it was, and a file it
+  /// could not read, or could not keep, is not written over for the rest of this run.
+  public static func atLaunch(files: FileStore, paths: AppPaths) -> AtLaunch {
+    let path = paths.listWindow
+    let loaded = load(files: files, path: path)
+    var left: String?
+    var said = loaded.problem
+    if loaded.unread {
+      left = "\(path) could not be read when the app started, so it is left as it is"
+    } else if let unusable = loaded.unusable {
+      do {
+        try files.write(unusable, to: paths.listWindowUnusable)
+        said = said.map { "\($0); the file as it was is kept at \(paths.listWindowUnusable)" }
+      } catch {
+        left = "\(path) could not be used and could not be kept at \(paths.listWindowUnusable) (\(error.localizedDescription)), so it is left as it is"
+      }
+    }
+    let refusal = left
+    return AtLaunch(state: loaded.state, problems: said.map { [$0] } ?? []) { state in
+      if let refusal { throw CouldNotWrite(description: refusal) }
+      try save(state, files: files, path: path)
+    }
   }
 
   public static func save(_ state: ListWindowState, files: FileStore, path: String) throws {

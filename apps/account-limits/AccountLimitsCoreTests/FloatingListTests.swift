@@ -45,7 +45,8 @@ final class FakeItem: MenuBarItemSurface {
 
 @MainActor
 final class Rig {
-  static let path = AppPaths(home: "/home", bundleID: "local.accountlimits.AccountLimits").listWindow
+  static let paths = AppPaths(home: "/home", bundleID: "local.accountlimits.AccountLimits")
+  static let path = paths.listWindow
   static let laptop = ScreenArrangement([.init(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visible: CGRect(x: 0, y: 0, width: 1440, height: 875))])
   static let withMonitor = ScreenArrangement(laptop.screens + [.init(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visible: CGRect(x: 1440, y: 0, width: 1920, height: 1055))])
 
@@ -59,15 +60,15 @@ final class Rig {
 
   /// The driver as the app makes it at launch, from what this Mac's file holds.
   func launch() -> ListWindowDriver {
-    let loaded = ListWindowStore.load(files: files, path: Self.path)
-    if let problem = loaded.problem { said.append(problem) }
+    let loaded = ListWindowStore.atLaunch(files: files, paths: Self.paths)
+    said.append(contentsOf: loaded.problems)
     let driver = ListWindowDriver(
       state: loaded.state, list: list, item: item,
       world: .init(
         screens: { self.screens },
         mouseIsDown: { self.mouseDown },
         nextTurn: { self.turns.append($0) },
-        save: { try ListWindowStore.save($0, files: self.files, path: Self.path) },
+        save: { try loaded.save($0) },
         report: { self.said.append($0) }))
     driver.sync()
     return driver
@@ -152,6 +153,57 @@ final class Rig {
     unreadable.files.readError[Rig.path] = "permission denied"
     _ = unreadable.launch()
     #expect(unreadable.said.first?.contains("permission denied") == true, "\(unreadable.said)")
+  }
+
+  @Test func aFileTheAppCannotUseIsKeptBesideItBeforeTheAppWritesANewOne() throws {
+    for damage in ["{not json", #"{"v":2,"open":false,"pinned":false,"places":{},"more":1}"#] {
+      let rig = Rig()
+      rig.files.contents[Rig.path] = Data(damage.utf8)
+      let driver = rig.launch()
+      driver.pinPressed()
+      #expect(rig.files.contents[Rig.paths.listWindowUnusable] == Data(damage.utf8), "\(damage) was not kept")
+      // The app's own file is a new one it can read at the next start.
+      let again = rig.relaunched()
+      #expect(again.driver.state.open && !again.driver.state.pinned, "\(damage)")
+      #expect(again.rig.said.isEmpty, "\(again.rig.said)")
+      #expect(rig.said.count == 1 && rig.said[0].contains("list-window.unusable.json"), "\(rig.said)")
+    }
+  }
+
+  @Test func aFileThatCouldNotBeReadIsNeverWrittenOver() throws {
+    let before = Rig()
+    let first = before.launch()
+    first.pinPressed()
+    before.pressItem(first)
+    let good = try #require(before.files.contents[Rig.path])
+
+    let rig = Rig()
+    rig.files.contents[Rig.path] = good
+    rig.files.readError[Rig.path] = "permission denied"
+    // The list starts open with its pin on, which is not what the file holds, and the pin is switched.
+    let driver = rig.launch()
+    driver.pinPressed()
+    #expect(driver.state.open && !driver.state.pinned)
+    #expect(rig.files.contents[Rig.path] == good, "a file that could not be read was written over")
+    #expect(rig.files.contents[Rig.paths.listWindowUnusable] == nil)
+    #expect(rig.said.contains { $0.contains("left as it is") }, "\(rig.said)")
+
+    // Once the file can be read again, the list is as that file says: closed, its pin off.
+    rig.files.readError = [:]
+    let again = rig.relaunched()
+    #expect(!again.driver.state.open && !again.driver.state.pinned)
+  }
+
+  @Test func whenAFileTheAppCannotUseCannotBeKeptItIsNotWrittenOver() {
+    let damage = Data(#"{"v":2,"open":false,"pinned":false,"places":{}}"#.utf8)
+    let rig = Rig()
+    rig.files.contents[Rig.path] = damage
+    rig.files.writeError[Rig.paths.listWindowUnusable] = "disk full"
+    let driver = rig.launch()
+    driver.pinPressed()
+    #expect(driver.state.open && !driver.state.pinned)
+    #expect(rig.files.contents[Rig.path] == damage, "the only copy of the file was written over")
+    #expect(rig.said.contains { $0.contains("disk full") }, "\(rig.said)")
   }
 
   @Test func aFileThatCannotBeWrittenIsSaidAndTheListStillDoesWhatWasAsked() {
