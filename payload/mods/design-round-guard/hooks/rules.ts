@@ -5467,9 +5467,11 @@ const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*
 // itself, or undefined where it does none of that. Only the ext transport runs an address as a
 // command, so that is: a helper named for a remote (`remote.<name>.vcs`), the ext transport allowed
 // (`protocol.ext.allow`, or `protocol.allow` for every transport with no setting of its own, set
-// to `always` or `user`), and an ext address a `url.` setting puts in front of another. The file,
-// ssh, http and https transports run no address as a command, and `never` allows nothing. `value`
-// is undefined where the guard could not read it, which is taken as allowing.
+// to `always` or `user`), and a `url.` setting whose base, which git puts in front of another
+// address, is an ext address (`ext:...`) or the transport's name alone (`ext`), for which the
+// address itself can supply the `::` from inside square brackets. The file, ssh, http and https
+// transports run no address as a command, and `never` allows nothing. `value` is undefined where
+// the guard could not read it, which is taken as allowing.
 const runsAddress = (key: string, value: string | undefined): string | undefined => {
   const name = key.toLowerCase()
   if (settingShape(key) === 'remote.*.vcs') return 'names a helper program for a remote'
@@ -5478,13 +5480,15 @@ const runsAddress = (key: string, value: string | undefined): string | undefined
     if (!/^(?:always|user)$/i.test(value)) return undefined
     return name === 'protocol.allow' ? 'allows every transport with no setting of its own, among them ext, which runs an address as a command' : 'allows the ext transport, which runs an address as a command'
   }
-  if (/^url\.ext:.*\.(?:insteadof|pushinsteadof)$/.test(name)) return 'puts the ext transport, which runs an address as a command, in front of an address'
+  if (/^url\.ext(?::.*)?\.(?:insteadof|pushinsteadof)$/.test(name)) return 'puts the ext transport, which runs an address as a command, in front of an address'
   return undefined
 }
 // An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none: a
 // network interface's name, which may hold a dash or a dot (`%br-lan`, `%eth0.100`). Its `::` names
-// no transport, and what the brackets hold spells no command: git reads a transport's name before
-// a `::` only at the start of the whole address, where a `url.` setting can put one.
+// no transport where the address stands as written: git reads a transport's name before a `::`
+// only at the start of the whole address. A `url.` setting whose base is `ext` can put that name
+// there, and the ext helper drops a first piece that begins `%G` or `%V`, so the command is then
+// what follows the bracket; runsAddress counts that base.
 const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%[\w.-]+)?\]/gi
 
 // A setting's name as the two lists above hold it.

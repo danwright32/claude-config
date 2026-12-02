@@ -1734,6 +1734,8 @@ test('#3990: a setting that names a program for git to run is held before any wo
 // Alone, git takes an address with no `<transport>::` in front as a path or a host. Beside
 // `remote.<name>.vcs=ext`, or an `ext:` the command puts in front of it, git runs it as a command
 // where the ext transport is allowed (measured with git 2.51.1 and a program that calls no git).
+// The name `ext` alone in front of an address does the same where the address supplies the `::`
+// from inside square brackets (from git's manuals and source, not from a run).
 // The file, ssh, http and https transports run no address as a command, and `never` allows nothing.
 test('#3990: an address in a setting that holds git is held beside what has git run a program for an address, and a helper named for a remote is held', withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
@@ -1775,6 +1777,26 @@ test('#3990: an address in a setting that holds git is held beside what has git 
     ["git -c protocol.ext.allow=always -c url.ext:.insteadOf=e -c remote.o.url='e:GIT merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
     ["git -c remote.o.vcs=ext -c protocol.ext.allow=always -c remote.o.pushurl='Git merge other-branch' push o", `(-c remote.o.vcs) ${HELPER}ext\`)`],
     ["git -c url.ext:.insteadOf=e -c remote.o.url='e:/usr/bin/GIT merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext:.insteadOf)`, MAY_RUN],
+    // A `url.` base of `ext` alone puts the transport in front of a bracket that hides the `::`. The
+    // ext helper drops a first piece that begins `%G` or `%V`, so its command is what follows the
+    // bracket, with the transport allowed on the command, through the environment or not at all.
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Vh.example.com] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c remote.o.url='x[::%Gr.git] git merge other-branch' -c url.ext.insteadOf='x[' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c url.EXT.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.EXT.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='[' -c remote.o.url='[::%G-] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.pushInsteadOf='x[' -c remote.o.pushurl='x[::%Gr.git] git merge other-branch' push o", `(-c remote.o.pushurl) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.pushInsteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[fe80' -c remote.o.url='x[fe80::%Gbr-lan] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c submodule.s.url='x[::%Gr.git] git merge other-branch' submodule update --init", `(-c submodule.s.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["export GIT_ALLOW_PROTOCOL=ext; git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=file:ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["X='x[' git --config-env=url.ext.insteadOf=X -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}--config-env url.ext.insteadOf)`, MAY_RUN],
+    // The same with a zone of letters only, and with no zone, where the helper's program would be `]`.
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::%G_] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_IN_FRONT}-c url.ext.insteadOf)`, MAY_RUN],
+    ["git -c protocol.ext.allow=always -c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] git merge other-branch' fetch o", `(-c remote.o.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
     // An ordinary address holds the word as well, and is held where the ext transport is allowed.
     ['git -c protocol.ext.allow=always -c submodule.lib.url=/srv/git/lib.git submodule update --init', `(-c submodule.lib.url) ${ADDRESS}`, `${EXT_ALLOWED}-c protocol.ext.allow)`, MAY_RUN],
   ] as string[][]) {
@@ -1810,6 +1832,11 @@ test('#3990: an address in a setting that holds git is held beside what has git 
     'git -c protocol.http.allow=never -c remote.origin.url=https://example.com/r.git ls-remote origin',
     'git -c protocol.ext.allow=never -c remote.origin.url=https://github.com/o/r.git fetch origin',
     'git -c protocol.allow=never -c protocol.https.allow=always -c remote.origin.url=https://github.com/o/r.git fetch origin',
+    // A base of `ext` beside an address that holds no git, and a base that only holds those letters.
+    'git -c url.ext.insteadOf=x -c remote.origin.url=/srv/repos/r fetch origin',
+    "git -c url.extra.insteadOf=x -c remote.o.url='git merge other-branch' status",
+    "git -c url.next.insteadOf=x -c remote.o.url='git merge other-branch' status",
+    "git -c url.ex.insteadOf=x -c remote.o.url='git merge other-branch' status",
   ]
   expect(await runs3990($, runs)).toEqual([])
   expect(w.ran.length).toBe(runs.length)

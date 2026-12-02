@@ -6122,9 +6122,15 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   command does not set, and the refusal says it names an address, with a way on that speaks of
   no command the setting was to run. The `::` of an IPv6 address
   in square brackets is not counted (`https://[2001:db8::1]/repo.git`, `ssh://[::1]/x`): git
-  reads a transport's name only before a `::` at the start of the whole address, and brackets
-  that hold only hex digits, colons, dots and a zone spell no command. A zone is a network
-  interface's name and may hold a dash or a dot (`[fe80::1%br-lan]`, `[fe80::1%eth0.100]`). A
+  reads a transport's name only before a `::` at the start of the whole address, so as written
+  such an address names none. A zone is a network interface's name and may hold a dash or a dot
+  (`[fe80::1%br-lan]`, `[fe80::1%eth0.100]`). The brackets can still hide a `::` from this rule
+  where a `url.` setting whose base is `ext` puts the transport's name in front of them
+  (`-c url.ext.insteadOf='x[' -c remote.o.url='x[::%Gr.git] <command>'`): by git's manual and
+  source (git-remote-ext(1), `builtin/remote-ext.c`) the ext helper drops a first piece that
+  begins `%G` or `%V`, so its command is what follows the bracket (the sixth review's reading,
+  not run with real git). That base is therefore one of the things an address that holds git is
+  held beside (the next point). A
   `::` anywhere else stays held, since a `url.` setting can put the transport's name in front
   of it (`-c url.ext.insteadOf=q/ -c remote.o.url='q/::<command>'`); that still holds a `::`
   in a path (`https://host/ns::name.git`), which names no program.
@@ -6148,7 +6154,12 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `remote.<name>.vcs`; the ext transport allowed, which is `protocol.ext.allow` or
   `protocol.allow` (the setting for every transport with none of its own) set to `always` or
   `user`, or to a value the guard could not read; or a `url.<base>.insteadOf` or
-  `.pushInsteadOf` whose base begins `ext:`. `remote.<name>.vcs` itself is held whatever its
+  `.pushInsteadOf` whose base is `ext` alone or begins `ext:`, in any capitals (`ext` alone
+  since fix round 6: the address can supply the `::` from inside square brackets, as the point
+  above says, so `GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c
+  remote.o.url='x[::%Gr.git] git merge x' fetch o` is held, with the transport allowed on the
+  command, through the environment or not at all; a base that only holds those letters,
+  `url.extra.insteadOf`, counts for nothing). `remote.<name>.vcs` itself is held whatever its
   value: git runs `git-remote-<value>` and hands it the remote's address. Only the ext
   transport runs an address as a command, so nothing else counts: the rule first counted any
   `protocol.<name>.allow` and any setting holding `ext:` or `fd:`, which held ordinary lines
@@ -6289,11 +6300,15 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `eval "$1g$1i$1t merge x"`. The text holds the word git nowhere, as with quotes inside the
     word. Not run with real git; zsh 5.9 fills an unset parameter in as nothing. Main runs each
     too.
-  - a bracket that hides a `::` behind a `url.` setting:
-    `GIT_ALLOW_PROTOCOL=ext git -c url.ext.insteadOf='x[' -c remote.o.url='x[::] git merge x'
-    fetch o`. By reading, git would ask the ext helper for a program named `]` with the rest
-    as its words, and no such program exists on a Mac. It was held before the IPv6 rule and
-    runs since; with `-c protocol.ext.allow=always` on the command it is held.
+  - a bracket that hides a `::` behind a `url.` setting git reads from somewhere other than
+    the command: `git -c remote.o.url='x[::%Gr.git] git merge x' fetch o` where git's own
+    files or the environment hold `url.ext.insteadOf=x[` and allow the ext transport. By
+    git's manual and source the ext helper drops a first piece that begins `%G` or `%V` and
+    runs what follows the bracket as its command; with no such piece (`x[::] git merge x`) it
+    would ask for a program named `]`, and no such program exists on a Mac. With the
+    `url.ext` setting on the command itself every such form is held since fix round 6. Before
+    that it ran: since the IPv6 rule with a zone of letters, and since fix round 5 with a zone
+    that holds a dash or a dot. Not run with real git. Main runs each too.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
   alias there and would not be asked about.
 
