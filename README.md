@@ -10337,10 +10337,7 @@ repository removes the app, so nothing removes its login item either.
 The app's list is a window that stays open (#4033). Only a press on the menu bar item opens or
 closes it; a press elsewhere or a key does not, and it never takes the keyboard. The pin at the end
 of its heading line keeps it above other apps' windows on every Space, and switched off leaves it an
-ordinary window others can cover. A press and a move on any part of the list that is not the pin or
-the Settings button drags it: the window moves itself, because macOS moves a window by its
-background only where no view blocks it and counts the whole hosted list as blocking (#4164).
-Whether the list is open, whether its pin is on and where it was
+ordinary window others can cover. Whether the list is open, whether its pin is on and where it was
 last put for each arrangement of screens are kept in `list-window.json` in the same Application
 Support folder, so they are each Mac's own and the sync never carries them. With no such file the
 list starts open with its pin on, and a file the app cannot use starts it the same way and says
