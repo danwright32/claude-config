@@ -45,7 +45,7 @@ PAYLOAD=""
 # The most bytes the rendered prompt may hold. Every byte here is read again on every request a
 # builder makes, so past the budget somebody decides what a builder stops carrying rather than the
 # prompt growing unseen. claude-config#3389's trial on 2026-11-25 measured 2.85 characters a token
-# for this text (three runs). The payload rendered to 91,798 bytes on 2026-12-02 (one reading).
+# for this text (three runs). The payload rendered to 91,934 bytes on 2026-12-02 (one reading).
 BUDGET="${BUILDER_TYPE_BUDGET:-92000}"
 
 pass=0
