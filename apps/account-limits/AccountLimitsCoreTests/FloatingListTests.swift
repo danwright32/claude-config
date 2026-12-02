@@ -490,6 +490,23 @@ final class Hand {
     #expect(moves == 0)
   }
 
+  // The list grows and shrinks from its lower edge as rows come and go, and its place is its top
+  // left corner, so that corner is what follows the mouse.
+  @Test func aListThatGrowsWhileItIsDraggedKeepsItsTopLeftCornerWithTheMouse() throws {
+    let panel = try listWindow()
+    let hand = Hand(on: panel)
+    let start = panel.topLeft
+    try hand.press(at: Grip.headingLine.point)
+    try hand.move(by: CGVector(dx: 10, dy: -10))
+    var taller = panel.frame
+    taller.size.height += 36
+    panel.setFrame(taller, display: false)
+    #expect(panel.topLeft == CGPoint(x: start.x + 10, y: start.y - 10 + 36), "the list did not grow from its lower edge")
+    try hand.move(by: CGVector(dx: 5, dy: -5))
+    #expect(panel.topLeft == CGPoint(x: start.x + 15, y: start.y - 15))
+    try hand.letGo()
+  }
+
   @Test(arguments: [FloatingListPanel.Control.pin, .settings])
   func aPressOnThePinOrTheSettingsButtonNeverDragsTheListAndStillWorksIt(control: FloatingListPanel.Control) throws {
     let panel = try listWindow()

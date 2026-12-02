@@ -445,8 +445,9 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
   /// Where the mouse is on the screen. A drag follows this and not an event's place in the window,
   /// which is measured from where the window was when the event was made and lags a moving window.
   public var mouseOnScreen: () -> CGPoint = { NSEvent.mouseLocation }
-  /// Where the mouse and the window's corner were when the press that may drag the list began.
-  private var grip: (mouse: CGPoint, origin: CGPoint)?
+  /// Where the mouse and the window's top left corner were when the press that may drag the list
+  /// began. The top left corner is the list's place, and the list grows from its lower edge.
+  private var grip: (mouse: CGPoint, topLeft: CGPoint)?
 
   /// Whether a mouse event is over the pin's box.
   public func isOnPin(_ locationInWindow: CGPoint) -> Bool {
@@ -490,11 +491,11 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
   private func drag(with event: NSEvent) {
     switch event.type {
     case .leftMouseDown:
-      grip = (mouseOnScreen(), frame.origin)
+      grip = (mouseOnScreen(), topLeft)
     case .leftMouseDragged:
       guard let grip else { return }
       let mouse = mouseOnScreen()
-      setFrameOrigin(CGPoint(x: grip.origin.x + mouse.x - grip.mouse.x, y: grip.origin.y + mouse.y - grip.mouse.y))
+      move(topLeft: CGPoint(x: grip.topLeft.x + mouse.x - grip.mouse.x, y: grip.topLeft.y + mouse.y - grip.mouse.y))
       onDragged?()
     case .leftMouseUp:
       guard grip != nil else { return }
