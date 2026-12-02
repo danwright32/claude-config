@@ -17,7 +17,6 @@ public enum RowWords: Equatable, Sendable {
   case current
   case useBy(String)
   case asOf(String)
-  case backAt(String)
   case lastSeen(String)
   case notReadYet
   // The settled set holds these three and the views draw them, but `rowWords` returns none of them
@@ -32,7 +31,6 @@ public enum RowWords: Equatable, Sendable {
     case .current: "current"
     case .useBy(let time): "use by \(time)"
     case .asOf(let time): "as of \(time)"
-    case .backAt(let time): "back at \(time)"
     case .lastSeen(let date): "last seen \(date)"
     case .notReadYet: "not read yet"
     case .reading: "reading\u{2026}"
@@ -80,6 +78,21 @@ public struct WhenWords: Sendable {
     return "\(format("EEE", then)) \(clock)"
   }
 
+  /// A reset time as it is written under its bar: later today the time alone ("3:40 PM", and
+  /// "4 PM" on the hour), on another day the weekday and the hour ("Wed 11 AM"). Both are rounded
+  /// up, a time part way through a minute to the next minute and one on another day to the next
+  /// full hour, so an account is never promised sooner than it is back. The day is read after the
+  /// rounding, so the last minutes of a day read as the next day's midnight.
+  public func reset(_ ms: Int64) -> String {
+    let calendar = self.calendar
+    let wholeMinute = (ms + 59_999) / 60_000 * 60_000
+    let then = Date(timeIntervalSince1970: Double(wholeMinute) / 1000)
+    let today = Date(timeIntervalSince1970: Double(now) / 1000)
+    let pastTheHour = calendar.component(.minute, from: then)
+    if calendar.isDate(then, inSameDayAs: today) { return format(pastTheHour == 0 ? "h a" : "h:mm a", then) }
+    return format("EEE h a", pastTheHour == 0 ? then : then.addingTimeInterval(Double(60 - pastTheHour) * 60))
+  }
+
   /// "Nov 20", the date alone whatever the year.
   public func date(_ ms: Int64) -> String {
     format("MMM d", Date(timeIntervalSince1970: Double(ms) / 1000))
@@ -108,7 +121,8 @@ public let useFirstWindow = "week"
 /// What a row says, from the board's flags and times. When more than one applies, the first of:
 /// last seen (not read for so long its figures are not to be trusted), not read yet (no limit has a
 /// figure), as of (a figure old enough that the helper gave its read time, dated by the oldest),
-/// current, back at (when the last full limit resets), use by (the weekly reset).
+/// current, use by (the weekly reset). When an account at a limit is back is never said here: the
+/// one reset time a surface shows is drawn under a bar.
 public func rowWords(for row: BoardRow, now: Int64, zone: TimeZone) -> RowWords {
   let when = WhenWords(zone: zone, now: now)
   // A stale row's figures are not drawn, so nothing further down, which is all about figures, is
@@ -119,20 +133,8 @@ public func rowWords(for row: BoardRow, now: Int64, zone: TimeZone) -> RowWords 
   if row.cells.allSatisfy({ $0.used == nil }) { return .notReadYet }
   if let read = row.cells.compactMap(\.readAt).min() { return .asOf(when.time(read)) }
   if row.inUse { return .current }
-  if row.atLimit, let back = backAt(row) { return .backAt(when.time(back)) }
   if row.useFirst, let reset = row.cells.first(where: { $0.window == useFirstWindow })?.resetsAt {
     return .useBy(when.time(reset))
   }
   return .nothing
-}
-
-/// When every limit now full has reset; nil when one of them has no reset time, so no time is true.
-private func backAt(_ row: BoardRow) -> Int64? {
-  let full = row.cells.filter { cell in
-    if case .figure(_, _, .full) = gauge(used: cell.used) { return true }
-    return false
-  }
-  let resets = full.compactMap(\.resetsAt)
-  guard !full.isEmpty, resets.count == full.count else { return nil }
-  return resets.max()
 }

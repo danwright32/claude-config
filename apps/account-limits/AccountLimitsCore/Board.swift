@@ -31,12 +31,54 @@ public struct BoardRow: Equatable, Sendable, Decodable {
   public let cells: [BoardCell]
 }
 
+/// When an account at a limit is back, as the helper decided it: the row it is on, the limit whose
+/// bar holds it, and when that limit resets.
+public struct BoardReset: Equatable, Sendable, Decodable {
+  public let key: String
+  public let window: String
+  public let at: Int64
+
+  public init(key: String, window: String, at: Int64) {
+    self.key = key
+    self.window = window
+    self.at = at
+  }
+}
+
 /// The board at one instant; `entries` holds the board now and at each later instant it changes by
 /// time alone, the last saying the tile is not updating.
 public struct Board: Equatable, Sendable, Decodable {
   public let at: Int64
   public let notUpdating: Bool
   public let rows: [BoardRow]
+  /// The accounts at a limit in the order they are back, soonest first, as the helper ordered them.
+  /// Empty when none has a reset time, and in a board written by a helper from before boards
+  /// carried it.
+  public let resetOrder: [BoardReset]
+
+  public init(at: Int64, notUpdating: Bool, rows: [BoardRow], resetOrder: [BoardReset] = []) {
+    self.at = at
+    self.notUpdating = notUpdating
+    self.rows = rows
+    self.resetOrder = resetOrder
+  }
+
+  private enum CodingKeys: String, CodingKey { case at, notUpdating, rows, resetOrder }
+
+  public init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    at = try values.decode(Int64.self, forKey: .at)
+    notUpdating = try values.decode(Bool.self, forKey: .notUpdating)
+    rows = try values.decode([BoardRow].self, forKey: .rows)
+    resetOrder = try values.decodeIfPresent([BoardReset].self, forKey: .resetOrder) ?? []
+  }
+}
+
+/// The one reset time a surface shows at `now`: the first of the board's order still ahead. The
+/// order is the helper's; a time behind the clock is passed over because a board that has stopped
+/// being rewritten goes on naming it.
+public func shownReset(_ board: Board, now: Int64) -> BoardReset? {
+  board.resetOrder.first { $0.at > now }
 }
 
 /// Times are milliseconds since 1970, as the helper writes them.

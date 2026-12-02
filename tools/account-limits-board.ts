@@ -70,6 +70,34 @@ const FIXTURES: Record<string, () => Promise<string>> = {
   'not-read-for-8-days': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 9 * DAY)])) }, login(1))),
   'more-accounts-than-fit': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts(Array.from({ length: 9 }, (_, i) => full(5 + i * 9, 10 + i * 8, T0 - 5 * MIN)))) }, login(1))),
   'use-first-and-at-limit': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(100, 60, T0 - 5 * MIN), full(10, 35, T0 - 5 * MIN, 6 * HOUR)])) }, login(1))),
+  // R14, R36: one account whose week is full with a 5 hour limit at 30 that resets after the week,
+  // the account in use with room, and one whose 5 hour limit is itself full and resets after the
+  // week. The week resets inside the timeline, so its later entries show the 5 hour and Fable
+  // limits' own figures again.
+  'week-full': async () => {
+    const at = T0 - 5 * MIN
+    const weekFull = (five: number): Reading => ({
+      takenAt: at,
+      five: { used: five, resetsAt: T0 + 3 * HOUR },
+      week: { used: 100, resetsAt: T0 + 20 * MIN },
+      fable: { used: 40, resetsAt: T0 + 5 * DAY },
+    })
+    return run(makeWorld({ 'mac-one': mac('mac-one', await accounts([weekFull(30), full(10, 30, at), weekFull(100)])) }, login(2)))
+  },
+  // Three accounts at a limit, the one in use among them, and one with room: the board names one
+  // reset time, for the account back soonest. That account's 5 hour limit resets inside the
+  // timeline, so a later entry names the next one back, whose full week holds it until another day.
+  'three-at-a-limit': async () => {
+    const at = T0 - 5 * MIN
+    const atLimit = (fiveResetsIn: number, week: number, weekResetsIn: number): Reading => ({
+      takenAt: at,
+      five: { used: 100, resetsAt: T0 + fiveResetsIn },
+      week: { used: week, resetsAt: T0 + weekResetsIn },
+      fable: { used: 25, resetsAt: T0 + 5 * DAY },
+    })
+    const readings = [atLimit(3 * HOUR, 100, 3 * DAY), atLimit(20 * MIN, 60, 4 * DAY), atLimit(HOUR, 100, 2 * DAY + 9 * HOUR + 47 * MIN), full(10, 30, at)]
+    return run(makeWorld({ 'mac-one': mac('mac-one', await accounts(readings)) }, login(1)))
+  },
   'login-unreadable': async () => {
     const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 5 * MIN)])) }, login(1))
     await run(w)

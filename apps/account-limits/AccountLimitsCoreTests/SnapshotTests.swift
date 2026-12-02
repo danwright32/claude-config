@@ -15,6 +15,7 @@ import Testing
 struct DesignFrameView: View {
   static let width: CGFloat = 860
   static let minHeight: CGFloat = 420
+  static let clock = "Mon Nov 30 3:12 PM"
 
   let fractions: [Double]
   let list: FullListView?
@@ -26,11 +27,12 @@ struct DesignFrameView: View {
       HStack(spacing: 14) {
         Text("\u{F8FF}  Finder  File  Edit  View").font(.system(size: 13, weight: .medium))
         Spacer()
+        // The item's lighter box is the pressed look, which the app asks for while its list is open.
         MenuBarGaugesView(fractions: fractions, tone: ink)
           .padding(.horizontal, 6).frame(height: 20)
-          .background(Color.white.opacity(0.28)).clipShape(RoundedRectangle(cornerRadius: 5))
+          .background(Color.white.opacity(menuBarItemLooksPressed(listOpen: list != nil) ? 0.28 : 0)).clipShape(RoundedRectangle(cornerRadius: 5))
         ForEach(["\u{25D0}", "\u{25A4}", "\u{25CE}"], id: \.self) { Text($0).font(.system(size: 13)).opacity(0.9) }
-        Text("Mon Nov 30  3:12 PM").font(.system(size: 13)).monospacedDigit()
+        Text(Self.clock).font(.system(size: 13)).monospacedDigit()
       }
       .foregroundStyle(ink)
       .padding(.horizontal, 14).frame(height: 26)
@@ -45,14 +47,31 @@ struct DesignFrameView: View {
     .padding(.bottom, 34)
     .frame(width: Self.width, alignment: .top)
     .frame(minHeight: Self.minHeight, alignment: .top)
-    .background(LinearGradient(
-      stops: [
-        .init(color: Color(.sRGB, red: 0x5a / 255, green: 0x5d / 255, blue: 0x63 / 255), location: 0),
-        .init(color: Color(.sRGB, red: 0x3d / 255, green: 0x40 / 255, blue: 0x46 / 255), location: 0.6),
-        .init(color: Color(.sRGB, red: 0x2f / 255, green: 0x31 / 255, blue: 0x36 / 255), location: 1),
-      ],
-      startPoint: .topLeading, endPoint: .bottomTrailing))
+    // The design's linear-gradient(160deg, #5a5d63, #3d4046 60%, #2f3136).
+    .background(GeometryReader { box in
+      let line = cssGradientLine(degrees: 160, size: box.size)
+      LinearGradient(
+        stops: [
+          .init(color: Color(.sRGB, red: 0x5a / 255, green: 0x5d / 255, blue: 0x63 / 255), location: 0),
+          .init(color: Color(.sRGB, red: 0x3d / 255, green: 0x40 / 255, blue: 0x46 / 255), location: 0.6),
+          .init(color: Color(.sRGB, red: 0x2f / 255, green: 0x31 / 255, blue: 0x36 / 255), location: 1),
+        ],
+        startPoint: line.start, endPoint: line.end)
+    })
   }
+}
+
+/// Where a CSS linear-gradient's line starts and ends across a box, as SwiftUI's unit points. CSS
+/// measures the angle clockwise from straight up, runs the line through the box's middle, and makes
+/// it long enough that the two corners it leans toward take the end colors, so its ends can lie
+/// outside the box.
+func cssGradientLine(degrees: Double, size: CGSize) -> (start: UnitPoint, end: UnitPoint) {
+  guard size.width > 0, size.height > 0 else { return (.top, .bottom) }
+  let radians = degrees * .pi / 180
+  let along = (x: sin(radians), y: -cos(radians))
+  let half = (abs(size.width * along.x) + abs(size.height * along.y)) / 2
+  let reach = (x: half * along.x / size.width, y: half * along.y / size.height)
+  return (UnitPoint(x: 0.5 - reach.x, y: 0.5 - reach.y), UnitPoint(x: 0.5 + reach.x, y: 0.5 + reach.y))
 }
 
 struct Picture {
@@ -64,7 +83,7 @@ struct Picture {
   let png: Data
 
   @MainActor
-  static func draw(_ view: some View) throws -> Picture {
+  static func draw(_ view: some View, scale: Int = Picture.scale) throws -> Picture {
     let renderer = ImageRenderer(content: view)
     renderer.scale = CGFloat(scale)
     let image = try #require(renderer.cgImage, "the view could not be drawn offscreen")
@@ -130,6 +149,38 @@ struct Picture {
     #expect(try Data(contentsOf: file) == picture.png)
   }
 
+  // The list alone, as its window shows it, at the fixture's ordinary day: its pin on and off in
+  // both themes. The pictures are kept for a person to set beside the design's frames.
+  @MainActor
+  @Test(arguments: Theme.allCases, [true, false])
+  func theListIsDrawnWithItsPinOnAndOffInBothThemes(theme: Theme, pinned: Bool) throws {
+    let model = try fixture.listModel(windowFramesScenario)
+    let picture = try Picture.draw(FullListView(model: model, theme: theme, pinned: pinned))
+    let file = Self.folder.appendingPathComponent("list-pin-\(pinned ? "on" : "off")-\(theme).png")
+    try picture.png.write(to: file)
+    #expect(picture.width == Int(ListMetrics.width) * Picture.scale)
+    guard case .rows(let rows) = model.body else {
+      Issue.record("the list has no rows")
+      return
+    }
+    #expect(rows.count == fixture.scenarios[windowFramesScenario]?.accounts?.count, "the list is not drawn at the fixture's row count")
+    let other = try Picture.draw(FullListView(model: model, theme: theme, pinned: !pinned))
+    #expect(picture.pixelsDiffering(from: other) > 100, "the pin on and the pin off are drawn the same")
+    #expect(try Data(contentsOf: file) == picture.png)
+  }
+
+  // The frame's menu bar item wears its lighter box only while the frame's list is open.
+  @MainActor
+  @Test func theFramesMenuBarItemLooksPressedOnlyWhileItsListIsOpen() throws {
+    let model = try fixture.listModel("normal")
+    let open = try Picture.draw(DesignFrameView(fractions: model.menuBar, list: FullListView(model: model, theme: .dark)), scale: 1)
+    let closed = try Picture.draw(DesignFrameView(fractions: model.menuBar, list: nil), scale: 1)
+    // The menu bar is the frame's first 26 points; the list starts under it.
+    let inBar = open.pixelsDiffering(from: closed, columns: 0..<open.width, rows: 0..<26)
+    #expect(open.height == closed.height)
+    #expect(inBar > 300 && inBar <= 34 * 20, "\(inBar) pixels of the menu bar differ between a frame with its list open and one with it closed")
+  }
+
   @MainActor
   @Test func theMenuBarItemsPictureIsATemplateAtItsSize() throws {
     let image = try #require(menuBarImage(fractions: [1, 0.17, 0.3]))
@@ -158,7 +209,8 @@ struct Picture {
         seen.insert(account.words.components(separatedBy: " ").prefix(2).joined(separator: " "))
       }
     }
-    #expect(seen.isSuperset(of: ["current", "use by", "as of", "back at", "last seen", "not read", "reading\u{2026}", "sign in"]))
+    #expect(seen.isSuperset(of: ["current", "use by", "as of", "last seen", "not read", "reading\u{2026}", "sign in"]))
+    #expect(!seen.contains("back at"))
   }
 
   // The app's own words for the states the fixture spells out are the fixture's, letter for letter.

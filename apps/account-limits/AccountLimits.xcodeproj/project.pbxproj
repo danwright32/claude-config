@@ -10,6 +10,7 @@
 		A10000000000000000000070 /* AccountLimitsCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* AccountLimitsCore.framework */; };
 		A10000000000000000000071 /* AccountLimitsCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* AccountLimitsCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A10000000000000000000072 /* AccountLimitsCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* AccountLimitsCore.framework */; };
+		A10000000000000000000073 /* DesignScoreCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* DesignScoreCapture.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -46,6 +47,7 @@
 /* Begin PBXFileReference section */
 		A10000000000000000000005 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000007 /* DesignScoreCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DesignScoreCapture.swift; path = "../../payload/skills/design-rounds/score/swiftui/DesignScoreTests/DesignScoreCapture.swift"; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000020 /* AccountLimitsCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = AccountLimitsCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000021 /* AccountLimits.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AccountLimits.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000022 /* AccountLimitsCoreTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AccountLimitsCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -103,6 +105,7 @@
 				A10000000000000000000010 /* AccountLimitsCore */,
 				A10000000000000000000011 /* AccountLimits */,
 				A10000000000000000000012 /* AccountLimitsCoreTests */,
+				A10000000000000000000007 /* DesignScoreCapture.swift */,
 				A10000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -277,6 +280,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000073 /* DesignScoreCapture.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

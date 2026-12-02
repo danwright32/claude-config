@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { editedUnder, followedFolders, insideRoot, isScratch, judgedWrites, latestRequest, namedFolder, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit } from '../hooks/collide.ts'
+import { editedUnder, followedFolders, handedOnly, insideRoot, isScratch, judgedWrites, latestRequest, mayStillRun, namedFolder, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit } from '../hooks/collide.ts'
 
 const rec = (id: string, over: Partial<{ repoRoot: string | null; edits: string[] }> = {}) => ({
   v: 1 as const,
@@ -180,6 +180,56 @@ describe('the files a shell command writes, as this guard judges them', () => {
     expect(judgedWrites({ files: [], changes: [], runs: [prettier, script] })).toEqual([{ path: '/repo/notes.txt', unknown: by }, { path: '/repo/pr', unknown: by }, { path: '/repo/b.txt' }])
     expect(judgedWrites({ files: [], changes: [], runs: [script, prettier] })).toEqual([{ path: '/repo/b.txt' }, { path: '/repo/notes.txt', unknown: by }, { path: '/repo/pr', unknown: by }])
     expect(judgedWrites({ files: [{ path: '/repo/notes.txt' }], changes: [{ path: '/repo/pr', does: 'remove' }], runs: [prettier] })).toEqual([{ path: '/repo/notes.txt' }, { path: '/repo/pr', removes: true }, { path: '/repo/b.txt', unknown: by }])
+  })
+})
+
+// #3606: the paths that are only a word a run was handed, which the hook leaves out of the session's
+// edits when nothing wrote them. Every other path keeps being noted whatever the disk says.
+describe('the words a run was only handed', () => {
+  const script = { args: [{ word: 'check', path: '/repo/check' }, { word: 'draft.txt', path: '/repo/draft.txt' }] }
+  test('each word a script is handed that spells a path is one, once however often it is named', () => {
+    expect(handedOnly({ files: [], changes: [], runs: [script, { args: [{ word: './check', path: '/repo/check' }] }] })).toEqual(['/repo/check', '/repo/draft.txt'])
+  })
+  test('a word handed to a module or a tool the reader knows is one too', () => {
+    expect(handedOnly({ files: [], changes: [], runs: [{ script: 'tools.gen', what: 'a python3 module run with -m', args: [{ path: '/repo/report' }] }] })).toEqual(['/repo/report'])
+  })
+  test('a path a redirect, a removal, a touch or git also names is not one, whichever came first', () => {
+    const byGit = [{ path: '/repo/draft.txt', does: 'write' as const }]
+    expect(handedOnly({ files: [{ path: '/repo/check' }], changes: [], byGit, runs: [script] })).toEqual([])
+    expect(handedOnly({ files: [], changes: [{ path: '/repo/check', does: 'remove' }, { path: '/repo/draft.txt', does: 'touch' }], runs: [script] })).toEqual([])
+    expect(handedOnly({ files: [{ path: '/repo/draft.txt' }], changes: [], runs: [script] })).toEqual(['/repo/check'])
+  })
+  test('a change the guard does not judge (a folder made, a mode changed) leaves the word one', () => {
+    expect(handedOnly({ files: [], changes: [{ path: '/repo/check', does: 'mkdir' }], runs: [script] })).toEqual(['/repo/check', '/repo/draft.txt'])
+  })
+  test('a word handed only to a program the reader does not know is not one, since it is never noted; handed to a script as well, it is', () => {
+    const prettier = { unknown: true as const, script: 'prettier', what: 'a program the write reader does not know', args: [{ path: '/repo/check' }, { path: '/repo/pr' }] }
+    expect(handedOnly({ files: [], changes: [], runs: [prettier] })).toEqual([])
+    expect(handedOnly({ files: [], changes: [], runs: [prettier, script] })).toEqual(['/repo/check', '/repo/draft.txt'])
+  })
+  test('a reading with no run has none, and the writes judged are as they were', () => {
+    const w = { files: [{ path: '/repo/a.txt' }], changes: [{ path: '/repo/b.txt', does: 'remove' }] }
+    expect(handedOnly(w)).toEqual([])
+    expect(judgedWrites({ ...w, runs: [script] })).toEqual([{ path: '/repo/a.txt' }, { path: '/repo/b.txt', removes: true }, { path: '/repo/check' }, { path: '/repo/draft.txt' }])
+  })
+})
+
+// #3606: a call that may have left its command running keeps every word noted.
+describe('whether a call that answered may have left its command running', () => {
+  // Claude Code's own words, each as a Bash call in the session that built this was answered on
+  // 2026-11-30, the output file's folder shortened.
+  const atTimeout = 'Command did not complete within its 180s timeout and was moved to the background (ID: bx5l6dujx). Output is being written to: /tmp/tasks/bx5l6dujx.output.'
+  const afterRunning = 'Command was moved to the background (ID: bhj7jfxlz) after running for 180s. Output is being written to: /tmp/tasks/bhj7jfxlz.output.'
+  test('the task the answer says it started, or the word background in it, says it may', () => {
+    expect(mayStillRun({ text: 'done', result: { backgroundTaskId: 'bx5l6dujx' } })).toBe(true)
+    expect(mayStillRun({ text: atTimeout })).toBe(true)
+    expect(mayStillRun({ text: afterRunning })).toBe(true)
+    expect(mayStillRun({ text: 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output' })).toBe(true)
+  })
+  test('an answer that says neither is a call that finished', () => {
+    expect(mayStillRun({ text: 'check: 3 signs, all current', result: { stdout: 'x' } })).toBe(false)
+    expect(mayStillRun({})).toBe(false)
+    expect(mayStillRun({ text: 'ran', result: null })).toBe(false)
   })
 })
 
