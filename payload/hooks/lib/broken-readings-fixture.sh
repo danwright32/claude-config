@@ -31,12 +31,13 @@
 #       what the call is with a tab between. The verdict is "ok" where the copy answered as the
 #       gate does with the file whole, taking for a push only what is one (a command of one line
 #       that is no push passes with nothing said, a push in another spelling is refused, naming
-#       the file) and for its override only one the command itself carries (in the description
+#       the file, and a push ps_is_git_push does not read as one passes, as it does whole) and
+#       for its override only one the command itself carries (in the description
 #       alone, or another gate's, the push is refused), and "bad", with what the copy did, where
 #       it did not. A command of more than one line is held to its text: holding the word push
 #       it is refused, push or not. A call the copy cannot read a command from (one that is not
-#       JSON, or holds no command as text) is held to its whole text the same way. With the state whole only the
-#       commands that are no push are handed over, as the control: a push there is the judge's.
+#       JSON, or holds no command as text) is held to its whole text the same way. With the state
+#       whole only the commands that are no push are handed over, as the control: a push there is the judge's.
 #       The last line is "ran" and the number of calls, so a suite can tell a list cut short.
 #       BRF_PATH, where set, is the PATH the copy runs with, for a suite that stands a judge in.
 
@@ -90,6 +91,10 @@ brf_calls() {
     brf__call refuse "a push whose description alone holds the override" "git push" "$over=1" "$BRF__WORK"
     brf__call refuse "a push with the override of another gate" "SKIP_ANOTHER_CHECK=1 git push" "" "$BRF__WORK"
     brf__call pass "a push after && with the override in its command" "$over=1 true && git push" "" "$BRF__WORK"
+    # A push that ps_is_git_push does not read as one passes, as it does on main in every state of
+    # the file and with the file whole here: a command of one line is asked what it is asked whole.
+    brf__call pass "a push through an alias, which is not read as one" "git -c alias.p=push p" "" "$BRF__WORK"
+    brf__call pass "a push through a variable, which is not read as one" 'p=push; git $p' "" "$BRF__WORK"
     # A call the gate cannot read a command from is judged by its whole text, so these are refused.
     brf__raw refuse "a call that is not JSON and names a push" "git push origin main" "$BRF__WORK"
     brf__raw refuse "a call whose command is sent as a list" '{"tool_input": {"command": ["git", "push"]}}' "$BRF__WORK"
