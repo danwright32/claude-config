@@ -11820,6 +11820,84 @@ a stash are asked as before whatever commit they name, and so is a merge where t
 no default branch, never fetched it, stands on a detached head, or git cannot answer (a merge held
 on a detached head is told to run on a throwaway named branch, `git switch -c <name>`, where the
 guard can tell what the default branch holds, #3932);
+since #3990 a move written behind a word that only runs the command after it (zsh's `noglob`,
+`nocorrect` and `-`, `builtin`, and `coproc`) is judged as that move written alone: the guard
+reads what follows the word a second time for itself, where it looks for a move and nowhere else,
+since mod-kit's reader names the word as the program on purpose (#3496), and no other mod's
+verdict moves; so is one handed to `rtk err`, `rtk test` or `rtk summary`, which join their words
+and hand the text to a new shell, read as that text; a git move in the text `eval` runs, read
+past a `--` before it, is held without asking git, told to run the git command itself with no
+eval in front, since the shell reads that text again after filling in its values, and eval of
+text holding no git move and no git word the guard does not know runs (`eval "git lg"` is held,
+told the guard does not know lg); text that `eval`, `rtk err`, `rtk test` or `rtk summary` runs
+and that names git behind a `$'...'` word, bash's `$"..."` word, a command substitution or
+backquotes is held as text the guard could not read, told to
+write the command plainly, whether the dollar and its quote sit side by side in the call or come
+together once the shell has taken backslashes away (`eval \$\'git\' merge x`) or filled a value
+in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds any `$` is held
+(`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), git straight after a
+parameter that may be empty counting as the word (`eval "$1git merge x"`, where `$1` is empty,
+and in zsh a parameter whose name is ASCII letters, digits and underscores, with a flag before
+its name, or with a subscript that holds no `]`, modifiers written as a colon and letters, or a
+swap of text (`:s`, `:gs`) after it, where one character from Unicode's Basic Multilingual Plane
+parts the swap with no backslash before it and the swap holds no line break, carriage return or
+Unicode line or paragraph separator: `eval "$=1git merge x"`, `eval "$1:lgit merge x"`,
+`eval "$x[1]:lgit merge x"`; the
+other spellings zsh takes as part of the parameter are not read, issue #4041), in an
+eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
+substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
+whether that word starts a command of the text or stands behind a
+further word that runs it (`eval "noglob $(echo git merge x)"`), and so is text that names git
+in a command begun with a redirect (`eval ">out git merge x"`), while `eval "$(ssh-agent -s)"`
+and every substitution that names no git run; a git word
+the guard does not know as git's own may be an alias, so it asks git for it in the checkout the
+command runs in (`git config --get alias.<word>`, which changes nothing) and judges the command it
+stands for, through a second alias too, as that command written alone, while a word that is no
+alias, or stands for a command that moves nothing, runs unasked; held instead, told to run the git
+command under git's own name, are a shell alias (`!`) whose text holds a move, and such a word
+wherever the guard cannot tell what git would take it to mean: a setting given on the command
+(`-c` or `--config-env=` naming an alias, a settings file, git's help or a program for git to
+run, or not written out in
+full, a `GIT_CONFIG` variable, `HOME`, `XDG_CONFIG_HOME`), a repository named apart, a folder it
+cannot follow, more than one `-C`, a command before it on
+the line after which git cannot be asked about the word (anything but `cd`, a read and a restore
+of named paths, and also a read that writes a file through a redirect, which may be a file git
+reads its settings from), or git unable to answer; a `-c` or `--config-env` setting that names a
+program for git to run (`core.fsmonitor`, `core.pager`, `core.editor`, a hooks folder, a helper)
+holds the command whatever its word, git's own included, where what it names holds git, holds a
+value a shell fills in, or cannot be read, told to run without it
+(`git -c core.fsmonitor='git merge x' status` lands a merge), while a program written out that
+names no git runs before a word of git's own (`git -c core.pager=cat log`), whatever the
+setting's own name holds, no part of which git runs (`git -c filter.git-crypt.smudge=cat
+status`); a setting that holds
+an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held where the address holds
+`::` outside an IPv6 address in square brackets, which is how one names a program for git to run
+(`ext::`), where it cannot be read, or where it holds git beside a setting on the same command
+that has git run a program for an address (`remote.<name>.vcs`, which is held itself,
+`protocol.ext.allow` or `protocol.allow` set to `always` or `user`, a `url.` setting whose
+address is `ext` alone or begins `ext:`, which puts the ext transport in front of another address
+even where that address hides its `::` in square brackets), or beside `GIT_ALLOW_PROTOCOL=`
+written in front of the command where it lists ext or cannot be read, since git then may run the
+address as a command, and an ordinary one
+runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
+one set to `never`
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
+main, behind spellings found so far that leave the rest of a command unread, each named in
+docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
+a git command holds after `--config-env` or `--attr-source` written with its value as a second
+word, for the values the design record names (#4120; a value that begins with a dash is read
+past); the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
+reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
+`1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
+`FOO=(a b)`, `FOO=${X:-a b}`, `env a.b=1` and `sudo a.b=1`; zsh's short loops and `if`
+(`if [[ -n 1 ]] git merge x`, `until [[ -n $done ]] { git merge x; done=1 }`); `xcrun`,
+`lockf`, `sandbox-exec`, `taskpolicy`, `direnv exec`, `mise exec` or `op run` in front of git;
+and zsh's `=git`; a command in a shell alias's
+or eval's text that the guard did not read into is told so, never called a move; the guard knows
+every command git 2.51.1
+ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
+does not know the word; one wrapped more than six deep is held, told to run the git command on
+its own;
 `--abort`, `--continue`, `--skip`, `--quit`, a branch made with no start point, a reset that leaves
 the working tree alone and `git stash` putting work away bring nothing in and are not read; a move
 the guard cannot read before it runs is held with how to run it so it can, asking nothing of Dan:
