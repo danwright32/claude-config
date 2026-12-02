@@ -2194,12 +2194,13 @@ pid, since `ps` exits non zero both when it cannot run and when the process ende
 was seen, and whether the pid is running has three answers too (`pid_running`), because `kill -0`
 exits 1 for a process the shell may not signal exactly as for one that has gone. Each caller then
 acts only on a settled answer. A starting watcher refuses beside a watcher it could not read and
-never replaces that record. The claim is left alone and the suite is not run. A running watcher's
-loop sends nothing on that wake and looks again at the next, rather than stepping down: a watcher
-that stepped down on a failed read would be started again by launchd and refused at its start,
-every ten seconds. Status and retire say that it could not be read rather than "not running" or
-nothing. The reading has one home since #3601: `hooks/lib/pid-lock.sh`, which `claude-sync` and
-`lib/sync-clone.sh` both source.
+never replaces that record. A hook suite rerun whose claim names a process that could not be read
+leaves that claim alone and does not run the suite. A running watcher's loop sends nothing on that
+wake and looks again at the next, rather than stepping down: a watcher that stepped down on a failed
+read would be started again by launchd, refused at its start beside the same record, and past the
+loop bound would wait without watching (below), so one failed read would leave the Mac with no
+watcher sending. Status and retire say that it could not be read rather than "not running" or
+nothing.
 
 The same "could not tell" reached the locks (#3601). `take_pid_lock` and the sync lock's
 `lock_owner_alive` tested a holder with `kill -0` alone, so a live holder the shell could not signal
@@ -2209,7 +2210,10 @@ read as dead and its lock was taken: pid 1 as a holder, and this account's own l
 deadline, and the refusal says that whether that process is running could not be told. The cost is
 a holder that really has gone on a Mac where its pid now belongs to a process this shell may not
 signal: `lib/pid-lock.sh` has no age rule, so its lock waits for a person (each caller's refusal
-names the file), and the sync lock from another Mac is still broken by its one hour age rule.
+names the file), and the sync lock from another Mac is still broken by its one hour age rule. The
+sync lock from this Mac has no age rule either, so its refusal opens with who holds it rather than
+with "another run is already running", and names the folder to remove once `ps -p` shows no
+claude-sync run there.
 A pid nobody holds is still said to be gone even under that sandbox, so an ordinary crash is
 recovered as before. `stop_suite_tree` read the suite with `ps -o stat=` and took an empty answer
 for an ended suite, so a `ps` that could not run skipped the KILL and left a bare `wait`. It now
@@ -2303,7 +2307,9 @@ before anything else a start does:
   `SYNC_WATCH_PARK_POLL` seconds, and once no other watcher is running goes on as any start does.
   This answers the issue's question (exit 0, or a conditional `KeepAlive`) with neither: `KeepAlive`
   is unconditional, so an exit code changes nothing, and a conditional one would leave no watcher at
-  all once the other ended. While it waits, status counts it as a second watcher root.
+  all once the other ended. Dan kept this quiet wait on 2026-12-01 ("Keep the quiet wait"). While
+  it waits it leaves a mark beside the pid file, and status lists that root as a start waiting
+  beside another watcher, which reacts to no edit, rather than as a watcher never stopped.
 - **More than three starts of one copy in five minutes** (`SYNC_WATCH_LOOP_MAX`,
   `SYNC_WATCH_LOOP_WINDOW`) is a loop. Three is more than an ordinary day gives one copy (a login, a
   pull's restart, the one restart onto it), and launchd's throttle passes it in about thirty
