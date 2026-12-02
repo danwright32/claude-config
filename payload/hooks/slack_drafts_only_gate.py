@@ -6214,8 +6214,11 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # PYTHONWARNINGS or PYTHONSTARTUP it sets has python3 load (lib/py-file-runs.py, #3600).
             # The line past this command, where a python3 a module exported before it reaches may
             # be started: from the last place the command is written, so none before it counts.
-            at = (whole or "").rfind(text.strip())
-            later = whole[at + len(text.strip()):] if at >= 0 and text.strip() else ""
+            # Worked out only where py_env_loads asks for it: the search and the copy are as long
+            # as the whole text, so made for every command of a script they cost its length squared.
+            def later():
+                at = (whole or "").rfind(text.strip())
+                return whole[at + len(text.strip()):] if at >= 0 and text.strip() else ""
             reason = self.node_options(text, d, depth) \
                 or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole), later) \
                 or self.judge(d, text, wrapper, why, depth, whole)

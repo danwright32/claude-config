@@ -913,7 +913,7 @@ def make(py_nodes, unknown_dir):
                     n += 1
             return n
 
-        def py_env_loads(self, text, d, depth, judged=None, later=""):
+        def py_env_loads(self, text, d, depth, judged=None, later=None):
             """The reason a command that sets PYTHONWARNINGS or PYTHONSTARTUP has python3 load
             something that posts, or None (WHAT RUNS WITHOUT BEING NAMED above,
             claude-config#3600). Read wherever the command sets one, in its own prefix, by
@@ -932,7 +932,8 @@ def make(py_nodes, unknown_dir):
             Python, if any, would look for it, and only a module found to post refuses. That
             refusal claims a post where the gate saw the command start a python3, its own
             program or one read while judging it (judged, which judges the command), or saw one
-            started after it on the line (later, the line's text past the command), which a
+            started after it on the line (later, which gives the line's text past the command
+            and is called only where that is the question left), which a
             module exported before both reaches; under a program it saw start none, it is a
             check that could not be made (unseen_run). So it is where that python3 is given -E
             or -I, which has it ignore both variables (py_env_ignored).
@@ -1021,7 +1022,8 @@ def make(py_nodes, unknown_dir):
                 # is the reader's, past redirections and a runner's options, which the text's
                 # spelling can hide from PY_NAMED.
                 own = bool(words) and words[0] == self.py_cmd.get("interp")
-                if reason and not own and not self.py_seen_started(text, judged, "" if mod in alone else later):
+                if reason and not own and not self.py_seen_started(
+                        text, judged, later() if later and mod not in alone else ""):
                     return self.unseen_run(
                         f"{reason}; a python3 imports that module as it starts, and the gate did not see "
                         "this command start one")
