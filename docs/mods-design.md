@@ -6168,8 +6168,9 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `remote.<name>.vcs`; the ext transport allowed by a setting, which is `protocol.ext.allow` or
   `protocol.allow` (the setting for every transport with none of its own) set to `always` or
   `user`, or to a value the guard could not read; the ext transport allowed by
-  `GIT_ALLOW_PROTOCOL=` written in front of the command (the `+=` spelling is not read: "Seen
-  and left" below), where its list, parted by colons, holds
+  `GIT_ALLOW_PROTOCOL=` written in front of the command (a command with an appended
+  assignment such as `FOO+=x` in front of it is not read at all: "Seen and left" below), where
+  its list, parted by colons, holds
   `ext` in any capitals or is a value the guard could not read (git(1): the listed transports
   are allowed "overriding any existing configuration"; counted since fix round 6, and read
   only where no setting on the command already counts, so it holds more and lets nothing run);
@@ -6316,14 +6317,22 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
     `--config-env` settings (none written after a two word `--config-env`, above) and, since fix
     round 6, a `GIT_ALLOW_PROTOCOL=` written in front of the command, so each of these is held
-    where that variable lists ext there; the other variables and a file read in are the doors
+    where that variable lists ext there and no appended assignment stands in front too (below);
+    the other variables and a file read in are the doors
     named above for a program setting. From git's manuals, not run with real git. Main runs
     each too.
-  - `GIT_ALLOW_PROTOCOL+=ext` or `GIT_ALLOW_PROTOCOL+=:ext` in front of the command, beside an
-    address with git on it (`GIT_ALLOW_PROTOCOL+=ext git -c remote.o.url='git merge x' fetch
-    o`). zsh 5.9 and bash 3.2 both hand the appended value to the command (the seventh review
-    printed it for a variable of a neutral name), and the guard reads only the `=` spelling.
-    Found by the seventh review; main and the round 6 heads run each too. Issue #4041 holds it.
+  - an appended assignment in front of a command, whatever its name (`FOO+=x git merge x`,
+    `GIT_ALLOW_PROTOCOL+=ext git -c remote.o.url='git merge x' fetch o`). zsh and bash run the
+    command with the value appended (printed for a variable of a neutral name in zsh 5.9 and
+    bash 3.2). mod-kit's reader takes only
+    `NAME=value` for an assignment, so it takes the `+=` word for the command, and nothing
+    behind it is read: no move, no setting, and no `GIT_ALLOW_PROTOCOL=ext` beside it
+    (`GIT_ALLOW_PROTOCOL=ext FOO+=x git -c remote.o.url='git merge x' fetch o` runs). The same
+    holds in the text eval or rtk hands over (`eval "FOO+=x git merge x"`), and for
+    `NAME[1]=value`. A command after it on the line is read (`FOO+=x; git merge x` is held).
+    The seventh review found the two `GIT_ALLOW_PROTOCOL+=` forms and read them as the variable
+    going unread; the eighth found the command goes unread. Main runs each too. Issue #4149
+    holds it.
   - a setting given through clone's own option: `git clone -c core.sshCommand='git merge x'
     ssh://h/r d`, `git clone --config core.fsmonitor=...` and
     `git clone -c remote.origin.vcs=ext ...`. The guard reads the settings before git's word,

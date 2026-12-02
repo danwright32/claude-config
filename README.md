@@ -11456,7 +11456,10 @@ written in front of the command where it lists ext or cannot be read, since git 
 address as a command, and an ordinary one
 runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
 one set to `never`
-(`git -c remote.origin.url=https://github.com/o/r.git fetch`); a command in a shell alias's
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); nothing of a command written behind
+an appended assignment is read, as on main, a move, a setting and a `GIT_ALLOW_PROTOCOL=` beside it
+included (`FOO+=x git merge x`), since mod-kit's reader takes the `+=` word for the command
+(#4149); a command in a shell alias's
 or eval's text that the guard did not read into is told so, never called a move; the guard knows
 every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
