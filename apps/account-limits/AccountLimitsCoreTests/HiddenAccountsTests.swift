@@ -88,11 +88,15 @@ final class FakeSettingsWindow: SettingsWindowSurface {
   }
 
   static func state(inUse: String?, names: [String] = names) -> AppState {
+    reduce(AppState(), readOfTheBoard(inUse: inUse, names: names))
+  }
+
+  static func readOfTheBoard(inUse: String?, names: [String] = names) -> AppEvent {
     let all = rows(inUse: inUse).filter { names.contains($0.name) }
     let file = BoardFile(
       v: 1, builtAt: At.now, lastGoodReadAt: At.now, inUse: inUse.map { "key-\($0)" }, problems: [],
       entries: [Board(at: At.now, notUpdating: false, rows: all, resetOrder: order.filter { reset in all.contains { $0.key == reset.key } })])
-    return reduce(AppState(), .boardRead(.board(file)))
+    return .boardRead(.board(file))
   }
 
   static func keys(_ names: String...) -> Set<String> { Set(names.map { "key-\($0)" }) }
@@ -340,10 +344,13 @@ final class FakeSettingsWindow: SettingsWindowSurface {
   final class OpenWindow {
     let files = FakeFiles()
     let said = Said()
-    let state = HiddenAccountsTests.state(inUse: "Work")
+    private(set) var state = HiddenAccountsTests.state(inUse: "Work")
+    private(set) var now = At.now
     let keeper: HiddenAccountsKeeper
     var unsaved = SettingsUnsaved()
     var spoken: [String] = []
+    /// The window as last drawn. Like the app's, it changes only when `redraw` runs.
+    private(set) var window = SettingsModel(rows: [])
 
     /// `unreadable` makes the file one the app could not read as it started.
     init(unreadable: Bool = false) {
@@ -352,6 +359,7 @@ final class FakeSettingsWindow: SettingsWindowSurface {
       if unreadable { files.readError[path] = "permission denied" }
       let launch = HiddenAccountsStore.atLaunch(files: files, paths: HiddenAccountsTests.paths)
       keeper = HiddenAccountsKeeper(hidden: launch.hidden, save: launch.save, report: said.add)
+      redraw()
     }
 
     var file: String? { files.contents[HiddenAccountsTests.paths.hiddenAccounts].map { String(decoding: $0, as: UTF8.self) } }
@@ -362,11 +370,24 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     func press(_ name: String) {
       let row = window.rows.first { $0.name == name }
       unsaved = pressSwitch("key-\(name)", shown: !(row?.on ?? true), keeper: keeper, unsaved: unsaved, say: { self.spoken.append($0) })
+      redraw()
     }
 
-    func close() { unsaved = unsaved.after(.windowClosed) }
+    func close() {
+      unsaved = unsaved.after(.windowClosed)
+      redraw()
+    }
 
-    var window: SettingsModel { settingsModel(state, now: At.now, hidden: keeper.hidden, unsaved: unsaved) }
+    /// The same board read again a second later, as the app reads it whenever the file changes
+    /// and draws again every second while the list is open.
+    func boardReadAgain() {
+      state = reduce(state, HiddenAccountsTests.readOfTheBoard(inUse: "Work"))
+      now += 1_000
+      redraw()
+    }
+
+    /// The window drawn from what the app's own `redraw` hands `settingsModel`.
+    private func redraw() { window = settingsModel(state, now: now, hidden: keeper.hidden, unsaved: unsaved) }
 
     /// The accounts under whose row the window says the switch could not be saved.
     var saysNotSavedUnder: [String] { window.rows.filter(\.notSaved).map(\.name) }
@@ -514,14 +535,27 @@ final class FakeSettingsWindow: SettingsWindowSurface {
   }
 
   @MainActor
-  @Test func theWordsStayUntilTheWindowClosesAndAWindowOpenedAgainShowsNone() {
+  @Test func theWordsStayUntilTheWindowClosesAndAWindowOpenedAgainShowsNone() throws {
     let open = OpenWindow()
     open.savesFail(true)
     open.press("Personal")
     #expect(open.saysNotSavedUnder == ["Personal"])
-    // Nothing but a press that saves or the window closing takes them away: the board being read
-    // again draws the same window.
-    #expect(open.saysNotSavedUnder == ["Personal"])
+    // The app draws the window again every second while the list is open and whenever the board
+    // is read, so a redraw that dropped the words would take them away within a second.
+    open.boardReadAgain()
+    #expect(open.saysNotSavedUnder == ["Personal"], "the window drawn again after the board was read no longer says Personal's switch could not be saved")
+    #expect(open.isOn("Personal") == false, "Personal's switch moved when the window was drawn again")
+    // The app's own redraw cannot run in these tests, so its source is held to the same rule: it
+    // hands the window the words as they are, and only a press and the window closing change them.
+    let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
+    let touching = try String(contentsOf: wiring, encoding: .utf8).components(separatedBy: "\n")
+      .filter { $0.contains("settings.unsaved") }.map { $0.trimmingCharacters(in: .whitespaces) }
+    #expect(
+      touching == [
+        "let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)",
+        "settings.unsaved = settings.unsaved.after(.windowClosed)",
+        "settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)",
+      ], "the app's lines that read or change the words are not the redraw, the close and the press alone: \(touching)")
     open.close()
     #expect(open.saysNotSavedUnder.isEmpty, "a window opened again still says a switch could not be saved")
     #expect(open.unsaved == SettingsUnsaved())
