@@ -602,7 +602,10 @@ final class FakeSettingsWindow: SettingsWindowSurface {
   /// A window of this many invented accounts with the third one hidden, saying under one row that
   /// its switch could not be saved.
   static func notSavedWindow(count: Int, under row: Int?) -> SettingsModel {
-    SettingsModel(rows: (0..<count).map { SettingsRow(id: "key-\($0)", name: "Account \($0 + 1)", on: $0 != 2, notSaved: $0 == row) })
+    // The closure's types are written out: Xcode 26's type checker finds `!=` ambiguous here otherwise.
+    SettingsModel(rows: (0..<count).map { (i: Int) -> SettingsRow in
+      SettingsRow(id: "key-\(i)", name: "Account \(i + 1)", on: i != 2, notSaved: i == row)
+    })
   }
 
   @MainActor
