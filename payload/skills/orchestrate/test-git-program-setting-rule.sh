@@ -5,14 +5,20 @@
 # The home is the section "Git settings that name a program" in agent-rules.md. The orchestrate
 # skill sends every agent it dispatches to that file, reviewers included, and the builder agent
 # type carries the section in its own prompt, where render-builder-type.py writes it from that
-# file. This holds:
-#   1. the agent rules hold the section once, as an order, naming every setting, route and
-#      variable it covers and every clause on what the script may not do, each its own row;
-#   2. the orchestrate skill points every brief at that file, and keeps no copy of the rule;
-#   3. the builder prompt rendered from the files beside this suite carries the section exactly
-#      once, and so does the prompt a Mac has written, when this runs from an installed copy;
-#   4. no second copy, reworded or not, is kept in the skill, the type's head or the global rules.
-# Each judgment is first seen to fail on a sample file that has the fault it looks for (L1).
+# file. This fails when:
+#   1. the agent rules lack the section or hold its heading more than once;
+#   2. the section's first sentence, its order, differs from ORDER below by any word, so a
+#      softened, hedged or negated order fails;
+#   3. the section lacks any name in NAMES or any phrase in CLAUSES, each its own row, or puts a
+#      name in backticks that NAMES lacks;
+#   4. the orchestrate skill does not point every brief at that file;
+#   5. the builder prompt rendered from the files beside this suite, or the one a Mac has written
+#      when this runs from an installed copy, does not carry the section exactly once, above the
+#      mark that says the rest comes from the global rules;
+#   6. the skill, the type's head or the global rules hold the section's heading text or any of
+#      the rule's own phrases in MARKS. A copy reworded past every one of those is not caught.
+# Each judgment is first seen to fail on a sample file that has the fault it looks for, and
+# ordinary lines naming the same settings are seen not to read as a copy.
 #
 # It reads text files, asks lib/checkout-root.sh where the checkout is, and renders the prompt. It
 # never hands git any setting.
