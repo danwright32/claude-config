@@ -6009,10 +6009,12 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `d=\$; eval eval "$d:l'git' merge x"` ran, as on main (not run with real git; zsh is the
   shell a Bash call runs). Both tests now take git after `$`, any of the flags `=`, `~` and `^`,
   then a positional parameter, a parameter the shell sets (`$*`, `$@`, `$#`, `$?`, `$$`, `$!`,
-  `$-`) or a name, then some of zsh's subscripts and modifiers, not all of them: a subscript
-  that holds no bracket (`[1]`, `[1,2]`, `[(r)a]`), and modifiers that are each a colon and
-  letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or a plain swap of text on one line
-  (`:s`, `:gs`) whose halves any one character parts and which may hold a blank. The sixth
+  `$-`) or a name of ASCII letters, digits and underscores, then some of zsh's subscripts and
+  modifiers, not all of them: a subscript that holds no `]` (`[1]`, `[1,2]`, `[(r)a]`), and
+  modifiers that are each a colon and letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or
+  a swap of text (`:s`, `:gs`) whose halves one character parts, any but one outside the Basic
+  Multilingual Plane, and which holds no line break, carriage return or Unicode line or
+  paragraph separator (the pattern's `.`) and may hold a blank. The sixth
   review found four kinds zsh also takes as part of the parameter that the two tests do not, 27
   of its 86 forms, each of which runs at main too and is left to issue #4041: a swap that quotes
   its delimiter with a backslash (`$1:s/a\/b/c/:lgit`), a subscript that holds brackets
