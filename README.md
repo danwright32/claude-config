@@ -5218,7 +5218,8 @@ That includes the test gate, the simplify gate and the public assets check, whic
 through, saying so, when the library they cannot load is `lib/push-scope.sh` (#735). Those three
 ask a command of one line (with no backslash and no heredoc opener) what they ask it with the file
 whole, so one that is not a push passes whatever words it holds, and take for their override only
-one the command itself carries. Any other command may have a second reading, which only the
+one the command itself carries. So a push that `ps_is_git_push` does not read as one (through an
+alias or a variable, say) passes there, as it does with the file whole and on main. Any other command may have a second reading, which only the
 gate's one `ps_both_readings` call judges, so it is refused when its text holds the word push.
 The other gates read the call's raw text, as they do when `lib/push-scope.sh` is the file they
 cannot load (#1900): a call whose text holds the word push is refused, and the override counts
