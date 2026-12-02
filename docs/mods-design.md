@@ -5366,6 +5366,60 @@ past the collision guard, because each read `files`, `changes`, `unnamed` and `b
   now asked about, and one that only reads LESSONS.md is refused overnight. No documented routine in
   the config hands one to a script, measured by a search of the skills, commands and agents.
 
+### What #3606 changed, 2026-11-30
+
+A word a script is handed is not always a file. `bash signs-copy.sh check` run from a folder was
+noted by the collision guard as an edit of `<folder>/check`, though no file of that name was ever
+on the disk, and every other session in that folder that ran a script with the same word was then
+stopped. In a shared checkout that made four stops in one day.
+
+- **What changed is only what is noted, never what is judged.** A word a script file, a module
+  (`python3 -m`) or a tool (`npx`, a test runner) is handed, which no write of the call's own names
+  (`collide.ts` `handedOnly`), is looked for on the disk when the call is judged and again once it
+  has run. Not there both times, nothing wrote it, and it is not noted as the session's edit. The
+  word is still put to the judge before the call when another session's record lists it.
+- **Still noted.** A file that was on the disk before the call, whether the script changed it, only
+  read it or removed it; a file that is there after the call; and every word of a call that leaves
+  its command running, since that command may write after the guard has looked: a call asked to
+  run in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude
+  Code moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the
+  answer).
+- **Still noted whatever the disk says: a path one of the call's own judged writes names in the
+  same words.** Those writes are the ones `judgedWrites` kept before this change: a file content
+  goes into (a redirect, `tee`, `sed -i`, the target a `cp` or `mv` is given), a removal, a
+  `touch` or `truncate`, and what git itself changes (a checkout of a path, `git restore`,
+  `git rm`, `git mv`). No other git command is one: `git add check; bash x.sh check` leaves
+  `check` a word the script was only handed. Nor is the file a `cp` or `mv` lands at inside a
+  folder that is already there: in `cp a.txt dir; bash x.sh dir/a.txt` the words name `dir`, the
+  guard works out `dir/a.txt` only afterwards, and `dir/a.txt` is taken as handed only.
+- **It fails toward noting.** Only one answer of the disk counts as not there: Claude Code's
+  `$.fs.stat` rejecting with ENOENT (`register.ts` `gone`, as the job watcher's `isGone` reads it,
+  #2016). A link that leads nowhere is answered as a link, and a path in a folder Claude Code may
+  not look into rejects with another code, so both stay noted, and so does a word for which the
+  disk gives any other failure or no answer, before the call or after it. `$.fs.exists` is not
+  asked, because it says "not there" for a link that leads nowhere and for a closed folder alike.
+  A pipeline reader that does not answer leaves the word noted too, and none of these failures
+  refuses the call. Running out of time is not one of them. Claude Code 2.1.333 gives a hook
+  10,000 ms of its own time (`HookBudget` in the pinned types), which its `$` calls do not count
+  against, and gives those calls together 1,200,000 ms at `tool.check` and `tool.call` (`opHoldMs`
+  in its own code); a call to mod-kit's pipeline reader is cut on its own at 10 seconds and leaves
+  the word noted. A `tool.check` hook cut as a whole is refused by its catch as not checked, as it
+  was before this change, and a `tool.call` hook cut after the call ran notes nothing more for that
+  call. In the test kit, with the test disk answering, the added looks cost a median of about 1 ms
+  a call for 1 word and about 5 ms for 50, at a load near 200; on a live session it was not
+  measured. What stat answers for a link and for a closed folder is read from Claude Code 2.1.333's
+  own code, and the test world answers the same way; it was not measured on a live session.
+- **Not built: never noting a script's arguments at all.** That would also drop a real write such
+  as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
+- **Known limits.** A folder or file a script was handed and only read is still noted, because it
+  was on the disk. A file a script makes and removes again within the same call is not noted, and
+  that includes the file a `cp` or `mv` of the same call lands inside a folder when the script
+  then removes it. A script that returns while a child it started is still running, with no `&`
+  in the call's own words, is taken as finished, so a word that child writes later is not noted.
+  The two looks at the disk are all the guard knows of it: a path stat says is not there both
+  times is taken as never written, whatever happened between them. A record that already lists
+  such a word keeps stopping other sessions until its session ends.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder
