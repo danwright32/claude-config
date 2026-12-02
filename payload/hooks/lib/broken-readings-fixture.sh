@@ -84,6 +84,7 @@ brf_calls() {
     brf__call refuse "a push with -C" "git -C $BRF__WORK push" "" "$BRF__WORK/push-folder"
     brf__call refuse "a push on the line of a heredoc opener" "$(printf 'cat <<EOF; git push\nx\nEOF')" "" "$BRF__WORK"
     brf__call refuse "a push written across a backslash and line break" "$(printf 'git pu\\\nsh')" "" "$BRF__WORK"
+    brf__call refuse "a push written across two backslash and line break pairs" "$(printf 'git \\\npu\\\nsh')" "" "$BRF__WORK"
     brf__call refuse "a commit of more than one line whose message holds the word push, where the text decides" "$(printf 'git commit -F - <<EOF\npush later\nEOF')" "" "$BRF__WORK"
     brf__call pass "a command of two lines whose description alone holds the word push" "$(printf 'echo a\necho b')" "Two lines before the push" "$BRF__WORK"
     brf__call refuse "a push whose description alone holds the override" "git push" "$over=1" "$BRF__WORK"
