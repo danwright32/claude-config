@@ -6287,11 +6287,14 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`, so it
     takes the value for git's own word, and nothing after it in that git command is read,
     neither a setting nor the move itself (`git --attr-source HEAD -c
-    core.fsmonitor='git merge x' status` runs). The guard takes a value such as `HEAD` for a
-    git word it does not know: it asks git for an alias of that name and runs where there is
-    none, and it holds the command where it could not ask, as behind a setting before it that
-    it cannot read in full (`git -c remote.o.url='ext::git merge x' --attr-source HEAD fetch
-    o`). The one word `--attr-source=HEAD` holds a move. Main runs each form that runs here. A
+    core.fsmonitor='git merge x' status` runs). Where the value is a plain word (a letter, then
+    letters, digits or dashes: `HEAD`, `main`), the guard takes it for a git word it does not
+    know: it asks git for an alias of that name and runs where there is none, and it holds the
+    command where it could not ask, as behind a setting before it that it does not read in full
+    (`git -c alias.zz=merge --attr-source HEAD zz x`). A value of another shape (`HEAD~1`,
+    `origin/main`, `v1.0`) is asked about nowhere, and the command runs there too
+    (`git -c alias.zz=merge --attr-source HEAD~1 zz x`). The one word `--attr-source=HEAD`
+    holds a move. Main runs each form that runs here. A
     comment on issue #4120 holds it.
   - a value the shell fills in where the text names no git: `eval "$CMD"`,
     `eval "$(cat cmd.txt)"`, `zsh -c "$CMD"`. Where the text does name git, a `$` in a command's
