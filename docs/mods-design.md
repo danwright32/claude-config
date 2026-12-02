@@ -6121,9 +6121,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   is. Before any word, git's own included, it holds where what it names holds git in any capitals,
   holds a value a shell fills in or works out, or names a variable the command does not set
   (`--config-env=core.pager=PAGER`), and so does a setting whose own name cannot be read
-  (`-c "$SETTING"`); the same in the text eval runs and in a shell alias. It reads no setting
-  written after `--config-env` or `--attr-source` and its value as two words, and nothing of a
-  command behind an appended assignment (both under "Seen and left"). A program written out
+  (`-c "$SETTING"`); the same in the text eval runs and in a shell alias. It reads none of this
+  where the first point of "Seen and left" says nothing is read. A program written out
   that names no git runs before a word of git's own, as it does from git's files:
   `git -c core.pager=cat log`, `git -c core.editor=true commit --amend`. This newly holds, against
   main, each told to run without the setting: a helper, hooks folder, filter or key file whose
@@ -6182,9 +6181,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `remote.<name>.vcs`; the ext transport allowed by a setting, which is `protocol.ext.allow` or
   `protocol.allow` (the setting for every transport with none of its own) set to `always` or
   `user`, or to a value the guard could not read; the ext transport allowed by
-  `GIT_ALLOW_PROTOCOL=` written in front of the command (a command with an appended
-  assignment such as `FOO+=x` in front of it is not read at all: "Seen and left" below), where
-  its list, parted by colons, holds
+  `GIT_ALLOW_PROTOCOL=` written in front of the command (with the limits the first point of
+  "Seen and left" names), where its list, parted by colons, holds
   `ext` in any capitals or is a value the guard could not read (git(1): the listed transports
   are allowed "overriding any existing configuration"; counted since fix round 6, and read
   only where no setting on the command already counts, so it holds more and lets nothing run);
@@ -6243,6 +6241,18 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   plain command, so it belongs to the reading the mods share and not to the second reading built
   here. Where nothing else is said, it landed a merge when measured with git 2.51.1 under zsh 5.9
   or bash 3.2:
+  - spellings that leave the rest of a command unread, found so far and not a full list, here
+    and on main. mod-kit's reader reads nothing a git command holds after `--config-env` or
+    `--attr-source` written with its value as a second word (#4120). It takes a word in front
+    of a command for a setting only where it is a name, an ASCII letter or underscore and then
+    ASCII letters, digits or underscores, followed by `=`; zsh takes more, and the reader takes
+    such a word for the command and reads nothing behind it: `NAME+=value` (#4149),
+    `NAME[1]=value`, a name with a letter outside ASCII (`é=1`) and a positional name (`1=x`),
+    in front of the command or in the text eval or rtk hands over. A form this record calls
+    held can run written after one of these, so "held" in it means held with none of them
+    before it. zsh 5.9 ran a command behind `NAME+=value` (the seventh review) and, in the
+    locale a Bash call runs in, behind a name outside ASCII and a positional name (the ninth
+    review); none of these words was tried with git.
   - quoting inside the word git: `g''it merge x`, `g\it merge x` and `"g"it merge x`, and with
     them `rtk err 'g''it' merge x`, `eval 'g\it merge x'`, `eval "g'i't merge x"` and a shell
     alias `!g\it merge x`. The guard looks for a move only in a call whose text holds the word
@@ -6339,25 +6349,20 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git -c remote.o.url='git merge x' fetch o`; the same with `url.ext:.insteadOf` in the
     variable or with `GIT_CONFIG_PARAMETERS`, `-c include.path=<file>` and
     `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
-    `--config-env` settings (none written after a two word `--config-env` or `--attr-source`,
-    above) and, since fix
-    round 6, a `GIT_ALLOW_PROTOCOL=` written in front of the command, so each of these is held
-    where that variable lists ext there and no appended assignment stands in front too (below);
-    the other variables and a file read in are the doors
+    `--config-env` settings and, since fix round 6, a `GIT_ALLOW_PROTOCOL=` written in front of
+    the command, so each of these is held where that variable lists ext there (with the limits
+    the first point of this list names); the other variables and a file read in are the doors
     named above for a program setting. From git's manuals, not run with real git. Main runs
     each too.
-  - an appended assignment in front of a command, whatever its name (`FOO+=x git merge x`,
-    `GIT_ALLOW_PROTOCOL+=ext git -c remote.o.url='git merge x' fetch o`). zsh and bash run the
-    command with the value appended (printed for a variable of a neutral name in zsh 5.9 and
-    bash 3.2). mod-kit's reader takes only
-    `NAME=value` for an assignment, so it takes the `+=` word for the command, and nothing
-    behind it is read: no move, no setting, and no `GIT_ALLOW_PROTOCOL=ext` beside it
-    (`GIT_ALLOW_PROTOCOL=ext FOO+=x git -c remote.o.url='git merge x' fetch o` runs). The same
-    holds in the text eval or rtk hands over (`eval "FOO+=x git merge x"`), and for
-    `NAME[1]=value`. A command after it on the line is read (`FOO+=x; git merge x` is held).
+  - the setting words of the first point, by example: `FOO+=x git merge x`,
+    `GIT_ALLOW_PROTOCOL+=ext git -c remote.o.url='git merge x' fetch o`,
+    `GIT_ALLOW_PROTOCOL=ext FOO+=x git -c remote.o.url='git merge x' fetch o`,
+    `eval "FOO+=x git merge x"`, `é=1 git merge x` and `1=x git merge x`. zsh and bash run the
+    command with an appended value (printed for a variable of a neutral name in zsh 5.9 and
+    bash 3.2). A command after such a word on the line is read (`FOO+=x; git merge x` is held).
     The seventh review found the two `GIT_ALLOW_PROTOCOL+=` forms and read them as the variable
-    going unread; the eighth found the command goes unread. Main runs each too. Issue #4149
-    holds it.
+    going unread; the eighth found the command goes unread, and the ninth the names outside
+    ASCII and the positional ones. Main runs each too.
   - a setting given through clone's own option: `git clone -c core.sshCommand='git merge x'
     ssh://h/r d`, `git clone --config core.fsmonitor=...` and
     `git clone -c remote.origin.vcs=ext ...`. The guard reads the settings before git's word,

@@ -11458,12 +11458,14 @@ written in front of the command where it lists ext or cannot be read, since git 
 address as a command, and an ordinary one
 runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
 one set to `never`
-(`git -c remote.origin.url=https://github.com/o/r.git fetch`); nothing a git command holds after
-`--config-env` or `--attr-source` written with its value as two words is read, neither a setting
-nor the move itself, as on main (#4120); nothing of a command written behind
-an appended assignment is read, as on main, a move, a setting and a `GIT_ALLOW_PROTOCOL=` beside it
-included (`FOO+=x git merge x`), since mod-kit's reader takes the `+=` word for the command
-(#4149); a command in a shell alias's
+(`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
+main, behind spellings found so far that leave the rest of a command unread: anything a git
+command holds after `--config-env` or `--attr-source` written with its value as a second word
+(#4120), and the whole command behind a word in front of it that zsh takes as a setting and
+mod-kit's reader takes for the command, which it does for any but `NAME=value` with a name that
+begins with an ASCII letter or underscore and holds only ASCII letters, digits and underscores
+(`FOO+=x git merge x`, #4149; `é=1 git merge x`;
+`1=x git merge x`), in the plain command and in text eval or rtk runs; a command in a shell alias's
 or eval's text that the guard did not read into is told so, never called a move; the guard knows
 every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
