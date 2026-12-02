@@ -11284,6 +11284,9 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
                               # $6 = how many seconds it took, or ? when it was never timed
                               # $7 = the suites that could not run, comma separated, or ?
   local tmp now chain="" locked=1
+  # Whether the record this call wrote carries a give up, for hook_suite_after_stopped: it notifies
+  # on what this run put on the record, never on a record another run may have written since.
+  HOOK_SUITE_WROTE_GIVE_UP=0
   # Past the lock's wait the verdict is written anyway: a verdict is never dropped, and the only
   # other writers hold the lock for the moment a write takes.
   hook_record_lock && locked=0
@@ -11297,7 +11300,11 @@ record_hook_suite_result(){   # $1 = outcome  $2 = exit status  $3 = a file of o
       "$1" "$now" "$2" "${4:-?}" "${5:-?}" "${6:-?}" "${7:-?}" "$chain" > "$tmp"
     # Capped: the point is the reason, not a transcript, and this file is read by a person.
     [ -n "${3:-}" ] && [ -f "$3" ] && tail -50 "$3" >> "$tmp"
-    mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null || rm -f "$tmp"
+    if mv "$tmp" "$HOOK_TESTS_FILE" 2>/dev/null; then
+      case "$chain" in *"gave_up="*) HOOK_SUITE_WROTE_GIVE_UP=1 ;; esac
+    else
+      rm -f "$tmp"
+    fi
   fi
   [ "$locked" -ne 0 ] || hook_record_unlock
   return 0
@@ -11668,6 +11675,10 @@ hook_suite_chain_fields(){   # $1 = the outcome being recorded  $2 = now -> "<ta
   case "$stopped" in ''|*[!0-9]*) stopped=0 ;; esac
   [ "$1" = incomplete ] && stopped=$(( stopped + 1 ))
   printf '\towed_since=%s\tstopped=%s' "$since" "$stopped"
+  # A second stopped run in one chain is the give up, and it is written with the verdict, never as
+  # an amendment made afterwards under the record's lock. The verdict is written past that lock's
+  # wait, so a lock that stays held cannot leave the run owed, to be run again on every receive.
+  if [ "$1" = incomplete ] && [ "$stopped" -ge 2 ]; then printf '\tgave_up=%s\tgave_up_why=twice' "$2"; fi
   return 0
 }
 
@@ -11982,24 +11993,12 @@ hook_rerun_owed_since(){   # $1 = the record's first line  $2 = now
 # What a run stopped at its deadline adds to its clause, once it is recorded (claude-config#3195):
 # owed a rerun, or, when the run before it was stopped too, given up on with the one notification.
 hook_suite_after_stopped(){
-  local line="" stopped at set_rc=0
-  IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
-  stopped="$(hook_suite_field "$line" stopped)"
-  at="$(hook_suite_field "$line" at)"
-  case "$stopped" in ''|*[!0-9]*) stopped=1 ;; esac
-  # A record just written never carries gave_up (hook_suite_chain_fields), so two stopped runs in
-  # one chain notify exactly once, here, and only once the give up is on the record: one that is
-  # not leaves the record owed, and the next receive runs the suite again.
-  if [ "$stopped" -ge 2 ]; then
-    hook_suite_record_set "$at" "gave_up=$(date +%s)" "gave_up_why=twice" || set_rc=$?
-    case "$set_rc" in
-      0) notify "the hook suite could not be completed after a pull, nor when it was run again, so what landed is unverified: run claude-sync recheck once the Mac is quieter"
-         printf '. It could not be completed the time before either, so it will not be run again by itself: run  claude-sync recheck  once this Mac is quieter' ;;
-      # Another run wrote the record meanwhile, and says what it found.
-      1) : ;;
-      *) printf '. It could not be completed the time before either'
-         hook_give_up_unrecorded "$set_rc" ;;
-    esac
+  # The second stopped run of a chain is recorded as given up on by the write of its own verdict
+  # (hook_suite_chain_fields), so it notifies exactly once, here, and only when that write landed:
+  # the next receive then finds the record given up on and runs nothing.
+  if [ "${HOOK_SUITE_WROTE_GIVE_UP:-0}" = 1 ]; then
+    notify "the hook suite could not be completed after a pull, nor when it was run again, so what landed is unverified: run claude-sync recheck once the Mac is quieter"
+    printf '. It could not be completed the time before either, so it will not be run again by itself: run  claude-sync recheck  once this Mac is quieter'
   else
     printf '. It is owed: the next pull or the receive timer'"'"'s sync runs it again once this Mac'"'"'s load average is no higher than its core count, and you are told only if that run fails or cannot finish either'
   fi

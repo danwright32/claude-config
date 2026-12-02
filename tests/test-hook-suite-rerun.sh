@@ -720,16 +720,30 @@ out14h="$(rr14_pull 50)"
 check "#3601 a busy Mac's wait that could not be recorded says the lock and its step, and notifies nobody" \
   "line_has \"\$out14h\" 'not run again yet' 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -ww -o command= -p $STANDIN_PID \" && [ -z \"\$(rr_field deferred_at)\" ] && [ \"\$(rr_told)\" = $rr14_told ]" "$out14h"
 
-# A second stopped run whose give up could not be recorded is not said as given up either.
-rr14_reset; rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"; echo hang > "$RRT/mode"
-out14g="$(rr14_pull 1)"; echo pass > "$RRT/mode"
-check "#3601 a second stopped run is recorded though the lock stayed held, since a verdict is never dropped" \
-  "[ \"\$(rr_field stopped)\" = 2 ] && [ -z \"\$(rr_field gave_up)\" ]" "$out14g
+# A second stopped run is the give up, and it goes on the record with the verdict itself, which is
+# written past the lock's wait. Left off the record there, the run stays owed, and every receive
+# runs the whole suite again for as long as the lock stays held.
+rr14_reset; rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RR_RLOCK"; rr14_told="$(rr_told)"; rr14_runs="$(rr_runs)"; echo hang > "$RRT/mode"
+out14g="$(rr14_pull 1)"
+check "#3601 a second stopped run is recorded as given up on though the record's lock stayed held, and the lock is left with its holder" \
+  "[ \"\$(rr_field stopped)\" = 2 ] && [ \"\$(rr_field gave_up_why)\" = twice ] && [ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = '$STANDIN_PID' ]" "$out14g
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
-check "#3601 and it is not said or notified as given up, and the receive names the lock and its step" \
-  "! line_has \"\$out14g\" 'will not be run again by itself' && line_has \"\$out14g\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"ps -ww -o command= -p $STANDIN_PID \" && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' && ! line_has \"\$(rr_last_told)\" 'nor when it was run again'" \
+check "#3601 and it is said as given up and notified once, as the give up it is" \
+  "line_has \"\$out14g\" 'will not be run again by itself' && ! line_has \"\$out14g\" 'could not be recorded' && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'nor when it was run again'" \
   "$out14g
 $(cat "$RRT/told" 2>/dev/null)"
+out14g2="$(rr14_pull 1)"; out14g3="$(rr14_pull 1)"; echo pass > "$RRT/mode"
+check "#3601 and the next two receives, the lock still held, run no suite and notify nobody" \
+  "[ \"\$(rr_runs)\" = $(( rr14_runs + 1 )) ] && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ \"\$(rr_field stopped)\" = 2 ] && [ \"\$(cat '$RR_RLOCK' 2>/dev/null)\" = '$STANDIN_PID' ]" \
+  "runs $(rr_runs), $rr14_runs before; told $(rr_told), $rr14_told before
+$out14g2
+$out14g3"
+check "#3601 and neither of them says anything of the hook suite" \
+  "! line_has \"\$out14g2\" 'hook suite' && ! line_has \"\$out14g3\" 'hook suite'" "$out14g2
+$out14g3"
+st14g="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
+check "#3601 and status says it will not be run again by itself, why, and what to run" \
+  "line_has \"\$st14g\" 'It will not be run again by itself' 'could not be completed when it was run again either' 'claude-sync recheck'" "$st14g"
 kill "$STANDIN_PID" 2>/dev/null; wait "$STANDIN_PID" 2>/dev/null; STANDIN_PID=""
 
 # A takeover's own lock left behind stops every takeover, so it is named with the lock.

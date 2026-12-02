@@ -3572,7 +3572,11 @@ again once the Mac was quiet. The choices:
   run, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP` (two days, a product choice, so the
   daily timer has had at least one try), notifies once and stamps `gave_up`, which makes the record
   owed to nobody. Without that, a Mac whose suite never finishes would either loop silently or
-  notify every cycle (L36). `owed_since` and `stopped` are carried only by a rerun, and `gave_up`
+  notify every cycle (L36). The second stopped run's `gave_up` is written with its verdict, in the
+  one write, and notified only when that write landed. It was an amendment made afterwards under
+  the record's lock, and a lock that stayed held then left the run owed, so every receive ran the
+  whole suite again (#3601). The verdict is written past that lock's wait, so the give up is too.
+  The other two give ups stay amendments under the lock, and neither of them runs the suite. `owed_since` and `stopped` are carried only by a rerun, and `gave_up`
   is never carried: a rerun never starts from a record given up on, so a chain notifies once. A run
   started because a hook landed, or by `claude-sync recheck`, checks config the chain never saw and
   starts a chain of its own, so a give up from an earlier chain cannot leave the new hooks owed to

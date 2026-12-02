@@ -1647,7 +1647,10 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   process that could not be read, the receive says the give up could not be recorded and names the
   lock, its holder and the step (remove the lock once `ps -ww -o command= -p` prints a command
   line that names no claude-sync; an error or an empty answer from ps means it could not look, so
-  the lock stays), `claude-sync status` says the same, and one notification points there.
+  the lock stays), `claude-sync status` says the same, and one notification points there. A second
+  stopped run's give up needs no such lock: it is written with that run's verdict, which is
+  written whatever the lock says, so a lock that stays held never makes a receive run the suite
+  again.
 - **What status says.** `claude-sync status` says the run is owed and why it has not run (the load
   the last try found), that it is being run again now by a named pid, or that it was given up on and
   what to run.
