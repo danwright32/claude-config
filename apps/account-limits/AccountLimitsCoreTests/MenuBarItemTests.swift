@@ -22,8 +22,10 @@ import Testing
     #expect(await pauses.asked == [.seconds(15), .seconds(15), .seconds(15)])
   }
 
+  // The limit only stops a hang. It also counts this test's wait for the main actor behind the
+  // other tests, so it sits far above that wait and far below the pause.
   @MainActor
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(10)))
   func cancelingItsTaskEndsTheDrawingAgainWithoutWaitingOutThePause() async {
     let drawn = Count()
     let (firstDraw, signal) = AsyncStream<Void>.makeStream()
