@@ -6621,8 +6621,10 @@ tables, `trap`, `source`, the dot command, zsh's `functions` table and `emulate`
 `eval exec 0\>\&3` copied descriptor 3 onto the input and `python3 -i` ran what it held (zsh 5.9
 and bash 3.2, measured 2026-12-02). Any other word that makes the shell read text again is not
 read, and on a line that holds a listed one the harmless `echo "exit 0">&2` stays refused. A
-name built from a variable (`m=zpt; ${m}y`), a substitution or an escape is not read, and
-neither is any other program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
+name built from a variable (`m=zpt; ${m}y`), a substitution or an escape is not read. Neither is
+one written with a brace range (zsh 5.9 and bash 3.2 expand `z{p..p}ty` to `zpty`) or in another
+letter case (`SCREEN` resolves to `/usr/bin/SCREEN` on this Mac's file system, which does not
+tell case apart; both measured 2026-12-02), and neither is any other program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
 installed to measure; claude-config#4049). `node -i -e CODE` and `perl -d -e CODE` run
 their input the same way and are read the same way (`input_after_code` in
 `lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,
