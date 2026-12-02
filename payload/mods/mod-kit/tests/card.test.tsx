@@ -594,6 +594,8 @@ const cardReader: { name: string; register: Register } = {
   register: on => {
     on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
       const r = await next(e)
+      // A denied result carries no context, so only a result that came back from the call is annotated.
+      if (r.deny !== undefined) return r
       const kept = (await $.state.get({ plugin: 'mod-kit', key: 'cards', id: String((e as { tool_use_id?: string }).tool_use_id) })).value
       return { ...r, context: [`stopped by: ${String(kept?.blockedBy)}`] }
     })
