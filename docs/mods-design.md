@@ -4355,8 +4355,17 @@ and the band question is removed rather than kept beside it (L29). Three defects
     script that is handed a lasting memory file write it unasked. Rejected in the build: letting a
     For good already given for the same command stand for Run it, and giving Run it the index line
     cover a For good on a memory file gives, since Dan answered about one run and no save.
+  - The refusals that ask Dan nothing say a run too. Dan decided by picker on 2026-12-02 at about
+    4:58 PM ET, to "How far should this pull request go?": "1.1 Two refusals here, report next
+    (Recommended)". A subagent's run and a run while he is asleep are refused exactly as before and
+    open "Not run"; the main session is told of a background loop's run as a command that did not
+    run; and asking under the id of a run's question that no longer waits is answered "No run is
+    waiting". One predicate (`isRun` in register.ts) says which calls these are, and the words live
+    with the run's others in rules.ts. The note handed to scope modes for the morning report keeps
+    its kind, `save`: how the report words such a command is that mod's, and has its own issue
+    (#4201).
   - Left as it was: Dan's own words that make a rule permanent still let such a run through unasked,
-    now said as "Ran", and the refusals a subagent and a sleeping Mac get still open "Not saved".
+    now said as "Ran".
 - **For good on a memory file covers its one index line** (#1794, built 2026-10-26; Dan, the same
   day, asked again about the line linking a file he had just approved: "didn't I already give
   permission to save this? how is this different than the last one?"). L330 again: the index line

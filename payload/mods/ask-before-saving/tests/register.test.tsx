@@ -1001,6 +1001,59 @@ test("#3811: Dan's own permanent words let a run through as they did, and its re
   expect(contextOf(r)).not.toMatch(NO_SAVE_WORDS)
 })
 
+// The refusals that ask Dan nothing (Dan, 2026-12-02, "1.1 Two refusals here, report next"): a
+// subagent's run and a run while he is asleep are refused as before, in the words of a run.
+test("#3811: a subagent's command that only hands a memory file to a script is refused as before, in the words of a run and never as a save", withKit, async ($, on) => {
+  const w = world($, on, { agents: ['agent-a1'] })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND, agentId: 'agent-a1' }))
+  expect(refused).toBe(
+    `Not run: this hands lasting memory (${RUN_FILE}) to a script, which may write it. Only the main session may run it, after asking Dan; a subagent never asks him. ` +
+      `Put the command and ${RUN_FILE} in your final report, and the main session will ask him.`,
+  )
+  expect(refused).not.toMatch(NO_SAVE_WORDS)
+  // A program the mods do not know is named, with the reader's way to read the file kept.
+  const unknown = refusalOf(await call($, { tool: 'Bash', command: 'prettier --check CLAUDE.md', agentId: 'agent-a1' }))
+  expect(unknown).toContain('Not run: this hands lasting memory (~/Apps/slate/CLAUDE.md) to prettier, which may write it (')
+  expect(unknown).toContain('Only the main session may run it, after asking Dan; a subagent never asks him. Put the command and ~/Apps/slate/CLAUDE.md in your final report')
+  // A subagent's command that writes a memory file itself, alone or beside a script, is a save still.
+  const save = refusalOf(await call($, { tool: 'Bash', command: `printf '%s\\n' '- rule' >> CLAUDE.md`, agentId: 'agent-a1' }))
+  expect(save).toContain('Not saved: this would write lasting memory (~/Apps/slate/CLAUDE.md), which only the main session may do, after asking Dan; a subagent never asks him. ')
+  const mixed = refusalOf(await call($, { tool: 'Bash', command: `python3 tools/tidy.py AGENTS.md && printf '%s\\n' '- rule' >> CLAUDE.md`, agentId: 'agent-a1' }))
+  expect(mixed).toContain('Not saved: this writes lasting memory (~/Apps/slate/CLAUDE.md), and it hands lasting memory (~/Apps/slate/AGENTS.md) to a script, which may write it. Only the main session may write it')
+  expect(w.ran).toEqual([])
+  quietOnMain(w)
+})
+
+test("#3811: a run by Claude Code's own background loop is refused, and the main session is told of a command that did not run, never of a save", withKit, async ($, on) => {
+  const w = world($, on, { agents: ['agent-a1'] })
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND, agentId: 'fork-memory' })
+  expect(refusalOf(r)).toContain('Not run: this hands lasting memory')
+  expect(w.ran).toEqual([])
+  expect(notesOf(w)).toContain(`tried to run ${RUN_NAMED} and was refused, so nothing ran. The command: ${RUN_COMMAND}. If it is worth running, run it yourself, and you will be told how to ask Dan first.`)
+  expect(notesOf(w)).not.toMatch(NO_SAVE_WORDS)
+})
+
+test("#3811: asking again about a run Dan already answered is refused in the words of a run, and a save's question already answered in the words of a save", withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  await askRun($, w, refused, 'Do not run it')
+  const gone = `No run is waiting under ${idIn(refused)}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+  expect((await askRun($, w, refused, 'Run it')).deny).toBe(gone)
+  // After Run it too, before the command is sent again and after it ran.
+  const second = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  await askRun($, w, second, 'Run it')
+  const secondGone = `No run is waiting under ${idIn(second)}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+  expect((await askRun($, w, second, 'Run it')).deny).toBe(secondGone)
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).deny).toBeUndefined()
+  expect((await askRun($, w, second, 'Run it')).deny).toBe(secondGone)
+  // A save's question already answered, and an id nothing was ever asked under, keep the save's words.
+  const save = refusalOf(await call($, { tool: 'Write', file_path: 'CLAUDE.md', content: '- Ask before merging.\n' }))
+  await askDan($, w, save, 'Not at all', '~/Apps/slate/CLAUDE.md')
+  expect((await askDan($, w, save, 'For good', '~/Apps/slate/CLAUDE.md')).deny).toContain(`No save is waiting under ${idIn(save)}: `)
+  expect((await call($, { tool: 'AskUserQuestion', questions: [{ question: 'q?', header: 'x', options: [], multiSelect: false }], metadata: { source: 'ask-before-saving:nope' } })).deny).toContain('No save is waiting under nope: ')
+  expect(w.ran.map(x => x.tool)).toEqual(['Bash'])
+})
+
 // #743: `F=<memory folder>/MEMORY.md; printf ... >> "$F"` appended to MEMORY.md with no question.
 test('a save through a path the command holds in a variable is refused, naming the file it goes to', withKit, async ($, on) => {
   const w = world($, on)
@@ -3133,6 +3186,36 @@ test('a save that cannot be noted while asleep is still not written, and Claude 
   expect(w.ran).toEqual([])
   expect(refusalOf(r)).toBe(
     'Not saved: this writes lasting memory (~/Apps/slate/CLAUDE.md), and Dan is asleep (sleep mode), so he is not asked tonight. It could not be noted for his morning report (sh: notes: Permission denied), so put the rule and ~/Apps/slate/CLAUDE.md in your final message. Do not write it any other way; carry on with the rest of the work.',
+  )
+})
+
+test('#3811: while asleep a command that only hands a memory file to a script is refused and noted as before, in the words of a run, and asked about as a run once awake', withSleeper, async ($, on) => {
+  const w = world($, on, { files: { '/night/asleep': '' } })
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(w.ran).toEqual([])
+  expect(refusalOf(r)).toBe(
+    `Not run: this hands lasting memory (${RUN_FILE}) to a script, which may write it, and Dan is asleep (sleep mode), so he is not asked tonight. The command is noted for his morning report, where he decides. Do not run it any other way; carry on with the rest of the work.`,
+  )
+  expect(refusalOf(r)).not.toMatch(NO_SAVE_WORDS)
+  // What scope modes is handed is its own interface, unchanged: the kind, the file and the command.
+  expect(nightNotes(w)).toEqual([{ kind: 'save', files: [RUN_FILE], rule: RUN_COMMAND }])
+  // A command that writes a memory file itself beside the script it hands one to is a save still.
+  const mixed = refusalOf(await call($, { tool: 'Bash', command: `python3 tools/tidy.py AGENTS.md && printf '%s\\n' '- rule' >> CLAUDE.md` }))
+  expect(mixed).toContain('Not saved: this writes lasting memory (~/Apps/slate/CLAUDE.md), and it hands lasting memory (~/Apps/slate/AGENTS.md) to a script, which may write it, and Dan is asleep (sleep mode), so he is not asked tonight. The save is noted for his morning report')
+  expect(mixed).toContain('Do not write it any other way')
+  quietOnMain(w)
+  delete w.files['/night/asleep']
+  const again = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  expect(again).toContain('Not run yet: ')
+  expect(again).toContain(ASKS)
+})
+
+test('#3811: a run that cannot be noted while asleep still does not run, and Claude is told to carry the command in its final message', withSleeper, async ($, on) => {
+  const w = world($, on, { files: { '/night/asleep': '', '/night/note-fails': 'sh: notes: Permission denied' } })
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(w.ran).toEqual([])
+  expect(refusalOf(r)).toBe(
+    `Not run: this hands lasting memory (${RUN_FILE}) to a script, which may write it, and Dan is asleep (sleep mode), so he is not asked tonight. It could not be noted for his morning report (sh: notes: Permission denied), so put the command and ${RUN_FILE} in your final message. Do not run it any other way; carry on with the rest of the work.`,
   )
 })
 

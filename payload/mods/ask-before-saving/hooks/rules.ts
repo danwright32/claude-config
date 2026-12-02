@@ -579,6 +579,32 @@ export const runSaid = (files: readonly string[], unknown: readonly HandedUnknow
   ].join(' ')
 }
 
+/** A run that did not go, as the first words of every refusal of one (#3811). */
+export const NOT_RUN = 'Not run'
+
+/**
+ * What a run does, as every refusal of one says it (#3811): "this hands lasting memory (<file>) to a
+ * script, which may write it", or to the program by name with the reader's why. One clause for the
+ * refusal that asks Dan and for those that ask him nothing.
+ */
+export const runWhat = (files: string[], unknown: readonly HandedUnknown[] = []): string => writesWhat(files, [], files, unknown)
+
+/**
+ * What a subagent is told when its command is a run (#3811): refused and never asked about, as its
+ * save is (#777), and what to carry back so the main session can ask Dan.
+ */
+export const runAgentRefusal = (files: string[], unknown: readonly HandedUnknown[] = []): string =>
+  `${NOT_RUN}: ${runWhat(files, unknown)}. ${unknownRemedy(files, unknown)}Only the main session may run it, after asking Dan; a subagent never asks him. ` +
+  `Put the command and ${files.join(', ')} in your final report, and the main session will ask him.`
+
+/** What the main session is told of a run a background loop of Claude Code's tried (#3811): `command` is the command as sent. */
+export const runLoopNote = (files: readonly string[], unknown: readonly HandedUnknown[], command: string): string =>
+  `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to run ${runNamed(files, unknown)} and was refused, so nothing ran. ` +
+  `The command: ${command}. If it is worth running, run it yourself, and you will be told how to ask Dan first.`
+
+/** What Claude is told when it asks under the id of a run's question that no longer waits (#3811). */
+export const runGone = (id: string): string => `No run is waiting under ${id}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
+
 /**
  * What Claude is told when a run that only hands lasting memory to a script is refused (#3811): ask
  * Dan the run's own question, and on Run it send the same call again. No word of it is a save's.
@@ -586,7 +612,7 @@ export const runSaid = (files: readonly string[], unknown: readonly HandedUnknow
 export const runInstruction = (id: string, files: string[], unknown: readonly HandedUnknown[] = []): string => {
   const where = files.join(', ')
   return (
-    `Not run yet: ${writesWhat(files, [], files, unknown)}, so Dan decides first. ` +
+    `${NOT_RUN} yet: ${runWhat(files, unknown)}, so Dan decides first. ` +
     unknownRemedy(files, unknown) +
     `Ask him now with AskUserQuestion: one question, with metadata {"source": "${sourceOf(id)}"}, that names ${where} and says in one plain sentence what the command does and why, never the command or the raw text, ` +
     `such as "Run <what the command does> on ${files[0]}: <why>?", with the options ${RUN_IT} and ${DO_NOT_RUN}. ` +
