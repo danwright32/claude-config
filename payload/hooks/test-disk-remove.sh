@@ -1012,7 +1012,7 @@ else
   check "#3601 and its step gives the ps that prints the whole command line, and what to look for in it" \
     "$(has "$OUT_TEXT" "ps -ww -o command= -p 1  which prints the whole command line")"
   check "#3601 and says an error or an empty answer from ps leaves the lock where it is" \
-    "$(has "$OUT_TEXT" "names no disk-remove, remove that file. If it prints an error or nothing, ps could not look")"
+    "$(has "$OUT_TEXT" "names no disk-remove, remove that file  since its holder has gone. If it prints an error or nothing, ps could not look")"
   rm -f "$STATE/remove.lock"; ln -s "$holder" "$STATE/remove.lock"
 fi
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null

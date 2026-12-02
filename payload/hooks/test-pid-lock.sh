@@ -235,6 +235,48 @@ fi
 grep -q -E '^pid_running\(\)' "$LIB" && grep -q -E '^process_read\(\)' "$LIB" \
   && check "and lib/pid-lock.sh holds the one reading" ok || check "and lib/pid-lock.sh holds the one reading" "it does not define pid_running and process_read"
 
+echo "pid lock: a command to copy is followed by a space and words, or ends its line"
+# A person copies the command out of a refusal, so a full stop or a comma straight after it, or the
+# next sentence one space on, goes into the shell with it. These files mark a command to copy with
+# two spaces before it, or a colon and a space. The rows read the commands and the kinds of path
+# named in CP_CMD and CP_ARG, and nothing beyond them: a command in brackets is not read.
+step="$(pid_lock_look_step 77 claude-sync "$(pid_lock_remove_words /a/lock 2>/dev/null)" 2>/dev/null || true)"
+case "$step" in
+  *'rmdir /a/lock.break  '[a-z]*) check "the look step follows a remove command in its last slot with two spaces and words" ok ;;
+  *) check "the look step follows a remove command in its last slot with two spaces and words" "got '$step'" ;;
+esac
+want "and puts no full stop, comma or new sentence straight after either remove command" 0 \
+  "$(printf '%s\n' "$step" | grep -c -E -- '(rm|rmdir) /a/lock(\.break)?([.,]( |$)| [A-Z])' || true)"
+CP_CMD='(  |: )(rm|rm -r|rmdir|cat|kill|ls -l|ps -ww -o command= -p) '
+CP_ARG='(%[qsd]|@PID@|\$\{?[A-Za-z_]+\}?|\$\(printf '"'"'%q'"'"' "\$[A-Za-z_]+"\))(\.break)?'
+# A command whose path is followed by a full stop or a comma, or by one space and a capital letter.
+cp_bad_after(){ grep -n -E -- "${CP_CMD}${CP_ARG}([.,]([ \"']|\$)| [A-Z])" "$1" || true; }
+# The remove words end on a command, so what a caller writes straight after them is read too.
+cp_bad_use(){ grep -n -E -- 'pid_lock_remove_words "[^"]*"\)([.,]| [A-Z])' "$1" || true; }
+# Words that end on a command and are handed to a caller to place, apart from the remove words.
+cp_ends_on(){ grep -n -E -- "${CP_CMD}${CP_ARG}'" "$1" | grep -v -F 'remove it with  rm %q  and, if %q.break is there' || true; }
+cp_files="$LIB $DIR/lib/disk-remove.sh $DIR/scanners-before-push.sh"
+[ -z "$PL_CHECKOUT" ] || [ ! -f "$PL_CHECKOUT/claude-sync" ] || cp_files="$cp_files $PL_CHECKOUT/claude-sync"
+cp_found=""
+for f in $cp_files; do
+  [ -f "$f" ] || { cp_found="$cp_found ${f##*/}: not there to read;"; continue; }
+  hit="$(cp_bad_after "$f")$(cp_bad_use "$f")"
+  [ -z "$hit" ] || cp_found="$cp_found ${f##*/}: $hit;"
+done
+want "no refusal in the lock library, disk-remove, the push gate or claude-sync writes a full stop, a comma or a new sentence straight after a command to copy" "" "$cp_found"
+# The scan above is only as good as its pattern, so it is shown a line of each kind it must refuse.
+printf '%s\n' "printf 'remove it with  rm %q. Then' \"\$1\"" "printf 'with  rmdir %q.break, so' \"\$1\"" \
+  "echo \"end it with: kill \$PID Then\"" "die \"\$(pid_lock_remove_words \"\$lock\").\"" > "$FIX/cp-planted"
+want "(control) the scan refuses each of four planted lines" 4 "$( { cp_bad_after "$FIX/cp-planted"; cp_bad_use "$FIX/cp-planted"; } | grep -c . || true)"
+rm -f "$FIX/cp-planted"
+if [ -n "$PL_CHECKOUT" ] && [ -f "$PL_CHECKOUT/claude-sync" ]; then
+  # claude-sync's callers put a full stop after the words they are handed, so no words of its own
+  # may end on a command. The remove words do, and the scan above reads what follows each use.
+  want "and in claude-sync no words handed to a caller end on a command to copy, apart from the remove words" "" "$(cp_ends_on "$PL_CHECKOUT/claude-sync")"
+else
+  echo "SUITE-PART-UNMEASURED whether claude-sync's words end on a command to copy: this copy of the hooks is in no checkout of the repository"
+fi
+
 echo
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

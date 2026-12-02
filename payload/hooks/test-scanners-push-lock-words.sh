@@ -5,8 +5,9 @@
 # The gate takes a lock per scanner and one on its record of passes. A lock whose holder the shell
 # could not read is left with that holder (lib/pid-lock.sh), and a message may claim only what was
 # tested: of such a holder the gate says that whether it is running could not be told, and never
-# that another push held the lock. The same holds for an empty lock file, and for a lock naming a
-# process that has gone whose takeover is stopped by a folder left behind: neither is another push.
+# that another push held the lock. The same holds for an empty lock file, for a lock that is a
+# symbolic link with no process number behind it, and for a lock naming a process that has gone
+# whose takeover is stopped by a folder left behind: none of them is another push.
 # A holder seen running is still said to be another push.
 #
 # Each case has a row for the decision (the exit code, the lock, whether the scanner ran) and a
@@ -95,8 +96,8 @@ runs(){ grep -c . "$RAN" 2>/dev/null || true; }
 CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
 PAYLOAD="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$REPO")"
 # How long the gate waits for a lock in the calls below. Empty leaves the gate's own five seconds,
-# which the first case waits out in full; every later case sets one second, so the deadline still
-# passes in each and the suite does not spend five seconds on every one (L290, L524).
+# which every case that sets nothing waits out in full; the other cases set a shorter wait, so the
+# deadline still passes in each and the suite does not spend five seconds on every one (L290, L524).
 LOCK_WAIT=""
 push(){          # -> sets OUT to everything the gate printed and RC to its exit code
   bounded_run "$CALL_DEADLINE" env SCANNERS_PIDLOCK_WAIT_SECONDS="$LOCK_WAIT" bash "$H" <<< "$PAYLOAD"
@@ -176,7 +177,7 @@ esac
   || check "(words) a holder seen running is still said to be another push holding the lock" "out=$OUT"
 rm -f "$SLOT"
 
-# Two locks no push was seen holding. Neither is another push, so neither may be said to be one.
+# Locks no push was seen holding. None is another push, so none may be said to be one.
 ( exit 0 ) & GONE=$!
 wait "$GONE"
 

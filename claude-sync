@@ -144,7 +144,7 @@ else
   # The library's own words for the look before a lock is removed and for removing it, since a
   # refusal still names that step when the library is missing. payload/hooks/test-pid-lock.sh holds the two to one wording.
   pid_lock_look_step(){
-    printf 'run  ps -ww -o command= -p %s  which prints the whole command line of that process however narrow the window. If the line it prints names no %s, %s. If it prints an error or nothing, ps could not look, or the process ended as it looked, and neither says the lock is free: leave the lock where it is and try again' \
+    printf 'run  ps -ww -o command= -p %s  which prints the whole command line of that process however narrow the window. If the line it prints names no %s, %s  since its holder has gone. If it prints an error or nothing, ps could not look, or the process ended as it looked, and neither says the lock is free: leave the lock where it is and try again' \
       "$1" "$2" "$3"
   }
   pid_lock_remove_words(){
@@ -11386,7 +11386,8 @@ hook_record_holder_read(){   # [$1 = the lock file] -> HOOK_RECORD_HOLDER_STATE,
 }
 # What stopped a write of the record that could not take its lock, and the step that frees it, in
 # one wording for the receive and for status (L111). It says only what the last reading of the
-# holder found. No full stop at its end.
+# holder found. No full stop at its end, and it never ends on a command to copy, since its callers
+# put a full stop or the next sentence straight after it.
 hook_record_lock_words(){   # [$1 = the lock file]  after hook_record_lock answered 1 or 2, or hook_record_holder_read
   local f="${1:-$HOOK_RECORD_LOCK}" p="${HOOK_RECORD_HOLDER_PID:-}"
   case "${HOOK_RECORD_HOLDER_STATE:-}" in
@@ -11405,11 +11406,11 @@ hook_record_lock_words(){   # [$1 = the lock file]  after hook_record_lock answe
       fi ;;
     *)
       if [ -d "$f.break" ]; then
-        printf 'the lock every write of the hook suite'"'"'s record takes, %s, names no running claude-sync, and it could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a run stopped in the middle of one leaves it behind, so if the next pull says this again, remove that folder with  rmdir %q.break' \
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, names no running claude-sync, and it could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a run stopped in the middle of one leaves it behind, so if the next pull says this again, remove that folder with  rmdir %q.break  after which the next write of the record takes the lock over' \
           "$f" "$f" "$f"
       elif [ -z "$p" ] && [ -s "$f" ]; then
         # Not empty and no number: no run wrote it, and who did is not known, so it is kept and said.
-        printf 'the lock every write of the hook suite'"'"'s record takes, %s, holds no process number, which no claude-sync run leaves there (a run'"'"'s lock holds its number from the moment it exists), so no run holds it and nothing takes it over. See what it holds with  cat %q  and remove it with  rm %q' \
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, holds no process number, which no claude-sync run leaves there (a run'"'"'s lock holds its number from the moment it exists), so no run holds it and nothing takes it over. See what it holds with  cat %q  and remove it with  rm %q  after which the next write of the record makes its own' \
           "$f" "$f" "$f"
       else
         printf 'the lock every write of the hook suite'"'"'s record takes, %s, is there though the last look at it found no running claude-sync holding it, so the next write of the record takes it over or finds it gone' "$f"
@@ -17834,7 +17835,7 @@ do_watch(){
   command -v "$fs" >/dev/null 2>&1 || \
     die "fswatch not installed — run: brew install fswatch, then: claude-sync install-autosync"
   # Refused beside a live watcher, and beside one that could not be read (claude-config#3584).
-  watch_refuse_beside_another 'a claude-sync watcher is already running on this Mac (process @PID@), and several watchers all react to the same edit. Nothing was started. End that one first if you meant to replace it: kill @PID@' wait
+  watch_refuse_beside_another 'a claude-sync watcher is already running on this Mac (process @PID@), and several watchers all react to the same edit. Nothing was started. If you meant to replace that one, end it with  kill @PID@  first.' wait
   # CLAIMED, not merely written (claude-config#604): with noclobber the write fails when another
   # watcher has written the file since the check above, so two watchers starting together cannot both
   # proceed. A record left by a watcher that has gone is REPLACED by a rename, never removed first: a

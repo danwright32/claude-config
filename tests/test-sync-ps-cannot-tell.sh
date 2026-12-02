@@ -651,6 +651,15 @@ check "#3601 a third refused start inside the window stays up, so launchd has no
   "[ ! -e '$RF_DONE' ] && kill -0 $RF_PID 2>/dev/null && [ ! -s '$HITS' ]" "$(cat "$RF_OUT" 2>&1)"
 check "#3601 and says why on one line, naming the watcher beside it, how often it was refused, and that it starts once that one has gone" \
   "line_has \"\$(cat '$RF_OUT')\" 'NOT watching' \"process $RF_W\" 'refused 3 times' 'once no other watcher is running'" "$(cat "$RF_OUT" 2>&1)"
+# A command to copy is followed by two spaces and words: with the next sentence one space on, or a
+# full stop straight after, the copied command carries more than the command.
+check "#3601 and the command that ends the other watcher is followed by a space and words, never by the next sentence" \
+  "grep -q -E 'NOT watching.*  kill $RF_W  [a-z]' '$RF_OUT' && ! grep -q -E 'kill $RF_W([.,]| [A-Z])' '$RF_OUT'" "$(cat "$RF_OUT" 2>&1)"
+# The mark status reads, seen while the start waits, so the look below that finds it gone once the
+# start goes on is a look at a file that was there.
+hang_wait '[ -e "$WPID.waiting-$RF_PID" ]'
+check "#3601 (fixture) and while it waits, its mark is there for status to read" \
+  "[ -f '$WPID.waiting-$RF_PID' ]" "$(ls -la "$WORK" 2>&1)"
 # status sees the waiting start as a second watcher root. It reacts to no edit, so it must not be
 # described as an earlier watcher that was never stopped. The table names both as roots.
 printf '%s 1 01:00 bash %s watch\n%s 1 00:10 bash %s watch\n' "$RF_W" "$SCRIPT" "$RF_PID" "$SCRIPT" > "$WORK/rf-table"

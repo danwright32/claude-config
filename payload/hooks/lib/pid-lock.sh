@@ -77,8 +77,9 @@ pid_lock_unread_sentence(){
 # sandbox, say) prints nothing about a holder that is running. So the step names the form that
 # prints the whole line, and says that an error or an empty answer is no answer. A holder that has
 # gone needs no step: the next take says so itself and takes the lock over. No full stop at its end.
+# What to do may end on a command to copy, so two spaces and words follow it, never a full stop.
 pid_lock_look_step(){   # $1 = the holder's pid  $2 = the program a holder's command line names  $3 = what to do when it names none
-  printf 'run  ps -ww -o command= -p %s  which prints the whole command line of that process however narrow the window. If the line it prints names no %s, %s. If it prints an error or nothing, ps could not look, or the process ended as it looked, and neither says the lock is free: leave the lock where it is and try again' \
+  printf 'run  ps -ww -o command= -p %s  which prints the whole command line of that process however narrow the window. If the line it prints names no %s, %s  since its holder has gone. If it prints an error or nothing, ps could not look, or the process ended as it looked, and neither says the lock is free: leave the lock where it is and try again' \
     "$1" "$2" "$3"
 }
 
