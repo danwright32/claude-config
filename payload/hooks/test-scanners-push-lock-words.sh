@@ -258,6 +258,65 @@ push
   && check "(words) and nothing is said of a lock" ok \
   || check "(words) and nothing is said of a lock" "out=$OUT"
 
+echo "the words for a lock other pushes let go of and take while the gate looks at it"
+# The gate chooses its words from looks at the lock, and other pushes go on meanwhile: a holder
+# lets go of its lock, and a push takes one that is not there, which then appears already holding
+# its number. Neither leaves an empty file. So the words are asked for from a lock a running
+# process holds, with the next of those moves made, or not, before each step the gate takes on the
+# way to calling a lock empty, in every combination: none may call it an empty file no push holds.
+# The steps are counted from the gate as it is read, so the moves reach every look it takes.
+WORDS_FN="$(sed -n '/^_sc_lock_unread_words(){/,/^}$/p' "$H")"
+words_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2 = held|empty -> the words
+  (
+    L="$TMPROOT/sched-pidlock"; PID_LOCK_UNREAD=""
+    command rm -f "$L"
+    case "$2" in held) printf '%s\n' "$$" > "$L" ;; empty) : > "$L" ;; esac
+    . "$DIR/lib/pid-lock.sh"
+    eval "$WORDS_FN"
+    n=0; sched="$1"; depth="$BASH_SUBSHELL"; was_cmd=""; was_fn=""
+    words_move(){
+      local fn="${FUNCNAME[1]:-}" entry=0
+      # Entering a function fires once more for the call that entered it, which is no step of its own.
+      [ "$BASH_COMMAND" != "$was_cmd" ] || [ "$fn" = "$was_fn" ] || entry=1
+      was_cmd="$BASH_COMMAND"; was_fn="$fn"
+      [ "$entry" -eq 0 ] || return 0
+      [ "$fn" = _sc_lock_unread_words ] || return 0
+      # A step inside a command substitution is part of the step that holds it.
+      [ "$BASH_SUBSHELL" = "$depth" ] || return 0
+      n=$(( n + 1 )); echo "$n" > "$TMPROOT/sched.steps"
+      [ $(( (sched >> (n - 1)) & 1 )) -eq 1 ] || return 0
+      if [ -s "$L" ]; then command rm -f "$L"; echo let-go >> "$TMPROOT/sched.moves"
+      elif [ ! -e "$L" ]; then printf '%s\n' "$$" > "$L"; echo taken >> "$TMPROOT/sched.moves"; fi
+    }
+    set -T
+    trap words_move DEBUG
+    _sc_lock_unread_words "$L"
+    trap - DEBUG
+  )
+}
+rm -f "$TMPROOT/sched.steps" "$TMPROOT/sched.moves"
+got="$(words_sched 0 empty)"
+# The steps the gate took to call an empty lock empty: the schedules below make moves up to the last.
+steps="$(cat "$TMPROOT/sched.steps" 2>/dev/null || true)"
+case "$steps" in ''|*[!0-9]*) steps=0 ;; esac
+case "$got" in *'is an empty file'*'no push holds'*) said=1 ;; *) said="" ;; esac
+[ -n "$WORDS_FN" ] && [ -n "$said" ] && [ "$steps" -ge 1 ] && [ "$steps" -le 9 ] \
+  && check "(fixture) the gate's words for a lock were found, call an empty lock empty, and take few enough steps to run every schedule of them" ok \
+  || check "(fixture) the gate's words for a lock were found, call an empty lock empty, and take few enough steps to run every schedule of them" "steps=$steps words=$got"
+[ "$steps" -le 9 ] || steps=0
+bad=""; s=0
+while [ "$s" -lt $(( 1 << steps )) ]; do
+  case "$(words_sched "$s" held)" in *'empty file'*|*'no push holds'*) bad="$bad $s" ;; esac
+  s=$(( s + 1 ))
+done
+grep -q let-go "$TMPROOT/sched.moves" 2>/dev/null && grep -q taken "$TMPROOT/sched.moves" 2>/dev/null \
+  && check "(fixture) the schedules made both moves between the gate's steps" ok \
+  || check "(fixture) the schedules made both moves between the gate's steps" "moves made: $(sort "$TMPROOT/sched.moves" 2>&1 | uniq -c | tr '\n' ';')"
+[ -z "$bad" ] \
+  && check "(words) a lock its holder lets go of, or a push takes, while the gate looks at it is never called an empty file that no push holds" ok \
+  || check "(words) a lock its holder lets go of, or a push takes, while the gate looks at it is never called an empty file that no push holds" "schedules (the moves as a bit mask) that called it one:$bad"
+rm -f "$TMPROOT/sched-pidlock" "$TMPROOT/sched.steps" "$TMPROOT/sched.moves"
+
 echo "the lock deadline a test may set"
 # The lines of the gate that read the setting, run alone with each value, so the rule is asked of
 # the gate's own text without a push that would wait the deadline out for every value.

@@ -1419,13 +1419,18 @@ _sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed 
       "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "$(pid_lock_remove_words "$1")")"
     return 0
   fi
-  [ -f "$1" ] || return 0
-  if [ ! -s "$1" ]; then
+  # ONE look, find reading the entry once and judging its kind and its size from that reading:
+  # asked as two, a lock its holder let go of between them reads as empty, and the words below
+  # would be said of a lock the next push then holds. A missing lock, a find that cannot run and
+  # anything else are not an empty file.
+  if [ -n "$(find "$1" -maxdepth 0 -type f -size 0c 2>/dev/null)" ]; then
     # lib/pid-lock.sh links the lock from a file that already holds the taker's number, so a push
     # is never between making its lock and writing into it.
     printf 'It is an empty file, which no push leaves there: a push'"'"'s lock holds its process number from the moment it exists. So no push holds it, and nothing takes it over. Remove it with  rm %q' "$1"
     return 0
   fi
+  # Anything that is no file is not read for a holder.
+  [ -f "$1" ] || return 0
   holder="$(cat "$1" 2>/dev/null || true)"
   case "$holder" in ''|*[!0-9]*) return 0 ;; esac
   pid_running "$holder" || alive=$?
