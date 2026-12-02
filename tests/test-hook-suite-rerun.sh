@@ -33,6 +33,9 @@
 #      waited on until it ends by itself (claude-config#3601).
 #  12. A suite this run's shell has already collected is ended, whatever kill -0 says of its old
 #      number, and is never signalled by that number (claude-config#3601).
+#  13. A record owed past the bound while its claim stays unread is given up on as an aged one is:
+#      recorded, one notification however many receives reach it at once, the claim left as it
+#      was; a record the holder settled meanwhile is not given up on (claude-config#3601).
 #
 # Everything runs as a fixture home: CLAUDE_HOME and SYNC_REPO are throwaways in WORK, so
 # claude-sync touches nothing that belongs to the Mac (README "A fixture home touches nothing that
@@ -524,6 +527,77 @@ check "#3601 a suite that ended is taken as ended once this run has collected it
   "grep -q '^outcome=passed' '$RRR/.hook-tests' && ! line_has \"\$out12r\" 'still running after'" "$out12r"
 check "#3601 and no signal is sent to that number afterwards" \
   "[ ! -s '$RRT/signals' ]" "$(cat "$RRT/signals" 2>/dev/null)"
+
+# ---- 13. a claim that stays unread reaches the same give up, decided without the claim (claude-config#3601) ----
+# The two day give up was decided under the claim, so a claim whose holder could not be read never
+# reached it: skipped and said on every receive, and nobody told. Dan decided on 2026-12-01 that it
+# gives up as an aged record does: recorded, one notification, and the sync stops trying by itself,
+# while the claim itself is never taken from a process that could not be read. Pid 1 is running on
+# every machine, belongs to another account, and with ps refused it cannot be read at all. The age is
+# set through the record's own owed_since, never a wait.
+rr_wait_for(){ # rr_wait_for <file> -> 0 once it exists, 1 at a ceiling of thirty seconds
+  local n=0
+  while [ ! -e "$1" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+  [ -e "$1" ]
+}
+if kill -0 1 2>/dev/null; then
+  echo "SUITE-PART-UNMEASURED the give up of a claim that stays unread: this account may signal pid 1, so no unread holder could be made"
+else
+  rr_forge 1000; printf '1\n' > "$RRR/.hook-tests-rerun"
+  rr13_runs="$(rr_runs)"; rr13_told="$(rr_told)"
+  out13="$(rr_pull 1 PATH="$RR_BADPS")"
+  check "#3601 a record owed past the bound while its claim stays unread is given up on, in its own why" \
+    "[ -n \"\$(rr_field gave_up)\" ] && [ \"\$(rr_field gave_up_why)\" = unread ] && [ \"\$(rr_runs)\" = $rr13_runs ]" \
+    "$out13
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+  check "#3601 and that is one notification" "[ \"\$(rr_told)\" = $(( rr13_told + 1 )) ]" "$(cat "$RRT/told" 2>/dev/null)"
+  check "#3601 and the receive says it gave up and why, and that the claim was left as it was" \
+    "line_has \"\$out13\" 'will not be run again by itself' 'could not be read' 'claim was left as it was' 'claude-sync recheck'" "$out13"
+  check "#3601 and the claim is never taken from a process that could not be read" \
+    "[ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]" "$(ls -la "$RRR" 2>&1)"
+  out13b="$(rr_pull 1 PATH="$RR_BADPS")"
+  check "#3601 and no later receive notifies again or runs it" \
+    "[ \"\$(rr_told)\" = $(( rr13_told + 1 )) ] && [ \"\$(rr_runs)\" = $rr13_runs ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]" "$out13b"
+  st13="$(rr_status PATH="$RR_BADPS")"
+  check "#3601 status says it was given up on because whether a run held it could not be read, and was notified once" \
+    "line_has \"\$st13\" 'will not be run again by itself' 'could not be read' 'notified once' 'claude-sync recheck'" "$st13"
+  out13r="$(env -u SYNC_NO_HOOK_TESTS -u SYNC_NO_SEND_TESTS CLAUDE_HOME="$RRH" SYNC_REPO="$RRR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 PATH="$RR_BADPS" bash "$SCRIPT" recheck 2>&1)"
+  check "#3601 claude-sync recheck, the step it names, runs the suite and records what it says" \
+    "[ \"\$(rr_runs)\" = $(( rr13_runs + 1 )) ] && grep -q '^outcome=passed' '$RRR/.hook-tests'" "$out13r"
+  # The control: an unread claim on a record owed for less than the bound is skipped as before.
+  rr_forge "$(date +%s)"; rr13_told="$(rr_told)"
+  out13c="$(rr_pull 1 PATH="$RR_BADPS")"
+  check "#3601 (control) inside the bound an unread claim is still only skipped and said, with nobody told" \
+    "[ -z \"\$(rr_field gave_up)\" ] && [ \"\$(rr_told)\" = $rr13_told ] && line_has \"\$out13c\" 'not run again here' 'could not be read'" "$out13c"
+
+  # Two receives reach the give up at once: exactly one notification. The first holds still inside its
+  # give up, through a seam, while the second is started and seen waiting for the record's lock.
+  rr_forge 1000; rr13_told="$(rr_told)"; rm -f "$RRT/hold" "$RRT/hold.reached" "$RRT/a.done" "$RRT/b.done"
+  ( rr_pull 1 PATH="$RR_BADPS" SYNC_TEST_GIVE_UP_HOLD="$RRT/hold" > "$RRT/a.out"; : > "$RRT/a.done" ) &
+  rr_wait_for "$RRT/hold.reached"
+  ( rr_pull 1 PATH="$RR_BADPS" SYNC_HOOK_RECORD_LOCK_WAIT=60 > "$RRT/b.out"; : > "$RRT/b.done" ) &
+  n=0; while [ -z "$(ls "$RRR"/.hook-tests-rerun-record.lock.* 2>/dev/null)" ] && [ ! -e "$RRT/b.done" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+  : > "$RRT/hold"
+  rr_wait_for "$RRT/a.done"; rr_wait_for "$RRT/b.done"
+  check "#3601 two receives giving up on the same record at once notify exactly once" \
+    "[ \"\$(rr_told)\" = $(( rr13_told + 1 )) ] && [ \"\$(rr_field gave_up_why)\" = unread ]" \
+    "$(cat "$RRT/a.out" "$RRT/b.out" "$RRT/told" 2>/dev/null)"
+
+  # The holder settles the record while a receive is inside its give up: nothing is given up, and
+  # nobody is told.
+  rr_forge 1000; rr13_told="$(rr_told)"; rm -f "$RRT/hold" "$RRT/hold.reached" "$RRT/a.done"
+  ( rr_pull 1 PATH="$RR_BADPS" SYNC_TEST_GIVE_UP_HOLD="$RRT/hold" > "$RRT/a.out"; : > "$RRT/a.done" ) &
+  rr_wait_for "$RRT/hold.reached"
+  printf 'outcome=passed\tat=%s\texit=0\tran=3\tnotrun=0\tseconds=40\tnotrun_names=\n' "$(( $(date +%s) + 7 ))" > "$RRR/.hook-tests"
+  : > "$RRT/hold"
+  rr_wait_for "$RRT/a.done"
+  check "#3601 a record the holder settled meanwhile is not given up on, and nobody is told" \
+    "[ \"\$(rr_told)\" = $rr13_told ] && grep -q '^outcome=passed' '$RRR/.hook-tests' && [ -z \"\$(rr_field gave_up)\" ]" \
+    "$(cat "$RRT/a.out" 2>/dev/null)
+$(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+  check "#3601 and the claim is still left as it was" "[ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]"
+  rm -f "$RRR/.hook-tests-rerun"
+fi
 
 # ---- where the writes landed (L322): the fixture, and nothing of this Mac's ----
 check "every record and claim this suite caused is inside the fixture clone" \

@@ -2195,7 +2195,9 @@ was seen, and whether the pid is running has three answers too (`pid_running`), 
 exits 1 for a process the shell may not signal exactly as for one that has gone. Each caller then
 acts only on a settled answer. A starting watcher refuses beside a watcher it could not read and
 never replaces that record. A hook suite rerun whose claim names a process that could not be read
-leaves that claim alone and does not run the suite. A running watcher's loop sends nothing on that
+leaves that claim alone and does not run the suite, until the record has been owed longer than a
+rerun is given, when it is given up on with one notification (in "A hook suite that could not
+finish is owed a second run"). A running watcher's loop sends nothing on that
 wake and looks again at the next, rather than stepping down: a watcher that stepped down on a failed
 read would be started again by launchd, refused at its start beside the same record, and past the
 loop bound would wait without watching (below), so one failed read would leave the Mac with no
@@ -3536,9 +3538,21 @@ again once the Mac was quiet. The choices:
   is) is neither: it is left alone and the receive runs nothing and says so, since taking it would
   run a second suite beside the first. It is taken over only when the reading before the takeover
   and the one under the break lock both settle that no claude-sync holds it (#3584, #3601, in "One
-  watcher, and a leftover loop stops itself"). Every write to the record during a rerun is made
-  under the claim, and an
-  amendment (a deferral, a give up) is made only while the record's `at` is still the one read.
+  watcher, and a leftover loop stops itself"). Every write to the record is made under
+  `.hook-tests-rerun-record.lock`, and an amendment (a deferral, a give up) is made only while the
+  record's `at` is still the one read. The claim alone used to be enough, until a receive that
+  could not read the claim could give the record up (below) while the claim's holder wrote its
+  verdict.
+- **A claim that stays unread still reaches the give up** (#3601). The give up below was decided
+  under the claim, so a claim whose holder could not be read never reached it: skipped and said on
+  every receive, nobody told. Dan decided on 2026-12-01 ("Same give up as today's") that it gives up
+  as an aged record does: `gave_up` with `gave_up_why=unread`, one notification, nothing runs it
+  again by itself, and `claude-sync recheck` is the step. The claim is never taken from a process
+  that could not be read. Decided without the claim, it is decided under the record's lock on the
+  record read again under it, so a second receive there at the same moment finds `gave_up` and is
+  quiet, and a record the holder settled meanwhile no longer has the `at` read, so nothing is set
+  and nobody is told. The verdict writer waits for that lock but writes anyway past its wait, since
+  a verdict is never dropped and the give up holds the lock only for the write.
 - **It ends in one notification.** Nothing is notified for the first stopped run. A second stopped
   run, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP` (two days, a product choice, so the
   daily timer has had at least one try), notifies once and stamps `gave_up`, which makes the record

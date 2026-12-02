@@ -1635,7 +1635,12 @@ been stopped, never by the runner, and it is a file in the clone, so it survives
   (default `172800` seconds, two days, a product choice so the daily timer has had a try), gives up:
   ONE desktop notification, `gave_up` stamped on the record, and nothing runs it again by itself.
   `claude-sync recheck` then runs it and replaces the record. A hook landing later starts a new
-  chain, owed again, since the config it checks is not what was given up on.
+  chain, owed again, since the config it checks is not what was given up on. A record still owed
+  after `SYNC_HOOK_RERUN_GIVE_UP` while its claim could not be read gives up the same way, with
+  `gave_up_why=unread`, and the claim is left as it was, since its holder may still be running the
+  suite (#3601). That give up is decided without the claim, so it is made under a lock every write
+  of the record takes (`.hook-tests-rerun-record.lock`): two receives reaching it at once notify
+  once, and a record the claim's holder settled meanwhile is not given up on.
 - **What status says.** `claude-sync status` says the run is owed and why it has not run (the load
   the last try found), that it is being run again now by a named pid, or that it was given up on and
   what to run.
