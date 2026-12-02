@@ -1200,6 +1200,9 @@ h_pair "the same exported first" "export PYTHONSTARTUP=startup3600.py; python3 -
 h_run "PYTHONSTARTUP=\"\$X3600\" python3 -i"
 read_refused "#3600 a PYTHONSTARTUP value the gate cannot work out is refused as unread"
 says "#3600 and that refusal says the gate could not check it" "could not check"
+says "#3600 and says when python3 runs the file, a terminal included" "run the file it names when it starts an interactive session (given -i, or on a terminal)"
+h_run "PYTHONSTARTUP=startup3600.py python3 quiet.py"
+says "#3600 a PYTHONSTARTUP file in front of a script names the file as one an interactive session runs first" "which PYTHONSTARTUP has python3 run first when it starts an interactive session,"
 
 # node given -i with code, and perl given -d, run their input after it.
 h_pair "node given -i and code by -e" "node -i -e '1' < post.js" "node -i -e '1' < calm.js"

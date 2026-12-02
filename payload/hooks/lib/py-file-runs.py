@@ -274,7 +274,8 @@ PY_GIVEN = {"script": "its script", "code": "the code given by -c", "module": "t
 # The variables whose value has python3 load code as it starts, and what each has it do
 # (py_env_loads, claude-config#3600).
 PY_ENV_LOADERS = {"PYTHONWARNINGS": "import the module of each warning class it names",
-                  "PYTHONSTARTUP": "run the file it names when it is given -i"}
+                  "PYTHONSTARTUP": "run the file it names when it starts an interactive session (given -i, or on a "
+                                   "terminal)"}
 # One assignment of either among a command's words, and the builtins whose words are assignments.
 PY_ENV_ASSIGN = re.compile(r"(PYTHONWARNINGS|PYTHONSTARTUP)\+?=(.*)\Z", re.S)
 PY_ENV_SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly"})
@@ -969,7 +970,8 @@ def make(py_nodes, unknown_dir):
                 elif var == "PYTHONSTARTUP":
                     reason = value and self.script(
                         value, d, depth, False, "py",
-                        f"the file {value}, which PYTHONSTARTUP has python3 run first when it is given -i,")
+                        f"the file {value}, which PYTHONSTARTUP has python3 run first when it starts an "
+                        "interactive session,")
                     ignored = self.py_env_ignored(words) if reason and runs else None
                     if ignored:
                         return self.unseen_run(
