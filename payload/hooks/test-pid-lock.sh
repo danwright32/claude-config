@@ -69,7 +69,7 @@ if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED a lock held by a process this shell may not signal: this account may signal pid 1"
 else
   # Pid 1 is running on every machine and belongs to another account: a live holder this shell may
-  # not signal. Before #3601 its lock was taken.
+  # not signal, whose kill -0 fails as a gone holder's does (claude-config#3601).
   printf '1\n' > "$FIX/other.lock"
   want "a lock whose live holder may not be signalled is not taken, and the take says whose it could not read" \
     "1 1 1" "$(take "$FIX/other.lock")"

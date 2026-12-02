@@ -566,12 +566,12 @@ check "#3601 a stop reached for a suite this run has already collected sends its
   "[ ! -s '$RRT/signals' ]" "$(cat "$RRT/signals" 2>/dev/null)"
 
 # ---- 13. a claim that stays unread reaches the same give up, decided without the claim (claude-config#3601) ----
-# The two day give up was decided under the claim, so a claim whose holder could not be read never
-# reached it: skipped and said on every receive, and nobody told. Dan decided on 2026-12-01 that it
-# gives up as an aged record does: recorded, one notification, and the sync stops trying by itself,
-# while the claim itself is never taken from a process that could not be read. Pid 1 is running on
-# every machine, belongs to another account, and with ps refused it cannot be read at all. The age is
-# set through the record's own owed_since, never a wait.
+# The two day give up is decided under the claim, which a claim whose holder could not be read never
+# gives, so that record needs a give up of its own or it is skipped on every receive with nobody
+# told. It gives up as an aged record does: recorded, one notification, and the sync stops trying by
+# itself, while the claim itself is never taken from a process that could not be read. Pid 1 is
+# running on every machine, belongs to another account, and with ps refused it cannot be read at
+# all. The age is set through the record's own owed_since, never a wait.
 if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED the give up of a claim that stays unread: this account may signal pid 1, so no unread holder could be made"
 else

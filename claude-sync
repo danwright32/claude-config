@@ -869,10 +869,10 @@ have_git(){ [ "${SYNC_NO_GIT:-0}" != "1" ]; }
 # you to run and a diagnosis that hangs on the condition it diagnoses is worse than none.
 # Is the run recorded in a lock still there? Three answers, lib/pid-lock.sh's (claude-config#3601):
 # 0 it is running, 1 it has gone (or no pid is recorded), 2 the shell could not tell, its kill -0
-# refused rather than answered. Only 1 lets a lock go: before #3601 a refusal read as gone, so under
-# a sandbox that refuses signals a live run's lock was broken and a second run went in beside it.
-# A pid file holding no pid at all names no run, and is broken as it always was: only a number the
-# shell could not test is could not tell.
+# refused rather than answered. Only 1 lets a lock go: under a sandbox that refuses signals a live
+# run's kill -0 is refused too, and a lock broken on that would let a second run in beside it.
+# A pid file holding no pid at all names no run, so its lock is broken: only a number the shell
+# could not test is could not tell.
 lock_owner_alive(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; pid_running "$1"; }
 # The whole refusal of a run that met a lock whose pid could not be tested. It has its own opening,
 # since lock_busy_words says a run is running, which that test did not show. From this Mac the lock
@@ -18206,8 +18206,8 @@ watch_idle_check(){
 # a signal sent to the number alone could reach whatever was given it next (L1011).
 #
 # A parent that could not be read is not signalled, which is the safe side, and is said rather than
-# passed over (claude-config#3601): until then the log said only that the watcher was restarting,
-# while its fswatch stayed up until its next write. A pid the shell says has gone needs nothing.
+# passed over (claude-config#3601): that fswatch stays up until its next write, and a log saying
+# only that the watcher is restarting would hide it. A pid the shell says has gone needs nothing.
 watch_end_fswatch(){   # $1 = fswatch's pid, as its own first line said
   local p="${1:-}" parent rc=0 alive=0
   case "$p" in ''|*[!0-9]*) return 0 ;; esac
