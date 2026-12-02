@@ -7283,15 +7283,25 @@ change, claims, exemptions, results and reviews are later phases of the same mil
   nothing is recorded. A missing pick is never read as "As asked". It is a `function`
   declaration because it takes `$` and is called from the tool's hook, the picker's hook and
   the catch.
+- **A stored offer is read by the format that wrote it.** Every stored offer names its format in
+  `v` (`STORED_FORMAT` in `hooks/offer.ts`), and `storedOffer` hands it to that format's reader
+  and to no other. A record naming a format this version has no reader for, or naming none, is
+  the mod's own failure in words of its own, and none of its fields is judged. So a rule a later
+  phase adds to what an offer may hold is a new format with its own reader, and an offer Dan
+  already answered goes on reading with his answer. `tests/stored-format-1.ts` holds offers as
+  format 1 wrote them, written out by hand and read back under test, so a change that would
+  unread them fails there.
 - **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
   are refused before he is asked. A dialog that closed by itself and an empty answer record
   nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
   `typedAnswer` says so to him, the session answers what he said, and asks the same picker again.
-  An offer already answered is never asked again. A pick is `asked`, `bigger` or
-  `none-bigger-confirmed`, written with which version was recommended. On an offer of no bigger
-  version the second answer, "Look for a bigger version", is his refusal of the claim: the offer
-  is closed as `declined`, a state of its own and never a pick, so no later phase can read it as
-  permission to build.
+  An offer already answered is never asked again, and the refusal is worded by how it was
+  answered: build what he chose for a pick, and for a declined offer that it is closed with no
+  pick, nothing is built on it and a bigger version is offered anew. A pick is `asked`,
+  `bigger` or `none-bigger-confirmed`, written with which version was recommended. On an offer
+  of no bigger version the second answer, "Look for a bigger version", is his refusal of the
+  claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
+  phase can read it as permission to build.
 - **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
   never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
   whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;

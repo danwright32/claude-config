@@ -13726,7 +13726,10 @@ the store, and one `picked` line goes to `decisions.jsonl` with both labels, the
 and the question he read. An answer he types is said to him through mod-kit and answered by the
 session, which then asks the same picker again; a dialog that closed by itself or was answered
 with nothing records nothing. On an offer of no bigger version, "Look for a bigger version"
-closes the offer with no pick. When Claude Code cuts the picker's hook after he answered, the
+closes the offer with no pick, and each later refusal of that offer says nothing is built on it.
+A stored offer names the format that wrote it and is read by that format's reader alone; one
+naming a format this version cannot read is the mod's own failure, and none of it is judged.
+When Claude Code cuts the picker's hook after he answered, the
 mod reads its store and says, to him and to the session, whether his answer is recorded: one
 that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
 an issue it names only when the issue is in the repository the session is working in, and says
