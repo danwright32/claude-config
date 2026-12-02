@@ -10516,7 +10516,9 @@ recorded as before, raises no notification on that Mac, and the account room car
 suggests it. The hidden accounts are kept in `~/.claude/state/account-room/hidden-accounts.json`,
 which is each Mac's own: the sync carries no part of that folder. The app writes the file and the
 account room mod only reads it. A file the app cannot use hides nothing and is said on standard
-error, and the app never replaces the only copy of it, as with `list-window.json` above.
+error, and the app never replaces the only copy of it, as with `list-window.json` above. A switch
+whose change could not be saved stays where it was, and the window says so under that account's
+row until a switch next saves or the window closes; the reason goes to standard error.
 
 Which accounts are shown is judged in two places, because the list has to follow a switch at once:
 `isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
