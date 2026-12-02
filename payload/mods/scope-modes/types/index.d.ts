@@ -24,17 +24,27 @@ export type ScopeModesLeftOpen = { repo: string; number: number; head: string; w
  * A PR closed without merging that Dan himself chose to leave closed (#1033), from his answer to
  * leave_pr_open: the repository and number, and why, as asked. It carries no head: a closed PR
  * merges nothing until it is reopened, and reopened it is open, which this answer never covers.
+ * `picked` marks his own pick, in a session's picker naming this PR, of an answer to close it
+ * unmerged (#3779), read from the dialog's result. `unless` are the other numbers that picker's
+ * question named with a #: his answer counts once GitHub has said each is no pull request, and the
+ * field is then gone. `notKept` is why a pick is not counted as his choice (GitHub said one of those
+ * numbers is a pull request too): it settles nothing, and stays on the record so every turn end that
+ * sends its PR back says why. A later answer of his in a picker naming the PR, other than to close
+ * it unmerged, takes a pick off the record.
  */
-export type ScopeModesLeftClosed = { repo: string; number: number; closed: true; why: string }
+export type ScopeModesLeftClosed = { repo: string; number: number; closed: true; why: string; picked?: true; unless?: { repo?: string; number: number }[]; notKept?: string }
 /** Dan's own answer about one PR, open or closed, found by its repository and number; one per PR. */
 export type ScopeModesLeftAsIs = ScopeModesLeftOpen | ScopeModesLeftClosed
 /**
  * A branch Dan himself chose to leave as it is (#1074), from his answer to leave_branch: never
  * deleted here, a worktree on it kept, and the uncommitted `files` in the session's checkout on it
- * when he answered left uncommitted (a change to any other file asks again). Found by repository and
+ * that the question named left uncommitted. Where the question could only count them, `files` is
+ * empty and `unnamed` is that count: up to that many may stay uncommitted. The answer covers no
+ * other file and no more than that count: the finish check, which reads uncommitted files only
+ * while it holds no pull request for the session, waits on the rest. Found by repository and
  * branch; one per branch. The branch on GitHub is not covered: it holds no checkout.
  */
-export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; why: string }
+export type ScopeModesLeftBranch = { repo: string; branch: string; files: string[]; unnamed?: number; why: string }
 /** A branch this session pushed into another by refspec (#2533): from the branch pushed, to the one it landed in. */
 export type ScopeModesPushedInto = { from: string; to: string }
 /**
@@ -96,8 +106,11 @@ declare module 'claude-code' {
       opened: ScopeModesOpened[]
       /**
        * The PRs Dan chose to leave as they are: open (#917), settled at that head, or closed without
-       * merging (#1033), settled while closed. The key keeps its first name, so an answer recorded
-       * before #1033 still reads.
+       * merging, settled while closed, either by his answer to leave_pr_open (#1033) or by his own
+       * pick, in a session's picker naming the PR, to close it unmerged (#3779, marked `picked`). The
+       * key keeps its first name, so an answer recorded before #1033 still reads. While the
+       * session lasts every writer changes the list as it stands when written, with ifVersion, never a
+       * copy read earlier (#3779); the session's end empties it.
        */
       leftOpen: ScopeModesLeftAsIs[]
       /**

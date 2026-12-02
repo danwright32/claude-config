@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCheck, watchesOnly } from './mod-kit/hold.ts'
+import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
 import { editedUnder, foldWrite, followedFolders, insideRoot, isScratch, judgedWrites, latestRequest, othersEditing, othersInRepo, parseVerdict, quoteNames, wantedFiles, watchedGit, whereGit, type Rec, type ShellWrite, type Verdict } from './collide.ts'
 
 // Collision guard (claude-config#605): two sessions in one checkout must not edit the same file or
@@ -51,6 +52,22 @@ const asked = async ($: EngineInterface, what: string, argv: string[]): Promise<
   }
   throw new Unanswered(`git did not say ${what}: ${said}`)
 }
+
+// #3673: Claude Code gives a call to another mod's noun 10 seconds (docs/mods-design.md, standing
+// rule 4) and fails it in the words "<noun>: <mod> did not answer within 10000ms" when no answer
+// came. In a month of the personal MacBook's session records (to 2026-11-26) that was all 12 calls
+// this guard refused as not checked: 11 the session list, 1 mod-kit's git reader, each an ordinary
+// call made while other agents kept the Mac busy, and each of the 11 sent again went through. So a
+// read left unanswered is asked once more, and the call is judged on the second answer exactly as it
+// would have been on the first. Only a read, which changes nothing however often it is asked, and
+// only that failure: any other failure refuses the call at once as before, and a second silence
+// refuses it saying the read was asked twice, so the two can be counted apart. The asking is
+// mod-kit's one copy (hooks/mod-kit/reask.ts), which the design round guard asks through too.
+// `call` is the one second ask of the call being judged (check makes it): a later read of that call
+// left unanswered refuses at once, so a call's reads cannot each wait again.
+const twice = <T>(call: SecondAsk, ask: () => Promise<T>): Promise<T> => askedTwice(ask, 'collision-guard', call)
+// The session list, the one read every judgement here starts from.
+const sessionsNow = ($: EngineInterface, call: SecondAsk) => twice(call, () => $.sessions.list())
 
 type Clash = {
   // What this session is about to do, as the judge and the message read it.
@@ -146,10 +163,10 @@ const decide = async ($: EngineInterface, toolUseId: string, c: Clash) => {
 // What mod-kit's one write reader (#712) gives for a Bash call, asked once per call: the files its
 // words name, and the commands whose effect cannot be read (#3021).
 type Reading = Awaited<ReturnType<EngineInterface['modkit']['writes']>>
-const readWrites = async ($: EngineInterface, command: string): Promise<Reading> => {
+const readWrites = async ($: EngineInterface, command: string, call: SecondAsk): Promise<Reading> => {
   const cwd = await $.session.cwd()
   const home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
-  return $.modkit.writes({ command, cwd, home })
+  return twice(call, () => $.modkit.writes({ command, cwd, home }))
 }
 
 // How a toast and a message name a command: its words, cut where they run long.
@@ -229,10 +246,12 @@ const watches = (tool: string) => WRITERS.has(tool) || tool === 'Bash'
 // when it writes nothing worth noting.
 const check = async ($: EngineInterface, input: Record<string, unknown>): Promise<{ deny: string } | ToNote | undefined> => {
   const toolUseId = String(input.tool_use_id ?? '')
+  // This call's one second ask (#3673), handed to every read below.
+  const asks = secondAsk()
   if (WRITERS.has(String(input.tool))) {
     const path = String(input.file_path ?? input.notebook_path ?? '')
     if (!path) return undefined
-    const list = await $.sessions.list()
+    const list = await sessionsNow($, asks)
     if (list.unreadable.length) return unreadableRefusal($, toolUseId, list.unreadable)
     const others = othersEditing(list.open, list.selfId, path)
     if (others.length) {
@@ -244,20 +263,20 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   }
 
   const command = String(input.command ?? '')
-  const cmds = await $.modkit.commands({ command })
+  const cmds = await twice(asks, () => $.modkit.commands({ command }))
   // Each command with the settings written in front of it, the folder a cd before it leaves the
   // shell in and what a variable the call itself sets holds (#3398), asked of mod-kit once and only
   // for a call holding a watched git command.
   let placed: { words: string[]; env?: string[]; followed?: (string | null)[]; folder: string | null }[] | undefined
   for (const [i, words] of cmds.entries()) {
-    const g = await $.modkit.git({ words })
+    const g = await twice(asks, () => $.modkit.git({ words }))
     const action = g ? watchedGit(g) : undefined
     if (!g || !action) continue
     const cwd = await $.session.cwd()
     // The folder the guard always asked about: the last -C read from the session's folder, else
     // that folder. It is still asked first, so every command judged before #3398 is judged as it was.
     const root = (await run($, ['git', '-C', g.dir ?? cwd, 'rev-parse', '--show-toplevel']))?.trim() || null
-    const list = await $.sessions.list()
+    const list = await sessionsNow($, asks)
     if (list.unreadable.length) return unreadableRefusal($, toolUseId, list.unreadable)
     const roots: string[] = root ? [root] : []
     let untold: { why: string; way: string } | undefined
@@ -268,7 +287,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
     // nothing more is asked: there is no one for the command to collide with.
     if (list.open.some(r => r.sessionId !== list.selfId)) {
       const home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
-      placed ??= (await $.modkit.pipeline({ command, cwd, home, follow: true })) as NonNullable<typeof placed>
+      placed ??= (await twice(asks, () => $.modkit.pipeline({ command, cwd, home, follow: true }))) as NonNullable<typeof placed>
       // The same command by its place in the line, or none: its folder is then one that cannot be followed.
       const at = placed[i]
       const c = at && at.words.length === words.length && at.words.every((w, k) => w === words[k]) ? at : undefined
@@ -276,7 +295,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
       // 2026-11-22: "Follow the variable first"), or none where mod-kit's reader followed nothing:
       // the command is then read as typed, and a folder the shell fills in is one the guard cannot tell.
       const read = c ? followedFolders(words, c.followed, g) : undefined
-      const named = read || c?.env?.length ? ((await $.modkit.git({ words: read ?? words, ...(c?.env?.length ? { env: [...c.env] } : {}) })) ?? g) : g
+      const named = read || c?.env?.length ? ((await twice(asks, () => $.modkit.git({ words: read ?? words, ...(c?.env?.length ? { env: [...c.env] } : {}) }))) ?? g) : g
       const where = whereGit(named, c ? c.folder : null, cwd, home, command)
       const add = (found: string | undefined) => {
         const top = found?.trim()
@@ -304,7 +323,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
             // it could not look.
             const repository = (await asked($, 'which repository it names', ['git', ...where.at, ...where.apart, 'rev-parse', '--absolute-git-dir']))?.trim()
             if (repository) {
-              const around = await $.modkit.workingTree({ path: repository }).catch(err => {
+              const around = await twice(asks, () => $.modkit.workingTree({ path: repository })).catch(err => {
                 throw new Unanswered(`the checkout around ${repository} could not be looked for: ${errorText(err, 'collision-guard')}`)
               })
               add(around ?? undefined)
@@ -336,7 +355,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   // Edit is, and noted as this session's own once it has run. An rm is judged the same way (#674),
   // and an rm -r or mv of a folder once, on every file another session edited inside it: one
   // judgment, one card or toast, and one message to each session naming its own files.
-  const read = await readWrites($, command)
+  const read = await readWrites($, command, asks)
   // #3021: a command mod-kit marks `unread` (eval, a command a value names, an alias, ssh, a trap
   // whose text the shell expands, a word rtk's proxy splits) may switch the branch or write any
   // file, and its words say neither: it was read as doing nothing, and ran unjudged beside another
@@ -346,7 +365,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   // it writes is not known, so nothing is noted as this session's edit.
   const unread = read.unread ?? []
   if (unread.length) {
-    const list = await $.sessions.list()
+    const list = await sessionsNow($, asks)
     if (list.unreadable.length) return unreadableRefusal($, toolUseId, list.unreadable)
     const cwd = await $.session.cwd()
     const byRoot = new Map<string, typeof unread>()
@@ -372,7 +391,7 @@ const check = async ($: EngineInterface, input: Record<string, unknown>): Promis
   }
   const written = await writtenFiles($, read)
   if (!written.length) return undefined
-  const list = await $.sessions.list()
+  const list = await sessionsNow($, asks)
   if (list.unreadable.length) return unreadableRefusal($, toolUseId, list.unreadable)
   for (const w of written) {
     const files = w.tree ? editedUnder(list.open, list.selfId, w.path) : [w.path]

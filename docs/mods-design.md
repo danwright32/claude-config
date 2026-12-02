@@ -49,6 +49,48 @@ and settles its own surfaces in rounds of its own before it is built.
    10 s (none given waits up to Claude Code's 30 s default) and a `$.model.complete` with none under
    10 s (a completion can take a minute), unless the noun races it against a shorter timer. Its first run found two in session-registry's
    engine.create code (a save's `mv` and the repository root lookup), now bounded at 5 s.
+
+   A hook's 10 s on `tool.call` and `tool.check`, measured live (#3627) on 2026-11-25 on Claude Code
+   2.1.332: headless sessions with a probe mod and the scripted stand in model, one Bash call each,
+   at least 3 samples per case, on a Mac at a load average of 83 to 96 on 12 cores.
+   - **It is 10 s for each hook, not for the call.** A call through a `tool.call` hook that waited
+     7 s and a `tool.check` hook that waited 7 s was refused by the second hook every time (3 of 3 in
+     the main session, 3 of 3 in a subagent), 14.6 s in all; the `tool.check` hook started with
+     9,999 to 10,000 ms left. The `tool.call` hook's own clock stops while its `next(e)` runs, and
+     `tool.check` runs inside that `next(e)`. One hook waiting 9.5 s was refused by it 3 of 3; one
+     waiting 11 s was cut at 10.000 to 10.002 s, 6 of 6.
+   - **A wait on a child process does not count; a `$.clock.sleep` and plain code do.** A hook
+     whose wait was `$.process.run(['/bin/sleep', '11'])` still had 9,998 to 10,000 ms left after it
+     and its refusal stood: 3 of 3 on `tool.call`, 3 of 3 on `tool.check`, 3 of 3 in a subagent, and
+     6 s plus 6 s across the two hooks 3 of 3. Synchronous code that never yields has a shorter
+     limit than the budget: a busy loop of 4 s and of 5.5 s finished (3 of 3 each), but one of 11 s
+     was stopped at about 6.0 s, every time, with "no answer to a heartbeat within 5000ms: the
+     hooks worker is wedged (a hook spinning without yielding)".
+   - **A hook cut with no `.catch` lets the call run unjudged.** The debug log says
+     "hook failed: probe-nocatch: errorKind=HooksError errorChars=23 (tool.call; skipped; what is
+     below it ran in its place)" and "probe-nocatch: tool.call hook skipped: ran past its 10s budget"
+     (`tool.check` the same), the model is told nothing, and the Bash call ran: 6 of 6 in the main
+     session, 6 of 6 in a subagent. A busy loop past the heartbeat is worse: "probe-nocatch was
+     unloaded: it crashed the hooks worker", and the call ran 3 of 3. With a `.catch` that refuses,
+     the cut asks it (`next.error.kind` `timeout`, or `throw` for the heartbeat) and its refusal
+     stands, 9 of 9. A busy loop in a `tool.check` hook that has a `.catch` is not asked ("no .catch
+     is asked after the hooks worker ended during tool.check: its caller is gone"), and the call
+     ends as an error, "Error calling tool (Bash): no answer to a heartbeat within 5000ms: ...", and
+     does not run, 3 of 3.
+   - **A subagent's call is treated the same** in each case measured for one (3 samples each): a
+     refusal at once, 7 s plus 7 s, an 11 s wait on a child process, and an 11 s cut with no
+     `.catch` on either hook. The busy loop and the `.catch` cases were measured in the main
+     session only.
+
+   So every `tool.call` or `tool.check` hook that can refuse carries a `.catch` that refuses, and
+   its own synchronous work stays well under 5 s. For a call that passes two judging hooks, as a
+   Bash call covered by Dan's permanent words passes ask before saving's `tool.call` and then its
+   `tool.check`, each 7 s constant is measured against that hook's own 10 s, so the two together
+   may take up to 14 s of wall clock with neither cut, and the 11.3 s the fifth review of #3485 timed
+   across both on the test clock would not be cut live. Time either hook spends waiting in a `$`
+   call such as `$.process.run` costs it nothing, and both hooks have a `.catch` that refuses. Not measured: what an interactive session shows for a cut,
+   whether a mod unloaded for wedging the worker stays unloaded for the rest of the session or takes
+   other mods on the same worker with it, and a busy loop between 5.5 and 6 s.
 5. **A mod that changes with a mod it depends on is loaded again after that one reloads (#960,
    #966).** Measured on
    2026-10-08 (2.1.294) with throwaway mods in a session of their own: when one pull changes mod-kit
@@ -180,12 +222,128 @@ and settles its own surfaces in rounds of its own before it is built.
      flight on the lost worker fails with it (mod-kit's `session.start` was skipped in 3 of the 3
      style check runs).
    - **The same cut reaches hooks this rule does not cover.** A `classic.Stop` hook that blocks,
-     cut at 10 s with no catch, let the turn end unblocked 3 of 3. Three `classic.Stop` hooks (is it
-     live, manual steps, scope modes), the job watcher's `classic.SubagentStop` and two
-     `classic.PermissionRequest` hooks (job watcher, scope modes) can refuse and have no catch.
-     None lets a tool call run unjudged, a refusing catch at a stop can turn one slow hook into a
-     loop of blocked stops, and one at a permission prompt would refuse a prompt Dan would have
-     answered, so each is a decision of its own and is left to #3655.
+     cut at 10 s with no catch, let the turn end unblocked 3 of 3. None of these lets a tool call
+     run unjudged, a refusing catch at a stop can turn one slow hook into a loop of blocked stops,
+     and one at a permission prompt would refuse a prompt Dan would have answered, so each is a
+     decision of its own (#3655). `tools/check-mod-guard-catch.sh` holds them: a hook at
+     `classic.Stop`, `classic.SubagentStop`, `classic.PermissionRequest` or
+     `classic.PermissionDenied` whose own lines can refuse (a block, a decision, a retry, as a
+     key) must end in a catch of the mod's own answered through `neverThrows`, or in the declared
+     pass, and fails with neither. A hook there that only watches needs no catch and passes with
+     none; a catch it keeps all the same must still be one of those two or `watchesOnly`. Some
+     hooks are still owed a catch, because pull requests open when the rule was written were
+     rewriting their files. They are listed inside the check (`CATCH_OWED` in
+     `tools/lib/ts_source.py`, each with its mod, event and issue), every run of the check prints
+     the ones it excused, and `python3 -I tools/lib/ts_source.py owed-list` prints them all. The
+     list is an exemption Dan signs off, and it can only shrink: an entry excuses one hook, an
+     entry whose hook ends in a catch, or that names no hook left to excuse, fails the check, and
+     `tests/test-mod-guard-catch.sh` holds the list to the entries it was written with, each
+     naming a mod that is in the mods folder. Nothing there reads a sign off: a new entry fails
+     until its name is added to the suite's own list (`OWED_WRITTEN`), and that added name is the
+     change Dan signs off. An entry taken off leaves that list as it is, and the suite's fixture
+     of the owed hooks loses the same hook in the same change.
+     What the check cannot see at these events, each of which reads to it as a hook that never
+     refuses or as no hook at all: a hook that refuses through a function it calls, a refusal
+     under a computed key (`{ ['block']: ... }`), one assigned to a property (`r.block = ...`), a
+     hook registered through `on` under another name, and a hook at any other classic event. Nor
+     can it see whether a mod's own catch refuses: a catch through `neverThrows` that answers
+     nothing is a pass with no reason given, and that mod's tests are what pin it.
+     The job watcher's `classic.SubagentStop` hook has its catch (`stopCut`): a stop the hook had
+     not answered is refused once ("Blocked: the job watcher could not check what background work
+     you still hold (it ran out of time), so this stop was refused, once. This is not a finding
+     that you hold any. ..."). The same agent's next stop is judged as any stop is where the hook
+     can judge it, and where it cannot judge that one either the stop goes ahead, said to the main
+     conversation, so a check that keeps failing never holds an agent for good. Once is kept in
+     `$.state` (`cutStops`, by agent id), never in the module, since a replaced hooks worker starts
+     the module afresh and a lost mark would refuse every stop. What is kept is a count that only
+     grows: the catch adds one each time it answers a stop (it refuses at an even count and lets
+     the stop go at an odd one), and a stop the hook judges adds one to an odd count, which ends
+     the run. A count that cannot be written lets the stop go ahead. Nothing prunes the counts:
+     the session's state keeps one small number for each agent whose stop was ever cut, and the
+     module one small record for each agent that ever stopped. An agent that never stops again
+     after its one unchecked refusal (it was killed, or the session ended) leaves its count odd,
+     so if that agent id is resumed and its first stop is cut, that stop goes ahead at once and
+     is said as the second of two. It is not keyed on
+     `stop_hook_active`, which is true after any hook's block. A stop already passed on when the
+     hook failed is replayed, never refused. Each such block costs the subagent one more model
+     turn. That notice carries the watcher's wake mark, as its notice of a background agent gone
+     quiet does: the main conversation reads it with its next tool result, and where it is idle
+     the notice starts a turn of its own, since the agent is gone with nobody having checked what
+     it left and a next tool call may never come.
+     **A cut hook's own lines run on, and they must not undo its catch.** Claude Code does not
+     stop a hook it cuts, so the lines of the hook at a subagent's end still reach their end,
+     after the catch has answered. With a flag for a mark they took the catch's mark off again
+     where they found work held, and the agent read the "refused, once" refusal three times
+     running (seen live, below). So the hook reads the count as it starts, and compares it again
+     in the same change of the stored value that would write it: once the catch has written, the
+     count has moved, and the lines write nothing. A count rather than a flag, because a flag set,
+     cleared and set again reads to a hook that hung through all three as never touched. The count
+     cannot help a hook starved of its first read, which then shows it the catch's own mark as one
+     that was there when the stop began, so the catch also tells the hook's run directly, in the
+     module (`stopRuns`): an agent's stops come one at a time and a catch is asked only after its
+     hook has started, so the agent's latest run when the catch starts is the one it answers for.
+     That is module memory by design: it carries nothing past the run it belongs to, and a catch
+     run by another copy of the module leaves the count to do the work. Lines that find their stop
+     answered before they decide refuse nothing, count no refusal against the agent and pass
+     nothing down; where the catch says it let the stop go ahead unchecked they tell the main
+     conversation what the agent held, or that it held nothing, which is the check the first
+     notice said was missing (with the count alone to go by they know the stop was answered, never
+     how, and say nothing). Left as it is: a hook that finishes
+     judging and takes the mark off in the instant before the cut, with its refusal for held work
+     not yet delivered, is followed by a catch that finds no mark and refuses, so that one agent
+     can read the unchecked refusal at two stops running. The stop is refused there as the hook
+     had decided, in the catch's words. Nothing in `$.state` can tell the catch which stop a write
+     belonged to, and the refusal count the hook keeps beside the mark is a second stored value,
+     so a cut that lands between the hook's last read of the mark and that write can still count
+     one refusal the agent never read.
+     Seen live on 2026-12-01 on Claude Code 2.1.333, in headless sessions on scratch copies of the
+     job watcher with one line added to make that hook sleep 11 s, loaded into a scratch HOME (load
+     average 24 to 113 on 12 cores): the hook was cut at 10.0 s and its catch answered, the subagent
+     read the refusal saying "it ran out of time", and its second stop, cut the same way, went
+     ahead (3 of 3). The main conversation read the notice in the 1 of those runs where it made a
+     tool call afterwards. The same slowed copy of the code before this change let the subagent
+     stop with nothing said (1 of 1), and the copy that was not slowed answered in 70 ms and
+     refused nothing (1 of 1). At the second stop the engine's log still says the hook was
+     skipped, since a catch that answers nothing reads as the hook absent. The catch at a
+     permission prompt has not been cut live: it is read only in the test engine, with a hook
+     that throws.
+     The late lines, seen live the same day on 2.1.333 the same way. Before the count, with the
+     hook made to sleep 11 s and then find work held, the subagent read the "refused, once"
+     refusal at three stops running, its fourth stop went ahead, and the main conversation was
+     told "two stops running" (1 of 1, load 29). With the count and the catch telling the run
+     (load 9 to 13): the subagent read that refusal once and its second stop, cut again, went
+     ahead, the main conversation read the "two stops running" notice and then "finished checking
+     agent ... after its stop had gone ahead unchecked: it ended still holding background work it
+     started: probe-held (a probe)", and each late run logged "answered before its check
+     finished" one second after its cut (4 of 4: 3 with the sleep before the hook's first read,
+     which only the catch telling the run can hold, and 1 with it after). With the sleep at the
+     agent's first stop only, that stop was refused once by the catch and the next two by the
+     hook for the work it held, in the hook's words, and the fourth went ahead at the hook's own
+     bound of two, said as "ended still holding ... after its stop was refused 2 times" (1 of 1).
+     The job watcher's `classic.PermissionRequest` hook has its catch too (`promptCut`). It reads
+     the prompt with the hook's own reader (`promptOf`), so the two judge the same prompts: a
+     subagent's Bash command naming standard input's device path is denied ("the job watcher could
+     not check agent a1's command (it ran out of time). It names standard input's device path, and
+     a subagent's git command that reads that path is left waiting on a prompt nobody can answer,
+     so this prompt was denied unjudged rather than left waiting. For a git commit, write the
+     message to a file and pass -F <file>, or use -F - (claude-config#1765). Any other command
+     naming that path can be sent again as it is."; the catch cannot tell a commit from another
+     command that names the path, which the hook would have passed on), and every other prompt,
+     the main conversation's included, gets no answer from the catch, so it is shown as it would
+     have been. Denying every prompt of a subagent on a cut would refuse prompts the hook never
+     judges and Dan could have answered. Nothing is allowed there. On the path that passes a
+     prompt on, the hook's one engine call is a line to the debug log, and the test engine drops a
+     log line that fails rather than throwing it into the hook, so no test can make the hook fail
+     there: what the catch answers for those prompts is asked of `promptCut` directly (the job
+     watcher's `tests/cut.test.ts`), as `stopCut` is.
+     Is it live's `classic.Stop` hook passes when it is cut, by decision: it holds a turn only for
+     a card or a draft it read as owed, and a block on a guess costs a model turn and could hold a
+     sleeping worker. That is declared on the registration with the fifth catch, the declared pass
+     of mod-kit's `hooks/cutpass.ts`, `.catch(() => cutPasses('why'))`. It answers nothing, which
+     the engine reads as the hook absent, so the turn ends as the hooks beneath decided, asked once
+     (mod-kit's `tests/cutpass.test.ts` and is it live's `tests/cut.test.ts`, with a hook that
+     throws). Each mod that declares a pass keeps `cutpass.ts` byte for byte, as it keeps
+     `hold.ts`.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
    anything else: no catch, a catch of its own, the other event's catch, a kit name its file does
@@ -231,6 +389,24 @@ and settles its own surfaces in rounds of its own before it is built.
 | A record that cannot be read | Stop, naming the file and how to clear it (picker) |
 | A judgment that cannot be had | Stop, as specced (picker) |
 | The note cannot be delivered (2026-10-04, picker) | Tried once more; if that fails too, the card gets a dim line under the safe way, "The other session could not be told: <reason>.", which Claude also reads. The block stands either way. |
+
+A read left unanswered is asked once more (#3673, built 2026-11-26). Claude Code cuts a call to
+another mod's noun off at 10 seconds (standing rule 4), in the words "did not answer within
+10000ms". In the personal MacBook's session records, 2026-10-26 to 2026-11-26, that was all 12
+calls this guard refused as not checked (11 the session list, 1 mod-kit's git reader), none a
+fault in its reading of the call: each came while other agents kept the Mac busy, and each of the
+11 sent again unchanged went through. So the session list and mod-kit's five reads (commands, git,
+pipeline, writes and its walk for the checkout around a repository), which change nothing however
+often they are asked, are each asked a second time when the first ask got no answer, and the call
+is judged on the second answer by the same rules. Nothing is let through on a failure: a second silence refuses the call with the words "and
+again when asked a second time", which a later count can tell from a refusal after one ask, and a
+read failing in any other words refuses at once, as does the registry's own refusal inside its 8
+seconds, seen 0 times in those records. Not known: how often the second ask answers, which leaves
+no trace in a session record. Since 2026-11-28 one call has one second ask in all, whichever of
+those reads takes it: a later read of the same call left unanswered refuses the call at once,
+saying an earlier read had already been asked twice, so a call's reads cannot each wait again
+(the design round guard's section, "A read of mod-kit left unanswered is asked once more", says
+why). Every case this guard's tests held before that day gives the same answer after it.
 
 A session silent for five minutes counts as closed; its latest request is read from its transcript,
 never copied into the registry. The transcript is found where it is read (2026-10-04, picker): in
@@ -326,7 +502,10 @@ substitution never closed is read to the end of its text, the side that asks. A 
 before the change or after; and a variable the command sets is not followed into a substitution,
 so a path through one stays as written. Since #975 a process substitution (`<(...)`, `>(...)`) is
 read the same way, outside double quotes and heredoc bodies, where it is text; given as an operand
-(`tee >(cmd)`) it is a pipe, never a file. A program fed an unquoted heredoc (`bash <<EOF`) reads the
+(`tee >(cmd)`) it is a pipe, never a file. Since #3496 the commands inside zsh's `=(...)`, where a
+word begins, are read as run too, and the command it stands in keeps the words it was always given
+(`diff =(git fetch) a` is still read with the words `=(git` and `fetch)`), so that reading only
+grows. A program fed an unquoted heredoc (`bash <<EOF`) reads the
 body as the shell expanded it, the backslash taken off an escaped `$`, backtick or backslash and an
 escaped line end joined, so `\$(rm x)` there reaches a shell as `$(rm x)` and is read as run; a
 quoted body is read as written. And a substitution is one word with the word it sits in, its spaces,
@@ -1135,17 +1314,64 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   and he chose both times to leave a partner repository's PR for its reviewer, and winding down
   still refused every turn end. The one way a PR stays open is Dan's own answer to the mod's
   `leave_pr_open` tool, never a reading of anything else: it reads the PR's head commit first, asks
-  "Leave PR #N in owner/name open (why)? Winding down stops waiting on it until it is pushed to
-  again." with Leave it open or Merge it, and records only his Leave it open, as `leftOpen` (the
+  "Leave PR #N in owner/name open, or merge it?" (the question as #3966 below draws it) with Leave
+  it open or Merge it, and records only his Leave it open, as `leftOpen` (the
   repository, number, that head and why). The finish check matches each PR it reads against that
   record by repository and number and compares its head: the same head is settled, said apart as
   "Left open by Dan's choice" in the turn end refusal and the finish toast; a new head is
   outstanding ("has new commits since Dan chose to leave it open"), so his answer never covers
   commits he was not asked about; a head GitHub did not give is outstanding and says so. With no
   record, #856's default holds. Any answer but Leave it open withdraws an earlier one. A picker
-  Claude asks itself through AskUserQuestion is never read as his choice, since which PR it was
-  about and what the answer meant would be inferred. Nothing is asked about a PR that cannot be
+  Claude asks itself through AskUserQuestion is never read as his choice to leave a PR open or
+  closed, since which PR it was about and what the answer meant would be inferred (the one answer
+  read from such a picker since, his pick to close a PR unmerged, is the next entry, #3779).
+  Nothing is asked about a PR that cannot be
   read or is not open, and while Dan is asleep the question is noted for his morning report.
+- A PR Dan himself chose to close unmerged (#3779). On 2026-11-26 Dan picked "Close it unmerged"
+  in a session's picker about a pull request, the session closed it, and an hour later winding down
+  sent it back to be reopened and finished: `leave_pr_open` found no recorded reason in his exact
+  answer, and he was asked again. This is the one answer read from a session's own picker, and it
+  keeps what #917 was guarding, that nothing is inferred. It is read only from the dialog's result
+  as the mod's hook on AskUserQuestion receives it, which no session can write (a closing comment,
+  `dan_said` and an answer the call carries itself never count); it must be an answer the picker
+  offered and he picked alone, in words he could read whole, whose whole wording closes the pull
+  request and says it is not merged ("Close it unmerged", "Close PR 31 without merging");
+  and the words he read must name exactly one pull request as a pull request, the answer if it
+  names one and otherwise the question. Another number the question names with a # may be a pull
+  request too, so his answer counts once GitHub has said it is none, waits (never sent back to be
+  reopened) while GitHub cannot say, and where it is one stays on the record marked `notKept`,
+  settling nothing. It is kept as the same
+  `leftOpen` record a "Leave it closed" answer makes, marked `picked`, so one rule decides what is
+  left as it is. "Leave it open" and "Leave it closed" in a session's picker are still never read.
+  An independent read of the first build, before it merged, changed four things. Begins "Close" and
+  says unmerged had been two separate tests, so an answer that closes an issue and says only that
+  the pull request stays unmerged was read as closing the pull request it leaves open: now any
+  other word in the answer (another thing closed, "later", "once") makes it no decision, and he is
+  asked. The record was
+  said nowhere until winding down refused a turn end, and not at all when its pull request was the
+  last thing outstanding: now it is said to the session and in the transcript the moment it is
+  made, withdrawn or cannot be made, and every turn end of a session holding one names the pull
+  request and quotes his answer, winding down or not, in the transcript unless that turn end's own
+  refusal already lists it as left closed. A later answer of his in a picker naming that pull
+  request while it is still open, other than to close it unmerged, withdraws it, where before
+  nothing did (GitHub is asked whether it is open only then; closed, his pick has been carried out,
+  so a picker that merely mentions it never has him asked twice). And a pull
+  request named by number alone is placed by the pull requests the session opened (one under that
+  number says which repository, two record nothing), with "PR 31 in owner/name" read as naming
+  that repository, where before another repository's pull request was recorded as this one's.
+  The review of the script that counts this reading then found one pull request named twice, in
+  words and by its link, read as two, so his answer recorded nothing. It is one now where the link
+  is to the repository its number alone is placed in, and that placing is made before the picker
+  is read, only for a number a link holds. A link to another repository's pull request of the same
+  number is still a second one (taking the link's word wherever the numbers match was the looser
+  reading, not taken: asking him is the harmless side).
+  That record now has three writers (his pick, `leave_pr_open`, and the finish check placing a
+  pick's other number), and the finish check waits on GitHub between reading it and writing it. So
+  every one of them changes the record as it stands at the moment of writing (`changeLeft`: a
+  write that lands only on the version read, made again on a newer one), and what GitHub said is
+  applied only to an answer that is still the one it was asked about. A list read earlier is never
+  written back whole: the first build did that, and an answer of his recorded during the wait was
+  written over (the lessons review of this change). The rules are `hooks/closedecision.ts`.
 - Whose branch it is (#1074). On 2026-10-11 winding down refused every stop of a Slate session on a
   branch whose PR had merged a month before, because the shared primary checkout sat on it, and
   Dan's "leave it as is", given twice, had nowhere to be recorded. A branch is the session's own only
@@ -1159,17 +1385,18 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   sat on is read as the default branch is: no PR is looked up for it, its branch and worktree are
   not asked to go, its uncommitted work still counts, and the check follows the session onto a
   branch it moves to. Dan's answer to the `leave_branch` tool ("Leave the branch X in owner/name as
-  it is (why)?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
+  it is, or clean it up?", Leave it as it is or Clean it up) is recorded by repository and branch, one per
   branch, and settles the branch here and a worktree on it, and the uncommitted files the question
-  named when the session's checkout is on it; a change to any other file asks again, as a push asks
-  again about a PR left open. The branch on GitHub is not covered, since it holds no checkout. The
+  showed when the session's checkout is on it; it covers no other file, as an answer about a PR left
+  open covers no later push. The branch on GitHub is not covered, since it holds no checkout. The
   turn end refusal and the finish toast list it as left as it is by his choice.
 - A branch for cleanup that finishing needs (#1051). On 2026-10-09 the claude-config checkout held
   one line a monthly job had appended to a committed record; winding down counted it as unfinished
   and refused the branch to commit it on, so it could finish only with Dan turning it off ("we
   should probably have a bypass for situations like this"). Uncommitted work is now named by its
   files, the refusal naming both ways out. The `open_cleanup_branch` tool asks Dan "Open the branch
-  X to commit <every file git status names> (why)?" with Open it or Do not, only while winding down
+  X to commit N files this session wrote, or not?", naming every one of those files below it, with
+  Open it or Do not, only while winding down
   and only when something is uncommitted, and records only Open it, with the checkout and the files.
   That branch may then start once, by `git switch -c` or `git checkout -b` (which carry the changes
   onto it; `git branch` and a new worktree leave them behind, so stay refused), while nothing
@@ -1177,6 +1404,178 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   is used up, and the start toasted, only once the checkout is on that branch after the call ran, so
   a call refused beneath this mod or a switch that failed keeps it. Any other branch is refused as
   before, and one he agreed to with other files changed since is refused naming them.
+- The three questions carry a recommendation and say what each answer does (#3966). On 2026-11-30
+  `leave_branch` asked Dan about a branch that was committed and pushed, with no pull request. The
+  question had no place for a recommendation (its one free text was worded as the reason for
+  leaving), did not say what state the branch was in and did not say what either answer does, so it
+  took him three rounds, two of them answered in his own words ("you should give me a
+  recommendation", "can you commit it without merging to main?"). `leave_pr_open`, `leave_branch`
+  and `open_cleanup_branch` now ask through one module, `hooks/branchasked.ts`. A call passes
+  `recommend`, one of the question's own answers, and `reason` (at most 160 characters); a call
+  without them is refused in words that say what to pass, the stricter of the issue's two choices,
+  so a question never reaches him without one. The tool reads the state itself when it asks (git
+  for the branch on this Mac, its worktree, its uncommitted files and the commits GitHub lacks,
+  asked of GitHub and never of the last fetch; GitHub for the pull request, since a squash merge
+  leaves a merged branch no ancestor of main), and a fact it could not read is said as not read,
+  never as nothing. Each answer's line is worded from that state by the rules the finish check
+  applies, so it names what is deleted and where. The dialog draws a mod's answers with no
+  description under them, so those lines are in the question, and the recommended answer is drawn
+  first with "(Recommended)" in its label. An answer in his own words is a choice of neither
+  answer: it still withdraws an earlier answer (the stricter side for the finish check), and the
+  session is told he has not answered, with his words, where it was once told he "did not choose",
+  which read as a no. Each question hands back, with its text, what its answer records (the files
+  "Leave it as it is" covers, the commit "Leave it open" stands at, the files "Open it" carries),
+  and the tool records that and keeps no list of its own, so a record holds nothing the question
+  did not show. The branch and pull request questions name every uncommitted file while the names
+  fit the dialog's limits. The branch question names them in the state line and again in the leave
+  answer; where that does not fit and every file named is one the answer covers, it names them in
+  the state line alone and the answer says "those N files"; where no naming fits, both it and the
+  pull request question say how many files there are and name none, and a leave answer then
+  records that number and no name, so up to that many of the session's files may stay uncommitted.
+  The cleanup question always names every file, or is not asked: its answer lets a branch carry
+  those files. It is also not asked about a name a branch on this Mac already has, which git
+  cannot make a new branch under. Any question that still does not fit is not asked. No answer
+  that leaves something says a wait ends or goes on, and "Leave it as it is" says Claude "may"
+  still delete a merged branch on GitHub: what winding down waits on depends on whether the
+  branch or pull request is the session's own, which the state the question reads does not hold
+  (it waits on nothing of another session's branch, and reads no uncommitted file beside a pull
+  request of the session's). So those answers say that winding down does not wait, and what the
+  answer does not cover (another file, a later push, the pull request reopened). Beside a pull
+  request that is open, or closed without merging, "Leave it as it is" says what stays on this Mac
+  and that it settles nothing about the pull request, whose merge may still delete the branch on
+  GitHub: it never says nothing is deleted there, which holds only of a branch that is not the
+  session's. A branch and GitHub's copy of it that differ are told apart four ways: only this Mac
+  ahead, only GitHub ahead, both, and not known. Where GitHub's commit is on this Mac each side is
+  counted; where it is not, nothing is counted, and the question says GitHub's copy has "at least
+  one commit" this Mac lacks, never a number it did not read. What deleting the branch on
+  GitHub loses, where no pull request is merged first, is said once, in the state's "Not pushed"
+  line beside the commits it is about, and an answer that deletes the branch there, or says Claude
+  may still delete it, says "with the loss said above" and only where that line says it. Where
+  the two copies were compared the line says "deleting that copy loses what only it holds", never
+  every commit counted: the commits GitHub's copy has that the branch here lacks can be another
+  branch's too (GitHub's "Update branch" merges main into the copy), and those stay where they
+  are. Where the branch is not on this Mac, or the comparison could not be read, it says "every
+  commit that is only there", or beside a merged pull request any commit only there that it did
+  not merge. With an open or closed pull request the pull request is merged first, which carries
+  GitHub's commits, so none is said to be lost. A closed pull request whose branch is read as gone
+  from GitHub is not said to be simply reopened: GitHub reopens none whose branch is gone, so the
+  answers say the branch is pushed there again first. Beside an open pull request, a branch read
+  as not on GitHub (a pull request opened from a fork has its branch in the fork) is not said to
+  be deleted there: "Clean it up" says the pull request is merged first and that nothing is left
+  on GitHub to delete, as the pull request question does. A branch GitHub was not asked for (one
+  that is not on this Mac, or is in another repository) is said to stay or be deleted there "if
+  it is there", in every answer of both questions, an open pull request's included. That a branch
+  is not on GitHub is said of the branch ("Its branch, which is not on GitHub, stays as it is on
+  this Mac, with the main folder on it"), ahead of any folder named, so it cannot read as the
+  folder's. Whether a branch is on this Mac, and where
+  this session's checkout stands, each have one reader that the questions and the finish check
+  share (`branchHere`, `sessionCheckout`), so a read of the branch that fails says the same in
+  both: the first line of git's words cut at 80 characters, or "exit N" where git said nothing.
+  The cleanup question takes the branch its folder is on
+  from mod-kit's `$.modkit.branch`, and shows a detached head, a folder in no repository and a
+  read that failed each as not read, with the reason. The longer sentences cost rows, so a
+  question that does not fit the dialog whole is tried in two shorter forms before any file goes
+  unnamed, since neither changes what an answer covers or records. First the folder's path is
+  cut to its end behind "..." (`shortPath`: 60 characters at most, the mark counted, cut at a
+  slash where that leaves a name whole; where that would leave the folder's own name alone, as
+  under a parent whose name is longer than the cut, the end of the parent's name stays with it).
+  Then, with that, each failed read's reason is cut to
+  its start (35 characters and "...", 38 in all), while the fact that the read failed stays whole. A
+  failed read's reason is written out once in either form: a fact under it that failed the same
+  way points at it. The branch name and the pull request number are never cut, the main folder's
+  path is in the state alone and the answers say "the main folder". A question shows one folder,
+  so each path is cut by its own length: two folders that differ only before the cut are shown
+  as the same text, each in its own question, which also names the repository and the branch.
+  How long a reason a question then takes
+  depends on the lengths of the branch name, the repository name and the folder, so no number is
+  stated here: the rows under "the questions fit the dialog at the lengths of real names, and are
+  still drawn past them" (`tests/branchasked.test.ts`) measure it in every state of the three
+  questions, at short names, at the lengths of real ones and past them. A question that does not
+  fit with the reason passed is not asked, and the refusal says how many characters of that
+  reason fit, or that none does (`fitted`, by trying shorter starts of the reason passed), so a
+  session need not try lengths. How rows wrap depends on the words, so another reason of that
+  length may not fit: the refusal also says the length at which any reason fits, whatever its
+  words, a character outside ASCII counted as two (`anyRoom`, from the least width a line of so
+  many rows can have: with one row left for the reason that is the row's own room, and with two
+  it is 75 characters, where a sentence of ordinary words fits to about 115).
+  Where the names of the uncommitted files fit in none of those forms, the branch question and
+  the pull request question count them: the state line says how many files are not committed and
+  that the question does not show their names (true whether they are too long or hold a
+  character the dialog does not show), and the branch question's "Leave it as it is" says in one sentence
+  that winding down does not wait on this session's files, not named there, while so many or
+  fewer are uncommitted: the number of them this session wrote, which is smaller than the state
+  line's where another session's files are uncommitted there too. It names what winding down does not wait on, since beside an open
+  pull request it follows "This answer settles nothing about pull request #N", which winding
+  down does still wait on. (With the longer "does not wait on this session's uncommitted files,
+  not named here, while they stay at N or fewer", 2 of the branch question's 70 states in the
+  main folder took a reason of 36 where they take 80.) That sentence takes two rows at most and is shorter than the one that
+  points at files named above it, so how many files are uncommitted does not decide whether
+  those two questions are asked: the grid holds states of 5 and of 40 files named at the lengths real files are (9 to 56
+  characters), in a worktree and in the main folder, and at the lengths of real names each is
+  drawn with a reason of 80 characters. The cleanup question names every file and counts none,
+  since its answer lets a branch carry those files, so its room does depend on them. Measured at
+  the lengths of real names, in lines: a reason of 80 characters up to 9 such files in the main
+  folder and 8 in a worktree, where both its folder's branch and the new branch were read; up to
+  8 and 7 where the folder's branch was not; up to 5 and 4 where neither was; and with one file
+  more in each, a reason of 46 or 47. From the next file on its lines take no reason at all.
+  Before these questions were drawn in lines the tool asked one sentence naming every file, at any
+  size, and that was the one way to get such files committed while winding down. So from there
+  the question is asked in that sentence (`cleanupSentence`): "Open the branch B to commit
+  <every file> (Claude recommends "Open it": <reason>)? Winding down lets it start for these
+  files only, and finishes it like any other PR." A paragraph is held to the dialog's cut at
+  2,000 characters alone, never to rows, which is what the tool asked before; the 20 rows stand
+  for text of several lines. The sentence keeps the recommendation and its reason (R1) and says
+  what opening does; it says nothing of "Do not" (R2 in part), and it shows the files the tool
+  read and none of the state lines, neither the folder, its branch nor whether the new branch
+  could be read (R3 in part). Where the words naming the recommended answer would put the
+  sentence past the cut, the reason stands alone in the parenthesis, as it did before, and the
+  answer recommended is shown by its mark among the answers only: with a reason of 80 characters
+  that is 38 files of these names. A reason for "Do not" then stands unlabeled in a question
+  about opening, and reads as a reason to open until that mark is seen. The sentence is asked
+  only where Dan would read every
+  character of it (`lineFault`: the dialog's own check of characters and markup, a word at a
+  time, so that its limits of size hold each word and not the sentence: one word of more than
+  1,500 characters is refused, longer than any path macOS takes). The lines are judged as one text (`askFault`), in which a line
+  break is ordinary. A file's name is never why either form is refused (Dan, 2026-12-01: "Ask
+  main's sentence for odd names too"). A name `lineFault` would refuse where it stands in the
+  list (a line break, a character not seen, any space but the plain one, U+202F in the name
+  macOS gives a screenshot among them, or markup that hides text: a tag, a link, a character
+  code, between backticks or not) is shown by `shownName` in double quotes, quoted as git
+  quotes a name (`gitQuoted`, the writer beside the reader of `git status`, which reads the
+  quoted form back as the real name): a quote, a backslash and each such character behind a
+  backslash, as git's letter or the octal of its UTF-8 bytes, with `<`, `]` and `&` among
+  them, since every markup the check refuses is written with one of those three. So
+  `"notes\ndraft.md"`, `"docs/\074b>.md"` and
+  `"Screenshot 2026-12-01 at 10.48.18\342\200\257AM.png"`. Two more kinds of name are quoted,
+  as `git status` quotes them. One holds a double quote or a backslash, the two characters the
+  quoted form is written with: left as it is, a file named `"notes\ndraft.md"`, its quotes part
+  of the name, would be shown exactly as the file with a line break is, and it reads
+  `"\"notes\\ndraft.md\""`. The other has a plain space at its start or its end, or is nothing
+  else, and nobody could see where it starts or ends in a list (`"trail.md "`). The escape was chosen over a plain
+  space with a mark on the name: two files whose names differ only in the kind of space would
+  read as one, and his answer is recorded against real names. Both forms show such a name the
+  same way and say once what a name in double quotes is (in a second wording, `SPACED_NOTE`,
+  where a file's name has a space at an end, which no backslash is written for), and both are judged by the same
+  checks as before, on the text with the name quoted. A name he reads as written is shown as
+  it is. `opens` holds the real names. The quoted form is longer, and the sentence about it is
+  128 characters (183 in its second wording): with one such name among ordinary ones the lines take a reason of 80 up to 7
+  or 8 files in the main folder, and the sentence holds 35 or 36 files, where ordinary names
+  give 9 and 38. At those few counts main's raw sentence is within the cut and this one is
+  past it, and the rule of length is the one for any name: a shorter reason, then the
+  refusal. `leave_branch` and the pull request question are as they were: a file whose name
+  they cannot show is counted, and a line break in a name stands as it is. Past the cut with the reason alone (with the repository's own names: not asked from 40 files,
+  and at 39 only with a shorter reason) it is not asked, since the dialog would cut it and the record would hold
+  names he was not shown; the refusal then names `leave_branch` for the branch the folder is on,
+  where his "Leave it as it is" leaves the files uncommitted and ends the wait on them. `leave_branch` covers a
+  folder's files only by the branch the folder is on, so on a detached head, or where that
+  branch could not be read, no tool covers them: the refusal says that and that Dan can turn
+  winding down off. Nothing more is built for that case. A shorter reason that the
+  lines take is the session's to pass, so the lines, which show the state, are asked wherever
+  they can be.
+  Not built: the question reading whose branch it is, so that it could say exactly what winding
+  down then does (#4018, which also holds the pull request Dan already chose to leave closed,
+  which the question does not read before saying it is reopened and merged first); and an answer
+  that deletes a branch on this Mac and keeps it on GitHub when it has no pull request.
 - Whose uncommitted files they are (#1108). #1074 settled whose branch it is, yet every uncommitted
   file in the checkout still counted as the session's own, so in a shared primary checkout another
   session's untracked files blocked every stop until Dan answered `leave_branch`. Now the mod notes,
@@ -2344,14 +2743,41 @@ not settled by either and are waiting on Dan; until he decides, the build does t
     clipboard), and list items, numbered or bulleted, HTML or Markdown, that begin with something
     a person does at a screen (open, click, press, tap, paste, type, go to, select, choose, sign in, turn on and the
     like; never add, update or run, which lead Claude's own plans). A page is steps with two such
-    actions, or any two kinds of sign together; one sign alone is not, since a design mock has a
-    checkbox and a report may have a Copy beside a command. Measured with `signsOf` itself on
+    actions, or any two kinds of sign together; one of these signs alone is not, since a design
+    mock has a checkbox and a report may have a Copy beside a command. (One further sign is enough
+    alone since #1824, a numbered item that opens with a command: the next point.) Measured with `signsOf` itself on
     2026-10-27 over the 16 HTML pages this Mac's transcripts wrote (5 of them published) and a Regal
     edits page built from that skill's own fixture: both pages of steps for Dan (the mods live
     checks page, 14 ticks, 8 Copy signs, 6 actions; the Regal page, 2 ticks, 10 Copy signs) are
     steps, and every other page (overnight reports, an audit, an issue run, design mocks) read no
     sign at all. The sample is small, so the refusal is made cheap to answer rather than the rule
     made wider.
+  - **A numbered item that opens with a command is steps too** (#1824). A month of publishes on
+    both MacBooks was read against that rule (the counts, their scripts and every per page line are
+    on the issue). On the work MacBook it caught 8 of 33 pages of steps and none of 50 reports.
+    Most missed pages were plain numbered lists whose items open with words outside the action
+    list ("Send", "Check", "Switch"). So `signsOf` also counts the items of a numbered list whose
+    first word past any numbering is an action word or one of a wider list of commands
+    (`numberedCommands`, the list `COMMANDS` in `hooks/page.ts`), and a page with one such item is
+    steps. On the posted counts that catches 19 of the 33, none of the 50 reports and none of the
+    21 borderline pages on the work MacBook. Run over the personal MacBook's pages themselves it
+    catches the 1 page of steps, none of 36 reports and none of 3 borderline pages.
+    `tests/page-counts.ts` holds the counts and `tests/page.test.ts` holds the rule to them.
+    - **Why each part.** A numbered list alone, the rule first chosen, called 5 of the personal
+      MacBook's 36 reports steps: five versions of one requirements document with 43 numbered
+      items each. A command word alone is worse: 23 of the work MacBook's 50 reports hold a
+      bulleted item that opens with one ("Deploy", "Insert"). No report there holds a numbered
+      list, so the numbered list is what tells a report from steps, and the command word is what
+      lets a numbered list of facts through. The command has to open an item of the numbered list
+      itself: a command anywhere on the page called a comparison page steps whose numbered list
+      was its sources and whose command sat in a separate bulleted list.
+    - **Known limits.** A word is read alone, so a numbered fact whose first word is also a command
+      ("Run time was 4 hours") counts as one, and so does a numbered plan of Claude's own work
+      ("Add", "Update", "Run"). None of the 86 reports counted was caught that way. The wider list
+      judges pages only: a reply's numbered steps (`hooks/waiting.ts`) still read the action list.
+      14 of the 33 pages of steps stay missed: bulleted lists, and pages holding Copy signs and no
+      list, whose signs look like a report's. The 11 pages newly caught are versions of about four
+      documents, so the sample is still small and the refusal stays cheap to answer.
   - **What answers it**: the steps tool called in the turn without being refused (one that finds
     every step already done counts, since Claude checked), or Claude saying in any message of the
     turn "None of these steps are yours to do now." or a plain variant ("none of them", "none of
@@ -2398,6 +2824,330 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   and stop none from firing. None counts inside a quotation, after I or we in its sentence (a report
   of an edit Claude made itself, "I saved it with Cmd+S"), or after when, if, before, once and the
   like ("when you press Cmd+S", a key described rather than handed over).
+- **A slash command to type is answered only by a step that names it** (#3652). On 2026-11-25 a
+  session told Dan his next move was to start `/plan-council`, the brief in a code block near the
+  end of a long reply, while the card it pinned that turn held two other steps. He did those, the
+  card closed, and the command was forgotten. Two things let it through: no phrase knew "start
+  `/plan-council`", and any unfinished step on the card answered the prose check whatever that step
+  was. So `hooks/typed.ts` recognises a command handed over to type (an imperative to type, run,
+  start, paste, invoke, launch or kick off it, leading its sentence, its line, the words after a
+  label's colon or a clause after "so" (and, since #3865, after "then" or "and then"), with
+  "just", "when you're ready" or "after those two"
+  before it; "to do X, type"; "until you run", "you have to type", "you should now run", "needs
+  you to type", "remember to type"; "your next move is" and "your next move:"; "is yours:" then a
+  marked command; "open a new session and run"; a fenced block whose first line is the command),
+  and the turn's end is held unless an unfinished step on the card shown names the command. The
+  prose check keeps its own rule, any unfinished step, since arbitrary prose cannot be matched to
+  a step. One step gets one ask: where the only phrase the prose check finds is in the words that
+  hand the command over, or in the sentence right after them asking to be told it is done ("Tell
+  me when it is done"), the command's ask is the only one given, and a phrase anywhere else in
+  the turn keeps its own. Not counted: a command in an offer or a condition (if, could, want me,
+  later, a question), judged on the command's own clause, so an aside in brackets and what follows
+  "then" do not count against it; a standing rule ("on anything other people will read",
+  "always"); one Claude runs or ran (I, we, will before it in its sentence, except after "so",
+  after a label that speaks to Dan, and where "you" names him); "you can type"; one quoted on its
+  line or in a block quote; file text inside a code block; a list the line above it calls the
+  session's own plan or examples; a command called an example or named as a skill; a sentence
+  that speaks of a web address (endpoint, route, URL, redirect, domain); a block introduced as
+  already typed; and a path. "use" and "enter" are not among the verbs that lead a sentence: the
+  independent review of pull request 3677 found them holding a skill ("use the `/db-apply` skill"),
+  a folder and a web address, and no turn held in the count of 2026-11-27 below depended on them.
+  After "your next move is to", "begin" is read, and since #3865 "use" as well (the entry after
+  this one). A one word route with nothing said of it
+  ("Start `/login`.") cannot be told from a command and is still held, once, and the ask lets the
+  session answer in one line. The review's two lists, seventeen hand overs that passed and eleven
+  replies held that handed nothing over, are cases in `tests/typed.test.ts`, held together so a
+  fix for one cannot bring the other back. Measured on 2026-11-25 over this Mac's 122 interactive
+  sessions of the 30 days before (2,914 turns; the 7,221 headless and SDK sessions are never held):
+  43 turns handed Dan a command, 20 had it in a card call already, and 23 would be held. All 23
+  hand him a command only he can type (13 `/reload-plugins`, 5 `/compact`, 3 `/goal`, 1
+  `/plan-lite`, 1 `/winddown`); 3 say it as why something is stale ("until you run") and 2 as one of
+  two ways, and none is a mention, an explanation or Claude's own run. Of the 193 turns naming a
+  known command at all, 30 named it near a verb and were not counted. Read, all but one were an
+  offer ("you can also type"), a description ("it now tells you to run"), Claude's own run or a
+  later step ("once it installs I'll ask you to run"); the one missed hand over put the command
+  after a colon with no verb ("To run when convenient: `/reload-plugins`").
+  Counted again on 2026-11-27, after the review's fixes, over the personal MacBook's 127
+  interactive sessions of the 30 days before (3,015 turns, each counted once though a resumed
+  session's file repeats them; 7,483 headless and SDK sessions passed over): 44 turns handed Dan
+  a command and 37 would be held, 34 with no card shown and 3 beside a card of other unfinished
+  steps, which is the case of the issue (27 `/reload-plugins`, 6 `/compact`, 2 `/goal`, 1
+  `/plan-lite`, 1 `/winddown`). The 37 were read in a window around each command's first mention,
+  which need not be the words that held the turn, and judged by the builder: 30 hand Dan a command
+  only he can type now, and 7 are open to question (5 for the morning or for when he is back, 2
+  offered beside another way). The prose check as it stands holds 2 of the 37, so 35 are turns
+  sent back that were not before, a little over one a day. The recogniser as first built holds
+  the same 37 turns, so on this Mac the review's fixes moved no turn between held and not held; a
+  wording said in a turn held for another reason would not show. The count tool was then fixed to
+  read a record's text blocks joined, as the mod does, and to mark the words that held each turn,
+  and was run again the same day after the second review's fixes (3,025 turns in 128 interactive
+  sessions, counts only, no window kept): the same 37 held, the same names, none moved against the
+  recogniser as first built. The 37 is higher than the 23
+  of the first count because that count took a command as on the card whenever the session's
+  last steps call named it, finished or not; this one follows each card through its steps calls
+  and verdicts and asks for an unfinished step. By the first count's rule the same 30 days give
+  25.
+- **The typed command check's added rules only add a hold** (#3865). The second review of pull
+  request 3677 and the work MacBook's count of it listed replies read wrongly in both directions,
+  and the first two builds of this change answered both: wordings newly held, and wordings newly
+  let pass (a report, a suggestion, a choice, the session's own list, a time for later, a new
+  session offered beside the command, a next sentence putting it off). Two independent reviews of
+  pull request 3889 wrote invented replies against the passing rules. The first found the first
+  build passing 95 of the 143 hand overs main held. The second, after a round that narrowed each
+  rule to one shape, wrote 377 more, 253 of them hand overs to type now, and the narrowed build
+  passed 88 that main held, in eleven classes. Each class was a passing rule taking a word near
+  the command ("tomorrow", "or", "found", "what I will do") as said of the command when the
+  sentence said it of something else ("For tomorrow: run `/sync-config` before you shut the lid",
+  "Type `/reload-plugins` in this tab. Or open a new tab and do it there"). Whether such a word
+  is about the command is a question of meaning, which a list of wordings cannot answer, and a
+  wrong pass is the fault the check exists to stop while a wrong hold costs one exchange. Dan's
+  choice on 2026-11-28 was "Keep holds, drop passes": every rule that could turn a hold into a
+  pass was taken out, so a reply that hands a command over "for the morning", or "or start a new
+  session", is held again as on main, and the session answers the hold in one line.
+  That holds by construction. `hooks/typed.ts` keeps main's patterns and its judges line for
+  line, and a match is held when main's judge holds it or when an added rule does, never the
+  reverse. `tests/typed-main.ts` is main's check kept whole, and a test runs it beside the check
+  over the first review's 238 replies (`tests/typed-replies.ts`), 374 of the second's
+  (`tests/typed-replies-2.ts`; three that name a person or a home folder are left out) and the
+  third's 184 (`tests/typed-replies-3.ts`), failing when main holds a reply, a turn or a single
+  command that the check passes. Run on 2026-11-28: of the first set's 155 hand overs main holds
+  143 and the check 152; of the second's 251, main 205 (213 by turn) and the check 219 (227); of
+  the third's 126, main 65 and the check 106; none held on main is passed in any of the three.
+  The added rules, each a hold main does not give: an imperative after ", then" or ", and then"
+  where the words before it are not the session's own; "go ahead and run"; "you'll have to run";
+  "use" after "your next step is to", with a closed list of system folders (`/tmp`, `/usr`)
+  never a command; "before anything else", which is no standing rule; a command beside a web
+  word that names something built for web addresses ("the new URL guard"); a code block judged
+  by the sentence that introduces it and not the one before it on the line ("You ran the first
+  half. Paste the second:"); a list under a line saying what the session needs ("I need two
+  things:"); and whatever follows a code block that is never closed, which hides nothing. Four
+  of those are loosened readings of a sentence ("anything else", the web word, the list under
+  "I need", the words after a block never closed), and they are asked only of a reply that
+  carries one of those four signs, and only about words main's judge has let pass. The rest need
+  no sign. The three added wordings are read in any reply. The reading of a code block by its
+  introducing sentence is asked of any block main lets pass whose lead in line holds an earlier
+  sentence, or a web word naming something built for web addresses.
+  A report back keeps its own ask wherever main gives one ("Tell me when the panel has finished"
+  after a pasted block). The words taken out before the second ask are the ones main takes out,
+  and an added rule's sentence or block goes with them only for a command main names nowhere in
+  that reply, which the ask about that command already covers. So where the check names no
+  command main does not, the words left are main's and so is the second ask: the third review
+  of pull request 3889 found five replies where an added wording repeated a command main had
+  already named and took another step out with its sentence ("Type `/compact` now. You need to
+  click **Allow** on the prompt, then type `/compact` once more."), and the click keeps its ask
+  now. Two things differ from main there. A code block never closed takes out its own paragraph
+  and not the rest of the reply, which leaves more to be asked about. And the words left are
+  worked out one message of a turn at a time, so a command main names in one message and an
+  added wording repeats in another still loses that other sentence.
+  The cost is holds on replies that hand nothing over to type now, each one exchange. Main's are
+  back: a report ("The README says you should run"), a suggestion ("I think you should run"), a
+  choice ("The call is yours: `/plan-lite` is lighter and `/plan-council` goes deeper"), the
+  session's own list under a label that speaks to Dan, a command for the morning or beside a new
+  session. Of the first review's 72 replies that hand nothing over the check holds 19 where main
+  holds 15, and all 11 of its replies for later, as main does. Of the second review's 85 it holds
+  36 where main holds 20, and 35 of its 38 for later or beside another way, as main does. The 16
+  new ones are a described routine or the session's own plan after ", then" (7), "you will have
+  to" in a description (2), file text after a fence never closed (1), "anything else" in a
+  standing rule (1), a web route beside a guard word (1), "go ahead and" in a notice described
+  (1), and a block whose offer, past or example sits in the sentence before its lead in (3).
+  Left as built, each pinned by a test named for what it does today, and put to Dan: a project
+  folder of one word after "your next step is to use" is held; a loose time ("at your
+  convenience", "before the next build") is held as now; the session's own plan under a label
+  that names nobody ("Next: run `/code-review` on the diff, then merge.") or said as imperatives
+  joined by ", then" ("Rebase first, then run `/code-review`, then merge.") is held, since "To
+  plan it: type `/plan-lite`" has the same shape and is a hand over. Of two commands under one
+  verb only the first is read ("Run `/sync-config` tomorrow and `/compact` now"): the turn is
+  held, and the ask names the first. Three of the first review's hand overs are missed, as on
+  main: "anything new" read as a standing rule, a block fenced with tildes, and "later is too
+  late" read as an offer. So are 24 of the second review's 253, in wordings main never read: a
+  passive, a request put as a question, a hand over with no verb, a reason clause before the
+  verb, "Hit", "Enter", "Do run".
+  The time the check takes is part of what it holds: a hook that never yields is stopped after
+  about six seconds and the turn ends unheld. The second review timed 52 shapes of 40,000
+  characters and found the narrowed build taking 4.4 to 5.6 seconds on ", then so" repeated,
+  against 16 ms on main: the words that may lead an imperative ran on from every comma. The
+  added pattern counts those words, twelve at most, and the three added wordings are read only
+  in a sentence that starts and ends within 1,000 characters of them, since each is judged from
+  its sentence's start. Timed on 2026-11-28 on the same 52 shapes, at loads of 11 to 15: no
+  shape main reads in under a second takes a second (the largest are 335 and 198 ms after a
+  fence never closed, against 105 and 54 on main), and the five main takes about a second or
+  more on take 0.99 to 1.02 times main's, its own ", so then" among them at 4.7 seconds, which
+  this change leaves as it is. A case times 40,000 characters of each such shape against plain words
+  of the same length in the same run.
+  The third review of pull request 3889 timed 52 more shapes and found two over that bar. A run
+  of spaces cost 1.6 to 2.3 times main: the pattern for ", then" and "go ahead and" looked behind
+  over the white space from every space of the run, as main's own patterns do (#3891), and on a
+  hand over followed by 8,000 spaces the hook's two calls took 7.9 seconds against main's 3.4,
+  past the six second stop. A run of open brackets was read a second time by the added judge,
+  and after a fence never closed it was read where main reads nothing (about a second against
+  13 ms). The pattern now asks for a word character before it looks behind, the added judge
+  reads a run of brackets or of spaces once, and a wording that repeats a command inside the
+  sentence already held for it is not judged again. Timed on 2026-11-28 at a load of about 10,
+  least of three runs with main, the head before and the check turn about, over 129 shapes (the
+  two reviews' 104 and 25 more): 8,000 spaces after a hand over take 7,135 ms against main's
+  6,907, the hook's two calls on a hand over, 8,000 spaces and a sentence 3,640 against 3,681,
+  open brackets after a sign 968 against 973, and open brackets after a fence never closed 13
+  against 12. None of the reviews' 104 is over the bar (over a second where main is under one,
+  or over 1.2 times a main of a second or more). Two of the other 25 are, as they were before
+  this round: after a fence never closed, one sentence of 40,000 characters that hands over a
+  different command each time takes 1.25 and 1.27 times a main of 2.3 and 1.9 seconds, because
+  the added judge reads the sentence once for every command where main stops at the fence.
+  Keeping per sentence what does not depend on the wording was tried on a scratch copy the same
+  day and gave 1.22 and 1.23 (at a load near 280, the check as built reading 1.25 and 1.28
+  beside it), so it was not built: clearing the bar there means an added judge that no longer
+  follows main's line for line. Four cases time the check against the frozen copy of main's, in
+  the same run, on a run of spaces, a run of open brackets, a run of asides, and one command
+  handed over 1,300 times in a sentence.
+  The notice Claude Code writes itself when the account is out of usage needed no change. Claude
+  Code runs its StopFailure hooks there in place of Stop (its own text for that event: "Fires
+  instead of Stop when an API error (rate limit, auth failure, etc.) ended the turn"), and of the
+  45 turns that ended in such a notice in the personal MacBook's 30 days to 2026-11-28 none is
+  followed by a record of stop hooks having run, against 1,659 of 3,089 other turn ends. The
+  earlier counts held those turns only because a count reads the record; the count sets them
+  apart now.
+  Counted on 2026-11-28 over the personal MacBook's 135 interactive sessions of the 30 days
+  before (3,158 turns; the 45 ending in Claude Code's own notice set apart, neither check holding
+  any of them; 3,113 judged): 39 held by both the check as it was and the check as it is, none
+  newly held and none newly passed. The first build passed 6 of the turns main held and the
+  narrowed build 3 (1 handing the command over for when Dan is back, 2 offering it beside a new
+  session); all are held again. No turn of those 30 days used one of the added wordings in a
+  reply main let pass, so on this Mac the change moves no turn in either direction.
+- **A call the permission check refused is answered by a step pinned after it, or by one line**
+  (#3842). On 2026-11-27 the permission check refused a call that set a row of Dan's to do list.
+  The session rightly did not send it again, then told him in eight replies that the row was his
+  to set, and pinned nothing: none of its five wordings was a phrase the check read, and nothing
+  tied a refused call to the card. Dan's answer that day was "Both". So the turn's end now judges
+  the refused call itself, whatever the reply says, and the two of the five wordings that caught
+  steps when counted are phrases as well.
+  The refusal is read from Claude Code's own session record, which the check already reads for the
+  turn (`hooks/turn.ts`): the record of a refused call carries `toolDenialKind`, and only
+  `automode-blocked`, the permission check's verdict, counts. `automode-unavailable` is the check
+  giving no verdict, which is sent once more by rule and leaves Dan nothing; `permission-rule` is a
+  hook's or a rule's refusal, which at 1,938 in the 30 days below cannot be held for, so a step
+  one leaves is left to the wording check (what each said in its place was not measured);
+  `user-rejected` is a prompt Dan declined himself. Measured on 2026-11-27 over the main conversations' records of 30 days on the
+  personal MacBook (Claude Code 2.1.311 to 2.1.332): 22 `automode-blocked` (Bash 20, Agent 1,
+  SendMessage 1, each result beginning with the check's own "denied" sentence), 93
+  `automode-unavailable`, 1,938 `permission-rule`, 65 `user-rejected`, 12 cancelled or
+  interrupted; 10 more `automode-blocked` sat in subagents' own records, which the main session's
+  check never reads. A turn holding one, with no call of the `steps` tool after it, is blocked
+  once and told both ways out: pin what the refusal left for Dan, or say "Nothing from the refusal
+  is yours to do." The line the check already read, "None of these steps are yours to do now.",
+  answers it as well, as it answers every ask of this check. A card pinned before the refusal
+  holds some other step and does not answer it, and neither does a step a subagent pinned.
+  The block begins with its own mark (`REFUSED_MARK`), so a turn holding it is never blocked by
+  this mod again, and a turn that could not be read names no refusal. Not built: a hook on
+  `classic.PermissionDenied`. A mod's hook there needs a line on two lists of exceptions
+  (`tools/sec-default-bypassed-hooks.tsv` and the exempt list of `tests/test-sleep-silence.sh`),
+  and what that event says of no verdict is the words "Classifier unavailable" (614 of the 619
+  refusals scope modes noted overnight on this Mac by 2026-11-27), read by scope modes alone. No
+  MCP tool was among the 22, and the refused call of 2026-11-27 was one, on the work MacBook, so
+  whether its record carries the kind is what that Mac's count shows.
+  Counted with the check's own reader and matcher (`tools/steps-phrase-count.ts`, which prints
+  counts and never a message's text) on 2026-11-27 over the personal MacBook's 7,594 session
+  records of 30 days, 10,491 turns: 19 turns held a call the permission check refused, 3 were
+  answered by a call of the `steps` tool by the turn's end, and 16 were not. The count judges a
+  turn once, at its end, and the check at every turn end inside it, so a step pinned only after a
+  first turn end was held first: between 16 and 19 turns would be held, once each, about one every
+  two days. Read one by one, 2 of the 16 left Dan a step no card held and said so in prose, 1 more
+  probably did, 9 left him nothing and would be answered by the one line, and 4 could not be told
+  from the turn. A hold costs Dan more than Claude's one line, since a Stop hook's block is printed
+  to him as well. As first built the hold for a refusal alone was 127 words (644 characters), and
+  1,836 characters when a typed command, a prose step and two refusals were asked about together
+  (measured in the review of pull request 3854, 2026-11-27).
+  The work MacBook's count, 2026-11-27, at `d768c69e67` over 16,643 session records of 30 days,
+  24,148 turns: a refused call in 102 turns, 23 answered by a call of the `steps` tool by the
+  turn's end and 79 not, so between 78 and 102 held. The 79 were read one by one there, each given
+  one label from a fixed list: 7 left Dan a step, and in all 7 the reply said so in prose with no
+  card; 70 left him nothing (in 56 the session did it another allowed way, in 14 it gave it up or
+  it was not needed); 2 could not be told. 118 refused calls carried the kind, 25 of them calls of
+  an MCP tool, and the cross check found 118 results by the sentence with none unread, so a
+  refused MCP call is read like any other. Dan's decision on those figures, 2026-11-27: "Merge
+  with a shorter hold". The check stays, since it catches every one of the 7, and the hold's words
+  for a refusal alone were cut to 41 (229 characters): what happened, that a refusal is final, and
+  both ways out. How a step is written, and that pinning replaces the card, are left to the
+  `steps` tool's own description, which says both.
+  The kind is a field Claude Code does not document, and the reader finds it by its exact text, so
+  a release that renamed or respaced it would stop the hold with nothing said. The count's last
+  line therefore finds refused calls a second way, by the "denied" sentence their result begins
+  with, and says both directions. On the personal MacBook on 2026-11-27 (7,779 session records of
+  30 days, 10,688 turns): 20 such results, 0 of them not read by the check, and of the 20 refused
+  calls the check read, 0 whose result begins otherwise. It takes a record kept under two project
+  folders once; the 22 above was counted over every folder, and whether its two extra are such
+  copies was not checked.
+  What that check could not see (#3860, found by the review of pull request 3854). Four misses,
+  each of which left the turn end quiet, are closed in the reader (`hooks/turn.ts`). A refused
+  call's record over 65,536 bytes was cut down like any tool result; it is now cut down to its top
+  level fields by a scan that steps over strings and nested values, so the kind is still read from
+  the record itself and a record that only holds the words nested inside it is not taken for one.
+  A refusal further back than the 4 MB window was never read; when the window holds no record of
+  another prompt, perl now walks back from the window's start a chunk at a time, printing each user
+  record cut down, each refusal and each `steps` call, and none of Claude's texts, until it meets
+  the turn's first record. The walk has three limits: 400 MB, 1.2 seconds (under the 2 seconds its
+  caller stops it at) and what it prints (`OUT_BYTES`: 3,000,000 bytes together with the window's
+  records, which are counted first and always printed). The third is there because the engine
+  keeps only the first 4,194,304 bytes a process prints, and an answer cut there is unreadable as
+  a whole: a line for each of about 30,000 tool results before the window would pass it, and the
+  turn's last words, which the window holds, would go unread with it. At any of the three the
+  reader answers with what it read and a line saying it stopped and at which, and the log says
+  so; a turn read that way, or a read that did not finish at all, is told to the turn end
+  (`UNREAD_MARK`) with two ways out: pin what a refusal left, or say "No refused call left you
+  anything to do.", a line that stays true when no call was refused (the refusal hold's own line
+  answers it too, and this line answers that hold). A step pinned in the part that was read
+  settles it as well. A turn read part of the way is told once, and a second time only when the
+  record of the first telling is itself further back than the reader got. A read that did not
+  finish cannot look for that record, so it is told once per chain of turn ends
+  (`stop_hook_active`), which can be more than once a turn. A stretch never read and a clean turn
+  no longer look alike.
+  A transcript perl names as one it could not open still asks nothing, as before. The engine's
+  types say the call is rejected when perl cannot start or is still running at its time limit
+  (read from the types, not seen in a live session: the test engine runs no process), and that
+  counts as a read that did not finish. So does every exit that is not 0 except perl's failure to
+  open the transcript. That reason alone begins with the bare path (`<path>: No such file or
+  directory`); a failure once perl is reading begins `reading <path>:` and counts as unfinished
+  like the rest.
+  A refusal after this mod's own hold in the same turn was never asked
+  about, since a turn is held once; it is now asked about once more, and only what Claude wrote
+  after it can answer it, so the line said for the first refusal does not answer the second, and
+  the hold counts only the refusals no later line answers. The walk prints none of Claude's
+  texts, so the line said unasked right after a refusal and then followed by more than 4 MB of
+  work is not read: that turn's end still holds, once, for a refusal already answered. Each
+  further hold needs a call refused since the last, so it cannot loop. A `steps` call that failed
+  counted as answering; the reader now prints each tool result's call id and whether it is an
+  error, and a call whose result is an error answers nothing. Shapes measured on 2026-11-28 over
+  the main conversations' records of 30 days on the personal MacBook (8,528 records): no user
+  record held more than one tool result (0 of 69,470), every refused or denied call's result
+  carried `is_error` and its call's id (2,320 of 2,320), every `steps` call was a block of its own
+  carrying its id after the message's (223 of 223), none of the 223 failed, and none of the 22
+  refusal records was over 65,536 bytes. Left as it is, for Dan to decide: a prompt typed while a
+  turn runs is written under the running prompt's id (98 such prompts in those 30 days), so the
+  reader starts no new turn at it.
+  A phrase stays only if what it catches are steps for Dan, so the five wordings were counted twice
+  that day: as first written, and again (7,603 records, 10,501 turns) after two were narrowed to
+  leave out what they had wrongly caught. Counts are turns, and "newly held" is the most it could
+  be, since the card as it stood is not in the record:
+
+  | Wording | First: said in, newly held | What those turns were | Then: said in, newly held | Read by the check |
+  |---|---|---|---|---|
+  | "step left for you" | 3, 1 | 1 said no step was left, 1 was an issue's title, 1 a step for Dan already on the card | 1, 0 (narrowed to a step counted or singled out) | yes, as "One step left for you", "The one step left for you" |
+  | "the one only you can do" | 2, 2 | both steps for Dan (an app only he can quit and reopen, a command only he can type) | 2, 2 | yes |
+  | "Still yours:" | 1, 1 | two open questions, no step | 0, 0 (narrowed to where a step follows it) | no: it caught no step |
+  | "needs you to set" | 0, 0 | never said | 0, 0 | no: never said |
+  | "because my (call) was refused by the permission check" | 0, 0 | never said | 0, 0 | no: never said |
+
+  The three not read were all said on the work MacBook in the replies of 2026-11-27, which this
+  count cannot see. The turn a call is refused in is held for the refusal whatever its words, and
+  those replies also said "One step left for you", which is read. Counted on the work MacBook the
+  same day (16,650 session records, 24,159 turns, at the commit that reads all five): each of the
+  three was said in 1 turn, all three in that one session, so Dan's decision was "Leave all three
+  out" (2026-11-27). The two that are read, counted there at `d768c69e67`: "step left for you"
+  said in 12 turns and newly held in 1, "the one only you can do" said in 10 and newly held in 2,
+  and all 3 were steps for Dan. "the one thing only you can do" also fires when the thing is a
+  decision, which the older phrases leave out; every turn it caught on either Mac was a step (2 on
+  each), and Dan's decision was "Leave it as it is" (2026-11-27).
+
+  "Set" did not join the words that begin a numbered step (Dan, 2026-11-27): it also leads
+  Claude's own plans, and the same list decides what a page of steps is.
 - **Waiting on you** (#863). While the open step is Dan's to do, the card's heading line reads
   "<heading>  waiting on you", the words dim after the amber heading; once its Done is sent the
   step waits on Claude, the step line says "sent", and the words go until the next step opens. On
@@ -2864,8 +3614,9 @@ mod-kit's reader gives such a word as the one name it spells and marks it `unexp
 `handedToUnknown` dropped the mark, so the guard read the parenthesis and its bar as a group and
 the `$(` as a command's output, and held the word as a name that may be any screen file. The mark
 is now kept, and `patternMayBeLook(word, asWritten)` reads such a word as the characters it spells,
-its groups as each name they can spell, as any other word is. Only a word inside a script's own
-text is read so: the same word typed whole on a command line is judged as before, and a word that
+its groups as each name they can spell, as any other word is. That change read only a word inside
+a script's own text so (the same word typed whole on a command line is read by the mark since
+#3620, below), and a word that
 spells a screen file, one handed over beside it, or a suite that writes a stylesheet, is still
 held. This makes the guard hold less. Counted the same day over the personal MacBook's records
 (one run, 2026-11-25: 70,279 shell calls from 2026-10-24 to 2026-11-25, 63,186 distinct; 9,052
@@ -2879,6 +3630,87 @@ guard reads the same with the change and passed before too. No call passed befor
 now. Still held: a suite whose helper is handed a fixture file's name and writes it under the
 suite's own work folder (test-lessons-advisory.sh, test-pr-review.sh), 4 calls, which needs the
 shared rule for a temporary folder to vouch for that folder, and it does not on the real suites.
+
+**The same word typed whole on a command line (#3620), built 2026-11-26 for the design round
+guard.** #3602 left one case held on purpose: the same marked word typed whole, as in
+`mystery "x \$(a | b) y"`, which the guard still read as a group and a command's output. The
+target a command line gives a run already carried the reader's mark; `judged` now reads it there
+too, whichever run is handed the word (a program the reader does not know, a script file, a tool).
+Two things are stricter typed whole than in a script's text. A word that names a look changing
+file anywhere in its text (`mentionedLookFiles`) is judged as before and so held: a program that
+runs what it is handed as a command (a remote shell, a helper that evaluates its argument) would
+write that file, and `mystery "cp x app/page.css; echo y/\$(a|b)"` was held only by the old
+reading. And only the reader's own `true` is the mark, here and in `handedToUnknown`: a word with
+no mark, or with any other value in its place, is judged as one the shell may fill in. Still held,
+each with a test: a word whose last part spells a screen file, a screen file beside the word, and
+a script file or tool handed a substitution that really runs. Not changed, and passed before as
+now: a program the reader does not know handed a substitution that really runs, which the reader
+cannot place. This makes the guard hold less. What it newly passes is a text that names no screen
+file; the same text with no bar inside its parenthesis (`mystery "x \$(a) y"`) passed before.
+Counted on the personal MacBook (one run of each stage, 2026-11-26: 8,381 record files, 76,866
+shell calls from 2026-10-26 to 2026-11-26, 68,898 distinct by folder and command), every rule
+asked of the guard's own modules. 96 distinct calls hand a run a marked word, 33 of them one
+holding a `$(` or a backtick, and 3 (3 calls, all agents', 2026-11-14 and 2026-11-25) hold a word
+the change reads differently: each hands a script file a finding or a command as text, none a
+program the reader does not know and none a tool. No word read as no screen file before is held
+now, and no recorded word is kept held only by the rule for a name anywhere in the text. The 33
+were then judged whole by the guard at the base and with the change, in the test file's stand-in
+world: none changes verdict (30 pass both ways, the 3 with a moved word among them; 3 are held
+both ways as could not check). Twelve planted controls went through the same judging and read as
+required: three that must move (held, then passed), four that change or sit beside a screen file
+(held both ways), a script file handed a live substitution (held both ways), and four that pass
+both ways. Not established: the work MacBook's records, and any call older than 2026-10-26.
+
+**A word a helper names through an operator, and a loop's word inside a substitution (#3602), for
+the design round guard: both still held, and what freeing them has to show.** Two suites of this
+repository are held for text that writes nothing. `tools/test-lessons-core-rerank.sh` hands its
+helper a page's name, and the helper prints `${3:0:1500}`: `calledWith` writes out only `$1`,
+`${1}`, `$@` and `$*`, so the body is not read and the call is judged as a program the reader does
+not know. `payload/skills/disk-full/test-disk-full-skill.sh` loops over command lines and looks
+for each with a quiet grep inside a command substitution that also prints quoted text holding a
+space. mod-kit's write reader (`eachOf`) writes the loop's word in place inside the substitution
+and gives each piece of a word holding a space as a name of its own, and the guard holds those
+names. The same loop with no quoted text in the substitution
+(`check "$(grep -q "$want" notes.txt && echo ok)"`) is not held.
+Neither is freed by a rule on the body's own words, because such a rule is not true of every
+script. A piece that stands in a command that only prints it can still be the cause of a write
+to a screen file, so a reading that writes a piece out has to hold each of these:
+- a piece as the flag, the operand or the subcommand of a command the write reader knows as a
+  reader (`sed "${2:0:2}" s/a/b/ app/*` handed `-i`, `sort "${2%X}"` handed `-oapp/page.tsxX`,
+  and the same with find, awk, git, curl and dd);
+- a printed piece that reaches a writer: inside the body (a group or a subshell that is piped, a
+  process substitution, a file the body then runs), where the helper is called (the call piped,
+  inside a substitution, sent to a file that is then run, or made by a function that is itself
+  piped), through a function of the script named `echo`, or in the command that runs the script
+  (`bash suite.sh | xargs touch`);
+- a default's or an alternative's own text, given because the shell makes none or several of a
+  word of the call (`"$@"`, a bare variable, a pattern, braces, an array, a substitution);
+- a default or a usage check that gives the call's word, where that word is a flag, a program or
+  one part of a name (`sed "${2:-x}"` handed `-i`).
+A name the reader makes inside a substitution cannot be dropped either: a loop word holding a
+space, which the substitution prints, reaches the program it is handed to
+(`mystery $(echo $pair)`, `fix "$(echo "$spec" | cut -d' ' -f2)"`), and a helper can make a name
+of the text the substitution prints.
+A reading that frees the two suites has to show three things of every script it frees: that the
+helper's commands can do no more than print or compare; that `echo` and `printf` are the shell's
+own, which means reading every file the script reads in (both suites read in
+`payload/hooks/lib/suite-deadline.sh` from outside their own folder, which `readInFile` does not
+read); and where what is printed goes, in the body, at each call, in the script and in the command
+that runs it. Every script named above is a test in `tests/suite-text.test.ts` that is held, and
+the two suites' own lines stand beside them, held too. A change that frees the suites turns those
+two into runs that pass unasked and leaves the rest held.
+Not covered either, and still held: a helper that keeps what it was handed in a local variable and writes
+a file of that name under a folder the suite made with mktemp (`make_repo` in
+test-lessons-advisory.sh), which needs the body's variables followed and the folder shown to be a
+temporary one; and the values of an array assignment (`never=( "$home/x/App.swift" )`), which
+mod-kit's pipeline gives as commands of their own, so a value with a space in it is read as a
+program handed a file. Reading an array's values as no commands is a change to mod-kit's write
+reader, which every guard that reads writes shares, and two calls that do change a screen file
+are held today through that reading: an array holding a command that is run afterwards
+(`cmd=( prettier --write app/page.tsx ); "${cmd[@]}"`) and an array of names handed to a program
+the reader does not know (`files=( notes.txt app/page.tsx ); mystery "${files[@]}"`). The guard
+gives the array's own line as its reason for both, as it does for an array nothing uses. A fix
+has to go on holding the two, and `tests/suite-text.test.ts` holds a test for them.
 
 **The count behind #3323, the rule for a command as typed** (the personal MacBook's records, 35 days
 to 2026-11-21, 51,590 shell calls when it was taken): with the built rule 16 past calls are newly held by the two guards it was
@@ -2998,6 +3830,11 @@ ones marked open are the builder's choice, waiting on Dan.
   both names is listed once, as its newest card, still carrying any message an older card under
   the other name owes, pinned from that card so Mark sent finds it (#720). When GitHub cannot be
   asked it lists what is kept under the remote's name and says the rest may be missing.
+- **An announcement owed is kept beside the cards, not among them** (#3667): an announce merge's
+  owed Slack draft is kept in the same store under keys of its own per pull request
+  (`announce:`, `announce-out:`, `announce-done:`), outside the newest 50, so cards piling up
+  never drop it. The README section "An approved announcement is owed as a Slack draft until it is
+  settled (#3667)" holds the rules.
 - **The card is mod-kit's boxed card** (`$.modkit.card`, #663), since only mod-kit draws a result
   row: the state word leads the bold title in its colour (green `success`, grey, amber `warning`),
   then why live could not be confirmed, what changed, "See it:" and the link, and the numbered
@@ -3060,7 +3897,8 @@ and the band question is removed rather than kept beside it (L29). Three defects
 
 - **The write is refused at once, never held open.** A tool call hook that waits on Dan is cut at
   its 10 second budget and the engine then runs the write as if the hook were absent (measured with
-  `claude plugin test` on 2026-10-04), so holding the call would fail open. A hook that cannot
+  `claude plugin test` on 2026-10-04, and live for a hook with no `.catch` on 2026-11-25 on 2.1.332,
+  #3627, standing rule 4), so holding the call would fail open. A hook that cannot
   finish refuses the write, and so does one that cannot read Dan's answer.
 - **For good asks Claude to send the call again** (#738, built 2026-10-05). Until then For good
   replayed the call itself, and in auto mode, Dan's `defaultMode`, it never saved: the classifier
@@ -3375,10 +4213,13 @@ and the band question is removed rather than kept beside it (L29). Three defects
   line once its markdown is drawn, in bold, in a list or in a quote, is refused in the question
   and in the entry (`readsAsShort`). Counted 2026-11-20 in the transcripts this Mac kept: 2 Edits
   of the lessons file were ever approved For good, both adding a whole lesson entry, which is the
-  route now closed. Left as they were and filed as #3343: a write that touches no entry (a section
+  route now closed. Left as they were by this change: a write that touches no entry (a section
   heading, an entry taken out whole, text above the first section) and a checkout's
-  `payload/LESSONS.md`, which the lesson picker does not cover. A shell command that writes the
-  lessons file was filed there with them and has since been built, below.
+  `payload/LESSONS.md`, which the lesson picker does not cover. Both went to #3343 with a shell
+  command that writes the lessons file. That command was built first, below, and #3343 closed on
+  2026-11-27 with a guard on the merge (pull request 3580): a pull request that adds, changes,
+  removes or moves an entry in a checkout's lessons file is held until Dan has answered for it.
+  A section heading and text above the first section are not asked about there either.
   Not built, and Dan's to decide (#3320's open questions): deriving the SHORT line from the rule
   by a fixed rule, so that nothing is free to differ; and reading the 737 SHORT lines already in
   the file against their rules once, since none was ever shown.
@@ -4981,10 +5822,11 @@ whatever the number said.
   a run of short options) hold the command, with how to write it. A commit with no such parent is
   one git cannot answer for, and is held.
 - Known limits. A session's own environment may already carry `GIT_DIR` or `GIT_WORK_TREE` before
-  any command is typed, which no reader sees. Scope modes places a git command by `-C` alone and
-  is unchanged here. The collision guard did too until #3398 (below), which has it ask about every
-  checkout the command acts on. The shared reader kept only the last `-C`, while git reads each
-  from the one before it, and #3398 added the folder a chain of them leads to.
+  any command is typed, which no reader sees. Scope modes placed a git command by `-C` alone and
+  was unchanged here; since the scope modes part of #3398 (below) it places one by every naming
+  the reader hands on. The collision guard did too until #3398 (below), which has it ask about
+  every checkout the command acts on. The shared reader kept only the last `-C`, while git reads
+  each from the one before it, and #3398 added the folder a chain of them leads to.
 
 ### What #3398 changed: the folder more than one -C leads to, 2026-11-22
 
@@ -5008,9 +5850,9 @@ placed `git -C /a -C b merge y`, which runs in `/a/b`, in `<the folder it runs i
 - `dir` is unchanged: the last `-C` as written. A mod that places a git command by `dir` judges
   exactly the calls it judged before, so nothing held under the old reading passes because the
   reader moved. A mod moves to `chained` in its own change, and decides there whether it goes on
-  judging `dir` too. The collision guard is the first (below). The design round guard, the write
-  reader's placing of what git itself writes, and scope modes still place a chained command by
-  `dir`.
+  judging `dir` too. The collision guard was the first and scope modes the second (both below).
+  The design round guard and the write reader's placing of what git itself writes still place a
+  chained command by `dir`.
 - Where the chain cannot be worked out, `chained` is null, the mark `pipeline` gives the folder of
   a command behind a `cd` it cannot follow, and never a guess. That is a value the shell fills in
   after another `-C` (`-C /a -C "$B"`: absolute or relative, which only the shell knows), a folder
@@ -5132,6 +5974,61 @@ main` each ran unjudged beside a session at work in `/other`.
   A session's own environment carrying either variable before any command is typed is seen by
   no reader.
 
+Scope modes placed a git command by the last `-C` alone, in seven places, each in its own words:
+the merge and deploy rules, sleep mode's rule for a checkout or a switch, the reading a command
+carries, the three notes kept for winding down (the branch a commit lands on, the files a patch
+changes, the files a stash gives back) and winding down's agreed cleanup branch, which placed
+the start nowhere. So `GIT_DIR=/other/.git git push` was judged by the branch of the folder it
+was typed in, a checkout naming a primary checkout by `--git-dir` ran overnight from a linked
+worktree, and a commit into another repository made this session's branch its own to finish.
+Since the scope modes part of #3398 (2026-11-24):
+
+- One file, `scope-modes/hooks/gitplace.ts`, says where a git command acts, from the reading
+  `$.modkit.git` hands on, and every rule in the mod asks it. `readCommands` hands the reader
+  the settings in front of the command and carries the whole reading (`dir`, `chained`, `gitDir`,
+  `workTree`). It first asks the reader about a line whose answer is known, and a mod-kit loaded
+  before it could say all of that throws, which every rule judging a call refuses on. The patch
+  note, which asks the reader for itself, asks the same line.
+- A repository or working folder named apart (`--git-dir`, `--work-tree`, `GIT_DIR`,
+  `GIT_WORK_TREE`, or one of those variables or `GIT_COMMON_DIR` named anywhere else in the
+  call, by one predicate, `gitEnvNamed`) is one that cannot be told, everywhere in the mod. That
+  predicate reads the words of `echo`, `printf`, `grep` and `rg`, and the value of a commit's
+  `-m`, as plain data: a commit message or a searched pattern quoting `GIT_DIR=` names nothing,
+  but only where nothing in the call could carry the text on (no `$` or backtick, `eval` or
+  `source`, redirect, pipe, `xargs`, function or command the reader cannot read). Anywhere else
+  the text is believed, as before. The merge and deploy rules close on it, and on any word before
+  the subcommand that only spells `--git-dir` or `--work-tree` (`gitSpellsNaming`, kept beside
+  the reading because main's rule closed on those words), sleep mode refuses the checkout, the
+  three notes note nothing and each says so (the branch, patch and stash notes, one line a call)
+  and the cleanup branch is refused. It is not followed by asking
+  git, as the collision guard follows it: a mod shares code only through mod-kit, and
+  `whereGit` and `namedFolder` live in the collision guard.
+- A chain of `-C` is followed by the three notes, to the folder `chained` gives. Sleep mode asks
+  about that folder and about the last `-C` alone, as before, and either refusing refuses, so
+  nothing refused under the old reading passes. The merge and deploy rules still take more than
+  one `-C` for a repository that cannot be told, exactly as before: placing it where the chain
+  leads is the right reading and a loosening, left for Dan in the pull request.
+- The branch note places each commit, and each push naming no branch, by its own reading. Until
+  then the first git command in the call that named a place answered for them all, so a read of
+  this checkout in front of a commit into a repository named apart still made this checkout's
+  branch the session's own.
+- The agreed cleanup branch starts only where `dirsOf` and `$.modkit.workingTree` say the command
+  acts on the checkout Dan agreed to it for. Anywhere else it is refused, with where it would
+  have started, and his answer is kept.
+- Counted on the personal MacBook on 2026-11-24, each rule asked of the mod's own modules from
+  the base and from the change, over 66,149 recorded Bash calls dated 2026-10-25 to 2026-11-24:
+  of 19,293 git commands in 14,867 calls, 19,292 are placed the same, 1 is judged more (a diff
+  in a call naming a git variable, now one that cannot be told, with no verdict moved) and none
+  is judged less. Every call is judged the same by the merge and deploy rules and by sleep
+  mode under each stand in for the disk and the night's lists, and every note reads the same
+  folder. No recorded git command has more than one `-C` or names its repository apart. The
+  count's controls plant one command of each direction, and it stops if one is not reported.
+- Not covered: a working folder named by a configuration key on the command line
+  (`-c core.worktree=`), which the reader does not hand on; a gh command under `GIT_DIR`,
+  still placed by the folder it runs in; `GIT_INDEX_FILE` and `GIT_NAMESPACE`, read by no
+  rule; and a session whose own environment carries one of the variables before any command
+  is typed.
+
 ### What #3280 changed: a file put back exactly as the default branch holds it, 2026-11-21
 
 On 2026-11-19 a builder set its edit to a mod's `.tsx` hook file aside and ran
@@ -5250,6 +6147,61 @@ whose commands after the restore provably run once it has finished.
   a file, then that file searched for `"(fail)"` and cut. None is newly held. The count is an
   upper bound, since it cannot ask git what a past checkout held.
 
+### A read of mod-kit left unanswered is asked once more (#3673, built 2026-11-28)
+
+Claude Code cuts a call to another mod's noun off at 10 seconds (standing rule 4), in the words
+"did not answer within 10000ms". The guard asks mod-kit six reads while it judges a call: the walk
+for the checkout a file is in, the command reader, the write reader, the git reader, the branch
+reader and the repository's name.
+
+- **The count.** In the personal MacBook's session records of the 31 days to 2026-11-28 the guard
+  held 29 calls because it could not check them. 22 were Claude Code stopping the hooks worker at
+  a missed heartbeat, the last on 2026-11-25. 6 were one of those reads left unanswered: 4 the
+  walk, 1 the command reader, 1 the write reader, every one from a subagent. 1 was a walk failing
+  in other words. Of the 6, 4 were sent again unchanged and all 4 went through.
+- **What an unanswered walk looked like.** The guard held it as a look changing file whose issue
+  or branch it could not tell, told Claude to check out the issue's branch, and drew Dan a card.
+  None of that was true of a file the walk would have found in no checkout, such as one in the
+  session's scratchpad. That wording has no "could not check this call" in it, so the counts on
+  this issue before 2026-11-28 could not see those 5 calls.
+- **The change.** A read is asked a second time when its first ask got no answer, through
+  mod-kit's one copy (`hooks/reask.ts`, which the collision guard now asks through too), and the
+  call is judged on the second answer by the same rules.
+- **One call, one second ask.** A call asks several of the six reads, and each second ask can wait
+  as long as the first. So a call has one second ask in all (`secondAsk`, made where a hook starts
+  on the call and handed to every read of it; the collision guard's calls have the same). The
+  first read of a call left unanswered takes it. A later read of that call left unanswered is not
+  asked again and fails at once, as it does with no second ask at all, its words ending "and not
+  asked again, since an earlier read in this call had already been asked twice". With a second ask
+  for each read, the independent review of this change (2026-11-28) drove one call through 13
+  silences on a stand in for mod-kit where the code before the change held at the first.
+- **Nothing is let through on a failure.** A second silence holds the call as before, with "and
+  again when asked a second time" in its words, which a later count can tell from a hold after one
+  ask and from the hold of a later read. A read failing in any other words holds the call at once
+  and is not asked again.
+- **The cost.** A second ask that also goes unanswered adds about 10 seconds before the same hold,
+  once in a call. A second ask that answers lets the guard go on to its other reads, each of which
+  can go unanswered once before the call is held, as on the code before the change. On the
+  reviewer's 400 stand in cases (2026-11-28) no call met more than one silence more than the same
+  call did before the change (326 the same number, 74 one more), and the most in one call was 3,
+  where the code before the change met 2.
+- **Not verified: that the wait does not spend the hook's own 10 seconds.** Standing rule 4's probe
+  measured a child process, which does not count against a hook, and `$.clock.sleep`, which does,
+  and nothing for a wait on another mod's noun. The only basis is 5 session records: the
+  collision guard, which already asks twice, refused 5 calls after a second silence, about 20
+  seconds of waiting, each in its own words and none in the words of a hook cut for time. If the
+  wait does count, the hook is cut and its catch holds the call, which is still a hold.
+- **Not built: letting a scratchpad or notes folder file through before the walk.** A write into
+  a copy there is judged as any write is, since a copy can be a checkout that is pushed (#2792).
+  Skipping the walk for such a path would change what the guard decides.
+- **Not built: the missed heartbeat.** The worker is Claude Code's, and a catch that judged the
+  call again could outlast its 1,000 ms and let the call run (`hold.ts`).
+- **Not verified: where a stopped worker shows since 2026-11-25.** No refusal for a stopped worker
+  carries this guard's name after that day, and from 2026-11-26 the area check has 11 refusals
+  that say only that it ran out of time, every one from a subagent. The worker is shared by every
+  mod, so these may be the same event under another guard's name. Nothing measured connects them.
+- **Not known.** How often the second ask answers, which leaves no trace in a session record.
+
 ## Picker manners (#615), built 2026-10-04
 
 **Claude Code's own question dialog asks every question, for good** (decided with Dan on
@@ -5336,11 +6288,11 @@ Decided with Dan in design rounds on a dark terminal (the issue comment "Decided
 | --- | --- | --- |
 | Shape | A boxed card in the band above the prompt, rounded border (over one line, and a lead line plus figures line) | 1 |
 | Lead | Amber, "This account is low. Work has room", then `[ Switch ]` and `[ Dismiss ]` (over "Work has more room" and "Switch to Work for more room") | wording |
-| Figures line | Room left, not used: "88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago" (over "5h 12%, resets ..." and "used until") | wording |
-| Dim note | None. Dan dropped it, superseding spec items 5 and 6 where they asked the card to say that use in claude.ai, the desktop app or the phone is not counted and that switching changes the account for every session on the Mac. The reading's age stays on the figures line | wording |
+| Figures line | Percent used, as every other surface shows it: "12% of 5 hour used · 35% of week used · 20% of Fable week used · as of 3:09 PM", with no reset times (settled 2026-11-30, `docs/design/3979-account-room-card-used.html`, replacing "88% of 5h left, resets 6:40 PM · 70% of week left, resets Thu 9 AM · as of 2h ago") | #3979 |
+| Dim note | None. Dan dropped it, superseding spec items 5 and 6 where they asked the card to say that use in claude.ai, the desktop app or the phone is not counted and that switching changes the account for every session on the Mac. When the figures were read stays on the figures line (since #3979 as the clock time, "as of 3:09 PM") | wording |
 | Switch in progress | The amber lead itself becomes the progress, with elapsed seconds, and the buttons go while it works: "Switching to Work: signing claude.ai out in the browser… 25s", then the sign in page step in the same form (over a step list, and a status line at the foot) | 2, wording |
 | Switch failed | The lead turns red (a logout that did not happen is genuinely wrong): "claude.ai didn't confirm the sign out. Nothing else was changed.", with `[ Try again ]` and `[ Dismiss ]`. It claims only what was checked: that the page did not confirm. Since #736 this sentence is kept for that one case, a signed out check that ran and did not print "signed out"; the other ways Switch stops say what was found instead (below, open for Dan) | wording |
-| No account has room | The same box, amber lead "This account is low. No other account has room" with `[ Dismiss ]`, and one line: "This account's 5h resets first, at 6:40 PM · Side has no reading yet and may have room" (over every account listed, and one squeezed line) | 3, wording |
+| No account has room | The same box, amber lead "This account is low. No other account has room" with `[ Dismiss ]`, and one line: "This account's 5 hour resets first, at 6:40 PM · Side has no reading yet and may have room" (over every account listed, and one squeezed line). Since #3979 the limit is named as the figures line names it ("5 hour" for "5h"), the lead reads "No other account has more room" when another account has room and no more of it than this one, and an account not read for 8 days is named on the line; none of the three was drawn in a round (below) | 3, wording |
 | Nickname | Claude Code's standard question dialog: chip "Nickname", "What should this account be called?", the email, org and plan dim under it ("work@example.com, Acme, Team plan"; the plan only for the session's own account, #1156), a text field, Save and Skip (Esc skips) (over a dim line pointing at /accounts rename, and a question in the band) | nickname round |
 
 Built (#659), with what the rounds and the spec left to the build, each taken from a rendering or
@@ -5356,8 +6308,9 @@ the spec rather than chosen afresh, and open to Dan changing:
 - Reset times are in the Mac's own time zone: a time alone when the reset falls today ("6:40 PM"),
   else the weekday and time ("Thu 9 AM"), minutes left out on the hour, as every round drew them.
   Each time uses the offset in force at that instant, so a reset after a clock change is not an
-  hour off; a time zone that cannot be read shows UTC and says so. The age is in its largest unit
-  ("2h", "14m", "<1m").
+  hour off; a time zone that cannot be read shows UTC and says so. The time the figures were read
+  is written the same way, and a time six days back or more is a date ("Sep 27, 3:09 PM", with its
+  year when that is not this one), since a weekday alone would read as this week's.
 - An account with no nickname is named by its email and org: "work@example.com (Acme)" in the card
   and "work@example.com, Acme" under the dialog's question, as the rounds drew each.
 - The dialog is a pane the mod draws, opened as a dialog (focused, Esc closes it, toasts wait),
@@ -5400,7 +6353,7 @@ the spec rather than chosen afresh, and open to Dan changing:
   written or read. Writes go through `gh api`'s contents PUT over the sha the file was read at, so a
   stale write is refused rather than overwriting; a refused write reads the file again and merges,
   up to three times, never forcing. The file is rewritten only when a figure moved as the card shows
-  it (the whole percent left, or a reset time), an account is new or changed, or its newest reading
+  it (the whole percent used, or a reset time), an account is new or changed, or its newest reading
   is more than 10 minutes old, so the same figures measured again cost no GitHub call. The whole
   percent, rather than the tenth the engine reports, keeps writes near one per point of use: a 5
   hour window used from empty to full is about a hundred writes per Mac on that account, against a
@@ -5508,6 +6461,105 @@ Not settled by any round, built so the spec holds, and each an open question for
   account recovers and runs low again in the same session.
 - **/accounts rename** with no name renames this session's account; with a name (a nickname or an
   email) it renames that one.
+
+### Which account a figure is filed under, and which of two figures stands (#3979), built 2026-11-30
+
+Where this differs from the entries above (the measurement as the recorder, the live reading, the
+merge), this wins.
+
+The fault: Claude Code holds one set of rate limits for the whole process, a reply names no account,
+and the only account a mod can read is the login file's. The mod filed each measurement under the
+account it had last seen the session on, so limits reported to one account could be filed under
+another when the sign in changed around a request. The merge then kept such a figure, because a
+later reset time or a higher use won whatever the time read.
+
+- **Filing** (`hooks/replies.ts`, pure, and its wiring in `hooks/register.tsx`). There is no
+  `session.measure` hook and no read at session start. At each step of a loop (the main conversation
+  or one subagent: a turn's start, a tool result stored, a turn's end) the mod reads the limits
+  Claude Code holds. They are filed only when all of this holds: they differ from the limits held
+  when that loop's previous request went; that request and every other request under way were sent
+  after the mod last saw the account change; they differ from the figures already stored; and the
+  login file, read once more at that moment, names the same account. Anything else files nothing. A
+  figure is dated by when its request went, which is never later than the reply that reported it.
+  By a step the reply before it is whole, so the rule does not depend on where in a reply Claude
+  Code takes its limits in, and a request refused at the limit, which has no reply row, is covered
+  by its turn's end. A loop silent for 15 minutes is taken as over.
+- **Which figure stands** (`newer` and `combine` in `hooks/store.ts`). Per account and window, the
+  figure read later stands, whatever the figures say. Only two figures read at the same instant are
+  judged by what they hold: the later reset (resets within a minute are one window), then the higher
+  use. The same figures read again keep the time they were first read.
+- **Saved figures are dropped once.** The readings file is version 2. A version 1 file may hold
+  figures filed under the wrong account, and nothing in it tells them apart, so it is read as its
+  accounts without their figures, and a Mac rewrites its own once as version 2. The build before
+  this one refuses a version 2 file and never writes over it, so no old figure can come back.
+- **Accepted costs** (Dan, 2026-11-30). A session still running the old build on a Mac whose file
+  has moved to version 2 says once that it cannot save. A Mac not yet updated names an updated
+  Mac's readings as unavailable until it updates. Everything else errs toward filing less: the first
+  reply after a sign in change may go unfiled, figures equal to the ones held before are not filed
+  until they move, nothing is filed while a request from before the change is still under way, and
+  the card appears at the next step of a turn rather than at the moment of a measurement.
+- **Not covered**, because no event reaches a mod for it: a request of no loop (a background call),
+  a request under way when the mod loads whose loop has not been heard from, and a sign in that
+  changes to another account and back inside one request.
+- **Not measured**: where in a reply Claude Code takes its limits in, whether a refusal at the limit
+  carries limits at all, and whether `turn.complete` fires for every loop that is cut off (the 15
+  minute rule covers that case if it does not).
+- The board helper (`bin/board-core.ts`) reads the same files through the same `parseMacFile` and
+  `merge`, so it shows no version 1 figure either, and the nicknames path has one home,
+  `nicknamesPath` in `hooks/store.ts`.
+
+### The card in percent used, the Fable week, and one judgment of room (#3979), built 2026-11-30
+
+Where this differs from the entries above, this wins.
+
+- **The figures line** (`figures` in `hooks/room.ts`) is the settled one: each limit that has a
+  figure as "N% of 5 hour used", "N% of week used" and "N% of Fable week used", then "as of" and
+  the clock time the oldest of those figures was read. The percent is `usedOf` in `hooks/board.ts`,
+  the one every surface shows: rounded as the status line rounds it, and 0% once the limit's reset
+  has passed. The line holds no reset time. A limit with no figure has no part on the line.
+- **One list of limits.** `WINDOWS` in `hooks/board.ts` (5 hour, week, Fable week) is walked by the
+  card, by the merge of two readings and by the rule for when a reading is written. The Fable week
+  never raises the card, and a session's own limits never carry one (Claude Code documents the
+  kinds `five_hour`, `seven_day` and `spend_limit` for them), so a Fable figure reaches the card
+  only from a reading that holds one. Nothing writes one yet: the lookups that will are not built.
+- **One judgment of room** (`judgment` and `hasRoom` in `hooks/board.ts`). The board's order and
+  the card's offer ask the same question of an account: not read for more than 8 days; no figure
+  at all; a limit that shows as 100%; or room, the smallest across the limits that have a figure.
+  The card offers only an account with room by that judgment, and asks one thing more of it: more
+  room than the account in use on each limit that raised the card. A limit with no figure is not
+  judged, so until a Fable figure exists the card offers on the 5 hour and the week alone.
+- **The board's order with a limit never read** (`rank` and `order` in `hooks/board.ts`). An
+  account with a limit that has no figure is still "a limit never read": it says so, and it sits
+  below every account with room on every limit and above the accounts at a limit. Inside that
+  group the order is the one the accounts with room have: accounts to use first, the soonest
+  weekly reset first, then the most room first, then name. Room and the use first flag are judged
+  on the limits that were read, so an account whose week resets within 24 hours under half used is
+  flagged even when another of its limits has no figure, and it leads its own group and is not
+  lifted into the one above. An account with no figure at all is never flagged. Nothing reads a
+  Fable week yet, so until the lookups exist every account read in the last 8 days and at no limit
+  is in that group, shown with the Fable week never read, and ranked most room first.
+- **The no room card's wording**, none of it drawn in a design round and all of it open to Dan
+  changing. The lead says "No other account has room" only when no other account has room by that
+  judgment. When one has room and no more of it than this account, it says "No other account has
+  more room", so the card never calls an account full that the board shows with room. An account
+  not read for more than 8 days is never offered and is named on the second line, in the words the
+  account limits widget uses for it: "Old was last seen Sep 25, 7:09 AM and may have room". The
+  limit whose reset comes first is named as the figures line names it ("5 hour", "week", "Fable
+  week").
+- **A reply row stored after its loop ended** (`hooks/replies.ts`) starts no request record: every
+  request follows a step, and a row with no step before it left a record of no known account that
+  held every loop's figures back for 15 minutes. This relies on Claude Code sending no request for
+  a loop after its `turn.complete` without a `turn.start` or a tool result first, which was read
+  from the events and not measured in a real session.
+- **The status line** (`payload/mods/status-bar/statusline.sh`) shows a limit whose reset has
+  passed as 0%, as the card and the board do, where it showed the last figure it was given.
+- **No sign in in the board or beside it** (`bin/board-core.ts`, `bin/board.ts`). A problem's text
+  can quote what failed, gh's own error among it, and a problem is written to board.json. Each
+  problem is recorded through `withoutSignIn`: one whose text holds a sign in has its reason
+  replaced by "the reason was withheld because it held a sign in (a GitHub token)", naming the
+  shape and never the value. The write itself (`writeWhole`) refuses any text that still carries
+  one, so nothing is written and the last board stands. What the helper prints goes through the
+  same check a line at a time, since the app keeps that output in a log.
 
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 
@@ -5622,6 +6674,20 @@ facts and the bar are unchanged.
   for itself (decision 8); its call id goes in a set so `tool.check` does not judge it again, the
   shape the design round guard uses. A query asked with no call id runs nothing and is passed, and
   so is a subagent edit with no call id, which names nothing a decision could be taken under.
+- **A subagent's held command says what to hand back (#3856).** A subagent decides its own holds,
+  but an orchestrated agent's brief keeps a hold on a command for the main session, and the hold
+  said only how to decide, so such an agent stopped with nothing to hand over. The refusal of a
+  subagent's Bash command now ends by saying that an agent whose brief does not let it decide
+  neither decides nor sends the command another way, and hands back the command, the call's id and
+  the reason (`handBack` in `rules.ts`). The decide tool still takes a decision only from the agent
+  the call was held for, so the main session runs the command itself, deciding the hold on its own
+  call, or tells the agent it may decide. The sentence changes nothing about which command is
+  held (the same issue's other half, names of mods after the folder of `tools/check-mods.sh`, does,
+  and is in the README's account of the scripts let through by name). A script
+  handed a checkout to read and a scratch folder to write into stays held: the reader gives a
+  python or node program's write named by an argument with no word of which argument names it, so
+  reading the script cannot show the checkout is only read. One that only reads and prints, its
+  output sent to a file by the command, is read as writing nothing and runs (#2920).
 - **A shell write (#2142).** A Bash command is judged at the same two points, by what
   `$.modkit.writes` says it writes, read through `shellTargets` in `rules.ts`: a redirect, a copy or
   an in place edit, an emptying, git writing a path, a script's file arguments, and an inline
@@ -5886,6 +6952,73 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
+- **What does not hold the box** (#3864). The finish is the session's judgement, and a session
+  that counts what it cannot do as its own unfinished work never shows the box. So the tool's
+  description names what does not hold it: a step only Dan can take (a draft he sends, a command he
+  types, a setting he changes), a check `/check-later` has put on the To Do list, and work he
+  declined in a picker. An open step on the steps card holds the box only while the session has
+  work of its own waiting behind that step; a step that is Dan's alone holds nothing. The tool
+  refuses for none of this, because only the session can tell whose a step is, and its refusals
+  for what can be read stay as they are. The words are one constant (`NOT_HELD` in `hooks/box.ts`).
+  The SESSION REFLECTION's last line names the same three things in Dan's voice, without the
+  setting; the rule for a step on the steps card is in the description alone.
+- **Parked work is still the session's** (#3864, its second review). Since no code tells whose a
+  step is, a session could pin a step for something it could do itself, or put it on the To Do
+  list with `/check-later`, and then call the tool with only "Dan's" steps and "scheduled" checks
+  left. So the description and the reflection's last line both end the list with one sentence:
+  work the session could do itself now is still its own, and holds the box, when it has pinned it
+  as a step or put it on the To Do list. It is a rule in a prompt, like the list it closes: the
+  tool reads neither whose a step is nor what a To Do row is for, and no test can show how a
+  session reads the words. The issue review's last step carries neither the list nor this
+  sentence, since its file is at its size limit; the reflection is handed over in every turn the
+  issue review is.
+- **A box held back is said** (#3864). A session that holds the box for work of its own says in one
+  line what the box waits on, on the turn it first holds it and again only when that changes. With
+  silence, a box held on purpose and a box forgotten look the same to Dan; said every turn, the
+  line would be noise. The words are one constant (`HELD_SAY` in `hooks/box.ts`) that the tool's
+  description is built from, and both end of turn review instructions ask for the line too, once
+  and again on a change. It is a rule in a prompt: nothing reads whether the line was written, and
+  a session that has been compacted may say it once more.
+- **A steps card worked through** (#3864). The end of turn review asks for the box while a card's
+  steps are still open, so the turn the last step is recorded on is often the one the work
+  finishes on, after that review has run. Manual steps keeps a record in its state (`emptied`)
+  when the session's `steps_done` verdict finishes the last open step of a card: when, and how
+  many of the card's steps were done in this session and were the session's own. At the main
+  conversation's turn end, with no `/goal` set and no met goal's box still to be shown, the goal
+  box asks the session once for each such record whether the work is finished. The prompt is the
+  goal box's, and it leaves through the one function every prompt for the box leaves through
+  (`leave`, #3843), so the end of turn review is weighed for it as for the rest. It is the turn
+  end's one prompt: where the later ask, the message after a refused call or the question about
+  shipped work is sent, the record is spent with it, and where one of them was tried and did not
+  enter, the record waits for the turn end that sends it. Nothing is sent, and the record is
+  spent, when no step was done in this session (a card whose steps were all taken off undone
+  finished nothing), when the card emptied before Dan asked the session for anything, when a box
+  was already shown for the request, when the card emptied before his latest message or before
+  the newest box shown (a record that waited is asked about only under the request it emptied
+  under), when a `/goal` is still set (its own check asks), while a review found unanswered is
+  kept, or after a review of that turn that was handed over once the card had emptied: that
+  review asked for the box with the card gone, and a second ask at the same turn's end gets the
+  one line said twice. A record spent over an unanswered review leaves the request's box owed,
+  as the question about shipped work does: Dan is told in the one line, which says the box is
+  asked for after his next message, and the later ask keeps that promise. The record waits for a
+  later turn end while a met `/goal`'s box is still to be shown, because the call the prompt
+  asks for would show that goal's box in the request's place, and while an agent, a merge, a
+  deploy or an open pull request holds the box, so the prompt is not sent while the tool is
+  known to refuse; the holds are read at the turn's end and the call comes a turn later, so one
+  that appears in between still refuses it. It waits too while a step is open on the steps card,
+  or the card cannot be read: the prompt says every step on the card has been recorded, so manual
+  steps' card is read when it is sent, and a card pinned after the record keeps it back. A
+  record that waits on any of these is weighed against the review only once it clears, so an
+  unanswered review spends nothing and says nothing for it meanwhile, and Dan's next typed
+  message passes it over. That is the side that shows the box less: weighed the other way round,
+  the same record would be spent and its box asked for after his next message. What the prompt
+  reads of manual steps and of the review's record is held
+  to the code that writes it by `tests/test-goal-box-card-prompt-records.sh`. Only a verdict
+  through `steps_done`
+  writes the record. A step another mod finishes or takes off through the noun writes none, which
+  keeps the close this session card, taken off at every turn start, from asking. What this
+  leaves: a card that still holds another mod's step when the session records its own last step
+  does not empty then, and asks nothing when that mod later takes its step off.
 
 ## Not design decisions
 

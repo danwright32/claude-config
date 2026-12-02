@@ -19,9 +19,11 @@
 #      failed run (the failure path).
 #   7. A record owed for longer than a rerun is given ends in one notification even when the load
 #      never allowed a rerun, and  claude-sync recheck, the remedy it names, clears it.
-#   8. A claim whose holder could not be read, because ps failed or is missing, is not taken: the
-#      receive says so and runs nothing, and status says so too (claude-config#3584). That holds
-#      through a pull's own take of the claim, for a process the shell may not signal (#3601).
+#   8. A claim whose holder could not be read, because ps failed, is missing or printed nothing, is
+#      not taken: the receive says so and runs nothing, and status says so too. It is taken over
+#      only when the reading before the takeover and the one under the break lock both settle that
+#      no claude-sync holds it (claude-config#3584). That holds through a pull's own take of the
+#      claim, for a process the shell may not signal (#3601).
 #   9. A suite being stopped whose state ps cannot read is KILLed after its grace, never left to a
 #      bare wait until it ends by itself, and the stop says so (claude-config#3601).
 #
@@ -267,11 +269,11 @@ check "#3396 a run that waited out its bound for the suite slot is reported as u
 printf 'outcome=passed\tat=%s\texit=0\tran=3\tnotrun=0\tseconds=40\tnotrun_names=\n' "$(date +%s)" > "$RRR/.hook-tests"
 
 # ---- 8. a ps that cannot run is not a claim nobody holds (claude-config#3584) ----
-# What holds the claim is read with ps, and the failure was discarded: a ps that could not run gave
-# the same empty answer as a pid that is something else, so the claim was taken from a run that
-# still held it and the suite ran beside that run. Read in the code on 2026-11-24 and reproduced
-# here before the fix. The runner passes at once in this part, so a claim wrongly taken shows as
-# one more run, and nothing is left running by a stop that itself needs ps.
+# What holds the claim is read with ps. A ps that cannot run prints nothing, as it does for a pid
+# that is something else, so a reading that discarded its failure would take the claim from a run
+# that still holds it and run the suite beside that run. The runner passes at once in this part, so
+# a claim wrongly taken shows as one more run, and nothing is left running by a stop that itself
+# needs ps.
 #
 # A PATH that reaches everything this one does except ps: each folder holding a ps is stood in for
 # by a folder of links to everything else in it.
@@ -378,6 +380,56 @@ rr_forge "$(date +%s)"; printf '%s\n' "$rr8_dead" > "$RRR/.hook-tests-rerun"
 out8e="$(rr_pull 1 PATH="$RR_BADPS")"
 check "#3584 (control) a claim left by a run that has gone is still taken over when ps cannot run" \
   "[ \"\$(rr_runs)\" = $(( rr8_runs + 2 )) ] && grep -q '^outcome=passed' '$RRR/.hook-tests'" "$out8e"
+# Zero names no process: to kill it names this shell's own process group, which is always there,
+# so it is settled without asking ps, and with ps failing it is still taken over.
+rr_forge "$(date +%s)"; printf '0\n' > "$RRR/.hook-tests-rerun"
+out8z="$(rr_pull 1 PATH="$RR_BADPS")"
+check "#3584 (control) a claim holding zero, which names no process, is taken over when ps cannot run" \
+  "[ \"\$(rr_runs)\" = $(( rr8_runs + 3 )) ] && grep -q '^outcome=passed' '$RRR/.hook-tests'" "$out8z"
+
+# The third kind of ps that has not answered: it exits 0 and prints nothing.
+mkdir -p "$RRT/silentps"
+printf '#!/bin/sh\nexit 0\n' > "$RRT/silentps/ps"; chmod +x "$RRT/silentps/ps"
+RR_SILENTPS="$RRT/silentps:$PATH"
+bash "$RRT/claude-sync-standin" >/dev/null 2>&1 < /dev/null & STANDIN_PID=$!
+check "(fixture) the silent stand in ps exits 0 and prints nothing about a process that is running" \
+  "PATH=\"\$RR_SILENTPS\" ps -o command= -p $STANDIN_PID >/dev/null 2>&1 && [ -z \"\$(PATH=\"\$RR_SILENTPS\" ps -o command= -p $STANDIN_PID 2>&1)\" ]"
+rr_forge "$(date +%s)"; printf '%s\n' "$STANDIN_PID" > "$RRR/.hook-tests-rerun"
+rr8q_runs="$(rr_runs)"
+out8q="$(rr_pull 1 PATH="$RR_SILENTPS")"
+check "#3584 a receive whose ps exits 0 and prints nothing does not take the rerun either" \
+  "[ \"\$(rr_runs)\" = $rr8q_runs ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = '$STANDIN_PID' ]" "$out8q"
+check "#3584 and says what holds it could not be read, naming the command that printed nothing" \
+  "line_has \"\$out8q\" 'not run again here' 'could not be read' \"ps -o command= -p $STANDIN_PID printed nothing about it\"" "$out8q"
+
+# Taken over only when two readings both settle that no claude-sync holds it: one before the
+# takeover and one under the break lock. Each alone keeps the claim when the other would give it
+# up, so each is pinned by a ps whose first answer differs from its later ones. Any other question
+# goes to the real ps.
+mkdir -p "$RRT/turnps"
+cat > "$RRT/turnps/ps" <<RRPS
+#!/bin/sh
+case "\$*" in *command=*) ;; *) exec /bin/ps "\$@" ;; esac
+n=\$(cat "$RRT/turn-count" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$RRT/turn-count"
+if [ "\$n" -eq 1 ]; then say=\$(cat "$RRT/turn-first"); else say=\$(cat "$RRT/turn-later"); fi
+if [ "\$say" = fail ]; then echo "ps: operation not permitted" >&2; exit 1; fi
+printf '%s\n' "\$say"
+RRPS
+chmod +x "$RRT/turnps/ps"
+RR_TURNPS="$RRT/turnps:$PATH"
+rr_turn(){ printf '%s\n' "$1" > "$RRT/turn-first"; printf '%s\n' "$2" > "$RRT/turn-later"; rm -f "$RRT/turn-count"; }
+rr_turn fail "sleep 60"
+out8t="$(rr_pull 1 PATH="$RR_TURNPS")"
+check "#3584 a holder the first reading could not read is not taken over, even when ps answers by the second" \
+  "[ \"\$(rr_runs)\" = $rr8q_runs ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = '$STANDIN_PID' ] && line_has \"\$out8t\" 'not run again here' 'could not be read'" "$out8t"
+rr_turn "sleep 60" fail
+out8u="$(rr_pull 1 PATH="$RR_TURNPS")"
+check "#3584 a holder the first reading settled is read again under the break lock" \
+  "[ \"\$(cat '$RRT/turn-count' 2>/dev/null)\" -ge 2 ]" "$out8u"
+check "#3584 a holder the first reading settled but the reading under the break lock could not read is not taken over" \
+  "[ \"\$(rr_runs)\" = $rr8q_runs ] && [ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = '$STANDIN_PID' ] && line_has \"\$out8u\" 'not run again here' 'could not be read'" "$out8u"
+kill "$STANDIN_PID" 2>/dev/null; wait "$STANDIN_PID" 2>/dev/null; STANDIN_PID=""
+rm -f "$RRR/.hook-tests-rerun"
 
 # ---- 9. a suite being stopped whose state ps cannot read is not taken as ended (claude-config#3601) ----
 # stop_suite_tree read the suite with `ps -o stat=` and took an empty answer for a suite that had

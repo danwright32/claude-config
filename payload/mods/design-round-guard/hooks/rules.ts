@@ -2299,14 +2299,16 @@ export type HandedRun = { script: string; what: string; unknown?: true; why?: st
  * `unexpanded` is the reader's own mark on the word, kept since #3602: every `$` and backtick in
  * it is one the shell hands on as written, so the caller reads it as the name it spells
  * (patternMayBeLook's `asWritten`). It was dropped here before, so a `$(` in such a word was read
- * as a command substitution.
+ * as a command substitution. Only the reader's own `true` is the mark (#3620): anything else in its
+ * place is no mark, so a reading that cannot say the word is handed on as written leaves it judged
+ * as one the shell may fill in.
  */
 export const handedToUnknown = (runs: readonly HandedRun[] | undefined): { word: string; path: string; program: string; why: string; remedy: string; unexpanded?: true }[] =>
   (runs ?? [])
     .filter(r => r.unknown)
     .flatMap(r =>
       r.args.flatMap(a =>
-        a.path === undefined ? [] : [{ word: a.word, path: a.path, program: r.script, why: r.why ?? `${r.script} is ${r.what}`, remedy: r.remedy ?? '', ...(a.unexpanded ? { unexpanded: true as const } : {}) }],
+        a.path === undefined ? [] : [{ word: a.word, path: a.path, program: r.script, why: r.why ?? `${r.script} is ${r.what}`, remedy: r.remedy ?? '', ...(a.unexpanded === true ? { unexpanded: true as const } : {}) }],
       ),
     )
 
@@ -5464,15 +5466,20 @@ export const unreadableCard = (files: readonly string[]) => ({
 /**
  * Failing closed when the issue or branch cannot be told (#978: "saying so"), or, with `unfollowed`
  * (#2847), when a file the call writes could not be followed, which until #2847 was worded as the
- * issue or branch it could not tell (L11).
+ * issue or branch it could not tell (L11). With `merge`, the files are what a git merge brings in:
+ * on a detached head that is told the way on (#3932), since a throwaway worktree has no issue's
+ * branch to check out, and on a named branch the guard can tell what the default branch holds.
  */
-export const unsure = (files: readonly string[], why: string, unfollowed = false): string =>
+export const unsure = (files: readonly string[], why: string, unfollowed = false, merge = false): string =>
   unfollowed
     ? `Blocked: ${UNFOLLOWED_LEAD} ${listed(files)} (${why}), so it cannot tell whether this call changes how the screen looks. ` +
       `Name each file the command writes where the guard can read it (a full path, or after a cd it can follow, never through a variable, a pattern or a command's output; a script readable, run from a folder it can follow) and try again, or ask Dan. ${ROUND_FILES}`
     : `Blocked: ${listed(files)} changes how the screen looks, and the design round guard could not tell which issue or branch it belongs to (${why}), so it cannot tell whether Dan settled its design or skipped design rounds for it. ` +
-      `Check out the issue's branch (a detached head names none) and try again, or ask Dan. ${ROUND_FILES}`
+      `Check out the issue's branch (a detached head names none) and try again, or ask Dan. ${merge && why === DETACHED_HEAD ? MERGE_ON_A_NAMED_BRANCH : ''}${ROUND_FILES}`
 const UNFOLLOWED_LEAD = 'the design round guard could not check where this call writes'
+// mod-kit's branch reader's own words for a detached head, the one reason it gives that a named branch cures.
+const DETACHED_HEAD = 'a detached head names no branch'
+const MERGE_ON_A_NAMED_BRANCH = 'To run this merge, put the worktree on a throwaway named branch first (`git switch -c <name>`) and run the merge there, where the guard can tell what the default branch already holds. '
 
 /** Failing closed when the record of Dan's answers cannot be read: never read as no answer, nor as one. */
 export const unreadable = (files: readonly string[], subjects: readonly DesignRoundSubject[], why: string): string =>
