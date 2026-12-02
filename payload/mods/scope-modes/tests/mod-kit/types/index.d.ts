@@ -30,6 +30,12 @@ export type ModKitCard = {
   border?: string
   /** The lines under the title, each one or more runs; a long line wraps. */
   lines: ModKitRun[][]
+  /**
+   * The guard whose refusal this card is. Set by `blocked` alone, and `card` refuses a card that
+   * carries it: a mod reading the card kept for a call takes it as that guard's word that the call
+   * was stopped before it ran (#3811).
+   */
+  blockedBy?: string
 }
 
 /**
@@ -49,9 +55,10 @@ export type ModKit = {
    * Draws this tool call's result row as the boxed card, in place of the tool's own text result,
    * which the model still reads. Only mod-kit draws a result row (tools/check-mod-shared-parts.sh),
    * so a mod's own tool shows its card through this. Rejects a card with no tool use id, no title,
-   * or a line or run that is not plain data of the right shape. Kept for the session in mod-kit's
-   * $.state, so a reload of mod-kit still draws the row as its card (#2512); rejects when the
-   * session cannot keep it, and the row is then the tool's text result.
+   * or a line or run that is not plain data of the right shape, and one carrying `blockedBy`, which
+   * only `blocked` sets. Kept for the session in mod-kit's $.state, so a reload of mod-kit still
+   * draws the row as its card (#2512); rejects when the session cannot keep it, and the row is then
+   * the tool's text result.
    */
   card: (input: ModKitCard) => Promise<void>
   /**
