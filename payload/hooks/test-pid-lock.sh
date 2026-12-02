@@ -121,6 +121,19 @@ case "$step" in
   *'an error or nothing'*'could not look'*'leave the lock'*) check "and it says an error or an empty answer means ps could not look, so the lock stays" ok ;;
   *) check "and it says an error or an empty answer means ps could not look, so the lock stays" "got '$step'" ;;
 esac
+# What a step says to remove: the lock is a file and a takeover's leftover is a folder, which a
+# plain rm refuses, so each is named with the command that removes it, quoted where the shell needs it.
+want "the words that remove a lock name rm for the file and rmdir for the takeover's folder" \
+  "remove it with  rm /a/lock  and, if /a/lock.break is there, remove that folder with  rmdir /a/lock.break" \
+  "$(pid_lock_remove_words /a/lock 2>/dev/null || true)"
+want "and a path the shell would split is quoted in both commands" \
+  "remove it with  rm /a\\ b/lock  and, if /a\\ b/lock.break is there, remove that folder with  rmdir /a\\ b/lock.break" \
+  "$(pid_lock_remove_words '/a b/lock' 2>/dev/null || true)"
+mkdir -p "$FIX/rm words"; printf '1\n' > "$FIX/rm words/lock"; mkdir "$FIX/rm words/lock.break"
+( eval "$(pid_lock_remove_words "$FIX/rm words/lock" 2>/dev/null | sed -e 's/^remove it with  //' -e 's/  and, if .* is there, remove that folder with  / \&\& /')" ) >/dev/null 2>&1
+[ ! -e "$FIX/rm words/lock" ] && [ ! -e "$FIX/rm words/lock.break" ] \
+  && check "and the two commands, run as printed, remove the file and the folder" ok \
+  || check "and the two commands, run as printed, remove the file and the folder" "left: $(ls -a "$FIX/rm words" 2>&1 | tr '\n' ' ')"
 # The command the step names, measured: at a width that cuts the plain form, it prints the whole line.
 long="$FIX/a-folder-with-a-long-name-so-the-command-line-is-wider-than-the-window/claude-sync-standin"
 mkdir -p "$(dirname "$long")"; ln -s "$(command -v sleep)" "$long"
@@ -182,7 +195,9 @@ if [ -n "$PL_CHECKOUT" ] && [ -f "$PL_CHECKOUT/claude-sync" ]; then
   # claude-sync carries the look step's sentence a second time, for a run that finds this library
   # missing, and a copy that drifted would hand out an older step there.
   look_words="$(grep -m1 -F "printf 'run  ps -ww -o command= -p %s " "$LIB" || true)"
+  remove_words="$(grep -m1 -F "printf 'remove it with  rm %q " "$LIB" || true)"
   [ -n "$look_words" ] && grep -q -F -- "$look_words" "$PL_CHECKOUT/claude-sync" \
+    && [ -n "$remove_words" ] && grep -q -F -- "$remove_words" "$PL_CHECKOUT/claude-sync" \
     && check "and the look step claude-sync says without this library is this library's sentence, word for word" ok \
     || check "and the look step claude-sync says without this library is this library's sentence, word for word" "the library's line: '$look_words'"
 else

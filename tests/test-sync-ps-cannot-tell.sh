@@ -585,7 +585,7 @@ else
     "line_has \"\$rv_out\" 'held by process 1' 'could not be told' 'not the same as it having gone' && ! line_has \"\$rv_out\" 'another ask for a lesson number'" "$rv_out"
   # A ps that cannot run shows nothing, which read as "has gone" for a holder that is running.
   check "#3601 and its step gives the ps that prints the whole command line, never one whose empty answer reads as gone" \
-    "line_has \"\$rv_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, delete that file' 'an error or nothing' 'leave the lock' && ! line_has \"\$rv_out\" 'shows that process has gone'" "$rv_out"
+    "line_has \"\$rv_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove it with  rm ' 'remove that folder with  rmdir ' 'an error or nothing' 'leave the lock' && ! line_has \"\$rv_out\" 'shows that process has gone'" "$rv_out"
   printf '1\n' > "$WORK/hold.lock"
   hl_out="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOLD_LOCK_WAIT=1 bash "$SCRIPT" hold 5 a test 2>&1 || true)"
   check "#3601 a hold lock whose holder may not be signalled is kept, and no hold is taken" \
@@ -593,7 +593,7 @@ else
   check "#3601 and the refusal says whether process 1 is running could not be told, not that it ran too long" \
     "line_has \"\$hl_out\" 'held by process 1' 'could not be told' 'not the same as it having gone' && ! line_has \"\$hl_out\" 'for too long'" "$hl_out"
   check "#3601 and its step gives the ps that prints the whole command line, never one whose empty answer reads as gone" \
-    "line_has \"\$hl_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, delete that file' 'an error or nothing' 'leave the lock' && ! line_has \"\$hl_out\" 'shows it has gone'" "$hl_out"
+    "line_has \"\$hl_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove it with  rm ' 'remove that folder with  rmdir ' 'an error or nothing' 'leave the lock' && ! line_has \"\$hl_out\" 'shows it has gone'" "$hl_out"
   rm -f "$WORK/hold.lock"
 fi
 

@@ -1402,21 +1402,21 @@ _sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed 
   local holder alive=0
   if [ -n "${PID_LOCK_UNREAD:-}" ]; then
     printf '%s To free it, %s' \
-      "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "delete $1 (and $1.break if it is there)")"
+      "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "$(pid_lock_remove_words "$1")")"
     return 0
   fi
   [ -f "$1" ] || return 0
   if [ ! -s "$1" ]; then
     # lib/pid-lock.sh links the lock from a file that already holds the taker's number, so a push
     # is never between making its lock and writing into it.
-    printf 'It is an empty file, which no push leaves there: a push'"'"'s lock holds its process number from the moment it exists. So no push holds it, and nothing takes it over. Remove it with  rm %s' "$1"
+    printf 'It is an empty file, which no push leaves there: a push'"'"'s lock holds its process number from the moment it exists. So no push holds it, and nothing takes it over. Remove it with  rm %q' "$1"
     return 0
   fi
   holder="$(cat "$1" 2>/dev/null || true)"
   case "$holder" in ''|*[!0-9]*) return 0 ;; esac
   pid_running "$holder" || alive=$?
   if [ "$alive" -eq 1 ] && [ -d "$1.break" ]; then
-    printf 'Process %s, which it names, has gone, and its lock could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a push stopped in the middle of one leaves it behind. If the next push says this again, remove that folder with  rmdir %s.break' \
+    printf 'Process %s, which it names, has gone, and its lock could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a push stopped in the middle of one leaves it behind. If the next push says this again, remove that folder with  rmdir %q.break' \
       "$holder" "$1" "$1"
   fi
   return 0
@@ -1873,7 +1873,7 @@ while [ "$_sc_i" -le "$_sc_n" ]; do
         unfinished="$unfinished    $_sc_label: its lock, $_sc_lockname, was not taken in 5 seconds while starting or reading it. $(cat "$_sc_work/$_sc_i.busy")
 "
       else
-        unfinished="$unfinished    $_sc_label: another push held its lock for 5 seconds while starting or reading it; if this repeats, delete $_sc_lockname (and $_sc_lockname.break if it is there)
+        unfinished="$unfinished    $_sc_label: another push held its lock for 5 seconds while starting or reading it; if this repeats, $(pid_lock_remove_words "$_sc_lockname")
 "
       fi
     elif [ -n "$_sc_detach" ]; then
@@ -1978,7 +1978,7 @@ if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_p
            _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in 5 seconds"
            _sc_record_step=" $_sc_record_step."
          else
-           _sc_record_why="another push held its lock for 5 seconds; if this repeats, delete $_sc_record_dir/pidlock (and $_sc_record_dir/pidlock.break if it is there)"
+           _sc_record_why="another push held its lock for 5 seconds; if this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
          fi ;;
       *) _sc_record_why="its lock could not be taken in $_sc_record_dir" ;;
     esac

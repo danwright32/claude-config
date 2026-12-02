@@ -82,6 +82,14 @@ pid_lock_look_step(){   # $1 = the holder's pid  $2 = the program a holder's com
     "$1" "$2" "$3"
 }
 
+# The commands that remove a lock of this file's and what a takeover of it may have left behind, in
+# one wording for every caller. The lock is a file. The takeover's leftover (break_stale_pid_lock,
+# below) is an empty folder, which a plain rm refuses, so each is named with the command that
+# removes it, and each path is quoted where the shell needs it. No full stop at its end.
+pid_lock_remove_words(){   # $1 = the lock file
+  printf 'remove it with  rm %q  and, if %q.break is there, remove that folder with  rmdir %q.break' "$1" "$1" "$1"
+}
+
 # Taking over a lock whose holder died is itself serialised. Two waiters can both read the same dead
 # pid, and if each simply removed the lock, the second would remove the one the first had just
 # taken, and both would go ahead at once. So a takeover first takes $lock.break (mkdir, atomic), then

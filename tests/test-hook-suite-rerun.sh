@@ -685,7 +685,7 @@ check "#3601 a give up that could not be recorded, its lock held by a running cl
   "$out14b
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
 check "#3601 and the receive names the lock, the run holding it, and the step that settles it, with the ps that prints the whole command line" \
-  "line_has \"\$out14b\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" 'a claude-sync run' \"ps -ww -o command= -p $STANDIN_PID \" 'names no claude-sync, remove' 'an error or nothing' 'leave the lock'" "$out14b"
+  "line_has \"\$out14b\" 'could not be recorded' '.hook-tests-rerun-record.lock' \"process $STANDIN_PID\" 'a claude-sync run' \"ps -ww -o command= -p $STANDIN_PID \" \"names no claude-sync, remove it with  rm $RR_RLOCK  and, if $RR_RLOCK.break is there, remove that folder with  rmdir $RR_RLOCK.break\" 'an error or nothing' 'leave the lock'" "$out14b"
 check "#3601 and what is notified is the lock, not a give up that did not happen" \
   "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status' && ! line_has \"\$(rr_last_told)\" 'will not be run again by itself'" \
   "$(cat "$RRT/told" 2>/dev/null)"
@@ -796,7 +796,7 @@ else
     "$out14c
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
   check "#3601 and the receive says the give up could not be recorded, the lock, why its holder could not be told, and the step" \
-    "line_has \"\$out14c\" 'could not be recorded' '.hook-tests-rerun-record.lock' 'could not be told' 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove' 'an error or nothing' 'leave the lock' && ! line_has \"\$out14c\" 'will not be run again by itself'" "$out14c"
+    "line_has \"\$out14c\" 'could not be recorded' '.hook-tests-rerun-record.lock' 'could not be told' 'ps -ww -o command= -p 1 ' \"names no claude-sync, remove it with  rm $RR_RLOCK  and, if $RR_RLOCK.break is there, remove that folder with  rmdir $RR_RLOCK.break\" 'an error or nothing' 'leave the lock' && ! line_has \"\$out14c\" 'will not be run again by itself'" "$out14c"
   out14c2="$(rr14_pull 1 PATH="$RR_BADPS")"
   check "#3601 and two receives meeting it notify once, about the lock" \
     "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status'" "$out14c2

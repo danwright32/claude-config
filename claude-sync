@@ -141,11 +141,14 @@ else
     return 2
   }
   pid_lock_unread_sentence(){ return 0; }
-  # The library's own words for the look before a lock is removed, since a refusal still names that
-  # step when the library is missing. payload/hooks/test-pid-lock.sh holds the two to one wording.
+  # The library's own words for the look before a lock is removed and for removing it, since a
+  # refusal still names that step when the library is missing. payload/hooks/test-pid-lock.sh holds the two to one wording.
   pid_lock_look_step(){
     printf 'run  ps -ww -o command= -p %s  which prints the whole command line of that process however narrow the window. If the line it prints names no %s, %s. If it prints an error or nothing, ps could not look, or the process ended as it looked, and neither says the lock is free: leave the lock where it is and try again' \
       "$1" "$2" "$3"
+  }
+  pid_lock_remove_words(){
+    printf 'remove it with  rm %q  and, if %q.break is there, remove that folder with  rmdir %q.break' "$1" "$1" "$1"
   }
   # The one reading of a pid lives there too (claude-config#3601). Without it nothing is settled
   # about any process, so every one is could not tell, which takes no lock and ends no wait, and the
@@ -887,7 +890,7 @@ lock_unread_refusal(){   # $1 = the pid  $2 = the host the lock records  $3 = se
   local p="$1" host="${2:-}" waited="" ending step
   [ -n "${3:-}" ] && waited=" after waiting $(wait_in_words "$3") (SYNC_PULL_LOCK_WAIT)"
   # The lock is a folder, which a plain rm refuses, so the step names the command that removes one.
-  step="$(pid_lock_look_step "$p" claude-sync "remove that folder with  rm -r $SYNC_LOCK  and run this again")"
+  step="$(pid_lock_look_step "$p" claude-sync "remove that folder with  rm -r $(printf '%q' "$SYNC_LOCK")  and run this again")"
   if [ -z "$host" ]; then
     # A lock from before the host was recorded, or one whose host file is gone: not known to be this
     # Mac's, so the age rule is what breaks it (#29).
@@ -4958,8 +4961,8 @@ take_reservations_lock(){
     0) ;;
     2) die "could not write $lock.$$, so no lesson number could be reserved. NOTHING was minted." ;;
     # A holder whose pid could not be tested is said to be that, never another ask (#3601, L11).
-    *) [ -z "${PID_LOCK_UNREAD:-}" ] || die "$lock is held by process $PID_LOCK_UNREAD, and this ask stopped after $(duration_in_words "$max") rather than take it. $(pid_lock_unread_sentence) NOTHING was minted. To free it, $(pid_lock_look_step "$PID_LOCK_UNREAD" claude-sync "delete that file (and $lock.break if it is there) and ask again")."
-       die "another ask for a lesson number has held $lock for $(duration_in_words "$max"), so this one stopped rather than risk handing out the same number. NOTHING was minted. Ask again; if this repeats, delete that file (and $lock.break if it is there)." ;;
+    *) [ -z "${PID_LOCK_UNREAD:-}" ] || die "$lock is held by process $PID_LOCK_UNREAD, and this ask stopped after $(duration_in_words "$max") rather than take it. $(pid_lock_unread_sentence) NOTHING was minted. To free it, $(pid_lock_look_step "$PID_LOCK_UNREAD" claude-sync "$(pid_lock_remove_words "$lock"), then ask again")."
+       die "another ask for a lesson number has held $lock for $(duration_in_words "$max"), so this one stopped rather than risk handing out the same number. NOTHING was minted. Ask again; if this repeats, $(pid_lock_remove_words "$lock")." ;;
   esac
 }
 release_reservations_lock(){ rm -f "$LESSON_RESERVATIONS_FILE.lock"; }
@@ -11384,22 +11387,22 @@ hook_record_lock_words(){   # [$1 = the lock file]  after hook_record_lock answe
       printf 'the lock every write of the hook suite'"'"'s record takes could not be written at %s' "$f" ;;
     held)
       printf 'the lock every write of the hook suite'"'"'s record takes, %s, is held by process %s, which ps reads as a claude-sync run. A write holds that lock for a moment only. To free it, %s' \
-        "$f" "$p" "$(pid_lock_look_step "$p" claude-sync "remove that file (and $f.break if it is there)")" ;;
+        "$f" "$p" "$(pid_lock_look_step "$p" claude-sync "$(pid_lock_remove_words "$f")")" ;;
     unread)
       if [ -n "$p" ]; then
         printf '%s. So whether a claude-sync run still holds that lock, which every write of the hook suite'"'"'s record takes, could not be told, which is not the same as none holding it, and it was left as it was. To free it, %s' \
-          "${HOOK_RECORD_HOLDER_WHY:-the lock at $f could not be read}" "$(pid_lock_look_step "$p" claude-sync "remove $f (and $f.break if it is there)")"
+          "${HOOK_RECORD_HOLDER_WHY:-the lock at $f could not be read}" "$(pid_lock_look_step "$p" claude-sync "$(pid_lock_remove_words "$f")")"
       else
         printf '%s, and every write of the hook suite'"'"'s record takes it. See what is wrong with it with  ls -l %s  and make it readable or remove it' \
           "${HOOK_RECORD_HOLDER_WHY:-the lock at $f could not be read}" "$f"
       fi ;;
     *)
       if [ -d "$f.break" ]; then
-        printf 'the lock every write of the hook suite'"'"'s record takes, %s, names no running claude-sync, and it could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a run stopped in the middle of one leaves it behind, so if the next pull says this again, remove it with  rmdir %s.break' \
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, names no running claude-sync, and it could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a run stopped in the middle of one leaves it behind, so if the next pull says this again, remove that folder with  rmdir %q.break' \
           "$f" "$f" "$f"
       elif [ -z "$p" ] && [ -s "$f" ]; then
         # Not empty and no number: no run wrote it, and who did is not known, so it is kept and said.
-        printf 'the lock every write of the hook suite'"'"'s record takes, %s, holds no process number, which no claude-sync run leaves there (a run'"'"'s lock holds its number from the moment it exists), so no run holds it and nothing takes it over. See what it holds with  cat %s  and remove it with  rm %s' \
+        printf 'the lock every write of the hook suite'"'"'s record takes, %s, holds no process number, which no claude-sync run leaves there (a run'"'"'s lock holds its number from the moment it exists), so no run holds it and nothing takes it over. See what it holds with  cat %q  and remove it with  rm %q' \
           "$f" "$f" "$f"
       else
         printf 'the lock every write of the hook suite'"'"'s record takes, %s, is there though the last look at it found no running claude-sync holding it, so the next write of the record takes it over or finds it gone' "$f"
@@ -14040,7 +14043,7 @@ hold_lock_refusal(){   # $1 = hold_lock's return code
   elif [ -n "${PID_LOCK_UNREAD:-}" ]; then
     # A holder whose pid could not be tested is said to be that, never a slow run (#3601, L11).
     printf 'the lock beside the hold record, %s.lock, is held by process %s, and whether that process is still running could not be told (%s), which is not the same as it having gone. To free it, %s' \
-      "$SYNC_HOLD_FILE" "$PID_LOCK_UNREAD" "$(pid_unread_cause "$PID_LOCK_UNREAD")" "$(pid_lock_look_step "$PID_LOCK_UNREAD" claude-sync "delete that file")"
+      "$SYNC_HOLD_FILE" "$PID_LOCK_UNREAD" "$(pid_unread_cause "$PID_LOCK_UNREAD")" "$(pid_lock_look_step "$PID_LOCK_UNREAD" claude-sync "$(pid_lock_remove_words "$SYNC_HOLD_FILE.lock")")"
   else
     printf 'another claude-sync has been changing the hold record at %s for too long (its lock is %s.lock; delete that file if no claude-sync is running)' "$SYNC_HOLD_FILE" "$SYNC_HOLD_FILE"
   fi
