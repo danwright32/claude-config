@@ -18,7 +18,10 @@ suite_deadline_arm || exit $?
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$ROOT/apps/account-limits/AccountLimits.xcodeproj"
 # The fewest tests a whole run can hold; fewer means tests were lost, not passed (L288).
-MIN_TESTS=50
+MIN_TESTS=296
+# The snapshot test among them draws the full list's design frames to PNG files, offscreen. They go to
+# the temporary directory unless TEST_RUNNER_ACCOUNT_LIMITS_SNAPSHOT_DIR names a folder, which
+# xcodebuild hands to the tests as ACCOUNT_LIMITS_SNAPSHOT_DIR.
 
 pass=0; fail=0
 same(){ if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1"; echo "  expected: ${2:0:1500}"; echo "  actual:   ${3:0:1500}"; fi; }
@@ -29,6 +32,11 @@ PBX="$PROJECT/project.pbxproj"
 SCHEME="$PROJECT/xcshareddata/xcschemes/AccountLimits.xcscheme"
 same "no target is hosted by the app, so running the tests never starts it" "0" "$(grep -c 'TEST_HOST' "$PBX")"
 same "the shared scheme tests the core's test target" "1" "$(grep -c 'BuildableName = "AccountLimitsCoreTests.xctest"' "$SCHEME")"
+# The real login item service can add the app to Login Items, so only the app target may reach it:
+# the core and its tests see it only through LoginItemService, and a test never adds a login item.
+APPDIR="$ROOT/apps/account-limits"
+same "nothing in the core or its tests imports ServiceManagement" "" "$(grep -rl -E '^[[:space:]]*(@[A-Za-z_]+[[:space:]]+)*import[[:space:]]+ServiceManagement' "$APPDIR/AccountLimitsCore" "$APPDIR/AccountLimitsCoreTests")"
+same "the app target imports ServiceManagement, where the real service lives" "1" "$(grep -l -E '^import ServiceManagement' "$APPDIR/AccountLimits/"*.swift | wc -l | tr -d ' ')"
 
 if [ "$(uname -s)" != Darwin ]; then
   echo "SUITE-PART-UNMEASURED the app's Swift tests and its build settings need macOS and Xcode, and this is $(uname -s)"

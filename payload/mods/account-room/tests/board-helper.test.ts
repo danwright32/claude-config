@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { BOARD_VERSIONS, figuresRun, signInIn } from '../bin/board-core.ts'
+import { BOARD_VERSIONS, figuresRun, signInIn, withoutSignIn, writeWhole } from '../bin/board-core.ts'
 import type { BoardFileV1, Helper } from '../bin/board-core.ts'
 import { FRESH_MS, OTHER_MAC_RUN_MAX_MS } from '../hooks/board.ts'
 import { accountKey, nicknamesPath } from '../hooks/store.ts'
@@ -27,7 +27,12 @@ const keys = async () => {
   keyC = await accountKey('uuid-c', '')
 }
 
-const reading = (five: number, week: number, takenAt = T0 - 5 * MIN) => ({ takenAt, five: { used: five, resetsAt: T0 + 3 * HOUR }, week: { used: week, resetsAt: T0 + 4 * 24 * HOUR } })
+const reading = (five: number, week: number, takenAt = T0 - 5 * MIN) => ({
+  takenAt,
+  five: { used: five, resetsAt: T0 + 3 * HOUR },
+  week: { used: week, resetsAt: T0 + 4 * 24 * HOUR },
+  fable: { used: 15, resetsAt: T0 + 5 * 24 * HOUR },
+})
 const macs = (): Record<string, MacFile> => ({
   'mac-one': { v: 2, mac: 'mac-one', accounts: { [keyA]: { email: 'user1@example.com', org: 'Org A', seenAt: T0 - MIN, reading: reading(20, 40) } } },
   'mac-two': {
@@ -48,7 +53,7 @@ test('a first run reads every Mac file and writes a board of every account the r
   const b = boardOf(w)
   expect(b).toMatchObject({ v: 1, builtAt: T0, lastGoodReadAt: T0, inUse: keyA, problems: [] })
   expect(rowsOf(w).map(r => r.key)).toEqual([keyA, keyB, keyC])
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [10, 30], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [10, 30, 15], [null, null, null]])
   expect(rowsOf(w)[2]).toMatchObject({ neverRead: true, name: 'user3@example.com' })
   expect(b.entries[b.entries.length - 1]?.notUpdating).toBe(true)
   expect(w.r.state.calls).toEqual([`${LIST} --include`, `${LIST}/mac-one.json`, `${LIST}/mac-two.json`])
@@ -69,7 +74,7 @@ test('a Mac file still at version 1 puts its accounts on the board with none of 
   w.r.state.files['mac-two.json'] = JSON.stringify({ ...macs()['mac-two'], v: 1 })
   expect(await figuresRun(w.helper(), ask)).toEqual({ wrote: true, problems: [] })
   expect(rowsOf(w).map(r => r.key)).toEqual([keyA, keyB, keyC])
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [null, null], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [null, null, null], [null, null, null]])
   expect(rowsOf(w)[1]).toMatchObject({ neverRead: true })
 })
 
@@ -83,7 +88,7 @@ test('a run whose listing is unchanged reads no file, keeps every figure, and vo
   expect(w.r.state.calls).toHaveLength(1)
   expect(w.r.state.calls[0]).toMatch(/^repos\/test-owner\/readings\/contents\/readings --include -H If-None-Match: "/)
   expect(boardOf(w)).toMatchObject({ builtAt: T0 + MIN, lastGoodReadAt: T0 + MIN })
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [10, 30], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [10, 30, 15], [null, null, null]])
 })
 
 test('a reading written to one Mac file reaches the board on the next run, and only that file is read again', async () => {
@@ -96,7 +101,7 @@ test('a reading written to one Mac file reaches the board on the next run, and o
   w.r.state.calls.length = 0
   await figuresRun(w.helper(), ask)
   expect(w.r.state.calls.slice(1)).toEqual([`${LIST}/mac-two.json`])
-  expect(rowsOf(w).find(r => r.key === keyC)?.cells.map(c => c.used)).toEqual([55, 66])
+  expect(rowsOf(w).find(r => r.key === keyC)?.cells.map(c => c.used)).toEqual([55, 66, 15])
 })
 
 const failsKeepingTheBoard = async (fault: Run, kind: string) => {
@@ -113,7 +118,7 @@ const failsKeepingTheBoard = async (fault: Run, kind: string) => {
   expect(b).toMatchObject({ builtAt: T0 + 2 * HOUR, lastGoodReadAt: T0, problems: [{ kind, mac: null }] })
   // Every row stays, with its figures and the time they were read, never 0% and never emptied.
   expect(rowsOf(w).map(r => r.key)).toEqual(before.map(r => r.key))
-  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40], [10, 30], [null, null]])
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual([[20, 40, 15], [10, 30, 15], [null, null, null]])
   expect(rowsOf(w)[1]?.cells[1]).toMatchObject({ used: 30, readAt: T0 - 5 * MIN })
 }
 
@@ -134,7 +139,7 @@ test('R2: a Mac file that does not parse keeps its last good figures, records th
   const out = await figuresRun(w.helper(), ask)
   expect(out.problems).toEqual([{ kind: 'unparseable', mac: 'mac-two', why: expect.stringMatching(/^not readable JSON/) }])
   expect(boardOf(w)).toMatchObject({ lastGoodReadAt: T0 })
-  expect(rowsOf(w).find(r => r.key === keyB)?.cells.map(c => c.used)).toEqual([10, 30])
+  expect(rowsOf(w).find(r => r.key === keyB)?.cells.map(c => c.used)).toEqual([10, 30, 15])
   // The listing's ETag was not kept, so the next run does not take a 304 as the fault being fixed.
   w.advance(MIN)
   w.r.state.calls.length = 0
@@ -225,6 +230,56 @@ test('R10: a board that would carry a sign in is never written; the last board s
   expect(signInIn(text)).toBeUndefined()
   expect(boardOf(w)).toMatchObject({ builtAt: T0 + MIN, lastGoodReadAt: T0 })
   expect(rowsOf(w).map(r => r.name)).toEqual(['user1@example.com (Org A)', 'user2@example.com (Org B)', 'user3@example.com'])
+})
+
+// An invented token, put together here so this file holds no token shape for a scanner to refuse.
+const TOKEN = `${'sk-'}ant-oat01-${'Q'.repeat(40)}`
+
+test("R10: a sign in in a problem's own text never reaches the board or the caller: the board is still written, and the problem says its reason was withheld and what it held", async () => {
+  await keys()
+  const w = makeWorld(macs())
+  await figuresRun(w.helper(), ask)
+  const before = rowsOf(w)
+  w.advance(2 * HOUR)
+  // gh echoing the token it was given, as a failing call can.
+  w.r.state.fault = { exitCode: 1, stdout: '', stderr: `gh: could not use the token ${TOKEN}\nfor this call (HTTP 401)\n` }
+  const out = await figuresRun(w.helper(), ask)
+  const text = w.d.files[OUT] as string
+  expect(text.includes(TOKEN)).toBe(false)
+  expect(signInIn(text)).toBeUndefined()
+  expect(JSON.stringify(out.problems).includes(TOKEN)).toBe(false)
+  // The failure is still a recorded problem of its own kind, and the rows keep their figures (R2).
+  expect(out.wrote).toBe(true)
+  expect(out.problems).toHaveLength(1)
+  expect(out.problems[0]?.why).toBe('the reason was withheld because it held a sign in (an Anthropic key or token)')
+  expect(out.problems[0]?.kind).not.toBe('would-write-a-sign-in')
+  expect(boardOf(w).problems).toEqual(out.problems)
+  expect(boardOf(w)).toMatchObject({ builtAt: T0 + 2 * HOUR, lastGoodReadAt: T0 })
+  expect(rowsOf(w).map(r => r.cells.map(c => c.used))).toEqual(before.map(r => r.cells.map(c => c.used)))
+})
+
+test('R10: a problem is recorded without a sign in wherever it held one: its reason names the shape, a Mac named by a token is no Mac, and a problem that held none is unchanged', () => {
+  const github = `${'gh'}o_${'a'.repeat(36)}`
+  const clean = { kind: 'unreachable', why: 'GitHub could not be reached', mac: 'mac-one' }
+  expect(withoutSignIn(clean)).toBe(clean)
+  expect(withoutSignIn({ kind: 'failed', why: `gh said ${TOKEN}`, mac: 'mac-one' })).toEqual({ kind: 'failed', why: 'the reason was withheld because it held a sign in (an Anthropic key or token)', mac: 'mac-one' })
+  // A token field quoted from a file, where the value beside it has no shape of its own.
+  expect(withoutSignIn({ kind: 'unparseable', why: 'not readable JSON near {"accessToken": "x"', mac: null }).why).toBe('the reason was withheld because it held a sign in (a token field)')
+  expect(withoutSignIn({ kind: 'unparseable', why: 'not readable JSON', mac: github })).toEqual({ kind: 'unparseable', why: 'the reason was withheld because it held a sign in (a GitHub token)', mac: null })
+  expect(JSON.stringify(withoutSignIn({ kind: github, why: 'x', mac: null })).includes(github)).toBe(false)
+})
+
+test('R10: the write itself refuses a text that carries a sign in, whoever put it together: nothing is written and the board there stands', async () => {
+  await keys()
+  const w = makeWorld(macs())
+  await figuresRun(w.helper(), ask)
+  const before = w.d.files[OUT] as string
+  await expect(writeWhole(w.helper(), OUT, `{"v":1,"problems":[{"kind":"x","why":"gh said ${TOKEN}","mac":null}]}\n`)).rejects.toThrow('it would have carried an Anthropic key or token')
+  expect(w.d.files[OUT]).toBe(before)
+  expect(Object.keys(w.d.files).filter(p => p.endsWith('.writing'))).toEqual([])
+  // A text that carries none is written whole.
+  await writeWhole(w.helper(), OUT, '{"v":1}\n')
+  expect(w.d.files[OUT]).toBe('{"v":1}\n')
 })
 
 test('R10: the sign in scan finds each shape of credential, and passes the shapes a board holds', () => {

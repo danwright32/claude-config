@@ -34,3 +34,21 @@ for (const [what, call, words] of CASES)
     expect(r.deny).toBe(words)
     expect(ran).toEqual([])
   })
+
+// #3655: its turn end hook can hold the turn, and when it fails it holds nothing, by decision: its
+// catch is the declared pass. Here the first fact the hook reads after asking beneath is refused,
+// so it throws with the answer from beneath in hand, and the turn ends as beneath decided.
+test("#3655: its turn end hook that throws holds nothing of its own: the turn's end is what the hooks beneath decide, asked once", { plugins: [kit] }, async ($, on) => {
+  let beneath: { block?: string } = {}
+  let reached = 0
+  on('classic.Stop', () => {
+    reached += 1
+    return beneath as never
+  })
+  on('state.get', async (_$, e, next) => ((e as { plugin?: string; key?: string }).plugin === 'is-it-live' && (e as { key?: string }).key === 'interactive' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  const end = async () => (await ($ as unknown as { classic: { Stop: (e: never) => Promise<unknown> } }).classic.Stop({ hook_event_name: 'Stop', stop_hook_active: false } as never)) as { block?: string }
+  expect((await end()).block).toBeUndefined()
+  beneath = { block: 'winding down is not finished' }
+  expect((await end()).block).toBe('winding down is not finished')
+  expect(reached).toBe(2)
+})

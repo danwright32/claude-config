@@ -51,6 +51,7 @@ case "$(cat "$FAKE_GH_MODE" 2>/dev/null)" in
   offline) printf 'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n' >&2; exit 1 ;;
   loggedout) printf 'To get started with GitHub CLI, please run:  gh auth login\n' >&2; exit 4 ;;
   hang) printf '%s\n' "$$" > "$FAKE_GH_MODE.pid"; exec sleep 60 ;;
+  leak) printf 'gh: could not use the token %s\nfor this call (HTTP 401)\n' "$FAKE_GH_LEAK" >&2; exit 1 ;;
 esac
 [ "${1:-}" = api ] || { echo "fake gh: not an api call: $*" >&2; exit 2; }
 path="$2"; shift 2
@@ -87,8 +88,8 @@ export FAKE_GH_LOG="$WORK/gh.log" FAKE_GH_ROOT="$WORK/repo" FAKE_GH_MODE="$WORK/
 key(){ node -e 'console.log(require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex").slice(0, 16))' "$1"; }
 KA="$(key uuid-a:org-uuid-a)"; KB="$(key uuid-b:org-uuid-b)"; KC="$(key uuid-c:)"
 NOW_MS="$(node -p 'Date.now()')"
-TAKEN=$((NOW_MS - 300000)); FIVE_RESET=$((NOW_MS + 3 * 3600000)); WEEK_RESET=$((NOW_MS + 4 * 86400000))
-reading(){ printf '{"takenAt":%s,"five":{"used":%s,"resetsAt":%s},"week":{"used":%s,"resetsAt":%s}}' "$TAKEN" "$1" "$FIVE_RESET" "$2" "$WEEK_RESET"; }
+TAKEN=$((NOW_MS - 300000)); FIVE_RESET=$((NOW_MS + 3 * 3600000)); WEEK_RESET=$((NOW_MS + 4 * 86400000)); FABLE_RESET=$((NOW_MS + 5 * 86400000))
+reading(){ printf '{"takenAt":%s,"five":{"used":%s,"resetsAt":%s},"week":{"used":%s,"resetsAt":%s},"fable":{"used":25,"resetsAt":%s}}' "$TAKEN" "$1" "$FIVE_RESET" "$2" "$WEEK_RESET" "$FABLE_RESET"; }
 printf '{"v":2,"mac":"mac-one","accounts":{"%s":{"email":"user1@example.com","org":"Org A","seenAt":%s,"reading":%s}}}\n' "$KA" "$NOW_MS" "$(reading 20 40)" > "$WORK/repo/mac-one.json"
 printf '{"v":2,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" > "$WORK/repo/mac-two.json"
 # The login file holds the account in use, and a token-shaped field the helper must never carry.
@@ -128,7 +129,7 @@ out="$(figures)"; rc=$?
 took=$(( $(node -p 'Date.now()') - start ))
 exits "a first run writes the board" 0 "$rc" "$out"
 same "every account the readings hold is a row, the one in use first" "[\"$KA\",\"$KB\",\"$KC\"]" "$(board '[.entries[0].rows[].key]')"
-same "each row shows its figures as percent used, and an account never read shows none" '[[20,40],[10,30],[null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
+same "each row shows its figures as percent used, and an account never read shows none" '[[20,40,25],[10,30,25],[null,null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
 same "the rows are named as the account room names them" '["user1@example.com (Org A)","account B","user3@example.com"]' "$(board '[.entries[0].rows[].name]')"
 same "the board says when it was built and that its figures were read, and has no problem" 'true true []' "$(jq -r '[(.builtAt >= '"$start"'), (.lastGoodReadAt == .builtAt), .problems] | map(tojson) | join(" ")' "$OUT" 2>&1)"
 same "the account in use is read from the login file through mod-kit" "\"$KA\"" "$(board '.inUse')"
@@ -147,14 +148,14 @@ out="$(figures)"; rc=$?
 exits "a run over unchanged readings writes the board" 0 "$rc" "$out"
 same "and asks GitHub once, with the ETag it was given" "1" "$(wc -l < "$FAKE_GH_LOG" | tr -d ' ')"
 check "the one call carries If-None-Match" "If-None-Match:" "$(cat "$FAKE_GH_LOG")"
-same "the figures are kept" '[[20,40],[10,30],[null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
+same "the figures are kept" '[[20,40,25],[10,30,25],[null,null,null]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
 
 # 5. R17: a reading written to one Mac file is on the board after the next run, and only it is read.
 : > "$FAKE_GH_LOG"
 printf '{"v":2,"mac":"mac-two","accounts":{"%s":{"email":"user2@example.com","org":"Org B","seenAt":%s,"reading":%s},"%s":{"email":"user3@example.com","org":"","seenAt":%s,"reading":%s}}}\n' "$KB" "$NOW_MS" "$(reading 10 30)" "$KC" "$NOW_MS" "$(reading 55 66)" > "$WORK/repo/mac-two.json"
 out="$(figures)"; rc=$?
 exits "a run after a new reading writes the board" 0 "$rc" "$out"
-same "the new reading is on the board" '[55,66]' "$(board "[.entries[0].rows[] | select(.key == \"$KC\") | .cells[].used]")"
+same "the new reading is on the board" '[55,66,25]' "$(board "[.entries[0].rows[] | select(.key == \"$KC\") | .cells[].used]")"
 same "only the changed file was read" "2 api repos/test-owner/readings/contents/readings/mac-two.json" "$(wc -l < "$FAKE_GH_LOG" | tr -d ' ') $(sed -n 2p "$FAKE_GH_LOG")"
 good_at="$(board '.lastGoodReadAt')"
 
@@ -164,7 +165,7 @@ fails_keeping(){   # $1 = gh mode or "" ; $2 = problem kind ; $3 = what failed
   local out rc
   out="$(figures)"; rc=$?
   exits "R2: $3 writes the board with the problem recorded" 3 "$rc" "$out"
-  same "R2: $3 keeps every row and its figures" '[[20,40],[10,30],[55,66]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
+  same "R2: $3 keeps every row and its figures" '[[20,40,25],[10,30,25],[55,66,25]]' "$(board '[.entries[0].rows[] | [.cells[].used]]')"
   same "R2: $3 is recorded by kind, and the figures are not vouched for" "[\"$2\"] $good_at" "$(board '[.problems[].kind]') $(board '.lastGoodReadAt')"
   check "R2: $3 is said on stderr for the app's record" "board helper: $2" "$out"
 }
@@ -177,7 +178,7 @@ cp "$WORK/repo/mac-one.json" "$WORK/mac-one.good"
 printf '{ not json' > "$WORK/repo/mac-one.json"
 out="$(figures)"; rc=$?
 exits "R2: a Mac file that does not parse writes the board with the problem recorded" 3 "$rc" "$out"
-same "R2: its last good figures stay on the board" '[20,40]' "$(board "[.entries[0].rows[] | select(.key == \"$KA\") | .cells[].used]")"
+same "R2: its last good figures stay on the board" '[20,40,25]' "$(board "[.entries[0].rows[] | select(.key == \"$KA\") | .cells[].used]")"
 same "R2: the problem names the Mac" '[{"kind":"unparseable","mac":"mac-one"}]' "$(board '[.problems[] | {kind, mac}]')"
 cp "$WORK/mac-one.good" "$WORK/repo/mac-one.json"
 out="$(figures)"; rc=$?
@@ -219,6 +220,145 @@ exits "an output path that is not absolute is refused" 2 "$rc" "$out"
 # 9. R10: no board this suite saw carries a sign in.
 absent "R10: the last board carries no Anthropic token shape" "sk-ant-" "$(cat "$OUT")"
 
+# 9b. R10: the helper's own error output is kept by the app in a log, so a line that would carry a
+#     sign in is withheld and said to be, whoever handed it over: an argument echoed back, or gh.
+out="$(helper --out "$OUT" --board-version 1 --repo "$TOKEN")"; rc=$?
+exits "R10: a repository argument that is a token is refused" 2 "$rc" "$out"
+absent "R10: a token given as an argument is not echoed to the error output" "$TOKEN" "$out"
+check "R10: the line that held it says it was withheld, and what it held" "board helper: a line was withheld because it held a sign in (an Anthropic key or token)" "$out"
+out="$(helper --out "$OUT" --board-version 1 --repo test-owner/readings --token "$TOKEN")"; rc=$?
+exits "R10: arguments that cannot be used are refused" 2 "$rc" "$out"
+absent "R10: and are not echoed when one of them is a token" "$TOKEN" "$out"
+check "R10: that line too says it was withheld" "a line was withheld because it held a sign in" "$out"
+out="$(helper --out "$OUT" --board-version 1 --repo test-owner/readings --extra value)"; rc=$?
+check "arguments that hold no sign in are still echoed, so the refusal can be acted on" '--extra' "$out"
+out="$(helper --out "$OUT" --board-version 1 --repo "not a repository
+$TOKEN")"; rc=$?
+absent "R10: a token on one line of what is said is not echoed" "$TOKEN" "$out"
+check "R10: the line it was on says it was withheld" "a line was withheld because it held a sign in" "$out"
+check "R10: and the line beside it, which held none, is still said" 'board helper: the readingsRepo setting "not a repository' "$out"
+# The check for a sign in is the core's own, so the core is loaded before anything is echoed. A
+# helper whose core cannot be loaded (here a copy of the entry point with no core beside it) reads
+# nothing, echoes none of its arguments, and exits 1.
+mkdir -p "$WORK/lone/bin"
+cp "$ENTRY" "$WORK/lone/bin/board.ts"
+out="$(HOME="$WORK/home" PATH="$WORK/bin:$PATH" node "$WORK/lone/bin/board.ts" --out "$WORK/lone/board.json" --board-version 1 --repo "$TOKEN" 2>&1)"; rc=$?
+exits "a helper whose own code cannot be loaded exits 1" 1 "$rc" "$out"
+check "and says so, with the error's code" "board helper: its own code could not be loaded (ERR_MODULE_NOT_FOUND), so nothing was read" "$out"
+absent "R10: and echoes no argument, the check for a sign in not being loaded" "$TOKEN" "$out"
+if [ ! -e "$WORK/lone/board.json" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: a helper whose own code cannot be loaded writes no board"; fi
+# gh echoing a token in its own error: the failure becomes a problem, and a problem is written to
+# board.json as well as said, so its text is recorded without the token.
+echo leak > "$FAKE_GH_MODE"
+out="$(FAKE_GH_LEAK="$TOKEN" figures)"; rc=$?
+absent "R10: a token gh printed never reaches the error output" "$TOKEN" "$out"
+absent "R10: a token gh printed never reaches the board, in a problem's own text or anywhere else" "$TOKEN" "$(cat "$OUT")"
+exits "R10: the board is still written, with gh's failure as a problem on it" 3 "$rc" "$out"
+check "R10: the problem gh's token was in says its reason was withheld, and what it held" "the reason was withheld because it held a sign in (an Anthropic key or token)" "$out"
+check "R10: and the board says the same of it" "the reason was withheld because it held a sign in (an Anthropic key or token)" "$(cat "$OUT")"
+: > "$FAKE_GH_MODE"
+out="$(figures)"; rc=$?
+exits "once gh answers again the next run is clean" 0 "$rc" "$out"
+
+# 9c. R14, R3: one reading of each limit shows as the same percent used on every surface this
+#     repository computes: the board's cells (which the tile, the menu bar item and the full list
+#     draw from), the account room card and the status line, which shows no Fable week. The figures
+#     are ones a second way of rounding would split (a half goes to the even percent), and the same
+#     reading is shown again once its resets have passed. The card's line for the settled design's
+#     own figures is compared with the design's fixture. While an account's week shows 100, until
+#     the week resets, the board shows its five hour and Fable limits full, the status line shows
+#     its five hour limit full, and the card reads the same function but draws figures only for an
+#     account with room. A limit with no reading stays without a figure.
+STATUSLINE="$ROOT/payload/mods/status-bar/statusline.sh"
+DESIGN_FIXTURE="$ROOT/docs/design/3979-account-room-card-used.fixture.json"
+SURFACES_NOW=2000000000
+surfaces(){   # $1 $2 $3 = 5 hour, week and Fable week used  $4 = the resets, in seconds from now  [$5 = read this many seconds ago]
+  node --input-type=module -e '
+    const [mod, five, week, fable, resetIn, nowS, readAgo] = process.argv.slice(1)
+    const now = Number(nowS) * 1000
+    const resetsAt = now + Number(resetIn) * 1000
+    const { board } = await import(mod + "/hooks/board.ts")
+    const { card, verdict } = await import(mod + "/hooks/room.ts")
+    const limit = used => ({ used: Number(used), resetsAt })
+    const side = { id: "side", email: "user2@example.com", org: "Org B", nickname: "Side", reading: { takenAt: now - Number(readAgo) * 1000, five: limit(five), week: limit(week), fable: limit(fable) } }
+    const here = { id: "here", email: "user1@example.com", org: "Org A", nickname: null, reading: { takenAt: now, five: { used: 10, resetsAt: now + 3600000 }, week: { used: 99.9, resetsAt: now + 86400000 } } }
+    const row = board({ accounts: new Map([[side.id, side]]), nicknames: { names: {} }, inUse: null, offset: 0 }, now).rows[0]
+    console.log("board " + row.cells.map(c => c.window + "=" + c.used).join(" "))
+    const drawn = card({ verdict: verdict(here, [side], now), phase: { kind: "idle" }, now, offset: 0, unavailable: [] })
+    const line = (drawn.lines[1] ?? []).map(p => p.text ?? "").join("")
+    const figures = [...line.matchAll(/(\d+)% of (5 hour|week|Fable week) used/g)].map(m => ({ "5 hour": "five", week: "week", "Fable week": "fable" })[m[2]] + "=" + m[1])
+    console.log("card " + figures.join(" "))
+    console.log("line " + line)
+  ' "$MOD" "$1" "$2" "$3" "$4" "$SURFACES_NOW" "${5:-60}" 2>&1
+}
+statusline(){   # $1 $2 = 5 hour and week used  $3 = the resets, in seconds from now
+  printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{"five_hour":{"used_percentage":%s,"resets_at":%s},"seven_day":{"used_percentage":%s,"resets_at":%s}}}' "$WORK" "$1" "$((SURFACES_NOW + $3))" "$2" "$((SURFACES_NOW + $3))" \
+    | HOME="$WORK/home" STATUSLINE_NOW="$SURFACES_NOW" bash "$STATUSLINE" 2>&1 | sed $'s/\033\\[[0-9;]*m//g' | sed -n 's/.*5h \([0-9]*\)%.*week \([0-9]*\)%.*/five=\1 week=\2/p'
+}
+full_week(){   # $1 $2 $3 = 5 hour, week and Fable used, "-" for never read  $4 $5 $6 = their resets, in seconds from now
+  node --input-type=module -e '
+    const [mod, five, week, fable, fiveIn, weekIn, fableIn, nowS] = process.argv.slice(1)
+    const now = Number(nowS) * 1000
+    const { board } = await import(mod + "/hooks/board.ts")
+    const { card, verdict } = await import(mod + "/hooks/room.ts")
+    const limits = Object.fromEntries([["five", five, fiveIn], ["week", week, weekIn], ["fable", fable, fableIn]]
+      .filter(([, used]) => used !== "-").map(([w, used, at]) => [w, { used: Number(used), resetsAt: now + Number(at) * 1000 }]))
+    const side = { id: "side", email: "user2@example.com", org: "Org B", nickname: "Side", reading: { takenAt: now - 60000, ...limits } }
+    const here = { id: "here", email: "user1@example.com", org: "Org A", nickname: null, reading: { takenAt: now, five: { used: 10, resetsAt: now + 3600000 }, week: { used: 99.9, resetsAt: now + 86400000 } } }
+    const row = board({ accounts: new Map([[side.id, side]]), nicknames: { names: {} }, inUse: null, offset: 0 }, now).rows[0]
+    console.log("board " + row.cells.map(c => c.window + "=" + c.used).join(" "))
+    const drawn = card({ verdict: verdict(here, [side], now), phase: { kind: "idle" }, now, offset: 0, unavailable: [] })
+    const line = (drawn.lines[1] ?? []).map(p => p.text ?? "").join("")
+    const figures = [...line.matchAll(/(\d+)% of (5 hour|week|Fable week) used/g)].map(m => ({ "5 hour": "five", week: "week", "Fable week": "fable" })[m[2]] + "=" + m[1])
+    console.log("card " + figures.join(" "))
+  ' "$MOD" "$1" "$2" "$3" "$4" "$5" "$6" "$SURFACES_NOW" 2>&1
+}
+statusline_each(){   # $1 $2 = 5 hour and week used, "-" for none  $3 $4 = their resets, in seconds from now
+  local five='' week=''
+  [ "$1" = - ] || five="\"five_hour\":{\"used_percentage\":$1,\"resets_at\":$((SURFACES_NOW + $3))},"
+  [ "$2" = - ] || week="\"seven_day\":{\"used_percentage\":$2,\"resets_at\":$((SURFACES_NOW + $4))},"
+  printf '{"session_id":"s1","workspace":{"current_dir":"%s"},"rate_limits":{%s"x":0}}' "$WORK" "$five$week" \
+    | HOME="$WORK/home" STATUSLINE_NOW="$SURFACES_NOW" bash "$STATUSLINE" 2>&1 | sed $'s/\033\\[[0-9;]*m//g' \
+    | sed -n -e 's/.*5h \([0-9]*\)%.*week \([0-9]*\)%.*/five=\1 week=\2/p' -e t -e 's/.*week \([0-9]*\)%.*/week=\1/p'
+}
+if command -v jq >/dev/null 2>&1; then
+  out="$(surfaces 67.5 82.5 20.4 3600)"
+  same "R14: the board's cells show 67.5, 82.5 and 20.4 as 68, 82 and 20" "board five=68 week=82 fable=20" "$(printf '%s\n' "$out" | sed -n 1p)"
+  same "R14: the account room card shows the same percents" "card five=68 week=82 fable=20" "$(printf '%s\n' "$out" | sed -n 2p)"
+  same "R14: the status line shows the same percents for the limits it has" "five=68 week=82" "$(statusline 67.5 82.5 3600)"
+  out="$(surfaces 67.5 82.5 20.4 -1)"
+  same "R3: once its reset has passed a limit is 0% on the board" "board five=0 week=0 fable=0" "$(printf '%s\n' "$out" | sed -n 1p)"
+  same "R3: and on the account room card" "card five=0 week=0 fable=0" "$(printf '%s\n' "$out" | sed -n 2p)"
+  same "R3: and on the status line" "five=0 week=0" "$(statusline 67.5 82.5 -1)"
+  same "R3: a reset this very second has passed on every surface" "board five=0 week=0 fable=0 / card five=0 week=0 fable=0 / five=0 week=0" "$(surfaces 67.5 82.5 20.4 0 | sed -n '1,2p' | paste -sd/ - | sed 's|/| / |g') / $(statusline 67.5 82.5 0)"
+  # R14, R25: while an account's week shows 100 the board shows its five hour and Fable limits full
+  # and the status line, which has no Fable limit, its five hour limit, one table of cases run
+  # through the board, the card and the status line. The card draws figures only for an account
+  # with room, so a full week leaves its line empty. "-" is a limit never read.
+  # Columns: five hour, week, Fable, their resets in seconds from now | board | card | status line.
+  while IFS='|' read -r case_in want_board want_card want_line; do
+    read -r c_five c_week c_fable c_five_in c_week_in c_fable_in <<< "$case_in"
+    got="$(full_week "$c_five" "$c_week" "$c_fable" "$c_five_in" "$c_week_in" "$c_fable_in")"
+    same "R14 table, $case_in: the board" "board $want_board" "$(printf '%s\n' "$got" | sed -n 1p)"
+    same "R14 table, $case_in: the account room card" "card $want_card" "$(printf '%s\n' "$got" | sed -n 2p)"
+    same "R14 table, $case_in: the status line" "$want_line" "$(statusline_each "$c_five" "$c_week" "$c_five_in" "$c_week_in")"
+  done <<'TABLE'
+30 100 40 10800 3600 432000|five=100 week=100 fable=100||five=100 week=100
+30 99.5 40 10800 3600 432000|five=100 week=100 fable=100||five=100 week=100
+30 99.4 40 10800 3600 432000|five=30 week=99 fable=40|five=30 week=99 fable=40|five=30 week=99
+30 100 40 10800 -1 432000|five=30 week=0 fable=40|five=30 week=0 fable=40|five=30 week=0
+- 100 40 10800 3600 432000|five=null week=100 fable=100||week=100
+30 100 - 10800 3600 432000|five=100 week=100 fable=null||five=100 week=100
+100 100 40 10800 3600 432000|five=100 week=100 fable=100||five=100 week=100
+30 60 100 10800 86400 432000|five=30 week=60 fable=100||five=30 week=60
+TABLE
+  # Requirement 2.1: the settled design's figures, read at 3:09 PM and drawn at 5:00 PM the same day.
+  out="$(SURFACES_NOW=1791133200 surfaces 12 35 20 86400 6660)"
+  same "the card's figures line is the settled design's, character for character" "line $(jq -r '.figures' "$DESIGN_FIXTURE")" "$(printf '%s\n' "$out" | sed -n 3p)"
+else
+  echo "SUITE-PART-UNMEASURED R14 over every surface: jq is not installed, and the status line and the design fixture are read with it"
+fi
+
 # 10. R13 (and R10's reading half): every file the helper loads names no Anthropic address and reads
 #     no sign in. The scan is seen to fail on a planted copy each run, so a scan that finds nothing is
 #     a scan that can find something.
@@ -258,6 +398,48 @@ exits "the fixtures are generated" 0 "$rc" "$out"
 diffs="$(diff -r "$FIXTURES" "$WORK/fixtures" 2>&1)"
 same "every committed fixture is what the helper writes now (regenerate with: node tools/account-limits-board.ts fixtures tests/fixtures/account-limits-board)" "" "$diffs"
 same "every state the design rounds list has a fixture or a reason" "18" "$(jq 'length' "$FIXTURES/states.json" 2>&1)"
+
+# 12b. The board a figures run writes carries the accounts at a limit in the order they are back, so
+#      the list and every tile read one answer, the first: of three accounts at a limit, the one
+#      whose 5 hr limit resets soonest, and once that has passed the one whose full week holds
+#      it until the day after next. The rest of the order is what a reader whose board has stopped
+#      being rewritten falls back on. Read from the boards just written, one list per entry, as the
+#      account's name, the limit and the time after the build.
+named(){ jq -c '.builtAt as $built | [.entries[] | . as $e | [.resetOrder[] | . as $held | [($e.rows[] | select(.key == $held.key) | .name), .window, (.at - $built)]]]' "$WORK/fixtures/$1.json" 2>&1; }
+same "three at a limit: each board carries the accounts in the order they are back, and drops one once its time has passed" \
+  '[[["user2@example.com","five",1200000],["user3@example.com (Org A)","week",208020000],["user1@example.com (Org B)","week",259200000]],[["user3@example.com (Org A)","week",208020000],["user1@example.com (Org B)","week",259200000]],[["user3@example.com (Org A)","week",208020000],["user1@example.com (Org B)","week",259200000]]]' "$(named three-at-a-limit)"
+same "no account at a limit: the board carries no reset time" '[[],[]]' "$(named fresh-figures)"
+same "a full week: the week's reset comes first, then the reset of the limit that itself read full" \
+  '[[["user1@example.com (Org B)","week",1200000],["user3@example.com (Org A)","five",10800000]],[["user3@example.com (Org A)","five",10800000]],[["user3@example.com (Org A)","five",10800000]]]' "$(named week-full)"
+
+# 12c. A pull installs this helper before anybody rebuilds the app, so the app as it was built
+#      before the board carried reset times must still read every board written now: the version it
+#      asks for, and every field its decoder requires, present and of the kind it reads. The fields
+#      are listed here as that decoder required them, so a field renamed, removed or retyped fails
+#      here by name.
+older_app_reads(){ jq -r '
+  def kind($k; $t): if has($k) | not then "\($k) is missing" elif (.[$k] | type) as $x | ($t | index($x)) == null then "\($k) is \(.[$k] | type)" else empty end;
+  [ (if .v != 1 then "v is \(.v)" else empty end),
+    kind("builtAt"; ["number"]), kind("lastGoodReadAt"; ["number", "null"]), kind("inUse"; ["string", "null"]),
+    kind("problems"; ["array"]), kind("entries"; ["array"]),
+    (.problems[]? | kind("kind"; ["string"]), kind("why"; ["string"])),
+    (if (.entries | length) == 0 then "entries is empty" else empty end),
+    (.entries[]? | kind("at"; ["number"]), kind("notUpdating"; ["boolean"]), kind("rows"; ["array"]),
+      (.rows[]? | kind("key"; ["string"]), kind("name"; ["string"]), kind("room"; ["number", "null"]), kind("inUse"; ["boolean"]),
+        kind("useFirst"; ["boolean"]), kind("atLimit"; ["boolean"]), kind("neverRead"; ["boolean"]), kind("stale"; ["boolean"]),
+        kind("notReadSince"; ["number", "null"]), kind("cells"; ["array"]),
+        (.cells[]? | kind("window"; ["string"]), kind("used"; ["number", "null"]), kind("resetsAt"; ["number", "null"]), kind("readAt"; ["number", "null"]))))
+  ] | unique | join("; ")' "$1" 2>&1; }
+older=""
+for f in "$WORK/fixtures"/*.json; do
+  case "$(basename "$f")" in states.json) continue ;; esac
+  why="$(older_app_reads "$f")"
+  [ -z "$why" ] || older="$older$(basename "$f"): $why
+"
+done
+same "every board written now holds what the app built before reset times requires" "" "$older"
+same "the older app's check is seen to refuse: a board with a row's name removed and its version raised" "name is missing; v is 2" \
+  "$(jq '.v = 2 | del(.entries[0].rows[0].name)' "$WORK/fixtures/three-at-a-limit.json" > "$WORK/older-broken.json"; older_app_reads "$WORK/older-broken.json")"
 
 # 13. The mod turns on erasableSyntaxOnly: TypeScript the stripping node cannot run fails its type check.
 . "$ROOT/tools/lib/pinned-compiler.sh" 2>/dev/null && pinned_compiler_ensure "$ROOT/tools/typescript" >/dev/null 2>&1

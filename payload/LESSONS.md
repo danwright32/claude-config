@@ -3320,6 +3320,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: Judge a stored artifact by the rules it was written under: a new requirement fails every older one, and a restore gated on it refuses good data.
 
 ## Honest failure
+- **L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.** (slate#5525, 2026-12-01)
+  NO CHECK: whether a read describes the past or the present is a judgment made per check
+
 - **L875. Never mark a call cacheable or memoize it when the caller wants its SIDE EFFECT rather than its return value, because the platform serves a repeat call from the cache without running it and the skipped run is indistinguishable from a successful one. Deliberate deduplication is the opposite case: it belongs in an idempotency key, which records that the effect happened, never in a cache, which records what a call returned.** (sfdc-logic#1, 2026-11-30)
   NO CHECK: the marking and the side effect sit in different files and languages in each project, and the Apex here lives in no repository to scan.
   SHORT: Never cache or memoize a call wanted for its SIDE EFFECT: the repeat is served without running and looks like success; dedupe with an idempotency key.
@@ -4764,6 +4767,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   (slate#4880, 2026-11-13)
   SHORT: A job killed by its own time limit reports as cancelled, so an alert gated on not cancelled silences timeouts; tell the two apart another way.
 ## State and identity
+
+- **L877. A status field named for one step must be computed from that step's own outcome, never
+  from a later step's output, or it silently reports the later step while every reader trusts the
+  name.**
+  (bidspoke#4242, 2026-12-01)
+  NO CHECK: naming a status field's source step is not machine readable
+  SHORT: A status named for one step must be computed from that step's own outcome, never a later step's output, or it reports the later step under the name.
 
 - **L874. A code a person receives in a message gets retyped and gets sentence punctuation stuck to
   it, so mint it without case or look alike pairs and strip trailing punctuation before matching. A
@@ -8385,6 +8395,13 @@ for reference; L6 was reviewed and deliberately not adopted.
 
 ## Codebase hygiene
 
+- **L876. A guard that enumerates repository files by walking the tree counts a worktree inside
+  the repository as a second full copy, so exclude nested checkouts or every declared in exactly
+  one place count doubles while any session holds one.**
+  (project-enrollment-tracker#2095, 2026-11-30)
+  NO CHECK: each project writes its own repository walks, so no shared check can see them
+  SHORT: A guard walking the repository tree counts a nested worktree as a second copy, so exclude nested checkouts or every uniqueness count doubles.
+
 - **L873. Hold a dependency back on purpose and tell the update bot in the same change, or every
   grouped update carrying it fails and blocks the other bumps.**
   (bidspoke#4190, 2026-11-30)
@@ -9092,6 +9109,24 @@ for reference; L6 was reviewed and deliberately not adopted.
   SHORT: A plan shipped with its own audit unresolved is read as THE plan, so file the correction as a gating issue alongside the phase issues.
 
 ## Cross-system reliability
+- **L881. Code is proven only on the kind of machine it was verified on, so before moving a suite
+  or a build to a different runner, run it there several times first, because the old machine's
+  speed, memory and tool versions were hiding faults.**
+  (bidspoke#4251, 2026-12-01)
+  NO CHECK: nothing in the tree records which kind of machine last ran the suite green, so no scan can tell proven from untried
+  SHORT: Before moving a suite or build to a different runner, run it there several times first: the old machine hid faults.
+- **L880. A setting that governs several projects takes effect in all of them, so before changing
+  one, enumerate every project that reads it and watch each one's next run, because the project you
+  are not working in fails where nobody is looking.**
+  (slate#5508, 2026-12-01)
+  NO CHECK: the shared setting lives in a vendor console, not the tree, and one repository cannot see another's next run
+  SHORT: Before changing a setting several projects share, enumerate every project reading it and watch each one's next run.
+- **L879. Rerunning only the failed jobs of a pipeline run never re-runs the jobs that already
+  passed, so anything owed on the run's final outcome, a recovery notice, a record, a tag, must
+  live where a rerun reaches it, never in a job that only runs on failure.**
+  (pivot#1692, 2026-12-01)
+  NO CHECK: what a run owes on its outcome is not visible in a workflow file, so no scan can tell a missing recovery step from one that is not owed
+  SHORT: A rerun of only the failed jobs never re-runs the passed ones, so put whatever is owed on the final outcome where a rerun reaches it.
 - **L1040. A harness that runs generated or untrusted input gives each run a time limit that kills
   its whole process group, and checks before it ends that no child is alive. One input that never
   ends otherwise outlives the harness, and its cost shows in no folder size and no test result.**
@@ -9644,6 +9679,12 @@ for reference; L6 was reviewed and deliberately not adopted.
   actually wrong was a confident sentence beside a cron that the next person would reason
   from, which is L316 and L244 in a different costume.)
   SHORT: A scheduled job's DECLARED time is not when it runs, so two scheduled jobs must never be ordered by clock arithmetic between their crons.
+- **L878. A value a scheduled job writes when a period ends is final only once that job has
+  run, never when the clock passes the boundary, so a check that judges that value must gate
+  on the job's recorded completion rather than on the calendar.**
+  (project-enrollment-tracker#2100, 2026-12-01)
+  NO CHECK: no static check can tell a calendar boundary used as a proxy for a writer having run from an ordinary date comparison.
+  SHORT: A value a scheduled job writes at a period end is final only once that job RAN, so gate a check of it on the job completion record, not the calendar.
 - **L379. Doing by hand what a tool normally does performs the visible change and silently
   omits the tool's OTHER writes, and the one most often omitted is the record some monitor
   reads, so the system ends up correct while the monitor is permanently wrong.** Before

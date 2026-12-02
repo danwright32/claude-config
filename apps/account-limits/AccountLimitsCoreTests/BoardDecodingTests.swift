@@ -72,6 +72,10 @@ enum Fixtures {
     for (e, r) in zip(file.entries, entries) {
       #expect(e.at == (r["at"] as? NSNumber)?.int64Value)
       #expect(e.notUpdating == r["notUpdating"] as? Bool)
+      let order = try #require(r["resetOrder"] as? [[String: Any]])
+      #expect(e.resetOrder.map(\.key) == order.map { $0["key"] as? String })
+      #expect(e.resetOrder.map(\.window) == order.map { $0["window"] as? String })
+      #expect(e.resetOrder.map(\.at) == order.map { ($0["at"] as? NSNumber)?.int64Value })
       let rows = try #require(r["rows"] as? [[String: Any]])
       #expect(e.rows.count == rows.count)
       for (row, rr) in zip(e.rows, rows) {
@@ -110,10 +114,10 @@ enum Fixtures {
     #expect(first.name == "user1@example.com (Org B)")
     #expect(first.room == 60)
     #expect(first.inUse)
-    #expect(first.cells.map(\.window) == ["five", "week"])
-    #expect(first.cells.map(\.used) == [20, 40])
-    #expect(first.cells.map(\.resetsAt) == [1_796_010_800_000, 1_796_345_600_000])
-    #expect(first.cells.map(\.readAt) == [nil, nil])
+    #expect(first.cells.map(\.window) == ["five", "week", "fable"])
+    #expect(first.cells.map(\.used) == [20, 40, 25])
+    #expect(first.cells.map(\.resetsAt) == [1_796_010_800_000, 1_796_345_600_000, 1_796_432_000_000])
+    #expect(first.cells.map(\.readAt) == [nil, nil, nil])
   }
 
   @Test func neverReadSuccessfullyKeepsItsNullsAndItsProblem() throws {
@@ -124,7 +128,33 @@ enum Fixtures {
     let row = try #require(file.entries.first?.rows.first)
     #expect(row.neverRead)
     #expect(row.room == nil)
-    #expect(row.cells.map(\.used) == [nil, nil])
+    #expect(row.cells.map(\.used) == [nil, nil, nil])
+  }
+
+  // Written out by hand: of three accounts at a limit the helper carries all three in the order
+  // they are back, and drops the first once its time has passed.
+  @Test func threeAtALimitDecodesTheOrderTheHelperCarries() throws {
+    let file = try Fixtures.board("three-at-a-limit.json")
+    let soonest = BoardReset(key: "73dfb317e3cfe49b", window: "five", at: 1_796_001_200_000)
+    let next = BoardReset(key: "c78811eecd73a2c8", window: "week", at: 1_796_208_020_000)
+    let last = BoardReset(key: "45a92aba4bbef32a", window: "week", at: 1_796_259_200_000)
+    #expect(file.entries.map(\.resetOrder) == [[soonest, next, last], [next, last], [next, last]])
+    #expect(try Fixtures.board("fresh-figures.json").entries.map(\.resetOrder) == [[], []])
+  }
+
+  // A board written before the helper carried reset times is still a board, with none to show.
+  @Test func aBoardWithNoResetOrderDecodesWithNone() throws {
+    let text = #"{"v":1,"builtAt":5,"lastGoodReadAt":5,"inUse":null,"problems":[],"entries":[{"at":5,"notUpdating":false,"rows":[]}]}"#
+    guard case .board(let file) = BoardDecoder.read(Data(text.utf8)) else {
+      Issue.record("a board without a reset order did not decode")
+      return
+    }
+    #expect(file.entries.map(\.resetOrder) == [[]])
+  }
+
+  @Test func aResetOrderThatIsNotOneSaysWhere() {
+    let text = #"{"v":1,"builtAt":5,"lastGoodReadAt":5,"inUse":null,"problems":[],"entries":[{"at":5,"notUpdating":false,"rows":[],"resetOrder":[{"key":"a","window":"five"}]}]}"#
+    #expect(BoardDecoder.read(Data(text.utf8)) == .unreadable("entries.[0].resetOrder.[0].at is missing"))
   }
 
   @Test func theHelpersOwnHeldPartIsNotNeededToDecode() throws {

@@ -25,7 +25,13 @@ import { DAY, HOUR, makeWorld, MIN, OFFLINE, OUT, REPO, T0 } from '../payload/mo
 import type { World } from '../payload/mods/account-room/tests/board-fakes.ts'
 
 type Reading = NonNullable<MacEntry['reading']>
-const both = (five: number, week: number, takenAt: number, weekResetsIn = 4 * DAY): Reading => ({ takenAt, five: { used: five, resetsAt: T0 + 3 * HOUR }, week: { used: week, resetsAt: T0 + weekResetsIn } })
+/** A reading of every limit: the 5 hour and the week as given, and a Fable week a quarter used. */
+const full = (five: number, week: number, takenAt: number, weekResetsIn = 4 * DAY): Reading => ({
+  takenAt,
+  five: { used: five, resetsAt: T0 + 3 * HOUR },
+  week: { used: week, resetsAt: T0 + weekResetsIn },
+  fable: { used: 25, resetsAt: T0 + 5 * DAY },
+})
 const entry = (n: number, org: string, reading?: Reading): MacEntry => ({ email: `user${n}@example.com`, org, seenAt: T0 - MIN, ...(reading ? { reading } : {}) })
 const key = (n: number) => accountKey(`uuid-${n}`, n % 2 ? `org-uuid-${n}` : '')
 const ORGS = ['Org A', 'Org B', '']
@@ -45,34 +51,62 @@ const run = async (w: World) => {
 
 /** Each fixture: the world and the runs that leave the board in its state. */
 const FIXTURES: Record<string, () => Promise<string>> = {
-  'fresh-figures': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN), both(10, 30, T0 - 5 * MIN), both(5, 12, T0 - 5 * MIN)])) }, login(1))),
-  'figure-with-time-read': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 2 * HOUR), both(10, 30, T0 - 5 * MIN)])) }, login(1))),
+  'fresh-figures': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 5 * MIN), full(5, 12, T0 - 5 * MIN)])) }, login(1))),
+  'figure-with-time-read': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 2 * HOUR), full(10, 30, T0 - 5 * MIN)])) }, login(1))),
   'never-read-successfully': async () => {
-    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN)])) }, login(1))
+    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN)])) }, login(1))
     w.r.state.fault = OFFLINE
     return run(w)
   },
   'no-accounts-yet': async () => run(makeWorld({}, {})),
   'reader-failed': async () => {
-    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN), both(10, 30, T0 - 5 * MIN)])) }, login(1))
+    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 5 * MIN)])) }, login(1))
     await run(w)
     w.advance(2 * HOUR)
     w.r.state.fault = OFFLINE
     return run(w)
   },
-  'limit-with-no-figure-yet': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN), { takenAt: T0 - 5 * MIN, five: { used: 15, resetsAt: T0 + 3 * HOUR } }, undefined])) }, login(1))),
-  'not-read-for-8-days': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN), both(10, 30, T0 - 9 * DAY)])) }, login(1))),
-  'more-accounts-than-fit': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts(Array.from({ length: 9 }, (_, i) => both(5 + i * 9, 10 + i * 8, T0 - 5 * MIN)))) }, login(1))),
-  'use-first-and-at-limit': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN), both(100, 60, T0 - 5 * MIN), both(10, 35, T0 - 5 * MIN, 6 * HOUR)])) }, login(1))),
+  'limit-with-no-figure-yet': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), { takenAt: T0 - 5 * MIN, five: { used: 15, resetsAt: T0 + 3 * HOUR } }, undefined])) }, login(1))),
+  'not-read-for-8-days': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 9 * DAY)])) }, login(1))),
+  'more-accounts-than-fit': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts(Array.from({ length: 9 }, (_, i) => full(5 + i * 9, 10 + i * 8, T0 - 5 * MIN)))) }, login(1))),
+  'use-first-and-at-limit': async () => run(makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(100, 60, T0 - 5 * MIN), full(10, 35, T0 - 5 * MIN, 6 * HOUR)])) }, login(1))),
+  // R14, R36: one account whose week is full with a 5 hour limit at 30 that resets after the week,
+  // the account in use with room, and one whose 5 hour limit is itself full and resets after the
+  // week. The week resets inside the timeline, so its later entries show the 5 hour and Fable
+  // limits' own figures again.
+  'week-full': async () => {
+    const at = T0 - 5 * MIN
+    const weekFull = (five: number): Reading => ({
+      takenAt: at,
+      five: { used: five, resetsAt: T0 + 3 * HOUR },
+      week: { used: 100, resetsAt: T0 + 20 * MIN },
+      fable: { used: 40, resetsAt: T0 + 5 * DAY },
+    })
+    return run(makeWorld({ 'mac-one': mac('mac-one', await accounts([weekFull(30), full(10, 30, at), weekFull(100)])) }, login(2)))
+  },
+  // Three accounts at a limit, the one in use among them, and one with room: the board names one
+  // reset time, for the account back soonest. That account's 5 hour limit resets inside the
+  // timeline, so a later entry names the next one back, whose full week holds it until another day.
+  'three-at-a-limit': async () => {
+    const at = T0 - 5 * MIN
+    const atLimit = (fiveResetsIn: number, week: number, weekResetsIn: number): Reading => ({
+      takenAt: at,
+      five: { used: 100, resetsAt: T0 + fiveResetsIn },
+      week: { used: week, resetsAt: T0 + weekResetsIn },
+      fable: { used: 25, resetsAt: T0 + 5 * DAY },
+    })
+    const readings = [atLimit(3 * HOUR, 100, 3 * DAY), atLimit(20 * MIN, 60, 4 * DAY), atLimit(HOUR, 100, 2 * DAY + 9 * HOUR + 47 * MIN), full(10, 30, at)]
+    return run(makeWorld({ 'mac-one': mac('mac-one', await accounts(readings)) }, login(1)))
+  },
   'login-unreadable': async () => {
-    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN), both(10, 30, T0 - 5 * MIN)])) }, login(1))
+    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN), full(10, 30, T0 - 5 * MIN)])) }, login(1))
     await run(w)
     w.advance(MIN)
     w.who.account = null
     return run(w)
   },
   'mac-file-unparseable': async () => {
-    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([both(20, 40, T0 - 5 * MIN)])), 'mac-two': mac('mac-two', {}) }, login(1))
+    const w = makeWorld({ 'mac-one': mac('mac-one', await accounts([full(20, 40, T0 - 5 * MIN)])), 'mac-two': mac('mac-two', {}) }, login(1))
     await run(w)
     w.advance(MIN)
     w.r.state.files['mac-two.json'] = '{ not json'
@@ -90,7 +124,7 @@ const STATES: Record<string, string | { not: string }> = {
   'sign in again': { not: 'lookup sign ins come in phase 6, and this helper runs no lookup' },
   'lookups stopped': { not: 'lookup sign ins come in phase 6, and this helper runs no lookup' },
   'a limit with no figure yet': 'limit-with-no-figure-yet',
-  'an account with no such limit': { not: 'needs the Fable window, which the readings do not carry until phase 2 adds it' },
+  'an account with no such limit': { not: 'a reading cannot say yet that a plan has no such limit, so a Fable week with no figure is on the board as a limit with no figure yet' },
   'not read for 8 days': 'not-read-for-8-days',
   'more accounts than fit': 'more-accounts-than-fit',
   'not updating': 'fresh-figures',
