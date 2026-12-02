@@ -25,7 +25,7 @@ export const kit: { name: string; register: Register } = {
       const modkit: ModKit = {
         screen: async call => ask('screen', call),
         typedAnswer: async input => ask('typedAnswer', input),
-        // The kit's other members, which this mod never asks: each refuses by name if one ever is.
+        // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
         blocked: nope('blocked'), card: nope('card'), commands: nope('commands'), writes: nope('writes'), git: nope('git'), gh: nope('gh'), mergeHelper: nope('mergeHelper'),
         goal: nope('goal'), ghRepo: nope('ghRepo'), linkRepo: nope('linkRepo'), pipeline: nope('pipeline'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
         workingTree: nope('workingTree'), repo: nope('repo'), branch: nope('branch'), bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),

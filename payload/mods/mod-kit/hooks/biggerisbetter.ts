@@ -1,7 +1,7 @@
-// The bigger is better guard's picker (claude-config#4178) and how another mod tells it apart. The
-// guard words its picker itself and asks it under a metadata source no other picker carries, so
-// picker manners reads the source here before deciding which issue the question is written onto,
-// and both read here how many rows past the limit the picker may take.
+// The bigger is better guard's picker (claude-config#4178) and how another mod tells it apart: by
+// the metadata source it is asked under, read here, and by how the lines its spare rows are for
+// begin, held here. A mod that judges or records this picker and the guard that words it both
+// read this file, so they cannot come to differ about which picker it is or how tall it may be.
 // Pure. Kept here once and copied byte for byte into each mod that asks it
 // (hooks/mod-kit/biggerisbetter.ts, which tools/check-mod-shared-parts.sh holds to this one),
 // since a mod cannot import another mod's files.
@@ -12,14 +12,14 @@ export const BIGGER_IS_BETTER_SOURCE = 'bigger-is-better'
 
 /**
  * The offer a picker's `metadata.source` names, or undefined for a picker that is not the guard's.
- * Whatever follows the colon is the id, an empty one included: the guard refuses a source that
- * names no offer, and it is still asked under the guard's source.
+ * Whatever follows the colon is the id, an empty one included: a source that names no offer is
+ * still the guard's picker to answer for, never a picker of no guard.
  */
 export const biggerOffer = (source: unknown): string | undefined =>
   typeof source === 'string' && source.startsWith(`${BIGGER_IS_BETTER_SOURCE}:`) ? source.slice(BIGGER_IS_BETTER_SOURCE.length + 1) : undefined
 
-// How the guard begins the lines of its picker that the spare rows are for. The guard words
-// its picker with these, so the reader below and the picker cannot come to differ.
+// How the lines of the guard's picker that the spare rows are for begin. Held here for the guard
+// to word its picker with, so the reader below and the picker cannot come to differ.
 /** The line for what the bigger version's ceiling rests on: this, the ceiling's label, a colon and the basis. */
 export const CEILING_LINE = '  Ceiling, '
 /** The same line in an offer of no bigger version: this and the basis. */
@@ -33,9 +33,9 @@ export const REASON_LINE = 'Recommended: '
  * the line for what the ceiling rests on runs past a row and one where the line for the reason
  * does, so the second row of each is not counted against the limit and no other line's is.
  *
- * The lines are told by how they begin, the first of each kind and no other. In a picker the guard
- * worded that is exact: no field holds a line break, so no other fact can begin a line. For words
- * the guard did not write, sent under its source, it is still at most the two rows.
+ * The lines are told by how they begin, the first of each kind and no other. That is exact while
+ * no field of the picker holds a line break, since no other fact can then begin a line. For any
+ * other words sent under the guard's source it is still at most one row for each kind of line.
  */
 export const biggerSpareRows = (source: unknown, question: string): number => {
   if (biggerOffer(source) === undefined) return 0

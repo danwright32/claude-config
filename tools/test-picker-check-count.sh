@@ -61,7 +61,7 @@ answered(){ printf '{"questions":[{"question":"%s","header":"H","multiSelect":fa
   picker u4 "$(q 'For o/r#7, keep the flag?' 'none')" "$(answered 'For o/r#7, keep the flag?')"
   # 22 rows naming an issue, the two past 20 being the second row of the lines the bigger is better
   # guard begins this way (#4178): asked under its source it is as picker manners asks it, and
-  # under any other it is refused as before.
+  # under any other it is refused.
   tall="For o/r#7, which version?$(printf '\\n  Risk: line %s' $(seq 1 17))\\n  Ceiling, measured: $(printf 'x%.0s' $(seq 1 60))\\nRecommended: Bigger. $(printf 'x%.0s' $(seq 1 60))"
   picker u5 "$(q "$tall" 'bigger-is-better:o1')" "$(answered "$tall")"
   picker u6 "$(q "$tall" 'none')" "$(answered "$tall")"

@@ -956,13 +956,13 @@ test('R13: an offered line that cannot be written leaves the offer standing, and
 
 // ---- A hook that fails outside its own handling ----
 
-// Claude Code skips a tool.call hook that throws, as it skips one cut at its 10 seconds, and with
+// Claude Code skips a tool.call hook that throws, as it skips one cut for time, and with
 // no catch the call then goes on with nothing of this mod's having answered it. Here mod-kit's
 // screen, which the offer tool's hook asks before anything else, is not there (the stand in below
 // carries only what the module needs to load), so the hook throws before it answers and the
 // registration's catch, built by mod-kit's hooks/hold.ts, answers in its place. What that catch
 // answers case by case is pinned in mod-kit's tests/hold.test.ts; a cut for time is measured live,
-// since a test would wait ten real seconds.
+// since a test would have to wait out the real limit.
 const kit: { name: string; register: Register } = {
   name: 'mod-kit',
   register: on => {
@@ -987,8 +987,8 @@ test("the offer tool's hook failing outside its own handling is refused in the g
 
 // ---- The picker's hook failing outside its own handling ----
 
-// The picker's hook hears every AskUserQuestion, so its catch answers for two kinds of call: a
-// picker that is the guard's and one that is not. No test can make the engine cut a hook, and
+// The picker's hook hears every AskUserQuestion, so its catch answers for a picker that is the
+// guard's and for one that is not. No test can make the engine cut a hook, and
 // nothing a call carries can make this one throw (a call is copied as plain data on its way in),
 // so each test below takes the catch as the offer feature registers it and asks it directly, as
 // Claude Code asks it at a cut: with the call, and a `next` that says whether the hook had passed

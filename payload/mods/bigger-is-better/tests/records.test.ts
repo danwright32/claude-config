@@ -177,9 +177,9 @@ test('a folder that is no absolute path takes no write at all: the offer stands,
 
 // ---- A file read back ----
 //
-// No feature reads a file yet, so no hook of the mod's reaches readRecords. It is called here as a
-// feature will call it, on an engine that holds only what a read asks: HOME, the folder variable,
-// and one run, answered as the test says.
+// readRecords is called here directly, which proves the read call by itself: the engine below
+// holds only what a read asks (HOME, the folder variable, and one run, answered as the test says),
+// so a read that asked for anything more would fail here.
 const reading = (answer: { exitCode?: number; stdout?: string; stderr?: string; isStdoutTruncated?: boolean }, dir?: string) => {
   const ran: string[][] = []
   const $ = {

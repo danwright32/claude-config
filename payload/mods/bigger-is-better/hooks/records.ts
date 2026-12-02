@@ -4,7 +4,7 @@
 // repository's shell suite (tests/test-bigger-is-better-records.sh, which runs these scripts against a
 // real /bin/sh) read the same words the mod runs. The second half is what a feature calls.
 //
-// Three files, in a folder beside ~/.claude and never inside it, so the sync never carries them and
+// The files, in a folder beside ~/.claude and never inside it, so the sync never carries them and
 // no mod's store is touched by reading them:
 // - decisions.jsonl: every offer made and every choice Dan gave. Never rotated: it is what the
 //   reviews count from, and a few dozen lines a day stay small.
@@ -19,7 +19,7 @@ import type {} from '../types/index.d.ts'
 import { GUARD_SAID, MOD } from './feature.ts'
 import { errorText } from './mod-kit/skew.ts'
 
-/** The variable that moves all three files, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
+/** The variable that moves every record file, for a test or a proof run. The engine needs a variable's name written out where it is read, so overrideOf below spells this same name as a literal. */
 export const DIR_ENV = 'CLAUDE_BIGGER_IS_BETTER_DIR'
 const HOME_DIR = '.claude-bigger-is-better'
 export const DIR_SHOWN = `~/${HOME_DIR}`
@@ -49,8 +49,8 @@ export const recordFolder = (home: string, set: string | undefined): { dir: stri
 const OWN_KEYS = new Set(['v', 'kind', 'at', 'session', 'headless'])
 
 /**
- * One line of a record file. Whatever the line is about comes after the five things every line
- * carries, and can never replace one of them. `headless` is null where the session's start never
+ * One line of a record file. Whatever the line is about comes after what every line carries
+ * (OWN_KEYS), and can never replace one of them. `headless` is null where the session's start never
  * said, which is a different fact from false.
  */
 export const lineOf = (kind: string, atMs: number, session: string, headless: boolean | null, rest: Record<string, unknown>): Record<string, unknown> => ({
@@ -131,8 +131,9 @@ export const linesIn = (text: string): Lines => {
 // ---- What a feature calls ----
 //
 // A feature writes a line with `event` (the events file) or `logged` (the decisions file), reads
-// one of the files with `readRecords`, and reports a failure of the mod's own with `failed`. No
-// feature runs a shell call against the folder itself.
+// one of the files with `readRecords`, and reports a failure of the mod's own with `failed`. A
+// feature never runs a shell call against the folder itself: the folder, the format of a line and
+// the failure line would then each have a second home.
 //
 // Everything here that takes `$` is a function declaration: past an import, the engine follows `$`
 // into a function declaration and into nothing else, so one written as a const fails the load.

@@ -10,8 +10,8 @@
 #   - hooks/offer.ts reads each format through the module's own reader with nothing put around it,
 #     where a check added for new offers would reach stored ones too.
 #   - Every format module on disk is listed, so a new one cannot ship unheld.
-#   - The three checks are seen to fail in every run, each on a copy changed the way it guards
-#     against.
+#   - The digest, the imports and the reader are each seen to fail in every run, on a copy changed
+#     the way the check guards against.
 # Adding a format is docs/mods-design.md, "How a later part is added": a new module, a new line in
 # FROZEN with its digest, and no change to a line already there.
 set -u

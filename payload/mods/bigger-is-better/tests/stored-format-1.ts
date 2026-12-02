@@ -1,8 +1,8 @@
 // Offers as format 1 of the store wrote them, answered, written out here value by value and
 // taken from no other fixture. Invented: a slow report page in a made up internal tool, and a retry
-// in a made up nightly job. The store reads each one by the reader of the format it was written
-// under, so these must go on reading, with Dan's answer, whatever a later format asks of an offer:
-// a later rule belongs in a new format's reader, and this file stays as it is.
+// in a made up nightly job. A stored offer outlives the version of the guard that wrote it, so
+// these must go on reading, with Dan's answer, whatever a later format asks of an offer: a later
+// rule belongs in a new format's reader, and this file stays as it is.
 
 const AT = '2026-12-02T15:00:00.000Z'
 

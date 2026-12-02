@@ -71,9 +71,9 @@ const versionProperties = (v: string) => ({
 /**
  * The offer tool's input, its fields in the order they are to be written: the evidence (the labels,
  * each version, what the ceiling rests on) before the two verdicts (the reason, then which version
- * is recommended), so the recommendation is written after what it rests on. Only the three fields
- * every offer carries are marked required here; the mod itself refuses every other missing field,
- * in words that name it, and logs the refusal.
+ * is recommended), so the recommendation is written after what it rests on. Only a field every
+ * offer carries is marked required here: which of the rest an offer needs depends on its kind, and
+ * a missing one is refused in words that name it, on a line of the events file.
  */
 export const OFFER_SCHEMA = {
   type: 'object',
@@ -163,7 +163,8 @@ const BIGGER_NAME = 'Bigger'
 
 // Every line of the question, each beside the field it words, so a refusal can name the field
 // that runs long. What a version removes and what it newly costs each have a line of their own in
-// both versions, and no field is worded anywhere but here. The lines for what the ceiling rests on
+// both versions. A field is worded here and nowhere else, so the picker and a refusal that names
+// the field cannot come to word it differently. The lines for what the ceiling rests on
 // and for the reason begin as mod-kit's hooks/biggerisbetter.ts says, which is how their second
 // rows are found (biggerSpareRows).
 const linesOf = (offer: Offer): Line[] => {
@@ -214,8 +215,8 @@ const DESCRIPTION_COLUMNS = 75
  * The rows a picker takes as the dialog draws it, and how many of them a window of WINDOW_ROWS
  * leaves above its top edge. The dialog cuts from the top: the chip and the question's first
  * rows go, with a count of them above the row of keys, and the answers stay in view. An offer
- * of two versions is at least sixteen lines, so its picker never fits 24 rows whole; what is
- * hidden first is the line of labels and the start of the version Dan asked for himself.
+ * of two versions holds more lines than a window of WINDOW_ROWS shows, so its picker never fits
+ * whole; what is hidden first is the line of labels and the start of the version Dan asked for.
  */
 export const pickerRows = (picker: Picker): { question: number; options: number; dialog: number; total: number; hidden: number } => {
   const question = rowsAt(picker.question)
@@ -230,15 +231,16 @@ const TWO_ROW_PATHS: readonly string[] = ['bigger.ceilingBasis', 'noBigger.basis
 /**
  * The rows past the limit every picker is held to that the guard's own picker may take: one where
  * the line for what the ceiling rests on runs to a second row, one where the reason's does, and
- * none for any other line. Read from the question by the one reader picker manners uses too.
+ * none for any other line. Read from the question by mod-kit's biggerSpareRows, the shared
+ * reader, so the rows allowed here cannot differ from the rows another guard allows this picker.
  */
 export const spareRows = (picker: Picker): number => biggerSpareRows(`${BIGGER_IS_BETTER_SOURCE}:`, picker.question)
 
 /**
- * Why the picker for an offer would not reach Dan as written, or undefined when it would: the one
- * check every guard's picker is held to (mod-kit's askFault), with the picker's spare rows, asked
- * before the offer is stored, so an offer that could never be asked about is refused while the
- * session can still shorten it.
+ * Why the picker for an offer would not reach Dan as written, or undefined when it would: mod-kit's
+ * askFault, the shared check of a picker, with the picker's spare rows, asked before the offer is
+ * stored, so an offer that could never be asked about is refused while the session can still
+ * shorten it.
  */
 export const pickerFault = (offer: Offer): string | undefined => {
   const picker = pickerOf(offer)
@@ -560,7 +562,7 @@ const unfinished = async <E, R extends Answered>($: EngineInterface, e: E, next:
 // The offer a picker asks about, by its source; undefined for a picker that is not the guard's.
 const offerOf = (e: unknown): string | undefined => biggerOffer((e as AskInput | undefined)?.metadata?.source)
 
-/** The offer feature, as register.ts lists it: the offer tool, and the two hooks that take an offer and ask Dan about one. */
+/** The offer feature: the offer tool, the hook that takes an offer, and the hook that asks Dan about one. */
 export const offer = (on: On, tool: OffersTool) => {
   // A headless session has it too: a subagent makes an offer with it.
   tool({ name: 'offer', description: OFFER_DESCRIPTION, inputSchema: OFFER_SCHEMA, isDeferred: false })
@@ -598,8 +600,8 @@ export const offer = (on: On, tool: OffersTool) => {
       await event($, 'picker-refused', { offer: id, why: ready.why })
       return { deny: ready.deny }
     }
-    // He decides on the words he reads, so the call is judged as the dialog will get it, by the
-    // one check of text a person approves in a picker, before he is asked. What is judged is the
+    // He decides on the words he reads, so the call is judged as the dialog will get it, by
+    // mod-kit's askFault, before he is asked. What is judged is the
     // call's own arguments with the mod's picker in place: a key the engine carries beside them is
     // never drawn, and judged it would be counted as rows of the question.
     const sent = { ...e, questions: [ready.own] } as typeof e

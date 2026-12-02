@@ -1,6 +1,6 @@
 #!/bin/bash
 # The bigger is better feature has one name (claude-config#4178). Its skill, its guard, the guard's
-# tool, records folder and folder variable, the kit file both mods read and the session start
+# tool, records folder and folder variable, the shared kit file and the session start
 # reminder were all first named with "version" where "is better" now stands. A machine reads those
 # names (a skill's name, a tool's, a picker's source, a path), so one place left on the old name is
 # a skill nothing finds or a picker the guard never sees. This suite fails when the old name comes
@@ -38,7 +38,7 @@ OLD='bigger[-_]?version'
 NEW='bigger[-_]?is[-_]?better'
 
 # One line to an allowance: a pattern for the path, a part of the line, and why the line may stay.
-# Tabs between the three. No line needs one today. The part of the line is written without the old
+# Tabs between the three. The part of the line is written without the old
 # name, so an entry does not make this file a hit of its own scan.
 ALLOWED=''
 
@@ -142,7 +142,7 @@ norepo="$(GIT_CEILING_DIRECTORIES="$TMP" scan "$TMP/no-repo" "$OLD")"; norepo_rc
 check "(control) a folder git cannot read is refused, never passed as clean" "$([ "$norepo_rc" -eq 2 ] && echo ok || echo "exit=$norepo_rc out=$norepo")"
 
 # ---------------------------------------------------------------- 2. this repository
-# One read of the tree for both names, since the read is the cost and this runs before every push.
+# One read of the tree for both names, since the read is what this suite costs.
 # The new name's hits show the read reached the tree; the old name's are then taken from the same
 # output. A line hit kept only because its path holds the old name is a hit that path gives anyway.
 both="$(scan "$ROOT" "($NEW|$OLD)")"; both_rc=$?
