@@ -613,6 +613,35 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     #expect(SettingsWindowLook.takesKeyboard)
   }
 
+  /// Answers the window's close request with no, so a test sees it asked without the window closing.
+  @MainActor
+  final class CloseAsked: NSObject, NSWindowDelegate {
+    var asked = 0
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+      asked += 1
+      return false
+    }
+  }
+
+  // The key events are made here and handed to the window object; nothing is posted to the system.
+  @MainActor
+  @Test func commandWClosesTheSettingsWindowAndNeitherWAloneNorCommandQDoes() throws {
+    let window = SettingsWindow()
+    let closeAsked = CloseAsked()
+    window.delegate = closeAsked
+    func key(_ letter: String, code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+      try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, characters: letter,
+        charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+    }
+    #expect(!window.performKeyEquivalent(with: try key("w", code: 13, [])))
+    #expect(!window.performKeyEquivalent(with: try key("q", code: 12, .command)))
+    #expect(closeAsked.asked == 0)
+    #expect(window.performKeyEquivalent(with: try key("w", code: 13, .command)))
+    #expect(closeAsked.asked == 1)
+  }
+
   @MainActor
   @Test func theSettingsWindowOpensInTheMiddleOfTheScreenAndOneAlreadyOpenIsBroughtForwardWhereItIs() {
     let visible = CGRect(x: 0, y: 40, width: 1440, height: 860)
