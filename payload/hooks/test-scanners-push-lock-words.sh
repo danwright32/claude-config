@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Tests for what scanners-before-push.sh SAYS when it could not take one of its locks, and that the
+# words never change what it decides (claude-config#3601).
+#
+# The gate takes a lock per scanner and one on its record of passes. A lock whose holder the shell
+# could not read is left with that holder (lib/pid-lock.sh), and a message may claim only what was
+# tested: of such a holder the gate says that whether it is running could not be told, and never
+# that another push held the lock. A holder seen running is still said to be another push.
+#
+# Each case has a row for the decision (the exit code, the lock, whether the scanner ran) and a
+# separate row for the words, so a change to the words that moved a decision fails by name.
+#
+# A suite of its own, apart from test-scanners-before-push.sh: every case here waits out the
+# deadline the gate sets on a lock, and that suite's wall clock has no room for them
+# (claude-config#3926). The fixture helpers below repeat that suite's, because sharing them needs
+# an edit of it, which waits on the same issue.
+set -uo pipefail
+
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+H="$DIR/scanners-before-push.sh"
+
+pass=0; fail=0
+check(){ if [[ "$2" == "ok" ]]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: $1 ($2)"; fi; }
+
+TMPROOT="$(mktemp -d "${TMPDIR:-/tmp}/claude-config-scanner-lock-words.XXXXXXXX")" || TMPROOT=""
+case "${TMPROOT%/}" in
+  ''|/|"${HOME%/}"|"${TMPDIR:-/tmp}"|"${TMPDIR:-/tmp}"/)
+    echo "test-scanners-push-lock-words: refusing to run: throwaway directory came back as '${TMPROOT}'." >&2
+    exit 2 ;;
+esac
+trap 'rm -rf "$TMPROOT"' EXIT
+
+# Every lock and record the gate writes here is in the throwaway, never in the real state folder,
+# where a fixture's pass would be trusted by a real push.
+STATE="$TMPROOT/state"
+export SCANNERS_STATE_DIR="$STATE"
+
+# The gate reads the work repository list through gh for the commits a push adds. No case here may
+# depend on the real list, which CI cannot read, so gh is a stand in that answers only that list.
+mkdir -p "$TMPROOT/ghbin"
+cat > "$TMPROOT/ghbin/gh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *contents/repos.json*) cat "$WN_FAKE_LIST"; exit 0 ;;
+esac
+echo "stand in gh in test-scanners-push-lock-words.sh: unexpected call: $*" >&2
+exit 1
+SH
+chmod +x "$TMPROOT/ghbin/gh"
+printf '{"repos":[{"owner":"Globex-Corp","name":"halcyon"}]}\n' > "$TMPROOT/wn-list.json"
+printf '## Projects\n\nOn Dans-MacBook-Pro:\n- `~/Apps/Quillfeather`\n' > "$TMPROOT/wn-projects.md"
+export WN_FAKE_LIST="$TMPROOT/wn-list.json" PATH="$TMPROOT/ghbin:$PATH"
+# The gate reads a project list named this way only under the marker the runner exports.
+export HOOK_TESTS_RUNNING=1 WORK_NAMES_PROJECT_LIST="$TMPROOT/wn-projects.md"
+
+# One throwaway repository shaped like this one (the marker the gate keys on), with one scanner
+# that records each run, so whether it was started is counted and never read from the gate's words.
+REPO="$TMPROOT/repo"; RAN="$TMPROOT/ran"
+: > "$RAN"
+mkdir -p "$REPO/payload/hooks"
+git -C "$REPO" init -q
+git -C "$REPO" config user.email t@t; git -C "$REPO" config user.name t
+printf '#!/usr/bin/env bash\necho runner\n' > "$REPO/payload/hooks/run-all-tests.sh"
+cat > "$REPO/payload/hooks/test-kappa.sh" <<EOF
+#!/usr/bin/env bash
+git ls-files '*.sh' >/dev/null
+echo ran >> "$RAN"
+exit 0
+EOF
+chmod +x "$REPO/payload/hooks/run-all-tests.sh" "$REPO/payload/hooks/test-kappa.sh"
+git -C "$REPO" add -A >/dev/null 2>&1; git -C "$REPO" commit -q -m "fixture" >/dev/null 2>&1
+runs(){ grep -c . "$RAN" 2>/dev/null || true; }
+
+# Each gate call runs in a process group of its own and is stopped, with whatever it started, at
+# CALL_DEADLINE seconds, so a gate that hangs fails its row by name (exit 124) and leaves nothing.
+. "$DIR/lib/bounded-run.sh" || {
+  echo "FAIL: $(basename "$0"): lib/bounded-run.sh is missing, so the gate calls cannot be bounded. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+. "$DIR/lib/hook-notice.sh"
+CALL_DEADLINE="${SCANNERS_TEST_FIRE_DEADLINE:-60}"
+PAYLOAD="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$REPO")"
+push(){          # -> sets OUT to everything the gate printed and RC to its exit code
+  bounded_run "$CALL_DEADLINE" bash "$H" <<< "$PAYLOAD"
+  OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
+}
+push_stdout(){   # -> the same, with standard output alone, which is all a push let through shows
+  bounded_run "$CALL_DEADLINE" bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$PAYLOAD"
+  OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
+}
+
+# Where the gate keeps the two locks for this repository and this scanner.
+KEY="$(printf '%s' "$(cd "$REPO" && pwd -P)" | shasum -a 256 | awk '{print $1}')"
+SLOT="$STATE/runs/$KEY/$(printf 'payload/hooks/test-kappa.sh\n\n' | shasum -a 256 | awk '{ print substr($1, 1, 20) }')-pidlock"
+RECORD="$STATE/$KEY/pidlock"
+mkdir -p "$STATE/runs/$KEY" "$STATE/$KEY"
+holds(){ cat "$1" 2>/dev/null || true; }
+
+# Pid 1 is running on every machine and belongs to another account, so this account's kill -0 of
+# it is refused: a holder the shell could not read. Where this account may signal it, no such
+# holder can be made, and the cases that need one say so on the runner's agreed line.
+UNREAD=1
+kill -0 1 2>/dev/null && UNREAD=""
+
+echo "scanner lock: a holder that could not be read"
+if [ -z "$UNREAD" ]; then
+  echo "SUITE-PART-UNMEASURED the scanner lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
+else
+  printf '1\n' > "$SLOT"
+  push
+  [ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "1" ] && [ "$(runs)" = "0" ] \
+    && check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" ok \
+    || check "(decision) a scanner whose lock names a process that could not be read is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
+  line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+  case "$line" in
+    *"its lock, $SLOT, was not taken in 5 seconds"*'could not be told'*'kill -0 1 was refused'*'ps -p 1 '*"delete $SLOT "*) said=1 ;;
+    *) said="" ;;
+  esac
+  [ -n "$said" ] && ! grep -q 'another push held its lock' <<< "$OUT" \
+    && check "(words) the refusal says whether the holder is running could not be told, why, the step and the lock, never that another push held it" ok \
+    || check "(words) the refusal says whether the holder is running could not be told, why, the step and the lock, never that another push held it" "out=$OUT"
+fi
+
+echo "scanner lock: a holder seen running (the control)"
+printf '%s\n' "$$" > "$SLOT"
+push
+[ "$RC" -eq 2 ] && [ "$(holds "$SLOT")" = "$$" ] && [ "$(runs)" = "0" ] \
+  && check "(decision) a scanner whose lock is held by a running process is not started, the lock is left, and the push is refused" ok \
+  || check "(decision) a scanner whose lock is held by a running process is not started, the lock is left, and the push is refused" "exit=$RC lock holds '$(holds "$SLOT")' kappa runs=$(runs) out=$OUT"
+line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+case "$line" in
+  *'another push held its lock for 5 seconds'*"delete $SLOT "*) said=1 ;;
+  *) said="" ;;
+esac
+[ -n "$said" ] && ! grep -q 'could not be told' <<< "$OUT" \
+  && check "(words) a holder seen running is still said to be another push holding the lock" ok \
+  || check "(words) a holder seen running is still said to be another push holding the lock" "out=$OUT"
+rm -f "$SLOT"
+
+echo "record lock: a holder that could not be read"
+if [ -z "$UNREAD" ]; then
+  echo "SUITE-PART-UNMEASURED the record lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
+else
+  printf '1\n' > "$RECORD"
+  push_stdout
+  [ "$RC" -eq 0 ] && [ "$(holds "$RECORD")" = "1" ] && [ "$(runs)" = "1" ] && [ -z "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
+    && check "(decision) with the record lock naming a process that could not be read, the scanner runs, the push goes through, the lock is left and no pass is written" ok \
+    || check "(decision) with the record lock naming a process that could not be read, the scanner runs, the push goes through, the lock is left and no pass is written" "exit=$RC lock holds '$(holds "$RECORD")' kappa runs=$(runs) record: $(cat "$STATE/$KEY"/*.txt 2>/dev/null | tr '\n' ';') out=$OUT"
+  why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered, because its lock, .* was not taken in 5 seconds, so a retry runs them again[.] Whether process 1, .*could not be told.*kill -0 1 was refused.*ps -p 1 ')"
+  [ -z "$why" ] && grep -q -F -- "$RECORD" <<< "$OUT" && ! grep -q 'another push held its lock' <<< "$OUT" \
+    && check "(words) the pass not remembered says whether the record lock's holder is running could not be told, why, the step and the lock" ok \
+    || check "(words) the pass not remembered says whether the record lock's holder is running could not be told, why, the step and the lock" "$why out=$OUT"
+  rm -f "$RECORD"
+fi
+
+echo "no lock held (the control)"
+before="$(runs)"
+push
+[ "$RC" -eq 0 ] && [ ! -e "$SLOT" ] && [ ! -e "$RECORD" ] && [ "$(( $(runs) - before ))" -eq 1 ] && [ -n "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
+  && check "(decision) with neither lock held the push goes through, the pass is written and no lock is left" ok \
+  || check "(decision) with neither lock held the push goes through, the pass is written and no lock is left" "exit=$RC slot lock: '$(holds "$SLOT")' record lock: '$(holds "$RECORD")' kappa runs=$(runs), $before before, out=$OUT"
+! grep -q -E 'could not be told|held its lock' <<< "$OUT" \
+  && check "(words) and nothing is said of a lock" ok \
+  || check "(words) and nothing is said of a lock" "out=$OUT"
+
+echo "passed: $pass, failed: $fail"
+printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
