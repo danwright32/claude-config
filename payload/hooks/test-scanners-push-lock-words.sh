@@ -266,6 +266,68 @@ why="$(hook_notice_verdict "$OUT" "The scanners that passed were not remembered,
   || check "(words) the pass not remembered says the record lock's holder has gone, what stops the takeover, and the command that removes that folder" "$why out=$OUT"
 rmdir "$RECORD.break" 2>/dev/null; rm -f "$RECORD"
 
+echo "the wait the gate hands the lock helper"
+# Whether the setting reaches the wait is asked of the take, never of the clock around a push,
+# which on a busy machine says more of the machine than of the gate. A copy of the gate is given a
+# lock helper that is the real one with its take recording, per call, the seconds it was handed,
+# what it answered and how long it took. Two settings are then compared with each other: each must
+# be handed on as it was set, and named in its refusal. These pushes come before the control that
+# writes a pass, after which a push of this tree has no scanner to start and takes no scanner lock.
+REC="$TMPROOT/rec"; WAITS="$TMPROOT/waits"
+mkdir -p "$REC/lib"
+cp "$H" "$REC/scanners-before-push.sh"
+for f in "$DIR"/lib/*; do
+  [ "$(basename "$f")" = pid-lock.sh ] || ln -s "$f" "$REC/lib/$(basename "$f")"
+done
+cat > "$REC/lib/pid-lock.sh" <<EOF
+. "$DIR/lib/pid-lock.sh"
+eval "real_\$(declare -f take_pid_lock)"
+take_pid_lock(){
+  local rc=0 t0
+  t0="\$(date +%s)"
+  real_take_pid_lock "\$@" || rc=\$?
+  printf '%s %s %s\n' "\$2" "\$rc" "\$(( \$(date +%s) - t0 ))" >> "$WAITS"
+  return "\$rc"
+}
+EOF
+push_rec(){      # $1 = the seconds to set -> OUT and RC as push gives them, and the takes in $WAITS
+  : > "$WAITS"
+  bounded_run "$CALL_DEADLINE" env SCANNERS_PIDLOCK_WAIT_SECONDS="$1" bash "$REC/scanners-before-push.sh" <<< "$PAYLOAD"
+  OUT="$BOUNDED_OUT"; RC="$BOUNDED_RC"
+}
+handed(){ awk '{ print $1 }' "$WAITS" | sort -u | tr '\n' ' '; }
+gave_up(){ awk '$2 == 1' "$WAITS" | grep -c . || true; }
+gave_up_handed(){ awk '$2 == 1 { print $1 }' "$WAITS" | sort -u | tr '\n' ' '; }
+says(){          # $1 = seconds -> the gate's words for them
+  if [ "$1" = 1 ]; then printf '1 second'; else printf '%s seconds' "$1"; fi
+}
+# A take that gave up before the seconds it was handed had passed.
+cut_short(){ awk '$2 == 1 && $3 < $1' "$WAITS" | grep -c . || true; }
+printf '%s\n' "$$" > "$SLOT"; before="$(runs)"
+push_rec 1
+rc1="$RC"; handed1="$(handed)"; gave1="$(gave_up)"; short1="$(cut_short)"; line1="$(grep 'test-kappa.sh' <<< "$OUT" || true)"; out1="$OUT"
+waited1="$(gave_up_handed)"; waited1="${waited1% }"
+push_rec 2
+rc2="$RC"; handed2="$(handed)"; gave2="$(gave_up)"; short2="$(cut_short)"; line2="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+waited2="$(gave_up_handed)"; waited2="${waited2% }"
+[ "$rc1" -eq 2 ] && [ "$rc2" -eq 2 ] && [ "$(holds "$SLOT")" = "$$" ] && [ "$(runs)" = "$before" ] && [ "$gave1" -ge 1 ] && [ "$gave2" -ge 1 ] \
+  && check "(fixture) the gate with the recording helper refuses a push on a held lock as the gate does, and a take that gave up was recorded each time" ok \
+  || check "(fixture) the gate with the recording helper refuses a push on a held lock as the gate does, and a take that gave up was recorded each time" "exits $rc1 and $rc2, lock holds '$(holds "$SLOT")', kappa runs=$(runs), $before before, takes that gave up: $gave1 and $gave2, out=$out1"
+[ "$handed1" = "1 " ] && [ "$handed2" = "2 " ] \
+  && check "(decision) the gate hands the lock helper the seconds its setting gives: one when set to one, two when set to two" ok \
+  || check "(decision) the gate hands the lock helper the seconds its setting gives: one when set to one, two when set to two" "handed '$handed1' when set to 1 and '$handed2' when set to 2"
+[ "$short1" = 0 ] && [ "$short2" = 0 ] \
+  && check "(decision) and no take gave up before the seconds it was handed had passed" ok \
+  || check "(decision) and no take gave up before the seconds it was handed had passed" "takes cut short: $short1 when set to 1, $short2 when set to 2; the last push's takes (handed, answer, seconds): $(tr '\n' ';' < "$WAITS")"
+# Each refusal is held to what its own take was handed, whatever the setting was, so words that
+# name the setting while the take waited something else fail here too.
+case "$line1" in *"another push held its lock for $(says "$waited1") while"*) said=1 ;; *) said="" ;; esac
+case "$line2" in *"another push held its lock for $(says "$waited2") while"*) ;; *) said="" ;; esac
+[ -n "$said" ] && [ -n "$waited1" ] && [ -n "$waited2" ] && [ "$waited1" != "$waited2" ] \
+  && check "(words) and each refusal names the seconds the take that gave up was handed, which differ between the two" ok \
+  || check "(words) and each refusal names the seconds the take that gave up was handed, which differ between the two" "handed '$waited1': $line1 | handed '$waited2': $line2"
+rm -f "$SLOT"
+
 echo "no lock held (the control)"
 before="$(runs)"
 push
