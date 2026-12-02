@@ -764,20 +764,241 @@ test('a program the write reader does not know, handed a lasting memory file, is
   expect(w.ran.length).toBe(reads.length)
 })
 
-test('For good on a script handed lasting memory lets that same call through once, as it does an Edit (#1592)', withKit, async ($, on) => {
+// #3811 (Dan, 2026-12-02, "Its own question (Recommended)"): a command that only hands a lasting
+// memory file to a script was asked about as a save, with For good, Just this session and Not at
+// all, and its result said Saved, though the mod reads nothing of what the script writes. Such a run
+// has a question of its own, Run it or Do not run it, and a result that says it ran. It is still
+// asked about every time: Run it lets that one command through once, as For good did (#1592).
+const RUN_COMMAND = 'python3 tools/rerank.py payload/LESSONS.md'
+const RUN_FILE = '~/Apps/slate/payload/LESSONS.md'
+const RUN_NAMED = `the command that hands ${RUN_FILE} to a script`
+const RUN_ASKED = `Run the lesson ranking on ${RUN_FILE}: it prints a table?`
+// Any word of a save or of its answers, the mod's own name aside (it stands in every question's source).
+const NO_SAVE_WORDS = /For good|Just this session|Not at all|(?<!before[- ])\bsav(e|ed|es|ing)\b/i
+// Claude asking Dan about a run as its refusal told it to, and Dan answering in the dialog.
+const askRun = async ($: Caller, w: W, refusal: string, answer: string | undefined, extra: Record<string, unknown> = {}) => {
+  const id = idIn(refusal)
+  if (!id) throw new Error(`no id in: ${refusal}`)
+  w.dialog.answer = answer
+  return call($, {
+    tool: 'AskUserQuestion',
+    questions: [{ question: RUN_ASKED, header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }],
+    metadata: { source: `ask-before-saving:${id}` },
+    ...extra,
+  })
+}
+
+test('#3811: a command that only hands a memory file to a script is asked about as a run, Run it or Do not run it, and its result says it ran, never that anything was saved', withKit, async ($, on) => {
   const w = world($, on, { auto: true })
-  const command = 'python3 tool.py ~/.claude/projects/p/memory/MEMORY.md'
-  const refused = refusalOf(await call($, { tool: 'Bash', command, description: 'Add the rule with the tool' }))
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND, description: 'Rank the lessons' }))
+  expect(refused).toContain(`Not run yet: this hands lasting memory (${RUN_FILE}) to a script, which may write it, so Dan decides first. `)
   expect(refused).toContain(ASKS)
-  const answered = await askDan($, w, refused, 'For good', '~/.claude/projects/p/memory/MEMORY.md', 'skip the screenshots')
-  expect(contextOf(answered)).toContain('Dan answered For good to saving this to ~/.claude/projects/p/memory/MEMORY.md')
+  expect(refused).toContain('with the options Run it and Do not run it')
+  expect(refused).not.toMatch(NO_SAVE_WORDS)
+  const answered = await askRun($, w, refused, 'Run it')
+  // The picker Dan reads: the run's own header and answers, and what the mod measured said after Claude's sentence.
+  const q = w.asked[0]?.questions[0]
+  expect(q?.header).toBe('Run command')
+  expect(q?.options.map(o => [o.label, o.description])).toEqual([
+    ['Run it', 'The command runs once'],
+    ['Do not run it', 'Nothing runs'],
+  ])
+  expect(q?.question).toBe(`${RUN_ASKED} A script is handed ${RUN_FILE} and may change it: what a script does with a file cannot be read before it runs.`)
+  expect(contextOf(answered)).toContain(`Dan answered Run it to running ${RUN_NAMED}. Send the same Bash call again now, unchanged, and it runs once without asking him again: `)
   expect(w.ran).toEqual([])
-  const again = await call($, { tool: 'Bash', command, description: 'Run the approved tool' })
+  const again = await call($, { tool: 'Bash', command: RUN_COMMAND, description: 'Rank the lessons' })
   expect(again.deny).toBeUndefined()
-  expect(w.ran.map(r => r.input.command)).toEqual([command])
-  // The approval was for that one call: sent once more, it is asked about again.
-  expect(refusalOf(await call($, { tool: 'Bash', command }))).toContain(ASKS)
+  expect(w.ran.map(r => r.input.command)).toEqual([RUN_COMMAND])
+  expect(contextOf(again)).toContain(`Ran ${RUN_NAMED}, as Dan answered Run it. What it did to ${RUN_FILE} was not read.`)
+  // One answer, one run: sent once more, it is asked about again, as a run.
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
   expect(w.ran.length).toBe(1)
+  expect(w.asked.length).toBe(1)
+  // Nothing Dan or Claude read along the way called it a save.
+  expect([contextOf(answered), contextOf(again), ...w.toasts, notesOf(w)].join('\n')).not.toMatch(NO_SAVE_WORDS)
+})
+
+test('#3811: a program the mods do not know, handed a memory file, is asked about as a run that names the program', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: 'prettier --check CLAUDE.md' }))
+  expect(refused).toContain('Not run yet: this hands lasting memory (~/Apps/slate/CLAUDE.md) to prettier, which may write it (')
+  expect(refused).toContain('with the options Run it and Do not run it')
+  w.dialog.answer = 'Run it'
+  const asked = 'Check the formatting of ~/Apps/slate/CLAUDE.md: it only reports?'
+  const answered = await call($, { tool: 'AskUserQuestion', questions: [{ question: asked, header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }], metadata: { source: `ask-before-saving:${idIn(refused)}` } })
+  expect(w.asked[0]?.questions[0]?.question).toBe(`${asked} prettier is handed ~/Apps/slate/CLAUDE.md and may change it: prettier is a program the mods do not know, so what it does with a file it is handed cannot be read before it runs.`)
+  expect(contextOf(answered)).toContain('Dan answered Run it to running the command that hands ~/Apps/slate/CLAUDE.md to prettier.')
+  const again = await call($, { tool: 'Bash', command: 'prettier --check CLAUDE.md' })
+  expect(contextOf(again)).toContain('Ran the command that hands ~/Apps/slate/CLAUDE.md to prettier, as Dan answered Run it.')
+})
+
+test('#3811: Do not run it runs nothing, Claude is told so, and the same command sent again is asked about again', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  const answered = contextOf(await askRun($, w, refused, 'Do not run it'))
+  expect(answered).toContain(`Dan answered Do not run it to running ${RUN_NAMED}: nothing ran. Do not run it.`)
+  expect(answered).not.toMatch(NO_SAVE_WORDS)
+  // His answer is recorded: the question no longer waits, and the command is refused when sent again.
+  expect((await askRun($, w, refused, 'Run it')).deny).toContain('is waiting under')
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+})
+
+test("#3811: a typed answer to the run's question, an answer of the save's, no answer and a dialog that closed by itself record nothing, and the same question can be asked again", withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))
+  const typed = contextOf(await askRun($, w, refused, 'only if it changes nothing'))
+  expect(typed).toContain(`Dan typed "only if it changes nothing" instead of choosing an answer, so it was not recorded, and ${RUN_NAMED} did not run`)
+  expect(typed).toContain('ask him the same question again, with the same metadata')
+  expect(w.toasts).toContain(typedToast('Ask before saving'))
+  // An answer of the save's question is none of this question's: typed, so not recorded.
+  expect(contextOf(await askRun($, w, refused, 'For good'))).toContain('Dan typed "For good" instead of choosing an answer, so it was not recorded')
+  // A missing answer is never said as a choice of his.
+  const none = contextOf(await askRun($, w, refused, undefined))
+  expect(none).toContain(`Dan gave no answer about running ${RUN_NAMED}, so nothing ran. Ask him again, or leave it.`)
+  w.dialog.afk = true
+  const away = contextOf(await askRun($, w, refused, 'Run it'))
+  w.dialog.afk = false
+  expect(away).toContain(`Dan did not answer: the dialog closed by itself while he was away, so nothing ran. Ask him again about running ${RUN_NAMED} when he is back.`)
+  expect([typed, none, away].join('\n')).not.toContain('Dan answered')
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  // A call that carries its own answer, and a question that hides the file, are refused before he is asked.
+  const before = w.asked.length
+  expect((await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it', { answers: { [RUN_ASKED]: 'Run it' } })).deny).toContain('only his choice in the dialog decides this run')
+  w.dialog.answer = 'Run it'
+  const hidden = await call($, { tool: 'AskUserQuestion', questions: [{ question: 'Run the ranking?', header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }], metadata: { source: `ask-before-saving:${idIn(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })))}` } })
+  expect(hidden.deny).toContain(`The question must name the file the command hands over (${RUN_FILE})`)
+  expect(w.asked.length).toBe(before)
+  // The run still waits on that question: asked again and answered Run it, it runs.
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).deny).toBeUndefined()
+  expect(w.ran.length).toBe(1)
+})
+
+test('#3811: Run it ends ten minutes after Dan gave it, and he and Claude are told in the words of a run', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  await w.clock.advance(APPROVAL_MS - 1)
+  expect(w.toasts.join('\n')).not.toContain('lapsed')
+  await w.clock.advance(1)
+  expect(w.toasts.join('\n')).toContain(`The Run it you gave for running ${RUN_NAMED} lapsed after 10 minutes unused, so it no longer lets that command through.`)
+  expect(notesOf(w)).toContain(`Dan's Run it on running ${RUN_NAMED} lapsed after 10 minutes unused: it no longer lets that command through, and sending it again asks him again.`)
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  expect([...w.toasts, notesOf(w)].join('\n')).not.toMatch(NO_SAVE_WORDS)
+})
+
+test('#3811: a Run it never used is said at session end as a run, never as a save', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  await ($ as unknown as { session: { end: (x: never) => Promise<unknown> } }).session.end({ sessionId: 's', reason: 'exit' } as never)
+  expect(w.toasts.join('\n')).toContain(`The Run it you gave for running ${RUN_NAMED} was never used before the session ended, so it no longer lets that command through.`)
+  expect(w.toasts.join('\n')).not.toMatch(NO_SAVE_WORDS)
+})
+
+test('#3811: a run that ran and failed uses its answer up, and Dan is told it ran and failed, never that nothing was saved', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, failWrites: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).isError).toBe(true)
+  expect(w.toasts.join('\n')).toContain(`${RUN_NAMED[0]?.toUpperCase()}${RUN_NAMED.slice(1)} ran and failed: `)
+  expect(w.toasts.join('\n')).not.toMatch(NO_SAVE_WORDS)
+  expect(refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND }))).toContain('Not run yet: ')
+})
+
+test("#3811: a Run it sent on and refused by another guard before this mod's check saw it still stands, and Dan is told the command did not run", withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  await askRun($, w, refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND })), 'Run it')
+  w.files['/gate/refuses'] = ''
+  expect((await call($, { tool: 'Bash', command: RUN_COMMAND })).deny).toContain('another session is editing')
+  expect(w.toasts.join('\n')).toContain(`${RUN_NAMED[0]?.toUpperCase()}${RUN_NAMED.slice(1)} did not run: Blocked: another session is editing this file.`)
+  expect(w.toasts.join('\n')).not.toMatch(NO_SAVE_WORDS)
+  delete w.files['/gate/refuses']
+  const again = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(again.deny).toBeUndefined()
+  expect(contextOf(again)).toContain(`Ran ${RUN_NAMED}, as Dan answered Run it.`)
+  expect(w.ran.length).toBe(1)
+})
+
+test('#3811: a command that writes a memory file itself, alone or beside a script it hands one to, still gets the save question unchanged', withKit, async ($, on) => {
+  const w = world($, on, { auto: true })
+  for (const command of ["printf '%s\\n' '- ask before merging' >> CLAUDE.md", "python3 tools/rerank.py payload/LESSONS.md && printf '%s\\n' '- ask before merging' >> CLAUDE.md"]) {
+    const refused = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${refused}`).toContain('Not saved yet: ')
+    expect(refused).toContain('with the options For good, Just this session and Not at all')
+    expect(refused).not.toContain('Run it')
+    const before = w.asked.length
+    const files = command.startsWith('python3') ? `${RUN_FILE} and ~/Apps/slate/CLAUDE.md` : '~/Apps/slate/CLAUDE.md'
+    // An answer of the run's question is none of the save's: typed, so not recorded.
+    expect(contextOf(await askDan($, w, refused, 'Run it', files))).toContain('Dan typed "Run it" instead of choosing an answer, so it was not recorded')
+    const answered = await askDan($, w, refused, 'For good', files)
+    const q = w.asked[before]?.questions[0]
+    expect(q?.header).toBe('Memory rule')
+    expect(q?.options.map(o => o.label)).toEqual(['For good', 'Just this session', 'Not at all'])
+    expect(contextOf(answered)).toContain('Dan answered For good to saving this to ')
+    const again = await call($, { tool: 'Bash', command })
+    expect(again.deny).toBeUndefined()
+    expect(contextOf(again)).toContain(', as Dan answered For good.')
+    expect(contextOf(again)).toContain('Saved to ')
+  }
+  expect(w.ran.length).toBe(2)
+})
+
+test('#3811: a For good Dan gave for a save lets no script run unasked: one handed the saved file, or the index that For good covers a line of, is asked about as a run', withKit, async ($, on) => {
+  const w = world($, on, { auto: true, files: { [INDEX]: INDEX_TEXT } })
+  const save = { tool: 'Write', file_path: `${MEMDIR}/rule.md`, content: '- Skip the screenshots.\n' }
+  const shown = MEMDIR.replace(HOME, '~')
+  await askDan($, w, refusalOf(await call($, save)), 'For good', `${shown}/rule.md`)
+  const saved = await call($, save)
+  expect(saved.deny).toBeUndefined()
+  // The cover is there to be taken: the one index line may be added without asking.
+  expect(contextOf(saved)).toContain('may be added without asking him again until this For good lapses')
+  for (const command of [`python3 tools/tidy.py ${shown}/rule.md`, `python3 tools/tidy.py ${shown}/MEMORY.md`]) {
+    const refused = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${refused}`).toContain('Not run yet: ')
+    expect(refused).toContain('with the options Run it and Do not run it')
+  }
+  expect(w.ran.map(r => r.tool)).toEqual(['Write'])
+})
+
+// The same command can be a save when Dan is asked and a run when it is sent, or the other way
+// round: here its second half writes AGENTS.md through a variable only a shell profile sets, so it
+// writes lasting memory while the profile sets it and nothing once it does not. The answer he gave
+// to one question never stands in for the other.
+test('#3811: a For good never lets the same command through once it only hands a file to a script, and a Run it never lets it through once it writes a memory file itself', withKit, async ($, on) => {
+  const profile = `${HOME}/.zshrc`
+  const w = world($, on, { auto: true, files: { [profile]: 'export D=/srv/rules\n' } })
+  const command = `python3 tools/tidy.py CLAUDE.md && printf '%s\\n' '- rule' >> "$D/AGENTS.md"`
+  // A save while the profile sets the variable: asked as one, and answered For good.
+  const save = refusalOf(await call($, { tool: 'Bash', command }))
+  expect(save).toContain('Not saved yet: this writes lasting memory ($D/AGENTS.md), and it hands lasting memory (~/Apps/slate/CLAUDE.md) to a script')
+  expect(contextOf(await askDan($, w, save, 'For good', '$D/AGENTS.md and ~/Apps/slate/CLAUDE.md'))).toContain('Dan answered For good')
+  // Nothing sets the variable now, so the command only hands CLAUDE.md to a script.
+  delete w.files[profile]
+  const run = refusalOf(await call($, { tool: 'Bash', command }))
+  expect(run).toContain('Not run yet: ')
+  expect(w.ran).toEqual([])
+  // Answered Run it, and the profile sets the variable again: a save, asked about as one.
+  w.dialog.answer = 'Run it'
+  const answered = await call($, { tool: 'AskUserQuestion', questions: [{ question: 'Run the tidy script on ~/Apps/slate/CLAUDE.md: it sorts the rules?', header: 'Rule', options: [{ label: 'Yes', description: 'y' }, { label: 'No', description: 'n' }], multiSelect: false }], metadata: { source: `ask-before-saving:${idIn(run)}` } })
+  expect(contextOf(answered)).toContain('Dan answered Run it')
+  w.files[profile] = 'export D=/srv/rules\n'
+  expect(refusalOf(await call($, { tool: 'Bash', command }))).toContain('Not saved yet: ')
+  expect(w.ran).toEqual([])
+  // As the run Dan answered for, it goes through, once.
+  delete w.files[profile]
+  expect((await call($, { tool: 'Bash', command })).deny).toBeUndefined()
+  expect(w.ran.length).toBe(1)
+})
+
+test("#3811: Dan's own permanent words let a run through as they did, and its result says it ran, never that anything was saved", withKit, async ($, on) => {
+  const w = world($, on)
+  await dan($, 'From now on, rank the lessons before every review.')
+  const r = await call($, { tool: 'Bash', command: RUN_COMMAND })
+  expect(r.deny).toBeUndefined()
+  expect(w.ran.map(x => x.input.command)).toEqual([RUN_COMMAND])
+  expect(contextOf(r)).toContain(`Ran ${RUN_NAMED} without asking, because Dan's message made it a standing rule. What it did to ${RUN_FILE} was not read. Now say in one line what you ran.`)
+  expect(contextOf(r)).not.toMatch(NO_SAVE_WORDS)
 })
 
 // #743: `F=<memory folder>/MEMORY.md; printf ... >> "$F"` appended to MEMORY.md with no question.

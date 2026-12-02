@@ -4321,6 +4321,42 @@ and the band question is removed rather than kept beside it (L29). Three defects
   prompt, auto mode's check), still spend the answer. The same holds for a removal's answer and for
   the index line's cover. Project memory instead and Skip
   approve nothing, and a subagent's picker records nothing.
+- **A run that only hands a memory file to a script has a question of its own** (#3811, built
+  2026-12-02). Since #1592 a lasting memory file handed to a script as its argument, and since #3323
+  one handed to a program the write reader does not know, is asked about, because what the script
+  does with it cannot be read before it runs. It was asked about as a save: "Save to X for good",
+  with For good, Just this session and Not at all, and a result saying "Saved to X", though nothing
+  the mod read said anything was saved (seen on 2026-11-26 on a ranking script handed
+  `payload/LESSONS.md` that wrote only to the scratchpad). Dan decided by picker on 2026-12-02 at
+  12:54 PM ET, to "How should the guard ask about a run that only hands a memory file to a script?":
+  "Its own question (Recommended)". Such a run gets a question of its own with the answers Run it
+  and Do not run it; after the run the result says Ran, never Saved; and the guard still stops and
+  asks every time.
+  - What counts as such a run is what the mod could already tell: a Bash call whose every lasting
+    memory file was found only as an argument of a script or of an unknown program (rules.ts
+    `lastingFiles` puts those in `handed`; `onlyHands`). A command that also writes a memory file by
+    its own words, or mentions one beside a write its words do not name, is a save and keeps the
+    save question unchanged. Which runs are asked about did not change at all.
+  - Run it covers that exact command once, for the ten minutes an answer already lasts. There is no
+    For good and no Just this session for a run. Do not run it, a typed answer, an answer of the
+    save's question, no answer and a dialog that closed by itself let nothing through.
+  - The two answers never stand in for each other. The approval carries `run`, a run takes only an
+    approval that carries it and a save only one that does not (`takeApproval`), so a For good given
+    while a command wrote a memory file does not let it through once it only hands one to a script,
+    nor the other way round. A Run it gives no cover for an index line, and `isApproved` answers
+    false for it.
+  - The answer is kept or spent by the code a For good's is (the #3811 rule above): given back when
+    a guard stopped the command before it ran, spent by a command that ran, failed or not.
+  - The picker is the mod's own: the header "Run command", the two answers, and after Claude's
+    sentence what the mod measured ("A script is handed X and may change it: what a script does with
+    a file cannot be read before it runs."). Every notice names the thing one way, "the command that
+    hands X to a script" (or to the program, by name), and none calls it a save.
+  - Rejected: not holding such a run at all, which was never offered to him, since it would let any
+    script that is handed a lasting memory file write it unasked. Rejected in the build: letting a
+    For good already given for the same command stand for Run it, and giving Run it the index line
+    cover a For good on a memory file gives, since Dan answered about one run and no save.
+  - Left as it was: Dan's own words that make a rule permanent still let such a run through unasked,
+    now said as "Ran", and the refusals a subagent and a sleeping Mac get still open "Not saved".
 - **For good on a memory file covers its one index line** (#1794, built 2026-10-26; Dan, the same
   day, asked again about the line linking a file he had just approved: "didn't I already give
   permission to save this? how is this different than the last one?"). L330 again: the index line

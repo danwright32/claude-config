@@ -119,6 +119,16 @@ import {
   splitBy,
   splitRefusal,
   takesAway,
+  DO_NOT_RUN,
+  RUN_HEADER,
+  RUN_IT,
+  forCommand,
+  nothingDone,
+  onlyHands,
+  runInstruction,
+  runNamed,
+  runOptions,
+  runSaid,
 } from './rules.ts'
 
 // Ask before saving (claude-config#618). Before a standing rule reaches lasting memory, by Write,
@@ -735,9 +745,16 @@ const tell = async ($: EngineInterface, text: string) => {
 
 // What Dan reads when an approval lapses: unused, or sent and refused by another guard before it
 // was saved, which is never called unused (#764, L11).
+// A run as a sentence's first words (#3811): "The command that hands <file> to a script".
+const theRun = (files: readonly string[], run: NonNullable<AskBeforeSavingApproval['run']>): string => {
+  const named = runNamed(files, run.unknown)
+  return `${named.charAt(0).toUpperCase()}${named.slice(1)}`
+}
+
 const lapsedFor = (x: AskBeforeSavingApproval) => {
   // A removal's approval (#3402) lapses in its own words: no save was approved, and none was lost.
-  if (x.removes?.length)
+  // So does a run's (#3811).
+  if (forCommand(x))
     return x.refused !== undefined
       ? `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes: Claude sent the command, but it was refused before it ran (${x.refused}), and it did not run within that time.`
       : `The ${pressed(x)} you gave for ${approvedFor(x)} lapsed after ${MINUTES} minutes unused, so it no longer lets that command through.`
@@ -759,11 +776,11 @@ const lapse = async ($: EngineInterface) => {
   for (const x of gone) {
     const where = x.files.join(', ')
     $.ui.toast(lapsedFor(x), { timeoutMs: 10_000 })
-    if (x.removes?.length) {
+    if (forCommand(x)) {
       await tell(
         $,
         x.refused !== undefined
-          ? `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${removalWords(x.removes).nothing}, and sending it again asks him again.`
+          ? `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes: the command you sent was refused before it ran (${x.refused}), so ${nothingDone(x)}, and sending it again asks him again.`
           : `Dan's ${pressed(x)} on ${approvedFor(x)} lapsed after ${MINUTES} minutes unused: it no longer lets that command through, and sending it again asks him again.`,
       )
       continue
@@ -794,7 +811,9 @@ const lapseAfter = ($: EngineInterface, ms: number, x: AskBeforeSavingApproval) 
 // call, whenever it was given, one stored before questions were kept among them. It is left
 // standing and handed back as `short`, with the names its question lacks, so the refusal says why
 // the call is asked about again.
-const takeApproval = async ($: EngineInterface, key: string, facts: LessonFacts) => {
+// `run` says the call is a run that only hands lasting memory to a script (#3811): it takes only a
+// Run it, and a save takes only an answer to a save's question, so neither answer stands in for the other.
+const takeApproval = async ($: EngineInterface, key: string, facts: LessonFacts, run: boolean) => {
   const now = await $.clock.now()
   let live: AskBeforeSavingApproval | undefined
   let short: AskBeforeSavingApproval | undefined
@@ -806,7 +825,7 @@ const takeApproval = async ($: EngineInterface, key: string, facts: LessonFacts)
     const keep: AskBeforeSavingApproval[] = []
     for (const x of a ?? []) {
       // An approval of a removal (#3402) is no approval of a save, whatever call it was given for.
-      const fits = savesThis(x, key) && !x.removes?.length
+      const fits = savesThis(x, key) && !x.removes?.length && (x.run !== undefined) === run
       if (fits && !stands(x.until, now)) lapsed.push(x)
       else if (fits && !coversFacts(facts, x.asked)) {
         short ??= x
@@ -1051,10 +1070,10 @@ const takeCover = async ($: EngineInterface, tool: string, input: Record<string,
 // What Claude reads when the approval for the call it sent has lapsed (#764: never "unused" for one
 // it sent that another guard refused).
 const lapsedNote = (x: AskBeforeSavingApproval) =>
-  x.removes?.length
+  forCommand(x)
     ? x.refused !== undefined
-      ? `Dan's earlier ${pressed(x)} on this removal lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
-      : `Dan's earlier ${pressed(x)} on this removal lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
+      ? `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes; the command you sent before was refused (${x.refused}), so he has to be asked again.`
+      : `Dan's earlier ${pressed(x)} on this ${x.run !== undefined ? 'run' : 'removal'} lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
     : x.refused !== undefined
     ? `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes; the save you sent before was refused (${x.refused}), so he has to be asked again.`
     : `Dan's earlier ${pressed(x)} on this save lapsed after ${MINUTES} minutes unused, so he has to be asked again.`
@@ -1148,6 +1167,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
   // said here, the one place its result can be read.
   let key: string | undefined
   let files: string[] = []
+  let handsOnly: AskBeforeSavingApproval['run']
   if (madePermanent((await $.state.get(promptRef)).value)) {
     const at = await whereOf($)
     // His words cover no lesson entry (lessons review of #3320, L450): one added or changed is
@@ -1170,6 +1190,9 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     // permanent, and said nothing of a file going, so it is left for the tool.check hook to ask about.
     if (files.length && sure?.removes.length) files = []
     if (files.length) approved.add((key = saveKey(tool, input, at.cwd, at.home)))
+    // A command that only hands those files to a script (#3811) goes through as it did, and is said
+    // below as a run: nothing read says it saved anything.
+    if (files.length && tool === 'Bash' && sure !== undefined && onlyHands(files, sure.targets.handed)) handsOnly = { unknown: sure.targets.unknown }
   }
   let r: Awaited<ReturnType<typeof next>>
   let used: AskBeforeSavingApproval | undefined
@@ -1225,15 +1248,20 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
   if (used !== undefined) {
     const where = used.files.join(', ')
     const lesson = used.lesson !== undefined
+    // A run Dan answered Run it for (#3811) is said as a run in every word, and covers no index
+    // line: the mod read nothing of what the script wrote, so nothing here says a file was saved.
+    const ran = used.run !== undefined ? runNamed(used.files, used.run.unknown) : undefined
     if (r.deny === undefined && !r.isError) {
+      if (ran !== undefined) return { ...r, context: [...(r.context ?? []), `Ran ${ran}, as Dan answered ${pressed(used)}. What it did to ${where} was not read.`] }
       const saved = `${lesson ? 'Added' : 'Saved'} to ${where}, as Dan answered ${pressed(used)}.`
       const cover = lesson ? undefined : await coverFor($, used)
       return { ...r, context: [...(r.context ?? []), cover ? `${saved} ${cover}` : saved] }
     }
     const why = String(r.deny ?? r.text ?? 'the tool reported an error')
-    const not = lesson ? 'Not added' : 'Not saved'
-    $.ui.toast(`${not} to ${where}: ${why}`, { timeoutMs: 10_000 })
-    if (tool === 'Bash' && r.deny === undefined && stopped === undefined) return r
+    const not = ran !== undefined ? 'Not run' : lesson ? 'Not added' : 'Not saved'
+    const failed = tool === 'Bash' && r.deny === undefined && stopped === undefined
+    $.ui.toast(used.run !== undefined ? `${theRun(used.files, used.run)} ${failed ? 'ran and failed' : 'did not run'}: ${why}` : `${not} to ${where}: ${why}`, { timeoutMs: 10_000 })
+    if (failed) return r
     const back: AskBeforeSavingApproval = { ...used, refused: why }
     if (!stands(back.until, await $.clock.now())) {
       $.ui.toast(lapsedFor(back), { timeoutMs: 10_000 })
@@ -1242,12 +1270,13 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     await update($, approvalsRef, a => [...(a ?? []), back])
     // A refusal carries no context: Claude reads the refusal itself.
     if (r.deny !== undefined) return r
+    const then = ran !== undefined ? 'it runs' : 'it is saved'
     const again = lesson
       ? 'correct the call and send it again, and it is added'
       : stopped !== undefined
-        ? 'send the same call again once what refused it is settled, and it is saved'
-        : 'send the same call again once what failed is put right, and it is saved'
-    return { ...r, context: [...(r.context ?? []), `${not} to ${where}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
+        ? `send the same call again once what refused it is settled, and ${then}`
+        : `send the same call again once what failed is put right, and ${then}`
+    return { ...r, context: [...(r.context ?? []), `${ran !== undefined ? not : `${not} to ${where}`}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
   }
   // The index line a saved memory file's For good covered (#1794), spent once it lands. One that did
   // not land gives its cover back for the rest of the approval's time, as the approval itself is
@@ -1283,7 +1312,14 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     if (hit) {
       // Typed again: the assignment above is inside a callback, which narrowing cannot see.
       const stood = hit as AskBeforeSavingApproval
-      $.ui.toast(stood.removes?.length ? `${removedNames(stood.removes)} ${removalWords(stood.removes).was}: ${refusedWhy}` : `Not saved to ${stood.files.join(', ')}: ${refusedWhy}`, { timeoutMs: 10_000 })
+      $.ui.toast(
+        stood.removes?.length
+          ? `${removedNames(stood.removes)} ${removalWords(stood.removes).was}: ${refusedWhy}`
+          : stood.run !== undefined
+            ? `${theRun(stood.files, stood.run)} did not run: ${refusedWhy}`
+            : `Not saved to ${stood.files.join(', ')}: ${refusedWhy}`,
+        { timeoutMs: 10_000 },
+      )
       return r
     }
     // And a lesson Dan approved in the durable lesson picker, added by a call another guard refused
@@ -1300,6 +1336,8 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     return r
   }
   if (!files.length || r.deny !== undefined || r.isError) return r
+  if (handsOnly !== undefined)
+    return { ...r, context: [...(r.context ?? []), `Ran ${runNamed(files, handsOnly.unknown)} without asking, because Dan's message made it a standing rule. What it did to ${files.join(', ')} was not read. Now say in one line what you ran.`] }
   return { ...r, context: [...(r.context ?? []), `Saved to ${files.join(', ')} without asking, because Dan's message made it a standing rule. Now say in one line what you saved and where.`] }
 }
 
@@ -1372,7 +1410,10 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   // beneath (the auto mode classifier among them), never asked about again.
   // Nor is one taken whose question did not name what the call takes out of that file, moves or
   // renames, as the file stands now (#3343 route 2): `short` is what that question lacks.
-  const { live, lapsed, short } = edit.touched.length || byShell ? { live: undefined, lapsed: undefined, short: undefined } : await takeApproval($, key, edit.facts)
+  // A command that only hands lasting memory to a script (#3811) is a run, asked about and answered
+  // as one: no answer to a save's question lets it through, and its answer lets no save through.
+  const run = tool === 'Bash' && onlyHands(files, targets.handed)
+  const { live, lapsed, short } = edit.touched.length || byShell ? { live: undefined, lapsed: undefined, short: undefined } : await takeApproval($, key, edit.facts, run)
   if (live) {
     taken.set(String(raw.tool_use_id ?? ''), live)
     return onAnswer()
@@ -1424,12 +1465,13 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   if (unshown !== undefined) return { decision: 'deny', reason: cannotName(display(lessonsFile(at.home), at.home), unshown) }
 
   const id = String(raw.tool_use_id ?? '') || `save-${++saves}`
-  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key }
+  const q: AskBeforeSavingQuestion = { id, tool: tool as AskBeforeSavingQuestion['tool'], input, files, key, ...(run ? { run: { unknown: targets.unknown } } : {}) }
   // One waiting question per save: the same save refused again replaces the one before.
   await update($, pendingRef, p => [...(p ?? []).filter(x => x.key !== key), q])
   // What the write takes out of the lessons file, moves or renames (#3343 route 2): the question
   // must name each, and is refused where it is asked until it does, so the instruction says which.
-  const asked = askInstruction(id, files, targets.guessed, targets.handed, factsAsk(tool, edit.facts), targets.unknown)
+  // A run is told to ask the run's own question (#3811).
+  const asked = run ? runInstruction(id, files, targets.unknown) : askInstruction(id, files, targets.guessed, targets.handed, factsAsk(tool, edit.facts), targets.unknown)
   // A shell command to an index a cover stands for, not read as a plain append (#2181): said first.
   const unread = byCover && 'unread' in byCover ? byCover.unread : []
   const ask = unread.length ? `${notAnAppendNote(unread.map(c => ({ name: c.name, files: c.files })), files[0] ?? '')} ${asked}` : asked
@@ -1467,7 +1509,8 @@ export const register: Register = on => {
         // Nor one that takes an entry out, moves one or changes a heading under a question that did
         // not name it (#3343 route 2).
         // Nor is an approval of a removal (#3402) an approval of a save: it answers false here.
-        return { isApproved: approvals.some(x => stands(x.until, now) && !x.removes?.length && ((edit.touched.length === 0 && savesThis(x, key) && coversFacts(edit.facts, x.asked)) || addsThis(x, edit.added))) }
+        // Nor is a Run it for a run that only hands lasting memory to a script (#3811).
+        return { isApproved: approvals.some(x => stands(x.until, now) && !forCommand(x) && ((edit.touched.length === 0 && savesThis(x, key) && coversFacts(edit.facts, x.asked)) || addsThis(x, edit.added))) }
       },
     }
     return { ...built, askBeforeSaving }
@@ -1720,6 +1763,49 @@ export const register: Register = on => {
           `${callShown(q.tool, q.input)}. If it is not sent within ${MINUTES} minutes, or what he was told of the file changes first, this lapses and he is asked again.`,
       )
     }
+    // The run's question (#3811): a command that only hands lasting memory to a script or a program.
+    // Claude's sentence names the file and says what the command does and why; the mod adds what it
+    // measured, with its own header and two answers, and reads Dan's answer from the dialog alone.
+    // Run it lets that one command through once. Do not run it, a typed answer, an answer of a
+    // save's question and no answer at all approve nothing.
+    const runAnswered = async (q: AskBeforeSavingQuestion, run: NonNullable<AskBeforeSavingQuestion['run']>) => {
+      const named = runNamed(q.files, run.unknown)
+      const questions = Array.isArray(ask.questions) ? ask.questions : []
+      const example = `"Run <what the command does> on ${q.files[0]}: <why>?"`
+      if (questions.length !== 1 || typeof questions[0]?.question !== 'string')
+        return { deny: `Ask one question about this run, naming ${q.files.join(', ')} and saying in one plain sentence what the command does and why, such as ${example}.` }
+      const question = (questions[0].question as string).trim()
+      const missing = q.files.filter(f => !question.includes(f))
+      if (missing.length) return { deny: `The question must name the file the command hands over (${missing.join(', ')}) and say in one plain sentence what the command does and why, such as ${example}.` }
+      const full = `${question} ${runSaid(q.files, run.unknown)}`
+      const shown = { ...e, questions: [{ ...questions[0], question: full, header: RUN_HEADER, options: runOptions(), multiSelect: false }] } as typeof e
+      // The mod's own names in the question are set aside before it is judged: the files, and the
+      // programs they are handed to.
+      const unread = askFault(shown as unknown as Record<string, unknown>, [...q.files, ...run.unknown.map(u => u.program)])
+      if (unread !== undefined) return { deny: `${unread.what} would not reach Dan as written: ${unread.fault}. He decides on the words he can read whole, so reword it and ask again, with the same metadata.` }
+      if (ask.answers !== undefined && (typeof ask.answers !== 'object' || ask.answers === null || Object.keys(ask.answers).length > 0))
+        return { deny: 'Ask Dan without answers already filled in: only his choice in the dialog decides this run.' }
+
+      const r = await next(shown)
+      if (r.deny !== undefined || r.isError) return r
+      const out = (r.result ?? {}) as AskResult
+      const asked = typeof out.questions?.[0]?.question === 'string' ? (out.questions[0].question as string) : full
+      const chosen = out.answers?.[asked] ?? out.answers?.[full]
+      const say = (text: string) => ({ ...r, context: [...(r.context ?? []), text] })
+      if (out.afkTimeoutMs !== undefined) return say(`Dan did not answer: the dialog closed by itself while he was away, so nothing ran. Ask him again about running ${named} when he is back.`)
+      if (typeof chosen !== 'string' || !chosen.trim()) return say(`Dan gave no answer about running ${named}, so nothing ran. Ask him again, or leave it.`)
+      if (chosen !== RUN_IT && chosen !== DO_NOT_RUN) return say(await typedSaid($, chosen, { still: `${named} did not run`, again: 'ask him the same question again, with the same metadata' }))
+      await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
+      if (chosen === DO_NOT_RUN) return say(`Dan answered ${DO_NOT_RUN} to running ${named}: nothing ran. Do not run it.`)
+      const key: string = q.key ?? (await whereOf($).then(w => saveKey(q.tool, q.input, w.cwd, w.home)))
+      const made: AskBeforeSavingApproval = { id: q.id, key, files: q.files, until: (await $.clock.now()) + APPROVAL_MS, asked: full, run }
+      await update($, approvalsRef, a => [...(a ?? []).filter(x => x.key !== key), made])
+      lapseAfter($, APPROVAL_MS, made)
+      return say(
+        `Dan answered ${RUN_IT} to running ${named}. Send the same ${q.tool} call again now, unchanged, and it runs once without asking him again: ` +
+          `${callShown(q.tool, q.input)}. If it is not sent within ${MINUTES} minutes, this lapses and he is asked again.`,
+      )
+    }
     const answered = async () => {
       if (e.agentId !== undefined) return { deny: 'Only the main session asks Dan about saving to lasting memory. Put the rule and the file in your final report instead.' }
       const q = ((await $.state.get(pendingRef)).value ?? []).find(x => x.id === id)
@@ -1732,6 +1818,14 @@ export const register: Register = on => {
           return await removalAnswered(q)
         } catch (err) {
           return { deny: removalUnread(q.removes, message(err)) }
+        }
+      }
+      // A run's question (#3811) is its own too: its header, its two answers and every word said of it.
+      if (q.run !== undefined) {
+        try {
+          return await runAnswered(q, q.run)
+        } catch (err) {
+          return { deny: `Not run: Ask before saving could not read Dan's answer (${message(err)}). Ask him again.` }
         }
       }
       const where = q.files.join(', ')
@@ -1851,9 +1945,9 @@ export const register: Register = on => {
     // One Claude sent that another guard refused was used, and says why it was not saved (#764, L11).
     for (const x of unused)
       $.ui.toast(
-        x.removes?.length
+        forCommand(x)
           ? x.refused !== undefined
-            ? `The ${pressed(x)} you gave for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${removalWords(x.removes).nothing}.`
+            ? `The ${pressed(x)} you gave for ${approvedFor(x)} ended with the session: Claude sent the command, but it was refused before it ran (${x.refused}), so ${nothingDone(x)}.`
             : `The ${pressed(x)} you gave for ${approvedFor(x)} was never used before the session ended, so it no longer lets that command through.`
           : x.refused !== undefined
           ? `The ${pressed(x)} you gave for saving to ${x.files.join(', ')} ended with the session: Claude sent the save, but it was refused before it was saved (${x.refused}), so nothing was saved.`
