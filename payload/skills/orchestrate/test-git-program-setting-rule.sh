@@ -158,15 +158,23 @@ judge_skill() {
   [ "$r" = ok ] && echo ok || echo "$(basename "$1") points at agent rules that do not hold the rule: $r"
 }
 
-# $1 = a rendered builder prompt -> ok when it holds the section exactly once, whole.
+# $1 = a file -> its section, heading line to the line before the next heading, blank lines at
+# the end left out.
+section_block() {
+  awk -v h="$HEADING" '$0 == h { on = 1 } on && /^#/ && $0 != h { exit } on { print }' "$1" 2>/dev/null
+}
+
+# $1 = a rendered builder prompt, $2 = the agent rules it was rendered from -> ok when the prompt
+# holds the heading once and its section is byte for byte the agent rules' section.
 judge_prompt() {
   [ -s "$1" ] || { echo "$(basename "$1") is missing or empty"; return 0; }
   local n c
   n="$(grep -c -x -F -- "$HEADING" "$1" || true)"
   [ "${n:-0}" -eq 1 ] || { echo "'$HEADING' is in $(basename "$1") ${n:-0} times"; return 0; }
+  [ "$(section_block "$1")" == "$(section_block "$2")" ] \
+    || { echo "the section in $(basename "$1") differs from the one in $(basename "$2")"; return 0; }
   c="$(copies "$1")"
-  [ "$c" -eq 2 ] || { echo "$(basename "$1") reads as the rule on $c lines, where its heading and its paragraph make 2"; return 0; }
-  judge_rules "$1"
+  [ "$c" -eq 2 ] && echo ok || echo "$(basename "$1") reads as the rule on $c lines, where its heading and its paragraph make 2"
 }
 
 # $1 = a file that must hold no copy -> ok, or how many lines read as the rule.
@@ -242,11 +250,16 @@ for s in "${ORDINARY[@]}"; do
   check "an ordinary line is not read as a copy: $s" "$(no_copy "$WORK/skill-ordinary.md")"
 done
 printf -- '---\nname: builder\n---\n\nopening words\n' > "$WORK/prompt-without.md"
-check "a builder prompt without the section is caught" "$([ "$(judge_prompt "$WORK/prompt-without.md")" != ok ] && echo ok || echo "it passed")"
-{ cat "$WORK/prompt-without.md"; printf '\n%s\n\n%s\n' "$HEADING" "$PARA"; } > "$WORK/prompt-once.md"
-check "a builder prompt holding the section once passes" "$(judge_prompt "$WORK/prompt-once.md")"
+check "a builder prompt without the section is caught" "$([ "$(judge_prompt "$WORK/prompt-without.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
+{ cat "$WORK/prompt-without.md"; printf '\n%s\n\n%s\n\n# Global rules and lessons for a builder\n' "$HEADING" "$PARA"; } > "$WORK/prompt-once.md"
+check "a builder prompt holding the section once passes" "$(judge_prompt "$WORK/prompt-once.md" "$WORK/rules-with.md")"
 { cat "$WORK/prompt-once.md"; printf '\n%s\n' "$PARA"; } > "$WORK/prompt-twice.md"
-check "a builder prompt holding the rule's paragraph twice is caught" "$([ "$(judge_prompt "$WORK/prompt-twice.md")" != ok ] && echo ok || echo "it passed")"
+check "a builder prompt holding the rule's paragraph twice is caught" "$([ "$(judge_prompt "$WORK/prompt-twice.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
+sed 's/each time it reads the index/each time it reads the tree/' "$WORK/prompt-once.md" > "$WORK/prompt-one-word.md"
+check "the prompt to agent rules comparison catches one word of the body changed in the prompt" \
+  "$(r="$(judge_prompt "$WORK/prompt-one-word.md" "$WORK/rules-with.md")"; [[ "$r" == *"differs from the one in"* ]] && echo ok || echo "it gave: $r")"
+check "the prompt to agent rules comparison catches agent rules changed after the prompt was made" \
+  "$(r="$(judge_prompt "$WORK/prompt-once.md" "$WORK/rules-para-after.md")"; [[ "$r" == *"differs from the one in"* ]] && echo ok || echo "it gave: $r")"
 
 # ---- the real files ----
 r="$(section_of "$RULES")"
@@ -268,7 +281,7 @@ else
   rc=$?
   check "the builder prompt renders from the files beside this suite" "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(head -2 "$WORK/render-err.txt" | tr '\n' ' ' | cut -c1-300)")"
 fi
-check "the builder prompt carries the section exactly once, whole" "$(judge_prompt "$WORK/rendered.md")"
+check "the builder prompt carries the section exactly once, byte for byte as the agent rules have it" "$(judge_prompt "$WORK/rendered.md" "$RULES")"
 # The section sits above the generated rules mark, whose words say everything below it comes from
 # the global rules, so the mark stays true.
 above="$(awk -v h="$HEADING" '$0 == h { seen = 1 } /^# Global rules and lessons for a builder/ { print (seen ? "above" : "below"); exit }' "$WORK/rendered.md")"
@@ -278,7 +291,7 @@ check "the section is above the mark that says the rest comes from the global ru
 if [ -n "$REPO" ]; then
   :
 elif [ -f "$WRITTEN" ]; then
-  check "the builder prompt this Mac wrote carries the section exactly once" "$(judge_prompt "$WRITTEN")"
+  check "the builder prompt this Mac wrote carries the section exactly once, byte for byte as the agent rules have it" "$(judge_prompt "$WRITTEN" "$RULES")"
 else
   echo "test-git-program-setting-rule: no written builder prompt at $WRITTEN, so only the rendered one was judged."
 fi
