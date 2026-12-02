@@ -21,6 +21,8 @@ struct DesignFixture: Decodable {
     let banner: [String]?
     let footNote: String?
     let notices: [SettledNotice]?
+    /// The accounts hidden on the Mac this scenario draws, by name.
+    let hidden: [String]?
   }
 
   /// A notification as the design settled it: when it is sent, and its words.
@@ -158,11 +160,12 @@ enum DesignFixtureError: Error {
 }
 
 /// The frames of the settled design that show the full list, each with the scenario it draws. The
-/// frames about the tiles, the Lookups window, Go live under way and the notifications are not here.
+/// frames about the tiles, the Settings window alone, Go live under way and the notifications are
+/// not here. The two frames about a hidden account also hold the tiles and the Settings window.
 let listFrames: [(id: String, scenario: String)] = [
   ("f5", "normal"), ("f6", "normal"), ("f7", "many"), ("f8", "loading"), ("f9", "empty"), ("f10", "opening"),
   ("f11", "openfailed"), ("f12", "gaps"), ("f13", "signin"), ("f15", "stopped"), ("f16", "noreader"), ("f17", "behind"),
-  ("f21", "otherday"),
+  ("f21", "otherday"), ("f25", "hidden"), ("f26", "hiddeninuse"),
 ]
 
 extension DesignFixture {
@@ -176,7 +179,9 @@ extension DesignFixture {
     if scenario.empty == true {
       return AccountLimitsCore.listModel(reduce(AppState(), .boardRead(.board(boardFile([])))), now: At.now, zone: At.zone)
     }
-    let accounts = scenario.accounts ?? []
+    // The fixture names its accounts and its hidden ones by name, so the name stands for the key.
+    let hidden = Set(scenario.hidden ?? [])
+    let accounts = (scenario.accounts ?? []).filter { isShown(key: $0.name, inUse: $0.inUse, hidden: hidden) }
     let clock = Self.ms(now)
     let soonest = Self.soonestReset(accounts, now: clock)
     let when = WhenWords(zone: At.zone, now: clock)
@@ -192,6 +197,14 @@ extension DesignFixture {
       box: scenario.banner.map { ProblemBox(title: $0.first ?? "", body: $0.dropFirst().joined(separator: " ")) },
       body: .rows(rows),
       footNote: scenario.footNote,
+      settingsButton: scenario.accounts?.isEmpty == false,
       menuBar: inUse.map { if case .figure(_, let fraction, _) = $0.gauge { fraction } else { 0 } })
+  }
+
+  /// The Settings window as the app draws this scenario: every account, hidden or not.
+  func settingsModel(_ name: String) throws -> SettingsModel {
+    guard let scenario = scenarios[name] else { throw DesignFixtureError.noScenario(name) }
+    let hidden = Set(scenario.hidden ?? [])
+    return SettingsModel(rows: (scenario.accounts ?? []).map { SettingsRow(id: $0.name, name: $0.name, on: !hidden.contains($0.name)) })
   }
 }

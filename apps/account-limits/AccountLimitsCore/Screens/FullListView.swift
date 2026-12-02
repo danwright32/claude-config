@@ -42,9 +42,14 @@ public enum ListMetrics {
   static let cornerRadius: CGFloat = 12
   /// The space above the heading: the settled padding, and a point for the edge line drawn inside the width.
   static let topInset: CGFloat = 13
-  /// The heading's one line. Its words are held to this height from their top, because the font's
-  /// own line is taller and every row below starts where the heading ends.
-  static let headingLine: CGFloat = 13
+  /// The space left and right of what the list holds: the settled padding, and a point for the edge line.
+  static let sideInset: CGFloat = 17
+  /// The heading's one line, as tall as the pin at its end. Its words are held to this height from
+  /// their top, because every row below starts where the heading ends.
+  static let headingLine: CGFloat = PinLook.size.height
+  /// How far before its gauges' right end the last column's label ends, so it ends before the pin
+  /// that lies over the end of that column.
+  static let lastLabelInset: CGFloat = 30
   /// The current account's dot, and the box it stands in before the name.
   static let dotSize: CGFloat = 7
   static let dotBox: CGFloat = 8
@@ -142,10 +147,16 @@ struct SettledLines: Layout {
 public struct FullListView: View {
   public let model: ListModel
   public let theme: Theme
+  public let pinned: Bool
+  public let onPin: () -> Void
+  public let onSettings: () -> Void
 
-  public init(model: ListModel, theme: Theme) {
+  public init(model: ListModel, theme: Theme, pinned: Bool = true, onPin: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
     self.model = model
     self.theme = theme
+    self.pinned = pinned
+    self.onPin = onPin
+    self.onSettings = onSettings
   }
 
   private var palette: Palette { .of(theme) }
@@ -172,33 +183,34 @@ public struct FullListView: View {
       case .nothing:
         EmptyView()
       }
-      if let note = model.footNote {
+      if model.settingsButton {
+        ListFoot(note: model.footNote, palette: palette, onSettings: onSettings)
+      } else if let note = model.footNote {
         FootLine(text: note, color: palette.quiet, palette: palette)
       }
     }
     // Each inset is a point more than the settled padding, for the edge line drawn inside the width.
-    .padding(EdgeInsets(top: ListMetrics.topInset, leading: 17, bottom: 11, trailing: 17))
+    .padding(EdgeInsets(top: ListMetrics.topInset, leading: ListMetrics.sideInset, bottom: SettingsButtonLook.below, trailing: ListMetrics.sideInset))
     .frame(width: ListMetrics.width, alignment: .leading)
     .background(palette.background.color)
     .clipShape(RoundedRectangle(cornerRadius: ListMetrics.cornerRadius))
     .overlay(RoundedRectangle(cornerRadius: ListMetrics.cornerRadius).strokeBorder(palette.edge.color, lineWidth: 1))
   }
 
-  @ViewBuilder private var heading: some View {
-    if model.columns.isEmpty {
-      Text(model.heading).font(.system(size: 11)).foregroundStyle(palette.muted.color).lineLimit(1)
-        .frame(height: ListMetrics.headingLine, alignment: .top).padding(.bottom, ListMetrics.headingGap(columnLabels: false))
-        .accessibilityAddTraits(.isHeader)
-    } else {
-      HStack(spacing: ListMetrics.columnGap) {
-        Text(model.heading).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-        ForEach(model.columns, id: \.self) { label in
-          Text(label).frame(width: ListMetrics.gaugeWidth, alignment: .trailing)
-        }
+  // The heading line, with the pin at its right end on every list.
+  private var heading: some View {
+    HStack(spacing: ListMetrics.columnGap) {
+      Text(model.heading).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+      ForEach(Array(model.columns.enumerated()), id: \.offset) { index, label in
+        // The pin lies over the end of the last column, so that column's label ends before it.
+        Text(label).padding(.trailing, index == model.columns.count - 1 ? ListMetrics.lastLabelInset : 0)
+          .frame(width: ListMetrics.gaugeWidth, alignment: .trailing)
       }
-      .font(.system(size: 11)).foregroundStyle(palette.muted.color).lineLimit(1)
-      .frame(height: ListMetrics.headingLine, alignment: .top).padding(.bottom, ListMetrics.headingGap(columnLabels: true))
     }
+    .font(.system(size: 11)).foregroundStyle(palette.muted.color).lineLimit(1)
+    .frame(height: ListMetrics.headingLine, alignment: .top)
+    .overlay(alignment: .topTrailing) { PinView(look: .of(pinned: pinned, palette: palette), onPress: onPin) }
+    .padding(.bottom, ListMetrics.headingGap(columnLabels: !model.columns.isEmpty))
   }
 }
 
@@ -206,13 +218,87 @@ public struct FullListView: View {
 public struct ThemedFullListView: View {
   @Environment(\.colorScheme) private var scheme
   public let model: ListModel
+  public let pinned: Bool
+  public let onPin: () -> Void
+  public let onSettings: () -> Void
 
-  public init(model: ListModel) {
+  public init(model: ListModel, pinned: Bool, onPin: @escaping () -> Void, onSettings: @escaping () -> Void) {
     self.model = model
+    self.pinned = pinned
+    self.onPin = onPin
+    self.onSettings = onSettings
   }
 
   public var body: some View {
-    FullListView(model: model, theme: scheme == .dark ? .dark : .light)
+    FullListView(model: model, theme: scheme == .dark ? .dark : .light, pinned: pinned, onPin: onPin, onSettings: onSettings)
+  }
+}
+
+/// The pin: its box, and its drawing as the settled design draws it. A press of the mouse on it is
+/// answered by the list's window; here it only says what it is and answers a screen reader.
+struct PinView: View {
+  let look: PinLook
+  let onPress: () -> Void
+
+  private static let box = RoundedRectangle(cornerRadius: 5)
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      // The fill goes under the edge, as a browser fills a box under its border.
+      if let fill = look.fill { Self.box.fill(fill.color) }
+      Self.box.strokeBorder(look.edge.color, lineWidth: 1)
+      drawing.frame(width: PinLook.drawing, height: PinLook.drawing)
+        .offset(x: PinLook.drawingInset.x, y: PinLook.drawingInset.y)
+    }
+    .frame(width: PinLook.size.width, height: PinLook.size.height)
+    .help(PinLook.name)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(PinLook.name)
+    .accessibilityValue(look.spoken)
+    .accessibilityAddTraits(.isToggle)
+    .accessibilityAction { onPress() }
+  }
+
+  @ViewBuilder private var drawing: some View {
+    if look.solid {
+      PinShape(solid: true).fill(look.tone.color)
+    } else {
+      PinShape(solid: false).stroke(look.tone.color, style: StrokeStyle(lineWidth: 0.9 * PinShape.scale, lineCap: .round, lineJoin: .round))
+    }
+  }
+}
+
+/// The settled design's pin: a drawing 12 units square, turned 40 degrees about its middle. Solid
+/// it is four filled parts; as an outline it is the same pin in five strokes.
+struct PinShape: Shape {
+  let solid: Bool
+
+  /// The 12 unit drawing is shown 14 points square.
+  static let scale: CGFloat = PinLook.drawing / 12
+
+  func path(in rect: CGRect) -> Path {
+    var pin = Path()
+    if solid {
+      pin.addRoundedRect(in: CGRect(x: 3.6, y: 0.6, width: 4.8, height: 1.4), cornerSize: CGSize(width: 0.6, height: 0.6))
+      pin.move(to: CGPoint(x: 4.5, y: 2))
+      pin.addLine(to: CGPoint(x: 7.5, y: 2))
+      pin.addLine(to: CGPoint(x: 8, y: 5.3))
+      pin.addLine(to: CGPoint(x: 4, y: 5.3))
+      pin.closeSubpath()
+      pin.addRoundedRect(in: CGRect(x: 2.4, y: 5.3, width: 7.2, height: 1.4), cornerSize: CGSize(width: 0.7, height: 0.7))
+      pin.addRoundedRect(in: CGRect(x: 5.55, y: 6.7, width: 0.9, height: 4.6), cornerSize: CGSize(width: 0.45, height: 0.45))
+    } else {
+      for (from, to) in [
+        (CGPoint(x: 4.1, y: 1.1), CGPoint(x: 7.9, y: 1.1)), (CGPoint(x: 4.6, y: 1.1), CGPoint(x: 4.1, y: 5.4)),
+        (CGPoint(x: 7.4, y: 1.1), CGPoint(x: 7.9, y: 5.4)), (CGPoint(x: 2.9, y: 5.6), CGPoint(x: 9.1, y: 5.6)),
+        (CGPoint(x: 6, y: 5.9), CGPoint(x: 6, y: 11.1)),
+      ] {
+        pin.move(to: from)
+        pin.addLine(to: to)
+      }
+    }
+    let turned = CGAffineTransform(translationX: 6, y: 6).rotated(by: 40 * .pi / 180).translatedBy(x: -6, y: -6)
+    return pin.applying(turned).applying(CGAffineTransform(scaleX: Self.scale, y: Self.scale))
   }
 }
 
@@ -349,6 +435,38 @@ struct FootLine: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.top, 8)
       .topLine(palette)
+  }
+}
+
+/// The foot of a list that carries the Settings button: the button at the right, on the gauges'
+/// right end, and the quiet line, when there is one, at the left of the same line. A press of the
+/// mouse on the button is answered by the list's window; here it only says what it is and answers
+/// a screen reader.
+struct ListFoot: View {
+  let note: String?
+  let palette: Palette
+  let onSettings: () -> Void
+
+  var body: some View {
+    // The list's window answers a press at SettingsButtonLook.frame, at the list's foot, so the button
+    // sits on the row's bottom however many lines the note wraps to. The note is centered in a box at
+    // least as tall as the button, so a one line note reads as centered on it.
+    HStack(alignment: .bottom, spacing: 12) {
+      if let note {
+        Text(note).font(.system(size: 11)).foregroundStyle(palette.quiet.color).fixedSize(horizontal: false, vertical: true)
+          .frame(minHeight: SettingsButtonLook.size.height)
+      }
+      Spacer(minLength: 0)
+      Text(SettingsWords.button).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.text.color).lineLimit(1)
+        .frame(width: SettingsButtonLook.size.width, height: SettingsButtonLook.size.height)
+        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(palette.buttonEdge.color, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SettingsWords.button)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onSettings() }
+    }
+    .padding(.top, SettingsButtonLook.above)
+    .topLine(palette)
   }
 }
 

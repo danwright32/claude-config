@@ -2589,12 +2589,27 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   it), at the end of the card pinned now under its heading, or as a card of its own; a step already
   on the card unfinished, by its title, is not added twice. It is shown as a new card is and never
   held while Dan is away, since the caller decides when to add; on a card carried from an earlier
-  session it is kept and stays held with the rest. A later pin through the steps tool, which
-  replaces the card, keeps such a step at its end while it is unfinished, unless the new card names
-  it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
-  step as checked, whichever step is open. Both are answered by this mod's own hooks on the noun's
+  session, or one already held because he is away, it is kept and stays held with the rest, and
+  the caller is answered not shown with a value saying which hold it is (`held`, #3817):
+  `unchecked` for carried steps nobody has checked in this session, `away` for a card this session
+  pinned while he was away or asleep, each with a reason in words of its own. The second is a mark
+  on the card in the session's state (`isPinnedAway`), set by the steps tool's call alone when
+  scope modes holds the card (which it does while he is away and while he is asleep), and dropped
+  whenever the card is kept in the store or read from it, so it is the one record that this
+  session has checked and pinned the steps it holds and no later session inherits it. The kept
+  steps are one store entry for the folder, written by every session started there, and a session
+  holds only the copy it read at its start; so a change to the card writes the store only when it
+  alters what is kept (`keptOf` and `keepsSame` in `hooks/card.ts`), and a step for this session
+  alone, added or taken back, writes nothing. A pin through the steps tool is always written,
+  since it is what the session has just found left to do. A later pin through the steps tool,
+  which replaces the card, keeps such a step at its end while it is unfinished, unless the new card
+  names it, since it is not Claude's to drop. `$.manualSteps.finish({ title })` finishes that
+  step as checked, whichever step is open, and `$.manualSteps.withdraw({ title })` (#3770) takes it
+  off as withdrawn, never as done. All three are answered by this mod's own hooks on the noun's
   events, which have the whole engine and so reach mod-kit wherever the folders sort; the noun's own
-  methods throw only when those hooks failed. Sleep mode's morning reminder is the one caller.
+  methods throw only when those hooks failed. There are two callers: sleep mode's morning reminder,
+  which adds and finishes, and since #3770 the goal box's close this session card, which adds and
+  withdraws (and since #3817 withdraws the step it added to a held card).
 - **A step left in prose** (#863). On 2026-10-06 a session ended a turn with "The one thing still
   waiting on you is the migration command from my earlier message"; the command had only ever been
   prose in an earlier reply, and Dan never saw it. So at the turn's end (`classic.Stop`) the mod
@@ -5366,6 +5381,60 @@ past the collision guard, because each read `files`, `changes`, `unnamed` and `b
   now asked about, and one that only reads LESSONS.md is refused overnight. No documented routine in
   the config hands one to a script, measured by a search of the skills, commands and agents.
 
+### What #3606 changed, 2026-11-30
+
+A word a script is handed is not always a file. `bash signs-copy.sh check` run from a folder was
+noted by the collision guard as an edit of `<folder>/check`, though no file of that name was ever
+on the disk, and every other session in that folder that ran a script with the same word was then
+stopped. In a shared checkout that made four stops in one day.
+
+- **What changed is only what is noted, never what is judged.** A word a script file, a module
+  (`python3 -m`) or a tool (`npx`, a test runner) is handed, which no write of the call's own names
+  (`collide.ts` `handedOnly`), is looked for on the disk when the call is judged and again once it
+  has run. Not there both times, nothing wrote it, and it is not noted as the session's edit. The
+  word is still put to the judge before the call when another session's record lists it.
+- **Still noted.** A file that was on the disk before the call, whether the script changed it, only
+  read it or removed it; a file that is there after the call; and every word of a call that leaves
+  its command running, since that command may write after the guard has looked: a call asked to
+  run in the background, a command a lone `&` ends (mod-kit's `background`), and a call Claude
+  Code moved to the background while it ran (`collide.ts` `mayStillRun`, read loosely from the
+  answer).
+- **Still noted whatever the disk says: a path one of the call's own judged writes names in the
+  same words.** Those writes are the ones `judgedWrites` kept before this change: a file content
+  goes into (a redirect, `tee`, `sed -i`, the target a `cp` or `mv` is given), a removal, a
+  `touch` or `truncate`, and what git itself changes (a checkout of a path, `git restore`,
+  `git rm`, `git mv`). No other git command is one: `git add check; bash x.sh check` leaves
+  `check` a word the script was only handed. Nor is the file a `cp` or `mv` lands at inside a
+  folder that is already there: in `cp a.txt dir; bash x.sh dir/a.txt` the words name `dir`, the
+  guard works out `dir/a.txt` only afterwards, and `dir/a.txt` is taken as handed only.
+- **It fails toward noting.** Only one answer of the disk counts as not there: Claude Code's
+  `$.fs.stat` rejecting with ENOENT (`register.ts` `gone`, as the job watcher's `isGone` reads it,
+  #2016). A link that leads nowhere is answered as a link, and a path in a folder Claude Code may
+  not look into rejects with another code, so both stay noted, and so does a word for which the
+  disk gives any other failure or no answer, before the call or after it. `$.fs.exists` is not
+  asked, because it says "not there" for a link that leads nowhere and for a closed folder alike.
+  A pipeline reader that does not answer leaves the word noted too, and none of these failures
+  refuses the call. Running out of time is not one of them. Claude Code 2.1.333 gives a hook
+  10,000 ms of its own time (`HookBudget` in the pinned types), which its `$` calls do not count
+  against, and gives those calls together 1,200,000 ms at `tool.check` and `tool.call` (`opHoldMs`
+  in its own code); a call to mod-kit's pipeline reader is cut on its own at 10 seconds and leaves
+  the word noted. A `tool.check` hook cut as a whole is refused by its catch as not checked, as it
+  was before this change, and a `tool.call` hook cut after the call ran notes nothing more for that
+  call. In the test kit, with the test disk answering, the added looks cost a median of about 1 ms
+  a call for 1 word and about 5 ms for 50, at a load near 200; on a live session it was not
+  measured. What stat answers for a link and for a closed folder is read from Claude Code 2.1.333's
+  own code, and the test world answers the same way; it was not measured on a live session.
+- **Not built: never noting a script's arguments at all.** That would also drop a real write such
+  as `--out=result.txt` whenever the reading of the disk is wrong, and needs Dan's word.
+- **Known limits.** A folder or file a script was handed and only read is still noted, because it
+  was on the disk. A file a script makes and removes again within the same call is not noted, and
+  that includes the file a `cp` or `mv` of the same call lands inside a folder when the script
+  then removes it. A script that returns while a child it started is still running, with no `&`
+  in the call's own words, is taken as finished, so a word that child writes later is not noted.
+  The two looks at the disk are all the guard knows of it: a path stat says is not there both
+  times is taken as never written, whatever happened between them. A record that already lists
+  such a word keeps stopping other sessions until its session ends.
+
 ### What #1576 changed, 2026-10-23
 
 Building #1483, an Edit to scope modes' `nobuild.ts` was refused as a look change, and the builder
@@ -6561,6 +6630,39 @@ Where this differs from the entries above, this wins.
   one, so nothing is written and the last board stands. What the helper prints goes through the
   same check a line at a time, since the app keeps that output in a log.
 
+### Accounts hidden on one Mac (#4052), built 2026-12-01
+
+Dan: "I just don't want to see it in the window/menu bar". An account can be hidden on one Mac. It
+goes on being recorded exactly as before, and the other Mac is not told.
+
+- **One file, each Mac's own.** `~/.claude/state/account-room/hidden-accounts.json`
+  (`hiddenPath` in `hooks/store.ts`), `{"v":1,"hidden":[<account key>, ...]}`. It is in the state
+  folder because claude-sync carries no part of that folder: the mods tree, where the nicknames
+  are, is mirrored to the other Mac, and the readings repository is read by both. The keys are the
+  hashes the nicknames use, so the file holds no email. The account limits app writes it; this mod
+  only reads it (`parseHidden`), and nothing reads or writes it when a reading is recorded.
+- **One judgment of what a surface shows.** `isShown` in `hooks/board.ts`: every account but a
+  hidden one, and a hidden one all the same while it is the account in use. `shownOn(board,
+  hidden)` gives a board as a surface draws it, the board without the rows and the reset times of
+  the accounts out of sight, so the one reset time and a tile's rows and count (`tile`) are what
+  they would be if those accounts did not exist. board.json is unchanged and still holds every
+  account, which is what the Settings window lists.
+- **Two places, held together.** Dan chose, by picker on 2026-12-01, that the app applies the
+  hidden accounts itself so its list follows a switch at once, over the helper writing an already
+  filtered board with a lag. So the rule lives twice: here, and in Swift in the app's
+  `AccountLimitsCore/HiddenAccounts.swift`. `tests/shown-cases.ts` holds the two to each other. It
+  is written by `node tools/account-limits-board.ts shown-cases` from the helper's own boards
+  (every set of hidden accounts over a board of three accounts at a limit and one with room, with
+  each account in use in turn and none) and holds the hidden accounts file as it is written and
+  read. The mod's board test and the app's `HiddenAccountsTests` both read it, and
+  `tests/test-account-limits-board.sh` fails when the committed copy is not what `shownOn` answers
+  now. It is a module, one line of code and then JSON, because the mod's test runner loads code
+  only.
+- **The card.** The accounts the card could suggest go through `isShown` first, so a hidden
+  account is never named on it: not as the account with room, not as the soonest reset, not as
+  unread. A hidden accounts file that cannot be read is said once in the transcript and no account
+  is left off the card.
+
 ## Area check (#1506), phase 1 built 2026-10-22 (#1508)
 
 Dan's 12 decisions and the plan from /plan-lite are on #1506; two more were settled with him the
@@ -6952,6 +7054,88 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
 - **Once.** A box is recorded in the session's state by a read and a versioned write, so two calls
   at once show one; a goal's box by its met record's id, a request's by how many messages Dan had
   typed (mod-kit's one reader of his own words), and a second box needs a new one.
+- **The close card over a held steps card (#3817), decided 2026-11-27.** The close this session
+  card (#3770, README "goal-box") is added to the steps card through manual steps' noun, and manual
+  steps holds a card carried from an earlier session, with any step added to it, until the session
+  has checked the steps and pinned them again (#1107), which nothing but a standing note asked
+  for. So in a folder with kept undone steps the card could not show until the session had done
+  that by itself; Dan's first real test of it ran in one where it had not, with five such steps.
+  (A count of the personal MacBook's session records for the 30 days to 2026-11-27 found 38
+  sessions told about carried steps, 12 of which checked and pinned them unasked. The work
+  MacBook, where most of his sessions run, was not counted.) Two ways out were put to him on the
+  issue: draw the close step alone over the held card, or tell the session first. His answer by
+  picker on 2026-11-27, as the issue records it: "Ask the session to check first", with no design
+  round and the way manual steps holds a carried card left as it is. So when the pin comes back
+  held, the goal box takes back the close step it just added, sends the session one prompt of its
+  own per request of Dan's (`CHECK_CARRIED` in `hooks/close.ts`) asking it to check the carried
+  steps and pin them again, and writes one reason naming the carried card. A session that does
+  not pin them gets no card for that request, which he accepted with the option. The goal box
+  knows why a card is held by the value in manual steps' answer (`held`), never by the words of
+  its reason. The two values and the two reasons are said again in `hooks/close.ts` because a mod
+  cannot read another mod's files, and `tests/test-close-card-carried-reason.sh` fails when the
+  two mods differ, when the two values or the two reasons become one, or when the goal box
+  compares the words.
+  - *What is expected, and what it rests on.* The session pins the steps, the old steps card
+    comes back with its notification, and the close card is added below it at the next quiet turn
+    end. No real session had been sent the prompt when this was written, so nobody has seen it
+    happen yet. By the code it needs three things. The session pins each step under
+    the title and link or place it had: manual steps knows a pinned step as the earlier session's
+    by those (`pinnedBy` in its `hooks/card.ts`), and one pinned under other words becomes this
+    session's own step, which keeps the close card back until Dan has done it, with no further
+    prompt. So the prompt says to keep them, and the same suite fails when manual steps matches by
+    anything else or the prompt stops saying so. Dan is at home (below). And the reply does not
+    end on a question, which the prompt asks for. When every carried step is found done, the close
+    card stands alone.
+  - *A prompt that could not be sent* is tried again by the check itself while the session stays
+    idle, since an idle session has no next turn end: up to three more times (`CARRIED_RETRIES`),
+    one quiet period apart, each try taking every reading afresh, and any turn or message between
+    ends it. After those it is tried again only at a quiet turn end after the session's next turn,
+    and the reason written says which of the two it is. Bounded, so a send that can never enter is
+    not tried every few minutes for good.
+  - *While an end of turn review stands unanswered* the prompt is not sent. Every prompt of the
+    mod leaves through `leave` (#3843), which holds each one while a review found handed
+    over is not on record as answered, and the scan that keeps the mod to one send
+    (`tests/test-goal-box-one-way-out.sh`) has no second way out to offer this one. The rule was
+    made for prompts whose call would show the box behind the review; this prompt asks for no
+    box, and is held all the same, which is the side that sends less. It is held, not spent: the
+    close step is taken back, the reason says the session was not asked and why, and the session
+    can be asked once that review is on record as answered, but only before another turn begins.
+    Once another turn has begun the review is one of an earlier turn, which nothing on record can
+    answer: the session can then be asked only after Dan's next message, once that request has
+    its own box. The reason has words for each of the two (`review` and `review earlier` in
+    `carriedReason`), chosen by which one `leave` says held the prompt. Dan is not told the box is waiting, since it has been shown, and a prompt sent over
+    a record that could not be read is said to him as one about carried steps. This case came
+    with the merge of #3869 and was not put to Dan before it was built.
+  - *Not pulled here:* a second way out for a prompt that asks for no box, so that an unanswered
+    review would not hold it. That changes what the scan allows, which is his to decide.
+  - *While Dan is away, decided 2026-11-27.* Manual steps holds every card pinned while he is away
+    (#621), so a card whose carried steps the session has already checked and pinned is held too,
+    and the close card cannot follow until he is home and the steps are pinned once more. Three
+    ways to behave were put to him: ask at every request that gets a box, never ask while he is
+    away, or ask only for steps nobody has checked. His answer by picker on 2026-11-27: "Ask only
+    if unchecked (Recommended)". So manual steps answers a step added to a held card with one of two values,
+    and the goal box asks the session to check only for `unchecked`. For `away` it takes its close
+    step back, sends nothing, and writes that the session has pinned the steps already and the
+    card can follow once they are showing. Carried steps nobody has checked are still asked about
+    while he is away, once, so they are ready to show when he is home; the prompt promises no
+    card, since the steps then pinned stay held. An answer with any other value, or none, is read
+    as neither and written as any other pin that was not shown. Never asking while away was not
+    taken because unchecked steps would then wait for the session's next turn after he is home.
+    The mark is not cleared when he comes home: the card stays held, and answers `away`, until the
+    steps are pinned again, which only his press of the held row or the session acting on its
+    standing note asks for. Whether the goal box should ask for that pin once he is home was put
+    to him next. His answer, as issue #3817 records it (answered 2026-11-28): "One message when I
+    am home (Recommended)". It is not built here and is issue #3902.
+  - *The add and the take back write nothing to the store.* Each change to the card used to save
+    the session's copy of the carried steps as the folder's kept steps, and the goal box adds its
+    step to a held card and takes it back at every quiet turn end with a box. A session whose copy
+    was old would have put back a step another session had since marked done, and dropped one it
+    had added. Manual steps now writes the store only when what is kept changes, and the close
+    step is never kept, so neither call writes; the step taken back leaves the held card outright
+    and does not pile up on it.
+  - *Not pulled:* reading manual steps' card from its state before the pin and never adding the
+    step, which would save the add and the take back but rest on a second fact about another mod's
+    state, and would leave every other caller of the noun writing the store as before.
 - **What does not hold the box** (#3864). The finish is the session's judgement, and a session
   that counts what it cannot do as its own unfinished work never shows the box. So the tool's
   description names what does not hold it: a step only Dan can take (a draft he sends, a command he

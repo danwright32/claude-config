@@ -2841,22 +2841,58 @@ moved to another section. Text above the first section, blank lines and the orde
 sections are no entry's change and are never asked about. The refusal names one picker (metadata
 `source` `lesson-merge`, the repository, the number and a sha256 of the change) and the lines its
 question must hold: a line saying how many entries are added, changed, removed and moved, with
-their numbers, then each added or changed entry's rule and SHORT line word for word. A change too
-large for those to fit in the dialog is a sweep: the question holds the count line and a line
-starting "The change: " in the session's words. His "Merge these lessons" is read from the
-session's transcript as his Apply is for a database push (`lib/db-apply-approval.py`), and kept in
-`~/.claude/state/lesson-merges/answers.jsonl` on that Mac with the question he read, because
-`merge-when-ready.sh` asks the gate with no transcript. An answer counts only while the change,
-read again from GitHub, gives the sha256 it named and the question held every line it had to, so
-an answer for another pull request, or one given before a push changed an entry, covers nothing.
-Asleep he is not asked: the refusal says the merge waits. An entry whose rule a picker would draw
-as less than its text names no picker until the entry is reworded. The sync's own send is a push,
-never a pull request, so it never meets the gate. A file list naming the file while GitHub returns
-it at neither commit, and a shortened pin that does not start the head, are refused rather than
-read as untouched. There is no override. What it cannot see: a
-merge made on GitHub's own page or app or in a terminal Dan types in, a push straight to main, a
-head pushed after `gh pr merge --auto` was typed, and a line written into the record by an Edit or
-a script (a shell command naming the record's folder is refused). The rule is
+their numbers, then each added or changed entry's rule and SHORT line word for word, whenever the
+question those lines make reaches him as written (claude-config#3583). Whether it does is the
+shared picker check's answer (`lib/picker-check.mjs`, mod-kit's own row count and limits, asked
+with a closing line of the session's own counted in), and no row of the dialog is counted in the
+gate. The count and summary question (the count line and a line starting "The change: " in the
+session's words) is asked only for a sweep whose full question is past the dialog's size, a sweep
+being what #3343 counted as one: more than 15 rows of 72 characters of count line, rules and SHORT
+lines. A question past the dialog's size for fewer lines than that, one entry in letters two
+columns wide, say, names no picker, and an answer to a count and a summary for it covers nothing
+(Dan, 2026-11-29, by picker: "Refuse, as main does"): he never approves text he did not read, so
+the entry is reworded until it can be shown. So a count is asked only where #3343's gate asked one
+too. A change that gate asked about as a count and that fits one question, two entries with long
+rules, say, is asked in full, and his answer to the full question merges it where that gate refused
+the same answer for lacking the line about the change. This gate allows where that one refused only
+on an answer to a question that showed every line, and that is the point of the change (Dan,
+2026-11-29, by picker: "Accept, it is the point").
+Still asked as a count, as #3343 built it: a sweep past the dialog's size, many entries or one
+entry long enough to be a sweep by itself, whose text he is not shown. Where that check cannot be
+run the form is unknown, so no picker is named. His "Merge these lessons" is read from the session's transcript as his Apply is for a
+database push (`lib/db-apply-approval.py`), and kept in
+`~/.claude/state/lesson-merges/answers.jsonl` on that Mac with the question he read and the
+transcript and session it was read in, because `merge-when-ready.sh` asks the gate with no
+transcript. A line on that record is a pointer, never the answer (claude-config#3583): it counts
+only when the transcript it names, read again, holds the picker he answered with that repository,
+number, sha256 and question, so a line put there by a Write, a script, an interpreter, a moved
+file or a linked folder covers nothing, and the refusal says a line was found and why it did not
+count. His answer on the record therefore lasts as long as that transcript does. The gate also
+refuses, in words that say why, an Edit, Write, MultiEdit or NotebookEdit of a file in the
+record's folder (by where the path lands on disk, so another case, a `..`, a linked folder and a
+linked file are the record too) and a shell command naming the folder in any case. An answer
+counts only while the change, read again from GitHub, gives the sha256 it named and the question
+held every line it had to, so an answer for another pull request, or one given before a push
+changed an entry, covers nothing. Asleep he is not asked: the refusal says the merge waits. An
+entry whose rule a picker would draw as less than its text names no picker until the entry is
+reworded. The sync's own send is a push, never a pull request, so it never meets the gate. A file
+list naming the file while GitHub returns it at neither commit, and a shortened pin that does not
+start the head, are refused rather than read as untouched. So is a file list naming the lessons
+file under another spelling (`payload/lessons.md`, another case in either name, a `./`, a doubled
+slash, a `..`) or naming its folder as a file: GitHub keeps such a file apart and a Mac's file
+system does not, so no picker covers it. The file list ends the search in one case only: a whole
+list (no more files changed than it lists, no rename or copy, about the commit judged) that names
+no spelling of the file, which leaves after the one read. On every other merge, one whose list
+names the lessons file included, every file GitHub holds is read at both commits, two reads, and
+another spelling added, changed or removed between them is refused the same way. A list that
+names the file says nothing about a spelling past its first page or one renamed away, so the name
+is never taken as the answer: that would let such a spelling merge beside it unseen. Files that
+cannot be read, and a tree GitHub itself cuts short, are refused as unknown, in words that say
+what was not read. There is no
+override. What it cannot see: a merge made on GitHub's own page or app or in a terminal Dan types
+in, a push straight to main, a head pushed after `gh pr merge --auto` was typed, and a picker and
+answer written into a transcript file by hand, which is believed here as it is by a typed merge
+and by the database apply. The rule is
 `lib/lesson-merge.py`; the cases are `test-lessons-merge-gate.sh`.
 
 gh takes a subcommand's flags written in front of it, `gh -R owner/name pr merge 7` and `gh pr -R
@@ -4662,7 +4698,16 @@ seconds on `git push -u origin fix/3343-guard-the-merge-lessons`, whose branch n
 and so loads the shared reader to find no merge. On a merge, through the real gh: about 1 second for
 claude-config #3367, which leaves the lessons file alone (one read, the pull request's file list);
 about 3 seconds for #1598, which changes 51 entries (four reads: the file list, the merge base and
-the file at both commits)
+the file at both commits). Since #3583 a merge that goes past the file list makes six reads, not
+four: the two more are every file GitHub holds, at the merge base and at the head. 2026-11-26, on
+the personal MacBook, five reads of that answer for claude-config's main through the real gh, timed
+from outside at a load average of 21: 0.52 to 0.69 seconds each (median 0.60), for 2,107 entries in
+541,095 bytes, not cut short. Since #3583 it also runs before every Edit, Write, MultiEdit and
+NotebookEdit, to follow where the file lands on disk (one jq and one python start, nothing
+loaded). 2026-11-26, on the personal MacBook, seven readings each, timed from outside at a load
+average of 240: 0.064 to 0.112 seconds (median 0.076) on a Write of a file elsewhere, beside 0.013
+to 0.035 (median 0.027) on `git status` in the same minute, so both readings are that load's and
+neither is the hook's cost on a quiet Mac
 
 </td></tr>
 <tr><td>
@@ -5218,6 +5263,52 @@ slipped into a merge, is still judged; a file that conflicted is always judged, 
 resolved. When no default branch is known (no `origin/HEAD`, `origin/main` or `origin/master`) or
 git cannot work out the merge (it needs 2.38 or later), the whole push is judged as before, never
 none of it, and a refusal says main's changes were in it and why.
+
+A commit can also reach main under another commit id, and then no merge brings it: a branch cut
+from another branch that main took as one squash commit still holds that branch's commits, and so
+does a branch that copied one of main's commits (#3901). The diff was already right, because it is
+read against the main commit the push stands on, which holds those changes. The list of commit
+subjects was not: on 2026-11-27 a push was refused for a change named only by the nine subjects of
+a base branch main had squash merged that evening, after the same push had passed three minutes
+earlier. Every subject the gates listed before is still listed. Right under the list both gates now
+print a note, kept in `lib/push-changes.sh` (`PC_MESSAGES_NOTE`), and under the note a list of every
+path git reports as changed in the range the gate judges, from where the range starts to the tree
+the gate works out the push will deliver, a path that tree lacks marked deleted (`pc_paths`). The
+list is of what the gate read of the command before it ran, as the code shown is: a file the
+command writes and then adds is in neither, and `git commit <path>` or a `git revert` in the
+command is read as it was before there was a note. The range is the checked out branch's whatever
+the command pushes, so a push that deletes another branch changes none of the listed paths. So the
+list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and neither its name nor its heading
+says that the push changes each path. The note tells the judge how to read the
+subjects: they are context only, work a subject describes that is in none of the listed paths is
+treated as context and asked nothing, and every change in a listed path must be judged whatever a
+subject says. The note rests on that list and not on the code shown, because the code is cut at a
+size limit and the gates' other lists name only test and source files: a script or a deleted file
+past the cut is in the list of paths. The test gate's judge is told that such a path changed in
+the range and that its changes are not shown, and nothing about how to count it. The intent is
+that it judges what it is shown, as it did before there was a note. That is not measured: no real
+judge has read the wording, a stand in that reads it to the letter refuses two honest long pushes
+that pass with no note, and one that ignores every title allows five that the strictest reading
+with no note refuses (a fourth review, 2026-11-29; DESIGN.md has both). No note and no list are
+printed where the list cannot be built whole and true: git failed a listing, the list is over
+20,000 bytes (`PC_PATHS_MAX`), the tree the push delivers could not be worked out, the check of
+the list against the code read could not run, the command's `git add` could not be read (the
+whole working tree is then counted, so a listed path could be one the commit does not take), a
+path's own name ends in the words of one of the list's marks, or in those words and then only
+blanks or the closing quote git puts round a name it prints in quotes (its line would read as
+another path carrying that mark), the
+push holds a copy the test gate counted as tested (#2258, never named to the judge), or the gates
+read the push as other paths than it delivers (a file a commit adds and the command's own commit
+removes again, or a working tree change that commit does not take). The
+judge then reads exactly what it read before there was a note, and the gate says so under a
+refusal, on its record's line, and in a visible line on a pass when the cause is a fault. A gate
+beside a library older than itself is such a fault too, though its record cannot say so. This
+change takes nothing out of what the judge was shown before it. What
+a local merge driver already kept out of the code shown, it still keeps out, and out of the list of
+paths (#3908). Leaving such subjects out was built first and taken out: whether main holds a commit
+can only be asked of the pusher's own repository, where a merge driver or a history built by hand
+answered for git and an own commit lost its subject. The note rests on the judge following it,
+which no test here can show, since the judge in the suites is a stand in.
 
 The style, deferral and grep quiet invert gates (`check-style-guide.sh`, `check-deferrals.sh`,
 `check-grep-quiet-invert.sh`) set a merge of main
@@ -9955,7 +10046,10 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 
 - **The prompt is rendered, never kept by hand.** `skills/orchestrate/render-builder-type.py` writes
   the agent definition from `CLAUDE.md`, every file it imports (the lessons core arrives that way),
-  `builder-type-head.md` (the frontmatter and opening words) and `builder-type-rules.tsv`:
+  `builder-type-head.md` (the frontmatter and opening words), `builder-type-rules.tsv`, and the
+  one section of `agent-rules.md` the type carries, "Git settings that name a program" (#4036). That
+  rule's home is `agent-rules.md` because every brief, a reviewer's included, sends its agent there;
+  the type carries it too so a builder has it even from a brief that does not:
 
       python3 -I payload/skills/orchestrate/render-builder-type.py --out <folder>/builder.md
       python3 -I payload/skills/orchestrate/render-builder-type.py --check <folder>/builder.md
@@ -9963,7 +10057,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 
   `--check` exits 1 and names the first line that differs when a written copy is stale. `--decisions`
   prints, for each section of `CLAUDE.md`, whether a builder carries it, how much, and why.
-  `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed.
+  `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed,
+  and `--agent-rules <file>` another copy of the agent rules.
 - **No rendered copy is in the repository: each Mac writes its own.** The sources changed in 103
   commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull request, so a
   committed copy would be stale within hours and two Macs would collide over it (L554). Dan chose
@@ -10308,6 +10403,37 @@ never add it. Each launch writes one line to `login-item.log` beside it, and
 `tools/build-account-limits.sh` ends by saying, from that line, whether the app is set to start at
 login and why not when it is not; a switch Dan turned off never fails the install. Nothing in this
 repository removes the app, so nothing removes its login item either.
+
+The app's list is a window that stays open (#4033). Only a press on the menu bar item opens or
+closes it; a press elsewhere or a key does not, and it never takes the keyboard. The pin at the end
+of its heading line keeps it above other apps' windows on every Space, and switched off leaves it an
+ordinary window others can cover. Whether the list is open, whether its pin is on and where it was
+last put for each arrangement of screens are kept in `list-window.json` in the same Application
+Support folder, so they are each Mac's own and the sync never carries them. With no such file the
+list starts open with its pin on, and a file the app cannot use starts it the same way and says
+why on standard error. The app never replaces the only copy of such a file: one that is damaged or
+written by another version is first kept beside it as `list-window.unusable.json`, and one that
+could not be read at all, or could not be kept, is left as it is until the app starts again. The
+rules live in `AccountLimitsCore/FloatingList.swift`.
+
+An account can be hidden on one Mac (#4052). The Settings button at the list's foot opens the
+Settings window, which lists every account that Mac knows with a Show in list switch. An account
+whose switch is off has no row in the list and is not on the menu bar item, except while it is the
+account in use, when it is shown marked current with its switch still off. It goes on being
+recorded as before, raises no notification on that Mac, and the account room card there never
+suggests it. The hidden accounts are kept in `~/.claude/state/account-room/hidden-accounts.json`,
+which is each Mac's own: the sync carries no part of that folder. The app writes the file and the
+account room mod only reads it. A file the app cannot use hides nothing and is said on standard
+error, and the app never replaces the only copy of it, as with `list-window.json` above.
+
+Which accounts are shown is judged in two places, because the list has to follow a switch at once:
+`isShown` and `shownOn` in the mod's `hooks/board.ts` (the card asks `isShown` of each account, and
+the helper's shown cases are written from `shownOn`), and their twins in the app's
+`AccountLimitsCore/HiddenAccounts.swift`. One committed file of cases,
+`payload/mods/account-room/tests/shown-cases.ts`, holds the two to each other: the mod's tests and
+the app's tests both read it, and `tests/test-account-limits-board.sh` fails when it is not what
+the helper answers now. After changing either, write it again with
+`node tools/account-limits-board.ts shown-cases payload/mods/account-room/tests/shown-cases.ts`.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
@@ -10827,7 +10953,11 @@ that names the file, read by mod-kit's one write reader since #712: a redirect, 
 a folder holding it, inside a subshell or a shell's heredoc too, and since #1136 what git itself
 changes (a checkout of a path, `git restore`, `git rm`, `git mv`); a script's writes are not seen,
 docs/mods-design.md, but since #1592 a file handed to a script file as its argument, `python3
-tool.py notes.txt`, is judged and noted as an edit of it), or a checkout wide git command (checkout,
+tool.py notes.txt`, is judged and noted as an edit of it; since #3606 such a word is not noted when
+the disk says it was not there before the call and is not there after it, as the `check` of `bash
+x.sh check` is not, unless a judged write of the same call names it in the same words or the call
+leaves its command running, and docs/mods-design.md "What #3606 changed" says exactly which are
+kept), or a checkout wide git command (checkout,
 switch, `branch -D`, `reset --hard`, `stash pop`, `add -A` or `.`) in a checkout another open
 session works in (since #3398 every checkout the command acts on as git reads it: where a `cd`
 before it and each `-C` lead, and the repository and working folder it names by `--git-dir`,
@@ -12603,7 +12733,16 @@ marked "an earlier session" by the session that carries it in. Another mod adds
 a step through `$.manualSteps.add`, takes it off as done with `finish` and as withdrawn with
 `withdraw` (#3770: drawn "taken off, not done", the card going when nothing is left); a step it adds
 with `sessionOnly` is never kept for the next session, and one with `noDone` is drawn with no Done
-and leaves the heading without "waiting on you" (the goal box's close this session card). When
+and leaves the heading without "waiting on you" (the goal box's close this session card). A step
+added to a held card stays held with it, and the answer says which hold it is by a value, `held`
+(#3817): `unchecked` for steps carried from an earlier session that nobody has checked in this
+one, `away` for a card this session pinned while Dan was away or asleep, each with a reason in
+words of its own. The card records the second as a mark set by the steps tool's call alone and
+never kept in the store, so the next session starts with the steps unchecked. The kept steps are
+one store entry for the folder, which every session started there writes, so a change writes it
+only when it alters what is kept (#3817): a step for this session alone added or taken back
+writes nothing, and a pin through the steps tool always writes. Such a step taken back from a
+held card leaves it outright. When
 Claude's `steps_done` verdict finishes the last open step of a card, the mod keeps in its state
 (`emptied`, #3864) when that was and how many of the card's steps were done in this session and
 were this session's own: checked or taken on Dan's word, never one taken off undone, found done
@@ -13481,14 +13620,64 @@ the cut still counts), which is also said in the debug log. Each reason is writt
 replacing the one before, with the notes and `attached`, the look's count of carriers still
 attached (null when it gave none): in a session with connected servers a 0 there is a look that
 saw no environment at all, and nothing is decided from it. The next turn start takes the card
-down as withdrawn; it comes back only after the next box. Invisible to both readings: a
+down as withdrawn; it comes back only after the next box. A steps card carried from an earlier
+session and still unchecked (#3817; Dan, 2026-11-27: "Ask the session to check first"): manual
+steps holds such a card, and any step added to it, until the session has checked the steps and
+pinned them again, so the pin comes back not shown, with a value saying why the card is held
+(`held`, here `unchecked`). The goal box decides by that value alone (`heldKind` in
+`hooks/close.ts`), never by the words of the reason; it says manual steps' two values and two
+reasons again in that file, and `tests/test-close-card-carried-reason.sh` fails when the two mods
+differ, when the two values or reasons become one, or when the goal box compares the words. The
+goal box then takes back the close step it just
+added (left there it would come along onto the card when the session pins, while it is still
+working; one that could not be taken back is taken back at the next turn start), sends the
+session one prompt of its own, once per request of Dan's, asking it to check the carried steps
+and pin them again under the titles and links or places they had (`CHECK_CARRIED`, holding back
+a reload of the mod while it waits, #2132), and writes one reason naming the carried card and
+saying the session was asked, was already asked for this request, or could not be asked and why.
+A prompt that could not be sent is tried again while the session stays idle, up to three more
+times one quiet period apart, and after that only at a quiet turn end after the session's next
+turn; each failed try is said in the log as well. The prompt leaves through the mod's one way
+out (`leave`, #3843) like every other, so while an end of turn review stands unanswered it is
+not sent and not spent: the close step is taken back, the reason says the session was not asked
+and why, and the line about a waiting box is not said (the box has been shown). The session can
+then be asked once that review is on record as answered, but only before another turn begins.
+After another turn has begun nothing on record ends the hold: the session can be asked only
+after Dan's next message, once that request has its own box. The reason written says which of
+the two it is. A pin
+that threw may still have left its step
+on the steps card, so the next turn start takes it back, unless manual steps is not loaded.
+What is expected then, and has not yet been seen in a real session: the session pins the
+steps, the old steps card comes back with its notification, and the close card is added below it
+at the next quiet turn end. By the code that needs three things. Each step is pinned under the
+title and link or place it had, which is how manual steps knows it as the earlier session's (the
+same suite holds the prompt to that rule); a step pinned under other words becomes this
+session's own and keeps the close card back until Dan has done it. Dan is at home: manual steps
+holds every card pinned while he is away, so the steps a session pins then stay held, and the
+close card waits until he is home and they are pinned once more. And the session's reply does
+not end on a question. When every carried step is found done the close card stands alone.
+While Dan is away (Dan, 2026-11-27, by picker: "Ask only if unchecked"): a card this session
+pinned while he was away or asleep is answered with the other value, `away`, for as long as it
+stays held, which is until the steps are pinned again once he is home and awake. Nothing but his
+press of the held row, or the session acting on its standing note, asks for that pin (one
+message from the goal box once he is home is decided and not built: #3902). For it the
+goal box takes its
+close step back, sends no prompt, and writes one reason saying the session has pinned the steps
+already and the card can follow once they are showing. So a session is asked while he is away
+only for carried steps it has not checked, and not again once it has pinned them, at that
+request or a later one. An answer with any other value, or with none, is neither: it is written
+as any other pin that was not shown, with nothing asked and nothing taken back. A session that
+does not pin its carried steps gets no card for that request, and a turn that began while the
+pin was out is not asked. Which cards manual steps holds, and for how long, is unchanged, and a
+step this session pinned that is still undone keeps the card back as before.
+Invisible to both readings: a
 program that detaches itself without the
 command saying so, and an Apple signed program (a shell, sleep) left behind, whose environment
 the kernel does not show.
 
 </td><td>
 
-#1563, #1749, #1818, #3770, #3843
+#1563, #1749, #1818, #3770, #3817, #3843
 
 </td></tr>
 </tbody>

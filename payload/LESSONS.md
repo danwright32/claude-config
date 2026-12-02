@@ -10221,6 +10221,13 @@ for reference; L6 was reviewed and deliberately not adopted.
   /var/folders, kept passing.)
   SHORT: Turn a file URL into a path with fileURLToPath, never URL.pathname, which stays percent encoded and breaks in a folder with a space.
 
+- **L1043. A value placed into one query parameter must have its separators escaped too, never
+  encoded with a set meant for a whole query string (`.urlQueryAllowed`, `encodeURI`): those leave
+  `&`, `=` and `+` raw, so the value ends at its first ampersand and the link still opens.**
+  (PostRoll#1683, 2026-12-02)
+  NO CHECK: a write time scan for urlQueryAllowed or encodeURI applied to a query value is not built yet
+  SHORT: Encode one query VALUE so & = + are escaped: a whole query allowed set (urlQueryAllowed, encodeURI) leaves them raw and cuts the value at the first &.
+
 - **L731. `git checkout <commit> -- <path>` rewrites the STAGING AREA as well as the file, so after
   the file on disk is put back by any other means, the next commit or amend records the OLD
   version.** Put a file back with `git checkout HEAD -- <path>` (or `git restore --staged

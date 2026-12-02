@@ -15,17 +15,55 @@ struct FrameFacts {
   let frame: String
   /// The list the frame is drawn from; nil for a frame that shows no list.
   var model: ListModel?
-  /// The names of the accounts in the frame's fixture scenario, in order.
+  /// The names of the accounts the frame's fixture scenario shows, in order: every account but a
+  /// hidden one, and a hidden one that is in use.
   var accounts: [String] = []
+  /// The names of every account in the scenario, in order, and of those hidden in it.
+  var allAccounts: [String] = []
+  var hidden: [String] = []
+  /// The Settings window on this frame; nil for a frame that does not show it.
+  var settings: SettingsModel?
+  /// The Settings button at the foot of this frame's list, measured from the list's top left
+  /// corner; nil for a frame that shows no list.
+  var settingsButton: CGRect?
   /// The notifications the app's rule sends for the design's four cases, and the design's own.
   var notices: [Notice] = []
   var settledNotices: [DesignFixture.SettledNotice] = []
   /// The box the app's own rule writes for a reader that cannot start, on the frame that shows it.
   var appBox: ProblemBox?
+  /// The list as a window on this frame; nil for a frame that shows no list.
+  var window: WindowFacts?
 
   var rows: [RowModel] {
     if case .rows(let rows)? = model?.body { rows } else { [] }
   }
+}
+
+/// What the app decided for a frame's list as a window: its pin, what it asks of macOS, and what
+/// opens and closes it. These are what the app asks for. What macOS then shows is not read here.
+struct WindowFacts {
+  var pinned: Bool
+  var theme: Theme
+  var pin: PinLook
+  /// The pin's box, measured from the list's top left corner.
+  var pinFrame: CGRect
+  var listWidth: CGFloat
+  /// The heading line with the space under it, down to the first line across the list.
+  var headingTall: CGFloat
+  var lastLabelInset: CGFloat
+  /// What the app asks of macOS for the list with this frame's pin.
+  var look: ListWindowLook
+  var overFullScreenApps: Bool
+  var closeControl: Bool
+  /// Of everything the app answers, what closes an open list and what opens a closed one.
+  var closedBy: [String]
+  var openedBy: [String]
+  /// Once the pin is switched: whether the list is still open, and still where it was.
+  var openAfterPin: Bool
+  var samePlaceAfterPin: Bool
+  var closedAfterRestart: Bool
+  var itemPressedWhileOpen: Bool
+  var itemPressedWhileClosed: Bool
 }
 
 /// One finding of a check: what was read, and whether it is what the decision says.
@@ -65,7 +103,7 @@ let buttonsIssue = 3983
 let uncheckedDecisions: [UncheckedDecision] = [
   UncheckedDecision(id: "D2", waitsFor: "the desktop tile", issue: tilesIssue),
   UncheckedDecision(id: "D6", waitsFor: "the Go live button and its column", issue: buttonsIssue),
-  UncheckedDecision(id: "D7", waitsFor: "the Lookups button and its window", issue: buttonsIssue),
+  UncheckedDecision(id: "D7", waitsFor: "the Stop live buttons in the Settings window", issue: buttonsIssue),
   UncheckedDecision(id: "D8", waitsFor: "the desktop tile", issue: tilesIssue),
   UncheckedDecision(id: "D14", waitsFor: "Go live under way", issue: buttonsIssue),
   UncheckedDecision(id: "D17", waitsFor: "the desktop tile", issue: tilesIssue),
@@ -96,7 +134,24 @@ private func textOutsideTheWords(_ model: ListModel, _ rows: [RowModel]) -> [Str
   return all
 }
 
-private let listOnly: Set<String> = ["f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f15", "f16", "f17", "f21"]
+private let listOnly: Set<String> = ["f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f15", "f16", "f17", "f21", "f22", "f23"]
+
+private let itemPress = "a press on the menu bar item"
+
+private func hex(_ color: RGBA) -> String {
+  func part(_ value: Double) -> String { String(format: "%02x", Int((value * 255).rounded())) }
+  return part(color.red) + part(color.green) + part(color.blue)
+}
+
+private func said(_ pin: PinLook) -> String {
+  "\(pin.fill == nil ? "an unfilled" : "a filled") box with \(pin.solid ? "a solid" : "an outlined") pin of \(hex(pin.tone))"
+}
+
+/// Runs `body` on a frame that shows the list as a window, and nothing on any other frame.
+private func onTheWindow(_ facts: FrameFacts, _ body: (WindowFacts) -> CheckResult) -> CheckResult? {
+  guard listOnly.contains(facts.frame), let window = facts.window else { return nil }
+  return body(window)
+}
 
 /// The rows carrying a reset time, each as its name, the limit whose bar the time is under and the
 /// time's words.
@@ -250,5 +305,117 @@ let decisionChecks: [DecisionCheck] = [
         .notBuilt("the tile's taller row", issue: tilesIssue),
       ])
     }
+  },
+  DecisionCheck(id: "D25") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("the accounts in the list that stays open", facts.rows.map(\.name), facts.accounts),
+        .same("what closes the open list", window.closedBy, [itemPress]),
+      ])
+    }
+  },
+  DecisionCheck(id: "D26") { facts in
+    onTheWindow(facts) { window in
+      let blue = window.theme == .dark ? "409cff" : "0a62c9", gray = window.theme == .dark ? "b4b4ba" : "5c5c62"
+      let want = window.pinned ? "a filled box with a solid pin of \(blue)" : "an unfilled box with an outlined pin of \(gray)"
+      return .all([
+        .same("the pin's name", PinLook.name, "Keep on top"),
+        .same("the pin switched \(window.pinned ? "on" : "off")", said(window.pin), want),
+      ])
+    }
+  },
+  DecisionCheck(id: "D27") { facts in
+    onTheWindow(facts) { window in
+      // Only the no accounts list has a heading with no column labels under it.
+      let labeled = facts.frame != "f9"
+      return .all([
+        .same("the pin's width and height", [window.pinFrame.width, window.pinFrame.height], [24, 20]),
+        .same("the pin's right edge, inside the list's", window.listWidth - window.pinFrame.maxX, 17),
+        .same("the pin's top, under the list's", window.pinFrame.minY, 13),
+        .same("the list's width with no button column", window.listWidth, 470),
+        .same("the heading line's height", window.headingTall, labeled ? 27 : 26),
+        .same("how far before its gauges the Fable label ends", window.lastLabelInset, 30),
+        .same("how far before the pin the Fable label ends", window.lastLabelInset - window.pinFrame.width, 6),
+        .notBuilt("the button column, with the list 548 wide and the pin above it", issue: buttonsIssue),
+      ])
+    }
+  },
+  DecisionCheck(id: "D28") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("the pin on this frame", window.pinned ? "on" : "off", "on"),
+        .same("whether the app asks for the list above other apps' windows", window.look.aboveOtherApps, true),
+        .same("whether the app asks for the list on every desktop Space", window.look.onEverySpace, true),
+        .same("whether the app asks for the list over an app in full screen", window.overFullScreenApps, false),
+      ])
+    }
+  },
+  DecisionCheck(id: "D29") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("the pin on this frame", window.pinned ? "on" : "off", "off"),
+        .same("whether the list is open once its pin is switched", window.openAfterPin, true),
+        .same("whether the list is where it was once its pin is switched", window.samePlaceAfterPin, true),
+        .same("whether the app asks for the list above other apps' windows", window.look.aboveOtherApps, false),
+      ])
+    }
+  },
+  DecisionCheck(id: "D34") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("whether the list has a close control", window.closeControl, false),
+        .same("what closes the open list", window.closedBy, [itemPress]),
+        .same("what opens the closed list", window.openedBy, [itemPress]),
+        .same("whether a closed list is closed after a restart", window.closedAfterRestart, true),
+      ])
+    }
+  },
+  DecisionCheck(id: "D35") { facts in
+    onTheWindow(facts) { window in
+      .all([
+        .same("whether the app asks for the item's pressed look while the list is open", window.itemPressedWhileOpen, true),
+        .same("whether the app asks for it while the list is closed", window.itemPressedWhileClosed, false),
+      ])
+    }
+  },
+  DecisionCheck(id: "D37") { facts in
+    if let model = facts.model, let window = facts.window, let button = facts.settingsButton {
+      return .all([
+        .same("whether the list's foot carries the button", model.settingsButton, true),
+        .same("the button's words", SettingsWords.button, "Settings\u{2026}"),
+        .same("how far the button's right edge is from the Fable gauge's", window.listWidth - ListMetrics.sideInset - button.maxX, 0),
+      ])
+    }
+    guard facts.settings != nil else { return nil }
+    return .same("the window's title", SettingsWords.title, "Settings")
+  },
+  DecisionCheck(id: "D38") { facts in
+    guard let settings = facts.settings else { return nil }
+    let fills = Theme.allCases.map { hex(SwitchLook.of(on: true, palette: .of($0)).fill) }
+    return .all([
+      .same("the accounts the window lists", settings.rows.map(\.name), facts.allAccounts),
+      .same("the heading over the switches", SettingsWords.showInList, "Show in list"),
+      .same("the accounts whose switch is off", settings.rows.filter { !$0.on }.map(\.name), facts.hidden),
+      .same("the fill of a switch that is on, dark and light", fills, ["409cff", "0a62c9"]),
+    ])
+  },
+  DecisionCheck(id: "D39") { facts in
+    guard let model = facts.model, !facts.hidden.isEmpty else { return nil }
+    let said = (textOutsideTheWords(model, facts.rows) + facts.rows.map(\.words.text)).filter { $0.localizedCaseInsensitiveContains("hidden") }
+    return .all([
+      .same("the accounts listed", facts.rows.map(\.name), facts.allAccounts.filter { !facts.hidden.contains($0) }),
+      CheckResult(ok: said.isEmpty, detail: said.isEmpty ? "nothing on the list says an account is hidden" : "the list says an account is hidden: \(said.joined(separator: ", "))"),
+      .notBuilt("the desktop tile", issue: tilesIssue),
+    ])
+  },
+  DecisionCheck(id: "D40") { facts in
+    guard let model = facts.model, let settings = facts.settings, let name = facts.hidden.first else { return nil }
+    let row = facts.rows.first { $0.name == name }
+    return .all([
+      .same("whether \(name)'s row is on the list marked current", row.map { $0.inUse && $0.words == .current } ?? false, true),
+      .same("the percents the menu bar item's three gauges show", model.menuBar.map { Int(($0 * 100).rounded()) }, [8, 22, 41]),
+      .same("whether \(name)'s switch is on", settings.rows.first { $0.name == name }?.on ?? true, false),
+      .notBuilt("the desktop tile", issue: tilesIssue),
+    ])
   },
 ]

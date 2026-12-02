@@ -1,7 +1,7 @@
 import { WINDOWS, readTimeOf, shownOf } from './board.ts'
 import type { Account, Limit, Reading } from './room.ts'
 
-// The account room's two files (#659), as pure data so the merging and refusals are tested alone.
+// The account room's files (#659), as pure data so the merging and refusals are tested alone.
 //
 // Readings: one file per Mac in a private GitHub repository (`readings/<Mac>.json`, #750). Each Mac
 // writes only its own, so two Macs never write one file (L83); each reads every Mac's and keeps the
@@ -11,6 +11,9 @@ import type { Account, Limit, Reading } from './room.ts'
 // public, so accounts are keyed by a hash of the account and org ids and no email is written there.
 // Two Macs can answer for one account before a sync, so each entry carries when it was recorded and
 // copies are merged entry by entry (a name over a skip, the later of two names), never replaced (#747).
+//
+// Hidden accounts: one file in each Mac's own state folder, which is never sent anywhere. The
+// account limits app writes it and this mod only reads it.
 
 /**
  * One Mac's readings file. `kept` holds entries this build cannot read (a newer version's, say):
@@ -34,6 +37,13 @@ export type Nicknames = { names: Record<string, NickEntry> }
 
 /** Where the nicknames file is kept, from a home folder: every reader and writer takes it from here. */
 export const nicknamesPath = (home: string) => `${home}/.claude/mods/account-room-nicknames.json`
+
+/**
+ * Where a Mac keeps which accounts it hides: every reader and writer takes it from here. It is in
+ * that Mac's own state folder, which claude-sync carries no part of, and never beside the nicknames,
+ * since the mods tree is mirrored to the other Mac.
+ */
+export const hiddenPath = (home: string) => `${home}/.claude/state/account-room/hidden-accounts.json`
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
@@ -71,6 +81,20 @@ const json = (text: string): unknown | string => {
   } catch (err) {
     return `not readable JSON (${String((err as Error)?.message ?? err)})`
   }
+}
+
+/**
+ * The hidden accounts file the account limits app writes, as the keys it lists, or why it cannot be
+ * read. A later version is named, never read as nothing hidden.
+ */
+export const parseHidden = (text: string): Set<string> | string => {
+  const j = json(text)
+  if (typeof j === 'string' && j.startsWith('not readable JSON')) return j
+  const o = j as { v?: unknown; hidden?: unknown }
+  if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.v !== 'number' || !Array.isArray(o.hidden)) return 'not a hidden accounts file'
+  if (o.v !== 1) return `written by version ${String(o.v)} of the app, which this mod cannot read`
+  if (!o.hidden.every(k => typeof k === 'string')) return 'its list holds something that is not an account'
+  return new Set(o.hidden as string[])
 }
 
 /** A readings file, or why it cannot be read. A malformed entry is dropped, not the whole file. */

@@ -10,7 +10,8 @@ import { accountMoved, expire, holding, loopEnded, noLoops, replyArrived, reques
 import type { Loops } from './replies.ts'
 import { card, fromRateLimits, nameOf, triggered, verdict } from './room.ts'
 import type { Account, Offset, Reading, Unavailable, Unsaved, Verdict } from './room.ts'
-import { accountKey, combine, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
+import { isShown } from './board.ts'
+import { accountKey, combine, hiddenPath, isWorthWriting, merge, mergeNicknames, moved, nicknameRefusal, nicknamesPath, parseHidden, parseNicknames, serializeNicknames, withAccount, withName, withSighting } from './store.ts'
 import type { MacFile, Nicknames } from './store.ts'
 
 // The account room (#659). Behaviour agreed with Dan on 2026-10-04 (the issue); the look and every
@@ -187,6 +188,16 @@ const loadNicknameFile = async ($: EngineInterface, home: string): Promise<Nickn
   try {
     const text = await readText($, nicknamesPath(home))
     return text === undefined ? { names: {} } : parseNicknames(text)
+  } catch (err) {
+    return message(err)
+  }
+}
+
+/** The accounts hidden on this Mac, or why its file cannot be read. A missing file hides none. */
+const loadHidden = async ($: EngineInterface, home: string): Promise<Set<string> | string> => {
+  try {
+    const text = await readText($, hiddenPath(home))
+    return text === undefined ? new Set() : parseHidden(text)
   } catch (err) {
     return message(err)
   }
@@ -403,7 +414,13 @@ const recompute = async ($: EngineInterface) => {
     const nameFor = (id: string) => (Object.prototype.hasOwnProperty.call(names, id) ? (names[id]?.name ?? null) : null)
     const { accounts, unavailable } = readings
     const here: Account = { id: s.id, email: s.email, org: s.org, nickname: nameFor(s.id), ...(live ? { reading: live } : {}) }
-    const others = [...accounts.values()].filter(a => a.id !== s.id).map(a => ({ ...a, nickname: nameFor(a.id) }))
+    const hid = await loadHidden($, s.home)
+    // Unread, no account is left off: a card naming an account that was hidden is the lesser fault
+    // than a card that could never name one with room.
+    if (typeof hid === 'string') once($, 'hidden', `Account room: this Mac's hidden accounts could not be read (${hiddenPath(s.home)}): ${hid}, so no account is left off the card`)
+    const hidden = typeof hid === 'string' ? new Set<string>() : hid
+    // The card is about the other accounts, so none of them is the one in use here.
+    const others = [...accounts.values()].filter(a => a.id !== s.id && isShown(a.id, false, hidden)).map(a => ({ ...a, nickname: nameFor(a.id) }))
     const v = verdict(here, others, now)
     lastBest = v.kind === 'room' ? v.best : undefined
     shown = { verdict: v, offset: await offsetsFor($, v, now), unavailable }

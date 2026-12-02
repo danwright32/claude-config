@@ -257,10 +257,11 @@ export const shownUnreadText = (why: string): string => `The Goal accomplished b
 /**
  * What Dan is told when the mod sent the session a prompt about the box at a turn's end over a
  * record that could not be read: a review he has not answered would have stopped the prompt, and
- * whether there is one is not known.
+ * whether there is one is not known. `about` is what the prompt asked about, for the one prompt
+ * of the mod that asks for no box.
  */
-export const promptedUnreadText = (why: string): string =>
-  `The session was sent a prompt about the Goal accomplished box without knowing whether an end of turn review is waiting for Dan: the end of turn review's record could not be read (${why}).`
+export const promptedUnreadText = (why: string, about = 'the Goal accomplished box'): string =>
+  `The session was sent a prompt about ${about} without knowing whether an end of turn review is waiting for Dan: the end of turn review's record could not be read (${why}).`
 
 /**
  * What Dan is told, in a line he sees, once per request, when a prompt of this mod about the box
