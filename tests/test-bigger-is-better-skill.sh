@@ -2,7 +2,7 @@
 # The bigger-is-better skill against the bigger is better guard's own code (claude-config#4178). The
 # skill tells a session what to send the offer tool, and the tool refuses whatever is outside its
 # lists, so prose that drifts from the code sends every session into a refusal. Each side is read
-# from where it lives: the two fixed lists, the tool's name and the check of an offer are imported
+# from where it lives: the fixed lists, the tool's name and the check of an offer are imported
 # from payload/mods/bigger-is-better/hooks/offer.ts, never copied here.
 #   - The skill lists the kinds of work, and what the work is for, exactly as the tool takes them:
 #     every entry word for word, none missing, none the tool would refuse.
@@ -66,8 +66,7 @@ const listed = (field) => {
 for (const [field, list, what] of [['kindOfWork', O.KINDS_OF_WORK, 'the kinds of work'], ['whatItIsFor', O.WHAT_IT_IS_FOR, 'what the work is for']]) {
   n++
   const got = listed(field)
-  const missing = list.filter(entry => !skill.includes(entry))
-  say(`the skill lists ${what} exactly as the tool takes them, every entry word for word`, got !== null && JSON.stringify(got) === JSON.stringify([...list]) && missing.length === 0, `the tool takes ${JSON.stringify([...list])}; the skill lists ${JSON.stringify(got)}; nowhere in the skill: ${JSON.stringify(missing)}`)
+  say(`the skill lists ${what} exactly as the tool takes them, every entry word for word`, got !== null && JSON.stringify(got) === JSON.stringify([...list]), `the tool takes ${JSON.stringify([...list])}; the skill lists ${JSON.stringify(got)}`)
 }
 {
   n++

@@ -827,7 +827,7 @@ test('an ordinary picker naming an issue in another repository is still written 
 })
 
 // #4178: the guard's picker may take a second row for what its ceiling rests on and one for its
-// reason past the 20 rows every picker naming an issue is held to here; no other picker may.
+// reason past the rows every picker naming an issue is held to here; no other picker may.
 const fill = (start: string, columns: number) => `${start}${'x'.repeat(columns - start.length)}`
 const tallPicker = (rows: number, basis: 1 | 2, reason: 1 | 2) => {
   const plain = Array.from({ length: rows - basis - reason - 1 }, (_, k) => `  Risk: line ${k + 1}`)
@@ -874,16 +874,18 @@ test('the rows past 20 are only the second row of the basis and of the reason: a
 })
 
 test("the bigger is better guard's picker naming no issue asks nothing of the repository and says nothing (#4178)",{ plugins: [kitWithRepo] }, async ($, on) => {
-  const w = issueWorld(on, 'As asked')
+  const w = issueWorld(on, 'As asked', { 7: SECTION })
   const r = await askWith($ as never, 'Which version of this job?', BIGGER)
   await w.settle()
   expect(w.repoAsked).toBe(0)
-  // One that names an issue asks once, on the dialog's path, so the session can be told in its answer.
-  await askWith($ as never, 'Which version of this job for o/r#7?', BIGGER)
-  expect(w.repoAsked).toBe(1)
   expect(w.edits).toEqual([])
   expect(w.logs).toEqual([])
   expect(context(r)).toBe('')
+  // One that names an issue asks once, on the dialog's path, so the session can be told in its answer.
+  await askWith($ as never, 'Which version of this job for o/r#7?', BIGGER)
+  expect(w.repoAsked).toBe(1)
+  await w.settle()
+  expect(w.edits.map(x => `${x.repo}#${x.issue}`)).toEqual(['o/r#7'])
 })
 
 test('whatever escapes the work done off the dialog is said, never left unhandled (#1279 lessons review)', async () => {
