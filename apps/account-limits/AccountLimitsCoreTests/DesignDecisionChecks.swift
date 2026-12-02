@@ -96,7 +96,21 @@ private func textOutsideTheWords(_ model: ListModel, _ rows: [RowModel]) -> [Str
   return all
 }
 
-private let listOnly: Set<String> = ["f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f15", "f16", "f17"]
+private let listOnly: Set<String> = ["f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f15", "f16", "f17", "f21"]
+
+/// The rows carrying a reset time, each as its name, the limit whose bar the time is under and the
+/// time's words.
+private func resetTimes(_ rows: [RowModel]) -> [[String]] {
+  rows.compactMap { row in
+    row.reset.map { [row.name, limitColumns.indices.contains($0.column) ? limitColumns[$0.column].label : "no limit", $0.text] }
+  }
+}
+
+/// Whether the one reset time is under a bar that reads full, which is the only place one may be.
+private func underAFullBar(_ row: RowModel) -> Bool {
+  guard let reset = row.reset, row.gauges.indices.contains(reset.column), case .figure(_, _, .full) = row.gauges[reset.column] else { return false }
+  return true
+}
 
 /// Runs `body` on a frame that shows the list, and nothing on any other frame.
 private func onTheList(_ facts: FrameFacts, _ body: (ListModel) -> CheckResult) -> CheckResult? {
@@ -108,15 +122,19 @@ let decisionChecks: [DecisionCheck] = [
   DecisionCheck(id: "D3") { facts in
     onTheList(facts) { _ in
       .same("the words after the names", facts.rows.map(\.words.text).filter { !$0.isEmpty },
-            ["current", "use by 8:40 PM", "as of 9:14 AM", "back at 4:10 PM", "last seen Nov 20"])
+            ["current", "use by 8:40 PM", "as of 9:14 AM", "last seen Nov 20"])
     }
   },
   DecisionCheck(id: "D5") { facts in
     onTheList(facts) { model in
       let timed = textOutsideTheWords(model, facts.rows).filter(holdsATime)
+      let carrying = facts.rows.filter { $0.reset != nil }
+      let astray = carrying.filter { !underAFullBar($0) }.map(\.name)
       return .all([
         .same("the accounts listed", facts.rows.map(\.name), facts.accounts),
-        CheckResult(ok: timed.isEmpty, detail: timed.isEmpty ? "no time is written outside a row's words" : "a time is written outside a row's words: \(timed.joined(separator: ", "))"),
+        CheckResult(ok: timed.isEmpty, detail: timed.isEmpty ? "no time is written outside a row's words and its bars" : "a time is written outside a row's words and its bars: \(timed.joined(separator: ", "))"),
+        CheckResult(ok: carrying.count <= 1, detail: carrying.count <= 1 ? "\(carrying.count) rows carry a reset time" : "\(carrying.count) rows carry a reset time, and the design allows one: \(carrying.map(\.name).joined(separator: ", "))"),
+        CheckResult(ok: astray.isEmpty, detail: astray.isEmpty ? "no reset time is anywhere but under a full bar" : "a reset time is not under a full bar: \(astray.joined(separator: ", "))"),
       ])
     }
   },
@@ -206,5 +224,31 @@ let decisionChecks: [DecisionCheck] = [
       .same("the design's titles", facts.settledNotices.map(\.title), titles),
       .same("the notifications' bodies", facts.notices.map(\.body), facts.settledNotices.map(\.body)),
     ])
+  },
+  DecisionCheck(id: "D23") { facts in
+    onTheList(facts) { _ in
+      let want: [String: [String]] = ["f5": ["Client", "5 hr", "4:10 PM"], "f12": ["Work", "5 hr", "5:55 PM"], "f21": ["Work", "Week", "Wed 11 AM"]]
+      guard let one = want[facts.frame] else { return CheckResult(ok: false, detail: "the design names no reset time for \(facts.frame)") }
+      let saysBackAt = facts.rows.filter { $0.words.text.contains("back at") || $0.spoken.contains("back at") }.map(\.name)
+      let astray = facts.rows.filter { $0.reset != nil && !underAFullBar($0) }.map(\.name)
+      return .all([
+        .same("the reset times the list draws", resetTimes(facts.rows), [one]),
+        CheckResult(ok: astray.isEmpty, detail: astray.isEmpty ? "the time is under a bar that reads full" : "the time is under a bar that does not read full: \(astray.joined(separator: ", "))"),
+        CheckResult(ok: saysBackAt.isEmpty, detail: saysBackAt.isEmpty ? "no row reads back at" : "rows reading back at: \(saysBackAt.joined(separator: ", "))"),
+        .notBuilt("the tile's reset time", issue: tilesIssue),
+      ])
+    }
+  },
+  DecisionCheck(id: "D24") { facts in
+    onTheList(facts) { _ in
+      let tall = facts.rows.filter { ListMetrics.rowHeight(carriesReset: $0.reset != nil) == 48 }.map(\.name)
+      let others = Set(facts.rows.filter { $0.reset == nil }.map { ListMetrics.rowHeight(carriesReset: $0.reset != nil) })
+      return .all([
+        .same("the rows 48 points tall", tall, facts.rows.filter { $0.reset != nil }.map(\.name)),
+        .same("how many rows carry the reset time", tall.count, 1),
+        .same("the height of every other row", others, [36]),
+        .notBuilt("the tile's taller row", issue: tilesIssue),
+      ])
+    }
   },
 ]

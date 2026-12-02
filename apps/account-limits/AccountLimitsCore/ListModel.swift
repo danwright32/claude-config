@@ -3,6 +3,18 @@ import Foundation
 // The full list as its view draws it: every word, row and gauge is decided here from AppState and
 // the time, and the view decides nothing.
 
+/// The reset time a row carries: which of its gauges it is under, and how it reads.
+public struct RowReset: Equatable, Sendable {
+  /// The place of the gauge among the row's gauges.
+  public let column: Int
+  public let text: String
+
+  public init(column: Int, text: String) {
+    self.column = column
+    self.text = text
+  }
+}
+
 public struct RowModel: Equatable, Sendable, Identifiable {
   /// The account's key on the board.
   public let id: String
@@ -13,18 +25,33 @@ public struct RowModel: Equatable, Sendable, Identifiable {
   public let words: RowWords
   /// One per limit column.
   public let gauges: [Gauge]
+  /// Set on at most one row of a list: the one the board's reset time is for.
+  public let reset: RowReset?
 
-  /// The row as a screen reader says it.
+  public init(id: String, name: String, inUse: Bool, stale: Bool, words: RowWords, gauges: [Gauge], reset: RowReset? = nil) {
+    self.id = id
+    self.name = name
+    self.inUse = inUse
+    self.stale = stale
+    self.words = words
+    self.gauges = gauges
+    self.reset = reset
+  }
+
+  /// The row as a screen reader says it. The reset time is said straight after the limit it is
+  /// under. It is drawn with no word, since its place under the bar says what it is; by ear it has
+  /// no place, so it is said with one.
   public var spoken: String {
     var parts = [name]
     if !words.text.isEmpty { parts.append(words.text) }
-    for (column, gauge) in zip(limitColumns, gauges) {
+    for (index, (column, gauge)) in zip(limitColumns, gauges).enumerated() {
       switch gauge {
       case .figure(let text, _, _): parts.append("\(column.spoken) \(text) percent used")
       // "Yet" would promise a figure for a stale account, which nothing is reading.
       case .noFigure: parts.append("\(column.spoken) \(stale ? "no figure" : "no figure yet")")
       case .noSuchLimit: break
       }
+      if let reset, reset.column == index { parts.append(ListWords.resets(reset.text)) }
     }
     return parts.joined(separator: ", ")
   }
@@ -78,6 +105,11 @@ public enum ListWords {
     "The reader did not start: \(sentenceEnd(why)) Ask a Claude Code session to run the account limits install again."
   }
 
+  /// A reset time as a screen reader says it.
+  public static func resets(_ time: String) -> String {
+    "resets \(time)"
+  }
+
   static let checkTheApp = "Ask a Claude Code session to check the account limits app."
 
   /// A reason as the end of a sentence, with one full stop however it arrived.
@@ -107,8 +139,11 @@ public func listModel(_ state: AppState, now: Int64, zone: TimeZone) -> ListMode
   case .noAccounts:
     body = .empty(title: ListWords.noAccountsTitle, text: ListWords.noAccountsText)
   case .board:
+    let shown = board.flatMap { shownReset($0, now: now) }
     body = .rows(rows.map { row in
-      RowModel(id: row.key, name: row.name, inUse: row.inUse, stale: row.stale, words: rowWords(for: row, now: now, zone: zone), gauges: gauges(for: row))
+      RowModel(
+        id: row.key, name: row.name, inUse: row.inUse, stale: row.stale, words: rowWords(for: row, now: now, zone: zone), gauges: gauges(for: row),
+        reset: shown.flatMap { rowReset($0, on: row, when: when) })
     })
   }
   let alone = state.content == .noAccounts
@@ -119,6 +154,14 @@ public func listModel(_ state: AppState, now: Int64, zone: TimeZone) -> ListMode
     body: body,
     footNote: state.code == .behind ? ListWords.behind : nil,
     menuBar: menuBarFractions(rows))
+}
+
+/// The one reset time as this row carries it; nil for every other row. A row that draws no figures
+/// has no bar for a time to go under, and a limit the list has no column for has no place for one,
+/// so neither is given it, and no other row takes it instead.
+private func rowReset(_ shown: BoardReset, on row: BoardRow, when: WhenWords) -> RowReset? {
+  guard shown.key == row.key, !row.stale, let column = limitColumns.firstIndex(where: { $0.window == shown.window }) else { return nil }
+  return RowReset(column: column, text: when.reset(shown.at))
 }
 
 /// The box is drawn for a reader that cannot start, which fails the same way on every later start,
