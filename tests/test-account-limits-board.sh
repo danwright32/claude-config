@@ -406,7 +406,8 @@ same "every state the design rounds list has a fixture or a reason" "18" "$(jq '
 SHOWN_CASES="$ROOT/payload/mods/account-room/tests/shown-cases.ts"
 out="$(node "$TOOL" shown-cases "$WORK/shown-cases.ts" 2>&1)"; rc=$?
 exits "the shown cases are generated" 0 "$rc" "$out"
-diffs="$(diff "$SHOWN_CASES" "$WORK/shown-cases.ts" 2>&1 | head -20)"
+diff "$SHOWN_CASES" "$WORK/shown-cases.ts" > "$WORK/shown-cases.diff" 2>&1
+diffs="$(head -20 "$WORK/shown-cases.diff")"
 same "the committed shown cases are what the helper answers now (regenerate with: node tools/account-limits-board.ts shown-cases payload/mods/account-room/tests/shown-cases.ts)" "" "$diffs"
 cases="$(sed '1,/^export default/d' "$SHOWN_CASES" | sed '1s/^/{/' | jq '.cases | length' 2>&1)"
 if [ "${cases:-0}" -ge 100 ] 2>/dev/null; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: the shown cases file holds ${cases:-no} cases, fewer than the 100 it is written with"; fi
