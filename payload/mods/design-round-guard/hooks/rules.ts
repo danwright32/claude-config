@@ -5539,8 +5539,7 @@ const settingsGiven = (words: readonly string[], lead: number): { option: '-c' |
  * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
  * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
  * on the same command that has git run a program for an address (runsAddress), or beside a
- * `GIT_ALLOW_PROTOCOL=` written in front of the command that lists the ext transport (mod-kit
- * reads no command written behind a `NAME+=value`); and a setting
+ * `GIT_ALLOW_PROTOCOL=` written in front of the command that lists the ext transport; and a setting
  * whose own name it cannot read. `address` marks a reason that is about an address, which is no
  * program and is told a way on of its own. Undefined where the command gives none of those: a
  * program written out that names no git runs as it would from git's files, and so does an
