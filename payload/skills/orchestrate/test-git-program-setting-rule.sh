@@ -64,8 +64,14 @@ CLAUSES=(
   'a stand in for git'
   'claude-config#4036'
 )
-# The marks a copy is found by, reworded or not: a line with the word program and three of these.
-SIGNS="core.fsmonitor core.pager core.editor core.sshCommand gpg.program GIT_EDITOR GIT_PAGER GIT_SSH_COMMAND GIT_EXTERNAL_DIFF GIT_ASKPASS"
+# Words only a copy of this rule carries: its heading's text and three of its own phrases. None of
+# them is in the skill, the type's head or the global rules.
+MARKS=(
+  'Git settings that name a program'
+  'calls no git'
+  'starting nothing that could'
+  'starts itself again without end'
+)
 
 pass=0
 fail=0
@@ -74,14 +80,12 @@ check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/program-setting-rule.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# $1 = a file -> how many of its lines read as this rule: a heading naming a program setting, or a
-# line holding the word program and at least three of SIGNS.
+# $1 = a file -> how many of its lines hold any of MARKS.
 copies() {
-  awk -v signs="$SIGNS" '
-    BEGIN { n = split(signs, s, " ") }
-    /^#+ .*[Nn]ames? a program/ { c++; next }
-    tolower($0) ~ /program/ { k = 0; for (i = 1; i <= n; i++) if (index($0, s[i])) k++; if (k >= 3) c++ }
-    END { print c + 0 }' "$1" 2>/dev/null
+  local args=() m n
+  for m in "${MARKS[@]}"; do args+=(-e "$m"); done
+  n="$(grep -c -F "${args[@]}" -- "$1" 2>/dev/null)"
+  echo "${n:-0}"
 }
 
 # $1 = a file, $2 = a phrase -> ok, or that the file lacks it.
@@ -187,9 +191,28 @@ printf '# orchestrate\n\n## 3. Briefs\n\n%s\n' "$POINTER" > "$WORK/skill-pointin
 check "a skill pointing at agent rules that lack the rule is caught" \
   "$([ "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-without.md")" != ok ] && echo ok || echo "it passed")"
 check "a skill pointing at agent rules that hold the rule passes" "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-with.md")"
-{ cat "$WORK/skill-pointing.md"; printf '\nWhen git runs a program from `core.fsmonitor`, `core.pager` or `gpg.program`, use a script without git.\n'; } > "$WORK/skill-reworded.md"
-check "a reworded copy of the rule in a skill is caught" "$([ "$(no_copy "$WORK/skill-reworded.md")" != ok ] && echo ok || echo "it passed")"
 check "a skill that only points at the agent rules holds no copy" "$(no_copy "$WORK/skill-pointing.md")"
+{ cat "$WORK/skill-pointing.md"; printf '\n%s\n\n%s\n' "$HEADING" "$PARA"; } > "$WORK/skill-copy.md"
+check "a word for word copy of the rule in a skill is caught" "$([ "$(no_copy "$WORK/skill-copy.md")" != ok ] && echo ok || echo "it passed")"
+for m in "${MARKS[@]}"; do
+  { cat "$WORK/skill-pointing.md"; printf '\nIn other words, %s, whatever git setting is in play.\n' "$m"; } > "$WORK/skill-one-mark.md"
+  check "a copy keeping only the rule's own words '$m' is caught" "$([ "$(no_copy "$WORK/skill-one-mark.md")" != ok ] && echo ok || echo "it passed")"
+done
+# Ordinary sentences those files could hold, some naming the same settings or the word program.
+ORDINARY=(
+  'Guard tests pass `-c core.fsmonitor=false` so `git status` stays fast on a large tree.'
+  'The status line program reads core.pager, GIT_PAGER and core.editor only to pick its colors.'
+  'Signing is off on both Macs: `gpg.program`, `GIT_EDITOR` and `GIT_ASKPASS` are left unset.'
+  '## The setting that names a program for opening links'
+  'A review reads `core.fsmonitor`, `core.pager` and `GIT_PAGER` from the config to report them, never to change them.'
+  '## Git settings for the sync clone'
+  'In a test, set `core.pager`, `core.editor` and `GIT_EDITOR` to cat so no program waits on the keyboard.'
+  'The probe calls no other tool and ends by itself once git answers.'
+)
+for s in "${ORDINARY[@]}"; do
+  { cat "$WORK/skill-pointing.md"; printf '\n%s\n' "$s"; } > "$WORK/skill-ordinary.md"
+  check "an ordinary line is not read as a copy: $s" "$(no_copy "$WORK/skill-ordinary.md")"
+done
 printf -- '---\nname: builder\n---\n\nopening words\n' > "$WORK/prompt-without.md"
 check "a builder prompt without the section is caught" "$([ "$(judge_prompt "$WORK/prompt-without.md")" != ok ] && echo ok || echo "it passed")"
 { cat "$WORK/prompt-without.md"; printf '\n%s\n\n%s\n' "$HEADING" "$PARA"; } > "$WORK/prompt-once.md"
@@ -235,7 +258,7 @@ fi
 # ---- one home ----
 for f in "$SKILL" "$HEAD_FILE" "$GLOBAL_RULES"; do
   [ -f "$f" ] || { check "$(basename "$f") is there to be judged" "it is not at $f"; continue; }
-  check "$(basename "$f") keeps no second copy of the rule, reworded or not" "$(no_copy "$f")"
+  check "$(basename "$f") holds neither the rule's heading nor any of its own phrases" "$(no_copy "$f")"
 done
 
 echo ""
