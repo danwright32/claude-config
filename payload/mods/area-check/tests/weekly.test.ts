@@ -170,7 +170,7 @@ test('an issue naming the file, or an issue list read unread or truncated, stops
   expect(escalations(recs(judged({ state: 'truncated' }), ...fiveSessions()), 'dan/app', NOW)).toEqual([])
   // No judged record in the window: nothing says no issue names it.
   expect(escalations(recs(...fiveSessions()), 'dan/app', NOW)).toEqual([])
-  // The newest judgement decides: an older match no longer stops it.
+  // The newest judgment decides: an older match no longer stops it.
   expect(escalations(recs(judged({ matches: [{ n: 7 }], days: 9 }), judged({ days: 2 }), ...fiveSessions()), 'dan/app', NOW).length).toBe(1)
 })
 
