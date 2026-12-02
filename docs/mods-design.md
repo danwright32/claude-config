@@ -4309,7 +4309,17 @@ and the band question is removed rather than kept beside it (L29). Three defects
   Dan and recorded, so its lapse never calls it unused (#764). A For good approval is spent the same
   way, only once its write lands (#1691): an Edit or Write that errors, or that a guard beneath
   refuses, gives it back for the same call sent again; a shell command that ran and failed spends
-  it, since it may have written part of what it does. Project memory instead and Skip
+  it, since it may have written part of what it does. A shell command another guard stopped at the
+  permission check, after this mod's check had passed it on Dan's answer, never ran, yet reaches the
+  tool.call hook as an errored result with no deny, exactly as a command that ran and failed does
+  (#3811, where the area check's hold on an approved command cost Dan the same picker twice). It is
+  read as stopped, and the approval given back, only on a guard's word: this mod's own check heard
+  the check beneath refuse, or the card mod-kit keeps for the call carries `blockedBy`, which only
+  `$.modkit.blocked` sets and `$.modkit.card` refuses. Rejected: reading the refusal's words, which a
+  command's own output can print; and the card's title, which any mod's card can carry. A guard above
+  this mod that refuses without the blocked card, and a refusal that is no mod's (the permission
+  prompt, auto mode's check), still spend the answer. The same holds for a removal's answer and for
+  the index line's cover. Project memory instead and Skip
   approve nothing, and a subagent's picker records nothing.
 - **For good on a memory file covers its one index line** (#1794, built 2026-10-26; Dan, the same
   day, asked again about the line linking a file he had just approved: "didn't I already give

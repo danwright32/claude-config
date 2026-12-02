@@ -329,6 +329,8 @@ export const register: Register = (on, options) => {
       card: async input => {
         const why = cardRefusal(input)
         if (why) throw new Error(why)
+        // Refused here and not in cardRefusal, which the renderer also runs over a kept blocked card.
+        if (input.blockedBy !== undefined) throw new Error('a card cannot carry blockedBy, which says a guard stopped the call: a guard draws its refusal with blocked')
         await built.state.set({ plugin: 'mod-kit', key: 'cards', id: input.toolUseId }, input)
       },
       commands: async ({ command }) => commands(command),
