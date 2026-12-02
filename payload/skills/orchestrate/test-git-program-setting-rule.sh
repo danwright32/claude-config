@@ -40,6 +40,9 @@ PROMPT="${PROGRAM_SETTING_PROMPT:-}"
 RENDER="$DIR/render-builder-type.py"
 HEADING="## Git settings that name a program"
 POINTER='1. `Read ~/.claude/skills/orchestrate/agent-rules.md before anything else and follow it.`'
+# The rule's first sentence, its order, word for word. Any word softening, negating or hedging it
+# breaks the match.
+ORDER='When a test or probe hands real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, `core.askPass`, `sequence.editor`, `diff.external`, `gpg.program`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook) by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, or a variable naming one (`GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `GIT_PAGER`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`), or any other setting or variable git runs, point it at a small script that calls no git and ends by itself, starting nothing that could.'
 # Every setting, route and variable the rule names. Cutting one from the rule fails its own row.
 NAMES=(
   '`core.fsmonitor`' '`core.pager`' '`core.editor`' '`core.sshCommand`' '`gpg.program`'
@@ -53,7 +56,7 @@ CLAUSES=(
   'calls no git'
   'ends by itself'
   'starting nothing that could'
-  'Never set `core.fsmonitor` to true'
+  'Never set `core.fsmonitor` to true:'
   'starts itself again without end and fills the process table'
   'a stand in for git'
   'claude-config#4036'
@@ -81,12 +84,9 @@ copies() {
 # $1 = a file, $2 = a phrase -> ok, or that the file lacks it.
 holds() { grep -qF -- "$2" "$1" 2>/dev/null && echo ok || echo "$(basename "$1") lacks '$2'"; }
 
-# $1 = a file -> ok when its words read as an order: no may, can, should, might, could or would
-# in front of the order.
+# $1 = a file -> ok when it holds the order word for word.
 imperative() {
-  [ "$(holds "$1" 'point it at a small script')" = ok ] || { echo "$(basename "$1") gives no order to point it at a small script"; return 0; }
-  grep -q -i -E '(may|can|should|might|could|would)( also| only| just)? (point it at|never set|not set)' "$1" \
-    && echo "$(basename "$1") softens the order" || echo ok
+  grep -qF -- "$ORDER" "$1" 2>/dev/null && echo ok || echo "$(basename "$1") does not give the order word for word"
 }
 
 # $1 = an agent rules file -> the section, in $WORK/section.txt, or why there is none.
@@ -155,6 +155,12 @@ sample_rules "$(printf '%s' "$PARA" | sed 's/point it at a small script/may poin
 check "an order softened to may is caught" "$([ "$(judge_rules "$WORK/rules-may.md")" != ok ] && echo ok || echo "it passed")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/Never set/You should never set/')" "$WORK/rules-should.md"
 check "an order softened to should is caught" "$([ "$(judge_rules "$WORK/rules-should.md")" != ok ] && echo ok || echo "it passed")"
+for soft in 'may if convenient point it at' 'you can choose to point it at' 'do not point it at'; do
+  sample_rules "$(printf '%s' "$PARA" | sed "s/, point it at a small script/, $soft a small script/")" "$WORK/rules-soft.md"
+  check "an order reading '$soft' is caught" "$(grep -qF "$soft" "$WORK/rules-soft.md" || { echo "the sample was not made"; exit; }; [ "$(imperative "$WORK/rules-soft.md")" != ok ] && echo ok || echo "it passed")"
+done
+sample_rules "$(printf '%s' "$PARA" | sed 's/to true: git then/to true unless the test needs it: git then/')" "$WORK/rules-unless.md"
+check "an exception added to never setting core.fsmonitor to true is caught" "$([ "$(judge_rules "$WORK/rules-unless.md")" != ok ] && echo ok || echo "it passed")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/(`core.fsmonitor`, [^)]*)/(`core.fsmonitor`)/')" "$WORK/rules-one-name.md"
 check "a settings list cut to one name is caught" "$([ "$(judge_rules "$WORK/rules-one-name.md")" != ok ] && echo ok || echo "it passed")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/, starting nothing that could//')" "$WORK/rules-no-clause.md"
@@ -182,7 +188,7 @@ check "the agent rules hold the section once" "$r"
 if [ "$r" = ok ]; then
   for w in "${NAMES[@]}"; do check "the rule names $w" "$(holds "$WORK/section.txt" "$w")"; done
   for w in "${CLAUSES[@]}"; do check "the rule says '$w'" "$(holds "$WORK/section.txt" "$w")"; done
-  check "the rule is an order, with nothing softening it" "$(imperative "$WORK/section.txt")"
+  check "the rule gives its order word for word" "$(imperative "$WORK/section.txt")"
   check "the agent rules read as the rule on two lines, its heading and its paragraph" \
     "$(c="$(copies "$RULES")"; [ "$c" -eq 2 ] && echo ok || echo "$c lines")"
 fi
