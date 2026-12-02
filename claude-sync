@@ -878,16 +878,18 @@ lock_owner_alive(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; pid_running 
 # since lock_busy_words says a run is running, which that test did not show. From this Mac the lock
 # has no age rule, so it names the step a person takes to free it.
 lock_unread_refusal(){   # $1 = the pid  $2 = the host the lock records  $3 = seconds waited, for a patient run
-  local p="$1" host="${2:-}" waited="" ending
+  local p="$1" host="${2:-}" waited="" ending step
   [ -n "${3:-}" ] && waited=" after waiting $(wait_in_words "$3") (SYNC_PULL_LOCK_WAIT)"
+  # The lock is a folder, which a plain rm refuses, so the step names the command that removes one.
+  step="once  ps -p $p  shows no claude-sync run there, remove that folder with  rm -r $SYNC_LOCK"
   if [ -z "$host" ]; then
     # A lock from before the host was recorded, or one whose host file is gone: not known to be this
     # Mac's, so the age rule is what breaks it (#29).
-    ending="That lock records no Mac, so it is not known to be this Mac's, and this Mac breaks it once it is older than ${SYNC_LOCK_MAX_AGE:-3600} seconds (SYNC_LOCK_MAX_AGE). To free it sooner, remove $SYNC_LOCK once ps -p $p shows no claude-sync run there."
+    ending="That lock records no Mac, so it is not known to be this Mac's, and this Mac breaks it once it is older than ${SYNC_LOCK_MAX_AGE:-3600} seconds (SYNC_LOCK_MAX_AGE). To free it sooner, $step."
   elif [ "$host" != "$(sync_hostname)" ]; then
     ending="That lock was taken on $host, where this Mac cannot see its process, so this Mac breaks it once it is older than ${SYNC_LOCK_MAX_AGE:-3600} seconds (SYNC_LOCK_MAX_AGE)."
   else
-    ending="A sync lock taken on this Mac is never broken on a test that could not be made. Remove $SYNC_LOCK once ps -p $p shows no claude-sync run there, then run this again."
+    ending="A sync lock taken on this Mac is never broken on a test that could not be made. To free it, $step, then run this again."
   fi
   printf '%s is held by process %s, and whether that process is still running could not be told (%s), which is not the same as it having gone, so this %s stopped%s without changing anything. %s' \
     "$SYNC_LOCK" "$p" "$(pid_unread_cause "$p")" "${cmd:-run}" "$waited" "$ending"

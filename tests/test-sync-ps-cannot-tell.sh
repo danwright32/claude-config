@@ -432,13 +432,14 @@ else
     "! line_has \"\$out_sl\" 'already running'" "$out_sl"
   # The sync lock from this Mac has no age rule, so the step that frees it is the one a person takes,
   # in the words the hold, reservations and disk-remove refusals use for theirs.
-  check "#3601 and it names the step that frees the lock" \
-    "line_has \"\$out_sl\" \"Remove $SL once ps -p 1 shows no claude-sync run there\"" "$out_sl"
+  # The lock is a folder, so the step names the command that removes one.
+  check "#3601 and it names the step that frees the lock, which is a folder" \
+    "line_has \"\$out_sl\" 'ps -p 1  shows no claude-sync run there' \"remove that folder with  rm -r $SL\"" "$out_sl"
   # A pull waits its turn and gives up at its own deadline: the same holder, the same words.
   out_sp="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOSTNAME=fixturehost \
     SYNC_PULL_LOCK_WAIT=0 SYNC_POLL_INTERVAL=0.05 bash "$SCRIPT" pull 2>&1 || true)"
   check "#3601 a pull that waited on that lock says the same, never that it waited for the run to finish" \
-    "line_has \"\$out_sp\" \"$SL is held by process 1\" 'could not be told' \"Remove $SL once ps -p 1 shows no claude-sync run there\" && ! line_has \"\$out_sp\" 'to finish, and it still holds'" "$out_sp"
+    "line_has \"\$out_sp\" \"$SL is held by process 1\" 'could not be told' 'ps -p 1  shows no claude-sync run there' \"remove that folder with  rm -r $SL\" && ! line_has \"\$out_sp\" 'to finish, and it still holds'" "$out_sp"
   # From elsewhere the pid means nothing here, and the age rule is what recovers it, unchanged.
   sync_lock_as 1 elsewherehost
   out_se="$(send_once)"
@@ -450,7 +451,7 @@ else
   sync_lock_as 1 ""
   out_sn="$(send_once)"
   check "#3601 a lock that records no Mac is not said to be this Mac's, and its refusal names the age rule" \
-    "line_has \"\$out_sn\" 'records no Mac' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE' && ! line_has \"\$out_sn\" 'taken on this Mac'" "$out_sn"
+    "line_has \"\$out_sn\" 'records no Mac' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE' \"remove that folder with  rm -r $SL\" && ! line_has \"\$out_sn\" 'taken on this Mac'" "$out_sn"
   sync_lock_as 1 elsewherehost; touch -t 202001010000 "$SL/pid"
   out_so="$(send_once SYNC_LOCK_MAX_AGE=60)"
   check "#3601 (recovery) and one older than SYNC_LOCK_MAX_AGE is broken by the age rule, as before" \
