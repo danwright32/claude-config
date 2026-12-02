@@ -880,7 +880,11 @@ lock_owner_alive(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; pid_running 
 lock_unread_refusal(){   # $1 = the pid  $2 = the host the lock records  $3 = seconds waited, for a patient run
   local p="$1" host="${2:-}" waited="" ending
   [ -n "${3:-}" ] && waited=" after waiting $(wait_in_words "$3") (SYNC_PULL_LOCK_WAIT)"
-  if [ -n "$host" ] && [ "$host" != "$(sync_hostname)" ]; then
+  if [ -z "$host" ]; then
+    # A lock from before the host was recorded, or one whose host file is gone: not known to be this
+    # Mac's, so the age rule is what breaks it (#29).
+    ending="That lock records no Mac, so it is not known to be this Mac's, and this Mac breaks it once it is older than ${SYNC_LOCK_MAX_AGE:-3600} seconds (SYNC_LOCK_MAX_AGE). To free it sooner, remove $SYNC_LOCK once ps -p $p shows no claude-sync run there."
+  elif [ "$host" != "$(sync_hostname)" ]; then
     ending="That lock was taken on $host, where this Mac cannot see its process, so this Mac breaks it once it is older than ${SYNC_LOCK_MAX_AGE:-3600} seconds (SYNC_LOCK_MAX_AGE)."
   else
     ending="A sync lock taken on this Mac is never broken on a test that could not be made. Remove $SYNC_LOCK once ps -p $p shows no claude-sync run there, then run this again."
@@ -18073,7 +18077,14 @@ watch_end_fswatch(){   # $1 = fswatch's pid, as its own first line said
   fi
   pid_running "$p" || alive=$?
   [ "$alive" -ne 1 ] || return 0
-  echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: could not confirm that fswatch (process $p) is still this watcher's own, because ps -o ppid= -p $p exited $rc without saying, so it was not signalled. It ends at its next write, and until then it is still running though this watcher has exited."
+  local after
+  # Said to be running only when the shell saw that it is (L11).
+  if [ "$alive" -eq 0 ]; then
+    after="It is still running though this watcher has exited, and ends at its next write."
+  else
+    after="Whether it is still running could not be told either ($(pid_unread_cause "$p")); if it is, it ends at its next write."
+  fi
+  echo "$(date '+%Y-%m-%d %H:%M:%S') claude-sync watch: could not confirm that fswatch (process $p) is still this watcher's own, because ps -o ppid= -p $p exited $rc without saying, so it was not signalled. $after"
   return 0
 }
 

@@ -446,6 +446,11 @@ else
     "[ \"\$(cat '$SL/pid' 2>/dev/null)\" = 1 ]" "$out_se"
   check "#3601 and its refusal names that Mac and the age at which this Mac breaks it" \
     "line_has \"\$out_se\" 'taken on elsewherehost' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE'" "$out_se"
+  # A lock that records no Mac is not known to be this Mac's, and the age rule breaks it (#29).
+  sync_lock_as 1 ""
+  out_sn="$(send_once)"
+  check "#3601 a lock that records no Mac is not said to be this Mac's, and its refusal names the age rule" \
+    "line_has \"\$out_sn\" 'records no Mac' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE' && ! line_has \"\$out_sn\" 'taken on this Mac'" "$out_sn"
   sync_lock_as 1 elsewherehost; touch -t 202001010000 "$SL/pid"
   out_so="$(send_once SYNC_LOCK_MAX_AGE=60)"
   check "#3601 (recovery) and one older than SYNC_LOCK_MAX_AGE is broken by the age rule, as before" \
@@ -510,6 +515,9 @@ printf '#!/bin/sh\ncase "$*" in *ppid=*) echo "ps: operation not permitted" >&2;
 chmod +x "$WORK/ppidps/ps"
 RS="$WORK/restart"; mkdir -p "$RS/home/hooks" "$RS/clone"; echo '{"hooks":{}}' > "$RS/home/settings.json"
 cp "$SCRIPT" "$RS/clone/claude-sync"; chmod +x "$RS/clone/claude-sync"
+# The reading of a process ships beside the script; without it nothing is tested and every process is
+# could not tell.
+mkdir -p "$RS/clone/payload/hooks/lib"; cp "$HERE/../payload/hooks/lib/pid-lock.sh" "$RS/clone/payload/hooks/lib/"
 # fswatch's stand in: records its pid, moves a newer copy of the tool into place as a pull does,
 # reports one change, and lingers as the real one does, bounded by its own sleep.
 {
@@ -527,7 +535,27 @@ check "(fixture) the watcher took the newer copy and restarted onto it" \
   "line_has \"\$out_rs\" 'claude-sync watch: restarting'" "$out_rs"
 check "#3601 a restarting watcher that could not confirm fswatch is its own says so, naming the command" \
   "line_has \"\$out_rs\" 'could not confirm' 'fswatch' \"ps -o ppid= -p $RS_FS\" 'not signalled'" "$out_rs"
+check "#3601 and says fswatch is still running only when the shell saw that it is" \
+  "line_has \"\$out_rs\" 'could not confirm' 'It is still running'" "$out_rs"
 [ -n "$RS_FS" ] && kill "$RS_FS" 2>/dev/null
+# The same restart where kill -0 of fswatch is refused too, as under a sandbox that refuses signals:
+# then whether fswatch is still running is not known either, and the line must not say it is. The
+# stand in kill refuses kill -0 of fswatch's own pid and passes everything else to the real one.
+RS2="$WORK/restart2"; mkdir -p "$RS2/home/hooks" "$RS2/clone"; echo '{"hooks":{}}' > "$RS2/home/settings.json"
+cp "$SCRIPT" "$RS2/clone/claude-sync"; chmod +x "$RS2/clone/claude-sync"
+mkdir -p "$RS2/clone/payload/hooks/lib"; cp "$HERE/../payload/hooks/lib/pid-lock.sh" "$RS2/clone/payload/hooks/lib/"
+sed "s#$RS/#$RS2/#g" "$RS/fswatch" > "$RS2/fswatch"; chmod +x "$RS2/fswatch"
+out_rs2="$(
+  kill(){ if [ "${1:-}" = -0 ] && [ "${2:-}" = "$(cat "$RS_FS_FILE" 2>/dev/null)" ]; then echo "bash: kill: ($2) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }
+  export -f kill; export RS_FS_FILE="$RS2/fs.pid"
+  env PATH="$WORK/ppidps:$PATH" SYNC_FSWATCH="$RS2/fswatch" SYNC_WATCH_SEND="printf 'x\n' >> '$RS2/hits'" \
+    CLAUDE_HOME="$RS2/home" SYNC_REPO="$RS2/clone" SYNC_HOSTNAME=rs-mac SYNC_WATCH_PID_FILE="$RS2/watch.pid" \
+    SYNC_HOLD_FILE="$RS2/hold" bash "$RS2/clone/claude-sync" watch 2>&1 </dev/null
+)"
+RS2_FS="$(cat "$RS2/fs.pid" 2>/dev/null)"; [ -n "$RS2_FS" ] && LIVE_PIDS="$LIVE_PIDS $RS2_FS"
+check "#3601 with kill -0 of fswatch refused as well, the line says whether it runs could not be told, never that it runs" \
+  "line_has \"\$out_rs2\" 'could not confirm' 'could not be told' \"kill -0 $RS2_FS was refused\" && ! line_has \"\$out_rs2\" 'It is still running'" "$out_rs2"
+[ -n "$RS2_FS" ] && kill "$RS2_FS" 2>/dev/null
 
 # ---- 9. the two refusals of lib/pid-lock.sh's callers, for a holder that could not be read (claude-config#3601) ----
 # take_pid_lock now keeps a lock whose holder the shell may not signal and stops at its deadline,
