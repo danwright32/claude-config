@@ -196,6 +196,28 @@ esac
   || check "(words) the refusal says the lock is an empty file no push holds, and the command that removes it, never that another push held it" "out=$OUT"
 rm -f "$SLOT"
 
+# No push makes a symbolic link, and every read of one sees what it points to, never the link. With
+# no process number behind it, nothing was seen holding it, so it is said to be a link.
+link_said(){     # $1 = the words  $2 = the lock -> 0 when they say it is a link no push makes and how to remove it, and nothing that was not seen
+  case "$1" in *'is a symbolic link'*'no push makes'*"rm $2"*) ;; *) return 1 ;; esac
+  ! grep -q -E 'another push held its lock|is an empty file' <<< "$1"
+}
+for aim in "an empty file" "nothing"; do
+  echo "scanner lock: a symbolic link to $aim"
+  rm -f "$TMPROOT/aim"; [ "$aim" = nothing ] || : > "$TMPROOT/aim"
+  ln -s "$TMPROOT/aim" "$SLOT"; before="$(runs)"
+  push
+  [ "$RC" -eq 2 ] && [ -L "$SLOT" ] && [ "$(readlink "$SLOT")" = "$TMPROOT/aim" ] && [ ! -s "$TMPROOT/aim" ] && [ ! -e "$SLOT.break" ] && [ "$(runs)" = "$before" ] \
+    && check "(decision) a scanner whose lock is a symbolic link to $aim is not started, the link is left as it was, and the push is refused" ok \
+    || check "(decision) a scanner whose lock is a symbolic link to $aim is not started, the link is left as it was, and the push is refused" "exit=$RC lock: $(ls -l "$SLOT" 2>&1) kappa runs=$(runs), $before before, out=$OUT"
+  line="$(grep 'test-kappa.sh' <<< "$OUT" || true)"
+  case "$line" in *"its lock, $SLOT, was not taken in 1 second"*) said=1 ;; *) said="" ;; esac
+  [ -n "$said" ] && link_said "$line" "$SLOT" \
+    && check "(words) the refusal says the lock is a symbolic link to $aim, which no push makes, and the command that removes the link, never that another push held it" ok \
+    || check "(words) the refusal says the lock is a symbolic link to $aim, which no push makes, and the command that removes the link, never that another push held it" "out=$OUT"
+  rm -f "$SLOT" "$TMPROOT/aim"
+done
+
 echo "scanner lock: a holder that has gone, with a takeover's folder left behind"
 printf '%s\n' "$GONE" > "$SLOT"; mkdir "$SLOT.break"; before="$(runs)"
 push
@@ -257,6 +279,18 @@ why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered,
   && check "(words) the pass not remembered says the record lock is an empty file no push holds, and the command that removes it" ok \
   || check "(words) the pass not remembered says the record lock is an empty file no push holds, and the command that removes it" "$why out=$OUT"
 rm -f "$RECORD"
+
+echo "record lock: a symbolic link to an empty file"
+: > "$TMPROOT/aim"; ln -s "$TMPROOT/aim" "$RECORD"; before="$(runs)"
+push_stdout
+[ "$RC" -eq 0 ] && [ -L "$RECORD" ] && [ "$(readlink "$RECORD")" = "$TMPROOT/aim" ] && [ ! -s "$TMPROOT/aim" ] && [ "$(( $(runs) - before ))" -eq 1 ] && [ -z "$(cat "$STATE/$KEY"/*.txt 2>/dev/null)" ] \
+  && check "(decision) with the record lock a symbolic link to an empty file, the scanner runs, the push goes through, the link is left as it was and no pass is written" ok \
+  || check "(decision) with the record lock a symbolic link to an empty file, the scanner runs, the push goes through, the link is left as it was and no pass is written" "exit=$RC lock: $(ls -l "$RECORD" 2>&1) kappa runs=$(runs), $before before, record: $(cat "$STATE/$KEY"/*.txt 2>/dev/null | tr '\n' ';') out=$OUT"
+why="$(hook_notice_verdict "$OUT" 'The scanners that passed were not remembered, because its lock, .* was not taken in 1 second, so a retry runs them again[.] It is a symbolic link.*no push makes.* rm ')"
+[ -z "$why" ] && link_said "$OUT" "$RECORD" \
+  && check "(words) the pass not remembered says the record lock is a symbolic link, which no push makes, and the command that removes the link" ok \
+  || check "(words) the pass not remembered says the record lock is a symbolic link, which no push makes, and the command that removes the link" "$why out=$OUT"
+rm -f "$RECORD" "$TMPROOT/aim"
 
 echo "record lock: a holder that has gone, with a takeover's folder left behind"
 printf '%s\n' "$GONE" > "$RECORD"; mkdir "$RECORD.break"; before="$(runs)"

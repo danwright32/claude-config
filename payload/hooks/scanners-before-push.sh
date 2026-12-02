@@ -1430,9 +1430,16 @@ _sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed 
     return 0
   fi
   # Anything that is no file is not read for a holder.
-  [ -f "$1" ] || return 0
-  holder="$(cat "$1" 2>/dev/null || true)"
-  case "$holder" in ''|*[!0-9]*) return 0 ;; esac
+  holder=""
+  [ ! -f "$1" ] || holder="$(cat "$1" 2>/dev/null || true)"
+  case "$holder" in
+    ''|*[!0-9]*)
+      # The look above does not follow a symbolic link and the read does, so a link with no number
+      # behind it is neither an empty file nor a lock anybody was seen holding. No push makes one:
+      # lib/pid-lock.sh makes its lock as a file. rm removes a link and never what it points to.
+      [ ! -L "$1" ] || printf 'It is a symbolic link with no process number behind it, which no push makes: a push'"'"'s lock is a file that holds its process number. So no push holds it. Removing a link removes the link alone, never what it points to. Remove it with  rm %q' "$1"
+      return 0 ;;
+  esac
   pid_running "$holder" || alive=$?
   if [ "$alive" -eq 1 ] && [ -d "$1.break" ]; then
     printf 'Process %s, which it names, has gone, and its lock could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a push stopped in the middle of one leaves it behind. If the next push says this again, remove that folder with  rmdir %q.break' \
