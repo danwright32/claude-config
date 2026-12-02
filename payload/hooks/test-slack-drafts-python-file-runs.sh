@@ -1176,6 +1176,17 @@ h_run "echo https://slack.com/api/chat.postMessage | perl -d -e 1"
 read_refused "#3600 an endpoint piped to perl given -d and code is still refused"
 h_run "python3 -i # https://slack.com/api/chat.postMessage"
 read_refused "#3600 python3 given -i and nothing to run, which reads its input for its script, is refused as it was"
+# A function's body reads what the function's call is fed, which the body does not show. The call
+# alone is refused as a check that could not be made, and the call fed a file that posts as a post.
+h_run "f() { python3 -i quiet.py; }; f"
+read_refused "#3600 a function whose body runs a script given -i, called with nothing fed, is refused"
+says "#3600 and that refusal says the gate could not check it" "could not check"
+h_run "f() { python3 -i quiet.py; }; f < posts.py"
+read_refused "#3600 the same function whose call is fed a file that posts is refused"
+says "#3600 and that refusal claims the post" "REFUSED: this command posts"
+h_run "f() { python3 -i quiet.py; }; f < quiet.py"
+read_refused "#3600 the same function whose call is fed a quiet file is refused"
+says "#3600 and that refusal says the gate could not check it, as the call alone" "could not check"
 # A program can type into the terminal of a program it started, with no redirection and no pipe on
 # the line. A line that names one found to do so is read as before, as what the program given -i
 # is fed. Measured with stand ins that only write a marker file (Python 3.14.4): python3 -i ran the
