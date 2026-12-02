@@ -5,8 +5,10 @@
 # names (a skill's name, a tool's, a picker's source, a path), so one place left on the old name is
 # a skill nothing finds or a picker the guard never sees. This suite fails when the old name comes
 # back, in any spelling a machine reads and in any case:
-#   - joined by a hyphen, by an underscore, or by nothing, in any tracked file's lines;
-#   - in any tracked file's or folder's path.
+#   - joined by a hyphen, by an underscore, or by nothing, in any file's lines;
+#   - in any file's or folder's path.
+# The files are the ones lib/repo-files.sh names: what git tracks, what is staged, and what is not
+# tracked yet and not ignored, so a file holding the old name fails here before it is committed.
 # The two words with a space between them are not looked for: they stay as the name of the larger
 # of the two versions in one offer. A line that must keep an old spelling is listed in ALLOWED with
 # the reason, and an entry no line uses any more fails, so the list cannot outlive its lines.
@@ -40,19 +42,23 @@ NEW='bigger[-_]?is[-_]?better'
 # name, so an entry does not make this file a hit of its own scan.
 ALLOWED=''
 
-# scan <root> <pattern>: one pass over every tracked file's lines and one over the tracked paths.
-# Prints a line hit as "path:line:text" and a path hit as "PATH path". Returns 2, having printed
-# why, when git could not answer, so a tree that was never read is not a clean one.
+# scan <root> <pattern>: one pass over the lines of every file the shared lister names (tracked,
+# staged, or untracked and not ignored, each read from disk) and one over their paths. Prints a
+# line hit as "path:line:text" and a path hit as "PATH path". Returns 2, having printed why, when
+# the tree could not be listed or a listed file could not be read, so a tree that was never read
+# is not a clean one. grep's exit is not used: through xargs, no match and a failed read end alike.
+# A file grep takes for binary comes back as one line saying it matched, which no allowance covers.
+LISTER="$ROOT/payload/hooks/lib/repo-files.sh"
 scan(){
-  local root="$1" pattern="$2" out rc paths
-  out="$(git -C "$root" grep --no-color -n -i -E -e "$pattern" 2>&1)"; rc=$?
-  # git grep ends 0 with lines, 1 with none, and anything else when it could not search.
-  if [ "$rc" -gt 1 ]; then printf 'CANNOT: git grep ended %s: %s\n' "$rc" "$out"; return 2; fi
+  local root="$1" pattern="$2" files rc out err
+  files="$(bash "$LISTER" "$root" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then printf 'CANNOT: lib/repo-files.sh ended %s: %s\n' "$rc" "$files"; return 2; fi
+  if [ -z "$files" ]; then printf 'CANNOT: the lister names no file under %s\n' "$root"; return 2; fi
+  err="$TMP/scan.err"
+  out="$(cd "$root" && printf '%s\n' "$files" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -n -i -E -H -e "$pattern" -- 2>"$err")"
+  if [ -s "$err" ]; then printf 'CANNOT: reading the listed files said: %s\n' "$(head -n 5 "$err")"; return 2; fi
   [ -z "$out" ] || printf '%s\n' "$out"
-  paths="$(git -C "$root" ls-files 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ]; then printf 'CANNOT: git ls-files ended %s: %s\n' "$rc" "$paths"; return 2; fi
-  if [ -z "$paths" ]; then printf 'CANNOT: git lists no tracked file under %s\n' "$root"; return 2; fi
-  printf '%s\n' "$paths" | grep -i -E -e "$pattern" | sed 's/^/PATH /'
+  printf '%s\n' "$files" | grep -i -E -e "$pattern" | sed 's/^/PATH /'
   return 0
 }
 
@@ -98,10 +104,20 @@ printf 'clean\n' > "$P/mods/$A-$B/inside.txt"
 printf 'Look for a %s %s of the job.\nthe bigger-is-better skill, biggerisbetter.ts, CLAUDE_BIGGER_IS_BETTER_DIR\n' "$A" "$B" > "$P/kept.md"
 printf ' * (rows in hooks/%s%s.ts). Held here.\nexport const SOURCE = "%s-%s"\n' "$A" "$B" "$A" "$B" > "$P/kit/shown.ts"
 git -C "$P" add . >/dev/null 2>&1
+# Written after the add, so git tracks neither: a file just written is the likeliest to hold the
+# old name, and it has to fail here before it is ever committed.
+mkdir -p "$P/new-$A-$B"
+printf 'follow the `%s-%s` skill\n' "$A" "$B" > "$P/untracked.md"
+printf 'clean\n' > "$P/new-$A-$B/untracked.txt"
 planted="$(scan "$P" "$OLD")"; planted_rc=$?
 check "(control) the scan reads a planted tree" "$([ "$planted_rc" -eq 0 ] && echo ok || echo "exit=$planted_rc out=$planted")"
-for want in "hyphen.md:1:" "joined.ts:1:" "upper.sh:1:" "under.py:1:" "camel.d.ts:1:" "PATH mods/$A-$B/inside.txt"; do
-  case "$want" in PATH*) shown="a path holding the old name" ;; *) shown="${want%%:*}" ;; esac
+for want in "hyphen.md:1:" "joined.ts:1:" "upper.sh:1:" "under.py:1:" "camel.d.ts:1:" "untracked.md:1:" "PATH mods/$A-$B/inside.txt" "PATH new-$A-$B/untracked.txt"; do
+  case "$want" in
+    "PATH new-"*) shown="the path of a file git does not track yet" ;;
+    PATH*) shown="a tracked path" ;;
+    untracked*) shown="the lines of a file git does not track yet" ;;
+    *) shown="${want%%:*}" ;;
+  esac
   if printf '%s\n' "$planted" | grep -q -F -e "$want"; then check "(control) the scan finds the old name in $shown" ok
   else check "(control) the scan finds the old name in $shown" "not among the hits: $planted"; fi
 done
@@ -126,26 +142,30 @@ norepo="$(GIT_CEILING_DIRECTORIES="$TMP" scan "$TMP/no-repo" "$OLD")"; norepo_rc
 check "(control) a folder git cannot read is refused, never passed as clean" "$([ "$norepo_rc" -eq 2 ] && echo ok || echo "exit=$norepo_rc out=$norepo")"
 
 # ---------------------------------------------------------------- 2. this repository
-reach="$(scan "$ROOT" "$NEW")"; reach_rc=$?
-if [ "$reach_rc" -eq 0 ] && printf '%s\n' "$reach" | grep -q -e '^PATH payload/skills/bigger-is-better/SKILL\.md$'; then
-  check "the scan reaches this repository: it finds the skill under the new name" ok
+# One read of the tree for both names, since the read is the cost and this runs before every push.
+# The new name's hits show the read reached the tree; the old name's are then taken from the same
+# output. A line hit kept only because its path holds the old name is a hit that path gives anyway.
+both="$(scan "$ROOT" "($NEW|$OLD)")"; both_rc=$?
+if [ "$both_rc" -eq 0 ] && printf '%s\n' "$both" | grep -q -e '^PATH payload/skills/bigger-is-better/SKILL\.md$' \
+  && printf '%s\n' "$both" | grep -q -e '^payload/skills/bigger-is-better/SKILL\.md:[0-9]*:name: bigger-is-better$'; then
+  check "the scan reaches this repository: it finds the skill under the new name, by path and by line" ok
 else
-  check "the scan reaches this repository: it finds the skill under the new name" "exit=$reach_rc and no path payload/skills/bigger-is-better/SKILL.md among $(printf '%s\n' "$reach" | grep -c .) hits"
+  check "the scan reaches this repository: it finds the skill under the new name, by path and by line" "exit=$both_rc and the skill's path or its name line is not among $(printf '%s\n' "$both" | grep -c .) hits"
 fi
 
-hits="$(scan "$ROOT" "$OLD")"; hits_rc=$?
-if [ "$hits_rc" -ne 0 ]; then
-  check "the tree was read for the old name" "exit=$hits_rc out=$hits"
+if [ "$both_rc" -ne 0 ]; then
+  check "the tree was read for the old name" "exit=$both_rc out=$both"
 else
   check "the tree was read for the old name" ok
+  hits="$(printf '%s\n' "$both" | grep -i -E -e "$OLD")"
   judge "$hits" "$ALLOWED"
   bad_lines="$(printf '%s' "$BAD" | grep -v -e '^PATH ' | grep -c .)"
   bad_paths="$(printf '%s' "$BAD" | grep -c -e '^PATH ')"
   # The whole list is printed, one hit to a line, so one run names every place still to rename.
-  if [ "$bad_lines" -eq 0 ]; then check "no tracked line holds the old name outside the allowed lines" ok
-  else check "no tracked line holds the old name outside the allowed lines" "$bad_lines lines:"; printf '%s' "$BAD" | grep -v -e '^PATH ' | cut -c 1-220; fi
-  if [ "$bad_paths" -eq 0 ]; then check "no tracked path holds the old name" ok
-  else check "no tracked path holds the old name" "$bad_paths paths:"; printf '%s' "$BAD" | grep -e '^PATH '; fi
+  if [ "$bad_lines" -eq 0 ]; then check "no line holds the old name outside the allowed lines" ok
+  else check "no line holds the old name outside the allowed lines" "$bad_lines lines:"; printf '%s' "$BAD" | grep -v -e '^PATH ' | cut -c 1-220; fi
+  if [ "$bad_paths" -eq 0 ]; then check "no path holds the old name" ok
+  else check "no path holds the old name" "$bad_paths paths:"; printf '%s' "$BAD" | grep -e '^PATH '; fi
   unused=""; n=0
   while IFS=$'\t' read -r glob frag why; do
     [ -n "$glob" ] || continue
