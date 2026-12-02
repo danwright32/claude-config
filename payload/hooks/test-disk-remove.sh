@@ -997,9 +997,9 @@ ln -s "$holder" "$STATE/remove.lock"
 run --plan "$H/plan"
 check "while another live run holds the lock it exits 75" "$(eq "$RC" 75)"
 check "and removed nothing" "$(there "$H/w/l1")"
-# A holder this shell may not signal: kill -0 is refused for it exactly as it fails for one that has
-# gone, and the lock was taken over from it (claude-config#3601). Pid 1 is running on every machine
-# and belongs to another account.
+# A holder this shell may not signal keeps its lock: a refused kill -0 does not show that the
+# process has gone (claude-config#3601). Pid 1 is running on every machine and belongs to another
+# account.
 if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED a disk-remove lock held by a process this shell may not signal: this account may signal pid 1"
 else

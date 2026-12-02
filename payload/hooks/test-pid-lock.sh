@@ -2,14 +2,10 @@
 # Tests for lib/pid-lock.sh: the lock several processes take in turn, and the one reading of a pid
 # that every lock, claim and watcher check here shares (claude-config#3601).
 #
-# kill -0 exits 1 for a process this shell may not signal exactly as for one that has gone, and
-# the lock helpers read that 1 alone, so a LIVE holder they could not signal read as dead and its
-# lock was taken: another account's process, or any process at all under a sandbox that refuses
-# signals. Measured on 2026-11-26 on the personal MacBook (one sample each, the Mac otherwise
-# idle): under sandbox-exec with signals denied, kill -0 of this shell's own running child and of
-# pid 1 both said "Operation not permitted" and exited 1, ps was refused (exit 126), and kill -0 of
-# a pid nobody holds still said "No such process". So "gone" is said only on those words, and every
-# other failure is "could not tell", which never takes a lock.
+# kill -0 exits 1 for a process this shell may not signal exactly as for one that has gone, so its
+# exit code alone settles nothing: another account's process, and any process under a sandbox that
+# refuses signals, is running and answers 1. A process has gone only when kill -0 says "No such
+# process". Every other failure is "could not tell", which never takes a lock.
 #
 # Every lock here is a throwaway file in this suite's own folder. No wait is real: each take is
 # asked with a deadline of 0 seconds, which is one look and an answer (L524), and asked twice, as
