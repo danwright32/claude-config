@@ -3553,7 +3553,9 @@ again once the Mac was quiet. The choices:
   run's: the lock is made by hard linking a file that already holds its taker's number, so no run
   is ever between making it and writing into it, and an empty one is what a crash that lost the
   file's contents leaves. It is taken over under the break lock, its size asked of the file system
-  and never read. A lock holding something that is no number was not written by a run either, but
+  and never read, and its kind and size asked in one look (`find -maxdepth 0 -type f -size 0c`):
+  asked as two, a lock let go between them read as empty, and the lock the next run took was the
+  one removed. A lock holding something that is no number was not written by a run either, but
   by whom is not known, so it is kept and said, with the command that removes it. A give up is notified
   only once it is on the record, so a lock that stays held cannot turn one give up into a
   notification on every receive. The receive then says the give up could not be recorded, what

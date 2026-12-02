@@ -785,6 +785,60 @@ st14i="$(rr_status SYNC_HOOK_RECORD_LOCK_WAIT=1)"
 check "#3601 status says of an empty record lock that no run holds it and the next write takes it over, never that a run waited" \
   "line_has \"\$st14i\" '.hook-tests-rerun-record.lock' 'the next write of the record takes it over' && ! line_has \"\$st14i\" 'this run waited' && [ -e '$RR_RLOCK' ]" "$st14i"
 
+# The takeover of an empty lock must remove no lock a run holds, whatever other runs do between its
+# steps. Another run can do two things to this lock: let go of one it holds, and take one that is
+# not there, which then appears already holding a number. Neither can be done to an empty lock. So
+# the takeover is run from a lock a run holds, with one of those moves made, or not, before each of
+# its first seven steps, in every combination, and its own rm is watched: what it removes must be
+# empty at that moment.
+rr14_fn="$(sed -n '/^hook_lock_is_empty_file(){/,/^}/p; /^hook_record_lock_drop_empty(){/,/^}/p' "$SCRIPT")"
+rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2 = held|empty -> "bad" for each lock removed while it held a number
+  (
+    L="$RRT/sched.lock"; HOOK_RECORD_LOCK="$L"
+    command rm -rf "$L" "$L.break"
+    case "$2" in held) printf '%s\n' "$$" > "$L" ;; empty) : > "$L" ;; esac
+    eval "$rr14_fn"
+    rm(){ if [ -s "$L" ]; then echo bad; fi; command rm "$@"; }
+    n=0; sched="$1"; depth="$BASH_SUBSHELL"; was_cmd=""; was_fn=""
+    rr14_move(){
+      local fn="${FUNCNAME[1]:-}" entry=0
+      # Entering a function fires once more for the call that entered it, which is no step of its own.
+      [ "$BASH_COMMAND" != "$was_cmd" ] || [ "$fn" = "$was_fn" ] || entry=1
+      was_cmd="$BASH_COMMAND"; was_fn="$fn"
+      [ "$entry" -eq 0 ] || return 0
+      case "$fn" in hook_record_lock_drop_empty|hook_lock_is_empty_file) ;; *) return 0 ;; esac
+      # A step inside a command substitution is part of the step that holds it.
+      [ "$BASH_SUBSHELL" = "$depth" ] || return 0
+      n=$(( n + 1 ))
+      [ "$n" -le 7 ] && [ $(( (sched >> (n - 1)) & 1 )) -eq 1 ] || return 0
+      if [ -s "$L" ]; then command rm -f "$L"; echo let-go >> "$RRT/sched.moves"
+      elif [ ! -e "$L" ]; then printf '%s\n' "$$" > "$L"; echo taken >> "$RRT/sched.moves"; fi
+    }
+    set -T
+    trap rr14_move DEBUG
+    hook_record_lock_drop_empty
+    trap - DEBUG
+  )
+}
+rr14_drop_sched 0 empty; rr14_e0="$(ls "$RRT/sched.lock" 2>&1)"
+# With every move asked, a run may take the lock once the empty one is out of the way.
+rr14_drop_sched 127 empty; rr14_e127=gone
+if [ -e "$RRT/sched.lock" ]; then rr14_e127=still-empty; [ ! -s "$RRT/sched.lock" ] || rr14_e127=taken-since; fi
+check "(fixture) the takeover read from claude-sync removes an empty lock, with no move and with a move asked before every step" \
+  "line_has \"\$rr14_fn\" 'hook_record_lock_drop_empty(){' && line_has \"\$rr14_e0\" 'No such file' && [ '$rr14_e127' != still-empty ]" \
+  "$rr14_e0
+$rr14_e127"
+rr14_bad=""; rr14_s=0
+while [ "$rr14_s" -lt 128 ]; do
+  [ -z "$(rr14_drop_sched "$rr14_s" held)" ] || rr14_bad="$rr14_bad $rr14_s"
+  rr14_s=$(( rr14_s + 1 ))
+done
+check "(fixture) the schedules made both moves between the takeover's steps" \
+  "grep -q let-go '$RRT/sched.moves' && grep -q taken '$RRT/sched.moves'" "$(sort "$RRT/sched.moves" 2>&1 | uniq -c)"
+check "#3601 the takeover of an empty record lock removes no lock a run holds, whatever other runs do between its steps" \
+  "[ -z '$rr14_bad' ]" "schedules (the moves as a bit mask) in which a lock holding a number was removed:$rr14_bad"
+rm -rf "$RRT/sched.lock" "$RRT/sched.lock.break" "$RRT/sched.moves"
+
 # A holder that could not be read keeps the lock: pid 1 with ps refused, as in case 13.
 if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED the record lock whose holder could not be read: this account may signal pid 1, so no unread holder could be made"
