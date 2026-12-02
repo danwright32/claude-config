@@ -425,8 +425,10 @@ test('adding an account to a set of accounts copies it, so a set read and kept e
 // Accounts hidden on this Mac (#4052)
 
 test("the hidden accounts file is this Mac's own: in its state folder, never in the mods tree the sync carries (R63)", () => {
-  expect(hiddenPath('/Users/x')).toBe('/Users/x/.claude/state/account-room/hidden-accounts.json')
-  expect(hiddenPath('/Users/x').startsWith(nicknamesPath('/Users/x').slice(0, nicknamesPath('/Users/x').lastIndexOf('/') + 1))).toBe(false)
+  expect(hiddenPath('HOME')).toBe('HOME/.claude/state/account-room/hidden-accounts.json')
+  const mods = nicknamesPath('HOME').slice(0, nicknamesPath('HOME').lastIndexOf('/') + 1)
+  expect(mods).toBe('HOME/.claude/mods/')
+  expect(hiddenPath('HOME').startsWith(mods)).toBe(false)
 })
 
 test('the hidden accounts file reads as the set of keys it lists, and an empty list hides nothing', () => {

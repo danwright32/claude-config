@@ -313,9 +313,8 @@ export type Hidden = ReadonlySet<string>
 
 /**
  * Whether a surface on this Mac shows an account: every account but a hidden one, and a hidden one
- * all the same while it is the account in use. This is the one judgment of it. A board's rows and
- * reset times go through `shownOn`, which asks here, and the account room card asks here for each
- * account it could suggest. Only the Settings window, which lists every account, does not ask.
+ * all the same while it is the account in use. This is the one judgment of it: `shownOn` asks here
+ * for a board, and the account room card asks here for each account it could suggest.
  */
 export const isShown = (key: string, inUse: boolean, hidden: Hidden): boolean => inUse || !hidden.has(key)
 
