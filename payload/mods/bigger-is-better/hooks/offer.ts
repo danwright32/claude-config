@@ -123,8 +123,8 @@ export const OFFER_DESCRIPTION =
 
 // What a new offer must satisfy: the checks of the format it will be stored under, and that each
 // of its texts would reach Dan as written on the screen of the day. A phase that tightens a rule
-// adds a format module and points this at it, and leaves the module of a format already stored
-// as it is.
+// adds a format, as docs/mods-design.md ("How a later part is added") lists, and leaves the module
+// of a format already stored as it is.
 const read = (input: unknown) => readOffer1(input, text => shownFault(text))
 
 const refusal = (problems: readonly string[]): string =>
@@ -214,9 +214,10 @@ const DESCRIPTION_COLUMNS = 75
 /**
  * The rows a picker takes as the dialog draws it, and how many of them a window of WINDOW_ROWS
  * leaves above its top edge. The dialog cuts from the top: the chip and the question's first
- * rows go, with a count of them above the row of keys, and the answers stay in view. An offer
- * of two versions holds more lines than a window of WINDOW_ROWS shows, so its picker never fits
- * whole; what is hidden first is the line of labels and the start of the version Dan asked for.
+ * rows go, with a count of them above the row of keys, and the answers stay in view. The picker
+ * of an offer of two versions never fits whole: its question's rows, its answers' rows and
+ * DIALOG_OWN_ROWS come to more than WINDOW_ROWS even where no line of the question wraps. What is
+ * hidden first is the line of labels and the start of the version Dan asked for.
  */
 export const pickerRows = (picker: Picker): { question: number; options: number; dialog: number; total: number; hidden: number } => {
   const question = rowsAt(picker.question)
@@ -307,8 +308,10 @@ const clipped = (text: string) => (text.length > CLIPPED_MAX ? `${text.slice(0, 
  * The format an offer is stored under now. A stored offer names the format that wrote it (`v`)
  * and is read by that format's module and no other, so a rule a later format adds cannot unread an
  * offer Dan already answered. A format's module is never edited once offers are stored under it:
- * a rule that changes is a new module, a reader for it in STORED_READERS, and this number moved to
- * it. tests/stored-format-1.ts holds offers as format 1 wrote them, read back under test.
+ * a rule that changes is a new format, and docs/mods-design.md ("How a later part is added") lists
+ * every change adding one takes in this file, the Stored alias and the imports from
+ * offer-format-1.ts among them. tests/stored-format-1.ts holds offers as format 1 wrote them, read
+ * back under test.
  */
 export const STORED_FORMAT = 1
 /** An offer as the store holds it, under `offer:<id>`, in the format new offers are stored under. */

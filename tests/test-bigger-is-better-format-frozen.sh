@@ -12,8 +12,9 @@
 #   - Every format module on disk is listed, so a new one cannot ship unheld.
 #   - The digest, the imports and the reader are each seen to fail in every run, on a copy changed
 #     the way the check guards against.
-# Adding a format is docs/mods-design.md, "How a later part is added": a new module, a new line in
-# FROZEN with its digest, and no change to a line already there.
+# Adding a format is docs/mods-design.md, "How a later part is added", which lists every change it
+# takes. What it takes here is a new line in FROZEN with its digest, and no change to a line
+# already there.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"

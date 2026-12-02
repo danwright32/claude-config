@@ -8080,17 +8080,42 @@ edits as little as it can of anybody else's.
 - **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
   switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
 - **A rule about what an offer may hold changes by adding a format, never by editing one.** A
-  phase that tightens a rule, adds a field or changes either list of labels does four things and
-  leaves `hooks/offer-format-1.ts` as it is. It adds `hooks/offer-format-2.ts`, a module that
-  imports nothing and carries the whole of the new format's rules, its own lists of labels
-  included. It adds that module's reader to `STORED_READERS` in `hooks/offer.ts`, under the
-  new number, beside format 1's. It points what a new offer is checked with (`read` in
-  `hooks/offer.ts`) and `STORED_FORMAT` at the new module. And it adds the new module to the
-  list in `tests/test-bigger-is-better-format-frozen.sh` with the digest of its text, in the
-  change that ships it, with a file of offers as the new format wrote them beside
-  `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from its
-  list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
-  anything but the module's own reader.
+  phase that tightens a rule, adds a field or changes either list of labels leaves
+  `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
+  new format. The list was read off the type errors of a format 2 made in a copy of the mod
+  (#4178). Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
+  where the new format's offer differs in type, for the type arguments of step 5 once its entry
+  is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
+  Nothing asks for the rest of step 3.
+  1. It adds `hooks/offer-format-2.ts`, a module that imports nothing and carries the whole of
+     the new format's rules, its own lists of labels included, with its own `readOffer2`,
+     `readStored2` and `Stored2`, whose `v` is 2.
+  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 2, and points what a new offer is checked
+     with (`read`) at `readOffer2`.
+  3. It imports from the new module, in place of format 1's, everything in `hooks/offer.ts` that
+     describes the format a new offer is taken under: the lists of labels the tool's schema
+     offers and the module exports, `ASKED` and `BIGGER`, `OFFER_ID`, `isFields`, and the types
+     `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
+     and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
+     type checks with the lists still taken from format 1, and the tool's schema goes on offering
+     format 1's labels, so nothing but this step moves them.
+  4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
+     `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
+     where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
+     `v: STORED_FORMAT` fails. `StoredReader` is written against `Stored`, so the union reaches
+     the result it allows a reader.
+  5. It adds `[2, readStored2]` to `STORED_READERS`, beside format 1's, and gives that `Map` its
+     type arguments (`new Map<number, StoredReader>`): inferred from format 1's entry alone, the
+     map refuses format 2's reader.
+  6. Where the new format narrows what a field may hold, an offer stored under format 1 is no
+     longer the current `Offer`, and the compiler names each place a stored offer reaches a
+     function taking the current one (`pickerOf`, `pickedBy`, `recommendedOf`). Each is widened
+     to the offer of every format the store can hold.
+  7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
+     the digest of its text, with a file of offers as the new format wrote them beside
+     `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from
+     its list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
+     anything but the module's own reader.
 
 Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
 2.1.334, with the engine naming the rule:
