@@ -770,6 +770,18 @@ $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
   check "#3601 and two receives meeting it notify once, about the lock" \
     "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'lock' 'claude-sync status'" "$out14c2
 $(cat "$RRT/told" 2>/dev/null)"
+  # The notification claims only what its run measured: the lock was not free for as long as the
+  # run waited. A writer that is only slow gives the same reading, so it is never said to be stuck.
+  check "#3601 and the notification says how long that run waited for the lock, never that the lock stayed held" \
+    "line_has \"\$(rr_last_told)\" 'was not free in the 1 second this run waited for it' 'If it is free again, the next pull records the give up' && ! line_has \"\$(rr_last_told)\" 'stayed held'" \
+    "$(rr_last_told)"
+  # One notification is per stuck lock, not per record: a later record owed behind the same lock
+  # is said in the receive and in status, and notifies nobody again.
+  rr_forge 900
+  out14c4="$(rr14_pull 1 PATH="$RR_BADPS")"
+  check "#3601 a later owed record behind the same held lock is said in the receive and notifies nobody again" \
+    "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$out14c4\" 'could not be recorded' '.hook-tests-rerun-record.lock'" "$out14c4
+$(cat "$RRT/told" 2>/dev/null)"
   touch -t 200001010000 "$RR_RLOCK"
   st14c="$(rr_status PATH="$RR_BADPS" SYNC_HOOK_RECORD_LOCK_WAIT=1)"
   check "#3601 status names that lock, that its holder could not be told, and the step" \
@@ -786,6 +798,32 @@ $(cat "$RRT/told" 2>/dev/null)"
   check "#3601 a record lock naming a process the shell may not signal, which ps reads as no claude-sync, is taken over" \
     "[ \"\$(rr_field gave_up_why)\" = age ] && [ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && [ ! -e '$RR_RLOCK' ]" "$out14e
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+
+  # A writer that only holds the lock longer than another receive waits. The first receive holds
+  # still inside its give up, through the seam, with the lock held; the second waits one second
+  # and is told. When the first lets go, the mark of that notification has to go with the lock,
+  # or the next lock that really sticks notifies nobody.
+  rr14_reset; rr_forge 1000; printf '1\n' > "$RRR/.hook-tests-rerun"; rr14_told="$(rr_told)"
+  rm -f "$RRT/hold" "$RRT/hold.reached" "$RRT/a.done"
+  ( rr_pull 1 PATH="$RR_BADPS" SYNC_TEST_GIVE_UP_HOLD="$RRT/hold" > "$RRT/a.out"; : > "$RRT/a.done" ) &
+  rr14_a=$!
+  hang_wait '[ -e "$RRT/hold.reached" ] || [ -e "$RRT/a.done" ]'
+  out14s="$(rr14_pull 1 PATH="$RR_BADPS")"
+  check "#3601 a receive that waited out a writer still holding the lock is told what it measured, and its mark is made" \
+    "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'was not free in the 1 second this run waited for it' && [ -d '$RR_RLOCK.told' ]" \
+    "$out14s
+$(cat "$RRT/told" 2>/dev/null)"
+  : > "$RRT/hold"
+  wait "$rr14_a"
+  check "#3601 when that writer lets the lock go, its give up is recorded and the mark goes with the lock" \
+    "[ \"\$(rr_field gave_up_why)\" = unread ] && [ ! -e '$RR_RLOCK' ] && [ ! -e '$RR_RLOCK.told' ]" \
+    "$(cat "$RRT/a.out" 2>/dev/null)
+$(ls -a "$RRR" 2>&1)"
+  rr_forge 1000; printf '1\n' > "$RR_RLOCK"; rr14_told="$(rr_told)"
+  out14s2="$(rr14_pull 1 PATH="$RR_BADPS")"
+  check "#3601 so a lock that sticks afterwards is notified, never silenced by the earlier mark" \
+    "[ \"\$(rr_told)\" = $(( rr14_told + 1 )) ] && line_has \"\$(rr_last_told)\" 'could not be recorded' 'lock'" "$out14s2
+$(cat "$RRT/told" 2>/dev/null)"
 fi
 rr14_reset
 

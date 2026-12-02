@@ -3554,9 +3554,15 @@ again once the Mac was quiet. The choices:
   notification on every receive. The receive then says the give up could not be recorded, what
   holds the lock and the step that frees it (remove it once `ps -ww -o command= -p` prints a
   command line that names no claude-sync; an error or an empty answer leaves the lock where it
-  is), and `status` says the same of any such lock older than a write waits for it. One
-  notification sends the reader to `status`; it is kept to one by a mark made with `mkdir`
-  (`.hook-tests-rerun-record.lock.told`), which the next take of the lock removes.
+  is), and `status` says the same on an owed record's line when that lock is older than a write
+  waits for it (of a record that is not owed it says nothing about the lock). One notification
+  sends the reader to `status`. It is one per stuck lock, not per record: a later record owed
+  behind the same held lock is said in the receive and in `status` and notifies nobody again. It
+  is kept to one by a mark made with `mkdir` (`.hook-tests-rerun-record.lock.told`), which the
+  next take of the lock removes, and so does the holder letting the lock go, so a mark left by a
+  receive that waited out a slow writer cannot silence the next lock that sticks. The notification
+  says what one wait measured, that the lock was not free for as long as that run waited, since a
+  writer that is only slow reads the same as a lock nothing will free.
 - **A claim that stays unread still reaches the give up** (#3601). The give up below was decided
   under the claim, so a claim whose holder could not be read never reached it: skipped and said on
   every receive, nobody told. Dan decided on 2026-12-01 ("Same give up as today's") that it gives up
