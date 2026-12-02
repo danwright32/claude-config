@@ -123,7 +123,7 @@ test('every tool that carries a file path is judged: MultiEdit, NotebookEdit and
 })
 
 // Lessons review of #991: a subagent's call carrying an empty id was marked as judged under the empty id,
-// so a main session call arriving with an empty id while it ran skipped the judgement.
+// so a main session call arriving with an empty id while it ran skipped the judgment.
 test("a subagent's call with an empty id marks nothing, so a call arriving with an empty id meanwhile is still judged", withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   let release = () => {}
@@ -6562,7 +6562,7 @@ test('#3017: beside a sibling no reader can follow, a mod registering a band, a 
 })
 
 // #3027: #3017's drawsNothing read every file in the folders inside a mod's hooks folder on every
-// judgement of a hook .ts change, used or not. They are read only when the judgement needs them (a
+// judgment of a hook .ts change, used or not. They are read only when the judgment needs them (a
 // sibling no reader can follow), once per mod for the call; a comment only edit, or any edit in a mod
 // read whole, reads none of them.
 test('#3027: the folders inside a mod hooks folder are read only when the draws nothing check needs them, once per mod for the call', withKit, async ($, on) => {
