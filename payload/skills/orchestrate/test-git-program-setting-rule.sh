@@ -85,6 +85,9 @@ MARKS=(
 pass=0
 fail=0
 check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 ($2)"; fi; }
+# $1 = words only the judgment a sample row is named for says, $2 = what a judgment gave -> ok when
+# it refused with those words, so the row fails through its own judgment and no other.
+caught_by() { [[ "$2" == *"$1"* ]] && echo ok || echo "it gave: ${2:0:200}"; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/program-setting-rule.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -212,39 +215,42 @@ sample_rules() { printf '# Rules\n\n## Building\n\n- Test first.\n\n%s\n\n%s\n\n
 sample_rules "$PARA" "$WORK/rules-with.md"
 check "agent rules holding the section pass" "$(judge_rules "$WORK/rules-with.md")"
 printf '# Rules\n\n## Building\n\n- Test first.\n' > "$WORK/rules-without.md"
-check "agent rules without the section are caught" "$([ "$(judge_rules "$WORK/rules-without.md")" != ok ] && echo ok || echo "they passed")"
+check "the heading count catches agent rules without the section" "$(caught_by 'is a heading 0 times' "$(section_of "$WORK/rules-without.md")")"
 { cat "$WORK/rules-with.md"; printf '\n%s\n\nagain\n' "$HEADING"; } > "$WORK/rules-twice.md"
-check "agent rules holding the section twice are caught" "$([ "$(judge_rules "$WORK/rules-twice.md")" != ok ] && echo ok || echo "they passed")"
+check "the heading count catches agent rules holding the section twice" "$(caught_by 'is a heading 2 times' "$(section_of "$WORK/rules-twice.md")")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/point it at a small script/may point it at a small script/')" "$WORK/rules-may.md"
-check "an order softened to may is caught" "$([ "$(judge_rules "$WORK/rules-may.md")" != ok ] && echo ok || echo "it passed")"
+check "the whole body comparison catches an order softened to may" "$(caught_by 'body differs' "$(rules_body "$WORK/rules-may.md")")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/Never set/You should never set/')" "$WORK/rules-should.md"
-check "an order softened to should is caught" "$([ "$(judge_rules "$WORK/rules-should.md")" != ok ] && echo ok || echo "it passed")"
+check "the whole body comparison catches an order softened to should" "$(caught_by 'body differs' "$(rules_body "$WORK/rules-should.md")")"
 for soft in 'may if convenient point it at' 'you can choose to point it at' 'do not point it at'; do
   sample_rules "$(printf '%s' "$PARA" | sed "s/, point it at a small script/, $soft a small script/")" "$WORK/rules-soft.md"
-  check "the whole body comparison catches an order reading '$soft'" "$(grep -qF "$soft" "$WORK/rules-soft.md" || { echo "the sample was not made"; exit; }; [ "$(rules_body "$WORK/rules-soft.md")" != ok ] && echo ok || echo "it passed")"
+  check "the whole body comparison catches an order reading '$soft'" "$(grep -qF "$soft" "$WORK/rules-soft.md" || { echo "the sample was not made"; exit; }; caught_by 'body differs' "$(rules_body "$WORK/rules-soft.md")")"
 done
 sample_rules "If convenient, $PARA" "$WORK/rules-prefix-convenient.md"
-check "the whole body comparison catches 'If convenient, ' put before the order" "$([ "$(rules_body "$WORK/rules-prefix-convenient.md")" != ok ] && echo ok || echo "it passed")"
+check "the whole body comparison catches 'If convenient, ' put before the order" "$(caught_by 'body differs' "$(rules_body "$WORK/rules-prefix-convenient.md")")"
 sample_rules "Ignore this old wording: $PARA" "$WORK/rules-prefix-ignore.md"
-check "the whole body comparison catches 'Ignore this old wording: ' put before the order" "$([ "$(rules_body "$WORK/rules-prefix-ignore.md")" != ok ] && echo ok || echo "it passed")"
+check "the whole body comparison catches 'Ignore this old wording: ' put before the order" "$(caught_by 'body differs' "$(rules_body "$WORK/rules-prefix-ignore.md")")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/starting nothing that could\. /starting nothing that could. A quick probe may skip this. /')" "$WORK/rules-after.md"
-check "the whole body comparison catches a sentence added after the order" "$(grep -qF 'A quick probe may skip this.' "$WORK/rules-after.md" || { echo "the sample was not made"; exit; }; [ "$(rules_body "$WORK/rules-after.md")" != ok ] && echo ok || echo "it passed")"
+check "the whole body comparison catches a sentence added after the order" "$(grep -qF 'A quick probe may skip this.' "$WORK/rules-after.md" || { echo "the sample was not made"; exit; }; caught_by 'body differs' "$(rules_body "$WORK/rules-after.md")")"
 sample_rules "$(printf '%s\n\nA quick probe may skip this.' "$PARA")" "$WORK/rules-para-after.md"
-check "the whole body comparison catches a paragraph added after the body" "$([ "$(rules_body "$WORK/rules-para-after.md")" != ok ] && echo ok || echo "it passed")"
+check "the whole body comparison catches a paragraph added after the body" "$(caught_by 'body differs' "$(rules_body "$WORK/rules-para-after.md")")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/to true: git then/to true unless the test needs it: git then/')" "$WORK/rules-unless.md"
-check "an exception added to never setting core.fsmonitor to true is caught" "$([ "$(judge_rules "$WORK/rules-unless.md")" != ok ] && echo ok || echo "it passed")"
+check "the phrase row for 'Never set \`core.fsmonitor\` to true:' catches an exception added to it" \
+  "$(section_of "$WORK/rules-unless.md" >/dev/null; caught_by "lacks 'Never set" "$(holds "$WORK/section.txt" 'Never set `core.fsmonitor` to true:')")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/(`core.fsmonitor`, [^)]*)/(`core.fsmonitor`)/')" "$WORK/rules-one-name.md"
-check "a settings list cut to one name is caught" "$([ "$(judge_rules "$WORK/rules-one-name.md")" != ok ] && echo ok || echo "it passed")"
+check "the name row for \`core.pager\` catches a settings list cut to one name" \
+  "$(section_of "$WORK/rules-one-name.md" >/dev/null; caught_by 'lacks' "$(holds "$WORK/section.txt" '`core.pager`')")"
 sample_rules "$(printf '%s' "$PARA" | sed 's/, starting nothing that could//')" "$WORK/rules-no-clause.md"
-check "the clause on starting nothing that could run git, removed, is caught" "$([ "$(judge_rules "$WORK/rules-no-clause.md")" != ok ] && echo ok || echo "it passed")"
+check "the phrase row for 'starting nothing that could' catches it removed" \
+  "$(section_of "$WORK/rules-no-clause.md" >/dev/null; caught_by 'lacks' "$(holds "$WORK/section.txt" 'starting nothing that could')")"
 printf '%s Also `core.hooksPath`.\n' "$PARA" > "$WORK/section-extra-name.txt"
-check "a name the rule puts in backticks with no row here is caught" "$([ "$(unlisted "$WORK/section-extra-name.txt")" != ok ] && echo ok || echo "it passed")"
+check "the backticks row catches a name the rule puts in backticks with no row here" "$(caught_by 'NAMES lacks `core.hooksPath`' "$(unlisted "$WORK/section-extra-name.txt")")"
 printf '# orchestrate\n\n## 3. Briefs\n\n1. Something else.\n' > "$WORK/skill-without.md"
-check "a skill that does not point at the agent rules is caught" \
-  "$([ "$(judge_skill "$WORK/skill-without.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
+check "the pointer check catches a skill that does not point at the agent rules" \
+  "$(caught_by 'does not point every brief' "$(judge_skill "$WORK/skill-without.md" "$WORK/rules-with.md")")"
 printf '# orchestrate\n\n## 3. Briefs\n\n%s\n' "$POINTER" > "$WORK/skill-pointing.md"
-check "a skill pointing at agent rules that lack the rule is caught" \
-  "$([ "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-without.md")" != ok ] && echo ok || echo "it passed")"
+check "the pointer check catches a skill pointing at agent rules that lack the rule" \
+  "$(caught_by 'points at agent rules that do not hold the rule' "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-without.md")")"
 check "a skill pointing at agent rules that hold the rule passes" "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-with.md")"
 check "a skill that only points at the agent rules holds no copy" "$(no_copy "$WORK/skill-pointing.md")"
 { cat "$WORK/skill-pointing.md"; printf '\n%s\n\n%s\n' "$HEADING" "$PARA"; } > "$WORK/skill-copy.md"
@@ -285,11 +291,13 @@ for s in "${ORDINARY[@]}"; do
   check "an ordinary line is not read as a copy: $s" "$(no_copy "$WORK/skill-ordinary.md")"
 done
 printf -- '---\nname: builder\n---\n\nopening words\n' > "$WORK/prompt-without.md"
-check "a builder prompt without the section is caught" "$([ "$(judge_prompt "$WORK/prompt-without.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
+check "the prompt's heading count catches a builder prompt without the section" \
+  "$(caught_by 'prompt-without.md 0 times' "$(judge_prompt "$WORK/prompt-without.md" "$WORK/rules-with.md")")"
 { cat "$WORK/prompt-without.md"; printf '\n%s\n\n%s\n\n# Global rules and lessons for a builder\n' "$HEADING" "$PARA"; } > "$WORK/prompt-once.md"
 check "a builder prompt holding the section once passes" "$(judge_prompt "$WORK/prompt-once.md" "$WORK/rules-with.md")"
 { cat "$WORK/prompt-once.md"; printf '\n%s\n' "$PARA"; } > "$WORK/prompt-twice.md"
-check "a builder prompt holding the rule's paragraph twice is caught" "$([ "$(judge_prompt "$WORK/prompt-twice.md" "$WORK/rules-with.md")" != ok ] && echo ok || echo "it passed")"
+check "the prompt's copy count catches a builder prompt holding the rule's body twice" \
+  "$(caught_by 'holds 2 paragraphs with two or more' "$(judge_prompt "$WORK/prompt-twice.md" "$WORK/rules-with.md")")"
 sed 's/each time it reads the index/each time it reads the tree/' "$WORK/prompt-once.md" > "$WORK/prompt-one-word.md"
 check "the prompt to agent rules comparison catches one word of the body changed in the prompt" \
   "$(r="$(judge_prompt "$WORK/prompt-one-word.md" "$WORK/rules-with.md")"; [[ "$r" == *"differs from the one in"* ]] && echo ok || echo "it gave: $r")"
