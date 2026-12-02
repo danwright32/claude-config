@@ -86,9 +86,28 @@ export type StepsWaiting = { turnId: string; step: number }
 export type StepsCard = {
   heading: string
   steps: StepsStep[]
-  /** Read from an earlier session and not yet re-checked by Claude in this one. */
+  /**
+   * Held, not shown: read from an earlier session and not yet re-checked by Claude in this one, or
+   * pinned by this session while Dan is away or asleep (`isPinnedAway` says which).
+   */
   isCarried?: boolean
+  /**
+   * With `isCarried`: this session pinned the card through the steps tool while scope modes held
+   * it, which it does while Dan is away and while he is asleep, so it is held for him and not for a
+   * check (#3817). The one record that this session has checked and pinned the steps it holds;
+   * written by the steps tool's call alone, and never kept in the store, so the next session starts
+   * with them unchecked.
+   */
+  isPinnedAway?: boolean
 }
+
+/**
+ * Why a held card is held, said to a mod whose added step was not shown for it (#3817): 'unchecked'
+ * for steps carried from an earlier session that nobody has checked in this one, 'away' for a card
+ * this session pinned while Dan was away or asleep. A caller tells the two apart by this value,
+ * never by the words of `reason`.
+ */
+export type ManualStepsHeld = 'unchecked' | 'away'
 
 /**
  * That Claude's verdict (steps_done) finished the last open step of a card, so the card went
@@ -131,15 +150,17 @@ export type ManualSteps = {
    * Adds one step to this project's card: at the end of the card pinned now, under its heading, or a
    * card of its own under `heading` when none is. A step already on the card unfinished, by its title,
    * is not added again. Shown as a new card is, never held while Dan is away: the caller decides when
-   * to add. `isShown` false says why: nobody at the prompt, the card carried from an earlier session
-   * and held, or the card could not be drawn. A step with no link or location throws, naming it.
+   * to add. `isShown` false says why in `reason`: nobody at the prompt, the card already held, or
+   * the card could not be drawn. A step added to a held card stays held with it, and `held` then
+   * says which hold it is. A step with no link or location throws, naming it.
    */
-  add: (input: { heading: string; step: ManualStepsAdded }) => Promise<{ isShown: boolean; reason?: string }>
+  add: (input: { heading: string; step: ManualStepsAdded }) => Promise<{ isShown: boolean; reason?: string; held?: ManualStepsHeld }>
   /** Finishes the unfinished step titled `title` as checked, whichever step is open; false when there is none. */
   finish: (input: { title: string }) => Promise<{ isFinished: boolean }>
   /**
    * Takes the unfinished step titled `title` off as withdrawn (#3770), drawn "taken off, not done",
-   * never as done; the card goes when nothing is left on it. False when there is none.
+   * never as done; the card goes when nothing is left on it. A step for this session alone on a
+   * held card, which is drawn nowhere, leaves the card outright (#3817). False when there is none.
    */
   withdraw: (input: { title: string }) => Promise<{ isWithdrawn: boolean }>
 }
