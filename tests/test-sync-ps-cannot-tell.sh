@@ -426,12 +426,25 @@ else
   check "#3601 a sync lock from this Mac whose run may not be signalled is not broken" \
     "[ \"\$(cat '$SL/pid' 2>/dev/null)\" = 1 ]" "$out_sl"
   check "#3601 and the refusal says whether that run is still running could not be told, and why" \
-    "line_has \"\$out_sl\" 'still holds' 'Whether process 1 is still running could not be told' 'kill -0 1 was refused' 'not the same as it having gone'" "$out_sl"
+    "line_has \"\$out_sl\" \"$SL is held by process 1\" 'whether that process is still running could not be told' 'kill -0 1 was refused' 'not the same as it having gone'" "$out_sl"
+  check "#3601 and it never says another run is running, which nothing measured" \
+    "! line_has \"\$out_sl\" 'already running'" "$out_sl"
+  # The sync lock from this Mac has no age rule, so the step that frees it is the one a person takes,
+  # in the words the hold, reservations and disk-remove refusals use for theirs.
+  check "#3601 and it names the step that frees the lock" \
+    "line_has \"\$out_sl\" \"Remove $SL once ps -p 1 shows no claude-sync run there\"" "$out_sl"
+  # A pull waits its turn and gives up at its own deadline: the same holder, the same words.
+  out_sp="$(env CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 SYNC_HOSTNAME=fixturehost \
+    SYNC_PULL_LOCK_WAIT=0 SYNC_POLL_INTERVAL=0.05 bash "$SCRIPT" pull 2>&1 || true)"
+  check "#3601 a pull that waited on that lock says the same, never that it waited for the run to finish" \
+    "line_has \"\$out_sp\" \"$SL is held by process 1\" 'could not be told' \"Remove $SL once ps -p 1 shows no claude-sync run there\" && ! line_has \"\$out_sp\" 'to finish, and it still holds'" "$out_sp"
   # From elsewhere the pid means nothing here, and the age rule is what recovers it, unchanged.
   sync_lock_as 1 elsewherehost
   out_se="$(send_once)"
   check "#3601 a fresh lock from another Mac whose pid could not be tested is not broken either" \
     "[ \"\$(cat '$SL/pid' 2>/dev/null)\" = 1 ]" "$out_se"
+  check "#3601 and its refusal names that Mac and the age at which this Mac breaks it" \
+    "line_has \"\$out_se\" 'taken on elsewherehost' 'older than 3600 seconds' 'SYNC_LOCK_MAX_AGE'" "$out_se"
   sync_lock_as 1 elsewherehost; touch -t 202001010000 "$SL/pid"
   out_so="$(send_once SYNC_LOCK_MAX_AGE=60)"
   check "#3601 (recovery) and one older than SYNC_LOCK_MAX_AGE is broken by the age rule, as before" \

@@ -866,9 +866,19 @@ have_git(){ [ "${SYNC_NO_GIT:-0}" != "1" ]; }
 # A pid file holding no pid at all names no run, and is broken as it always was: only a number the
 # shell could not test is could not tell.
 lock_owner_alive(){ case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; pid_running "$1"; }
-# What a refusal says of a run whose pid could not be tested, appended to the refusal's own words.
-lock_owner_unread_words(){   # $1 = the pid
-  printf ' Whether process %s is still running could not be told: kill -0 %s was refused rather than answered, so the lock was left with it. That is not the same as it having gone; a lock from this Mac is never broken on a test that could not be made, and one from elsewhere is broken once it is older than %ss (SYNC_LOCK_MAX_AGE).' "$1" "$1" "${SYNC_LOCK_MAX_AGE:-3600}"
+# The whole refusal of a run that met a lock whose pid could not be tested. It has its own opening,
+# since lock_busy_words says a run is running, which that test did not show. From this Mac the lock
+# has no age rule, so it names the step a person takes to free it.
+lock_unread_refusal(){   # $1 = the pid  $2 = the host the lock records  $3 = seconds waited, for a patient run
+  local p="$1" host="${2:-}" waited="" ending
+  [ -n "${3:-}" ] && waited=" after waiting $(wait_in_words "$3") (SYNC_PULL_LOCK_WAIT)"
+  if [ -n "$host" ] && [ "$host" != "$(sync_hostname)" ]; then
+    ending="That lock was taken on $host, where this Mac cannot see its process, so this Mac breaks it once it is older than ${SYNC_LOCK_MAX_AGE:-3600} seconds (SYNC_LOCK_MAX_AGE)."
+  else
+    ending="A sync lock taken on this Mac is never broken on a test that could not be made. Remove $SYNC_LOCK once ps -p $p shows no claude-sync run there, then run this again."
+  fi
+  printf '%s is held by process %s, and whether that process is still running could not be told (kill -0 %s was refused rather than answered), which is not the same as it having gone, so this %s stopped%s without changing anything. %s' \
+    "$SYNC_LOCK" "$p" "$p" "${cmd:-run}" "$waited" "$ending"
 }
 
 # The identity every git command that can WRITE a commit runs under, including the rebase inside
@@ -1064,13 +1074,15 @@ acquire_lock(){
     local _lg_waited
     _lg_waited="$(( $(date +%s) - lock_t0 ))"
     drop_lock_place
-    if [ -z "$LOCK_REFUSAL" ] && [ "$patient" = 1 ]; then
-      LOCK_REFUSAL="waited $(wait_in_words "$_lg_waited") for $(lock_holder_words "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)") to finish, and it still holds $SYNC_LOCK, so this ${cmd:-run} stopped at its deadline (SYNC_PULL_LOCK_WAIT=${max}s) without changing anything. Run 'claude-sync status' to see where things stand, and run it again once that has finished."
-    fi
     # A holder whose pid could not be tested is said to be that, never said to be running (L11).
     if [ -n "${unread_pid:-}" ]; then
-      [ -n "$LOCK_REFUSAL" ] || LOCK_REFUSAL="$(lock_busy_words)"
-      LOCK_REFUSAL="$LOCK_REFUSAL$(lock_owner_unread_words "$unread_pid")"
+      if [ "$patient" = 1 ]; then
+        LOCK_REFUSAL="$(lock_unread_refusal "$unread_pid" "$lock_host" "$_lg_waited")"
+      else
+        LOCK_REFUSAL="$(lock_unread_refusal "$unread_pid" "$lock_host")"
+      fi
+    elif [ -z "$LOCK_REFUSAL" ] && [ "$patient" = 1 ]; then
+      LOCK_REFUSAL="waited $(wait_in_words "$_lg_waited") for $(lock_holder_words "$(cat "$SYNC_LOCK/pid" 2>/dev/null || true)") to finish, and it still holds $SYNC_LOCK, so this ${cmd:-run} stopped at its deadline (SYNC_PULL_LOCK_WAIT=${max}s) without changing anything. Run 'claude-sync status' to see where things stand, and run it again once that has finished."
     fi
     # 0, and the caller returns 1: it is called as the last part of an && list, where a failing
     # status inside the braces would end the whole script under set -e before with_lock could speak.
@@ -1391,8 +1403,8 @@ retired_since_words(){   # " on <date>" from the record, or nothing when it hold
   return 0
 }
 
-# The refusal of a run that met a held lock and was not one waiting its turn, in one wording for
-# with_lock and for acquire_lock, which adds to it when the holder could not be read (#3601).
+# The refusal of a run that met a lock held by a live run and was not one waiting its turn. A holder
+# that could not be read gets lock_unread_refusal instead.
 lock_busy_words(){
   printf "another claude-sync run is already running and still holds %s, so this one stopped instead of working on the same files at the same time. Nothing was changed. Run 'claude-sync status' to see where things stand." "$SYNC_LOCK"
 }
