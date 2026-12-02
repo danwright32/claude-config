@@ -6574,10 +6574,21 @@ goes on being recorded exactly as before, and the other Mac is not told.
   only reads it (`parseHidden`), and nothing reads or writes it when a reading is recorded.
 - **One judgment of what a surface shows.** `isShown` in `hooks/board.ts`: every account but a
   hidden one, and a hidden one all the same while it is the account in use. `shownOn(board,
-  hidden)` gives a board as a surface draws it, the rows of the shown accounts and the reset times
-  of those accounts alone, so the one reset time and a tile's rows and count (`tile`) are what
-  they would be if the other accounts did not exist. board.json is unchanged and still holds every
-  account, which is what a Settings window lists.
+  hidden)` gives a board as a surface draws it, the board without the rows and the reset times of
+  the accounts out of sight, so the one reset time and a tile's rows and count (`tile`) are what
+  they would be if those accounts did not exist. board.json is unchanged and still holds every
+  account, which is what the Settings window lists.
+- **Two places, held together.** Dan chose, by picker on 2026-12-01, that the app applies the
+  hidden accounts itself so its list follows a switch at once, over the helper writing an already
+  filtered board with a lag. So the rule lives twice: here, and in Swift in the app's
+  `AccountLimitsCore/HiddenAccounts.swift`. `tests/shown-cases.ts` holds the two to each other. It
+  is written by `node tools/account-limits-board.ts shown-cases` from the helper's own boards
+  (every set of hidden accounts over a board of three accounts at a limit and one with room, with
+  each account in use in turn and none) and holds the hidden accounts file as it is written and
+  read. The mod's board test and the app's `HiddenAccountsTests` both read it, and
+  `tests/test-account-limits-board.sh` fails when the committed copy is not what `shownOn` answers
+  now. It is a module, one line of code and then JSON, because the mod's test runner loads code
+  only.
 - **The card.** The accounts the card could suggest go through `isShown` first, so a hidden
   account is never named on it: not as the account with room, not as the soonest reset, not as
   unread. A hidden accounts file that cannot be read is said once in the transcript and no account

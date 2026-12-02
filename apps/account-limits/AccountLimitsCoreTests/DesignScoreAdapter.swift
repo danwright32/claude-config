@@ -15,13 +15,18 @@ import SwiftUI
 enum FrameBuild: Equatable {
   /// The full list under the menu bar item, from this fixture scenario.
   case list(scenario: String, theme: Theme)
+  /// The Settings window alone, in dark and in light, from this fixture scenario.
+  case settings(scenario: String)
   case notBuilt(what: String, issue: Int)
   /// No picture of the build is drawn, because an exception in the design file skips this whole
   /// frame's picture. Its decisions are still checked.
   case pictureExcepted
 
   var isBuilt: Bool {
-    if case .list = self { true } else { false }
+    switch self {
+    case .list, .settings: true
+    case .notBuilt, .pictureExcepted: false
+    }
   }
 }
 
@@ -31,7 +36,8 @@ let designFrameBuilds: [String: FrameBuild] = {
   for frame in listFrames { all[frame.id] = .list(scenario: frame.scenario, theme: frame.id == "f6" ? .light : .dark) }
   for id in ["f1", "f2", "f3", "f4", "f18"] { all[id] = .notBuilt(what: "the desktop widget's tiles", issue: tilesIssue) }
   all["f14"] = .notBuilt(what: "Go live under way and its buttons", issue: buttonsIssue)
-  all["f19"] = .notBuilt(what: "the Lookups window", issue: buttonsIssue)
+  all["f19"] = .settings(scenario: "hidden")
+  all["f24"] = .notBuilt(what: "the Stop live buttons in the Settings window", issue: buttonsIssue)
   // macOS draws a notification's banner, so the app has no picture of this frame to give.
   all["f20"] = .pictureExcepted
   // These two show the list beside another app's window, which the app cannot draw.
@@ -162,11 +168,24 @@ extension DesignFixture {
     var shown: (scenario: String, theme: Theme, pinned: Bool)?
     if case .list(let scenario, let theme)? = designFrameBuilds[frame] { shown = (scenario, theme, true) }
     if let pinned = windowFrames[frame] { shown = (windowFramesScenario, .dark, pinned) }
+    var window: String?
     if let shown {
       let model = try listModel(shown.scenario)
       facts.model = model
-      facts.accounts = scenarios[shown.scenario]?.accounts?.map(\.name) ?? []
       facts.window = try windowFacts(pinned: shown.pinned, theme: shown.theme, columnLabels: !model.columns.isEmpty)
+      facts.settingsButton = SettingsButtonLook.frame(list: CGSize(width: ListMetrics.width, height: 300))
+      // The two frames about a hidden account show the window under the list.
+      if scenarios[shown.scenario]?.hidden != nil { window = shown.scenario }
+    }
+    if case .settings(let scenario)? = designFrameBuilds[frame] { window = scenario }
+    if let window { facts.settings = try settingsModel(window) }
+    if let scenario = scenarios[shown?.scenario ?? window ?? ""] {
+      // Which accounts the scenario shows is worked out here from the fixture's own words, apart
+      // from the app's rule, so a check that compares the two is not the rule against itself.
+      let hidden = scenario.hidden ?? []
+      facts.allAccounts = scenario.accounts?.map(\.name) ?? []
+      facts.hidden = hidden
+      facts.accounts = (scenario.accounts ?? []).filter { $0.inUse || !hidden.contains($0.name) }.map(\.name)
     }
     if frame == "f16" {
       var state = reduce(AppState(), .boardRead(.board(boardFile([row("Work", inUse: true, cells: [cell("five", 82)])]))))
@@ -203,13 +222,16 @@ enum DesignScoreAdapter {
     }
 
     var ids: [String] = []
-    var models: [String: (model: ListModel, theme: Theme)] = [:]
+    var models: [String: AnyView] = [:]
     var found: [String: [DesignScoreCheck]] = [:]
     for frame in frames {
       guard let id = frame["id"] as? String else { throw DesignScoreAdapterError.unreadable("a frame has no id") }
       guard let build = designFrameBuilds[id] else { throw DesignScoreAdapterError.unknownFrame(id) }
       let facts = try fixture.facts(for: id)
-      if case .list(_, let theme) = build, let model = facts.model { models[id] = (model, theme) }
+      if case .list(_, let theme) = build, let model = facts.model {
+        models[id] = AnyView(DesignFrameView(fractions: model.menuBar, list: FullListView(model: model, theme: theme)))
+      }
+      if case .settings = build, let settings = facts.settings { models[id] = AnyView(DesignSettingsFrameView(model: settings)) }
       found[id] = checks(on: facts, of: design)
       ids.append(id)
     }
@@ -228,9 +250,7 @@ enum DesignScoreAdapter {
           guard let drawn = models[id] else { return AnyView(EmptyView()) }
           // The design draws its frame from the top of the page, so the app's is put there too.
           // Whatever the design's picture holds below the frame is left undrawn here.
-          return AnyView(
-            DesignFrameView(fractions: drawn.model.menuBar, list: FullListView(model: drawn.model, theme: drawn.theme))
-              .frame(maxHeight: .infinity, alignment: .top))
+          return AnyView(drawn.frame(maxHeight: .infinity, alignment: .top))
         },
         checks: { found[$0] ?? [] })
       try putBack(ids: ids, frames: frames, found: found, at: captureURL)
@@ -261,7 +281,7 @@ enum DesignScoreAdapter {
         // Saying this frame is not built would be dropped unread: the score skips an excepted
         // frame's picture before it reads why a build could not be drawn.
         return row
-      case .list?, nil:
+      case .list?, .settings?, nil:
         guard let helpers = drawn.first(where: { $0["id"] as? String == id }) else {
           throw DesignScoreAdapterError.unreadable("the helper wrote no frame \(id)")
         }

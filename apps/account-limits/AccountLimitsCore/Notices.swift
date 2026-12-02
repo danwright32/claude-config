@@ -99,13 +99,17 @@ public struct NoticeFacts: Equatable, Sendable {
   /// accounts of the first board are never taken for new ones.
   public var accounts: [AccountFact]?
   public var lookups: LookupsFact?
+  /// The accounts hidden on this Mac, by key. No notification is about one of them, even while it
+  /// is the account in use and so shown.
+  public var hidden: Set<String>
 
-  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil) {
+  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil, hidden: Set<String> = []) {
     self.now = now
     self.awakeMs = awakeMs
     self.reader = reader
     self.accounts = accounts
     self.lookups = lookups
+    self.hidden = hidden
   }
 }
 
@@ -210,7 +214,11 @@ public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: Ti
   }
 
   if let accounts = facts.accounts {
-    let ranOut = accounts.filter { $0.lookup == .signInRanOut }
+    // A hidden account's problem is not told and not remembered as told, so it is told once the
+    // account is shown again if it still stands. The account itself stays known, so showing it
+    // again never makes it a new one.
+    let told = accounts.filter { !facts.hidden.contains($0.key) }
+    let ranOut = told.filter { $0.lookup == .signInRanOut }
     let stillOut = Set(ranOut.map { NoticeProblem.signIn(account: $0.key).id })
     memory.kept.sent = memory.kept.sent.filter { !$0.hasPrefix(NoticeProblem.signInPrefix) || stillOut.contains($0) }
     for account in ranOut {
@@ -218,7 +226,7 @@ public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: Ti
     }
     // The accounts of the first sight are the ones that were there before the app, so none is new.
     if let known = memory.kept.knownAccounts {
-      for account in accounts where account.lookup == .notLive && !known.contains(account.key) {
+      for account in told where account.lookup == .notLive && !known.contains(account.key) {
         send.append(Notice(problem: .notLive(account: account.key), title: NoticeWords.notLiveTitle(account.name), body: NoticeWords.notLiveBody))
       }
     }
@@ -254,12 +262,12 @@ public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: Ti
 
 /// The facts the app has today. Nothing yet says whether an account is live or whether lookups have
 /// stopped (#3983), so those two are left unknown.
-public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64) -> NoticeFacts {
+public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64, hidden: Set<String> = []) -> NoticeFacts {
   let reader: ReaderHealth?
   if let failure = readerFailure(state) {
     reader = .failing(since: failure.since, body: failure.body)
   } else {
     reader = state.lastRun == nil ? nil : .working
   }
-  return NoticeFacts(now: now, awakeMs: awakeMs, reader: reader)
+  return NoticeFacts(now: now, awakeMs: awakeMs, reader: reader, hidden: hidden)
 }

@@ -25,7 +25,9 @@ import {
 import type { BoardInput, Found, Notice, ProblemKind, Row, Sent, WindowKey } from '../hooks/board.ts'
 import { card, triggered, verdict } from '../hooks/room.ts'
 import type { Account, Limit, Reading } from '../hooks/room.ts'
+import { parseHidden } from '../hooks/store.ts'
 import type { NickEntry } from '../hooks/store.ts'
+import committedShownCases from './shown-cases.ts'
 
 // Every account here is invented (example.com, made up organizations), as the repository is public.
 
@@ -1491,4 +1493,39 @@ test('with nothing hidden a surface shows the whole board, a key no account has 
   expect(isShown('work', false, new Set(['work']))).toBe(false)
   expect(isShown('work', true, new Set(['work']))).toBe(true)
   expect(isShown('work', false, new Set())).toBe(true)
+})
+
+// The cases the account limits app's own judgment of which accounts are shown is held to (its
+// HiddenAccountsTests read this same file). tools/account-limits-board.ts writes it.
+type ShownCases = {
+  boards: Record<string, { rows: { key: string; inUse: boolean; atLimit: boolean }[]; resetOrder: { key: string; window: string; at: number }[] }>
+  cases: { board: string; hidden: string[]; rows: string[]; resetOrder: string[] }[]
+  files: { hidden: string[]; text: string }[]
+  unreadable: string[]
+}
+const shownCases = committedShownCases as unknown as ShownCases
+
+test('every committed shown case is what shownOn and isShown answer, so the helper and the app are held to one set of cases', () => {
+  const { boards, cases } = shownCases
+  expect(cases.length).toBeGreaterThan(100)
+  let hiddenAndInUse = 0
+  for (const c of cases) {
+    const b = boards[c.board]
+    if (!b) throw new Error(`the case names the board "${c.board}", which the file does not hold`)
+    const hidden = new Set(c.hidden)
+    const said = `${c.board}, hidden ${c.hidden.join(' ') || 'none'}`
+    const shown = shownOn(b as unknown as Parameters<typeof shownOn>[0], hidden)
+    expect(`${said}: ${shown.rows.map(r => r.key).join(' ')}`).toBe(`${said}: ${c.rows.join(' ')}`)
+    expect(`${said}: ${shown.resetOrder.map(t => t.key).join(' ')}`).toBe(`${said}: ${c.resetOrder.join(' ')}`)
+    for (const r of b.rows) expect(`${said}: ${r.key} ${isShown(r.key, r.inUse, hidden)}`).toBe(`${said}: ${r.key} ${c.rows.includes(r.key)}`)
+    if (b.rows.some(r => r.inUse && hidden.has(r.key))) hiddenAndInUse++
+  }
+  expect(hiddenAndInUse).toBeGreaterThan(20)
+})
+
+test('every committed hidden accounts file reads as the accounts it was written for, and every text the cases call unreadable is refused', () => {
+  expect(shownCases.files.length).toBeGreaterThan(2)
+  for (const f of shownCases.files) expect(parseHidden(f.text)).toEqual(new Set(f.hidden))
+  expect(shownCases.unreadable.length).toBeGreaterThan(5)
+  for (const text of shownCases.unreadable) expect(`${text}: ${typeof parseHidden(text)}`).toBe(`${text}: string`)
 })

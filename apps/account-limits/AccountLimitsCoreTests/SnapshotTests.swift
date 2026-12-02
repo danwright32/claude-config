@@ -47,8 +47,14 @@ struct DesignFrameView: View {
     .padding(.bottom, 34)
     .frame(width: Self.width, alignment: .top)
     .frame(minHeight: Self.minHeight, alignment: .top)
-    // The design's linear-gradient(160deg, #5a5d63, #3d4046 60%, #2f3136).
-    .background(GeometryReader { box in
+    .background(DesignDesktop())
+  }
+}
+
+/// The design's desktop: linear-gradient(160deg, #5a5d63, #3d4046 60%, #2f3136).
+struct DesignDesktop: View {
+  var body: some View {
+    GeometryReader { box in
       let line = cssGradientLine(degrees: 160, size: box.size)
       LinearGradient(
         stops: [
@@ -57,7 +63,49 @@ struct DesignFrameView: View {
           .init(color: Color(.sRGB, red: 0x2f / 255, green: 0x31 / 255, blue: 0x36 / 255), location: 1),
         ],
         startPoint: line.start, endPoint: line.end)
-    })
+    }
+  }
+}
+
+/// A design frame of the Settings window alone: the window in dark and under it in light, on the
+/// desktop. The title bar and the window's edge are macOS's own, drawn as the design draws them,
+/// for context; what the window holds is the app's SettingsView.
+struct DesignSettingsFrameView: View {
+  let model: SettingsModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(Theme.allCases, id: \.self) { theme in
+        window(theme).padding(.top, 6)
+      }
+    }
+    .padding(.leading, 162).padding(.bottom, 34)
+    .frame(width: DesignFrameView.width, alignment: .topLeading)
+    .frame(minHeight: DesignFrameView.minHeight, alignment: .top)
+    .background(DesignDesktop())
+  }
+
+  private func window(_ theme: Theme) -> some View {
+    let palette = Palette.of(theme)
+    let bar = Color(.sRGB, red: theme == .dark ? 0x2e / 255 : 0xe6 / 255, green: theme == .dark ? 0x2e / 255 : 0xe6 / 255, blue: theme == .dark ? 0x31 / 255 : 0xe9 / 255)
+    return VStack(spacing: 0) {
+      ZStack {
+        bar
+        HStack(spacing: 6) {
+          ForEach(0..<3, id: \.self) { _ in Circle().fill(palette.dash.color).frame(width: 10, height: 10) }
+          Spacer()
+        }
+        .padding(.leading, 10)
+        Text(SettingsWords.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(palette.note.color)
+      }
+      .frame(height: 28)
+      SettingsView(model: model, theme: theme)
+    }
+    .padding(1)
+    .background(palette.window.color)
+    .clipShape(RoundedRectangle(cornerRadius: 10))
+    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.edge.color, lineWidth: 1))
+    .compositingGroup().shadow(color: .black.opacity(0.45), radius: 20, y: 14)
   }
 }
 

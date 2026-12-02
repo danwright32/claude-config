@@ -9,9 +9,12 @@ import AccountLimitsCore
 // keeps AppState by sending every event through `reduce`, and shows what `listModel` makes of it:
 // three gauges in the menu bar, and the full list in a window that stays open. It hands that window,
 // the menu bar item and the screens to ListWindowDriver, which decides when the list shows, where,
-// whether it stays above other apps and when the item looks pressed. After every event it offers
-// what it knows to the notifier, which decides whether a notification is due. At launch it hands the
-// system's login item to `settleLoginItem`, which decides whether to add it. No rule lives here.
+// whether it stays above other apps and when the item looks pressed. The list's Settings button
+// opens the Settings window, whose switches it hands to HiddenAccountsKeeper, which keeps this Mac's
+// hidden accounts; the list, the menu bar item and the notifier are all given that one set. After
+// every event it offers what it knows to the notifier, which decides whether a notification is due.
+// At launch it hands the system's login item to `settleLoginItem`, which decides whether to add it.
+// No rule lives here.
 
 /// Shows a notice through macOS. The notification center is first touched when a notice is due, so
 /// the person is asked whether the app may notify then and never at launch.
@@ -69,9 +72,27 @@ final class ListStore {
 struct ListWindowRoot: View {
   let store: ListStore
   let onPin: () -> Void
+  let onSettings: () -> Void
 
   var body: some View {
-    ThemedFullListView(model: store.model, pinned: store.pinned, onPin: onPin)
+    ThemedFullListView(model: store.model, pinned: store.pinned, onPin: onPin, onSettings: onSettings)
+  }
+}
+
+/// The Settings window's rows, and the row the keyboard is on.
+@MainActor
+@Observable
+final class SettingsStore {
+  var model = SettingsModel(rows: [])
+  var focus = SettingsFocus()
+}
+
+struct SettingsWindowRoot: View {
+  let store: SettingsStore
+  let onSwitch: (String, Bool) -> Void
+
+  var body: some View {
+    ThemedSettingsView(model: store.model, focus: store.focus, onSwitch: onSwitch)
   }
 }
 
@@ -109,6 +130,11 @@ final class AppModel: NSObject, NSWindowDelegate {
   private var panel: FloatingListPanel?
   private var driver: ListWindowDriver?
   private var screensChanged: NSObjectProtocol?
+  private var keeper: HiddenAccountsKeeper?
+  private let settings = SettingsStore()
+  private var settingsWindow: SettingsWindow?
+
+  private var hidden: Set<String> { keeper?.hidden ?? [] }
 
   /// How often the code on disk is compared with the commit this app carries.
   static let codeCheckEvery: Duration = .seconds(600)
@@ -125,13 +151,17 @@ final class AppModel: NSObject, NSWindowDelegate {
   func apply(_ event: AppEvent) {
     state = reduce(state, event)
     redraw()
-    notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs()))
+    notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs(), hidden: hidden))
   }
 
   /// Draws the menu bar item and the list from the state as it is now.
   private func redraw() {
-    let model = listModel(state, now: clock.nowMs(), zone: .autoupdatingCurrent)
+    let now = clock.nowMs()
+    let model = listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)
     if model != store.model { store.model = model }
+    panel?.hasSettingsButton = model.settingsButton
+    let rows = settingsModel(state, now: now, hidden: hidden)
+    if rows != settings.model { settings.model = rows }
     guard let button = statusItem?.button, itemShown.needsDrawing(for: model.menuBar) else { return }
     let image = menuBarImage(fractions: model.menuBar)
     itemShown = menuBarItemShown(fractions: model.menuBar, pictureDrawn: image != nil)
@@ -165,6 +195,37 @@ final class AppModel: NSObject, NSWindowDelegate {
     store.pinned = driver.state.pinned
   }
 
+  /// Opens the Settings window, which is made the first time it is asked for.
+  private func settingsPressed() {
+    let window = settingsWindow ?? makeSettingsWindow()
+    if !window.isShown { settings.focus = SettingsFocus() }
+    openSettings(window, visible: NSScreen.screens.first?.visibleFrame)
+  }
+
+  private func makeSettingsWindow() -> SettingsWindow {
+    let window = SettingsWindow()
+    let host = NSHostingController(rootView: SettingsWindowRoot(store: settings, onSwitch: { [weak self] key, shown in self?.switchPressed(key, shown: shown) }))
+    host.sizingOptions = [.preferredContentSize]
+    window.contentViewController = host
+    window.onKey = { [weak self] key in self?.settingsKey(key) }
+    settingsWindow = window
+    return window
+  }
+
+  private func settingsKey(_ key: SettingsKey) {
+    let (focus, pressed) = settings.focus.after(key, rows: settings.model.rows.count)
+    settings.focus = focus
+    if let pressed, settings.model.rows.indices.contains(pressed) {
+      let row = settings.model.rows[pressed]
+      switchPressed(row.id, shown: !row.on)
+    }
+  }
+
+  private func switchPressed(_ key: String, shown: Bool) {
+    keeper?.set(key, shown: shown)
+    redraw()
+  }
+
   /// Makes the list's window and the driver that keeps it and the menu bar item as this Mac's file says.
   private func makeList(for button: NSStatusBarButton) {
     let loaded = ListWindowStore.atLaunch(files: files, paths: paths)
@@ -172,11 +233,14 @@ final class AppModel: NSObject, NSWindowDelegate {
     store.pinned = loaded.state.pinned
 
     let panel = FloatingListPanel()
-    let host = NSHostingController(rootView: ListWindowRoot(store: store, onPin: { [weak self] in self?.pinPressed() }))
+    let host = NSHostingController(rootView: ListWindowRoot(
+      store: store, onPin: { [weak self] in self?.pinPressed() }, onSettings: { [weak self] in self?.settingsPressed() }))
     host.sizingOptions = [.preferredContentSize]
     panel.contentViewController = host
     panel.delegate = self
     panel.onPin = { [weak self] in self?.pinPressed() }
+    panel.onSettings = { [weak self] in self?.settingsPressed() }
+    panel.hasSettingsButton = store.model.settingsButton
     self.panel = panel
 
     let driver = ListWindowDriver(
@@ -215,6 +279,9 @@ final class AppModel: NSObject, NSWindowDelegate {
     item.button?.action = #selector(itemPressed)
     item.button?.setAccessibilityLabel("Claude limits")
     statusItem = item
+    let kept = HiddenAccountsStore.atLaunch(files: files, paths: paths)
+    for problem in kept.problems { say(problem) }
+    keeper = HiddenAccountsKeeper(hidden: kept.hidden, save: kept.save, report: { [weak self] in self?.say($0) })
     apply(.started(at: clock.nowMs()))
     if let button = item.button {
       makeList(for: button)

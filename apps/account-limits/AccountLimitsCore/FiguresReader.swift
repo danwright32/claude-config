@@ -92,6 +92,12 @@ public struct AppPaths: Equatable, Sendable {
   public let listWindow: String
   /// A list window file the app could not use, kept as it was before the app wrote a new one.
   public let listWindowUnusable: String
+  /// The accounts hidden on this Mac. It is in Claude Code's own state folder on this Mac, which is
+  /// never carried to the other Mac, because the account room mod reads it there
+  /// (`hiddenPath` in its hooks/store.ts).
+  public let hiddenAccounts: String
+  /// A hidden accounts file the app could not use, kept as it was before the app wrote a new one.
+  public let hiddenAccountsUnusable: String
 
   public init(home: String, bundleID: String) {
     self.home = home
@@ -103,6 +109,8 @@ public struct AppPaths: Equatable, Sendable {
     notices = folder + "/notices.json"
     listWindow = folder + "/list-window.json"
     listWindowUnusable = folder + "/list-window.unusable.json"
+    hiddenAccounts = home + "/.claude/state/account-room/hidden-accounts.json"
+    hiddenAccountsUnusable = home + "/.claude/state/account-room/hidden-accounts.unusable.json"
   }
 }
 

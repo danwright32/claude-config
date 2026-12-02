@@ -319,15 +319,16 @@ export type Hidden = ReadonlySet<string>
 export const isShown = (key: string, inUse: boolean, hidden: Hidden): boolean => inUse || !hidden.has(key)
 
 /**
- * A board as a surface on this Mac draws it: the rows of the accounts that are shown, in the
- * board's order, and the reset times of those accounts alone. So the one reset time and a tile's
- * rows and count, taken from the result, are what they would be if the other accounts did not
- * exist. The board given is left whole.
+ * A board as a surface on this Mac draws it: the board without the rows of the accounts out of
+ * sight, and without their reset times. So the one reset time and a tile's rows and count, taken
+ * from the result, are what they would be if those accounts did not exist, and a board with no
+ * account out of sight comes back with every row and time it had. The board given is left whole.
+ * The account limits app has its own copy of this in Swift, and tests/shown-cases.ts holds the two
+ * to each other.
  */
 export const shownOn = <B extends Pick<Board, 'rows' | 'resetOrder'>>(b: B, hidden: Hidden): B => {
-  const rows = b.rows.filter(r => isShown(r.key, r.inUse, hidden))
-  const shown = new Set(rows.map(r => r.key))
-  return { ...b, rows, resetOrder: b.resetOrder.filter(t => shown.has(t.key)) }
+  const outOfSight = new Set(b.rows.filter(r => !isShown(r.key, r.inUse, hidden)).map(r => r.key))
+  return { ...b, rows: b.rows.filter(r => !outOfSight.has(r.key)), resetOrder: b.resetOrder.filter(t => !outOfSight.has(t.key)) }
 }
 
 const offsetAt = (offset: Offset, at: number): number => (typeof offset === 'function' ? offset(at) : offset) ?? 0
