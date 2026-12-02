@@ -94,20 +94,15 @@ break_stale_pid_lock(){   # $1 = lock file  $2 = the dead holder's pid
   return 0
 }
 
-# THE ONE READING OF A PID (claude-config#3601, L370). Everything here that asks whether a process
-# is still there, or what it is, asks these two: the locks above, claude-sync (its sync lock, the
-# rerun claim, the watcher rule, a suite it is stopping) and lib/sync-clone.sh (the watcher every
-# payload hook asks about). There were two copies, one in claude-sync and one in sync-clone.sh,
-# made by #3584 and #3547 to the same shape; this is where they live now.
+# THE READING OF A PID (claude-config#3601). Whatever asks whether a process is still there, or what
+# it is, asks pid_running and process_read below, so the rule for "gone" has one home.
 #
-# Is this pid running? Three answers: 0 it is, 1 it is gone, 2 the shell could not tell.
-# kill -0 exits 1 both for a pid that is not there and for a process this shell may not signal,
-# another account's or any at all under a sandbox that refuses signals, and only its words tell the
-# two apart. A refusal was read as a dead pid, so under such a sandbox a live watcher was settled
-# as none and a live lock holder's lock was taken (measured on 2026-11-24 and 2026-11-26 with
-# sandbox-exec and signals denied, where ps was refused as well). So gone is said only on the
+# Is this pid running? Three answers: 0 it is, 1 it is gone, 2 the shell could not tell. A caller
+# may act on 1 as settled, and must treat 2 as possibly running. kill -0 exits 1 both for a pid that
+# is not there and for a process this shell may not signal (another account's, or any at all under a
+# sandbox that refuses signals), and only its words tell the two apart. So gone is said only on the
 # shell's own words that there is no such process, read in the C locale so they are the words bash
-# writes whatever language the Mac is in, and every other failure is "could not tell".
+# writes whatever language the Mac is in, and every other failure is could not tell.
 pid_running(){   # $1 = a pid
   local err
   kill -0 "$1" 2>/dev/null && return 0
