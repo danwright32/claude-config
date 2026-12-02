@@ -1242,8 +1242,8 @@ h_run "python3 -i quiet.py 0>& - # https://slack.com/api/chat.postMessage"
 allowed "#3600 the input closed with a blank before the dash is fed nothing too, and passes"
 h_run "python3 -i quiet.py # the scr\$een grab is at https://slack.com/api/chat.postMessage"
 allowed "#3600 a listed name holding a dollar that is no dollar quote is built from a variable, which is not read, and passes"
-h_run "python3 -i quiet.py; echo 'scr
-een' # https://slack.com/api/chat.postMessage"
+h_run "echo 'scr
+een'; python3 -i quiet.py # https://slack.com/api/chat.postMessage"
 allowed "#3600 a listed name split by a line break and no backslash is two words, and passes"
 h_run "python3 -i quiet.py 10>&3 # https://slack.com/api/chat.postMessage"
 allowed "#3600 descriptor 10 copied from another is not the input, and passes"
