@@ -5,9 +5,11 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L882. A check judging a past decision must read the facts stored with that decision, never today's values, or a later legitimate change reads as a defect.
+- L875. Never cache or memoize a call wanted for its SIDE EFFECT: the repeat is served without running and looks like success; dedupe with an idempotency key.
 - L857. An error that quotes the input it rejects must cap what it quotes and lists, or the answer outgrows the input and the error path fails silently.
 - L855. Limit the length of any text a person can paste before reading it, and test that the reading's work grows in step with length, or one input kills it.
-- L847. A refusal shipped as a failed build is retried and misreported by every watcher; give it a marker they recognise in the same change.
+- L847. A refusal shipped as a failed build is retried and misreported by every watcher; give it a marker they recognize in the same change.
 - L838. An embed reports its own failures, timeouts included, to your system: one surfaced only to the host lands in analytics nobody of yours watches.
 - L837. An alert about one part of a subject clears when that part recovers; an unmeasurable part must not hold the whole subject's alert open.
 - L831. Size a runaway limit well above the busiest real use and alert when hit; one sized to the busiest day seen blocks the next busier real day.
@@ -45,7 +47,7 @@ which is NOT loaded into the session.
 - L67. A placeholder shown for a missing required value is a DETECTION that it is absent, so it must block the action it appears in, never merely label it.
 - L138. A templating layer renders a MISSING setting as EMPTY rather than absent, so every null fallback absence check accepts it and the default never applies.
 - L229. Literal text handed to an interpolating evaluator can lose a sigil prefixed span silently, so the tool acts on text nobody wrote.
-- L230. Redaction that changes the CONTAINER while leaving the identity inside anonymises nothing, and a guard written the same way passes every real person.
+- L230. Redaction that changes the CONTAINER while leaving the identity inside anonymizes nothing, and a guard written the same way passes every real person.
 - L152. Surfaces report what is still OUTSTANDING, so an operation that RESOLVES everything silences them all and the most complete success says least.
 - L50. A value parsed from storage or input must never feed a comparison directly.
 - L71. A watchdog's own liveness must never depend on the health of what it watches
@@ -68,7 +70,7 @@ which is NOT loaded into the session.
 - L160. A condition is OVER only after a re-arm window of health, never the first good sample, and its duration is measured to the last observed failure.
 - L164. Failure recording INSIDE the program a launcher starts cannot record the launcher's own failures, which then look like the control never being pressed.
 - L505. A value resolving to undefined is DROPPED from a serialized payload, so a wrong field reference looks exactly like a field nobody meant to send.
-- L218. A policy with a fallback chain treats an OMITTED rule as a NEIGHBOURING one, not as no rule, silently applying a restriction written for other content.
+- L218. A policy with a fallback chain treats an OMITTED rule as a NEIGHBORING one, not as no rule, silently applying a restriction written for other content.
 - L516. A repair that BACKFILLS a field writes the value the work would have had if nothing went wrong, erasing the evidence of the delay it repaired.
 - L520. A failure message built only from a response BODY says nothing for a HEAD or a 204, and the empty payload reads as no information, not as a diagnosis.
 - L523. A suppression set by hand (a mute, a snooze, a maintenance window, a disabled check) must carry an EXPIRY and be listed somewhere visible.
@@ -112,10 +114,10 @@ which is NOT loaded into the session.
 - L486. Under set -u macOS bash 3.2 errors on expanding an EMPTY array, so length check first, or a healthy run dies with no verdict.
 - L1015. A per item `read < <(cmd)` loop kills macOS bash 3.2 part way through a big list; use a command substitution and test at the real count.
 - L1030. A heredoc inside $( ) with a single quote in it breaks macOS bash 3.2's parse and kills the script; write to a file instead.
-- L488. A script SOURCING a library without set -e carries on when the file is MISSING, so guard the source site to refuse, or it summarises and exits 0.
+- L488. A script SOURCING a library without set -e carries on when the file is MISSING, so guard the source site to refuse, or it summarizes and exits 0.
 - L492. Print findings before enriching them: an enrichment per finding is costliest on the worst run and takes the whole report with it when it times out.
 - L494. A caveat or label on a many record summary must come from the population, never its worst member, which is atypical by selection.
-- L720. Copy explaining a derived number must name the field the code KEYS on, since a neighbouring date reads just as plausibly and passes every review.
+- L720. Copy explaining a derived number must name the field the code KEYS on, since a neighboring date reads just as plausibly and passes every review.
 - L1006. Renaming an enum case whose raw value is persisted silently deletes it on read, so the rename is a data migration and ships with one.
 - L723. A monitor baselined on a trailing window of its own series cannot see change slower than the window, so also compare against a fixed past reference.
 - L737. A time limit sized for machine work starts after any step waiting on a person, which gets its own limit and reason.

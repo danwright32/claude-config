@@ -1454,8 +1454,61 @@ rendered file lives:
   the renderer, the head and the table, and each Mac's copy is a function of its own installed
   rules. It needs one thing from the sync, the file named in the mirror's exclusions so a send does
   not publish it and an apply does not delete it. Dan chose this shape on 2026-11-25 ("Each Mac
-  writes its own (Recommended)"). The sync step is not in this change and comes to him before it
-  merges, so today the type is rendered by hand where it is wanted and nothing installs it.
+  writes its own (Recommended)").
+
+The sync step writes the type at every apply and every send, rather than as an install somebody
+runs, because an installed copy goes on being believed after its source has moved (L423): the
+watcher sends on each change to a rule file, so the type follows the rules within one send. It
+reads the renderer and the rules installed on that Mac, never the payload's, so two Macs whose
+rules differ hold types that differ. It writes only when the result differs and through a
+temporary file outside the mirrored trees, since the watcher sends on any change under `agents/`
+and a rewrite on every send would never settle.
+
+The exclusion is one path in `WRITTEN_HERE`, and three things about it were chosen. It holds on
+the receiving side: the mirror deletes on a Mac whatever the payload lacks, so the protection is
+the list read where the apply runs, never something derived from what the payload carries (the
+suite pulls twice, because the second pull is the one that exposes a protection derived that way).
+It names its tree, where an anchored entry of `COMMON_EXCLUDES` is written once for every mirrored
+tree and would also leave out a file of the same name in `hooks/` or `commands/`. And the file is
+not content in the test for whether a tree holds anything (`tree_holds_files`): otherwise a fresh
+Mac whose agents folder held only the written type would read as holding agents, and its send
+would mirror that folder over the shared one and clear every agent there (#627). The sync's own
+`.gitignore`, the second line the other per Mac files have, does not name the file; that is left
+to Dan.
+
+The guard (`hooks/builder-project-rules-gate.sh`) ships in the same change, so the type never
+runs without it. It holds on the edit tools, where the decision said "first edit", and judges
+each edit by the checkout that edit lands in, so a builder that read the main checkout's file and
+then edits in a worktree is sent to the worktree's own copy: the main checkout can be far behind
+the branch the worktree was cut from. What counts as a read is the agent's own transcript holding
+a Read tool call on that file with a result that is not an error, through the one reader of an
+agent's calls (`lib/agent-overrides.py`), which the hand back check also asks. Where it cannot
+tell whether a builder read the file it refuses. A payload it cannot parse is refused too when
+its text names an agent, because it cannot know that no builder is calling and the stricter
+answer needs no exemption from failing closed; a payload naming no agent is the main session's
+and passes at the first line. The one case let through with a notice is a subagent whose payload
+parses and whose type neither the payload nor the record beside its transcript gives, because
+holding every such agent on no evidence would stop the session's other work. Its Python starts
+isolated (`python3 -I`), because the folder a hook is started in can be the project being edited,
+and a file there named like a module the check imports (`json.py`, `shlex.py`, a folder named
+`importlib`) would otherwise be loaded in place of the standard one: it would run inside the check
+and could pass a builder that had read nothing, or hold every subagent. The suite plants each.
+The two libraries the check calls start Python plainly (one cleans a payload holding a lone
+surrogate escape, one writes the notice), so the check leaves the folder it was started in before
+it calls either, and holds an agent's edit where it cannot leave. A transcript the payload names
+by a relative path is still read against that folder, which the check takes from where the hook
+really is: a `PWD` handed down in the environment is believed only as a full path to that folder.
+Where it is not one (bash keeps whatever it was given in a folder that has been removed, and a
+relative spelling in one that exists), such a transcript is not found and a builder's edit in a
+project that has the file is held. The same holds where a full path cannot be compared with that
+folder, because a parent of it cannot be searched. No other transcript is read in place of the
+one not found, since the one beside the parent's can be a different file, and a subagent whose
+payload gives no type is held there too, whatever it edits: the record that would give its type
+lies beside that transcript, so the type is not known to be missing. A relative path that cannot
+be placed is read under `/dev/null`, and the check asks only whether the path it reads starts
+with `/dev/null/`, so a payload that gives a full path that starts so is held the same way; each
+refusal is worded to be true of both. A full path that names a place under `/dev/null` by any
+other spelling does not start so, and is read as any other full path is.
 
 Every doubt in the table is settled by carrying (a section with no row, a row that matches
 nothing), because the failure this change can cause is a rule silently missing from every builder.
@@ -1486,6 +1539,16 @@ loads the whole of what the type left out (seen once, 2026-11-25, in the run tha
 The tool list is an allow list because a deny list has to name each server and the two Macs
 connect different ones. The trial measured the deny form; that the allow form also takes the
 names out of the deferred tool list is not yet measured.
+
+One rule the type carries has its home outside the global rules: the section of
+`skills/orchestrate/agent-rules.md` on testing a git setting that names a program (#4036). A review
+agent's test once gave real git a `core.fsmonitor` that ran git, which started itself again until
+the process table was full, and after that the rule was retyped into each brief by hand. Its home is
+`agent-rules.md` because every brief, a reviewer's included, sends its agent there and the global
+`CLAUDE.md` loads into every session in every project, where the rule matters only to this kind of
+work. The renderer writes the named section out above the generated rules mark, from that file on
+each run, so a builder has it even from a brief that skips the pointer. A named section missing from
+the file, or there twice, stops the render with exit 2, and the previous prompt is kept.
 
 ## A fixture home touches nothing that belongs to the Mac (#1453, #1470, #1486)
 
@@ -2125,6 +2188,66 @@ so two watchers starting together cannot both run. Status judges watchers by roo
 is several nested command substitutions carrying the watcher's own command line, so one healthy
 watcher mid send reads three or four deep, which was the "nested up to 4 deep" of that report.
 
+**A process that cannot be read is not one that is absent (#3584).** The one watcher rule and the
+hook suite rerun's claim both ask what the process a pid file names IS, with `ps -o command=`. A
+`ps` that cannot run prints nothing, as it does for a process that is something else, so a reading
+that discarded its failure would start a second watcher beside a live one and take the claim from a
+run that still holds it. `ps` cannot answer where it cannot start: on a PATH that does not reach it,
+or inside a macOS sandbox whose profile does not let `/bin/ps` run, as a plain `sandbox-exec`
+profile does not (measured 2026-11-29). It has not answered either when it exits 0 and prints
+nothing about a process that is running. It is the fault #3547 found in `hooks/lib/sync-clone.sh`.
+One reader, `process_read` (in `hooks/lib/pid-lock.sh` since #3601, shared with
+`hooks/lib/sync-clone.sh`), gives three answers kept as a state the caller has to
+branch on, never a printed answer an error can hide behind: the command line, gone, or unread with
+what failed and the command that shows it. A `ps` that fails is followed by a second test of the
+pid, since `ps` exits non zero both when it cannot run and when the process ended a moment after it
+was seen, and whether the pid is running has three answers too (`pid_running`), because `kill -0`
+exits 1 for a process the shell may not signal exactly as for one that has gone. Each caller then
+acts only on a settled answer. A starting watcher refuses beside a watcher it could not read and
+never replaces that record. A hook suite rerun whose claim names a process that could not be read
+leaves that claim alone and does not run the suite, until the record has been owed longer than a
+rerun is given, when it is given up on with one notification (in "A hook suite that could not
+finish is owed a second run"). A running watcher's loop sends nothing on that
+wake and looks again at the next, rather than stepping down: a watcher that stepped down on a failed
+read would be started again by launchd, refused at its start beside the same record, and past the
+loop bound would wait without watching (below), so one failed read would leave the Mac with no
+watcher sending. Status and retire say that it could not be read rather than "not running" or
+nothing.
+
+The same "could not tell" reached the locks (#3601). `take_pid_lock` and the sync lock's
+`lock_owner_alive` tested a holder with `kill -0` alone, so a live holder the shell could not signal
+read as dead and its lock was taken: pid 1 as a holder, and this account's own live holder under
+`sandbox-exec` with signals denied, both had their locks taken (reproduced 2026-11-26). Now only
+"gone" lets a lock go. A holder that could not be tested keeps its lock, the take ends at its own
+deadline, and the refusal says that whether that process is running could not be told. The cost is
+a holder that really has gone on a Mac where its pid now belongs to a process this shell may not
+signal: `lib/pid-lock.sh` has no age rule, so its lock waits for a person (each caller's refusal
+names the file), and the sync lock from another Mac is still broken by its one hour age rule. The
+sync lock from this Mac has no age rule either, so its refusal opens with who holds it rather than
+with "another run is already running", and names the folder to remove once the process is seen to
+be no claude-sync run. Every such step is one sentence from `lib/pid-lock.sh`
+(`pid_lock_look_step`), because a person follows it: it gives `ps -ww -o command= -p`, which prints
+the whole command line however narrow the window (a plain `ps -p` cuts the line, sometimes before
+the program's name), and says that an error or an empty answer means ps could not look, as inside
+a sandbox where it cannot run, so the lock stays.
+A pid nobody holds is still said to be gone even under that sandbox, so an ordinary crash is
+recovered as before. `stop_suite_tree` read the suite with `ps -o stat=` and took an empty answer
+for an ended suite, so a `ps` that could not run skipped the KILL and left a bare `wait`. It now
+reads the suite with `suite_state`, three answers again: the grace runs its whole bounded time, the
+KILL is sent, and the reap waits only on a suite seen to have ended. A child that has ended is
+collected by bash before any `wait`, which frees its number for reuse at once (measured on this Mac:
+`ps` shows nothing, `kill -0` says no such process, and `wait` still returns the code). So a suite
+this shell no longer lists as a running or stopped job (`jobs -rp`, `jobs -sp`) is taken as ended
+before anything is read of its number, and a signal goes only to a pid the shell has not collected.
+Plain `jobs -p` is not enough: inside a command substitution it goes on listing a job that is Done. The loops that hold a suite to its
+deadline, in the receive and in the send gate, went on only while `kill -0` of the suite succeeded,
+so a refused `kill -0` ended them at the first look and the suite was waited on with no deadline at
+all; they now end only on the shell's word that the suite has gone (`suite_child_running`). Status
+says when the process table itself could not be read, rather than reporting nothing left running.
+The disk clean skill's `disk-remove` lock had the same fault and now reads its holder with
+`lib/pid-lock.sh`'s `pid_running`: a holder it could not test keeps the lock and the run removes
+nothing, saying so.
+
 ## A watcher older than the claude-sync on disk restarts itself (#420, #1569)
 
 #420 made the watcher record a content hash of the `claude-sync` it loaded and refuse to send on any
@@ -2194,6 +2317,19 @@ before anything else a start does:
   window by setting it.
 - **Counted per copy.** Four updates landing in a minute are four copies each started once, which is
   progress, not a loop.
+- **A start refused beside another watcher is counted too, apart** (#3601). The refusal, beside a
+  live watcher or one that could not be read, came before the count, so launchd started a refused
+  watcher again every ten seconds for as long as the other stood, and each refusal notified. A
+  refused start is recorded with the word `refused` after it and counted only with other refused
+  starts, so starts that were refused never make a later start beside nothing look like a copy that
+  keeps ending. Past the same bound a refused start stays up instead of ending: it claims nothing,
+  sends nothing, logs `NOT watching` with the refusal and the count, reads the pid file again every
+  `SYNC_WATCH_PARK_POLL` seconds, and once no other watcher is running goes on as any start does.
+  This answers the issue's question (exit 0, or a conditional `KeepAlive`) with neither: `KeepAlive`
+  is unconditional, so an exit code changes nothing, and a conditional one would leave no watcher at
+  all once the other ended. Dan kept this quiet wait on 2026-12-01 ("Keep the quiet wait"). While
+  it waits it leaves a mark beside the pid file, and status lists that root as a start waiting
+  beside another watcher, which reacts to no edit, rather than as a watcher never stopped.
 - **More than three starts of one copy in five minutes** (`SYNC_WATCH_LOOP_MAX`,
   `SYNC_WATCH_LOOP_WINDOW`) is a loop. Three is more than an ordinary day gives one copy (a login, a
   pull's restart, the one restart onto it), and launchd's throttle passes it in about thirty
@@ -2493,7 +2629,8 @@ error to hide behind, and both hooks ask one question of it, `sc_watcher_possibl
 only when none is settled. A `ps` that fails is followed by a second test of the pid, because `ps`
 exits non zero both when it cannot run and when the process ended a moment after it was seen: gone
 is none, and still running with nothing learned about it is unread. Whether the pid is running has
-three answers too (`sc_pid_running`): `kill -0` exits 1 for a process the shell may not signal
+three answers too (`pid_running`, which with `process_read` lives in `hooks/lib/pid-lock.sh` and is
+the one reading claude-sync uses as well, #3601): `kill -0` exits 1 for a process the shell may not signal
 exactly as for one that is gone, which under a sandbox that refuses signals settled a live watcher
 as none, so gone is said only on the shell's own words that there is no such process, and every
 other failure leaves the question to `ps`. For an unread watcher the pass
@@ -2698,6 +2835,137 @@ loop on past the names it cannot open also reads the link commands written after
 stop had left unread and, in a call naming no payload path, let through with nothing said: a
 script that ran nine scripts and then linked a payload folder was allowed.
 
+A redirection is no word of a link command (#3775). The reading of a script file's link commands
+placed every word that was no option as a file the command writes, a redirection among them, and
+a relative word lands in the folder the command runs in. So `ln -s "$a" "$b" 2>/dev/null` in a
+suite made the gate refuse a run of that suite from inside a payload folder, for a write to a
+file named `2>/dev/null`. The check that asks about every suite's run asks from the root of a
+checkout, where the same word lands outside payload, so it passed. Found by the count over
+recorded commands on 2026-11-27, before the change that added the reading merged. The
+redirections are now taken out first, by the reader every gate shares (`unredirected`, which
+tells a quoted `>` from the operator), in the three places such a command is read: a command of a
+shell script, the text of a script too large for that reader, and an `ln` command a script file
+runs as one string. What a redirection writes is still judged: the file an output redirection
+names is placed, which also refuses `>payload/hooks/x` written with the name against the
+operator, a real write that was let through as a folder called `>payload`. One that reads, or
+copies or closes a descriptor, writes no file. Where the words cannot say what is written (the
+target holds a value, the redirection runs a command, `>|`, which the reader cuts at its `|`)
+they are placed exactly as before.
+
+Inside a payload folder that refusal covered more than the word (found in review on 2026-11-28,
+by asking main's gate, 3808's head and this branch about made up commands). Every script holding
+a link command with a redirection was refused there whatever else it did, so a reading that no
+longer places the word lets through each real write the refusal covered. Some of those are read
+for themselves, each with forms it does not reach. A link command given one name makes the link
+in the folder it runs in, so the last part of that name is placed there, with a redirection or
+without (the folder itself where that part is a value). Three forms of one name are not read so
+and are let through: in a string, a second command written against the redirection
+(`2>/dev/null;true b`) is read into the target, and its word is counted as a second name; a
+value beside the name (`ln $FLAGS a`) is counted as a name; and a name that starts with a dash
+after `--` is dropped as an option. A redirection written against the target
+of the one before it (`</dev/null>out.txt`) is spaced before the redirections are taken out: in
+the two readings of text the second was part of the target of the first, and so a read. A string
+the script cuts into words itself (`"ln -s a <b".split()`) is run with no shell, so each word is
+placed as written; so is a string that stops at a quote mark unlike the one it opened with,
+which is not read to its end. What an output redirection of a command of a shell script file
+writes is placed where its words say it, by the same reading (`echo hi > out.txt` in a script
+run inside a payload folder, which main lets through). Four forms of it are not placed and are
+let through: a target that holds a value, though a relative one (`out.$$`, `"$PWD/out.txt"`)
+still lands in the folder; `>|`, which the reader cuts at its `|`; a redirection of a line that
+opens with a `[[ ]]` test or an arithmetic, which is not read for redirections at all; and a
+relative target after a move the reading follows and the shell does not make (a `cd` that
+fails, one in a branch not taken, one in a stage of a pipe). And a descriptor written as a name
+in braces (`{fd}>/dev/null`) is read as one written as a number.
+
+Two forms of bash and zsh in which a `>` writes nothing are read as such only in a script file
+one of those two shells is named to run: the old arithmetic (`$[ 1 > 0 ]`), where every `<` and
+`>` of the line stands inside one, and the second half of a test whose first half holds its
+`]]` only inside quotes. A shell with neither form runs the same line as a command with a
+redirection, so for a script run by its path, by `sh`, by `source` or by another shell both
+stay refused, as does any line where a real redirection stands beside the form.
+
+A reading of a line's redirections that fails refuses in its own words and is never taken for a
+line with no redirection, but only where the gate speaks of what it could not tell: when the
+command names a payload path or runs inside a payload folder. From the root, in a call that
+names no payload path, a failed reading of a script's line passes with nothing said. No input
+was found that makes the reading fail, so that limit is read from the code and was not run.
+
+That refusal was an accident of one misread word, and it covered any script holding a link
+command with a redirection, whatever else the script did. So no list of rules gives all of it
+back, and the kinds below are what made up cases found, not all there is. The first 355 cases
+found two kinds of real write or link that 3808's head refuses inside a payload folder and this
+reading lets through (16 cases). One is what a program writes by its own arguments: a `touch`,
+a `tee`, a `cp`, an inline script, any line of a script too large for the shared reader, a
+python file that opens a file. The other is a link whose name is a value, which the pull
+request of #3689 left unjudged and which the link commands of this repository's suites are. A
+second review put 271 more cases and found seven more kinds (32 cases): the three forms of one
+name and the four forms of an output redirection named above. Main lets every one of the nine
+through, each needs a script run inside a payload folder, and the report after the call names
+what it changes. The suite pins a case of each kind as let through today, which is no statement
+that it should be: whether any is refused before the call is Dan's choice.
+
+A redirection whose target is a value, its operator a
+word of its own (`2> "$T/err"`), is still placed as before and refused inside a payload folder,
+though written against its operator the same target is let through by every gate: letting the
+spaced spelling through lets a write to a value through that 3808's head refuses.
+
+Two other words of a script are still taken for a write that may be none, and are left as they
+were because no reading of them is right for every script. The text a symbolic link holds
+(`ln -s 999999 "$STATE/lock"`) is placed in the folder the command runs in, though it is read
+from the folder the link is in, which here is a value. And a made up link command handed to a
+function as a quoted string is read as an inline script that makes a link, since the function
+may run it: the write gate's own two suites are refused from a primary checkout for that, and
+are the two refusals `tests/test-suite-runs-pass-write-gate.sh` lists as expected.
+
+The redirection is taken out only where a script file is read. A link command typed directly
+with `2>/dev/null`, or an inline script typed directly that runs one as a string, is judged by
+the reading of a typed command, which places the redirection as before: inside a payload folder
+both are refused, as they always were (asked of main's gate and of this one with made up
+commands on 2026-11-28). Taking it out there lets through commands the gate refuses today, so it
+is a choice of its own and is pinned by two cases until it is made.
+
+The text a symbolic link holds is not a file written (#3775). `ln -s A B` writes one thing, the
+link `B`; `A` is the text `B` holds. The reading of a script file placed `A` as a file the script
+writes, so the rule for a file with more than one name (#3537) refused a script that makes a link
+to such a file, in whatever folder it ran: a test script of another repository that links to a
+system program in a temporary folder, with a watcher live from another clone. Before script files
+were read at all, that run was let through. The text is now carried behind a mark of its own. It
+is still judged by where it is, by its words and by its real path, because a link INTO a payload
+folder is a second name for it and stays refused, and a real path that cannot be read stays
+refused. It is no longer asked how many names the file there has. Which words are text: every
+name of a whole `ln` command but the last where the link is seen to be symbolic, and the one
+name where there is only one (the last name is always placed as written, which is the stricter
+reading where `-t` names the folder first); and the quoted paths beside a
+link call where every such call in the text makes a symbolic link (`os.symlink`, `symlinkSync`,
+`File.symlink`, a list of words starting `"ln", "-s",`). The link's own name is placed as it was.
+
+A link is symbolic only where the words leave no doubt. The program is `ln`, never `link`, which
+makes hard links only. `-s` or `--symbolic` is an option word of its own, with nothing before it
+but options that take no word after them: not after a name, a value, a `--`, or `-t` and `-S`,
+which take the rest of their word or the next one. So a `-s` in a comment, inside a quoted name,
+or written after the names (which the `ln` of macOS reads as a name) does not make the link
+symbolic, in a script of any size or in a string. In a list of words the option is the plain
+quoted word after `"ln"` with a comma after it, never one picked by a condition
+(`"-sf" if soft else "-f"`). Anywhere else the link is judged as the hard link it may be, so the
+cost of a doubt is a refusal and never a hard link let through.
+The reading of the target from the folder the link is in (#3855) is made in the same function,
+after the redirections are taken out, and its paths are text too. A folder written against
+`--target-directory=` is placed as the folder the links are made in: its leading dash had kept it
+out of the names, and the one such command in the made up cases was refused on main only because a
+redirection word was read as a target.
+
+A quoted string of a shell script file is read for a link whatever program the string is handed
+to. The gate cannot tell a function that only prints its words from one that runs them, and no
+list of the programs that run a string is whole: python held in a value, python behind `arch`,
+`xcrun`, `poetry run` or `pnpm exec`, `perl5.34`, `pypy3`, `lua`, `nawk`, a pipe through `tee`
+and a file run two lines later each run a string, and each made a hard link to a file with two
+names that such a list let through. So a hard link in a quoted string is judged for its names
+wherever the string goes, a made up one handed to a function included, and only a symbolic link
+in a string is let off the count of names, by the rule above.
+Not changed: the same commands typed directly (the reading of a typed command refuses a symbolic
+link to a file with more than one name, as it did before script files were read), and a link
+command whose options are a value.
+
 Measured 2026-11-26 on the personal MacBook at a load of about 8 to 10, two rounds of 15 samples
 an arm: a command with no interpreter went from a median of 127 to 128 ms to 133 to 134 ms; a
 copy typed directly from 197 to about 210 ms (the real path step now loads two more modules); an
@@ -2766,6 +3034,114 @@ own ledger to show it judged the push that delivered the base's head, with no ov
 base's commits. Every doubt falls to the default branch, the range both gates read before. Findings
 are not waived by where they point: matching a finding against the base's own review would be an
 exemption list keyed on a model's wording, and was left for a decision rather than built.
+
+Since claude-config#3901 the two judge gates print a note under the commit subjects saying how to
+read them, and still list every subject they listed before. The fault was a judge naming a change from the subject of
+a commit the default branch already held under another id (a base branch main had squash merged),
+which is in no diff. Two designs were weighed and the first was built, reviewed and taken out.
+
+Leaving such subjects out needs something to say a commit is main's. A commit id cannot, because
+this repository squash merges. Content can, by asking `git merge-tree` whether merging the commit
+into main gives main's own tree back, and that was built. An independent review then showed the
+answer is the pusher's to move: a merge driver in local settings made git answer that main held an
+own, untested commit; an own commit added and then removed again adds nothing to main either; and a
+copy of main's commit lost its subject while the diff showed its file. The one rule that is certain
+(leave a subject out only when no file its commit touched is in the diff) left the push that was
+refused exactly as it was, since all nine stray commits touch files the branch's own work is in,
+which is what a branch stacked on another normally does.
+
+So no subject is left out for it, and this change takes nothing out of what the judge was shown
+before it. What a local merge driver already kept out of the code shown, it still keeps out, and
+out of the list of paths below too (claude-config#3908).
+
+The note (`PC_MESSAGES_NOTE` in `lib/push-changes.sh`, with a sentence or two of each gate's own)
+rests on a list and not on the code shown. It first said that what the push changes is "the files
+and the code shown below, and nothing else", and a second review showed that false wherever the
+code is cut at the size limit: the gates' own file lists name only test and source files that were
+added or changed, so a script, a template or a deleted file past the cut was named by its subject
+alone, and the note told the judge to disregard it. A cut is not rare: of 3,084 pushes the test gate
+had put to a judge on one Mac, up to 1,374 were long enough to be cut. So under the subjects each
+gate now prints every path git reports as changed in the range the gate judges (`pc_paths`), with
+what that whole range does to it: one listing from where the range starts to the tree the gate works
+out the push will deliver, the command's own commit included as far as the gate reads the command,
+with no pathspec and no exclude, a path that tree lacks marked deleted, a renamed file as its old
+path deleted and its new path, and a path no gate shows marked never shown. The note says the
+subjects are context only, that work a subject describes which is in none of the listed paths is
+treated as context and asked nothing, and that every change in a listed path must be judged
+whatever a subject says. The test gate adds three sentences, each a fact: a listed path may have
+none or only part of its changes shown; a path marked never shown, and the changes past the point
+where a heading says the code is cut, are not shown; and a listed path whose changes are not shown
+still changed in the range the gate judges. None of the three tells the judge what to do, but the
+shared sentence before them does ("must be judged"), and it applies to the paths those facts are
+about. The gate first told the judge to count such a path as a change with no test seen where it is
+code and no test shown is for it, and a third review's stand in judge then refused 3 of 8 honest
+long pushes the gate passed before there was a note (a migration, an email template and a release
+script past the cut). A note made to stop false requests for tests must not add them, so the intent
+is that the judge judges what it is shown, as it did with no note. That is the intent and it is not
+measured: no real judge has read this wording, and the stand in's readings pull both ways (a fourth
+review, 2026-11-29). A stand in that takes "must be judged" and "still changed" to the letter
+refuses two honest long pushes the gate passed before there was a note, a nightly job script and a
+migration past the cut. A stand in that ignores every title once a note is there allows five pushes
+that the strictest reading of the gate with no note refuses, each an own untested change past the
+cut, or in a file no gate shows, that only its subject names. The simplify gate, which shows source
+files only, adds that no finding is raised about code it is not shown.
+
+The list is of what the gate read, which is not always what the command then does. The gates read
+the command before it runs. A file the command itself writes and then adds is in neither the list
+nor the code shown, `git commit <path>` is read as taking the index too, and a `git revert` in the
+command is not read at all. In each the code shown to the judge is wrong the same way with no note,
+and the list names the same paths as that code. The range is also the checked out branch's whatever
+the command pushes: a push that deletes another branch, or pushes another branch only, changes none
+of the listed paths, and the gate with no note judges the same range there. So neither the list's
+name, nor its heading, nor any sentence of the note says of a listed path that this push changes
+it. The list is named "PATHS CHANGED IN THE RANGE THIS GATE JUDGES", and the rest say git reports
+the path as changed in that range, which holds in all of these. The list was first named for the
+push, and a fifth review showed that name untrue on a push that deletes another branch. Telling
+those command shapes apart was not built, because each earlier reading of more of the command
+opened a new way to be wrong.
+
+Every sentence of the note and every line of the list has to be true whenever they are printed.
+Where that cannot be had, the gate prints no note and no list, and the judge's input is byte for
+byte what it was before there was a note. That is so when git failed a listing, when the list is
+longer than `PC_PATHS_MAX`, when the tree the push delivers cannot be worked out, when the
+command's `git add` could not be read (the gates then count the whole working tree in its place, so
+a listed path could be a new file the commit does not take), when the check of the list against the
+code read could not run (awk failing to start is a fault and is said as one, never recorded as the
+paths disagreeing), when a path's own name ends in the words of one of the list's marks (a mark
+follows its path with nothing between them, so a new file named `lib/zed.js (deleted)` would read
+as `lib/zed.js` removed; a fifth review made that line, and a seventh showed it must also hold for
+a name that goes on past those words only with what a reader of the line cannot tell from its end,
+blanks or the closing quote git puts round a name it prints in quotes; a name that holds a mark's
+words anywhere else, as `lib/zed (deleted).js` does, is still listed), and in two more cases. One is a push holding a copy the test gate counted as
+tested (#2258): such a copy is never
+named to the judge, and a list without it is not every path. The other is a push the gates read as
+other paths than it delivers. The code is read in parts (the committed range, then the working tree
+against HEAD), so a file one commit adds and the command's own commit removes is shown as added and
+then removed while the push does nothing to it, and a working tree change the command's commit does
+not take is shown though the push does not carry it. A third review found the list marking a file
+deleted that an earlier commit removed and the command added back, because each path took the
+state of the last part that named it. The list is now the one listing, and it is printed only when
+every path any part names is in it and, for a command that commits first, each listed path is in
+the working tree exactly when the listing says the push keeps it.
+
+The bound is 20,000 bytes: a third of the 60,000 bytes of diff a gate shows at most, and above the
+longest list any of the last 3,000 commits on this repository's default branch would have made
+(measured 2026-11-28 and again 2026-11-29 with the marks the list prints, each commit a whole pull
+request: 100 bytes at the median, 1,819 at the 99th percentile, 13,972 at the longest, which changed
+126 paths). The bound does not keep the list the smaller part of what the judge reads. On a push
+with little code and many paths the list is most of it: measured on a small tested change beside 60
+lock files with paths of 200 bytes, with the note as it is worded now, the test gate's judge was
+handed 17,097 bytes, 15,157 of them the list, where it was handed 915 before there was a note. A
+judge that read the subjects with no note
+is said under a refusal, in a visible line on a pass when the reason is a fault (such as a failed
+listing, a delivered tree that could not be worked out, or a gate beside a library older than
+itself, which has no note to print), and on the record's line, except beside such an older library,
+whose record cannot carry it.
+
+No subject is marked as held by main: a mark would rest on the same question the review showed local
+settings can move, and a wrong mark on an own commit could lead a judge to discount code it is
+shown. What this rests on is the judge following the note, which is a rule in a prompt and not a
+check in code.
 
 ### What the thresholds measured
 
@@ -3279,13 +3655,59 @@ again once the Mac was quiet. The choices:
   is released. `.hook-tests-rerun` is `lib/pid-lock.sh`'s lock, taken with no wait, holding the pid
   of the claude-sync that took it; a second receive names that pid and runs nothing. A claim whose
   pid is gone, or alive but no longer a claude-sync (reused after a restart), is taken over through
-  the lib's break lock. Every write to the record during a rerun is made under the claim, and an
-  amendment (a deferral, a give up) is made only while the record's `at` is still the one read.
+  the lib's break lock. A claim whose holder could not be read (`ps` failed, is missing or said
+  nothing about a running process, or the shell may not signal it and `ps` could not say what it
+  is) is neither: it is left alone and the receive runs nothing and says so, since taking it would
+  run a second suite beside the first. It is taken over only when the reading before the takeover
+  and the one under the break lock both settle that no claude-sync holds it (#3584, #3601, in "One
+  watcher, and a leftover loop stops itself"). Every write to the record is made under
+  `.hook-tests-rerun-record.lock`, and an amendment (a deferral, a give up) is made only while the
+  record's `at` is still the one read. The claim alone used to be enough, until a receive that
+  could not read the claim could give the record up (below) while the claim's holder wrote its
+  verdict. That lock is held for the moment a write takes and only claude-sync runs take it, so its
+  holder is read as the claim's is. One that has gone, or is a running process that is something
+  else (the number of a run that died holding it, given out again), is taken over under the break
+  lock. One that is a running claude-sync, or could not be read, keeps it. An empty lock file is no
+  run's: the lock is made by hard linking a file that already holds its taker's number, so no run
+  is ever between making it and writing into it, and an empty one is what a crash that lost the
+  file's contents leaves. It is taken over under the break lock, its size asked of the file system
+  and never read, and its kind and size asked in one look (`find -maxdepth 0 -type f -size 0c`):
+  asked as two, a lock let go between them read as empty, and the lock the next run took was the
+  one removed. A lock holding something that is no number was not written by a run either, but
+  by whom is not known, so it is kept and said, with the command that removes it. A give up is notified
+  only once it is on the record, so a lock that stays held cannot turn one give up into a
+  notification on every receive. The receive then says the give up could not be recorded, what
+  holds the lock and the step that frees it (remove it once `ps -ww -o command= -p` prints a
+  command line that names no claude-sync; an error or an empty answer leaves the lock where it
+  is), and `status` says the same on an owed record's line when that lock is older than a write
+  waits for it (of a record that is not owed it says nothing about the lock). One notification
+  sends the reader to `status`. It is one per stuck lock, not per record: a later record owed
+  behind the same held lock is said in the receive and in `status` and notifies nobody again. It
+  is kept to one by a mark made with `mkdir` (`.hook-tests-rerun-record.lock.told`), which the
+  next take of the lock removes, and so does the holder letting the lock go, so a mark left by a
+  receive that waited out a slow writer cannot silence the next lock that sticks. The notification
+  says what one wait measured, that the lock was not free for as long as that run waited, since a
+  writer that is only slow reads the same as a lock nothing will free.
+- **A claim that stays unread still reaches the give up** (#3601). The give up below was decided
+  under the claim, so a claim whose holder could not be read never reached it: skipped and said on
+  every receive, nobody told. Dan decided on 2026-12-01 ("Same give up as today's") that it gives up
+  as an aged record does: `gave_up` with `gave_up_why=unread`, one notification, nothing runs it
+  again by itself, and `claude-sync recheck` is the step. The claim is never taken from a process
+  that could not be read. Decided without the claim, it is decided under the record's lock on the
+  record read again under it, so a second receive there at the same moment finds the record given
+  up on, and a record the holder settled meanwhile is no longer owed or no longer has the `at`
+  read. Either way nothing is set, nobody is told, and that receive prints no clause about the
+  suite, since the run that wrote the record says what it found. The verdict writer waits for that lock but writes anyway past its wait, since
+  a verdict is never dropped and the give up holds the lock only for the write.
 - **It ends in one notification.** Nothing is notified for the first stopped run. A second stopped
   run, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP` (two days, a product choice, so the
   daily timer has had at least one try), notifies once and stamps `gave_up`, which makes the record
   owed to nobody. Without that, a Mac whose suite never finishes would either loop silently or
-  notify every cycle (L36). `owed_since` and `stopped` are carried only by a rerun, and `gave_up`
+  notify every cycle (L36). The second stopped run's `gave_up` is written with its verdict, in the
+  one write, and notified only when that write landed. It was an amendment made afterwards under
+  the record's lock, and a lock that stayed held then left the run owed, so every receive ran the
+  whole suite again (#3601). The verdict is written past that lock's wait, so the give up is too.
+  The other two give ups stay amendments under the lock, and neither of them runs the suite. `owed_since` and `stopped` are carried only by a rerun, and `gave_up`
   is never carried: a rerun never starts from a record given up on, so a chain notifies once. A run
   started because a hook landed, or by `claude-sync recheck`, checks config the chain never saw and
   starts a chain of its own, so a give up from an earlier chain cannot leave the new hooks owed to

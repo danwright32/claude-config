@@ -292,6 +292,20 @@ export type Opts = {
   gh?: Gh
   branchHere?: boolean
   branchOnGitHub?: boolean
+  /** The commit a branch is at here. GitHub answers 'abc' for it, so left out the two agree (#3966). */
+  branchTip?: string
+  /** How many commits a branch here holds that GitHub lacks, asked only when the two differ (#3966). */
+  ahead?: number
+  /** How many commits GitHub's copy of a branch holds that the branch here lacks, asked with `ahead` (#3966). */
+  behind?: number
+  /** False when GitHub's commit for a branch is not among this Mac's commits, so nothing can be counted from it (#3966). */
+  githubCommitHere?: false
+  /** Branches on this Mac beside the session's own, each listed when asked for by name (#3966). */
+  alsoHere?: string[]
+  /** GitHub cannot be asked about a branch: git's own words (#3966). */
+  lsRemoteFails?: string
+  /** Every reference GitHub holds. With it, a name asked for is matched as git matches it (#3966). */
+  githubRefs?: string[]
   worktrees?: string
   ask?: string
   /** The Mac's files beneath the sleep record (#840), by path; mv, ln and rm act on them. */
@@ -548,6 +562,8 @@ export const world = (on: On, o: Opts = {}) => {
     comments: [] as { repo: string; issue: string; body: string }[],
     edits: [] as { repo: string; issue: number; body: string }[],
     tools: [] as string[],
+    /** Each tool as the mod registered it: the description and input schema a session reads before it calls one. */
+    registered: [] as { name: string; description: string; inputSchema: unknown }[],
     logs: [] as string[],
     files: { ...o.files } as Record<string, string>,
     fsWrites: [] as string[],
@@ -980,8 +996,21 @@ export const world = (on: On, o: Opts = {}) => {
     if (cmd === 'git' && a.includes('--show-current') && o.branches?.[a[1] as string] !== undefined) return ok(`${o.branches[a[1] as string]}\n`)
     if (cmd === 'git' && a.includes('--show-current')) return ok(`${o.branch ?? 'scope-modes-616'}\n`)
     if (cmd === 'git' && a.includes('symbolic-ref')) return ok(`origin/${o.defaultBranch ?? 'main'}\n`)
+    if (cmd === 'git' && a.includes('--list') && o.alsoHere?.includes(a[a.length - 1] as string)) return ok(`  ${a[a.length - 1]}\n`)
     if (cmd === 'git' && a.includes('--list')) return ok(o.branchHere === false ? '' : `  ${o.branch ?? 'scope-modes-616'}\n`)
-    if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${o.branch ?? 'scope-modes-616'}\n`)
+    if (cmd === 'git' && a.includes('ls-remote') && o.lsRemoteFails) return fail(128, o.lsRemoteFails)
+    if (cmd === 'git' && a.includes('ls-remote') && o.githubRefs) {
+      // git matches the name asked against the tail of each reference: the whole of it, or from a slash.
+      const asked = a[a.length - 1] as string
+      const found = o.githubRefs.filter(ref => (!a.includes('--heads') || ref.startsWith('refs/heads/')) && (ref === asked || ref.endsWith(`/${asked}`)))
+      return found.length ? ok(found.map(ref => `abc\t${ref}\n`).join('')) : fail(2)
+    }
+    // Answered under the name asked for, as git does: a bare branch name, or its whole reference.
+    if (cmd === 'git' && a.includes('ls-remote')) return o.branchOnGitHub === false ? fail(2) : ok(`abc\trefs/heads/${String(a[a.length - 1]).replace(/^refs\/heads\//, '')}\n`)
+    if (cmd === 'git' && a.includes('rev-parse') && a.includes('--verify')) return ok(`${o.branchTip ?? 'abc'}\n`)
+    // git answers 1, and says nothing, for a commit that is not among this Mac's.
+    if (cmd === 'git' && a.includes('cat-file')) return o.githubCommitHere === false ? fail(1) : ok()
+    if (cmd === 'git' && a.includes('rev-list') && a.includes('--left-right')) return ok(`${o.ahead ?? 0}\t${o.behind ?? 0}\n`)
     if (cmd === 'git' && a.includes('worktree')) return ok(o.worktrees ?? `worktree /repo\nbranch refs/heads/main\n`)
     if (cmd === 'git' && a.includes('stash') && a.includes('show')) {
       const s = o.stash ?? []
@@ -1077,6 +1106,7 @@ export const world = (on: On, o: Opts = {}) => {
   })
   on('tool.register', ($, e) => {
     w.tools.push(String((e as { name?: string }).name))
+    w.registered.push(e as unknown as (typeof w.registered)[number])
     return { value: undefined } as never
   })
   let sends = 0

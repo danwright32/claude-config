@@ -8,7 +8,7 @@ description: Use when planning a video highlight reel for a live performance or 
 
 Plan one event's highlight reel **before** the shoot.
 
-The user is a performance photographer (music, theatre, choir, opera, dance, comedy) who is new to videography. He edits the reel himself, learning as he goes, over weeks. Nothing is planned for him that he cannot physically capture with **two Nikon Z8 bodies**, two lenses, and a tripod. No gimbal, no slider.
+The user is a performance photographer (music, theater, choir, opera, dance, comedy) who is new to videography. He edits the reel himself, learning as he goes, over weeks. Nothing is planned for him that he cannot physically capture with **two Nikon Z8 bodies**, two lenses, and a tripod. No gimbal, no slider.
 
 Read `references/gear-nikon-z8.md` before writing a shot list. The 8K wide crops into three usable 4K framings, which changes what the coverage grid demands.
 
@@ -184,7 +184,7 @@ Ask in this order. The early answers reorganize the later ones.
 
 A **dress rehearsal** is the most valuable pass there is: full costume, full tech, no audience, and you can move anywhere and fail without consequence. Shoot the rehearsal for the stage, and the performance for the room. But **do not tell him to ask for one**, because the client is never asked anything. Ask instead whether one already exists that he will be present for. If it does, it changes everything below it.
 
-**Then ask what he is hired for.** Not every booking covers the whole evening. A double bill, a festival slot, or a shared programme may mean he is paid for one act and merely present for the other.
+**Then ask what he is hired for.** Not every booking covers the whole evening. A double bill, a festival slot, or a shared program may mean he is paid for one act and merely present for the other.
 
 **An act he is not hired for gives the reel nothing. Plan as though the evening begins when his subject walks on.**
 
@@ -266,7 +266,7 @@ Answer the test at the end of that file, in writing, on the plan. If it cannot b
 
 **Shot list.** Built as a **grid of story beats by shot size.** Every beat needs a wide, a medium, and a tight **available**, so that any cut he makes changes size or angle enough to be legal under the 30 degree rule. An empty cell is a beat he will not be able to cut.
 
-**Carrying three sizes is not a licence to cut three times.** Over cutting is a named error: switching angles too often, and giving every shot the same length, reads as mechanical. Cut on the phrasing, not on the beat, and less often than instinct says.
+**Carrying three sizes is not a license to cut three times.** Over cutting is a named error: switching angles too often, and giving every shot the same length, reads as mechanical. Cut on the phrasing, not on the beat, and less often than instinct says.
 
 Within the grid, mark each shot **safety** or **ambitious**. Safety shots are banked first and the reel is deliverable with only those. For each shot: framing, lens, roughly when in the running order, and what it is *for* in the edit. A shot with no job in the paper edit does not belong on the list.
 

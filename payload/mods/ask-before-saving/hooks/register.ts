@@ -172,6 +172,10 @@ const taken = new Map<string, AskBeforeSavingApproval>()
 // The index lines let through on a saved memory file's For good (#1794), by tool_use_id, read back
 // by the tool.call hook the same way, to say so and give the cover back when the write did not land.
 const coverTaken = new Map<string, AskBeforeSavingIndexCover>()
+// The calls among those that the check beneath then refused, by tool_use_id, with its reason: read
+// back by the tool.call hook the same way, which is handed that refusal as an errored result with
+// no deny, as it is handed a command that ran and failed (#3811).
+const refusedBeneath = new Map<string, string>()
 
 let saves = 0
 // An error as words: a call to another mod's noun that failed for a member its loaded copy lacks is
@@ -1083,6 +1087,21 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
   }
 }
 
+// The guard that kept mod-kit's blocked card for this call, which a guard does just before it
+// refuses: its word that the call was stopped before it ran (#3811). Only mod-kit's `blocked` sets
+// the name, so no other card and nothing a command prints can say it. A card that cannot be read is
+// no card: the answer is then used up, as a failed command's is.
+const blockedBy = async ($: EngineInterface, id: string): Promise<string | undefined> => {
+  if (!id) return undefined
+  try {
+    const kept = (await $.state.get({ plugin: 'mod-kit', key: 'cards', id })).value as { blockedBy?: unknown } | undefined
+    return typeof kept?.blockedBy === 'string' && kept.blockedBy ? kept.blockedBy : undefined
+  } catch (err) {
+    $.ui.log(`Ask before saving could not read whether a guard blocked this call (${message(err)}), so it read it as a command that ran and failed: Dan's answer for it is used up.`)
+    return undefined
+  }
+}
+
 // One hook over the three tools, matched as any one of them. Named, so its catch can run it again (#2026).
 const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($, e, next) => {
   const tool = e.tool
@@ -1155,6 +1174,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
   let r: Awaited<ReturnType<typeof next>>
   let used: AskBeforeSavingApproval | undefined
   let covered: AskBeforeSavingIndexCover | undefined
+  let beneathWhy: string | undefined
   try {
     r = await next(e)
   } finally {
@@ -1164,14 +1184,23 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     taken.delete(id)
     covered = coverTaken.get(id)
     coverTaken.delete(id)
+    beneathWhy = refusedBeneath.get(id)
+    refusedBeneath.delete(id)
   }
+  // A shell call sent on an answer and handed back errored with no deny: a command that ran and
+  // failed, or a refusal at the permission check after this mod's check passed it, which Claude Code
+  // reports the same way. It is read as a refusal, the command never having run, only on a guard's
+  // word: this mod's check heard the check beneath refuse, or a guard kept its blocked card for the
+  // call. On anything less it is a command that ran (#3811).
+  const stopped = tool === 'Bash' && r.isError && r.deny === undefined && (used !== undefined || covered !== undefined) ? (beneathWhy ?? (await blockedBy($, id))) : undefined
   // A save sent on an approval, For good or Dan's Add to LESSONS.md in the durable lesson picker
   // (#867). The approval is spent only once the write lands (#1691, L30): one that did not (an Edit
   // whose text was not found or whose file was not read yet, a guard or settings hook beneath
   // refusing it) gives it back for the rest of its time, so the call sent again is not asked about,
   // and records why, so its lapse never calls it unused; Dan, who answered believing it saved, is
   // told it was not. A shell command that ran and failed may have written part of what it does, so
-  // its approval is spent: running it again would write that part twice.
+  // its approval is spent: running it again would write that part twice. One a guard stopped at the
+  // permission check never ran (`stopped`), so its approval is given back as any refused call's is.
   // A removal Dan answered Delete, Move or Empty, sent again (#3402): said in its own words. The command
   // that ran is spent, landed or not, as a shell save's is; one refused beneath before it ran gives
   // the approval back for the rest of its time, and Dan, who answered, is told it did not go.
@@ -1180,10 +1209,11 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const where = removedNames(used.removes)
     if (r.deny === undefined && !r.isError) return { ...r, context: [...(r.context ?? []), `${words.done} ${where}, as Dan answered ${pressed(used)}.`] }
     const why = String(r.deny ?? r.text ?? 'the tool reported an error')
+    const refused = r.deny !== undefined || stopped !== undefined
     // Refused before it ran, nothing went. One that ran and failed may have taken some of its files
     // before it failed, so that is what Dan is told, never that nothing went (L11).
-    $.ui.toast(r.deny !== undefined ? `${where} ${words.was}: ${why}` : `The command to ${words.verb} ${where} ran and failed, so some of it may have gone: ${why}`, { timeoutMs: 10_000 })
-    if (r.deny === undefined) return r
+    $.ui.toast(refused ? `${where} ${words.was}: ${why}` : `The command to ${words.verb} ${where} ran and failed, so some of it may have gone: ${why}`, { timeoutMs: 10_000 })
+    if (!refused) return r
     const back: AskBeforeSavingApproval = { ...used, refused: why }
     if (!stands(back.until, await $.clock.now())) {
       $.ui.toast(lapsedFor(back), { timeoutMs: 10_000 })
@@ -1203,7 +1233,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const why = String(r.deny ?? r.text ?? 'the tool reported an error')
     const not = lesson ? 'Not added' : 'Not saved'
     $.ui.toast(`${not} to ${where}: ${why}`, { timeoutMs: 10_000 })
-    if (tool === 'Bash' && r.deny === undefined) return r
+    if (tool === 'Bash' && r.deny === undefined && stopped === undefined) return r
     const back: AskBeforeSavingApproval = { ...used, refused: why }
     if (!stands(back.until, await $.clock.now())) {
       $.ui.toast(lapsedFor(back), { timeoutMs: 10_000 })
@@ -1212,7 +1242,11 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     await update($, approvalsRef, a => [...(a ?? []), back])
     // A refusal carries no context: Claude reads the refusal itself.
     if (r.deny !== undefined) return r
-    const again = lesson ? 'correct the call and send it again, and it is added' : 'send the same call again once what failed is put right, and it is saved'
+    const again = lesson
+      ? 'correct the call and send it again, and it is added'
+      : stopped !== undefined
+        ? 'send the same call again once what refused it is settled, and it is saved'
+        : 'send the same call again once what failed is put right, and it is saved'
     return { ...r, context: [...(r.context ?? []), `${not} to ${where}. Dan's ${pressed(used)} still stands until it lapses: ${again} without asking him.`] }
   }
   // The index line a saved memory file's For good covered (#1794), spent once it lands. One that did
@@ -1222,7 +1256,7 @@ const saveCall: MatchedHook<'tool.call', { tool: typeof TOOL_NAMES }> = async ($
     const index = display(covered.index, (await whereOf($)).home)
     if (r.deny === undefined && !r.isError)
       return { ...r, context: [...(r.context ?? []), `Added the line linking ${covered.name} to ${index}, under Dan's For good on saving ${covered.files.join(', ')}.`] }
-    if ((tool === 'Bash' && r.deny === undefined) || !stands(covered.until, await $.clock.now())) return r
+    if ((tool === 'Bash' && r.deny === undefined && stopped === undefined) || !stands(covered.until, await $.clock.now())) return r
     const back = covered
     await update($, coversRef, a => [...(a ?? []), back])
     return r
@@ -1286,6 +1320,13 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const at = await whereOf($)
   const key = saveKey(tool, input, at.cwd, at.home)
   if (approved.delete(key) || fromAgent.has(key)) return next(e)
+  // A call let through on an answer goes on beneath, and a refusal there is kept for the tool.call
+  // hook, which cannot tell it from a command that ran and failed (#3811).
+  const onAnswer = async () => {
+    const beneath = await next(e)
+    if (beneath.decision === 'deny') refusedBeneath.set(String(raw.tool_use_id ?? ''), String(beneath.reason ?? 'the permission check refused it'))
+    return beneath
+  }
   // Every look this hook makes for a Bash call shares one time (#3478, the fifth fix round): past
   // it the call is judged from its words alone, and one nothing can be said of is refused.
   const due = dueFor($, tool)
@@ -1303,7 +1344,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     const mine = await takeRemoval($, key, removes, files)
     if (mine.live) {
       taken.set(id, mine.live)
-      return next(e)
+      return onAnswer()
     }
     // The settings hooks beneath decide first, as for a save (#707).
     const beneath = await next(e)
@@ -1334,7 +1375,7 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const { live, lapsed, short } = edit.touched.length || byShell ? { live: undefined, lapsed: undefined, short: undefined } : await takeApproval($, key, edit.facts)
   if (live) {
     taken.set(String(raw.tool_use_id ?? ''), live)
-    return next(e)
+    return onAnswer()
   }
   // A lesson Dan answered Add to LESSONS.md for in the durable lesson picker (#867), added by a call
   // that only adds it to the lessons file: on beneath like a For good save, never asked about again.
@@ -1342,14 +1383,14 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
   const lesson = added === undefined ? { live: undefined, lapsed: undefined } : await takeLesson($, added)
   if (lesson.live) {
     taken.set(String(raw.tool_use_id ?? ''), lesson.live)
-    return next(e)
+    return onAnswer()
   }
   // The one index line a saved memory file's For good covers (#1794): on beneath the same way.
   const byCover = await takeCover($, tool, input, at, targets, due)
   const cover = byCover && !('unread' in byCover) ? byCover : undefined
   if (cover) {
     coverTaken.set(String(raw.tool_use_id ?? ''), cover)
-    return next(e)
+    return onAnswer()
   }
   // The settings hooks beneath (the payload write gate among them) decide first, so Dan is never
   // asked about a save one of them refuses (#707). next(e) here runs those hooks, never the write.
