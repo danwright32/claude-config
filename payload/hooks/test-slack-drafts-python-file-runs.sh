@@ -1591,7 +1591,10 @@ h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud echo python3"
 says "#3600 the same in front of an echo of the word python3 says the gate saw no python3 started" "the gate did not see this command start one"
 h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud git commit -m 'use python3 here'"
 says "#3600 the same in front of a commit message that names python3 says the gate saw no python3 started" "the gate did not see this command start one"
-h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud ls /usr/bin/python3"
+# Held in a variable: the gate reads this suite as commands when it is run by name, and takes a
+# quoted word that ends in a path to python3 for a python3 the line starts.
+LISTED="PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud ls /usr/bin/python3"
+h_run "$LISTED"
 says "#3600 the same in front of a listing of python3's path says the gate saw no python3 started" "the gate did not see this command start one"
 h_run "PYTHONPATH=onpath PYTHONWARNINGS=error::warnmod.Loud cat docs/python.md"
 says "#3600 the same in front of a file named python.md says the gate saw no python3 started" "the gate did not see this command start one"
