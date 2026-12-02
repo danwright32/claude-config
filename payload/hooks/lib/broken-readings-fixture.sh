@@ -34,7 +34,8 @@
 #       the file) and for its override only one the command itself carries (in the description
 #       alone, or another gate's, the push is refused), and "bad", with what the copy did, where
 #       it did not. A command of more than one line is held to its text: holding the word push
-#       it is refused, push or not. With the state whole only the
+#       it is refused, push or not. A call the copy cannot read a command from (one that is not
+#       JSON, or holds no command as text) is held to its whole text the same way. With the state whole only the
 #       commands that are no push are handed over, as the control: a push there is the judge's.
 #       The last line is "ran" and the number of calls, so a suite can tell a list cut short.
 #       BRF_PATH, where set, is the PATH the copy runs with, for a suite that stands a judge in.
@@ -42,15 +43,25 @@
 BRF_BROKEN="missing unreadable empty hollow cut-mid syntax cut-after"
 
 brf__call() {   # $1 = pass | refuse  $2 = what the call is  $3 = the command  $4 = its description  $5 = the folder it runs in
-  local said rc
-  BRF__N=$((BRF__N + 1))
   BRF_CMD="$3" BRF_DESC="$4" BRF_CWD="$5" python3 -c 'import json, os, sys
 call = {"command": os.environ["BRF_CMD"]}
 if os.environ["BRF_DESC"]:
     call["description"] = os.environ["BRF_DESC"]
 sys.stdout.write(json.dumps({"tool_input": call, "cwd": os.environ["BRF_CWD"]}))' > "$BRF__WORK/call.json" \
-    || { printf 'bad\t%s: fixture: the call could not be written\n' "$2"; return 0; }
-  said="$(cd "$5" && env PATH="${BRF_PATH:-$PATH}" bash "$BRF__HOOK" < "$BRF__WORK/call.json" 2>&1)"; rc=$?
+    || { BRF__N=$((BRF__N + 1)); printf 'bad\t%s: fixture: the call could not be written\n' "$2"; return 0; }
+  brf__judge "$1" "$2" "$5"
+}
+
+brf__raw() {   # $1 = pass | refuse  $2 = what the call is  $3 = the whole call, handed over as it is  $4 = the folder it runs in
+  printf '%s' "$3" > "$BRF__WORK/call.json" \
+    || { BRF__N=$((BRF__N + 1)); printf 'bad\t%s: fixture: the call could not be written\n' "$2"; return 0; }
+  brf__judge "$1" "$2" "$4"
+}
+
+brf__judge() {   # $1 = pass | refuse  $2 = what the call is  $3 = the folder it runs in; the call is in call.json
+  local said rc
+  BRF__N=$((BRF__N + 1))
+  said="$(cd "$3" && env PATH="${BRF_PATH:-$PATH}" bash "$BRF__HOOK" < "$BRF__WORK/call.json" 2>&1)"; rc=$?
   said="${said//$'\n'/ }"
   case "$1:$rc:$said" in
     pass:0:) printf 'ok\t%s passes with nothing said\n' "$2" ;;
@@ -78,6 +89,10 @@ brf_calls() {
     brf__call refuse "a push whose description alone holds the override" "git push" "$over=1" "$BRF__WORK"
     brf__call refuse "a push with the override of another gate" "SKIP_ANOTHER_CHECK=1 git push" "" "$BRF__WORK"
     brf__call pass "a push after && with the override in its command" "$over=1 true && git push" "" "$BRF__WORK"
+    # A call the gate cannot read a command from is judged by its whole text, so these are refused.
+    brf__raw refuse "a call that is not JSON and names a push" "git push origin main" "$BRF__WORK"
+    brf__raw refuse "a call whose command is sent as a list" '{"tool_input": {"command": ["git", "push"]}}' "$BRF__WORK"
+    brf__raw refuse "a call whose input is sent as one string" '{"tool_input": "git push"}' "$BRF__WORK"
   fi
   printf 'ran\t%s\n' "$BRF__N"
 }
