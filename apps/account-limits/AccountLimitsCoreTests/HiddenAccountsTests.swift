@@ -524,7 +524,49 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     }
   }
 
+  @MainActor
+  @Test func theDesignFrameOfTheSettingsWindowDrawsTheWindowAsWideAsWhatItHolds() throws {
+    let model = SettingsModel(rows: (1...7).map { SettingsRow(id: "key-\($0)", name: "Account \($0)", on: true) })
+    let picture = try Picture.draw(DesignSettingsFrameView(model: model), scale: 1)
+    func pixel(x: Int, y: Int) -> [UInt8] {
+      let at = (y * picture.width + x) * 4
+      return Array(picture.pixels[at..<(at + 3)])
+    }
+    // The dark window's title bar, 20 points under the frame's top: the window starts 162 points in
+    // and is 320 wide with an edge on each side.
+    let bar: [UInt8] = [0x2e, 0x2e, 0x31]
+    #expect(pixel(x: 240, y: 20) == bar)
+    #expect(pixel(x: 470, y: 20) == bar)
+    #expect(pixel(x: 600, y: 20) != bar, "the title bar runs on past the 320 points the window's content takes")
+  }
+
   // MARK: The keyboard
+
+  @MainActor
+  @Test(arguments: [0, 2], Theme.allCases)
+  func theSwitchTheKeyboardIsOnHasABlueRingRoundItAndNoOtherSwitchHasOneAndNothingChangesSize(row: Int, theme: Theme) throws {
+    let offRow = 2
+    let model = SettingsModel(rows: (0..<7).map { SettingsRow(id: "key-\($0)", name: "Account \($0 + 1)", on: $0 != offRow) })
+    let plain = try Picture.draw(SettingsView(model: model, theme: theme), scale: 1)
+    let withKeyboard = try Picture.draw(SettingsView(model: model, theme: theme, focus: SettingsFocus(row: row)), scale: 1)
+    try FileManager.default.createDirectory(at: SnapshotTests.folder, withIntermediateDirectories: true)
+    try withKeyboard.png.write(to: SnapshotTests.folder.appendingPathComponent("settings-keyboard-on-row-\(row + 1)-\(theme).png"))
+    #expect(withKeyboard.width == plain.width)
+    #expect(withKeyboard.height == plain.height)
+
+    let palette = Palette.of(theme)
+    func bytes(_ color: RGBA) -> [UInt8] { [color.red, color.green, color.blue].map { UInt8(($0 * 255).rounded()) } }
+    for index in 0..<7 {
+      // Two points left of the switch at its middle: inside the ring's line, outside the switch.
+      let x = 320 - 14 - 28 - 2
+      let y = 25 + index * 33 + 1 + 8 + 8
+      let at = (y * plain.width + x) * 4
+      #expect(Array(plain.pixels[at..<(at + 3)]) == bytes(palette.window), "row \(index): something is drawn beside a switch the keyboard is not on")
+      #expect(
+        Array(withKeyboard.pixels[at..<(at + 3)]) == bytes(index == row ? palette.blue : palette.window),
+        "row \(index), with the keyboard on row \(row)")
+    }
+  }
 
   @Test func theKeysMoveThroughTheRowsAndRoundAndSpaceSwitchesTheRowTheKeyboardIsOn() {
     var focus = SettingsFocus()

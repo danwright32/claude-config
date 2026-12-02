@@ -101,6 +101,8 @@ struct DesignSettingsFrameView: View {
       .frame(height: 28)
       SettingsView(model: model, theme: theme)
     }
+    // The real window is as wide as what it holds; the bar would otherwise take the whole frame.
+    .frame(width: SettingsMetrics.width)
     .padding(1)
     .background(palette.window.color)
     .clipShape(RoundedRectangle(cornerRadius: 10))
