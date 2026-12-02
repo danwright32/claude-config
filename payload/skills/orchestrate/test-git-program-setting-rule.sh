@@ -89,12 +89,30 @@ check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/program-setting-rule.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-# $1 = a file -> how many of its lines hold any of MARKS.
+# $1 = a file -> one line per paragraph (lines between blank lines) holding two or more of MARKS:
+# "line N holds 'a', 'b'", N being the paragraph's first line. Nothing when there is none.
+copy_paragraphs() {
+  local joined
+  joined="$(printf '%s|' "${MARKS[@]}")"
+  awk -v marks="${joined%|}" '
+    BEGIN { n = split(marks, m, "|") }
+    function flush(   i, k, s) {
+      k = 0; s = ""
+      for (i = 1; i <= n; i++) if (seen[i]) { k++; s = s (k > 1 ? ", " : "") "\047" m[i] "\047" }
+      if (k >= 2) print "line " start " holds " s
+      for (i = 1; i <= n; i++) seen[i] = 0
+      start = 0
+    }
+    /^[ \t]*$/ { flush(); next }
+    { if (!start) start = NR; for (i = 1; i <= n; i++) if (index($0, m[i])) seen[i] = 1 }
+    END { flush() }' "$1" 2>/dev/null
+}
+
+# $1 = a file -> how many of its paragraphs read as a copy of the rule.
 copies() {
-  local args=() m n
-  for m in "${MARKS[@]}"; do args+=(-e "$m"); done
-  n="$(grep -c -F "${args[@]}" -- "$1" 2>/dev/null)"
-  echo "${n:-0}"
+  local found
+  found="$(copy_paragraphs "$1")"
+  [ -z "$found" ] && echo 0 || printf '%s\n' "$found" | wc -l | tr -d ' '
 }
 
 # $1 = a file, $2 = a phrase -> ok, or that the file lacks it.
@@ -174,14 +192,15 @@ judge_prompt() {
   [ "$(section_block "$1")" == "$(section_block "$2")" ] \
     || { echo "the section in $(basename "$1") differs from the one in $(basename "$2")"; return 0; }
   c="$(copies "$1")"
-  [ "$c" -eq 2 ] && echo ok || echo "$(basename "$1") reads as the rule on $c lines, where its heading and its paragraph make 2"
+  [ "$c" -eq 1 ] && echo ok || echo "$(basename "$1") holds $c paragraphs with two or more of the rule's marks, where the section's body makes 1"
 }
 
-# $1 = a file that must hold no copy -> ok, or how many lines read as the rule.
+# $1 = a file that must hold no copy -> ok, or where each copy is, its marks and what to do.
 no_copy() {
-  local c
-  c="$(copies "$1")"
-  [ "$c" -eq 0 ] && echo ok || echo "$c lines of $(basename "$1") read as the rule"
+  local found
+  found="$(copy_paragraphs "$1")"
+  [ -z "$found" ] && { echo ok; return 0; }
+  printf '%s\n' "$found" | sed "s/^/$(basename "$1") /; s/\$/: point at the section in agent-rules.md and delete the copy/" | paste -s -d ';' -
 }
 
 # ---- each judgment seen to fail first, on a sample that has the fault ----
@@ -229,10 +248,22 @@ check "a skill pointing at agent rules that lack the rule is caught" \
 check "a skill pointing at agent rules that hold the rule passes" "$(judge_skill "$WORK/skill-pointing.md" "$WORK/rules-with.md")"
 check "a skill that only points at the agent rules holds no copy" "$(no_copy "$WORK/skill-pointing.md")"
 { cat "$WORK/skill-pointing.md"; printf '\n%s\n\n%s\n' "$HEADING" "$PARA"; } > "$WORK/skill-copy.md"
-check "a word for word copy of the rule in a skill is caught" "$([ "$(no_copy "$WORK/skill-copy.md")" != ok ] && echo ok || echo "it passed")"
+check "the copy check catches a word for word copy of the section in a skill" "$([ "$(no_copy "$WORK/skill-copy.md")" != ok ] && echo ok || echo "it passed")"
+check "the copy check's failure names the file, the line, the marks and what to do" \
+  "$(r="$(no_copy "$WORK/skill-copy.md")"; [[ "$r" == "skill-copy.md line 9 holds 'calls no git', 'starting nothing that could', 'starts itself again without end': point at the section in agent-rules.md and delete the copy" ]] && echo ok || echo "it gave: $r")"
+{ cat "$WORK/skill-pointing.md"; printf '\n%s\n' "$PARA"; } > "$WORK/skill-body.md"
+check "the copy check catches the body copied without its heading" "$([ "$(no_copy "$WORK/skill-body.md")" != ok ] && echo ok || echo "it passed")"
+for ((i = 0; i < ${#MARKS[@]}; i++)); do
+  for ((j = i + 1; j < ${#MARKS[@]}; j++)); do
+    { cat "$WORK/skill-pointing.md"; printf '\nIn other words, %s, and %s, whatever the setting.\n' "${MARKS[i]}" "${MARKS[j]}"; } > "$WORK/skill-two-marks.md"
+    check "the copy check catches a paragraph keeping two marks, '${MARKS[i]}' and '${MARKS[j]}'" "$([ "$(no_copy "$WORK/skill-two-marks.md")" != ok ] && echo ok || echo "it passed")"
+  done
+done
+{ cat "$WORK/skill-pointing.md"; printf '\nGive git a script that calls no git\nand ends by itself, starting nothing that could.\n'; } > "$WORK/skill-split.md"
+check "the copy check catches two marks split over two lines of one paragraph" "$([ "$(no_copy "$WORK/skill-split.md")" != ok ] && echo ok || echo "it passed")"
 for m in "${MARKS[@]}"; do
-  { cat "$WORK/skill-pointing.md"; printf '\nIn other words, %s, whatever git setting is in play.\n' "$m"; } > "$WORK/skill-one-mark.md"
-  check "a copy keeping only the rule's own words '$m' is caught" "$([ "$(no_copy "$WORK/skill-one-mark.md")" != ok ] && echo ok || echo "it passed")"
+  { cat "$WORK/skill-pointing.md"; printf '\nIn other words, %s, whatever the setting.\n' "$m"; } > "$WORK/skill-one-mark.md"
+  check "a paragraph keeping one mark alone, '$m', is not read as a copy, so such a copy is not caught" "$(no_copy "$WORK/skill-one-mark.md")"
 done
 # Ordinary sentences those files could hold, some naming the same settings or the word program.
 ORDINARY=(
@@ -244,6 +275,10 @@ ORDINARY=(
   '## Git settings for the sync clone'
   'In a test, set `core.pager`, `core.editor` and `GIT_EDITOR` to cat so no program waits on the keyboard.'
   'The probe calls no other tool and ends by itself once git answers.'
+  'A brief for a test that hands git a program names the section "Git settings that name a program" in agent-rules.md.'
+  'The fake editor in the sync tests calls no git, so a rebase test never waits.'
+  'The marker program calls no git and prints one line.'
+  "## Git settings that name a program's arguments"
 )
 for s in "${ORDINARY[@]}"; do
   { cat "$WORK/skill-pointing.md"; printf '\n%s\n' "$s"; } > "$WORK/skill-ordinary.md"
@@ -269,8 +304,8 @@ if [ "$r" = ok ]; then
   check "every name the rule puts in backticks has its own row here" "$(unlisted "$WORK/section.txt")"
   for w in "${CLAUSES[@]}"; do check "the rule says '$w'" "$(holds "$WORK/section.txt" "$w")"; done
   check "the rule's body is byte for byte the copy this suite holds" "$(body_exact "$WORK/section.txt")"
-  check "the agent rules read as the rule on two lines, its heading and its paragraph" \
-    "$(c="$(copies "$RULES")"; [ "$c" -eq 2 ] && echo ok || echo "$c lines")"
+  check "the agent rules hold one paragraph with two or more of the rule's marks, the section's body" \
+    "$(c="$(copies "$RULES")"; [ "$c" -eq 1 ] && echo ok || echo "$c paragraphs")"
 fi
 check "the orchestrate skill points every brief at the agent rules that hold the rule" "$(judge_skill "$SKILL" "$RULES")"
 
@@ -299,7 +334,7 @@ fi
 # ---- one home ----
 for f in "$SKILL" "$HEAD_FILE" "$GLOBAL_RULES"; do
   [ -f "$f" ] || { check "$(basename "$f") is there to be judged" "it is not at $f"; continue; }
-  check "$(basename "$f") holds neither the rule's heading nor any of its own phrases" "$(no_copy "$f")"
+  check "$(basename "$f") holds no paragraph with two or more of the rule's marks" "$(no_copy "$f")"
 done
 
 echo ""
