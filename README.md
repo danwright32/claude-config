@@ -11460,13 +11460,17 @@ address as a command, and an ordinary one
 runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or
 one set to `never`
 (`git -c remote.origin.url=https://github.com/o/r.git fetch`); a form held here can run, as on
-main, behind spellings found so far that leave the rest of a command unread: anything a git
-command holds after `--config-env` or `--attr-source` written with its value as a second word
-(#4120), and the whole command behind a word in front of it that zsh takes as a setting and
-mod-kit's reader takes for the command, which it does for any but `NAME=value` with a name that
-begins with an ASCII letter or underscore and holds only ASCII letters, digits and underscores
-(`FOO+=x git merge x`, #4149; `é=1 git merge x`;
-`1=x git merge x`), in the plain command and in text eval or rtk runs; a command in a shell alias's
+main, behind spellings found so far that leave the rest of a command unread, each named in
+docs/mods-design.md by the forms measured, and nothing beyond those forms was measured: anything
+a git command holds after `--config-env` or `--attr-source` written with its value as a second
+word, for the values the design record names (#4120; a value that begins with a dash is read
+past); the whole command behind a word in front of it that zsh takes as a setting and mod-kit's
+reader takes for the command (`FOO+=x git merge x`, #4149; `é=1 git merge x`;
+`1=x git merge x`; in the plain command and in text eval or rtk runs), and behind
+`FOO=(a b)`, `FOO=${X:-a b}`, `env a.b=1` and `sudo a.b=1`; zsh's short loops and `if`
+(`if [[ -n 1 ]] git merge x`, `until [[ -n $done ]] { git merge x; done=1 }`); `xcrun`,
+`lockf`, `sandbox-exec`, `taskpolicy`, `direnv exec`, `mise exec` or `op run` in front of git;
+and zsh's `=git`; a command in a shell alias's
 or eval's text that the guard did not read into is told so, never called a move; the guard knows
 every command git 2.51.1
 ships but `symbolic-ref`, which is asked about and held the same way, told only that the guard
