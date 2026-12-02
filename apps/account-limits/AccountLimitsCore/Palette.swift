@@ -34,6 +34,9 @@ public struct Palette: Equatable, Sendable {
   public let dash: RGBA
   public let edge: RGBA
   public let quiet: RGBA
+  /// A quiet control's box: its edge, and its fill when the control is on.
+  public let buttonEdge: RGBA
+  public let buttonFill: RGBA
   public let note: RGBA
   public let blue: RGBA
   public let green: RGBA
@@ -52,7 +55,7 @@ public struct Palette: Equatable, Sendable {
         background: RGBA(hex: 0x1c1c1e), text: RGBA(hex: 0xf2f2f2), muted: RGBA(hex: 0x9a9aa0), faint: RGBA(hex: 0x6e6e73),
         staleName: RGBA(hex: 0x8e8e93), track: RGBA(hex: 0xffffff, alpha: 0.12), bone: RGBA(hex: 0xffffff, alpha: 0.07),
         line: RGBA(hex: 0xffffff, alpha: 0.08), dash: RGBA(hex: 0xffffff, alpha: 0.2), edge: RGBA(hex: 0xffffff, alpha: 0.1),
-        quiet: RGBA(hex: 0xb4b4ba), note: RGBA(hex: 0xdedee2),
+        quiet: RGBA(hex: 0xb4b4ba), buttonEdge: RGBA(hex: 0xffffff, alpha: 0.22), buttonFill: RGBA(hex: 0xffffff, alpha: 0.16), note: RGBA(hex: 0xdedee2),
         blue: RGBA(hex: 0x409cff), green: RGBA(hex: 0x30d158), yellow: RGBA(hex: 0xffd60a), orange: RGBA(hex: 0xff9f0a), red: RGBA(hex: 0xff453a),
         onFill: RGBA(hex: 0x1c1c1e), onYellow: RGBA(hex: 0x1c1c1e))
     case .light:
@@ -60,7 +63,7 @@ public struct Palette: Equatable, Sendable {
         background: RGBA(hex: 0xffffff), text: RGBA(hex: 0x1c1c1e), muted: RGBA(hex: 0x6e6e73), faint: RGBA(hex: 0xa0a0a6),
         staleName: RGBA(hex: 0x8e8e93), track: RGBA(hex: 0x000000, alpha: 0.08), bone: RGBA(hex: 0x000000, alpha: 0.05),
         line: RGBA(hex: 0x000000, alpha: 0.09), dash: RGBA(hex: 0x000000, alpha: 0.22), edge: RGBA(hex: 0x000000, alpha: 0.08),
-        quiet: RGBA(hex: 0x5c5c62), note: RGBA(hex: 0x3a3a3e),
+        quiet: RGBA(hex: 0x5c5c62), buttonEdge: RGBA(hex: 0x000000, alpha: 0.2), buttonFill: RGBA(hex: 0x000000, alpha: 0.07), note: RGBA(hex: 0x3a3a3e),
         blue: RGBA(hex: 0x0a62c9), green: RGBA(hex: 0x1d7f3a), yellow: RGBA(hex: 0xf2b600), orange: RGBA(hex: 0xb34a00), red: RGBA(hex: 0xc62828),
         onFill: RGBA(hex: 0xffffff), onYellow: RGBA(hex: 0x1c1c1e))
     }

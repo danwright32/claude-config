@@ -117,6 +117,66 @@ case "$out_a$out_b" in
 esac
 
 # ---------------------------------------------------------------------------
+# Suites the clock cannot tell apart launch in name order, however their records lean.
+# ---------------------------------------------------------------------------
+# A suite's time is whole seconds read off the clock at each end of its run, so one that takes a
+# fraction of a second reads 0 or 1 by where a second boundary falls, and each run writes the record
+# the next run sorts by (claude-config#3674). Planted here rather than left to the clock: records
+# this file writes, not measured, set before each run because every run rewrites them. Five such
+# suites rather than two, so a runner settling their ties at random matches name order by chance
+# once in 120 runs, not once in 2.
+FX5="$TMPROOT/near-zero"
+ST5="$TMPROOT/near-zero-store"
+mkdir -p "$ST5"
+for n in lead runnerup q1 q2 q3 q4 q5; do mk_suite "$FX5/suites" "$n"; done
+printf '# %s\n' "$(head -c 400 /dev/zero | tr '\0' 'x')" >> "$FX5/suites/test-runnerup.sh"
+near_zero_run() { # near_zero_run <runnerup> <q1> <q2> <q3> <q4> <q5> -> the launch order
+  local n
+  printf '5 1 1\n' > "$ST5/$(key lead)"
+  printf '%s 1 1\n' "$1" > "$ST5/$(key runnerup)"; shift
+  for n in q1 q2 q3 q4 q5; do printf '%s 1 1\n' "$1" > "$ST5/$(key "$n")"; shift; done
+  order_of "$(run_fixture "$FX5" "$ST5")"
+}
+NZ_NAMES="test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh test-q5.sh"
+order_n1="$(near_zero_run 3 1 0 1 0 1)"
+order_n2="$(near_zero_run 3 0 1 0 1 0)"
+order_n3="$(near_zero_run 3 0 0 0 0 0)"
+[ "$order_n1" = "$NZ_NAMES" ] && [ "$order_n2" = "$NZ_NAMES" ] && [ "$order_n3" = "$NZ_NAMES" ] \
+  && check "#3674 suites recorded at 0 and 1 seconds launch in name order, whichever of them reads 1" ok \
+  || check "#3674 suites recorded at 0 and 1 seconds launch in name order, whichever of them reads 1" "'$order_n1', '$order_n2', '$order_n3', expected '$NZ_NAMES' each time"
+# Only 0 and 1 are the same reading: a suite recorded at 2 ran for more than a whole second, so it
+# still launches ahead of the ones at 0 and 1.
+order_n4="$(near_zero_run 3 1 0 2 1 0)"
+[ "$order_n4" = "test-lead.sh test-runnerup.sh test-q3.sh test-q1.sh test-q2.sh test-q4.sh test-q5.sh" ] \
+  && check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" ok \
+  || check "#3674 a suite recorded at 2 seconds still launches ahead of suites at 0 and 1" "order was '$order_n4'"
+# And a real change of cost reorders the top: the last of them by name, and among the smallest
+# files, given a record above the lead's (planted, not measured) leads the run.
+order_n5="$(near_zero_run 3 0 0 0 0 9)"
+[ "$order_n5" = "test-q5.sh test-lead.sh test-runnerup.sh test-q1.sh test-q2.sh test-q3.sh test-q4.sh" ] \
+  && check "#3674 a suite whose record rises to 9 seconds launches first" ok \
+  || check "#3674 a suite whose record rises to 9 seconds launches first" "order was '$order_n5'"
+
+# The check naming a wrong lead compares at the same resolution as the launch order, or it names a
+# correct lead as wrong whenever another suite read 1 against its 0. `q1` is the larger file, so it
+# leads its tie with `q2`; `q2` leaves no result line, so its figure stays the 1 its record holds,
+# while `q1` measures a few milliseconds.
+FX6="$TMPROOT/near-zero-lead"
+ST6="$TMPROOT/near-zero-lead-store"
+mkdir -p "$ST6" "$FX6/suites"
+mk_suite "$FX6/suites" q1
+printf '# %s\n' "$(head -c 400 /dev/zero | tr '\0' 'x')" >> "$FX6/suites/test-q1.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$FX6/suites/test-q2.sh"; chmod +x "$FX6/suites/test-q2.sh"
+printf '0 1 1\n' > "$ST6/$(key q1)"
+printf '1 1 1\n' > "$ST6/$(key q2)"
+out_n6="$(run_fixture "$FX6" "$ST6" 2 2)"
+case "$(order_of "$out_n6"):$out_n6" in
+  *"launched first is not the one"*) check "#3674 a lead recorded at 0 against a suite at 1 is not reported as the wrong lead" "out=$out_n6" ;;
+  "test-q1.sh test-q2.sh:"*) check "#3674 a lead recorded at 0 against a suite at 1 is not reported as the wrong lead" ok ;;
+  *) check "#3674 a lead recorded at 0 against a suite at 1 is not reported as the wrong lead" "the larger file did not lead its tie: order was '$(order_of "$out_n6")'" ;;
+esac
+
+# ---------------------------------------------------------------------------
 # A figure that is provably stale is brought down, so a suite that really got faster gives lane 1 up.
 # ---------------------------------------------------------------------------
 # Without the bound a suite holding lane 1 could never be measured anywhere else, and a figure from

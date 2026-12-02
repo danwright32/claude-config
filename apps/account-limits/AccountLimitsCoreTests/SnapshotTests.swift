@@ -27,9 +27,10 @@ struct DesignFrameView: View {
       HStack(spacing: 14) {
         Text("\u{F8FF}  Finder  File  Edit  View").font(.system(size: 13, weight: .medium))
         Spacer()
+        // The item's lighter box is the pressed look, which the app asks for while its list is open.
         MenuBarGaugesView(fractions: fractions, tone: ink)
           .padding(.horizontal, 6).frame(height: 20)
-          .background(Color.white.opacity(0.28)).clipShape(RoundedRectangle(cornerRadius: 5))
+          .background(Color.white.opacity(menuBarItemLooksPressed(listOpen: list != nil) ? 0.28 : 0)).clipShape(RoundedRectangle(cornerRadius: 5))
         ForEach(["\u{25D0}", "\u{25A4}", "\u{25CE}"], id: \.self) { Text($0).font(.system(size: 13)).opacity(0.9) }
         Text(Self.clock).font(.system(size: 13)).monospacedDigit()
       }
@@ -146,6 +147,38 @@ struct Picture {
     let differing = picture.pixelsDiffering(from: bare)
     #expect(differing > 40_000, "only \(differing) pixels differ from the frame with no list")
     #expect(try Data(contentsOf: file) == picture.png)
+  }
+
+  // The list alone, as its window shows it, at the fixture's ordinary day: its pin on and off in
+  // both themes. The pictures are kept for a person to set beside the design's frames.
+  @MainActor
+  @Test(arguments: Theme.allCases, [true, false])
+  func theListIsDrawnWithItsPinOnAndOffInBothThemes(theme: Theme, pinned: Bool) throws {
+    let model = try fixture.listModel(windowFramesScenario)
+    let picture = try Picture.draw(FullListView(model: model, theme: theme, pinned: pinned))
+    let file = Self.folder.appendingPathComponent("list-pin-\(pinned ? "on" : "off")-\(theme).png")
+    try picture.png.write(to: file)
+    #expect(picture.width == Int(ListMetrics.width) * Picture.scale)
+    guard case .rows(let rows) = model.body else {
+      Issue.record("the list has no rows")
+      return
+    }
+    #expect(rows.count == fixture.scenarios[windowFramesScenario]?.accounts?.count, "the list is not drawn at the fixture's row count")
+    let other = try Picture.draw(FullListView(model: model, theme: theme, pinned: !pinned))
+    #expect(picture.pixelsDiffering(from: other) > 100, "the pin on and the pin off are drawn the same")
+    #expect(try Data(contentsOf: file) == picture.png)
+  }
+
+  // The frame's menu bar item wears its lighter box only while the frame's list is open.
+  @MainActor
+  @Test func theFramesMenuBarItemLooksPressedOnlyWhileItsListIsOpen() throws {
+    let model = try fixture.listModel("normal")
+    let open = try Picture.draw(DesignFrameView(fractions: model.menuBar, list: FullListView(model: model, theme: .dark)), scale: 1)
+    let closed = try Picture.draw(DesignFrameView(fractions: model.menuBar, list: nil), scale: 1)
+    // The menu bar is the frame's first 26 points; the list starts under it.
+    let inBar = open.pixelsDiffering(from: closed, columns: 0..<open.width, rows: 0..<26)
+    #expect(open.height == closed.height)
+    #expect(inBar > 300 && inBar <= 34 * 20, "\(inBar) pixels of the menu bar differ between a frame with its list open and one with it closed")
   }
 
   @MainActor

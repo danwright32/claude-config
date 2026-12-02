@@ -1,53 +1,8 @@
 import CoreGraphics
 
-// What the menu bar item and the list under it do, decided here so the app's wiring only calls:
-// where the list goes, which presses close it, how often it is drawn again, and what the item shows
-// when its picture cannot be drawn.
-
-public enum ListPlacement {
-  /// The gap between the menu bar item and the list under it.
-  public static let gap: CGFloat = 6
-  /// The least distance kept between the list and the screen's side edges.
-  public static let margin: CGFloat = 8
-
-  /// The list's top left point, in screen coordinates, where y grows upward: under the item with
-  /// their right edges in line, moved sideways only as far as keeps the list on the screen. A list
-  /// wider than the screen keeps its left edge on, where the names start.
-  public static func topLeft(item: CGRect, list: CGSize, visible: CGRect?) -> CGPoint {
-    var x = item.maxX - list.width
-    if let visible {
-      x = max(min(x, visible.maxX - list.width - margin), visible.minX + margin)
-    }
-    return CGPoint(x: x, y: item.minY - gap)
-  }
-}
-
-public enum ListPress: Equatable, Sendable, CaseIterable {
-  case inList
-  /// On the menu bar item.
-  case onItem
-  case elsewhere
-  case escape
-}
-
-/// Whether the list is open after a press or the Escape key.
-public func listIsOpen(after press: ListPress, wasOpen: Bool) -> Bool {
-  switch press {
-  case .inList: wasOpen
-  case .onItem: !wasOpen
-  case .elsewhere, .escape: false
-  }
-}
-
-/// A press the app's monitors saw while the list was open, by the window it landed in; nil for one
-/// they leave alone. A press on the menu bar item also reaches the item's own action, and a monitor
-/// that answered it too would close the list just before that action opened it again.
-public func monitoredPress(in window: AnyObject?, list: AnyObject?, item: AnyObject?) -> ListPress? {
-  // A press in no window is on neither, even while the item or the list has no window yet.
-  guard let window else { return .elsewhere }
-  if window === item { return nil }
-  return window === list ? .inList : .elsewhere
-}
+// What the menu bar item's picture does, decided here so the app's wiring only calls: how often it
+// and the list are drawn again, and what the item shows when its picture cannot be drawn. The list
+// as a window, and when the item looks pressed, are in FloatingList.swift.
 
 public enum RedrawPace {
   /// How long to wait before the list and the item are drawn again from the same state, which moves
