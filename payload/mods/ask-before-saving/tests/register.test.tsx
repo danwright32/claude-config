@@ -764,11 +764,9 @@ test('a program the write reader does not know, handed a lasting memory file, is
   expect(w.ran.length).toBe(reads.length)
 })
 
-// #3811 (Dan, 2026-12-02, "Its own question (Recommended)"): a command that only hands a lasting
-// memory file to a script was asked about as a save, with For good, Just this session and Not at
-// all, and its result said Saved, though the mod reads nothing of what the script writes. Such a run
-// has a question of its own, Run it or Do not run it, and a result that says it ran. It is still
-// asked about every time: Run it lets that one command through once, as For good did (#1592).
+// A run has a question of its own, Run it or Do not run it, because the mod reads nothing of what a
+// script writes and so cannot say a save happened. Such a run is asked about every time, and Run it
+// lets that one command through once (#3811).
 const RUN_COMMAND = 'python3 tools/rerank.py payload/LESSONS.md'
 const RUN_FILE = '~/Apps/slate/payload/LESSONS.md'
 const RUN_NAMED = `the command that hands ${RUN_FILE} to a script`
@@ -1001,8 +999,8 @@ test("#3811: Dan's own permanent words let a run through as they did, and its re
   expect(contextOf(r)).not.toMatch(NO_SAVE_WORDS)
 })
 
-// The refusals that ask Dan nothing (Dan, 2026-12-02, "1.1 Two refusals here, report next"): a
-// subagent's run and a run while he is asleep are refused as before, in the words of a run.
+// A refusal that asks Dan nothing must still describe a command that did not run, never a save, so
+// a subagent's run and a run while he is asleep are refused in the words of a run.
 test("#3811: a subagent's command that only hands a memory file to a script is refused as before, in the words of a run and never as a save", withKit, async ($, on) => {
   const w = world($, on, { agents: ['agent-a1'] })
   const refused = refusalOf(await call($, { tool: 'Bash', command: RUN_COMMAND, agentId: 'agent-a1' }))
