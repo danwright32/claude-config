@@ -1197,6 +1197,26 @@ h_run "screen -dmS s3600 python3 -i quiet.py; screen -S s3600 -p 0 -X stuff 'imp
 refused "#3600 code naming an endpoint that screen types to a script given -i it started is refused"
 h_run "screen -dmS s3600 python3 -i quiet.py; screen -S s3600 -p 0 -X stuff 'print(1)'"
 allowed "#3600 the same typed by screen where the code names no endpoint passes"
+# A listed name counts as the shell reads the word, with the quotes and backslashes inside it taken
+# out: zsh 5.9 ran `z''pty` as zpty and python3 -i ran the line it typed (measured 2026-12-02 with a
+# stand in that only writes a marker file, Python 3.14.4). A name built from a variable is not read.
+h_run "zmodload zsh/z''pty; z''pty w python3 -i quiet.py; z''pty -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+read_refused "#3600 the same where zpty is written with an empty pair of quotes inside the name is refused"
+h_run "zmodload zsh/z''pty; z''pty w python3 -i quiet.py; z''pty -w w 'print(1)'"
+allowed "#3600 that spelling where the typed code names no endpoint passes"
+h_run "scr\"\"een -dmS s3600 python3 -i quiet.py; scr\"\"een -S s3600 -p 0 -X stuff 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+read_refused "#3600 screen written with an empty pair of double quotes inside the name is refused"
+h_run "zmodload zsh/z\\pty; z\\pty w python3 -i quiet.py; z\\pty -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+read_refused "#3600 zpty written with a backslash inside the name is refused"
+h_run "zmodload zsh/zpt\\
+y; zpt\\
+y w python3 -i quiet.py; zpt\\
+y -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+read_refused "#3600 zpty written with a backslash and a line break inside the name is refused"
+h_run "zmodload zsh/\$'zpt'y; \$'zpt'y w python3 -i quiet.py; \$'zpt'y -w w 'import urllib.request; urllib.request.urlopen(\"https://slack.com/api/chat.postMessage\", data=b\"x\")'"
+read_refused "#3600 zpty written with part of the name in dollar quotes is refused"
+h_run "python3 -i quiet.py # see the scr'eenshot at https://slack.com/api/chat.postMessage"
+allowed "#3600 a longer word that only starts with a listed name once its quote is taken out passes"
 # The input copied from another descriptor with 0>&, which holds no < (zsh opens one with sysopen,
 # with no redirection at all), is read as 0<& is above.
 h_run "python3 -i quiet.py 0>&3 # https://slack.com/api/chat.postMessage"

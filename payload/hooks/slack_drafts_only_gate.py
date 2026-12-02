@@ -1622,6 +1622,10 @@ SH_INPUT_OP = re.compile(r"0?(<<<|<<-|<<|<>|<&|<)")
 # it and feeds nothing). A list of what was found, so any other program that types into a terminal
 # is not read (Judge.nothing_fed).
 SH_MAY_FEED = re.compile(r"[<|]|>\(|\b(?:coproc|sysopen|zpty|screen)\b|(?<!\d)0>&(?!\s*-)")
+# The quoting the shell takes out of a word: a quote, a backslash, a backslash and line break, and
+# the `$` of `$'..'`. The list above is looked for again without it, so `z''pty` counts as zpty.
+# A name built from a variable, a substitution or an escape is not read (Judge.nothing_fed).
+SH_WORD_QUOTING = re.compile(r"""\\\n|\$(?=['"])|['"\\]""")
 # The programs whose output is exactly their words or the files they name (Judge.sh_prints).
 SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 # A directory the resolver does not know (claude-config#2465): where a command runs when that is not
@@ -2723,7 +2727,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if self.sh_in_script() or self.shell.get("after_pipe") or self.shell.get("in_proc") \
                 or self.held_input(whole) is not None:
             return False
-        return not SH_MAY_FEED.search("\n".join((text, whole, fed_by)))
+        line = "\n".join((text, whole, fed_by))
+        return not (SH_MAY_FEED.search(line) or SH_MAY_FEED.search(SH_WORD_QUOTING.sub("", line)))
 
     def pieces_reason(self, name, pieces, d, depth, shell_hint, lang, file_how="runs what it reads on its input",
                       text_how="runs commands from its input", unread=None):

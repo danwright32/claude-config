@@ -6609,8 +6609,11 @@ it is not a line of a script on disk, and the line holds none of `<`, `|`, `>(`,
 of another descriptor onto the input (`0>&3`), zsh's `sysopen`, or the name of a program found to
 type into the terminal of a program it started (`zpty`, `screen`): the list is `SH_MAY_FEED`,
 and it holds what was found so far. `python3 -i` ran a line typed by zsh's `zpty` (measured
-2026-12-01) and by `screen -p 0 -X stuff` (screen 4.00.03, measured 2026-12-02). Any other
-program that types into a terminal is not read (tmux, kitty, wezterm, zellij and dtach were not
+2026-12-01) and by `screen -p 0 -X stuff` (screen 4.00.03, measured 2026-12-02). A listed name
+counts as the shell reads the word, with the quotes and backslashes inside it taken out
+(`SH_WORD_QUOTING`): zsh 5.9 ran `z''pty` as `zpty` (measured 2026-12-02). A name built from a
+variable (`m=zpt; ${m}y`), a substitution or an escape is not read, and neither is any other
+program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
 installed to measure; claude-config#4049). `node -i -e CODE` and `perl -d -e CODE` run
 their input the same way and are read the same way (`input_after_code` in
 `lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,
