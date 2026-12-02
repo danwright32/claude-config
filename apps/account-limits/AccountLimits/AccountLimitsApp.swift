@@ -96,22 +96,6 @@ struct SettingsWindowRoot: View {
   }
 }
 
-/// The menu bar item's button, as the driver uses it: macOS's own pressed look.
-@MainActor
-final class MenuBarButton: MenuBarItemSurface {
-  private let button: NSStatusBarButton
-
-  init(_ button: NSStatusBarButton) {
-    self.button = button
-  }
-
-  var looksPressed: Bool { button.isHighlighted }
-
-  func setPressed(_ pressed: Bool) {
-    button.highlight(pressed)
-  }
-}
-
 @MainActor
 final class AppModel: NSObject, NSWindowDelegate {
   private(set) var state = AppState()
@@ -126,7 +110,7 @@ final class AppModel: NSObject, NSWindowDelegate {
   private var tasks: [Task<Void, Never>] = []
   private var redrawing: Task<Void, Never>?
   private var statusItem: NSStatusItem?
-  private var itemShown = MenuBarItemShown.notYet
+  private var painter: MenuBarItemPainter?
   private var panel: FloatingListPanel?
   private var driver: ListWindowDriver?
   private var screensChanged: NSObjectProtocol?
@@ -162,17 +146,13 @@ final class AppModel: NSObject, NSWindowDelegate {
     panel?.hasSettingsButton = model.settingsButton
     let rows = settingsModel(state, now: now, hidden: hidden)
     if rows != settings.model { settings.model = rows }
-    guard let button = statusItem?.button, itemShown.needsDrawing(for: model.menuBar) else { return }
-    let image = menuBarImage(fractions: model.menuBar)
-    itemShown = menuBarItemShown(fractions: model.menuBar, pictureDrawn: image != nil)
-    button.image = image
-    button.title = itemShown.title
+    painter?.show(fractions: model.menuBar)
   }
 
   private var showingList: Bool { driver?.state.open == true }
 
   /// Started again whenever the list opens or closes, so the pace changes at once. Each turn also
-  /// has the driver ask again for whatever macOS let go of: the item's pressed look, the list's place.
+  /// has the driver put the list back wherever macOS moved it.
   private func keepRedrawing() {
     redrawing?.cancel()
     let every = RedrawPace.interval(listOpen: showingList)
@@ -227,7 +207,7 @@ final class AppModel: NSObject, NSWindowDelegate {
   }
 
   /// Makes the list's window and the driver that keeps it and the menu bar item as this Mac's file says.
-  private func makeList(for button: NSStatusBarButton) {
+  private func makeList(item: MenuBarItemPainter) {
     let loaded = ListWindowStore.atLaunch(files: files, paths: paths)
     for problem in loaded.problems { say(problem) }
     store.pinned = loaded.state.pinned
@@ -244,12 +224,11 @@ final class AppModel: NSObject, NSWindowDelegate {
     self.panel = panel
 
     let driver = ListWindowDriver(
-      state: loaded.state, list: panel, item: MenuBarButton(button),
+      state: loaded.state, list: panel, item: item,
       world: .init(
         // The first screen is the one with the menu bar.
         screens: { ScreenArrangement(NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) }) },
         mouseIsDown: { NSEvent.pressedMouseButtons != 0 },
-        nextTurn: { work in DispatchQueue.main.async { MainActor.assumeIsolated { work() } } },
         save: { try loaded.save($0) },
         report: { [weak self] in self?.say($0) }))
     self.driver = driver
@@ -269,22 +248,19 @@ final class AppModel: NSObject, NSWindowDelegate {
     panel?.invalidateShadow()
   }
 
-  func windowDidMove(_ notification: Notification) {
-    driver?.listMoved()
-  }
-
   func start() {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
     item.button?.action = #selector(itemPressed)
     item.button?.setAccessibilityLabel("Claude limits")
     statusItem = item
+    painter = item.button.map { MenuBarItemPainter(button: $0) }
     let kept = HiddenAccountsStore.atLaunch(files: files, paths: paths)
     for problem in kept.problems { say(problem) }
     keeper = HiddenAccountsKeeper(hidden: kept.hidden, save: kept.save, report: { [weak self] in self?.say($0) })
     apply(.started(at: clock.nowMs()))
-    if let button = item.button {
-      makeList(for: button)
+    if let painter {
+      makeList(item: painter)
     } else {
       say("the menu bar item has no button, so the list cannot be shown")
     }

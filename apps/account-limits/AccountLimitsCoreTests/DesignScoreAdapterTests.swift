@@ -153,11 +153,26 @@ struct Broken: CustomTestStringConvertible, Sendable {
     Broken(decision: "D34", frame: "f23", how: "the list has a close control", says: "whether the list has a close control is true, and the design says false") { facts in
       facts.window?.closeControl = true
     },
-    Broken(decision: "D35", frame: "f5", how: "the item is left at rest while the list is open", says: "whether the app asks for the item's pressed look while the list is open is false, and the design says true") { facts in
-      facts.window?.itemPressedWhileOpen = false
+    Broken(decision: "D35", frame: "f5", how: "the item's picture has no box while the list is open", says: "the color of the item's box on a dark menu bar with the list open is none, and the design says ffffff") { facts in
+      facts.item = facts.item.map { var read = $0; read.box = nil; return read }
     },
-    Broken(decision: "D35", frame: "f23", how: "the item still looks pressed once the list is closed", says: "whether the app asks for it while the list is closed is true, and the design says false") { facts in
-      facts.window?.itemPressedWhileClosed = true
+    Broken(decision: "D35", frame: "f23", how: "the item still wears its box once the list is closed", says: "the item's box on a dark menu bar with the list closed is ffffff at 28 percent, and the design says none") { facts in
+      facts.item = facts.item.map { var read = $0; read.box = ItemRead.Box(color: "ffffff", percent: 28, size: [34, 20], corner: 5); return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the box on a light menu bar is drawn in the gauges' dark tone", says: "the color of the item's box on a light menu bar with the list open is 1c1c1e, and the design says ffffff") { facts in
+      facts.item = facts.item.map { var read = $0; if read.bar == "light" { read.box?.color = "1c1c1e" }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the box is fainter on a light menu bar", says: "the strength of the item's box on a light menu bar with the list open, in percent is 12, and the design says 28") { facts in
+      facts.item = facts.item.map { var read = $0; if read.bar == "light" { read.box?.percent = 12 }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the item is narrower at rest than in its box", says: "the item's picture on a light menu bar with the list closed, in points is [22.0, 13.0], and the design says [34.0, 20.0]") { facts in
+      facts.item = facts.item.map { var read = $0; if !read.listOpen { read.size = [22, 13] }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the gauges on a light menu bar are drawn light", says: "the tone of the item's gauges on a light menu bar with the list open is light, and the design says dark") { facts in
+      facts.item = facts.item.map { var read = $0; if read.bar == "light" { read.gauges = "f2f2f2" }; return read }
+    },
+    Broken(decision: "D35", frame: "f27", how: "the box's corners are square", says: "the corners of the item's box on a dark menu bar with the list open, in points is 0.0, and the design says 5.0") { facts in
+      facts.item = facts.item.map { var read = $0; read.box?.corner = 0; return read }
     },
     .list("D37", "f5", "the list's foot has no Settings button", says: "whether the list's foot carries the button is false, and the design says true") { model in
       ListModel(heading: model.heading, columns: model.columns, box: model.box, body: model.body, footNote: model.footNote, settingsButton: false, menuBar: model.menuBar)
@@ -315,9 +330,32 @@ struct Broken: CustomTestStringConvertible, Sendable {
         #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
       }
     }
-    // Every list frame, and the Settings window's own frame, in the design's order.
-    #expect(built == design.frameIDs.filter { id in id == "f19" || listFrames.contains { $0.id == id } })
-    #expect(built.count == listFrames.count + 1)
+    // Every list frame, the Settings window's own frame and the frame of the menu bar alone, in the
+    // design's order.
+    #expect(built == design.frameIDs.filter { id in ["f19", "f27"].contains(id) || listFrames.contains { $0.id == id } })
+    #expect(built.count == listFrames.count + 2)
+  }
+
+  // The frame of the menu bar alone, as the score draws the app's side of it, one pixel a point: on
+  // each menu bar the bar with the list open differs from the bar with it closed by the item's box
+  // and by nothing beside it.
+  @Test func theAppsPictureOfTheMenuBarFrameHoldsTheBoxOnBothOpenBarsAndNothingBesideItMoves() throws {
+    let picture = try appPicture("f27")
+    #expect(picture.height == Int(DesignBarsFrameView.height))
+    let tops = DesignBarsFrameView.tops.map { Int($0) }
+    let box = (wide: Int(MenuBarItemLook.size.width), tall: Int(MenuBarItemLook.size.height))
+    for (closed, open, bar) in [(0, 1, "light"), (2, 3, "dark")] {
+      var differing = 0, left = picture.width, right = -1, top = Int.max, bottom = -1
+      for y in 0..<Int(DesignMenuBar.height) {
+        for x in 0..<picture.width where Picture.drawnDifferently(picture.color(x, tops[closed] + y), picture.color(x, tops[open] + y)) {
+          differing += 1
+          (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), max(bottom, y))
+        }
+      }
+      #expect(differing > box.wide * box.tall / 2, "on the \(bar) menu bar only \(differing) pixels differ between the list closed and open")
+      // The item can stand part of a pixel off the grid, where its edge is too faint to count.
+      #expect((box.wide - 1...box.wide + 1).contains(right - left + 1) && bottom - top + 1 == box.tall, "on the \(bar) menu bar the pixels that differ span \(right - left + 1) by \(bottom - top + 1)")
+    }
   }
 
   /// A length one rule of the design's own stylesheet sets, as `.winwrap { padding-left: 162px; }`
@@ -410,7 +448,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 26)
+    #expect(design.frameIDs.count == 27)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 
@@ -432,7 +470,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
       "D3": ["f5"], "D5": ["f5", "f7"], "D9": ["f8"], "D10": ["f9"], "D11": ["f10", "f11"], "D12": ["f12"], "D13": ["f13"],
       "D15": ["f15", "f16"], "D16": ["f17"], "D18": ["f7"], "D22": ["f20"], "D23": ["f5", "f12", "f21"], "D24": ["f5", "f21"],
       "D25": ["f22", "f23"], "D26": ["f5", "f6", "f22", "f23"], "D27": ["f5", "f8", "f9", "f10"], "D28": ["f22"], "D29": ["f23"],
-      "D34": ["f22", "f23"], "D35": ["f5", "f22", "f23"],
+      "D34": ["f22", "f23"], "D35": ["f5", "f22", "f23", "f27"],
       "D37": ["f5", "f19"], "D38": ["f19", "f25"], "D39": ["f25"], "D40": ["f26"],
     ])
     // The frames the map names that no check ran on are the ones that show only a tile.
