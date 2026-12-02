@@ -5244,6 +5244,415 @@ export const gitMove = (git: { sub: string | undefined; args: readonly string[] 
   return undefined
 }
 
+// The words that only run the command written after them: zsh's noglob, nocorrect and `-`, and
+// `builtin`, which runs `command` and `eval`. mod-kit's reader names each as the program (#3496).
+const RUNS_NEXT_WORD: ReadonlySet<string> = new Set(['noglob', 'nocorrect', 'builtin', '-'])
+
+// rtk's subcommands that join their words with spaces and hand the text to `sh -c` (measured, rtk
+// 0.31.0). mod-kit's reader looks past `rtk` and `rtk proxy` and names these as the program.
+const RTK_RUNS_TEXT: ReadonlySet<string> = new Set(['err', 'test', 'summary'])
+
+/** One word as a shell reads it back whole, whatever it holds. */
+const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
+
+/**
+ * #3990: the text a command runs that its own words do not name as a program, for the guard to read
+ * a second time where it looks for a git move: the words after noglob, nocorrect, `-` or `builtin`,
+ * each as the one word it was, and after `coproc`, which runs them as a coprocess, with the brace a
+ * group opens with (mod-kit gives the group's later commands and its close as commands of their
+ * own); and the words after `rtk err`, `rtk test` or `rtk summary`, joined with spaces as rtk joins
+ * them for a new shell; and the words after `eval`, joined the same way and marked `evaled`: the
+ * shell reads that text again after filling in its values, so what it holds is known only as what
+ * it may run. Undefined for every other command, which is read as it stands.
+ */
+export const runsBehind = (c: { words: readonly string[]; behind?: readonly string[] }): { text: string; evaled?: true; joined?: true } | undefined => {
+  if (c.behind?.[c.behind.length - 1] === 'rtk' && RTK_RUNS_TEXT.has(c.words[0] ?? '')) {
+    const rest = c.words.slice(c.words[1] === '--' ? 2 : 1)
+    return rest.length ? { text: rest.join(' '), joined: true } : undefined
+  }
+  let i = 0
+  let coproc = false
+  for (; i < c.words.length && (RUNS_NEXT_WORD.has(c.words[i] as string) || c.words[i] === 'coproc'); i++) {
+    if (c.words[i] === 'coproc') coproc = true
+    // bash takes a `--` after builtin as the end of its options and runs the builtin after it.
+    if (c.words[i] === 'builtin' && c.words[i + 1] === '--') i++
+  }
+  // A name before the brace is a named coprocess where the shell has one (a bash newer than 3.2).
+  if (coproc && c.words[i + 1] === '{') i += 2
+  else if (coproc && c.words[i] === '{') i++
+  // zsh takes `{git merge x}` as a group with no space after its brace, and mod-kit gives the
+  // brace as part of the first word and the closing one as part of the last. zsh has no named
+  // coprocess, so a word before such a brace is the program and is left as read.
+  let rest = c.words.slice(i)
+  if (coproc && joinedBrace(rest[0])) {
+    const last = rest.length - 1
+    rest = rest.map((w, k) => (k === 0 ? w.slice(1) : w)).map((w, k) => (k === last && w.endsWith('}') ? w.slice(0, -1) : w))
+  }
+  if (rest[0] === 'eval') {
+    // eval takes one `--` as the end of its options, as rtk does.
+    const text = rest.slice(rest[1] === '--' ? 2 : 1)
+    return text.length ? { text: text.join(' '), evaled: true } : undefined
+  }
+  if (i === 0 || !rest.length) return undefined
+  return { text: rest.map(quotedWord).join(' ') }
+}
+const joinedBrace = (word: string | undefined): word is string => word !== undefined && word.length > 1 && word.startsWith('{')
+
+/** Why a git move in eval's text is held (#3990), naming the command found in it, and the way on. */
+export const evalMoveUnread = (inner: HeldInText): string => `eval runs its words as text, and that text holds ${heldInText(inner)}`
+
+/** A command found in text the guard does not judge (#3990): its words, its git word where the guard only does not know that word, the program setting it gives (givesGitProgram) where it is held for that, and why the guard did not read into it (deepUnread, handedUnread) where it did not. */
+export type HeldInText = { said: string; unknown?: string; program?: string; address?: true; unread?: string }
+/** What a refusal says of such a command: a move is one, and a word the guard does not know, a program setting or a command it did not read into is only that. */
+export const heldInText = (inner: HeldInText): string =>
+  `\`${inner.said}\`, ${inner.unread !== undefined ? inner.unread : inner.program !== undefined ? `which ${inner.program}` : inner.unknown === undefined ? 'a git command that may move committed work' : `whose word ${inner.unknown} is not a git command the guard knows as git's own`}`
+/** Why the guard did not read into a command wrapped deeper than it reads, as heldInText says it. */
+export const deepUnread = (): string => `which names git inside more commands that each run the next than the guard reads (${RUNS_BEHIND_MAX}), so the guard could not read which command that is`
+/** The same for a command whose text eval or rtk hands to a shell behind a word or a redirect the guard cannot read (textUnread). */
+export const handedUnread = (runner: string, word: string, redirect = false): string => `in which ${textUnread(runner, word, redirect)}`
+export const EVAL_MOVE_REMEDY = 'Run the git command itself, with no eval in front, as its own command, and the guard reads it then.'
+/** The way on where the command in eval's text is held for a program setting, which would hold it again written alone. */
+export const EVAL_PROGRAM_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+/** The same where the setting is held as an address (givesGitProgram), which was to run no command of its own. */
+export const EVAL_ADDRESS_REMEDY = 'Run the git command itself, with no eval in front and without that setting, as its own command, and the guard reads it then.'
+/**
+ * The first word of a command in the text eval or rtk hands to a shell that the shell works out as
+ * it runs (#3990), so the guard cannot read which program it is: one that holds a `$` or a
+ * backquote anywhere in it. That is a command substitution or backquotes, whose output is part of
+ * the text that runs (`c$(echo ommand)` is `command`); a value the shell fills in (`$g`,
+ * `git${empty}`); and a `$'...'` or `$"..."` word, which mod-kit hands on with its `$` and without
+ * its quotes, and which may come together only as the shell fills values in (`$d'git'` where d
+ * holds a dollar), so no text the guard reads shows it. Undefined for any other first word.
+ * mod-kit splits a `${...}` at a blank inside it, so the word is given through the word that
+ * closes it, as it was written.
+ */
+export const workedOutWord = (words: readonly string[]): string | undefined => {
+  let word = words[0]
+  if (word === undefined || !/[$`]/.test(word)) return undefined
+  const open = (s: string): boolean => (s.match(/\$\{/g) ?? []).length > (s.match(/\}/g) ?? []).length
+  for (let i = 1; i < words.length && open(word); i++) word += ` ${words[i]}`
+  return word
+}
+
+// The part this rule takes of what zsh reads as a parameter written without braces, after its
+// name: subscripts with no `]` inside them (`$x[1]`), then modifiers, each a colon and letters,
+// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text whose halves one character parts,
+// any but one outside the Basic Multilingual Plane (`(.)` takes one UTF-16 unit), which may hold
+// blanks and no backslash before that character, and which holds no line break, carriage return
+// or Unicode line or paragraph separator, since `.` takes none of them (`$1:s/a/b c/`,
+// `$x:gs.a.b.`). zsh takes more as part of the parameter, and git after any of it is not taken
+// by this pattern (#4041), though the word is still seen where a bracket or a delimiter stands
+// straight before it. Kinds found so far: a subscript that holds brackets (`$x[(r)[ab]]`,
+// `$x[y[1]]`, `$x[\]]`), a swap that quotes its delimiter with a backslash (`$1:s/a\/b/c/`), a
+// swap parted by a character outside that plane or holding any of those breaks, `:F` or `:W`
+// with a delimiter other than a colon or with more than letters and digits between its colons
+// (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), `f` or `w` straight before a swap (`$1:fs/a/b/`), a `g`
+// doubled before a swap (`$1:ggs/a/b/`), and, before all of this, a name with a letter outside
+// ASCII, which `\w` does not take.
+const AFTER_PARAMETER = String.raw`(?:\[[^\]]*\])*(?::(?:g?s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1|[\w&]*))*`
+// The flags zsh takes between the `$` and the name (`$=1`, `$~x`, `$^^x`), and the parameters the
+// shell sets that are no name (`$*`, `$?`).
+const BEFORE_NAME = String.raw`\$[=~^]*`
+const SET_BY_SHELL = String.raw`[*@#?$!-]`
+const GIT_AS_WRITTEN = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\d+|${SET_BY_SHELL}|\w+(?=[:\[]))${AFTER_PARAMETER})git\b`)
+const GIT_IN_WORDS = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\w+|${SET_BY_SHELL})${AFTER_PARAMETER})git\b`)
+
+/**
+ * Whether text as it was written names git, so the guard reads it for a move (#3990): the word
+ * git, or git straight after a parameter that may be empty, which is the word git to a shell
+ * wherever it is. That is a positional parameter (`$1git`), empty in a call that sets none, and
+ * in zsh a parameter with flags before its name (`$=1git`) or, after it, the subscripts and
+ * modifiers AFTER_PARAMETER takes (`$1:lgit`, `$x[1]:lgit`, `$?:s/0//:lgit`), which zsh reads as
+ * the parameter and bash as text. The subscripts and modifiers that pattern leaves are not taken.
+ * A name alone that ends in those letters (`$digit`) is a name. A flag that counts (`$#1`, `$+1`)
+ * leaves a digit before the word and is not taken.
+ */
+export const namesGit = (text: string): boolean => GIT_AS_WRITTEN.test(text)
+
+/**
+ * The same for text put together from words mod-kit read (runsBehind), which shows no quote any
+ * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name of ASCII
+ * letters, digits and underscores is taken as the word too, with the same flags and the same
+ * subscripts and modifiers, and no others.
+ */
+export const wordsNameGit = (text: string): boolean => GIT_IN_WORDS.test(text)
+
+/**
+ * The redirect a command in the text eval or rtk hands to a shell begins with (#3990), where the
+ * command goes on to name git or a word the shell fills in or works out: mod-kit names the
+ * redirect as the program, so the guard does not read the command after it. Undefined for a
+ * command that begins with none, and for one whose later words hold neither.
+ */
+export const redirectFirst = (words: readonly string[]): string | undefined => {
+  const first = words[0] ?? ''
+  const begins = /^(?:\d*|&)[<>]/.test(first) || (/^\{\w+\}$/.test(first) && /^[<>]/.test(words[1] ?? ''))
+  return begins && words.slice(1).some(w => w.split('/').pop() === 'git' || w.includes('$') || w.includes('`')) ? first : undefined
+}
+
+/**
+ * Why text that names git behind such a word or redirect is held (#3990), by who runs the text,
+ * and the way on. It says of the word only what the guard read: that it holds what a command
+ * prints, or a `$` the guard cannot tell a `$'...'` word from a value the shell fills in by.
+ */
+export const textUnread = (runner: string, word: string, redirect = false): string => {
+  const runs = runner === 'eval' ? 'eval runs its words as text' : `${runner} hands its words to a new shell as text`
+  if (redirect) return `${runs}, and that text names git and holds a command that begins with a redirect (\`${word}\`), which the guard does not read past, so it could not read which command that is`
+  const kind = word.includes('$(') || word.includes('`') ? 'it holds what a command prints' : "it holds a `$`, which may begin a $'...' word or a value the shell fills in, and the guard cannot tell which here"
+  return `${runs}, and that text names git behind a word the shell works out as it runs (\`${word}\`: ${kind}), so the guard could not read which command it runs`
+}
+export const TEXT_UNREAD_REMEDY = "Write the command the text runs plainly, as its own command, with no eval or rtk in front and no $'...' word or command output standing for a word of it, and the guard reads it then."
+
+// #3990: the commands git ships, as git 2.51.1 lists them (`git --list-cmds=main,nohelpers`), but
+// for the one the check that no mod keeps its own branch reader forbids in a mod's code. git runs
+// its own command of a name before any alias of that name (measured with git 2.51.1: `git -c
+// alias.status=version status` is a status), so none of these is ever an alias. A name missing
+// here (the one left out, a command a later git adds) costs one question to git, and is held
+// where that question cannot be asked, so no refusal may say more of such a word than that the
+// guard does not know it.
+export const GIT_OWN_COMMANDS: ReadonlySet<string> = new Set(
+  (
+    'add am annotate apply archimport archive backfill bisect blame branch bugreport bundle cat-file check-attr check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-graph commit-tree config count-objects credential credential-cache credential-netrc credential-osxkeychain credential-store cvsexportcommit cvsimport cvsserver daemon describe diagnose diff diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack filter-branch fmt-merge-msg for-each-ref for-each-repo format-patch fsck fsck-objects gc get-tar-commit-id grep hash-object help hook http-backend http-fetch http-push imap-send index-pack init init-db instaweb interpret-trailers log ls-files ls-remote ls-tree mailinfo mailsplit maintenance merge merge-base merge-file merge-index merge-octopus merge-one-file merge-ours merge-recursive merge-recursive-ours merge-recursive-theirs merge-resolve merge-subtree merge-tree mergetool mktag mktree multi-pack-index mv name-rev notes p4 pack-objects pack-redundant pack-refs patch-id pickaxe prune prune-packed pull push quiltimport range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd remote-ftp remote-ftps remote-http remote-https repack replace replay request-pull rerere reset restore rev-list rev-parse revert rm send-email send-pack shell shortlog show show-branch show-index show-ref sparse-checkout stage stash status stripspace submodule subtree switch tag unpack-file unpack-objects update-index update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack verify-tag version whatchanged worktree write-tree'
+  ).split(' '),
+)
+
+/**
+ * Whether git's settings may make a git command's first word another name for a command (#3990):
+ * a word git's settings can name an alias by (letters, digits and dashes) that is no command git
+ * ships. Any other first word (an option, a redirect, a value the shell fills in) is left as read.
+ */
+export const mayBeAlias = (sub: string | undefined): sub is string => sub !== undefined && /^[A-Za-z][A-Za-z0-9-]*$/.test(sub) && !GIT_OWN_COMMANDS.has(sub)
+
+/** How many names the guard follows from one alias to the next (#3990). */
+export const ALIAS_NAMES_MAX = 5
+
+/**
+ * An alias's value as the words git runs (#3990), split as git splits one (its split_cmdline):
+ * on blanks, with single and double quotes each holding a word together and a backslash taking
+ * the next character as written outside single quotes. Undefined where git refuses the value: a
+ * quote left open, or a backslash at its end.
+ */
+export const splitAlias = (value: string): string[] | undefined => {
+  const out: string[] = []
+  let word = ''
+  let begun = false
+  let quote = ''
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i] as string
+    if (quote === '' && /\s/.test(ch)) {
+      if (begun) out.push(word)
+      word = ''
+      begun = false
+    } else if (quote === '' && (ch === "'" || ch === '"')) {
+      quote = ch
+      begun = true
+    } else if (ch === quote) quote = ''
+    else {
+      if (ch === '\\' && quote !== "'" && ++i >= value.length) return undefined
+      word += value[i] as string
+      begun = true
+    }
+  }
+  if (quote !== '') return undefined
+  if (begun) out.push(word)
+  return out
+}
+
+// #3990: the settings whose value git runs as a program or a shell line, or that say which
+// program it finds or which transport that runs one it allows, in lower case: a setting of two
+// parts as written, and one with a middle part (a driver, a tool, a remote, an address) with `*`
+// in that part's place. git runs most of them from commands that are no move (core.fsmonitor on
+// any read of the index), so the program can be a move the guard never reads. The tools that run
+// as git commands read theirs from the same settings (git svn, git p4, whose port may be a
+// command to run, and git lfs, whose settings have two middle parts).
+const PROGRAM_SETTINGS: ReadonlySet<string> = new Set(
+  'core.fsmonitor core.hookspath core.pager core.editor core.sshcommand core.gitproxy core.askpass core.alternaterefscommand sequence.editor credential.helper credential.*.helper diff.external diff.tool diff.guitool diff.*.command diff.*.textconv merge.tool merge.guitool merge.*.driver mergetool.*.cmd mergetool.*.path mergetool.*.layout difftool.*.cmd difftool.*.path filter.*.clean filter.*.smudge filter.*.process gpg.program gpg.*.program gpg.*.defaultkeycommand uploadpack.packobjectshook gc.recentobjectshook hook.*.command interactive.difffilter imap.tunnel instaweb.httpd instaweb.browser instaweb.modulepath init.templatedir protocol.allow protocol.*.allow remote.*.receivepack remote.*.uploadpack remote.*.vcs help.browser web.browser browser.*.cmd browser.*.path man.viewer man.*.cmd man.*.path guitool.*.cmd trailer.*.command trailer.*.cmd tar.*.command submodule.*.update svn.authorsprog git-p4.port lfs.*.path lfs.*.clean lfs.*.smudge'.split(
+    ' ',
+  ),
+)
+// The sections every setting of which names a program or may: `pager.<command>`, and git send-email's.
+const PROGRAM_SECTIONS: ReadonlySet<string> = new Set(['pager', 'sendemail'])
+// #3990: the settings that hold an address git reaches, written the same way. The address is the
+// value, but for `url.<address>.insteadOf` and its kin, where it is the middle part. An address
+// names a program only where it names a transport that runs one (`ext::<command>`), and nearly
+// every ordinary one holds the word git, so alone these are judged by the address, never by that
+// word.
+const ADDRESS_SETTINGS: ReadonlySet<string> = new Set(['remote.*.url', 'remote.*.pushurl', 'url.*.insteadof', 'url.*.pushinsteadof', 'submodule.*.url'])
+// #3990: what a setting does that has git run a program for an address which names no transport
+// itself, or undefined where it does none of that. Only the ext transport runs an address as a
+// command, so that is: a helper named for a remote (`remote.<name>.vcs`), the ext transport allowed
+// (`protocol.ext.allow`, or `protocol.allow` for every transport with no setting of its own, set
+// to `always` or `user`), and a `url.` setting whose base, which git puts in front of another
+// address, is an ext address (`ext:...`) or the transport's name alone (`ext`), for which the
+// address itself can supply the `::` from inside square brackets. The file, ssh, http and https
+// transports run no address as a command, and `never` allows nothing. `value` is undefined where
+// the guard could not read it, which is taken as allowing.
+const runsAddress = (key: string, value: string | undefined): string | undefined => {
+  const name = key.toLowerCase()
+  if (settingShape(key) === 'remote.*.vcs') return 'names a helper program for a remote'
+  if (name === 'protocol.ext.allow' || name === 'protocol.allow') {
+    if (value === undefined || value.includes('$') || value.includes('`')) return 'says whether the ext transport, which runs an address as a command, is allowed, in a value the guard could not read'
+    if (!/^(?:always|user)$/i.test(value)) return undefined
+    return name === 'protocol.allow' ? 'allows every transport with no setting of its own, among them ext, which runs an address as a command' : 'allows the ext transport, which runs an address as a command'
+  }
+  if (/^url\.ext(?::.*)?\.(?:insteadof|pushinsteadof)$/.test(name)) return 'puts the ext transport, which runs an address as a command, in front of an address'
+  return undefined
+}
+// An IPv6 address as an address writes one, in square brackets, with a zone after `%` or none: a
+// network interface's name, which may hold a dash or a dot (`%br-lan`, `%eth0.100`). Its `::` names
+// no transport where the address stands as written: git reads a transport's name before a `::`
+// only at the start of the whole address. A `url.` setting whose base is `ext` can put that name
+// there, and the ext helper drops a first piece that begins `%G` or `%V`, so the command is then
+// what follows the bracket; runsAddress counts that base.
+const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%[\w.-]+)?\]/gi
+
+// A setting's name as the two lists above hold it.
+const settingShape = (key: string): string => {
+  const parts = key.toLowerCase().split('.')
+  return parts.length > 2 ? `${parts[0]}.*.${parts[parts.length - 1]}` : parts.join('.')
+}
+
+/** Whether a git setting's name is one whose value git runs as a program (#3990), whatever its capitals. */
+export const namesProgram = (key: string): boolean => PROGRAM_SECTIONS.has(key.toLowerCase().split('.')[0] as string) || PROGRAM_SETTINGS.has(settingShape(key))
+
+// The `-c` and `--config-env` settings among a git command's first `lead` words: the option, the
+// setting's name, and what follows the name's `=` (`rest`: the value for `-c`, a variable's name
+// for `--config-env`), which is undefined where the setting holds no `=`.
+const settingsGiven = (words: readonly string[], lead: number): { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] => {
+  const out: { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] = []
+  for (let i = 1; i < lead; i++) {
+    const w = words[i] as string
+    const viaEnv = w === '--config-env' || w.startsWith('--config-env=')
+    if (w !== '-c' && !viaEnv) continue
+    const setting = w.startsWith('--config-env=') ? w.slice('--config-env='.length) : (words[i + 1] ?? '')
+    // git takes a `-c` name up to the first `=`, and a `--config-env` name up to the last.
+    const cut = viaEnv ? setting.lastIndexOf('=') : setting.indexOf('=')
+    out.push({ option: viaEnv ? '--config-env' : '-c', key: cut < 0 ? setting : setting.slice(0, cut), rest: cut < 0 ? undefined : setting.slice(cut + 1) })
+  }
+  return out
+}
+
+/**
+ * Why a git command is held for a program its own settings name (#3990), whatever its word: a `-c`
+ * or `--config-env` setting whose value git runs (namesProgram) where that value holds git, holds
+ * what a shell fills in or works out, or sits in a variable the command does not set, so the
+ * program may be a git command the guard never reads; the setting that names a remote's helper
+ * program, whatever it names; a setting that holds an address (ADDRESS_SETTINGS) where the
+ * address holds `::` outside an IPv6 address or cannot be read, or holds git beside a setting
+ * on the same command that has git run a program for an address (runsAddress), or beside a
+ * `GIT_ALLOW_PROTOCOL=` written in front of the command that lists the ext transport; and a setting
+ * whose own name it cannot read. `address` marks a reason that is about an address, which is no
+ * program and is told a way on of its own. Undefined where the command gives none of those: a
+ * program written out that names no git runs as it would from git's files, and so does an
+ * ordinary address with no such setting beside it. `lead` is how many of the command's words come before its
+ * subcommand; a `-c` after that is the subcommand's own option.
+ */
+export type ProgramGiven = { why: string; address?: true }
+export const givesGitProgram = (words: readonly string[], lead: number, env: readonly string[]): ProgramGiven | undefined => {
+  const held = (why: string, address = false): ProgramGiven => (address ? { why, address: true } : { why })
+  const filled = (s: string): boolean => s.includes('$') || s.includes('`')
+  const given = settingsGiven(words, lead)
+  // What a `--config-env` setting's variable holds, where the command sets it.
+  const fromEnv = (name: string): string | undefined => [...env].reverse().find(e => e.startsWith(`${name}=`))?.slice(name.length + 1)
+  // `GIT_ALLOW_PROTOCOL=` written in front of the command allows the transports it lists,
+  // parted by colons, whatever git's settings say. Taken in any capitals, and as allowing where
+  // a shell fills it in.
+  const allowList = fromEnv('GIT_ALLOW_PROTOCOL')
+  const allowedByEnv = allowList === undefined ? undefined : filled(allowList) ? runsAddress('protocol.ext.allow', undefined) : allowList.toLowerCase().split(':').includes('ext') ? runsAddress('protocol.ext.allow', 'always') : undefined
+  // The first thing on the command that has git run a program for an address, where it stands
+  // and what it does: a setting, or with none that variable.
+  const beside =
+    given.flatMap(s => {
+      const does = runsAddress(s.key, s.option === '-c' ? s.rest : fromEnv(s.rest ?? ''))
+      return does === undefined ? [] : [{ where: `${s.option} ${s.key}`, does }]
+    })[0] ?? (allowedByEnv === undefined ? undefined : { where: 'GIT_ALLOW_PROTOCOL', does: allowedByEnv })
+  for (const { option, key, rest } of given) {
+    const viaEnv = option === '--config-env'
+    // Whatever a shell fills in after it, a name that begins `url.` is in the section whose
+    // settings all carry an address in their middle part.
+    if (filled(key) && /^url\./i.test(key)) return held(`gives git a setting of its own (${option}) that names an address for git to reach, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`, true)
+    if (filled(key)) return held(`gives git a setting of its own (${option}) whose name the guard could not read, so it may name a program for git to run`)
+    const address = ADDRESS_SETTINGS.has(settingShape(key))
+    if ((!address && !namesProgram(key)) || (viaEnv && rest === undefined)) continue
+    // A layout is no program: git's vimdiff mergetool builds a line from it and hands that to eval.
+    const names = address ? 'an address for git to reach' : settingShape(key) === 'mergetool.*.layout' ? "a window layout, which git's mergetool puts into a line a shell evaluates" : 'a program for git to run'
+    const named = `gives git a setting of its own (${option} ${key}) that names ${names}`
+    let value = rest ?? ''
+    if (viaEnv) {
+      const set = fromEnv(value)
+      if (set === undefined) return held(`${named} from a variable (${value}) whose value the guard could not read`, address)
+      value = set
+    }
+    // The value of a setting in single quotes is filled in by the shell git starts, not the call's.
+    if (filled(value)) return address ? held(`${named}, and the guard could not read all of it, because a shell fills that in as it runs, so it may be an address git runs a program from`, true) : held(`${named}, and the guard could not read which, because a shell fills that in as it runs`)
+    if (address) {
+      if (`${key} ${value}`.replace(IPV6_IN_BRACKETS, '[]').includes('::')) return held(`${named}, and the address holds \`::\` outside an IPv6 address in square brackets, which is how an address names a program for git to run (ext::)`, true)
+      // The address is the value, and for a `url.` setting the middle part of its name as well.
+      const parts = /^url\./i.test(key) ? [key.slice(4, key.lastIndexOf('.')), value] : [value]
+      if (beside !== undefined && parts.some(p => /\bgit\b/i.test(p)))
+        return held(`${named}, and the address holds git, and the same command ${beside.does} (${beside.where}), so git may run the address as a command, and that command may be a git command the guard does not read`, true)
+      continue
+    }
+    // git runs `git-remote-<value>` for the remote and hands it the remote's address.
+    if (settingShape(key) === 'remote.*.vcs') return held(`${named}, and git runs the helper program of that name (\`git-remote-${value}\`) with the remote's address, which the guard does not read`)
+    // In any capitals: a disk that takes capitals and small letters as one finds git under `GIT`.
+    // Judged by the value alone: git runs no part of a setting's name (`filter.git-crypt.smudge`).
+    if (/\bgit\b/i.test(value)) return held(`${named}, and what it names holds git, so it may run a git command the guard does not read`)
+  }
+  return undefined
+}
+export const PROGRAM_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and any git command the setting was to run as a command of its own, and the guard reads each then.'
+/** The way on for a setting held as an address, which was to run no command of its own. */
+export const ADDRESS_SETTING_REMEDY = 'Run the git command without that setting, as its own command, and the guard reads it then.'
+
+/**
+ * How a git command gives git settings the guard does not read (#3990), from the words before its
+ * subcommand and the settings written in front of it: `-c`, `--config-env`, a GIT_CONFIG variable,
+ * or a home folder (HOME) or settings folder (XDG_CONFIG_HOME) of its own, the two places git
+ * looks for the person's settings. Undefined where it gives none.
+ */
+export const givesGitSettings = (lead: readonly string[], env: readonly string[]): string | undefined => {
+  // A setting written out in full that names no alias, no settings file to read in and nothing of
+  // git's help (which can run a near name) cannot change what a word means, and is no reason to
+  // hold, unless its value is a program git runs: the word may be an alias for a command that
+  // starts it.
+  const plain = (setting: string | undefined): boolean => {
+    const key = (setting ?? '').split('=')[0]?.toLowerCase() ?? ''
+    return /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(key) && !['alias', 'include', 'includeif', 'help'].includes(key.split('.')[0] as string) && !namesProgram(key)
+  }
+  const option = lead.find((w, i) => ((w === '-c' || w === '--config-env') && !plain(lead[i + 1])) || (w.startsWith('--config-env=') && !plain(w.slice('--config-env='.length))))
+  if (option !== undefined) return `gives git a setting of its own (${option.startsWith('--') ? '--config-env' : '-c'}), which the guard does not read`
+  const name = env.map(s => s.slice(0, Math.max(0, s.indexOf('=')))).find(n => n.startsWith('GIT_CONFIG') || n === 'HOME' || n === 'XDG_CONFIG_HOME')
+  return name === undefined ? undefined : `runs with ${name} set, which changes the settings git reads`
+}
+
+/** What a refusal says of a git word that may be an alias (#3990), before the reason it could not be read. */
+export const aliasWord = (sub: string): string => `${sub} is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work`
+/**
+ * Why a git word the guard does not know is held behind a command after which it cannot ask git
+ * about the word (#3990). git ships commands the guard's list lacks, and nothing can change what
+ * one of those means, so this says of the word only that the guard does not know it.
+ */
+export const unknownWordAfter = (sub: string, before: string, writes: boolean): string =>
+  `${sub} is not a git command the guard knows as git's own, and it could not ask git what its settings make of the word here, because \`${before}\` runs before it in the same command${writes ? ' and writes a file, which may be one git reads its settings from' : ''}`
+
+// The files a redirect can name that are no file on disk, so a write to one makes no settings.
+const NO_FILE_TARGETS: ReadonlySet<string> = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'])
+
+/**
+ * Whether a command writes a file through a redirect (#3990), from its words as mod-kit gives
+ * them: a redirect that names a file is a word of its own (`>`, `>>`, `>|`, `&>`, `&>>`, `>&`,
+ * `>>&`, `<>`, with a number in front or none) and the file is the word after it. mod-kit gives
+ * the `!` or `|` zsh takes after one as a word or a pipe of its own, and the `<` and `>` of a
+ * numbered `<>` apart, so each of those reads as one of these. One descriptor copied onto another
+ * (`2>&1`, `>&2`) is one word and writes no file. A `>` the shell was handed as a plain word
+ * (`echo '>' x`) reads the same, which holds more and passes nothing.
+ */
+export const writesThroughRedirect = (words: readonly string[]): boolean => words.some((w, i) => /^(?:\d*|&)(?:>>?&?\|?|<>)$/.test(w) && !NO_FILE_TARGETS.has(words[i + 1] ?? ''))
+export const ALIAS_REMEDY = "Run the git command itself, under git's own name for it and with no setting given on the command, as its own command, and the guard reads it then."
+
+/** How many times over the guard reads a command wrapped in commands that run it (#3990); one wrapped deeper is held. */
+export const RUNS_BEHIND_MAX = 6
+
 /** One file a move changes in the working tree, by its path inside the checkout: written from `from`, or taken away. */
 export type MovedFile = { rel: string; from: string } | { rel: string; removes: true }
 
