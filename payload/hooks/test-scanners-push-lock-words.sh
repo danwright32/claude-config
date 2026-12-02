@@ -416,7 +416,8 @@ words_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2 = h
       [ "$BASH_COMMAND" != "$was_cmd" ] || [ "$fn" = "$was_fn" ] || entry=1
       was_cmd="$BASH_COMMAND"; was_fn="$fn"
       [ "$entry" -eq 0 ] || return 0
-      [ "$fn" = _sc_lock_unread_words ] || return 0
+      # The gate's one look at the lock is the library's, so its steps are counted as well.
+      case "$fn" in _sc_lock_unread_words|pid_lock_is_empty_file) ;; *) return 0 ;; esac
       # A step inside a command substitution is part of the step that holds it.
       [ "$BASH_SUBSHELL" = "$depth" ] || return 0
       n=$(( n + 1 )); echo "$n" > "$TMPROOT/sched.steps"

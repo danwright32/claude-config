@@ -52,6 +52,10 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$HERE/../claude-sync"
+# The lock library claude-sync loads, for the one case that runs the record lock's takeover alone:
+# the takeover asks the library whether a lock is an empty file. It only defines functions.
+# shellcheck source=../payload/hooks/lib/pid-lock.sh
+. "$HERE/../payload/hooks/lib/pid-lock.sh"
 . "$HERE/../payload/hooks/lib/suite-deadline.sh" || {
   echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
   printf 'SUITE-RESULT passed=0 failed=1\n'
@@ -793,7 +797,7 @@ check "#3601 status says of an empty record lock that no run holds it and the ne
 # another takeover holds. Its rm is watched: what it removes must be empty at that moment, and it
 # must not run at all while another takeover holds the folder. The steps are counted from the
 # takeover as it is read, so the moves reach every step it has, however many looks it takes.
-rr14_fn="$(sed -n '/^hook_lock_is_empty_file(){/,/^}/p; /^hook_record_lock_drop_empty(){/,/^}/p' "$SCRIPT")"
+rr14_fn="$(sed -n '/^hook_record_lock_drop_empty(){/,/^}/p' "$SCRIPT")"
 rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2 = held|empty|folder -> "bad" for each lock removed while it held a number, "unheld" for each rm run while another takeover held the folder
   (
     L="$RRT/sched.lock"; O="$RRT/sched.other"; HOOK_RECORD_LOCK="$L"
@@ -803,6 +807,8 @@ rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2
       empty) : > "$L" ;;
       folder) : > "$L"; mkdir "$L.break"; : > "$O" ;;
     esac
+    # The takeover's one look at the lock is the library's, loaded at the top of this suite, so its
+    # steps are counted as well.
     eval "$rr14_fn"
     n=0; sched="$1"; depth="$BASH_SUBSHELL"; was_cmd=""; was_fn=""
     rm(){
@@ -817,7 +823,7 @@ rr14_drop_sched(){   # $1 = the schedule, bit i set = a move before step i+1  $2
       [ "$BASH_COMMAND" != "$was_cmd" ] || [ "$fn" = "$was_fn" ] || entry=1
       was_cmd="$BASH_COMMAND"; was_fn="$fn"
       [ "$entry" -eq 0 ] || return 0
-      case "$fn" in hook_record_lock_drop_empty|hook_lock_is_empty_file) ;; *) return 0 ;; esac
+      case "$fn" in hook_record_lock_drop_empty|pid_lock_is_empty_file) ;; *) return 0 ;; esac
       # A step inside a command substitution is part of the step that holds it.
       [ "$BASH_SUBSHELL" = "$depth" ] || return 0
       n=$(( n + 1 ))

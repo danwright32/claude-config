@@ -207,6 +207,31 @@ if [ -n "$PL_CHECKOUT" ] && [ -f "$PL_CHECKOUT/claude-sync" ]; then
 else
   echo "SUITE-PART-UNMEASURED whether claude-sync keeps a pid reading of its own: this copy of the hooks is in no checkout of the repository"
 fi
+
+echo "pid lock: one look at an empty lock, in one place (L370)"
+# Whether a lock is an empty file is asked in ONE look, and two callers act on the answer: the push
+# gate's words and claude-sync's takeover of its record lock. A look of its own in either could be
+# written as two, between which a lock changes hands, so both ask this library.
+: > "$FIX/look-empty"; printf '7\n' > "$FIX/look-held"; mkdir "$FIX/look-folder"; ln -s "$FIX/look-empty" "$FIX/look-link"
+got=""
+for f in empty held missing folder link; do
+  if ( pid_lock_is_empty_file "$FIX/look-$f" ) 2>/dev/null; then got="$got $f=yes"; else got="$got $f=no"; fi
+done
+want "only a regular file of no bytes is an empty lock: not one holding a number, a missing one, a folder, or a link to an empty file" \
+  " empty=yes held=no missing=no folder=no link=no" "$got"
+rm -rf "$FIX/look-empty" "$FIX/look-held" "$FIX/look-folder" "$FIX/look-link"
+looks(){ grep -c -E -- 'find .*-size 0c' "$1" || true; }
+want "this library holds the look once" 1 "$(looks "$LIB")"
+[ "$(looks "$DIR/scanners-before-push.sh")" = 0 ] && grep -q -F 'pid_lock_is_empty_file "$1"' "$DIR/scanners-before-push.sh" \
+  && check "and the push gate asks this library, with no look of its own" ok \
+  || check "and the push gate asks this library, with no look of its own" "looks in the gate: $(looks "$DIR/scanners-before-push.sh"); its calls: $(grep -c 'pid_lock_is_empty_file' "$DIR/scanners-before-push.sh" || true)"
+if [ -n "$PL_CHECKOUT" ] && [ -f "$PL_CHECKOUT/claude-sync" ]; then
+  [ "$(looks "$PL_CHECKOUT/claude-sync")" = 0 ] && [ "$(grep -c -F 'pid_lock_is_empty_file "$HOOK_RECORD_LOCK"' "$PL_CHECKOUT/claude-sync" || true)" = 2 ] \
+    && check "and claude-sync's takeover asks this library at both of its looks, with no look of its own" ok \
+    || check "and claude-sync's takeover asks this library at both of its looks, with no look of its own" "looks in claude-sync: $(looks "$PL_CHECKOUT/claude-sync"); its calls: $(grep -c 'pid_lock_is_empty_file' "$PL_CHECKOUT/claude-sync" || true)"
+else
+  echo "SUITE-PART-UNMEASURED whether claude-sync keeps a look at an empty lock of its own: this copy of the hooks is in no checkout of the repository"
+fi
 grep -q -E '^pid_running\(\)' "$LIB" && grep -q -E '^process_read\(\)' "$LIB" \
   && check "and lib/pid-lock.sh holds the one reading" ok || check "and lib/pid-lock.sh holds the one reading" "it does not define pid_running and process_read"
 

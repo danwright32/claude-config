@@ -150,6 +150,9 @@ else
   pid_lock_remove_words(){
     printf 'remove it with  rm %q  and, if %q.break is there, remove that folder with  rmdir %q.break' "$1" "$1" "$1"
   }
+  # The one look at an empty lock lives there as well. Without it no file is called empty, so no
+  # lock is removed as one.
+  pid_lock_is_empty_file(){ return 1; }
   # The one reading of a pid lives there too (claude-config#3601). Without it nothing is settled
   # about any process, so every one is could not tell, which takes no lock and ends no wait, and the
   # reason given is the missing file, since no kill -0 was run.
@@ -11358,20 +11361,14 @@ hook_record_unlock(){
 # under the break lock, on a second look there: only a takeover, which holds that folder, or a
 # holder whose number is in the lock removes one, so nothing can put a run's lock in its place
 # between the look and the removal. That holds only for a file SEEN empty, so each look is the one
-# question below: asked as two, a lock let go between them reads as empty, and the lock the next
-# run takes would be the one removed.
+# question lib/pid-lock.sh asks (pid_lock_is_empty_file): asked as two, a lock let go between them
+# reads as empty, and the lock the next run takes would be the one removed.
 hook_record_lock_drop_empty(){
-  hook_lock_is_empty_file "$HOOK_RECORD_LOCK" || return 0
+  pid_lock_is_empty_file "$HOOK_RECORD_LOCK" || return 0
   mkdir "$HOOK_RECORD_LOCK.break" 2>/dev/null || return 0
-  if hook_lock_is_empty_file "$HOOK_RECORD_LOCK"; then rm -f "$HOOK_RECORD_LOCK"; fi
+  if pid_lock_is_empty_file "$HOOK_RECORD_LOCK"; then rm -f "$HOOK_RECORD_LOCK"; fi
   rmdir "$HOOK_RECORD_LOCK.break" 2>/dev/null || true
   return 0
-}
-# Whether the path is a regular file of no bytes, from ONE look at it: find reads the file's entry
-# once and judges both its kind and its size from that reading. A file that is missing, a find that
-# cannot run and anything else all answer no, which leaves the lock where it is.
-hook_lock_is_empty_file(){   # $1 = a path
-  [ -n "$(find "$1" -maxdepth 0 -type f -size 0c 2>/dev/null)" ]
 }
 # Who holds the record's lock, through the claim's reader, whose three answers apply to any lock
 # only claude-sync runs take. The claim's own reading is left as the caller had it.

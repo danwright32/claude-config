@@ -90,6 +90,17 @@ pid_lock_remove_words(){   # $1 = the lock file
   printf 'remove it with  rm %q  and, if %q.break is there, remove that folder with  rmdir %q.break' "$1" "$1" "$1"
 }
 
+# Whether the path is a regular file of no bytes, from ONE look at it: find reads the file's entry
+# once and judges both its kind and its size from that reading, and does not follow a link. A lock
+# of this file's is made by hard linking a file that already holds its taker's number, so it is
+# never empty while a run holds it, and a caller may say so, or remove it under the break lock,
+# only of a file SEEN empty: asked as two looks, a lock let go between them reads as empty, and the
+# lock the next run takes is the one spoken of or removed. A file that is missing, a find that
+# cannot run and anything else all answer no. Nothing in this file calls it.
+pid_lock_is_empty_file(){   # $1 = a path
+  [ -n "$(find "$1" -maxdepth 0 -type f -size 0c 2>/dev/null)" ]
+}
+
 # Taking over a lock whose holder died is itself serialised. Two waiters can both read the same dead
 # pid, and if each simply removed the lock, the second would remove the one the first had just
 # taken, and both would go ahead at once. So a takeover first takes $lock.break (mkdir, atomic), then
