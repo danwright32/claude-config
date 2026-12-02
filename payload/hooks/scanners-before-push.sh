@@ -1392,14 +1392,15 @@ _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it canno
 # rather than starting a second copy.
 #
 # The deadline can be set by a test (L524), so a suite whose cases each wait it out does not spend
-# five seconds on every one. Like the poll delay above it is honoured only under the hooks' test
-# marker, which no real push carries, and only as a whole number above zero, so a real push always
-# waits five seconds. The refusals say the seconds that were waited.
+# five seconds on every one. Like the poll delay above it is honored only under the hooks' test
+# marker, which no real push carries, so a real push always waits five seconds. And it is honored
+# only as one, two, three or four seconds: a shorter wait can only refuse a push sooner, while a
+# longer one could carry a push past a lock that five seconds stops it at. The refusals say the
+# seconds that were waited.
 _sc_pidlock_wait=5
 if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
   case "${SCANNERS_PIDLOCK_WAIT_SECONDS:-}" in
-    ''|*[!0-9]*|0*) ;;
-    *) _sc_pidlock_wait="$SCANNERS_PIDLOCK_WAIT_SECONDS" ;;
+    [1-4]) _sc_pidlock_wait="$SCANNERS_PIDLOCK_WAIT_SECONDS" ;;
   esac
 fi
 _sc_pidlock_waited(){ if [ "$_sc_pidlock_wait" = 1 ]; then printf '1 second'; else printf '%s seconds' "$_sc_pidlock_wait"; fi; }

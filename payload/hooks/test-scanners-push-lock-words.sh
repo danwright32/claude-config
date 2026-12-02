@@ -253,6 +253,29 @@ push
   && check "(words) and nothing is said of a lock" ok \
   || check "(words) and nothing is said of a lock" "out=$OUT"
 
+echo "the lock deadline a test may set"
+# The lines of the gate that read the setting, run alone with each value, so the rule is asked of
+# the gate's own text without a push that would wait the deadline out for every value.
+SEAM="$(sed -n '/^_sc_pidlock_wait=5$/,/^fi$/p' "$H")"
+seam_gives(){   # $1 = the hooks' test marker, or empty for none  $2 = the value asked -> the seconds the gate would wait
+  env -u HOOK_TESTS_RUNNING -u SCANNERS_PIDLOCK_WAIT_SECONDS ${1:+HOOK_TESTS_RUNNING="$1"} SCANNERS_PIDLOCK_WAIT_SECONDS="$2" \
+    bash -c 'eval "$1"; printf %s "${_sc_pidlock_wait:-unset}"' _ "$SEAM"
+}
+got="$(seam_gives 1 1) $(seam_gives 1 4)"
+[ -n "$SEAM" ] && [ "$got" = "1 4" ] \
+  && check "(fixture) the gate's reading of the setting was found, and gives one and four seconds when asked" ok \
+  || check "(fixture) the gate's reading of the setting was found, and gives one and four seconds when asked" "got '$got' from: $SEAM"
+# A wait longer than the gate's own could carry a push past a lock that today's push stops at, so
+# the setting may only shorten it.
+got="$(seam_gives 1 5) $(seam_gives 1 6) $(seam_gives 1 9) $(seam_gives 1 60) $(seam_gives 1 0) $(seam_gives 1 04) $(seam_gives 1 1.5) $(seam_gives 1 abc) $(seam_gives 1 '')"
+[ "$got" = "5 5 5 5 5 5 5 5 5" ] \
+  && check "(decision) a deadline set by a test can only shorten the gate's five seconds: five and above, zero and anything that is no whole number leave it at five" ok \
+  || check "(decision) a deadline set by a test can only shorten the gate's five seconds: five and above, zero and anything that is no whole number leave it at five" "got '$got', wanted nine fives"
+got="$(seam_gives '' 1) $(seam_gives 0 1) $(seam_gives yes 1)"
+[ "$got" = "5 5 5" ] \
+  && check "(decision) and without the hooks' test marker set to 1 the setting is not read at all" ok \
+  || check "(decision) and without the hooks' test marker set to 1 the setting is not read at all" "got '$got', wanted three fives"
+
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
