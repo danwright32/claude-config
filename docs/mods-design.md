@@ -6313,12 +6313,14 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     move written after it runs too (`git --config-env x.y=Z merge x`), where the one word `--config-env=x.y=Z` holds it. Main
     runs each too. Issue #4120 holds it. The values measured leaving the rest unread, each
     with `merge x` after it, here and on main (fix round 11): `x.y=Z`, `X.Y=Z`, `1.y=Z`,
-    `x.y=$Z`, `'x.y=Z'`, `x.y\=Z` and an empty word. Held at this head in every form tried: a
-    value that begins with a dash (`-x`, `-x.y=Z`, `--`), which the reader reads past, and one
-    that begins with `$` or a backquote, quoted or not (`$X`, `"$X"`, `$(echo x.y=Z)`,
+    `x.y=$Z`, `'x.y=Z'`, `x.y\=Z` and an empty word. Held at this head in every form tried but
+    one: a value that begins with a dash (`-x`, `-x.y=Z`, `--`), which the reader reads past,
+    and one that begins with `$` or a backquote, quoted or not (`$X`, `"$X"`, `$(echo x.y=Z)`,
     `$(echo a b)`, `${X:-x.y=Z}`, `` `echo x.y=Z` ``, `$((1 + 2))`), whose setting the guard
-    cannot read. Main holds the forms with a dash value and `merge x` straight after it, and
-    runs the others. Nothing beyond these forms was measured.
+    cannot read. The one is `git --config-env -x --config-env x.y=Z merge x`, which runs here
+    and on main: past `-x` the reader meets a second two word `--config-env`. Main holds the
+    forms with a dash value and `merge x` straight after it, and runs the others. Nothing
+    beyond these forms was measured.
   - `--attr-source` and its value written as two words (`git --attr-source HEAD merge x`),
     found by the eighth review: mod-kit's git reader lacks it as it lacks `--config-env`. What
     the guard does turns on the value. This is what the test engine answered at this head and
