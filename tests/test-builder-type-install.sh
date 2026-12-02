@@ -165,13 +165,14 @@ check "nor publish its copy" not_in_repo payload/agents/builder.md
 # The renderer arrives the way it does on a real Mac: installed in one home and carried by the sync.
 mkdir -p "$CA/skills/orchestrate"
 cp "$ROOT/payload/skills/orchestrate/render-builder-type.py" "$ROOT/payload/skills/orchestrate/builder-type-head.md" \
-   "$ROOT/payload/skills/orchestrate/builder-type-rules.tsv" "$CA/skills/orchestrate/"
+   "$ROOT/payload/skills/orchestrate/builder-type-rules.tsv" "$ROOT/payload/skills/orchestrate/agent-rules.md" "$CA/skills/orchestrate/"
 printf -- '---\nname: orchestrate\ndescription: a fixture copy holding the renderer\n---\nbody\n' > "$CA/skills/orchestrate/SKILL.md"
 out="$(syncA pull)"
 out="$(syncA send)"
 check "(setup) the renderer reached the shared repository: $out" in_repo payload/skills/orchestrate/render-builder-type.py
 check "a send writes the type on the sending Mac" grep -q '^name: builder$' "$CA/agents/builder.md"
 check "from that Mac's own installed rules" grep -q 'Fixture rule as first written\.' "$CA/agents/builder.md"
+check "carrying the section of the installed agent rules the type takes (claude-config#4036)" grep -qx '## Git settings that name a program' "$CA/agents/builder.md"
 check "replacing the copy that was there" lacks "$(cat "$CA/agents/builder.md")" "the type as Mac A wrote it"
 check "and the send that wrote it did not publish it" not_in_repo payload/agents/builder.md
 check "nor leave it in the sending clone's payload" absent "$RA/payload/agents/builder.md"

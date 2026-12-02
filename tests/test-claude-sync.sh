@@ -3221,6 +3221,12 @@ WORK="$(mktemp -d "$SUITE_SCRATCH_HOME/claude-sync-suite-work.XXXXXXXX")"
 # before any clone has registered. The two sections that assert about clone discovery point it at a
 # real file of their own.
 export SYNC_CLONE_REGISTRY="$WORK/no-such-directory/clone-registry"
+# The account limits app status reads, and the Application Support folder holding its install record
+# (claude-config#3981), for the whole suite. Paths that do not exist, so status reads no app here,
+# which is what a Mac with none installed says: nothing. tests/test-status-account-limits-app.sh is
+# the suite about that check.
+export SYNC_ACCOUNT_LIMITS_APP="$WORK/no-such-directory/AccountLimits.app"
+export SYNC_APP_SUPPORT="$WORK/no-such-directory/Application Support"
 # No trap here any more. It used to remove WORK and would now REPLACE suite_cleanup, silently
 # leaving the deadline watchdog running after every run, which is the precise defect #21 shipped
 # once already. suite_cleanup removes WORK as well, so this is one handler doing all of it.

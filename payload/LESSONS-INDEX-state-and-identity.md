@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L877. A status named for one step must be computed from that step's own outcome, never a later step's output, or it reports the later step under the name.
 - L874. A code sent to a person gets retyped and punctuated: mint it without case or look alike pairs, strip trailing punctuation, count misses.
 - L872. A field recording who ORIGINATED a record (IP, device, ad ID) is written once at creation, never on page load, or any later visitor replaces it.
 - L1032. A file identity check must not rest on device and inode alone, which a replacement can reuse; pair it with birth time or ctime and size.

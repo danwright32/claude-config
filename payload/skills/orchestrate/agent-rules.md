@@ -31,6 +31,10 @@ You are one of several agents, each working one item while the orchestrator sess
 - No dashes as punctuation and no emoji in new lines. Never use `SKIP_TEST_CHECK`, `SKIP_STYLE_CHECK` or any other override; if a hook blocks you, fix the cause.
 - Push your branch. Do not open or merge a pull request. Write the PR description to `pr-body.md` in your working folder, ending with the session link line from your brief.
 
+## Git settings that name a program
+
+When a test or probe hands real git a setting it runs as a program (`core.fsmonitor`, `core.pager`, `core.editor`, `core.sshCommand`, `core.askPass`, `sequence.editor`, `diff.external`, `gpg.program`, a `!` alias, a credential helper, a diff or merge driver, a filter, a hook) by `-c`, `--config-env`, `GIT_CONFIG_*`, a config file or an include, or a variable naming one (`GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`, `GIT_PAGER`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`), or any other setting or variable git runs, point it at a small script that calls no git and ends by itself, starting nothing that could. Git runs `core.fsmonitor` each time it reads the index, so one that runs git starts itself again without end and fills the process table (claude-config#4036). Never set `core.fsmonitor` to true: git then starts a daemon that outlives the test. Where the real program is not measured, test a guard's reading of such a line in its own test engine or against a stand in for git.
+
 ## Never do these yourself
 
 Delete or drop data, apply migrations to a shared database, send anything to people, re-run a job that has side effects, change production settings, spend money, or add an allowlist or exemption entry to any gate, scanner or check (`~/.claude/CLAUDE.md`, on weakening a security control). Draft the action and its rollback, and report it for Dan to decide. Against production data, run read only queries and never print customer rows.

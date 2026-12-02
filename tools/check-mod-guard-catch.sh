@@ -16,6 +16,26 @@
 #   on('tool.call', { tool: OWN }, ...).catch(($, e, next) => cutOwn(MOD, next))   its own tool
 #   on('tool.call', ...).catch(watchesOnly)                               it only watches the call
 #
+# A hook at a turn's end, a subagent's end, a permission prompt or a refused permission
+# (classic.Stop, classic.SubagentStop, classic.PermissionRequest, classic.PermissionDenied) can
+# refuse too, and cut with no catch it is skipped: the turn ends, the subagent stops, the prompt
+# waits. One whose own lines can refuse (a block, a decision, a retry, as a key) ends in one of:
+#   on('classic.SubagentStop', ...).catch(($, e, next) => next.called ? next(e) : neverThrows(...))
+#                                          a catch of the mod's own, through hold.ts's neverThrows
+#   on('classic.Stop', ...).catch(() => cutPasses('why'))   the declared pass, hooks/cutpass.ts
+# and fails with no catch, any other catch, watchesOnly, a pass with no reason, or a kit name its
+# file does not import from a copy that is mod-kit's. One whose own lines never refuse needs no
+# catch, and passes with none; a catch it keeps all the same must still be one of those two or
+# watchesOnly, and any other fails. The hooks owed such a catch are listed in
+# tools/lib/ts_source.py (CATCH_OWED), each with its mod, event and issue: an entry excuses one
+# hook, and one whose hook ends in a catch, or that names no hook left to excuse, fails, so the
+# list can only shrink. What this cannot see there, each of which reads as a hook that never
+# refuses or as no hook at all: a hook that refuses through a function it calls; a refusal under a
+# computed key ({ ['block']: ... }); one assigned to a property (r.block = ...; return r); a hook
+# registered through `on` under another name (const hook = on); and a hook at any other classic
+# event. Nor can it see whether a mod's own catch refuses or passes: a catch through neverThrows
+# that answers nothing is a pass with no reason given, and that mod's tests are what pin it.
+#
 # What fails, each named with its mod, file and line, by the state reached and not one spelling
 # (L247):
 #   - a tool.call or tool.check hook with no catch at all;
@@ -64,6 +84,9 @@ failed=0
 hooks=0
 bare=0
 tally=""
+# The hooks on the other events that can refuse, by what each ends in, and those the owed list excused.
+o_own=0; o_pass=0; o_owed=0; o_none=0
+owed_names=""; owed_issues=""
 for d in "$dir"/*/; do
   [ -f "$d.claude-plugin/plugin.json" ] || continue
   n=$((n + 1))
@@ -86,9 +109,39 @@ for d in "$dir"/*/; do
   esac
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    case "$line" in read$'\t'*) continue ;; esac
+    case "$line" in
+      read$'\t'*) continue ;;
+      other$'\t'*)
+        for pair in ${line#other$'\t'}; do
+          v="${pair#*=}"
+          case "$pair" in
+            own=*) o_own=$((o_own + v)) ;;
+            pass=*) o_pass=$((o_pass + v)) ;;
+            owed=*) o_owed=$((o_owed + v)) ;;
+            none=*) o_none=$((o_none + v)) ;;
+          esac
+        done
+        continue
+        ;;
+      owed$'\t'*)
+        rest="${line#owed$'\t'}"
+        owed_names="$owed_names$name ${rest%%$'\t'*}"$'\n'
+        case " $owed_issues " in *" ${rest#*$'\t'} "*) ;; *) owed_issues="${owed_issues:+$owed_issues }${rest#*$'\t'}" ;; esac
+        continue
+        ;;
+      list$'\t'*)
+        failed=1
+        echo "check-mod-guard-catch: $name: ${line#list$'\t'}."
+        continue
+        ;;
+    esac
     failed=1
-    echo "check-mod-guard-catch: $name's hook at /${line%%$'\t'*}: ${line#*$'\t'}. The four catches are in the header of mod-kit's hooks/hold.ts, kept in each mod at hooks/mod-kit/hold.ts."
+    case "$line" in
+      *$'\t'"the classic."*)
+        echo "check-mod-guard-catch: $name's hook at /${line%%$'\t'*}: ${line#*$'\t'}. The catches for a hook at a turn's end, a subagent's end, a permission prompt or a refused permission are in the header of mod-kit's hooks/cutpass.ts." ;;
+      *)
+        echo "check-mod-guard-catch: $name's hook at /${line%%$'\t'*}: ${line#*$'\t'}. The four catches are in the header of mod-kit's hooks/hold.ts, kept in each mod at hooks/mod-kit/hold.ts." ;;
+    esac
   done <<< "$out"
   counts="${last#read$'\t'}"
   mine=0
@@ -105,5 +158,10 @@ if [ "$n" -eq 0 ]; then
   exit 2
 fi
 [ -f "$KIT" ] || echo "check-mod-guard-catch: no mod-kit in $dir, so each mod's copy of hold.ts was only seen to exist, not held to mod-kit's."
+owed_said="$o_owed owed a catch"
+if [ "$o_owed" -gt 0 ]; then
+  owed_said="$owed_said ($(printf '%s' "$owed_issues" | sed 's/ /, /g'): $(printf '%s' "$owed_names" | sort | paste -sd, - | sed 's/,/, /g'))"
+fi
+echo "check-mod-guard-catch: $((o_own + o_pass + o_owed + o_none)) hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read: $o_own ending in a catch of the mod's own, $o_pass declared to pass when cut, $owed_said, $o_none with none of those."
 echo "check-mod-guard-catch: $n mods checked in $dir, $hooks tool.call and tool.check hooks read, $bare not ending in a shared catch. Hooks per mod:${tally:- none}"
 exit "$failed"

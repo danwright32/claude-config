@@ -1,87 +1,9 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 @testable import AccountLimitsCore
 
 @Suite struct MenuBarItemTests {
-  // MARK: where the list goes
-
-  /// A menu bar item 34 points wide whose right edge is at `maxX`, above a screen 1440 by 900.
-  func item(maxX: CGFloat) -> CGRect { CGRect(x: maxX - 34, y: 876, width: 34, height: 24) }
-  let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
-  let list = CGSize(width: 470, height: 300)
-
-  @Test func theListSitsSixPointsUnderTheItemWithItsRightEdgeOnTheItems() {
-    #expect(ListPlacement.topLeft(item: item(maxX: 1034), list: list, visible: screen) == CGPoint(x: 564, y: 870))
-  }
-
-  @Test func theListIsKeptEightPointsInsideTheScreensRightEdge() {
-    #expect(ListPlacement.topLeft(item: item(maxX: 1438), list: list, visible: screen) == CGPoint(x: 962, y: 870))
-  }
-
-  @Test func theListIsKeptEightPointsInsideTheScreensLeftEdge() {
-    #expect(ListPlacement.topLeft(item: item(maxX: 300), list: list, visible: screen) == CGPoint(x: 8, y: 870))
-  }
-
-  @Test func aSecondScreensOwnEdgesAreTheOnesKeptTo() {
-    let second = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
-    let near = CGRect(x: 1466, y: 1056, width: 34, height: 24)
-    #expect(ListPlacement.topLeft(item: near, list: list, visible: second) == CGPoint(x: 1448, y: 1050))
-  }
-
-  @Test func withNoScreenKnownTheListStaysUnderTheItem() {
-    #expect(ListPlacement.topLeft(item: item(maxX: 300), list: list, visible: nil) == CGPoint(x: -170, y: 870))
-  }
-
-  @Test func aListWiderThanTheScreenKeepsItsLeftEdgeWhereTheNamesStart() {
-    let narrow = CGRect(x: 0, y: 0, width: 400, height: 875)
-    #expect(ListPlacement.topLeft(item: item(maxX: 380), list: list, visible: narrow) == CGPoint(x: 8, y: 870))
-  }
-
-  // MARK: which presses close the list
-
-  @Test func aPressOnTheItemOpensAClosedListAndClosesAnOpenOne() {
-    #expect(listIsOpen(after: .onItem, wasOpen: false))
-    #expect(!listIsOpen(after: .onItem, wasOpen: true))
-  }
-
-  @Test func aPressInTheListLeavesItOpen() {
-    #expect(listIsOpen(after: .inList, wasOpen: true))
-  }
-
-  @Test func aPressElsewhereAndTheEscapeKeyCloseTheList() {
-    #expect(!listIsOpen(after: .elsewhere, wasOpen: true))
-    #expect(!listIsOpen(after: .escape, wasOpen: true))
-  }
-
-  @Test(arguments: [ListPress.inList, .elsewhere, .escape])
-  func nothingButAPressOnTheItemOpensAClosedList(press: ListPress) {
-    #expect(!listIsOpen(after: press, wasOpen: false))
-  }
-
-  // The item's own action answers a press on it. A monitor that answered it too would close the list
-  // just before the action opened it again.
-  @Test func thePressMonitorsLeaveAPressOnTheItemToTheItemsOwnAction() {
-    let list = Window(), item = Window()
-    #expect(monitoredPress(in: item, list: list, item: item) == nil)
-  }
-
-  @Test func thePressMonitorsTellAPressInTheListFromOneElsewhere() {
-    let list = Window(), item = Window()
-    #expect(monitoredPress(in: list, list: list, item: item) == .inList)
-    #expect(monitoredPress(in: Window(), list: list, item: item) == .elsewhere)
-  }
-
-  // A press that landed in no window is not on the item, even while the item has no window either.
-  @Test func aPressInNoWindowIsElsewhere() {
-    let list = Window()
-    #expect(monitoredPress(in: nil, list: list, item: nil) == .elsewhere)
-    #expect(monitoredPress(in: nil, list: nil, item: nil) == .elsewhere)
-    #expect(monitoredPress(in: nil, list: list, item: Window()) == .elsewhere)
-  }
-
-  final class Window {}
-
   // MARK: how often the list is drawn again
 
   @Test func anOpenListIsDrawnAgainEverySecondAndAClosedOneEveryFifteen() {
@@ -100,8 +22,10 @@ import Testing
     #expect(await pauses.asked == [.seconds(15), .seconds(15), .seconds(15)])
   }
 
+  // The limit only stops a hang. It also counts this test's wait for the main actor behind the
+  // other tests, so it sits far above that wait and far below the pause.
   @MainActor
-  @Test(.timeLimit(.minutes(1)))
+  @Test(.timeLimit(.minutes(10)))
   func cancelingItsTaskEndsTheDrawingAgainWithoutWaitingOutThePause() async {
     let drawn = Count()
     let (firstDraw, signal) = AsyncStream<Void>.makeStream()
@@ -122,25 +46,204 @@ import Testing
     var value = 0
   }
 
-  // MARK: the item with no picture
+  // MARK: R48, D35: the item's own picture, read from its pixels
+  //
+  // Every picture here is the one the app's painter left on a button, drawn as a button draws it in
+  // the appearance macOS gives a dark or a light menu bar. No menu bar item is made and nothing is
+  // shown: the buttons are stand ins, or a real status bar button that is in no status bar.
 
-  @Test func anItemWhosePictureWasDrawnRecordsWhatItShowsAndHasNoTitle() {
-    let shown = menuBarItemShown(fractions: [1, 0.17, 0], pictureDrawn: true)
-    #expect(shown == MenuBarItemShown(title: "", drawn: [1, 0.17, 0]))
-    #expect(!shown.needsDrawing(for: [1, 0.17, 0]))
-    #expect(shown.needsDrawing(for: [1, 0.18, 0]))
+  /// The item's picture as it is on each menu bar, after whatever was last done to `rig`.
+  @MainActor
+  func reads(_ rig: Rig, listOpen: Bool) throws -> [ItemRead] {
+    let image = try #require(rig.button.image, "the item's button has no picture")
+    return try DesignBar.allCases.map { try ItemRead.read(image, bar: $0, listOpen: listOpen) }
   }
 
-  // With no picture and no title the item has no width, so it could not be seen or pressed.
-  @Test func anItemWhosePictureCouldNotBeDrawnIsNamedInWordsAndIsDrawnAgainNextTime() {
-    let shown = menuBarItemShown(fractions: [1, 0.17, 0], pictureDrawn: false)
-    #expect(shown.title == "Claude limits")
-    #expect(shown.drawn == nil)
-    #expect(shown.needsDrawing(for: [1, 0.17, 0]))
+  static let whiteBox = ItemRead.Box(color: "ffffff", percent: 28, size: [34, 20], corner: 5)
+
+  // The settled design's decision D35 names this test as what holds it.
+  @MainActor
+  @Test func theItemWearsItsWhiteBoxExactlyWhileTheListIsOpenOnADarkAndOnALightMenuBar() throws {
+    func expectBox(_ rig: Rig, _ when: String) throws {
+      for read in try reads(rig, listOpen: true) { #expect(read.box == Self.whiteBox, "\(when), on a \(read.bar) menu bar") }
+    }
+    func expectNoBox(_ rig: Rig, _ when: String) throws {
+      for read in try reads(rig, listOpen: false) { #expect(read.box == nil, "\(when), on a \(read.bar) menu bar") }
+    }
+    let rig = Rig()
+    try expectNoBox(rig, "before the list is there")
+    let driver = rig.launch()
+    try expectBox(rig, "at the first start, with the list open")
+
+    driver.pinPressed()
+    try expectBox(rig, "with the pin off")
+    driver.pinPressed()
+    try expectBox(rig, "with the pin back on")
+
+    rig.pressItem(driver)
+    try expectNoBox(rig, "with the list closed")
+    driver.sync()
+    try expectNoBox(rig, "with the list closed, at the next redraw")
+    let closed = rig.relaunched()
+    try expectNoBox(closed.rig, "after a restart with the list closed")
+
+    closed.rig.pressItem(closed.driver)
+    try expectBox(closed.rig, "with the list open again")
+    closed.driver.sync()
+    try expectBox(closed.rig, "with the list open again, at the next redraw")
+    try expectBox(closed.rig.relaunched().rig, "after a restart with the list open")
+
+    let design = try String(contentsOf: SettledDesign.url, encoding: .utf8)
+    #expect(design.contains("the app's test theItemWearsItsWhiteBoxExactlyWhileTheListIsOpenOnADarkAndOnALightMenuBar (suite MenuBarItemTests,"), "the settled design's D35 no longer names this test")
   }
 
-  @Test func anItemNotDrawnYetNeedsDrawing() {
-    #expect(MenuBarItemShown.notYet.needsDrawing(for: [0, 0, 0]))
+  @MainActor
+  @Test func theItemsPictureIsTheSameSizeOpenAndClosedSoTheItemIsTheSameWidth() throws {
+    let rig = Rig()
+    let driver = rig.launch()
+    let open = try #require(rig.button.image)
+    rig.pressItem(driver)
+    let closed = try #require(rig.button.image)
+    #expect(open !== closed)
+    #expect(open.size == CGSize(width: 34, height: 20))
+    #expect(closed.size == CGSize(width: 34, height: 20))
+
+    // A real status bar button, in no status bar, asks for the same room around either picture.
+    let button = NSStatusBarButton(frame: CGRect(x: 0, y: 0, width: 40, height: 24))
+    button.image = open
+    let whenOpen = button.fittingSize
+    button.image = closed
+    #expect(button.fittingSize == whenOpen)
+    #expect(whenOpen.width >= 34)
+  }
+
+  @MainActor
+  @Test func theGaugesAreLightOnADarkMenuBarAndDarkOnALightOneAndTheBoxIsWhiteOnBoth() throws {
+    let rig = Rig()
+    _ = rig.launch()
+    let reads = try reads(rig, listOpen: true)
+    #expect(reads.map(\.bar) == ["dark", "light"])
+    #expect(reads.map(\.gauges) == ["f2f2f2", "1c1c1e"])
+    #expect(reads.map(\.gaugesAreLight) == [true, false])
+    #expect(reads.map(\.box) == [Self.whiteBox, Self.whiteBox])
+    #expect(reads.map(\.size) == [[34, 20], [34, 20]])
+  }
+
+  /// What a real status bar button, in no status bar, draws of its picture: a point of the box clear
+  /// of the gauges, and a point of the first gauge, which is full.
+  @MainActor
+  func drawn(by button: NSStatusBarButton) throws -> (box: NSColor, gauge: NSColor) {
+    let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
+    button.cacheDisplay(in: button.bounds, to: rep)
+    let size = try #require(button.image?.size)
+    let left = Int((button.bounds.width - size.width) / 2), top = Int((button.bounds.height - size.height) / 2)
+    return (try #require(rep.colorAt(x: left + 2, y: top + 12)?.usingColorSpace(.sRGB)), try #require(rep.colorAt(x: left + 16, y: top + 5)?.usingColorSpace(.sRGB)))
+  }
+
+  // The app never asks which menu bar the item is on: the one picture is drawn for the appearance
+  // its button has at that moment, so a menu bar that changes while the app runs is followed.
+  @MainActor
+  @Test func theSamePictureFollowsItsButtonsAppearanceWhenTheMenuBarChangesWhileTheAppRuns() throws {
+    let button = NSStatusBarButton(frame: CGRect(x: 0, y: 0, width: 40, height: 24))
+    let painter = MenuBarItemPainter(button: button)
+    painter.show(fractions: Rig.fractions)
+    painter.setPressed(true)
+    let picture = try #require(button.image)
+
+    // The names macOS gives a menu bar's appearance, and back again to the first.
+    let turns: [(NSAppearance.Name, dark: Bool)] = [
+      (.darkAqua, true), (.aqua, false), (.vibrantDark, true), (.vibrantLight, false),
+      (.accessibilityHighContrastDarkAqua, true), (.accessibilityHighContrastAqua, false), (.darkAqua, true),
+    ]
+    for (name, dark) in turns {
+      button.appearance = try #require(NSAppearance(named: name))
+      let seen = try drawn(by: button)
+      let gauge = Int((seen.gauge.redComponent * 255).rounded())
+      #expect(dark ? gauge >= 240 : gauge <= 30, "on \(name.rawValue) the gauge is drawn at \(gauge) of 255")
+      #expect(seen.gauge.alphaComponent == 1)
+      #expect([seen.box.redComponent, seen.box.greenComponent, seen.box.blueComponent].allSatisfy { $0 > 0.99 }, "on \(name.rawValue) the box is not white: \(seen.box)")
+      #expect(abs(seen.box.alphaComponent - 0.28) < 0.005, "on \(name.rawValue) the box is drawn at \(seen.box.alphaComponent)")
+    }
+    #expect(button.image === picture, "the button was handed another picture for the change")
+  }
+
+  @MainActor
+  @Test func theBoxIsDrawnBehindTheGaugesAndChangesNothingOfThem() throws {
+    let rig = Rig()
+    let driver = rig.launch()
+    let open = try #require(rig.button.image)
+    rig.pressItem(driver)
+    let closed = try #require(rig.button.image)
+    for bar in DesignBar.allCases {
+      let appearance = try #require(bar.appearance)
+      let boxed = try Picture.draw(open, in: appearance), bare = try Picture.draw(closed, in: appearance)
+      #expect(boxed.pixelsDiffering(from: bare) > 1000, "on a \(bar) menu bar the picture with the list open has no box to be behind anything")
+      var solid = 0
+      for y in 0..<bare.height {
+        for x in 0..<bare.width {
+          let one = bare.rgba(x, y), other = boxed.rgba(x, y)
+          // Whatever the gauges draw at full strength is the same pixel with the box behind it.
+          if one[3] == 255 || other[3] == 255 {
+            solid += 1
+            #expect(one == other, "on a \(bar) menu bar the pixel at \(x), \(y) is \(one) at rest and \(other) in the box")
+          }
+          // The box only ever adds: nothing is drawn fainter for it.
+          #expect(other[3] >= one[3])
+        }
+      }
+      #expect(solid > 200, "only \(solid) pixels of the gauges are drawn at full strength")
+    }
+  }
+
+  // The first of the three figures is the top gauge, whichever way up the picture is drawn.
+  @MainActor
+  @Test func theFirstGaugeIsTheTopOne() throws {
+    let dark = try #require(DesignBar.dark.appearance)
+    let picture = try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: [1, 0, 0], pressed: false)), in: dark)
+    try #require(picture.height == 20 * Picture.scale, "the picture is \(picture.height) pixels tall")
+    let across = picture.width / 2
+    // The gauges are three points tall, two apart, and start three and a half points down.
+    #expect(picture.rgba(across, 5 * Picture.scale)[3] == 255, "the top gauge is not the full one")
+    #expect(picture.rgba(across, 15 * Picture.scale)[3] < 255, "the bottom gauge is drawn full")
+  }
+
+  // MARK: the painter
+
+  @MainActor
+  @Test func theItemHasAPictureAtItsSizeFromTheMomentItsPainterIsMade() throws {
+    let button = FakeButton()
+    let painter = MenuBarItemPainter(button: button)
+    #expect(try #require(button.image).size == CGSize(width: 34, height: 20))
+    #expect(painter.shown == MenuBarItemPicture(fractions: [0, 0, 0], pressed: false))
+    #expect(!painter.looksPressed)
+  }
+
+  // The list is drawn again every second, and the item's button is not handed a picture each time.
+  @MainActor
+  @Test func theButtonIsHandedANewPictureOnlyWhenWhatItShowsChanges() {
+    let button = FakeButton()
+    let painter = MenuBarItemPainter(button: button)
+    #expect(button.handed == 1)
+    painter.show(fractions: [1, 0.17, 0])
+    painter.show(fractions: [1, 0.17, 0])
+    painter.setPressed(false)
+    #expect(button.handed == 2)
+    painter.setPressed(true)
+    painter.setPressed(true)
+    painter.show(fractions: [1, 0.17, 0])
+    #expect(button.handed == 3)
+    #expect(painter.shown == MenuBarItemPicture(fractions: [1, 0.17, 0], pressed: true))
+    painter.show(fractions: [1, 0.18, 0])
+    #expect(button.handed == 4)
+    #expect(painter.looksPressed, "new figures took the item out of its box")
+  }
+
+  // A figure outside 0 to 1 is drawn as an empty or a full gauge, never past the gauge's ends.
+  @MainActor
+  @Test func aFigureOutsideItsRangeIsDrawnInsideTheGauge() throws {
+    let dark = try #require(DesignBar.dark.appearance)
+    func drawn(_ fractions: [Double]) throws -> Picture { try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: fractions, pressed: false)), in: dark) }
+    #expect(try drawn([7, -3, .nan]).pixelsDiffering(from: try drawn([1, 0, 0])) == 0)
   }
 }
 

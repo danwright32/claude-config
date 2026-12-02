@@ -1390,8 +1390,61 @@ _sc_age(){   # $1 = a file -> its age in whole seconds, or nothing when it canno
 # over. It is held only while the runs are looked at and one is started, which is milliseconds, so
 # five seconds is a deadline nobody waits out unless something is wrong, and then this push refuses
 # rather than starting a second copy.
+#
+# The deadline can be set by a test (L524), so a suite whose cases each wait it out does not spend
+# five seconds on every one. Like the poll delay above it is honored only under the hooks' test
+# marker, which no real push carries, so a real push always waits five seconds. And it is honored
+# only as one, two, three or four seconds: a shorter wait can only refuse a push sooner, while a
+# longer one could carry a push past a lock that five seconds stops it at. The refusals say the
+# seconds that were waited.
+_sc_pidlock_wait=5
+if [ "${HOOK_TESTS_RUNNING:-}" = 1 ]; then
+  case "${SCANNERS_PIDLOCK_WAIT_SECONDS:-}" in
+    [1-4]) _sc_pidlock_wait="$SCANNERS_PIDLOCK_WAIT_SECONDS" ;;
+  esac
+fi
+_sc_pidlock_waited(){ if [ "$_sc_pidlock_wait" = 1 ]; then printf '1 second'; else printf '%s seconds' "$_sc_pidlock_wait"; fi; }
 _sc_lock(){   # $1 = the lock file -> 0 once this push holds it
-  take_pid_lock "$1" 5
+  take_pid_lock "$1" "$_sc_pidlock_wait"
+}
+# What a refusal adds when the take failed and no push was seen holding the lock, so that such a
+# lock is never said to be another push's (claude-config#3601): what was found, and the step that
+# frees it. Nothing when the holder was seen running. Only this gate takes these locks, so the step
+# for a holder that could not be read asks whether the process is one. The lock is only read here,
+# never removed: which pushes are refused does not depend on these words.
+_sc_lock_unread_words(){   # $1 = the lock file, straight after _sc_lock failed on it
+  local holder alive=0
+  if [ -n "${PID_LOCK_UNREAD:-}" ]; then
+    printf '%s To free it, %s' \
+      "$(pid_lock_unread_sentence)" "$(pid_lock_look_step "$PID_LOCK_UNREAD" scanners-before-push.sh "$(pid_lock_remove_words "$1")")"
+    return 0
+  fi
+  # ONE look, the library's: asked as two, a lock its holder let go of between them reads as empty,
+  # and the words below would be said of a lock the next push then holds. A missing lock and
+  # anything else are not an empty file.
+  if pid_lock_is_empty_file "$1"; then
+    # lib/pid-lock.sh links the lock from a file that already holds the taker's number, so a push
+    # is never between making its lock and writing into it.
+    printf 'It is an empty file, which no push leaves there: a push'"'"'s lock holds its process number from the moment it exists. So no push holds it, and nothing takes it over. Remove it with  rm %q' "$1"
+    return 0
+  fi
+  # Anything that is no file is not read for a holder.
+  holder=""
+  [ ! -f "$1" ] || holder="$(cat "$1" 2>/dev/null || true)"
+  case "$holder" in
+    ''|*[!0-9]*)
+      # The look above does not follow a symbolic link and the read does, so a link with no number
+      # behind it is neither an empty file nor a lock anybody was seen holding. No push makes one:
+      # lib/pid-lock.sh makes its lock as a file. rm removes a link and never what it points to.
+      [ ! -L "$1" ] || printf 'It is a symbolic link with no process number behind it, which no push makes: a push'"'"'s lock is a file that holds its process number. So no push holds it. Removing a link removes the link alone, never what it points to. Remove it with  rm %q' "$1"
+      return 0 ;;
+  esac
+  pid_running "$holder" || alive=$?
+  if [ "$alive" -eq 1 ] && [ -d "$1.break" ]; then
+    printf 'Process %s, which it names, has gone, and its lock could not be taken over while %s.break is there. A takeover holds that folder for a moment only, and a push stopped in the middle of one leaves it behind. If the next push says this again, remove that folder with  rmdir %q.break' \
+      "$holder" "$1" "$1"
+  fi
+  return 0
 }
 
 # Starts the run for an index, in its folder, and waits on it. Called with the slot's lock held.
@@ -1449,9 +1502,11 @@ _sc_claim(){   # $1 = run index   $2 = the runs in flight at once
   printf '%s' "$rd" > "$_sc_work/$1.dir"
   lock="$_sc_runs/$slot-pidlock"
   if ! _sc_lock "$lock"; then
-    # Another push is deciding about this very scanner right now. Nothing is started, so there is
-    # never a second copy, and the scanner is reported as not finished, which refuses this push.
-    : > "$_sc_work/$1.busy"
+    # Another push is deciding about this very scanner right now, or the lock could not be taken
+    # for another reason. Nothing is started, so there is never a second copy, and the scanner is
+    # reported as not finished, which refuses this push. The mark holds what to say when no push
+    # was seen holding the lock.
+    _sc_lock_unread_words "$lock" > "$_sc_work/$1.busy"
     return 0
   fi
   for other in "$_sc_runs/$slot".*; do
@@ -1487,7 +1542,7 @@ _sc_relaunch(){   # $1 = run index   $2 = the runs in flight at once
     || : > "$_sc_work/$1.lockline"
   if [ -z "$_sc_detach" ]; then _sc_launch "$1" "$2"; return 0; fi
   lock="$_sc_runs/$(_sc_slot "$1")-pidlock"
-  _sc_lock "$lock" || { : > "$_sc_work/$1.busy"; return 0; }
+  _sc_lock "$lock" || { _sc_lock_unread_words "$lock" > "$_sc_work/$1.busy"; return 0; }
   _sc_launch "$1" "$2"
   rm -f "$lock"
 }
@@ -1839,8 +1894,13 @@ while [ "$_sc_i" -le "$_sc_n" ]; do
     [ -n "$_sc_sec" ] && _sc_label="$_sc_s, section \"$_sc_sec\""
     if [ -f "$_sc_work/$_sc_i.busy" ]; then
       _sc_lockname="$_sc_runs/$(_sc_slot "$_sc_i")-pidlock"
-      unfinished="$unfinished    $_sc_label: another push held its lock for 5 seconds while starting or reading it; if this repeats, delete $_sc_lockname (and $_sc_lockname.break if it is there)
+      if [ -s "$_sc_work/$_sc_i.busy" ]; then
+        unfinished="$unfinished    $_sc_label: its lock, $_sc_lockname, was not taken in $(_sc_pidlock_waited) while starting or reading it. $(cat "$_sc_work/$_sc_i.busy")
 "
+      else
+        unfinished="$unfinished    $_sc_label: another push held its lock for $(_sc_pidlock_waited) while starting or reading it; if this repeats, $(pid_lock_remove_words "$_sc_lockname")
+"
+      fi
     elif [ -n "$_sc_detach" ]; then
       _sc_for="$(_sc_run_age "$_sc_rdir")"
       _sc_last="$(cat "$(cat "$_sc_work/$_sc_i.last" 2>/dev/null)" 2>/dev/null)"
@@ -1925,6 +1985,10 @@ _sc_record_merge(){   # -> 0 once the tree's file holds every pass it held and t
 _sc_record_unwritten=""
 if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_passed_now" ]; then
   _sc_record_why=""
+  # What follows the sentence when the lock was not taken: said after it, so the step that frees
+  # the lock is never read as the reason a retry runs the scanners again. It ends the line with no
+  # full stop, since it can end on a command to copy, and a full stop there is copied with it.
+  _sc_record_step=""
   if [ -z "$_sc_have_pidlock" ]; then
     _sc_record_why="the record is written only under the lock lib/pid-lock.sh gives, and it could not be loaded"
   elif ! mkdir -p "$_sc_record_dir" 2>/dev/null; then
@@ -1935,12 +1999,19 @@ if [ -z "$failed" ] && [ -z "$unmeasured" ] && [ -n "$_sc_key" ] && [ -n "$_sc_p
       0)
         _sc_record_merge || _sc_record_why="$_sc_passed_file could not be read or written"
         rm -f "$_sc_record_dir/pidlock" ;;
-      1) _sc_record_why="another push held its lock for 5 seconds; if this repeats, delete $_sc_record_dir/pidlock (and $_sc_record_dir/pidlock.break if it is there)" ;;
+      1) _sc_record_step="$(_sc_lock_unread_words "$_sc_record_dir/pidlock")"
+         if [ -n "$_sc_record_step" ]; then
+           _sc_record_why="its lock, $_sc_record_dir/pidlock, was not taken in $(_sc_pidlock_waited)"
+           _sc_record_step=" $_sc_record_step"
+         else
+           _sc_record_why="another push held its lock for $(_sc_pidlock_waited)"
+           _sc_record_step=" If this repeats, $(pid_lock_remove_words "$_sc_record_dir/pidlock")"
+         fi ;;
       *) _sc_record_why="its lock could not be taken in $_sc_record_dir" ;;
     esac
   fi
   [ -n "$_sc_record_why" ] \
-    && _sc_record_unwritten="The scanners that passed were not remembered, because $_sc_record_why, so a retry runs them again."
+    && _sc_record_unwritten="The scanners that passed were not remembered, because $_sc_record_why, so a retry runs them again.$_sc_record_step"
   # A push that goes through says it in its systemMessage, before the line saying what it covered
   # (#1931): on stderr alone, which Claude Code discards on exit 0, it reached nobody. A refused one
   # says it in its refusal, below.
