@@ -53,6 +53,12 @@ SCRIPT="$HERE/../claude-sync"
   exit 1
 }
 suite_deadline_arm || exit $?
+# The one ceiling a wait on a condition gives up at (claude-config#1620).
+. "$HERE/../payload/hooks/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling. Refusing to run."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 
 pass=0; fail=0
 check(){   # $1 = name  $2 = a command string that succeeds when the check holds  [$3 = output to show]
@@ -537,11 +543,6 @@ check "#3601 and no signal is sent to that number afterwards" \
 # while the claim itself is never taken from a process that could not be read. Pid 1 is running on
 # every machine, belongs to another account, and with ps refused it cannot be read at all. The age is
 # set through the record's own owed_since, never a wait.
-rr_wait_for(){ # rr_wait_for <file> -> 0 once it exists, 1 at a ceiling of thirty seconds
-  local n=0
-  while [ ! -e "$1" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
-  [ -e "$1" ]
-}
 if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED the give up of a claim that stays unread: this account may signal pid 1, so no unread holder could be made"
 else
@@ -573,14 +574,18 @@ $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
     "[ -z \"\$(rr_field gave_up)\" ] && [ \"\$(rr_told)\" = $rr13_told ] && line_has \"\$out13c\" 'not run again here' 'could not be read'" "$out13c"
 
   # Two receives reach the give up at once: exactly one notification. The first holds still inside its
-  # give up, through a seam, while the second is started and seen waiting for the record's lock.
+  # give up, through a seam, while the second is started and seen waiting for the record's lock: its
+  # take of the lock leaves a file beside it while it waits. Each receive is this shell's child, and
+  # is waited for.
   rr_forge 1000; rr13_told="$(rr_told)"; rm -f "$RRT/hold" "$RRT/hold.reached" "$RRT/a.done" "$RRT/b.done"
   ( rr_pull 1 PATH="$RR_BADPS" SYNC_TEST_GIVE_UP_HOLD="$RRT/hold" > "$RRT/a.out"; : > "$RRT/a.done" ) &
-  rr_wait_for "$RRT/hold.reached"
+  rr13_a=$!
+  hang_wait '[ -e "$RRT/hold.reached" ] || [ -e "$RRT/a.done" ]'
   ( rr_pull 1 PATH="$RR_BADPS" SYNC_HOOK_RECORD_LOCK_WAIT=60 > "$RRT/b.out"; : > "$RRT/b.done" ) &
-  n=0; while [ -z "$(ls "$RRR"/.hook-tests-rerun-record.lock.* 2>/dev/null)" ] && [ ! -e "$RRT/b.done" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done
+  rr13_b=$!
+  hang_wait '[ -n "$(ls "$RRR"/.hook-tests-rerun-record.lock.* 2>/dev/null)" ] || [ -e "$RRT/b.done" ]'
   : > "$RRT/hold"
-  rr_wait_for "$RRT/a.done"; rr_wait_for "$RRT/b.done"
+  wait "$rr13_a"; wait "$rr13_b"
   check "#3601 two receives giving up on the same record at once notify exactly once" \
     "[ \"\$(rr_told)\" = $(( rr13_told + 1 )) ] && [ \"\$(rr_field gave_up_why)\" = unread ]" \
     "$(cat "$RRT/a.out" "$RRT/b.out" "$RRT/told" 2>/dev/null)"
@@ -589,10 +594,11 @@ $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
   # nobody is told.
   rr_forge 1000; rr13_told="$(rr_told)"; rm -f "$RRT/hold" "$RRT/hold.reached" "$RRT/a.done"
   ( rr_pull 1 PATH="$RR_BADPS" SYNC_TEST_GIVE_UP_HOLD="$RRT/hold" > "$RRT/a.out"; : > "$RRT/a.done" ) &
-  rr_wait_for "$RRT/hold.reached"
+  rr13_a=$!
+  hang_wait '[ -e "$RRT/hold.reached" ] || [ -e "$RRT/a.done" ]'
   printf 'outcome=passed\tat=%s\texit=0\tran=3\tnotrun=0\tseconds=40\tnotrun_names=\n' "$(( $(date +%s) + 7 ))" > "$RRR/.hook-tests"
   : > "$RRT/hold"
-  rr_wait_for "$RRT/a.done"
+  wait "$rr13_a"
   check "#3601 a record the holder settled meanwhile is not given up on, and nobody is told" \
     "[ \"\$(rr_told)\" = $rr13_told ] && grep -q '^outcome=passed' '$RRR/.hook-tests' && [ -z \"\$(rr_field gave_up)\" ]" \
     "$(cat "$RRT/a.out" 2>/dev/null)
