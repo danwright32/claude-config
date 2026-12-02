@@ -199,9 +199,11 @@ declare module 'claude-code' {
   interface PluginState {
     /**
      * In $.state so a reload of the mod keeps them, and dropped at session end: the refused saves
-     * (and since #3402 the refused removals) waiting for Claude to ask Dan in the dialog, the rules he gave for this session only, his
-     * latest message, read for the words that already make a rule permanent, and the saves he
-     * answered For good that Claude has yet to send again, beside the lessons he answered Add to
+     * (and since #3402 the refused removals, and since #3811 the runs, a shell command that only
+     * hands a lasting memory file to a script) waiting for Claude to ask Dan in the dialog, the
+     * rules he gave for this session only, his latest message, read for the words that already
+     * make a rule permanent, and the saves he answered For good that Claude has yet to send again
+     * (and the runs he answered Run it, #3811, `run` set), beside the lessons he answered Add to
      * LESSONS.md in the durable lesson picker (#867, `lesson` set) that Claude has yet to add, and
      * the index lines a saved memory file's For good still covers (#1794).
      */
