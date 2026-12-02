@@ -211,7 +211,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   // What git answers the questions the guard asks before a move (#3279), by the checkout and the
   // words after it (`/w/slate rev-parse --verify --quiet main^{commit}`): what it prints, or `fails`
   // with what it says. A question a test did not answer is a name git does not know: silent, exit 1,
-  // for rev-parse --verify --quiet, nothing listed for for-each-ref, and exit 128 for the rest.
+  // for rev-parse and config, nothing listed for for-each-ref, and exit 128 for the rest.
   const gitSays: Record<string, string | { fails: string; code?: number } | 'throws' | 'truncated'> = {}
   const ran: { tool: string; input: Record<string, unknown> }[] = []
   const asked: Asked[] = []

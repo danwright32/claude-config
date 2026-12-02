@@ -2138,7 +2138,7 @@ test('#3990: a word that may be an alias for a move is held, with the way on, wh
   // Even where the move would bring in nothing that changes the look.
   w.gitSays[`/w/slate ${DIFF} HEAD...${C1}`] = 'M\0docs/notes.md\0'
   w.gitSays['/w/slate config --get alias.broken'] = { fails: 'fatal: bad config line 3 in file .git/config' }
-  // The guard's list of git's own commands is short on purpose, so the refusal claims only that the guard does not know the word.
+  // A word off the guard's list of git's own commands can still be a git command, so the refusal claims only that the guard does not know the word.
   const OWN = "is not a git command the guard knows as git's own, so git's settings may make it another name for one that moves committed work"
   const WRITTEN = "Run the git command itself, under git's own name for it and with no setting given on the command"
   const ALONE = 'Run it as its own command, with nothing before it on the line but cd and commands that only read'
