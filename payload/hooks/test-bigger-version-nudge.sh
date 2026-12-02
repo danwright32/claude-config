@@ -93,6 +93,23 @@ if [ -f "$SKILL" ]; then
       && check "the skill has its section '$section'" ok \
       || check "the skill has its section '$section'" "missing from $SKILL"
   done
+  # The rule is live in every session from the day it merges, before any tool holds a job, so the
+  # skill says what to do where the picker cannot or should not come first. Each case is checked by
+  # the instruction it carries, read from the section itself.
+  when_section="$(awk '/^## /{on=($0=="## When the picker cannot come first")} on' "$SKILL" | tr '\n' ' ')"
+  [ -n "$when_section" ] \
+    && check "the skill has its section '## When the picker cannot come first'" ok \
+    || check "the skill has its section '## When the picker cannot come first'" "missing from $SKILL"
+  when_case() { # when_case <name> <phrase> <phrase>: both phrases in the section
+    grep -qiF "$2" <<< "$when_section" && grep -qiF "$3" <<< "$when_section" \
+      && check "it covers $1" ok \
+      || check "it covers $1" "the section lacks '$2' or '$3'"
+  }
+  when_case "an urgent job: the patch first, the two versions for the deeper fix once it is live" 'patch first' 'deeper fix'
+  when_case "nobody at the prompt: build as asked, write the bigger version into the report" 'build the version asked for' 'report Dan reads'
+  when_case "a session that is away, asleep or headless as nobody at the prompt" 'asleep' 'headless'
+  when_case "never waiting on a picker nobody can answer" 'never wait' 'nobody can answer'
+  when_case "a dispatched agent: no picker, the version its brief names, the bigger idea in its report" 'dispatched agent never shows a picker' 'version its brief names'
   # The labels are a fixed list that later phases refuse anything outside of, so the skill must
   # spell each one exactly as that list does. A kind starts a bullet, so only its case may differ.
   for kind in 'number goal' 'new feature' 'bug fix' 'visual design' 'upkeep'; do

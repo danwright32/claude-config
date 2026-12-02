@@ -51,6 +51,20 @@ that it never needs a person.
 A job that spans kinds takes the kind of the main thing asked for. State both labels in the picker,
 so a wrong classification is visible to Dan before anything is built.
 
+## When the picker cannot come first
+
+Dan decided these three cases on 2026-12-02.
+
+- **Urgent**, something live is harming people now ("Patch first, deeper fix right after"): ship the
+  patch first. Once it is live, offer the two versions for the deeper fix.
+- **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
+  asked, save the offer"): build the version asked for, and write the bigger version, with its
+  ceiling and every field from "Write the two versions", into the report Dan reads on his return,
+  so he can pick it then. Never wait on a picker nobody can answer.
+- **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
+  version its brief names and puts any bigger idea in its report for the session that dispatched
+  it, which offers it to Dan.
+
 ## Find the ceiling
 
 The ceiling is the best this thing could realistically be, set by the constraints that are really
