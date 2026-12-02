@@ -1330,10 +1330,10 @@ grep -qF 'echo "Swift tests: $passed passed, $failed failed"' "$DIR/test-account
   && check "#3981 the app suite prints the count line the step reads" ok \
   || check "#3981 the app suite prints the count line the step reads" "tests/test-account-limits-app.sh no longer echoes 'Swift tests: N passed, N failed'"
 # A build that fails on the runner is read only from what the suite prints, so a failed xcodebuild
-# must show its errors even when the result bundle holds counts, of zero, as it does when the test
-# bundle never compiled. The app suite runs here against stand ins for uname, xcodebuild and xcrun
-# that start nothing. The stub's log runs past 20 lines, so its error line is seen once, from the
-# distinct list, and its last line from the log's end.
+# must show its errors even when the result bundle holds counts that are all zero, as it does when
+# the test bundle never compiled. The app suite runs here against stand ins for uname, xcodebuild and
+# xcrun that start nothing. The stub's log is longer than the tail the suite prints, so its error
+# line is seen once, from the distinct list, and its last line from the log's end.
 SB="$TMPROOT/app-suite-stubs"; mkdir -p "$SB"
 printf '#!/usr/bin/env bash\necho Darwin\n' > "$SB/uname"
 cat > "$SB/xcodebuild" <<'STUB'
