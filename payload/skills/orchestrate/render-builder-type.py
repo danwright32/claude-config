@@ -10,6 +10,7 @@
                  this script sits in, two folders up: payload/ in a checkout, ~/.claude installed)
   --head FILE    the frontmatter and opening words (default: builder-type-head.md beside this)
   --table FILE   the choices (default: builder-type-rules.tsv beside this)
+  --agent-rules FILE  the rules every orchestrated agent reads (default: agent-rules.md beside this)
 
 WHY IT IS RENDERED. A builder of this type starts without the rule files (omitClaudeMd), so its
 prompt has to hold the lessons core and the builder's share of the global rules. That is a copy of
@@ -32,6 +33,12 @@ only @NAME) is replaced by the file it names, which is how the lessons core arri
 
 An item is a bullet with the lines indented under it, or a paragraph. It is named by the words it
 opens with, after any list marker and bold marker.
+
+WHAT IS CARRIED FROM THE AGENT RULES. Each section named in AGENT_RULES_SECTIONS is written out
+whole from agent-rules.md, after the head and above the mark, so the mark's words about the global
+rules stay true. Its home is that file because the orchestrate skill sends every agent there,
+reviewers included, and a builder of this type needs it even from a brief that does not. A named
+section that is not in the file renders nothing, like a missing import.
 
 EVERY DOUBT IS SETTLED BY CARRYING. A section the table does not name is carried. A drop row that
 matches no item drops nothing. A keep row that matches no item carries its whole section. Each is
@@ -56,6 +63,10 @@ MARK = (
     "out, and skills/orchestrate/builder-type-rules.tsv records each choice with its reason. To change\n"
     "a rule, change it in CLAUDE.md or the lessons file, never here.\n"
 )
+
+
+# Headings of agent-rules.md whose sections the type carries (claude-config#4036).
+AGENT_RULES_SECTIONS = ("Git settings that name a program",)
 
 
 class CannotRender(Exception):
@@ -218,15 +229,35 @@ def decide(sections, rows):
     return out, notes
 
 
-def build(rules_dir, head_path, table_path):
+def agent_rules_sections(path):
+    """Each section AGENT_RULES_SECTIONS names, heading included, in that order."""
+    found, cur = {}, None
+    for ln in read(path, "the agent rules").split("\n"):
+        if ln.startswith("## ") or ln.startswith("# "):
+            cur = ln[3:].strip() if ln.startswith("## ") and ln[3:].strip() in AGENT_RULES_SECTIONS else None
+            if cur is not None:
+                found.setdefault(cur, [])
+                found[cur].append([ln])
+        elif cur is not None:
+            found[cur][-1].append(ln)
+    out = []
+    for name in AGENT_RULES_SECTIONS:
+        if len(found.get(name, [])) != 1:
+            raise CannotRender("%s has the section '%s' %d times, where the builder type carries it once" % (path, name, len(found.get(name, []))))
+        out.append("\n".join(found[name][0]).strip("\n"))
+    return out
+
+
+def build(rules_dir, head_path, table_path, agent_rules_path):
     head = read(head_path, "the head")
     if not re.match(r"---\n(?:.*\n)+?---\n", head):
         raise CannotRender("the head %s does not open with frontmatter between two --- lines" % head_path)
+    carried = agent_rules_sections(agent_rules_path)
     rules_path = os.path.join(rules_dir, "CLAUDE.md")
     top, sections = parse_rules(read(rules_path, "the rules file"), rules_path)
     rows = parse_table(read(table_path, "the table"), table_path)
     decided, notes = decide(sections, rows)
-    parts = [head.rstrip("\n"), MARK.rstrip("\n")]
+    parts = [head.rstrip("\n")] + carried + [MARK.rstrip("\n")]
     whole = {heading: len("\n".join(lines).strip("\n")) for heading, lines in sections}
     imports, text, before = 0, [], len(parts)
     for kind, value in top + [("end", "")]:
@@ -304,12 +335,13 @@ def first_difference(want, have):
 def main(argv):
     opts = {"rules": os.path.normpath(os.path.join(HERE, "..", "..")),
             "head": os.path.join(HERE, "builder-type-head.md"),
-            "table": os.path.join(HERE, "builder-type-rules.tsv")}
+            "table": os.path.join(HERE, "builder-type-rules.tsv"),
+            "agent-rules": os.path.join(HERE, "agent-rules.md")}
     mode, target, strict = "print", None, False
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--rules", "--head", "--table", "--out", "--check") and i + 1 < len(argv):
+        if a in ("--rules", "--head", "--table", "--agent-rules", "--out", "--check") and i + 1 < len(argv):
             if a in ("--out", "--check"):
                 mode, target = a[2:], argv[i + 1]
             else:
@@ -325,7 +357,7 @@ def main(argv):
             sys.stderr.write("%s: '%s' is not an option this takes, or lacks its value. See the top of %s.\n" % (NAME, a, os.path.basename(__file__)))
             return 2
     try:
-        text, decided, notes, top = build(opts["rules"], opts["head"], opts["table"])
+        text, decided, notes, top = build(opts["rules"], opts["head"], opts["table"], opts["agent-rules"])
     except CannotRender as e:
         sys.stderr.write("%s: nothing was rendered: %s.\n" % (NAME, e))
         return 2

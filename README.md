@@ -9980,7 +9980,10 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 
 - **The prompt is rendered, never kept by hand.** `skills/orchestrate/render-builder-type.py` writes
   the agent definition from `CLAUDE.md`, every file it imports (the lessons core arrives that way),
-  `builder-type-head.md` (the frontmatter and opening words) and `builder-type-rules.tsv`:
+  `builder-type-head.md` (the frontmatter and opening words), `builder-type-rules.tsv`, and the
+  one section of `agent-rules.md` the type carries, "Git settings that name a program" (#4036). That
+  rule's home is `agent-rules.md` because every brief, a reviewer's included, sends its agent there;
+  the type carries it too so a builder has it even from a brief that does not:
 
       python3 -I payload/skills/orchestrate/render-builder-type.py --out <folder>/builder.md
       python3 -I payload/skills/orchestrate/render-builder-type.py --check <folder>/builder.md
@@ -9988,7 +9991,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
 
   `--check` exits 1 and names the first line that differs when a written copy is stale. `--decisions`
   prints, for each section of `CLAUDE.md`, whether a builder carries it, how much, and why.
-  `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed.
+  `--rules <folder>` reads another copy of the rules, `~/.claude` for the ones a Mac has installed,
+  and `--agent-rules <file>` another copy of the agent rules.
 - **No rendered copy is in the repository: each Mac writes its own.** The sources changed in 103
   commits in the 30 days to 2026-11-25, 76 of them made by the sync with no pull request, so a
   committed copy would be stale within hours and two Macs would collide over it (L554). Dan chose

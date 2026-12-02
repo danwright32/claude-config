@@ -1540,6 +1540,16 @@ The tool list is an allow list because a deny list has to name each server and t
 connect different ones. The trial measured the deny form; that the allow form also takes the
 names out of the deferred tool list is not yet measured.
 
+One rule the type carries has its home outside the global rules: the section of
+`skills/orchestrate/agent-rules.md` on testing a git setting that names a program (#4036). A review
+agent's test once gave real git a `core.fsmonitor` that ran git, which started itself again until
+the process table was full, and after that the rule was retyped into each brief by hand. Its home is
+`agent-rules.md` because every brief, a reviewer's included, sends its agent there and the global
+`CLAUDE.md` loads into every session in every project, where the rule matters only to this kind of
+work. The renderer writes the named section out above the generated rules mark, from that file on
+each run, so a builder has it even from a brief that skips the pointer, and a named section missing
+from the file renders nothing, like a missing import.
+
 ## A fixture home touches nothing that belongs to the Mac (#1453, #1470, #1486)
 
 rtk's config is one of several things `claude-sync` reaches that belong to the Mac rather than to

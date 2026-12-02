@@ -248,6 +248,28 @@ rc=$?
 check "--out replaces a copy that is not text with the render" \
   "$([ "$rc" -eq 0 ] && cmp -s "$WORK/not-text-copy.md" "$OUT" && echo ok || echo "exit $rc, or the copy is not the render: $(head -1 "$WORK/out.txt" | cut -c1-200)")"
 
+# ---- the one section of the agent rules the type carries (claude-config#4036) ----
+AR="$WORK/agent-rules.md"
+printf '# Rules\n\n## Building\n\n- building rule left in the agent rules\n\n## Git settings that name a program\n\nfixture program setting rule\n\n## Tools\n\n- tools rule left in the agent rules\n' > "$AR"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$AR" > "$WORK/ar.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "a render with agent rules exits 0" "$([ "$rc" -eq 0 ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+check "the program setting section of the agent rules is carried, heading and words" \
+  "$(r="$(has "$WORK/ar.md" "## Git settings that name a program")"; [ "$r" = ok ] && has "$WORK/ar.md" "fixture program setting rule" || echo "$r")"
+check "no other section of the agent rules is carried" \
+  "$(r="$(lacks "$WORK/ar.md" "building rule left in")"; [ "$r" = ok ] && lacks "$WORK/ar.md" "tools rule left in" || echo "$r")"
+order="$(awk '/^## Git settings that name a program$/ { s = NR } /^# Global rules and lessons for a builder/ { m = NR } /^Fixture opening words\.$/ { h = NR } END { print ((h && s && m && h < s && s < m) ? "ok" : "head " h ", section " s ", mark " m) }' "$WORK/ar.md")"
+check "the carried section sits after the head and above the mark that says the rest is the global rules" "$order"
+printf '# Rules\n\n## Building\n\n- building rule\n' > "$WORK/ar-without.md"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/ar-without.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "agent rules without the section are a failure that names it, with nothing printed" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "Git settings that name a program")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+render --rules "$FX" --head "$HEAD" --table "$TABLE" --agent-rules "$WORK/no-such-agent-rules.md" > "$WORK/stdout.md" 2> "$WORK/ar-err.txt"
+rc=$?
+check "missing agent rules are a failure that names the file" \
+  "$([ "$rc" -eq 2 ] && [ ! -s "$WORK/stdout.md" ] && [ "$(has "$WORK/ar-err.txt" "no-such-agent-rules.md")" = ok ] && echo ok || echo "exit $rc: $(head -2 "$WORK/ar-err.txt")")"
+
 # ---- how a session comes to use the type: the orchestrate skill and the agent rules ----
 SKILL="${BUILDER_TYPE_SKILL:-$DIR/SKILL.md}"
 AGENT_RULES="${BUILDER_TYPE_AGENT_RULES:-$DIR/agent-rules.md}"
