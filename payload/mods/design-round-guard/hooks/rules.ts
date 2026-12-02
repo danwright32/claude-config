@@ -5336,13 +5336,14 @@ export const workedOutWord = (words: readonly string[]): string | undefined => {
 
 // The part this rule takes of what zsh reads as a parameter written without braces, after its
 // name: subscripts with no bracket inside them (`$x[1]`), then modifiers, each a colon and letters,
-// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text whose two halves any one character
-// parts, which may hold blanks and no backslash before that character (`$1:s/a/b c/`, `$x:gs.a.b.`).
-// zsh takes more as part of the parameter, and git after any of it is not taken (#4041): a
-// subscript that holds brackets (`$x[(r)[ab]]`, `$x[y[1]]`, `$x[\]]`), a swap that quotes its
-// delimiter with a backslash (`$1:s/a\/b/c/`), `:F` or `:W` with a delimiter other than a colon or
-// with more than letters and digits between its colons (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), and `f`
-// or `w` straight before a swap (`$1:fs/a/b/`).
+// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text on one line whose two halves any one
+// character parts, which may hold blanks and no backslash before that character (`$1:s/a/b c/`,
+// `$x:gs.a.b.`). zsh takes more as part of the parameter, and git after any of it is not taken
+// (#4041): a subscript that holds brackets (`$x[(r)[ab]]`, `$x[y[1]]`, `$x[\]]`), a swap that
+// quotes its delimiter with a backslash (`$1:s/a\/b/c/`), a swap with a line break in either half
+// or as its delimiter, `:F` or `:W` with a delimiter other than a colon or with more than letters
+// and digits between its colons (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), and `f` or `w` straight
+// before a swap (`$1:fs/a/b/`).
 const AFTER_PARAMETER = String.raw`(?:\[[^\]]*\])*(?::(?:g?s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1|[\w&]*))*`
 // The flags zsh takes between the `$` and the name (`$=1`, `$~x`, `$^^x`), and the parameters the
 // shell sets that are no name (`$*`, `$?`).

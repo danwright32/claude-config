@@ -11416,7 +11416,7 @@ in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds a
 (`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), git straight after a
 parameter that may be empty counting as the word (`eval "$1git merge x"`, where `$1` is empty,
 and in zsh a parameter with a flag before its name, or with a subscript that holds no bracket,
-modifiers written as a colon and letters, or a plain swap of text after it:
+modifiers written as a colon and letters, or a plain swap of text on one line after it:
 `eval "$=1git merge x"`, `eval "$1:lgit merge x"`, `eval "$x[1]:lgit merge x"`; the other
 subscripts and modifiers zsh takes are not read, issue #4041), in an
 eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
@@ -11451,7 +11451,7 @@ an address (`remote.<name>.url`, `url.<address>.insteadOf`) is held where the ad
 that has git run a program for an address (`remote.<name>.vcs`, which is held itself,
 `protocol.ext.allow` or `protocol.allow` set to `always` or `user`, a `url.` setting whose
 address is `ext` alone or begins `ext:`, which puts the ext transport in front of another address
-even where that address hides its `::` in square brackets), or beside `GIT_ALLOW_PROTOCOL`
+even where that address hides its `::` in square brackets), or beside `GIT_ALLOW_PROTOCOL=`
 written in front of the command where it lists ext or cannot be read, since git then may run the
 address as a command, and an ordinary one
 runs alone and beside a transport that runs no address (`protocol.file.allow`, ssh, http) or

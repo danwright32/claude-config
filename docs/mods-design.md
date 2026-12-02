@@ -6011,15 +6011,19 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   then a positional parameter, a parameter the shell sets (`$*`, `$@`, `$#`, `$?`, `$$`, `$!`,
   `$-`) or a name, then some of zsh's subscripts and modifiers, not all of them: a subscript
   that holds no bracket (`[1]`, `[1,2]`, `[(r)a]`), and modifiers that are each a colon and
-  letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or a plain swap of text (`:s`, `:gs`)
-  whose halves any one character parts and which may hold a blank. The sixth review found four
-  kinds zsh also takes as part of the parameter that the two tests do not, 27 of its 86 forms,
-  each of which runs at main too and is left to issue #4041: a swap that quotes its delimiter
-  with a backslash (`$1:s/a\/b/c/:lgit`), a subscript that holds brackets (`$x[(r)[ab]]:lgit`,
-  `$x[y[1]]:lgit`, `$x[\]]:lgit`), `:F` or `:W` with a delimiter other than a colon or with
-  more than letters and digits between its colons (`$1:F(2)lgit`, `$1:W,x,lgit`,
-  `$1:F:1+1:lgit`), and `f` or `w` straight before a swap (`$1:fs/a/b/:lgit`). That zsh reads
-  those four as it reads the plain ones is from its manual and source, not from a print. In a
+  letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or a plain swap of text on one line
+  (`:s`, `:gs`) whose halves any one character parts and which may hold a blank. The sixth
+  review found four kinds zsh also takes as part of the parameter that the two tests do not, 27
+  of its 86 forms, each of which runs at main too and is left to issue #4041: a swap that quotes
+  its delimiter with a backslash (`$1:s/a\/b/c/:lgit`), a subscript that holds brackets
+  (`$x[(r)[ab]]:lgit`, `$x[y[1]]:lgit`, `$x[\]]:lgit`), `:F` or `:W` with a delimiter other
+  than a colon or with more than letters and digits between its colons (`$1:F(2)lgit`,
+  `$1:W,x,lgit`, `$1:F:1+1:lgit`), and `f` or `w` straight before a swap (`$1:fs/a/b/:lgit`).
+  The seventh review found a fifth, also left to issue #4041 and also run at main: a swap with
+  a line break in either half or as its delimiter (`eval "$1:s/a/b<line break>c/:lgit merge
+  x"`), which the pattern's `.` does not take. The seventh review printed one example of each
+  of the five with zsh 5.9, glued to the word `true`, and zsh printed `true` alone each time;
+  for the rest of the 27 it is zsh's manual and source, not a print. In a
   call's own text a name counts only with a subscript or a modifier after it, so `$digit`
   stays a name. `${...}git` needed nothing: the word follows a brace, which is a word boundary,
   whatever the braces hold (`${=1}`, `${(z)1}`, `${1:l}`). Not taken: the flags that count
@@ -6164,7 +6168,8 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `remote.<name>.vcs`; the ext transport allowed by a setting, which is `protocol.ext.allow` or
   `protocol.allow` (the setting for every transport with none of its own) set to `always` or
   `user`, or to a value the guard could not read; the ext transport allowed by
-  `GIT_ALLOW_PROTOCOL` written in front of the command, where its list, parted by colons, holds
+  `GIT_ALLOW_PROTOCOL=` written in front of the command (the `+=` spelling is not read: "Seen
+  and left" below), where its list, parted by colons, holds
   `ext` in any capitals or is a value the guard could not read (git(1): the listed transports
   are allowed "overriding any existing configuration"; counted since fix round 6, and read
   only where no setting on the command already counts, so it holds more and lets nothing run);
@@ -6243,7 +6248,14 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   - `--config-env` and its value written as two words (`git --config-env alias.zz=ZZ zz x`):
     git takes the alias (measured with `ZZ=version`, which printed git's version; the merge
     itself was not run), and mod-kit's git reader takes the value for the
-    command's first word, so neither the alias nor a plain move behind it is read.
+    command's first word, so neither the alias nor a plain move behind it is read. The reach is
+    wider than an alias (the seventh review): no setting written after that spelling is read,
+    so `git --config-env x.y=Z -c remote.o.url='ext::git merge x' fetch o` and the same before
+    `-c remote.o.vcs=ext` run, where the one word `--config-env=x.y=Z` holds them, and so does
+    `GIT_ALLOW_PROTOCOL=ext X='x[' git --config-env url.ext.insteadOf=X -c
+    remote.o.url='x[::%Gr.git] git merge x' fetch o`. The two word setting itself is read when
+    no setting follows it (with the address setting before it, that form is held). Main runs
+    each too. Recorded for an issue of its own.
   - a value the shell fills in where the text names no git: `eval "$CMD"`,
     `eval "$(cat cmd.txt)"`, `zsh -c "$CMD"`. Where the text does name git, a `$` in a command's
     first word is held (`eval 'g=git; $g merge x'`, `eval '${GIT:-git} merge x'`).
@@ -6300,10 +6312,16 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `git -c remote.o.url='git merge x' fetch o`; the same with `url.ext:.insteadOf` in the
     variable or with `GIT_CONFIG_PARAMETERS`, `-c include.path=<file>` and
     `GIT_CONFIG_GLOBAL=<file>`. The address rule reads the command's own `-c` and
-    `--config-env` settings and, since fix round 6, a `GIT_ALLOW_PROTOCOL` written in front of
-    the command, so each of these is held where that variable lists ext there; the other
-    variables and a file read in are the doors named above for a program setting. From git's
-    manuals, not run with real git. Main runs each too.
+    `--config-env` settings (none written after a two word `--config-env`, above) and, since fix
+    round 6, a `GIT_ALLOW_PROTOCOL=` written in front of the command, so each of these is held
+    where that variable lists ext there; the other variables and a file read in are the doors
+    named above for a program setting. From git's manuals, not run with real git. Main runs
+    each too.
+  - `GIT_ALLOW_PROTOCOL+=ext` or `GIT_ALLOW_PROTOCOL+=:ext` in front of the command, beside an
+    address with git on it (`GIT_ALLOW_PROTOCOL+=ext git -c remote.o.url='git merge x' fetch
+    o`). zsh 5.9 and bash 3.2 both hand the appended value to the command (the seventh review
+    printed it for a variable of a neutral name), and the guard reads only the `=` spelling.
+    Found by the seventh review; main and the round 6 heads run each too. Issue #4041 holds it.
   - a setting given through clone's own option: `git clone -c core.sshCommand='git merge x'
     ssh://h/r d`, `git clone --config core.fsmonitor=...` and
     `git clone -c remote.origin.vcs=ext ...`. The guard reads the settings before git's word,
@@ -6323,11 +6341,13 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     word. Not run with real git; zsh 5.9 fills an unset parameter in as nothing. Main runs each
     too.
   - git after a parameter whose subscript or modifier the guard does not read, in the text
-    eval or rtk hands over (the four kinds named under "zsh's flags, subscripts and modifiers"
+    eval or rtk hands over (the five kinds named under "zsh's flags, subscripts and modifiers"
     above): `eval "$1:s/a\/b/c/:lgit merge x"`, `eval "$x[(r)[ab]]:lgit merge x"`,
-    `eval "$1:F(2)lgit merge x"` and `eval "$1:fs/a/b/:lgit merge x"`. By zsh's manual and
-    source each is part of the parameter, so with the value empty the word is git. Not run in
-    a shell. Main runs each too. Issue #4041 holds the list.
+    `eval "$1:F(2)lgit merge x"`, `eval "$1:fs/a/b/:lgit merge x"` and a swap with a line
+    break in it (`eval "$1:s/a/b<line break>c/:lgit merge x"`). By zsh's manual and source
+    each is part of the parameter, so with the value empty the word is git; the seventh review
+    printed one example of each with zsh 5.9, and none ran in a shell with git. Main runs each
+    too. Issue #4041 holds the list.
   - a bracket that hides a `::` behind a `url.` setting git reads from somewhere other than
     the command: `git -c remote.o.url='x[::%Gr.git] git merge x' fetch o` where git's own
     files, or variables set before the command's own line, hold `url.ext.insteadOf=x[` and
@@ -6335,7 +6355,12 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     git's manual and source the ext helper drops a first piece that begins `%G` or `%V` and
     runs what follows the bracket as its command; with no such piece (`x[::] git merge x`) it
     would ask for a program named `]`, and no such program exists on a Mac. With the
-    `url.ext` setting on the command itself every such form is held since fix round 6. Before
+    `url.ext` setting on the command itself, written with `-c`, with `--config-env=` as one
+    word, or with `--config-env` as two words and no setting after it, every such form whose
+    address holds the word git is held since fix round 6. Two are not: an address setting
+    written after a two word `--config-env` (no setting after that spelling is read, above), and
+    an address that spells the word with quotes inside it (`x[::%Gr.x] sh -c g"i"t% merge% x`),
+    which is a program holding no git as the rule reads it. Main runs each too. Before
     that it ran: since the IPv6 rule with a zone of letters, and since fix round 5 with a zone
     that holds a dash or a dot. Not run with real git. Main runs each too.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
