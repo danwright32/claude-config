@@ -407,9 +407,9 @@ check "with a ps that exits 0 and prints nothing, status says the same, naming t
 end_process "$M_PID"
 
 # ---- 6. the sync lock: a run whose pid could not be tested keeps its lock (claude-config#3601) ----
-# kill -0 exits 1 for a process this shell may not signal exactly as for one that has gone, and
-# lock_owner_alive read that 1 alone, so the lock of a run it could not signal was broken and a
-# second run went in beside it. Pid 1 is running on every machine and belongs to another account.
+# kill -0 exits 1 for a process this shell may not signal exactly as for one that has gone, so a
+# lock broken on that exit code alone lets a second run in beside a run that still holds it. Pid 1
+# is running on every machine and belongs to another account.
 SL="$WR/.sync-lock"
 sync_lock_as(){ # sync_lock_as <pid> <host> -> a lock as a run on that host leaves it
   rm -rf "$SL"; mkdir -p "$SL"
@@ -495,10 +495,10 @@ check "#3601 and the step it gives for that lock is the one safe to follow where
 rm -rf "$SL"
 
 # ---- 7. status, when the process table cannot be read (claude-config#3601) ----
-# status reads the process table once per family of leftover processes, and the reader's failure was
-# discarded (`|| true`), so a ps that could not run gave an empty table and status said nothing
-# about leftover watchers or suites, which reads as a quiet Mac. Run with no fixture table, so the
-# stand in ps is what is asked, and it answers nothing about this Mac.
+# status reads the process table once per family of leftover processes. A ps that could not run
+# gives an empty table, and an empty table says nothing of leftover watchers or suites, which reads
+# as a quiet Mac, so a read that failed has to be said. Run with no fixture table, so the stand in
+# ps is what is asked, and it answers nothing about this Mac.
 st_pt="$(env -u SYNC_PS_FIXTURE PATH="$BADPS" CLAUDE_HOME="$WH" SYNC_REPO="$WR" SYNC_NO_GIT=1 bash "$SCRIPT" status 2>&1 || true)"
 check "#3601 status with a ps that cannot run says the process table could not be read, naming the command" \
   "line_has \"\$st_pt\" 'process table could not be read' 'ps -eo pid=,ppid=,etime=,command=' 'exited 1' 'not the same as'" "$st_pt"
@@ -511,10 +511,10 @@ check "#3601 (control) a table that was read, and is empty, says nothing of the 
 
 # ---- 8. a restarting watcher that cannot confirm fswatch is its own says so (claude-config#3601) ----
 # watch_end_fswatch confirms with `ps -o ppid=` that fswatch is still this watcher's child before it
-# signals it, and sends nothing when that read fails. That is the safe side, and it said nothing, so
-# the watcher was logged as restarting while its fswatch stayed up until its next write. The stand
-# in ps fails only for that one question and passes every other to the real ps, so the case reaches
-# the restart exactly as #1569's own does (tests/test-claude-sync.sh).
+# signals it, and sends nothing when that read fails. That is the safe side, and it leaves fswatch
+# up until its next write, so a restart that could not confirm has to say so. The stand in ps
+# fails only for that one question and passes every other to the real ps, so the case reaches the
+# restart exactly as #1569's own does (tests/test-claude-sync.sh).
 mkdir -p "$WORK/ppidps"
 printf '#!/bin/sh\ncase "$*" in *ppid=*) echo "ps: operation not permitted" >&2; exit 1 ;; esac\nexec /bin/ps "$@"\n' > "$WORK/ppidps/ps"
 chmod +x "$WORK/ppidps/ps"
@@ -565,10 +565,11 @@ check "#3601 with kill -0 of fswatch refused as well, the line says whether it r
 [ -n "$RS2_FS" ] && kill "$RS2_FS" 2>/dev/null
 
 # ---- 9. the two refusals of lib/pid-lock.sh's callers, for a holder that could not be read (claude-config#3601) ----
-# take_pid_lock now keeps a lock whose holder the shell may not signal and stops at its deadline,
-# and its callers said what they say of a live holder: another ask holds it, or a run is taking too
-# long. Each now says that whether the holder is running could not be told. Pid 1 is running on
-# every machine and belongs to another account. Each wait is one second, the shortest each takes.
+# take_pid_lock keeps a lock whose holder the shell may not signal and stops at its deadline.
+# Nothing saw that holder running, so each caller's refusal says that whether it is running could
+# not be told, never that another ask holds the lock or that a run is taking too long. Pid 1 is
+# running on every machine and belongs to another account. Each wait is one second, the shortest
+# each takes.
 if kill -0 1 2>/dev/null; then
   echo "SUITE-PART-UNMEASURED the reservations and hold refusals for a holder this shell may not signal: this account may signal pid 1"
 else
@@ -583,7 +584,8 @@ else
     "[ \"\$rv_rc\" -ne 0 ] && [ \"\$(cat '$RVF.lock' 2>/dev/null)\" = 1 ] && ! grep -qE '^L[0-9]+\$' <<< \"\$rv_out\"" "$rv_out"
   check "#3601 and the refusal says whether process 1 is running could not be told, not that another ask holds it" \
     "line_has \"\$rv_out\" 'held by process 1' 'could not be told' 'not the same as it having gone' && ! line_has \"\$rv_out\" 'another ask for a lesson number'" "$rv_out"
-  # A ps that cannot run shows nothing, which read as "has gone" for a holder that is running.
+  # A ps that cannot run shows nothing about a holder that is running, so the step may never take
+  # an empty answer for a holder that has gone.
   check "#3601 and its step gives the ps that prints the whole command line, never one whose empty answer reads as gone" \
     "line_has \"\$rv_out\" 'ps -ww -o command= -p 1 ' 'names no claude-sync, remove it with  rm ' 'remove that folder with  rmdir ' 'an error or nothing' 'leave the lock' && ! line_has \"\$rv_out\" 'shows that process has gone'" "$rv_out"
   printf '1\n' > "$WORK/hold.lock"
@@ -599,8 +601,8 @@ fi
 
 # ---- 10. a start refused beside another watcher is counted, and past the bound stays up (claude-config#3601) ----
 # The watch agent's KeepAlive is unconditional, so a start refused beside another watcher is started
-# again by launchd about every ten seconds for as long as that one stands. The refusal came before
-# the loop check (#1594) counted the start, so nothing bounded it. Each start here is run in the
+# again by launchd about every ten seconds for as long as that one stands. A refused start is
+# counted by the loop check (#1594) like any other, or nothing bounds it. Each start here is run in the
 # background with the end it reaches recorded, so a start that stays up is seen staying up rather
 # than hanging the suite. Every start reads one clock far past every start recorded above, so only
 # this case's starts are inside the window, and the bound is two.

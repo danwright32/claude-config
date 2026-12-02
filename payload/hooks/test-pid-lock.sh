@@ -185,8 +185,8 @@ else
 fi
 
 echo "pid lock: one reading of a pid, in one place (L370)"
-# claude-sync and lib/sync-clone.sh each had their own copy of the three answer reading (#3601 item
-# 6). Both now take it from here.
+# The three answer reading has one home, this library. A copy of it in claude-sync or in
+# lib/sync-clone.sh could drift from it, so neither may define one.
 # The checkout this copy sits in (lib/checkout-root.sh, #1567); the installed copy is in none.
 PL_CHECKOUT="$(bash "$DIR/lib/checkout-root.sh" "$DIR/.." 2>/dev/null || true)"
 if [ -n "$PL_CHECKOUT" ] && [ -f "$PL_CHECKOUT/claude-sync" ]; then
