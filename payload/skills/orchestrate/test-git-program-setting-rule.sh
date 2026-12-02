@@ -7,18 +7,22 @@
 # type carries the section in its own prompt, where render-builder-type.py writes it from that
 # file. This fails when:
 #   1. the agent rules lack the section or hold its heading more than once;
-#   2. the section's first sentence, its order, differs from ORDER below by any word, so a
-#      softened, hedged or negated order fails;
-#   3. the section lacks any name in NAMES or any phrase in CLAUSES, each its own row, or puts a
-#      name in backticks that NAMES lacks;
+#   2. the section's body differs in any byte from BODY below, so any word added, removed or
+#      moved anywhere in it fails. Whoever changes the rule changes BODY in the same commit;
+#   3. the section lacks any name in NAMES or any phrase in CLAUSES, each its own row naming what
+#      went missing, or puts a name in backticks that NAMES lacks;
 #   4. the orchestrate skill does not point every brief at that file;
 #   5. the builder prompt rendered from the files beside this suite, or the one a Mac has written
-#      when this runs from an installed copy, does not carry the section exactly once, above the
-#      mark that says the rest comes from the global rules;
-#   6. the skill, the type's head or the global rules hold the section's heading text or any of
-#      the rule's own phrases in MARKS. A copy reworded past every one of those is not caught.
-# Each judgment is first seen to fail on a sample file that has the fault it looks for, and
-# ordinary lines naming the same settings are seen not to read as a copy.
+#      when this runs from an installed copy, does not hold the heading once, holds a section
+#      differing in any byte from the agent rules' section, holds more than one paragraph with two
+#      of MARKS, or does not put the section above the mark that says the rest comes from the
+#      global rules;
+#   6. a paragraph in the skill, the type's head or the global rules holds two or more of MARKS,
+#      the section's heading text and three of the rule's own phrases. The failure names the file,
+#      the line and the marks. A paragraph holding one mark alone is not a copy, so a copy keeping
+#      only one mark, or reworded past all four, is not caught.
+# Each sample row fails through the judgment it is named for and no other, and ordinary lines
+# naming the same settings, the heading or one mark are seen not to read as a copy.
 #
 # It reads text files, asks lib/checkout-root.sh where the checkout is, and renders the prompt. It
 # never hands git any setting.
@@ -73,8 +77,8 @@ CLAUSES=(
   'a stand in for git'
   'claude-config#4036'
 )
-# Words only a copy of this rule carries: its heading's text and three of its own phrases. None of
-# them is in the skill, the type's head or the global rules.
+# The rule's heading text and three of its own phrases. One can turn up in an ordinary sentence;
+# a paragraph holding two or more reads as a copy.
 MARKS=(
   'Git settings that name a program'
   'calls no git'
