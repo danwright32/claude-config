@@ -3500,8 +3500,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         """Record a refusal for code that posts where the gate did not see the command run it,
         and give it back: a file PYTHONSTARTUP names, a module a PYTHONWARNINGS value names
         that stands only beside the command or in front of a program not seen to start a
-        python3 (py_env_loads in lib/py-file-runs.py, claude-config#3600). main() then says
-        the check could not be made. Kept apart from
+        python3, either one in front of a python3 given -E or -I (py_env_loads in
+        lib/py-file-runs.py, claude-config#3600), and a later match of a pattern handed to
+        source, which the first match is handed and was not seen to run (sourced_pattern in
+        lib/program-runs.py). main() then says the check could not be made. Kept apart from
         unfollowed as named_only is, and for its reason: nothing reads this list but main(), so
         recording here changes no verdict."""
         self.unseen.append(why)
@@ -6210,8 +6212,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         try:
             # The modules a NODE_OPTIONS it sets has node load, whatever it runs (#2912), and what a
             # PYTHONWARNINGS or PYTHONSTARTUP it sets has python3 load (lib/py-file-runs.py, #3600).
+            # The line past this command, where a python3 a module exported before it reaches may
+            # be started: from the last place the command is written, so none before it counts.
+            at = (whole or "").rfind(text.strip())
+            later = whole[at + len(text.strip()):] if at >= 0 and text.strip() else ""
             reason = self.node_options(text, d, depth) \
-                or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole)) \
+                or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole), later) \
                 or self.judge(d, text, wrapper, why, depth, whole)
             if not reason:
                 codes = len(self.made_code)

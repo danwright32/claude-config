@@ -197,8 +197,9 @@ each of these ran something that posts and passed.
     alone.
 
 py_env_loads reads both variables wherever a command sets one, whatever program it runs, so more is
-read than runs: -E and -I have python3 ignore both, and PYTHONSTARTUP runs only with -i and nothing
-else to run.
+read than runs: -E and -I have python3 ignore both, and PYTHONSTARTUP runs only where python3 starts
+as an interactive session with nothing else to run (given -i, or on a terminal). What is read and
+not seen to run is refused as a check that could not be made (the gate's unseen_run).
 
 WHAT THAT DOES NOT COVER. A value of either variable that the session's own environment holds and
 the command did not set. The other ways an interpreter loads code as it starts, each measured on
@@ -280,8 +281,15 @@ PY_ENV_SETTERS = frozenset({"export", "declare", "typeset", "local", "readonly"}
 # A word that adds to a variable, and one that sets or adds to one (py_appended).
 PY_ENV_ADDS = re.compile(r"[A-Za-z_]\w*\+=")
 PY_ENV_SETS = re.compile(r"[A-Za-z_]\w*\+?=")
-# A python named as a word of its own anywhere in a command's text (py_seen_started).
-PY_NAMED = re.compile(r"(?<![\w.-])(?:python|pypy)[0-9.]*(?![\w-])")
+# A python named where a command's program stands in a text (py_seen_started): first in it or
+# after a separator, a quote, a parenthesis or a brace that opens, then past assignments, reserved
+# words and the programs that run the command they are handed, with their options. By its name or
+# its path. A python named anywhere else is a word some other program is handed.
+PY_NAMED = re.compile(
+    r"(?:^|[\n;&|(){'\"`]|\$\()\s*"
+    r"(?:(?:[A-Za-z_]\w*\+?=\S*|(?:env|sudo|exec|command|nice|nohup|time|timeout|xargs|stdbuf|if|then|elif|else"
+    r"|while|until|do|!)(?:\s+-\S+|\s+\d\S*)*)\s+)*"
+    r"(?:[\w.~-]*/)*(?:python|pypy)[0-9.]*(?![\w-])")
 # How a refusal names the code an import comes from where a PYTHONWARNINGS value causes it, as "the
 # -W option given to python3" names it for -W.
 PY_WARNED = "the PYTHONWARNINGS value the command sets"
@@ -904,7 +912,7 @@ def make(py_nodes, unknown_dir):
                     n += 1
             return n
 
-        def py_env_loads(self, text, d, depth, judged=None):
+        def py_env_loads(self, text, d, depth, judged=None, later=""):
             """The reason a command that sets PYTHONWARNINGS or PYTHONSTARTUP has python3 load
             something that posts, or None (WHAT RUNS WITHOUT BEING NAMED above,
             claude-config#3600). Read wherever the command sets one, in its own prefix, by
@@ -922,8 +930,11 @@ def make(py_nodes, unknown_dir):
             the command runs python3 itself; under any other program the gate cannot tell which
             Python, if any, would look for it, and only a module found to post refuses. That
             refusal claims a post where the gate saw the command start a python3, its own
-            program or one read while judging it (judged, which judges the command); under a
-            program it saw start none, it is a check that could not be made (unseen_run).
+            program or one read while judging it (judged, which judges the command), or saw one
+            started after it on the line (later, the line's text past the command), which a
+            module exported before both reaches; under a program it saw start none, it is a
+            check that could not be made (unseen_run). So it is where that python3 is given -E
+            or -I, which has it ignore both variables (py_env_ignored).
 
             A value holding something the shell fills in is worked out where the gate can, the
             variable's own value left out (it is the session's, which a command adding to it
@@ -957,6 +968,11 @@ def make(py_nodes, unknown_dir):
                     reason = value and self.script(
                         value, d, depth, False, "py",
                         f"the file {value}, which PYTHONSTARTUP has python3 run first when it is given -i,")
+                    ignored = self.py_env_ignored(words) if reason and runs else None
+                    if ignored:
+                        return self.unseen_run(
+                            f"{reason}; python3 is given {ignored} here, which has it ignore PYTHONSTARTUP, so "
+                            "the gate did not see this command run that file")
                     if reason and not self.py_startup_runs(words if runs else ()):
                         return self.unseen_run(
                             f"{reason}; python3 runs that file only where it starts as an interactive session "
@@ -984,12 +1000,19 @@ def make(py_nodes, unknown_dir):
                 if reason and (found_only or not python) and any(u in reason for u in self.unfollowed[noted:]):
                     del self.unfollowed[noted:]  # no module the gate found: left to the Python that looks
                     return None
+                ignored = self.py_env_ignored(words) if reason else None
+                if ignored:
+                    return self.unseen_run(
+                        f"{reason}; python3 is given {ignored} here, which has it ignore PYTHONWARNINGS, so "
+                        "the gate did not see this command import that module")
                 if reason and self.py_only_beside(mod, here):
                     return self.unseen_run(
                         f"{reason}; python3 looks for a warning class's module in the folders PYTHONPATH names "
                         "and in its own libraries, never in the folder the command runs in, and the gate found "
                         "this one only there")
-                if reason and not python and not self.py_seen_started(text, judged):
+                # Asked of every command: a python among its first words may be a word another
+                # program is handed (`echo python3`).
+                if reason and not self.py_seen_started(text, judged, later):
                     return self.unseen_run(
                         f"{reason}; a python3 imports that module as it starts, and the gate did not see "
                         "this command start one")
@@ -1014,16 +1037,37 @@ def make(py_nodes, unknown_dir):
                     return reason
             return None
 
-        def py_seen_started(self, text, judged):
-            """Whether the gate saw the command start a python3: its text names one (in a
-            shell's -c string, behind a wrapper), or judging it (judged) read a command whose
-            program is one, as in a script on disk. py_ran counts those (the gate's record)."""
-            if PY_NAMED.search(text):
+        def py_seen_started(self, text, judged, later=""):
+            """Whether the gate saw the command start a python3: its text names one where a
+            program stands (in a shell's -c string, behind a wrapper: PY_NAMED), so does the
+            line's text after it (later), or judging it (judged) read a command whose program
+            is one, as in a script on disk. py_ran counts those (the gate's record)."""
+            if PY_NAMED.search(text) or PY_NAMED.search(later):
                 return True
             before = self.py_ran
             if judged:
                 judged()
             return self.py_ran > before
+
+        def py_env_ignored(self, words):
+            """The option, -E or -I, by which the python3 the command runs ignores PYTHONWARNINGS
+            and PYTHONSTARTUP, or None: one of Python's own option letters, before what it
+            runs (py_cmdline). A letter after -W, -X, -c or -m in one word is that option's
+            value, and a word after the script is the script's."""
+            interp = self.py_cmd.get("interp")
+            if not interp or interp not in words:
+                return None
+            own = list(words[words.index(interp):])
+            _, at, _, end, _, theirs, _ = self.py_cmdline(own)
+            for j, w in enumerate(own[1:end if at is None else at], 1):
+                if j in theirs or not re.fullmatch(r"-[A-Za-z]+", w):
+                    continue
+                for ch in w[1:]:
+                    if ch in "EI":
+                        return "-" + ch
+                    if ch in "WXcm":
+                        break
+            return None
 
         def py_startup_runs(self, words):
             """Whether the command's own program is a python3 given -i and nothing to run, the one

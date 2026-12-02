@@ -6619,9 +6619,12 @@ with the addition as well (`export PYTHONPATH=on; PYTHONPATH+=path ...` hands th
 A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
 file anywhere but in front of a `python3` given `-i` and nothing to run (a dash alone, its
 input, is nothing to run), a `PYTHONWARNINGS` module that stands only in the folder the
-command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), and one in
+command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), one in
 front of a program the gate did not see start a `python3` (`git status`, `make`, `pip3`; a
-command whose text names a python, or a script on disk that runs one, is seen to), are refused
+command that names a python where a program stands, a script on disk that runs one, or a
+`python3` started later on the line is seen to; `echo python3` is not), either one in front
+of a `python3` given `-E` or `-I`, which ignores both variables, and a later match of a
+pattern handed to `source`, which runs the first match and hands it the rest, are refused
 as a check that could not be made. And a file whose name starts with a dash is read where the
 program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
 after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,
