@@ -8,7 +8,7 @@
 # file. This holds:
 #   1. the agent rules hold the section once, as an order, naming every setting, route and
 #      variable it covers and every clause on what the script may not do, each its own row;
-#   2. the orchestrate skill carries the rule, or points every brief at the file that does;
+#   2. the orchestrate skill points every brief at that file, and keeps no copy of the rule;
 #   3. the builder prompt rendered from the files beside this suite carries the section exactly
 #      once, and so does the prompt a Mac has written, when this runs from an installed copy;
 #   4. no second copy, reworded or not, is kept in the skill, the type's head or the global rules.
