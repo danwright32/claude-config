@@ -11903,24 +11903,26 @@ hook_rerun_begin(){
 # A record owed past the bound while the claim's holder cannot be read is given up on as an aged one
 # is (claude-config#3601), and the claim is never touched: that holder may still be running the suite.
 # This is decided without the claim, so it is decided under the record's lock instead, on the record
-# read again under it. A second receive here at the same moment then finds gave_up, and a record
-# the holder has settled meanwhile no longer matches the `at` read, so nothing is set and nobody is
-# told. A lock that was not taken is no give up this time, since without it nothing keeps the
+# read again under it. A second receive here at the same moment then finds the record given up on,
+# and one whose holder settled it meanwhile finds it no longer owed or no longer the one read: each
+# sets nothing, tells nobody and prints nothing, since the run that wrote the record says what it
+# found. A lock that was not taken is no give up this time, since without it nothing keeps the
 # notification to one, and the clause says what holds the lock and the step that frees it.
 #
-# Returns 0 when it printed the whole clause: it gave up, or it could not record the give up and
-# said why. Returns 1, printing nothing, otherwise.
+# Returns 0 when the caller has nothing more to say: it gave up and printed that, it could not
+# record the give up and printed why, or another run settled the record. Returns 1, printing
+# nothing, while the record is owed and inside its bound, which the caller then says.
 hook_rerun_unread_give_up(){
   local line="" since now bound n=0 lk=0 set_rc=0
   IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
-  hook_suite_record_owed "$line" || return 1
+  hook_suite_record_owed "$line" || return 0
   now="$(date +%s)"; bound="$(hook_rerun_give_up_after)"
   since="$(hook_rerun_owed_since "$line" "$now")"
   [ "$(( now - since ))" -ge "$bound" ] || return 1
   hook_record_lock || lk=$?
   if [ "$lk" -eq 0 ]; then
     line=""; IFS= read -r line < "$HOOK_TESTS_FILE" 2>/dev/null || line=""
-    if ! hook_suite_record_owed "$line"; then hook_record_unlock; return 1; fi
+    if ! hook_suite_record_owed "$line"; then hook_record_unlock; return 0; fi
     since="$(hook_rerun_owed_since "$line" "$now")"
     # A test holds this give up still here, between the reading and the write, until a file appears.
     if [ -n "${SYNC_TEST_GIVE_UP_HOLD:-}" ]; then
@@ -11929,7 +11931,7 @@ hook_rerun_unread_give_up(){
     fi
     hook_suite_record_set_held "$(hook_suite_field "$line" at)" "gave_up=$now" "gave_up_why=unread" || set_rc=$?
     hook_record_unlock
-    [ "$set_rc" -ne 1 ] || return 1
+    [ "$set_rc" -ne 1 ] || return 0
   else
     set_rc=3
   fi

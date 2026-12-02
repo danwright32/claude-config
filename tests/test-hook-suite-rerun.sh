@@ -594,6 +594,9 @@ $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
   check "#3601 two receives giving up on the same record at once notify exactly once" \
     "[ \"\$(rr_told)\" = $(( rr13_told + 1 )) ] && [ \"\$(rr_field gave_up_why)\" = unread ]" \
     "$(cat "$RRT/a.out" "$RRT/b.out" "$RRT/told" 2>/dev/null)"
+  check "#3601 and the one that waited, finding the record given up on, does not say a later pull looks again" \
+    "grep -q 'will not be run again by itself' '$RRT/a.out' && ! grep -q 'looks again' '$RRT/b.out' && ! grep -q 'not run again here' '$RRT/b.out'" \
+    "$(cat "$RRT/a.out" "$RRT/b.out" 2>/dev/null)"
 
   # The holder settles the record while a receive is inside its give up: nothing is given up, and
   # nobody is told.
@@ -608,6 +611,8 @@ $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
     "[ \"\$(rr_told)\" = $rr13_told ] && grep -q '^outcome=passed' '$RRR/.hook-tests' && [ -z \"\$(rr_field gave_up)\" ]" \
     "$(cat "$RRT/a.out" 2>/dev/null)
 $(head -1 "$RRR/.hook-tests" 2>/dev/null)"
+  check "#3601 and that receive does not call the settled record unverified, or say a later pull looks again" \
+    "! grep -q 'looks again' '$RRT/a.out' && ! grep -q 'not run again here' '$RRT/a.out'" "$(cat "$RRT/a.out" 2>/dev/null)"
   check "#3601 and the claim is still left as it was" "[ \"\$(cat '$RRR/.hook-tests-rerun' 2>/dev/null)\" = 1 ]"
   rm -f "$RRR/.hook-tests-rerun"
 fi

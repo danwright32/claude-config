@@ -3551,17 +3551,17 @@ again once the Mac was quiet. The choices:
   holds the lock and the step that frees it (remove it once `ps -p` shows no claude-sync run
   there), and `status` says the same of any such lock older than a write waits for it. One
   notification sends the reader to `status`; it is kept to one by a mark made with `mkdir`
-  (`.hook-tests-rerun-record.lock.told`), which the next take of the lock removes. The verdict
-  writer is the one writer that goes ahead without the lock, past its wait.
+  (`.hook-tests-rerun-record.lock.told`), which the next take of the lock removes.
 - **A claim that stays unread still reaches the give up** (#3601). The give up below was decided
   under the claim, so a claim whose holder could not be read never reached it: skipped and said on
   every receive, nobody told. Dan decided on 2026-12-01 ("Same give up as today's") that it gives up
   as an aged record does: `gave_up` with `gave_up_why=unread`, one notification, nothing runs it
   again by itself, and `claude-sync recheck` is the step. The claim is never taken from a process
   that could not be read. Decided without the claim, it is decided under the record's lock on the
-  record read again under it, so a second receive there at the same moment finds `gave_up` and is
-  quiet, and a record the holder settled meanwhile no longer has the `at` read, so nothing is set
-  and nobody is told. The verdict writer waits for that lock but writes anyway past its wait, since
+  record read again under it, so a second receive there at the same moment finds the record given
+  up on, and a record the holder settled meanwhile is no longer owed or no longer has the `at`
+  read. Either way nothing is set, nobody is told, and that receive prints no clause about the
+  suite, since the run that wrote the record says what it found. The verdict writer waits for that lock but writes anyway past its wait, since
   a verdict is never dropped and the give up holds the lock only for the write.
 - **It ends in one notification.** Nothing is notified for the first stopped run. A second stopped
   run, or a record still owed after `SYNC_HOOK_RERUN_GIVE_UP` (two days, a product choice, so the
