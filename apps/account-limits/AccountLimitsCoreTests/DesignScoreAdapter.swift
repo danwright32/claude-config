@@ -58,11 +58,12 @@ let windowFramesScenario = "normal"
 /// What the app decides for a list's window with its pin on or off, from the app's own rules.
 func windowFacts(pinned: Bool, theme: Theme, columnLabels: Bool) throws -> WindowFacts {
   let events: [(String, ListWindowEvent)] = [
-    ("a press on the menu bar item", .itemPressed), ("a press on the pin", .pinPressed),
+    // The design's list is wholly in view, the one sight in which a press closes it.
+    ("a press on the menu bar item", .itemPressed(.whollyInView)), ("a press on the pin", .pinPressed),
     ("a drag of the list", .moved(topLeft: CGPoint(x: 300, y: 500), arrangement: "screens")),
   ]
   let open = ListWindowState(open: true, pinned: pinned, places: ["screens": .init(CGPoint(x: 40, y: 700))])
-  let closed = reduce(open, .itemPressed)
+  let closed = reduce(open, .itemPressed(.whollyInView))
   let switched = reduce(open, .pinPressed)
   // A restart: what was kept is written, and read as a new launch reads it.
   let files = FakeFiles()
