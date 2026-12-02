@@ -129,7 +129,7 @@ end them itself, which the file `recover-by-receipt` beside the receipt says for
 there. Once the supervisor has removed that file, `stop` signals nothing, because those numbers may
 by then be another program's: `stop_detail` names the groups it did not signal, and anything left
 of the run under them may still be running. Where one of those groups was serve's, `stop` exits 8
-with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signalled
+with `serve-unconfirmed`, as it does for a run that was cut off with serve's group not signaled
 or not read, and for an ordinary stop whose `ps` failed or could not be started, which kills
 serve's group without listing it and records `egress` as `unmeasured` where the monitor would have
 said clean: nothing has checked that the app is gone or its port free, so look before the next run.

@@ -1,0 +1,283 @@
+import AppKit
+import Observation
+import ServiceManagement
+import SwiftUI
+import UserNotifications
+import AccountLimitsCore
+
+// The app's wiring: it builds the real collaborators, starts the figures reader and the code check,
+// keeps AppState by sending every event through `reduce`, and shows what `listModel` makes of it:
+// three gauges in the menu bar, and the full list in a window that stays open. It hands that window,
+// the menu bar item and the screens to ListWindowDriver, which decides when the list shows, where,
+// whether it stays above other apps and when the item looks pressed. After every event it offers
+// what it knows to the notifier, which decides whether a notification is due. At launch it hands the
+// system's login item to `settleLoginItem`, which decides whether to add it. No rule lives here.
+
+/// Shows a notice through macOS. The notification center is first touched when a notice is due, so
+/// the person is asked whether the app may notify then and never at launch.
+final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCenterDelegate {
+  func mayNotify() async throws -> Bool {
+    let center = UNUserNotificationCenter.current()
+    center.delegate = self
+    return try await center.requestAuthorization(options: [.alert])
+  }
+
+  func show(_ notice: Notice) async throws {
+    let content = UNMutableNotificationContent()
+    content.title = notice.title
+    content.body = notice.body
+    try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice.problem.id, content: content, trigger: nil))
+  }
+
+  // Without this a notice that arrives while the app is the active one is put in Notification Center
+  // with no banner.
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    [.banner, .list]
+  }
+}
+
+/// The app itself as a macOS login item. The only place the real SMAppService is used.
+struct SystemLoginItems: LoginItemService {
+  var status: LoginItemStatus {
+    let status = SMAppService.mainApp.status
+    switch status {
+    case .enabled: return .enabled
+    case .requiresApproval: return .requiresApproval
+    case .notRegistered: return .notRegistered
+    case .notFound: return .notFound
+    @unknown default: return .unrecognized(status.rawValue)
+    }
+  }
+
+  func register() throws {
+    try SMAppService.mainApp.register()
+  }
+}
+
+/// The list the window is showing, and whether its pin is on.
+@MainActor
+@Observable
+final class ListStore {
+  var model: ListModel
+  var pinned = true
+
+  init(_ model: ListModel) {
+    self.model = model
+  }
+}
+
+struct ListWindowRoot: View {
+  let store: ListStore
+  let onPin: () -> Void
+
+  var body: some View {
+    ThemedFullListView(model: store.model, pinned: store.pinned, onPin: onPin)
+  }
+}
+
+/// The menu bar item's button, as the driver uses it: macOS's own pressed look.
+@MainActor
+final class MenuBarButton: MenuBarItemSurface {
+  private let button: NSStatusBarButton
+
+  init(_ button: NSStatusBarButton) {
+    self.button = button
+  }
+
+  var looksPressed: Bool { button.isHighlighted }
+
+  func setPressed(_ pressed: Bool) {
+    button.highlight(pressed)
+  }
+}
+
+@MainActor
+final class AppModel: NSObject, NSWindowDelegate {
+  private(set) var state = AppState()
+  let info: BuildInfo
+  let paths: AppPaths
+  private let files = DiskFileStore()
+  private let runner = PosixProcessRunner()
+  private let clock = SystemWallClock()
+  private let awake = SystemAwakeClock()
+  private let notifier: Notifier
+  private let store: ListStore
+  private var tasks: [Task<Void, Never>] = []
+  private var redrawing: Task<Void, Never>?
+  private var statusItem: NSStatusItem?
+  private var itemShown = MenuBarItemShown.notYet
+  private var panel: FloatingListPanel?
+  private var driver: ListWindowDriver?
+  private var screensChanged: NSObjectProtocol?
+
+  /// How often the code on disk is compared with the commit this app carries.
+  static let codeCheckEvery: Duration = .seconds(600)
+
+  init(info: BuildInfo, home: String) {
+    self.info = info
+    let paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
+    self.paths = paths
+    notifier = Notifier(sender: SystemNoticeSender(), files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent)
+    store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent))
+    super.init()
+  }
+
+  func apply(_ event: AppEvent) {
+    state = reduce(state, event)
+    redraw()
+    notifier.offer(noticeFacts(state, now: clock.nowMs(), awakeMs: awake.awakeMs()))
+  }
+
+  /// Draws the menu bar item and the list from the state as it is now.
+  private func redraw() {
+    let model = listModel(state, now: clock.nowMs(), zone: .autoupdatingCurrent)
+    if model != store.model { store.model = model }
+    guard let button = statusItem?.button, itemShown.needsDrawing(for: model.menuBar) else { return }
+    let image = menuBarImage(fractions: model.menuBar)
+    itemShown = menuBarItemShown(fractions: model.menuBar, pictureDrawn: image != nil)
+    button.image = image
+    button.title = itemShown.title
+  }
+
+  private var showingList: Bool { driver?.state.open == true }
+
+  /// Started again whenever the list opens or closes, so the pace changes at once. Each turn also
+  /// has the driver ask again for whatever macOS let go of: the item's pressed look, the list's place.
+  private func keepRedrawing() {
+    redrawing?.cancel()
+    let every = RedrawPace.interval(listOpen: showingList)
+    redrawing = Task { [weak self] in
+      await repeating(every: every, pause: { try await Task.sleep(for: $0) }) {
+        self?.redraw()
+        self?.driver?.sync()
+      }
+    }
+  }
+
+  @objc private func itemPressed() {
+    driver?.itemPressed()
+    keepRedrawing()
+  }
+
+  private func pinPressed() {
+    guard let driver else { return }
+    driver.pinPressed()
+    store.pinned = driver.state.pinned
+  }
+
+  /// Makes the list's window and the driver that keeps it and the menu bar item as this Mac's file says.
+  private func makeList(for button: NSStatusBarButton) {
+    let loaded = ListWindowStore.atLaunch(files: files, paths: paths)
+    for problem in loaded.problems { say(problem) }
+    store.pinned = loaded.state.pinned
+
+    let panel = FloatingListPanel()
+    let host = NSHostingController(rootView: ListWindowRoot(store: store, onPin: { [weak self] in self?.pinPressed() }))
+    host.sizingOptions = [.preferredContentSize]
+    panel.contentViewController = host
+    panel.delegate = self
+    panel.onPin = { [weak self] in self?.pinPressed() }
+    self.panel = panel
+
+    let driver = ListWindowDriver(
+      state: loaded.state, list: panel, item: MenuBarButton(button),
+      world: .init(
+        // The first screen is the one with the menu bar.
+        screens: { ScreenArrangement(NSScreen.screens.map { .init(frame: $0.frame, visible: $0.visibleFrame) }) },
+        mouseIsDown: { NSEvent.pressedMouseButtons != 0 },
+        nextTurn: { work in DispatchQueue.main.async { MainActor.assumeIsolated { work() } } },
+        save: { try loaded.save($0) },
+        report: { [weak self] in self?.say($0) }))
+    self.driver = driver
+    screensChanged = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.driver?.sync() }
+    }
+    driver.sync()
+  }
+
+  private func say(_ what: String) {
+    FileHandle.standardError.write(Data("account limits: \(what)\n".utf8))
+  }
+
+  // The list grows and shrinks from its lower edge, so the driver puts its top left corner back.
+  func windowDidResize(_ notification: Notification) {
+    driver?.sync()
+    panel?.invalidateShadow()
+  }
+
+  func windowDidMove(_ notification: Notification) {
+    driver?.listMoved()
+  }
+
+  func start() {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    item.button?.target = self
+    item.button?.action = #selector(itemPressed)
+    item.button?.setAccessibilityLabel("Claude limits")
+    statusItem = item
+    apply(.started(at: clock.nowMs()))
+    if let button = item.button {
+      makeList(for: button)
+    } else {
+      say("the menu bar item has no button, so the list cannot be shown")
+    }
+    keepRedrawing()
+
+    let pid = ProcessInfo.processInfo.processIdentifier
+    // Before running.json, so the build script finds this launch's login item line once it sees that.
+    let copy = LoginItemCopy(bundlePath: Bundle.main.bundlePath, info: info)
+    let loginItem = settleLoginItem(copy: copy, service: SystemLoginItems(), files: files, paths: paths, pid: pid, now: clock.nowMs())
+    if let why = loginItem.logError {
+      FileHandle.standardError.write(Data("account limits: \(why); starts at login: \(loginItem.says)\n".utf8))
+    }
+
+    let record = RunningRecord(pid: pid, commit: info.commit, startedAt: SystemWallClock().nowMs())
+    do {
+      try files.write(record.encoded(), to: paths.running)
+    } catch {
+      FileHandle.standardError.write(Data("account limits: could not write \(paths.running): \(error.localizedDescription)\n".utf8))
+    }
+
+    let reader = FiguresReader(runner: runner, clock: SystemWallClock(), files: files, paths: paths) { [weak self] event in
+      await self?.apply(event)
+    }
+    tasks.append(Task { await reader.loop(clock: ContinuousClock()) })
+    tasks.append(Task { [notifier] in await notifier.run() })
+
+    let files = self.files, runner = self.runner, paths = self.paths, commit = info.commit
+    tasks.append(Task { [weak self] in
+      while !Task.isCancelled {
+        let check: CodeCheck
+        switch InstallRecord.load(files: files, path: paths.install) {
+        case .record(let install): check = await CodeCheck.check(builtCommit: commit, install: install, runner: runner)
+        case .refused(let why): check = .unknown(why)
+        }
+        self?.apply(.codeChecked(check))
+        try? await Task.sleep(for: Self.codeCheckEvery)
+      }
+    })
+  }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  var model: AppModel?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    let model = AppModel(info: BuildInfo(infoDictionary: Bundle.main.infoDictionary ?? [:]), home: NSHomeDirectory())
+    model.start()
+    self.model = model
+  }
+}
+
+@main
+enum AccountLimitsApp {
+  @MainActor
+  static func main() {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    withExtendedLifetime(delegate) { app.run() }
+  }
+}

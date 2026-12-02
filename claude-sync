@@ -290,6 +290,22 @@ store_for_this_home(){   # $1 = the seam's value  $2 = the real location
 launchagents_for_this_home(){ store_for_this_home "${SYNC_LAUNCHAGENTS:-}" "$HOME/Library/LaunchAgents"; }
 clone_registry_for_this_home(){ store_for_this_home "${SYNC_CLONE_REGISTRY:-}" "$HOME/.claude-sync-clones"; }
 zshrc_for_this_home(){ store_for_this_home "${SYNC_ZSHRC:-}" "$HOME/.zshrc"; }
+# The account limits app and the folder holding its install record, which status reads (#3981).
+ACCOUNT_LIMITS_APP_PATH="/Applications/AccountLimits.app"
+# Prints the app to read, or nothing. Returns 2 when the account's own home could not be looked up,
+# which the caller says, since whether the real app may be read is then not known.
+account_limits_app_for_this_home(){
+  local own
+  if [ -n "${SYNC_ACCOUNT_LIMITS_APP:-}" ]; then printf '%s' "$SYNC_ACCOUNT_LIMITS_APP"; return 0; fi
+  claude_home_is_users_own || return 0
+  # /Applications is not under HOME, so a suite that fakes HOME and runs as that home's own config
+  # is still on the real Mac. The real app is read only when HOME is this account's own as well.
+  own="$(perl -e 'print((getpwuid($<))[7])' 2>/dev/null)" || own=""
+  [ -n "$own" ] || return 2
+  [ "${HOME%/}" = "${own%/}" ] || return 0
+  printf '%s' "$ACCOUNT_LIMITS_APP_PATH"
+}
+app_support_for_this_home(){ store_for_this_home "${SYNC_APP_SUPPORT:-}" "$HOME/Library/Application Support"; }
 # launchctl has no seam to point it elsewhere: whatever plist it is handed, it loads into, unloads
 # from or restarts THIS Mac's launchd, under the real agents' labels. So it runs only for this
 # user's own config, and a fixture that names SYNC_LAUNCHAGENTS gets its plists written there and
@@ -1425,11 +1441,105 @@ report_user_scope_plugins(){
   return 0
 }
 
+# ---- a plugin from elsewhere that carries a mod (#3681) ----
+# Claude Code's built-in security default is off on both Macs (#876, kept on 2026-11-25 in #3681),
+# and without it a mod's approval of a tool call can beat some refusals a deny rule makes, skip an
+# ask rule's prompt and skip auto mode's review. tools/check-mod-approvals.sh fails the build when
+# a mod under payload/mods could do that, and it reads nothing else. So an installed plugin that
+# carries a mod of its own (a hooks module, listed as `modules` in its hooks/hooks.json or in what
+# its manifest's `hooks` names) is code no check of this repository has read, and status names it.
+# Derived from the plugin install record, so a plugin installed later is covered (L96). It reads
+# files only: it never runs claude, and never disables or changes anything.
+plugin_mod_modules(){   # $1 = a plugin's folder; prints the hooks modules it lists. 1 = none, 2 = unread
+  local ip="$1" f named kind out="" got
+  [ -d "$ip" ] || return 2
+  for f in "$ip/hooks/hooks.json" "$ip/.claude-plugin/plugin.json"; do
+    [ -f "$f" ] || continue
+    jq -e . "$f" >/dev/null 2>&1 || return 2
+  done
+  if [ -f "$ip/.claude-plugin/plugin.json" ]; then
+    kind="$(jq -r '.hooks | type' "$ip/.claude-plugin/plugin.json" 2>/dev/null || true)"
+    if [ "$kind" = object ]; then
+      jq -e '(.hooks.modules // []) | type == "array"' "$ip/.claude-plugin/plugin.json" >/dev/null 2>&1 || return 2
+      got="$(jq -r '.hooks.modules // [] | if type == "array" then .[] | tostring else empty end' "$ip/.claude-plugin/plugin.json" 2>/dev/null || true)"
+      [ -z "$got" ] || out+="$got"$'\n'
+    elif [ "$kind" = string ]; then
+      # The same file by another spelling (./hooks/hooks.json) is read once, below.
+      named="$(jq -r '.hooks' "$ip/.claude-plugin/plugin.json" 2>/dev/null || true)"
+      named="$ip/${named#./}"
+      [ -f "$named" ] || return 2
+      if [ "$named" != "$ip/hooks/hooks.json" ]; then
+        jq -e '(.modules // []) | type == "array"' "$named" >/dev/null 2>&1 || return 2
+        got="$(jq -r '.modules // [] | if type == "array" then .[] | tostring else empty end' "$named" 2>/dev/null || true)"
+        [ -z "$got" ] || out+="$got"$'\n'
+      fi
+    elif [ "$kind" != null ]; then
+      return 2   # a shape this does not read (a list, say) is unread, never no mod
+    fi
+  fi
+  if [ -f "$ip/hooks/hooks.json" ]; then
+    jq -e '(.modules // []) | type == "array"' "$ip/hooks/hooks.json" >/dev/null 2>&1 || return 2
+    got="$(jq -r '.modules // [] | if type == "array" then .[] | tostring else empty end' "$ip/hooks/hooks.json" 2>/dev/null || true)"
+    [ -z "$got" ] || out+="$got"$'\n'
+  fi
+  [ -n "$out" ] || return 1
+  printf '%s' "$out" | paste -sd, - | sed 's/,/, /g'
+  return 0
+}
+report_plugin_mods(){
+  local reg settings paths ip plug name modules rc state on="" off="" unread="" unsure=""
+  local head="--- plugins from elsewhere that carry a mod (per Mac, never synced) ---"
+  reg="$CLAUDE_HOME/plugins/installed_plugins.json"
+  settings="$CLAUDE_HOME/settings.json"
+  [ -f "$reg" ] || return 0
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "$head"
+    echo "  $reg could not be checked, because jq is not installed, so this says nothing about whether an installed plugin carries a mod."
+    return 0
+  fi
+  if ! paths="$(jq -r '.plugins // {} | to_entries[] | .key as $k | .value[]? | select(.installPath) | "\(.installPath)\t\($k)"' "$reg" 2>/dev/null)"; then
+    echo "$head"
+    echo "  $reg could not be read as JSON, so which installed plugins carry a mod is not known."
+    return 0
+  fi
+  while IFS="$(printf '\t')" read -r ip plug; do
+    [ -n "${ip:-}" ] || continue
+    # Our own mods load from the mods folder, and the build check reads those.
+    case "$ip/" in "$CLAUDE_HOME/mods/"*) continue ;; esac
+    name="${plug%%@*}"
+    rc=0; modules="$(plugin_mod_modules "$ip")" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      unread+="${unread:+, }$name ($ip)"
+      continue
+    fi
+    [ "$rc" -eq 0 ] || continue
+    # With no enablement recorded at all, every installed plugin loads in every project.
+    # The same holds with no settings file. One that cannot be read says nothing either way.
+    if [ ! -e "$settings" ]; then state=true
+    else state="$(jq -r --arg k "$plug" 'if has("enabledPlugins") | not then "true" else (.enabledPlugins[$k] | tostring) end' "$settings" 2>/dev/null)" || state=unknown; fi
+    case "$state" in
+      true) on+="${on:+; }$name (its hooks modules: $modules)" ;;
+      false|null) off+="${off:+; }$name (its hooks modules: $modules)" ;;
+      *) unsure+="${unsure:+; }$name (its hooks modules: $modules)" ;;
+    esac
+  done <<PLUGINPATHS
+$paths
+PLUGINPATHS
+  [ -n "$on$off$unread$unsure" ] || return 0
+  echo "$head"
+  [ -z "$on" ] || echo "  enabled everywhere on this Mac: $on. Claude Code's built-in security default is off on this Mac (#876), and the check that stands in for it (tools/check-mod-approvals.sh) reads only the mods under payload/mods, so nothing has read whether this code approves a tool call a deny rule refuses, or makes one of its own (#3681)."
+  [ -z "$off" ] || echo "  off at user scope, so only where a project turns it on: $off. The same holds in those projects (#3681)."
+  [ -z "$unsure" ] || echo "  carries a mod, and whether it is enabled is not known, because $settings could not be read as JSON: $unsure"
+  [ -z "$unread" ] || echo "  could not be read, so whether it carries a mod is not known: $unread"
+  return 0
+}
+
 # ---- the managed settings file that keeps the security default out of first place (#876) ----
 # On a Team or Enterprise account, or any Mac with managed settings, Claude Code's built-in security
 # default seats itself ahead of every plugin and routes each classic.* and prompt.* hook past the
 # user tier our mods load in, so those hooks never run and only a debug log says so (#875). A
-# managed prependPlugins list that leaves it out moves it to last, and both Macs hold one:
+# managed prependPlugins list that leaves it out stops it loading at all (not "moves it to last",
+# as this said until #3681: README "What the empty list costs"), and both Macs hold one:
 # {"prependPlugins": []}, measured on both on 2026-10-07 ("not seated: managed prependPlugins does
 # not list it"). The file lives outside ~/.claude, so the sync cannot carry it and a new Mac needs it
 # made by hand; this says when it is missing or wrong. It reads the file only, never runs claude.
@@ -15586,6 +15696,135 @@ report_mods_lag_line(){   # $1 = the lag records  $2 = the window in seconds
   return 0
 }
 
+# ---------- the account limits app against its code (claude-config#3981) ----------
+#
+# The app carries the commit it was built from (AccountLimitsCommit in its Info.plist), and the
+# install record tools/build-account-limits.sh writes names the checkout it was built from and the
+# git to ask. The app is behind when that git, asked in that checkout, lists a commit to
+# apps/account-limits after the one the app carries.
+#
+# The rule's other home is CodeCheck.check in apps/account-limits/AccountLimitsCore/CodeCheck.swift,
+# which the app's own list runs. Shell cannot call it, so this asks the same question with the same
+# git arguments, environment and 20 second bound, and reads the install record as InstallRecord.load
+# does, so the list and this line never disagree. A change to either is made to both.
+#
+# Behind is said in the list's own words (ListWords.behind), naming the app. Current and not
+# installed say nothing, as the rest of status does for a healthy part. A state that could not be
+# checked is said with its reason and is never read as current (L11, L98).
+ACCOUNT_LIMITS_FOLDER="apps/account-limits"
+ACCOUNT_LIMITS_BEHIND="The account limits app is older than its code. Ask a Claude Code session to rebuild it."
+
+# One line: "check<TAB>commit<TAB>checkout<TAB>git", or "unknown<TAB>why".
+account_limits_app_facts(){   # $1 = the app  $2 = the Application Support folder, empty when not read
+  python3 -I -c '
+import json, plistlib, re, sys
+
+app, support, not_read = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def say(*fields):
+    print("\t".join(str(f).replace("\t", " ").replace("\n", " ") for f in fields))
+    sys.exit(0)
+
+def why(e):
+    return e.strerror if isinstance(e, OSError) and e.strerror else (str(e) or type(e).__name__)
+
+info = app + "/Contents/Info.plist"
+try:
+    with open(info, "rb") as f:
+        plist = plistlib.load(f)
+except Exception as e:
+    say("unknown", "its Info.plist at %s could not be read: %s" % (info, why(e)))
+if not isinstance(plist, dict):
+    say("unknown", "its Info.plist at %s holds no dictionary" % info)
+commit = plist.get("AccountLimitsCommit")
+# Only a full commit, as BuildInfo accepts: anything else would reach git as something else.
+if not (isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit)):
+    say("unknown", "this build carries no commit")
+bundle = plist.get("CFBundleIdentifier")
+if not isinstance(bundle, str) or not bundle or "/" in bundle:
+    say("unknown", "its Info.plist names no bundle id, so its install record cannot be found")
+if not support:
+    say("unknown", "its install record was not read: %s" % not_read)
+
+path = support + "/" + bundle + "/install.json"
+try:
+    with open(path, "rb") as f:
+        data = f.read()
+except FileNotFoundError:
+    say("unknown", "there is no install record at %s; tools/build-account-limits.sh writes it" % path)
+except Exception as e:
+    say("unknown", "the install record at %s could not be read: %s" % (path, why(e)))
+try:
+    record = json.loads(data)
+except Exception as e:
+    say("unknown", "the install record at %s could not be read: it is not JSON (%s)" % (path, why(e)))
+if not isinstance(record, dict):
+    say("unknown", "the install record at %s could not be read: it holds no object" % path)
+# Every field InstallRecord requires, so a record the app refuses is refused here too.
+v = record.get("v")
+if not isinstance(v, int) or isinstance(v, bool):
+    say("unknown", "the install record at %s could not be read: it has no v" % path)
+for key in ("node", "gh", "claude", "git", "helper", "checkout", "repo"):
+    if not isinstance(record.get(key), str):
+        say("unknown", "the install record at %s could not be read: it has no %s" % (path, key))
+if v != 1:
+    say("unknown", "the install record at %s is in version %s, which this check does not read" % (path, v))
+# An empty path would make git run wherever status happens to be, and answer for that instead.
+for key in ("git", "checkout"):
+    if not record[key]:
+        say("unknown", "the install record at %s names no %s" % (path, key))
+say("check", commit, record["checkout"], record["git"])
+' "$1" "$2" "$(not_users_own_home)"
+}
+
+account_limits_unknown(){ echo "Whether the account limits app is older than its code could not be checked, because $1."; }
+
+report_account_limits_app(){
+  local app support facts kind commit checkout git out n rc=0
+  app="$(account_limits_app_for_this_home)" || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    account_limits_unknown "this account's own home folder could not be looked up, so whether this run may read $ACCOUNT_LIMITS_APP_PATH is not known"
+    return 0
+  fi
+  rc=0
+  # No app here, or a fixture home that names none, is nothing to report.
+  [ -n "$app" ] && [ -d "$app" ] || return 0
+  support="$(app_support_for_this_home)"
+  if ! command -v python3 >/dev/null 2>&1; then
+    account_limits_unknown "python3, which reads the app's Info.plist and install record, is not on PATH"
+    return 0
+  fi
+  facts="$(account_limits_app_facts "$app" "$support" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    account_limits_unknown "reading the app's Info.plist and install record failed with exit code $rc: $(printf '%s\n' "$facts" | tail -n 1)"
+    return 0
+  fi
+  IFS=$'\t' read -r kind commit checkout git <<< "$facts"
+  case "$kind" in
+    check) ;;
+    unknown) account_limits_unknown "$commit"; return 0 ;;
+    *) account_limits_unknown "reading the app's Info.plist and install record gave no answer"; return 0 ;;
+  esac
+  if [ -d "$git" ] || [ ! -x "$git" ]; then
+    account_limits_unknown "git, at the path the install record names ($git), could not start"
+    return 0
+  fi
+  out="$(run_bounded 20 env -i PATH=/usr/bin:/bin "$git" -C "$checkout" log --format=%H "$commit..HEAD" -- "$ACCOUNT_LIMITS_FOLDER" 2>&1)" || rc=$?
+  case "$rc" in
+    0) ;;
+    124) account_limits_unknown "git timed out after 20 seconds"; return 0 ;;
+    *)
+      out="$(printf '%s\n' "$out" | awk 'NF' | paste -sd ';' - | sed 's/;/; /g')"
+      if [ -n "$out" ]; then account_limits_unknown "git said: $out"; else account_limits_unknown "git failed with exit code $rc and said nothing"; fi
+      return 0 ;;
+  esac
+  n="$(printf '%s\n' "$out" | grep -cE '^[0-9a-f]{40}$' || true)"
+  [ "$n" -gt 0 ] || return 0
+  echo "$ACCOUNT_LIMITS_BEHIND"
+  echo "  $app was built from commit ${commit:0:12}, and $n commit(s) to $ACCOUNT_LIMITS_FOLDER in $checkout came after it."
+  return 0
+}
+
 # Where the OTHER clones on this Mac stand against the shared repo (claude-config#266).
 #
 # `pull` reports what changed in the deployed copy under ~/.claude, and rule-files-changed.sh
@@ -16139,6 +16378,7 @@ payload/$rel
     echo "$text"
   done <<< "$RECORDS"
   report_user_scope_plugins
+  report_plugin_mods
   report_managed_settings
   report_settings_extras
   report_rtk_exclusions
@@ -16159,6 +16399,8 @@ payload/$rel
     report_watcher_hold
     report_mods_behind_main
   fi
+  # Run on a retired Mac too: the app is built from a checkout on this Mac, not sent or received.
+  report_account_limits_app
   report_automatic_jobs
   report_hook_suite_result
   report_mod_checks_unfinished

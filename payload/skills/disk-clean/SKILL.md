@@ -120,7 +120,7 @@ open -a "Google Chrome" <folder>/disk-clean-review.html
 ```
 
 Tell him: everything starts unticked; tick what should go, press Copy selection, and paste it here.
-Greyed rows are what the scan will not remove, each with its reason. The selection must be
+Grayed rows are what the scan will not remove, each with its reason. The selection must be
 confirmed within an hour of the scan, after which disk-remove refuses it and the scan has to be run
 again.
 
