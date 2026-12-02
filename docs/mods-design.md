@@ -6009,15 +6009,25 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
   `d=\$; eval eval "$d:l'git' merge x"` ran, as on main (not run with real git; zsh is the
   shell a Bash call runs). Both tests now take git after `$`, any of the flags `=`, `~` and `^`,
   then a positional parameter, a parameter the shell sets (`$*`, `$@`, `$#`, `$?`, `$$`, `$!`,
-  `$-`) or a name, then subscripts and modifiers. A modifier is a colon and letters, or a swap
-  of text (`:s`, `:gs`) whose halves any one character parts and which may hold a blank. In a
+  `$-`) or a name, then some of zsh's subscripts and modifiers, not all of them: a subscript
+  that holds no bracket (`[1]`, `[1,2]`, `[(r)a]`), and modifiers that are each a colon and
+  letters, digits or `&` (`:l`, `:h2`, `:t:r`, `:F:2:l`) or a plain swap of text (`:s`, `:gs`)
+  whose halves any one character parts and which may hold a blank. The sixth review found four
+  kinds zsh also takes as part of the parameter that the two tests do not, 27 of its 86 forms,
+  each of which runs at main too and is left to issue #4041: a swap that quotes its delimiter
+  with a backslash (`$1:s/a\/b/c/:lgit`), a subscript that holds brackets (`$x[(r)[ab]]:lgit`,
+  `$x[y[1]]:lgit`, `$x[\]]:lgit`), `:F` or `:W` with a delimiter other than a colon or with
+  more than letters and digits between its colons (`$1:F(2)lgit`, `$1:W,x,lgit`,
+  `$1:F:1+1:lgit`), and `f` or `w` straight before a swap (`$1:fs/a/b/:lgit`). That zsh reads
+  those four as it reads the plain ones is from its manual and source, not from a print. In a
   call's own text a name counts only with a subscript or a modifier after it, so `$digit`
   stays a name. `${...}git` needed nothing: the word follows a brace, which is a word boundary,
   whatever the braces hold (`${=1}`, `${(z)1}`, `${1:l}`). Not taken: the flags that count
   (`$#1git`, `$+1git`), after which zsh prints a digit before the word; and a modifier outside
   braces that follow a name (`${x}:lgit`), which zsh keeps as text. Newly held and no move:
   `eval "$1:lgit status"`, and an eval or rtk whose text begins with a `$` name, a colon and a
-  word ending in those three letters (`eval "$x:legit"`); `eval "$HOME/bin/legit"`,
+  word ending in those three letters (`eval "$x:legit"`, whose refusal says the text names git,
+  which it does not: zsh runs `egit` there); `eval "$HOME/bin/legit"`,
   `eval "$PATH:/opt/legit/bin/tool"` and `eval "$TOOL --count=$digit"` run.
 - **A git alias is read from git, then judged like the command it stands for.** mod-kit reads
   `git mg feat` rightly as git with the first word `mg`; only git's settings say `mg` is merge.
@@ -6312,6 +6322,12 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     `eval "$1g$1i$1t merge x"`. The text holds the word git nowhere, as with quotes inside the
     word. Not run with real git; zsh 5.9 fills an unset parameter in as nothing. Main runs each
     too.
+  - git after a parameter whose subscript or modifier the guard does not read, in the text
+    eval or rtk hands over (the four kinds named under "zsh's flags, subscripts and modifiers"
+    above): `eval "$1:s/a\/b/c/:lgit merge x"`, `eval "$x[(r)[ab]]:lgit merge x"`,
+    `eval "$1:F(2)lgit merge x"` and `eval "$1:fs/a/b/:lgit merge x"`. By zsh's manual and
+    source each is part of the parameter, so with the value empty the word is git. Not run in
+    a shell. Main runs each too. Issue #4041 holds the list.
   - a bracket that hides a `::` behind a `url.` setting git reads from somewhere other than
     the command: `git -c remote.o.url='x[::%Gr.git] git merge x' fetch o` where git's own
     files, or variables set before the command's own line, hold `url.ext.insteadOf=x[` and

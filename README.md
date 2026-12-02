@@ -11415,8 +11415,10 @@ together once the shell has taken backslashes away (`eval \$\'git\' merge x`) or
 in (`d=\$; eval "$d'git' merge x"`), so a command word of that text that holds any `$` is held
 (`eval 'g=git; $g merge x'`, `eval "$HOME/bin/deploy.sh --from git"`), git straight after a
 parameter that may be empty counting as the word (`eval "$1git merge x"`, where `$1` is empty,
-and in zsh a parameter with a flag before its name or a subscript or modifier after it:
-`eval "$=1git merge x"`, `eval "$1:lgit merge x"`, `eval "$x[1]:lgit merge x"`), in an
+and in zsh a parameter with a flag before its name, or with a subscript that holds no bracket,
+modifiers written as a colon and letters, or a plain swap of text after it:
+`eval "$=1git merge x"`, `eval "$1:lgit merge x"`, `eval "$x[1]:lgit merge x"`; the other
+subscripts and modifiers zsh takes are not read, issue #4041), in an
 eval or rtk inside that text too, however deep (`d=\$; eval eval "$d'git' merge x"`), whether the
 substitution begins the word or sits inside it (`eval "c$(echo ommand) git merge x"`), and
 whether that word starts a command of the text or stands behind a

@@ -1382,6 +1382,8 @@ test("#3990: git after a positional parameter, or after a value in a nested eval
 // zsh reads a parameter written without braces together with the flags before its name (`$=1`),
 // the subscripts after it (`$x[1]`) and the modifiers after those (`$1:l`), so with the value empty
 // what follows all of that is the word. bash keeps each as text, and both read `${...}git` alike.
+// The guard reads the subscripts and modifiers in these rows; the spellings of them it does not
+// read (a bracket inside a subscript, a backslash in a swap, `:F(2)`, `:fs/a/b/`) are #4041's.
 test("#3990: git after a parameter that carries zsh's flags, a subscript or modifiers is held as text the guard could not read", withKit, async ($, on) => {
   const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
   knows(w, 'other-branch', C1)

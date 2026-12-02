@@ -5334,9 +5334,15 @@ export const workedOutWord = (words: readonly string[]): string | undefined => {
   return word
 }
 
-// What zsh reads as part of a parameter written without braces, after its name: subscripts
-// (`$x[1]`), then modifiers, each a colon and letters (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text,
-// whose two halves any one character parts and which may hold blanks (`$1:s/a/b c/`, `$x:gs.a.b.`).
+// The part this rule takes of what zsh reads as a parameter written without braces, after its
+// name: subscripts with no bracket inside them (`$x[1]`), then modifiers, each a colon and letters,
+// digits or `&` (`$1:l`, `$1:h2`, `$x:t:r`) or a swap of text whose two halves any one character
+// parts, which may hold blanks and no backslash before that character (`$1:s/a/b c/`, `$x:gs.a.b.`).
+// zsh takes more as part of the parameter, and git after any of it is not taken (#4041): a
+// subscript that holds brackets (`$x[(r)[ab]]`, `$x[y[1]]`, `$x[\]]`), a swap that quotes its
+// delimiter with a backslash (`$1:s/a\/b/c/`), `:F` or `:W` with a delimiter other than a colon or
+// with more than letters and digits between its colons (`$1:F(2)`, `$1:W,x,`, `$1:F:1+1:`), and `f`
+// or `w` straight before a swap (`$1:fs/a/b/`).
 const AFTER_PARAMETER = String.raw`(?:\[[^\]]*\])*(?::(?:g?s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1|[\w&]*))*`
 // The flags zsh takes between the `$` and the name (`$=1`, `$~x`, `$^^x`), and the parameters the
 // shell sets that are no name (`$*`, `$?`).
@@ -5349,8 +5355,9 @@ const GIT_IN_WORDS = new RegExp(String.raw`(?:\b|${BEFORE_NAME}(?:\w+|${SET_BY_S
  * Whether text as it was written names git, so the guard reads it for a move (#3990): the word
  * git, or git straight after a parameter that may be empty, which is the word git to a shell
  * wherever it is. That is a positional parameter (`$1git`), empty in a call that sets none, and
- * in zsh any parameter with flags before its name (`$=1git`) or a subscript and modifiers after it
- * (`$1:lgit`, `$x[1]:lgit`, `$?:s/0//:lgit`), which zsh takes as the parameter and bash as text.
+ * in zsh a parameter with flags before its name (`$=1git`) or, after it, the subscripts and
+ * modifiers AFTER_PARAMETER takes (`$1:lgit`, `$x[1]:lgit`, `$?:s/0//:lgit`), which zsh reads as
+ * the parameter and bash as text. The subscripts and modifiers that pattern leaves are not taken.
  * A name alone that ends in those letters (`$digit`) is a name. A flag that counts (`$#1`, `$+1`)
  * leaves a digit before the word and is not taken.
  */
@@ -5359,7 +5366,7 @@ export const namesGit = (text: string): boolean => GIT_AS_WRITTEN.test(text)
 /**
  * The same for text put together from words mod-kit read (runsBehind), which shows no quote any
  * more: mod-kit hands `$d'git'` on as `$dgit`, so git straight after any `$` name is taken as the
- * word too, with the same flags, subscripts and modifiers.
+ * word too, with the same flags and the same subscripts and modifiers, and no others.
  */
 export const wordsNameGit = (text: string): boolean => GIT_IN_WORDS.test(text)
 
