@@ -283,6 +283,10 @@ public protocol ListWindowSurface: AnyObject {
   /// Shows the list without making it the window that takes the keyboard.
   func show()
   func hide()
+  /// Called each time the person's drag has moved the list.
+  var onDragged: (() -> Void)? { get set }
+  /// Called when the press that could drag the list is let go.
+  var onDragEnded: (() -> Void)? { get set }
 }
 
 /// The menu bar item, as the driver uses it.
@@ -332,6 +336,8 @@ public final class ListWindowDriver {
     self.item = item
     self.world = world
     saved = state
+    list.onDragged = { [weak self] in self?.listDragged() }
+    list.onDragEnded = { [weak self] in self?.sync() }
   }
 
   public func itemPressed() {
@@ -351,6 +357,12 @@ public final class ListWindowDriver {
   /// is put back by `sync`.
   public func listMoved() {
     guard state.open, world.mouseIsDown() else { return }
+    state = reduce(state, .moved(topLeft: list.topLeft, arrangement: world.screens().key))
+  }
+
+  /// The list's window reported a move of its own drag. The mouse can already be up when the last
+  /// move of a drag is handed over, so this does not ask whether it is down.
+  private func listDragged() {
     state = reduce(state, .moved(topLeft: list.topLeft, arrangement: world.screens().key))
   }
 
@@ -397,7 +409,8 @@ public final class ListWindowDriver {
 }
 
 /// The list's window: no title bar and no close control, never the window that takes the keyboard,
-/// dragged by any part of it, and still there when another app is the active one.
+/// dragged by any part of it that is not a control, and still there when another app is the active
+/// one. It moves itself under a drag and reports each move, so macOS is not asked to move it.
 public final class FloatingListPanel: NSPanel, ListWindowSurface {
   public init() {
     var style: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
@@ -408,7 +421,6 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
     hasShadow = true
     isReleasedWhenClosed = false
     hidesOnDeactivate = false
-    isMovableByWindowBackground = true
   }
 
   public override var canBecomeKey: Bool { ListWindowLook.takesKeyboard }
@@ -428,6 +440,15 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
   public var hasSettingsButton = false
   private var pressed: Control?
 
+  public var onDragged: (() -> Void)?
+  public var onDragEnded: (() -> Void)?
+  /// Where the mouse is on the screen. A drag follows this and not an event's place in the window,
+  /// which is measured from where the window was when the event was made and lags a moving window.
+  public var mouseOnScreen: () -> CGPoint = { NSEvent.mouseLocation }
+  /// Where the mouse and the window's top left corner were when the press that may drag the list
+  /// began. The top left corner is the list's place, and the list grows from its lower edge.
+  private var grip: (mouse: CGPoint, topLeft: CGPoint)?
+
   /// Whether a mouse event is over the pin's box.
   public func isOnPin(_ locationInWindow: CGPoint) -> Bool {
     control(at: locationInWindow) == .pin
@@ -443,7 +464,7 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
 
   // The pin and the Settings button are answered here, before the window hands the press to its
   // views: a window that is never the key window gives its views a first click only if they ask
-  // for it, and a press that reached the views would also start dragging the list.
+  // for it. A press that began on one of them never drags the list.
   public override func sendEvent(_ event: NSEvent) {
     switch event.type {
     case .leftMouseDown where control(at: event.locationInWindow) != nil:
@@ -460,7 +481,28 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
       case nil: break
       }
     default:
+      drag(with: event)
       super.sendEvent(event)
+    }
+  }
+
+  // The window moves itself because macOS moves a window by its background only where no view
+  // blocks it, and it counts the whole hosted list as blocking.
+  private func drag(with event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown:
+      grip = (mouseOnScreen(), topLeft)
+    case .leftMouseDragged:
+      guard let grip else { return }
+      let mouse = mouseOnScreen()
+      move(topLeft: CGPoint(x: grip.topLeft.x + mouse.x - grip.mouse.x, y: grip.topLeft.y + mouse.y - grip.mouse.y))
+      onDragged?()
+    case .leftMouseUp:
+      guard grip != nil else { return }
+      grip = nil
+      onDragEnded?()
+    default:
+      break
     }
   }
 
