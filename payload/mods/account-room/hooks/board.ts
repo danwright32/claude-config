@@ -3,6 +3,7 @@ import type { Nicknames } from './store.ts'
 
 // The account limits board's rules, pure: the one list of limit windows, the percent a limit shows,
 // whether an account has room, the order of the accounts, the one reset time a surface may show,
+// which accounts a surface on this Mac shows when some are hidden,
 // the board at each instant it changes by time alone, and which notifications to send or withdraw.
 // The account room card and the readings store take the list, the percent and the judgment of room
 // from here, so this file takes only types from theirs. Everything here is a structured value; no
@@ -298,12 +299,36 @@ export const overflow = (rows: readonly Row[], fits: number): { shown: Row[]; mo
  * What a tile with `fits` lines shows of a board: the rows and the count `overflow` gives, and the
  * board's one reset time, the first of its order, only when its account is one of those rows. The
  * time never chooses a tile's rows, so a tile whose rows lack that account shows no time, even when
- * an account back later is among them.
+ * an account back later is among them. Given the board a surface shows (`shownOn`), a hidden
+ * account takes no row and is not in the count.
  */
 export const tile = (b: Pick<Board, 'rows' | 'resetOrder'>, fits: number): ReturnType<typeof overflow> & { soonestReset: ResetTime | null } => {
   const fitted = overflow(b.rows, fits)
   const reset = b.resetOrder[0]
   return { ...fitted, soonestReset: reset && fitted.shown.some(r => r.key === reset.key) ? reset : null }
+}
+
+/** The accounts whose Show in list switch is off on this Mac, by key. */
+export type Hidden = ReadonlySet<string>
+
+/**
+ * Whether a surface on this Mac shows an account: every account but a hidden one, and a hidden one
+ * all the same while it is the account in use. This is the one judgment of it. A board's rows and
+ * reset times go through `shownOn`, which asks here, and the account room card asks here for each
+ * account it could suggest. Only the Settings window, which lists every account, does not ask.
+ */
+export const isShown = (key: string, inUse: boolean, hidden: Hidden): boolean => inUse || !hidden.has(key)
+
+/**
+ * A board as a surface on this Mac draws it: the rows of the accounts that are shown, in the
+ * board's order, and the reset times of those accounts alone. So the one reset time and a tile's
+ * rows and count, taken from the result, are what they would be if the other accounts did not
+ * exist. The board given is left whole.
+ */
+export const shownOn = <B extends Pick<Board, 'rows' | 'resetOrder'>>(b: B, hidden: Hidden): B => {
+  const rows = b.rows.filter(r => isShown(r.key, r.inUse, hidden))
+  const shown = new Set(rows.map(r => r.key))
+  return { ...b, rows, resetOrder: b.resetOrder.filter(t => shown.has(t.key)) }
 }
 
 const offsetAt = (offset: Offset, at: number): number => (typeof offset === 'function' ? offset(at) : offset) ?? 0

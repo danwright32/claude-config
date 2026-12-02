@@ -13,9 +13,11 @@ import {
   WRITE_RETRY_MAX_MS,
   board,
   hasRoom,
+  isShown,
   notices,
   overflow,
   roomOf,
+  shownOn,
   tile,
   timeline,
   usedOf,
@@ -1398,4 +1400,95 @@ test('R12 property: a problem is notified once until it clears, only where it ca
       for (const key of foundKeys) check(open.has(key), `${key} was found on run ${i} and has never been notified`)
     })
   })
+})
+
+// Accounts hidden on this Mac (#4052). `shownOn` is the one function every surface asks.
+
+// One of every kind of row, so a mix of hidden and shown accounts crosses every group of the order:
+// three at a limit back at three times, two with room, one to use first, one stale, one never read.
+const MIXED: Account[] = [
+  fullFive('work', 'Work', NOW + 2 * DAY),
+  fullFive('lab', 'Lab', NOW + 3 * HOUR),
+  fullFive('side', 'Side', NOW + 58 * MIN),
+  withRoom('spare', 'Spare', 10),
+  withRoom('personal', 'Personal', 35),
+  account('first', 'First', reading(NOW - 5 * MIN, limit(5, NOW + HOUR), limit(35, NOW + 6 * HOUR))),
+  account('archive', 'Archive', reading(NOW - 9 * DAY, limit(60, NOW + HOUR, NOW - 9 * DAY), limit(40, NOW + DAY, NOW - 9 * DAY), null)),
+  account('fresh', 'Fresh'),
+]
+const subsetsOf = (ids: readonly string[]): string[][] => ids.reduce<string[][]>((sets, id) => [...sets, ...sets.map(s => [...s, id])], [[]])
+/** Every mix of hidden and shown accounts, with each account in turn in use and with none. */
+const everyMix = (accounts: readonly Account[], check: (hidden: Set<string>, inUse: string | null) => void) => {
+  const ids = accounts.map(a => a.id)
+  for (const inUse of [null, ...ids]) for (const hidden of subsetsOf(ids)) check(new Set(hidden), inUse)
+}
+/** What the rule says is shown, written out apart from the code: not hidden, or the account in use. */
+const shownByTheRule = (accounts: readonly Account[], hidden: Set<string>, inUse: string | null) => accounts.filter(a => !hidden.has(a.id) || a.id === inUse)
+
+test('R60, R62 property: for every mix of hidden accounts, a surface has a row for each account that is not hidden and for the account in use, and for no other', () => {
+  let mixes = 0
+  let hiddenAndInUse = 0
+  everyMix(MIXED, (hidden, inUse) => {
+    mixes++
+    const all = board(input(MIXED, inUse), NOW)
+    const shown = shownOn(all, hidden)
+    expect(keys(shown.rows).sort()).toEqual(shownByTheRule(MIXED, hidden, inUse).map(a => a.id).sort())
+    // The rows are the board's own, in the board's order, so a row shown again has its figures as read.
+    expect(shown.rows).toEqual(all.rows.filter(r => keys(shown.rows).includes(r.key)))
+    if (inUse !== null && hidden.has(inUse)) {
+      hiddenAndInUse++
+      expect(rowOf(shown.rows, inUse).inUse).toBe(true)
+      // In use moves to another account: the hidden one is out of sight again.
+      const other = MIXED.find(a => a.id !== inUse && !hidden.has(a.id))
+      if (other) expect(keys(shownOn(board(input(MIXED, other.id), NOW), hidden).rows)).not.toContain(inUse)
+    }
+  })
+  expect(mixes).toBe(9 * 256)
+  expect(hiddenAndInUse).toBe(8 * 128)
+})
+
+test('R68, R67 property: the one reset time, a tile and its count are what they would be if the accounts out of sight did not exist', () => {
+  let timesMoved = 0
+  everyMix(MIXED, (hidden, inUse) => {
+    const shown = shownOn(board(input(MIXED, inUse), NOW), hidden)
+    const without = board(input(shownByTheRule(MIXED, hidden, inUse), inUse), NOW)
+    expect(shown.rows).toEqual(without.rows)
+    expect(shown.resetOrder).toEqual(without.resetOrder)
+    for (const fits of [1, 2, 4, 6, 10]) expect(tile(shown, fits)).toEqual(tile(without, fits))
+    if (shown.resetOrder[0]?.key !== board(input(MIXED, inUse), NOW).resetOrder[0]?.key) timesMoved++
+  })
+  // The property is not passing on boards where hiding never moves the time.
+  expect(timesMoved).toBeGreaterThan(0)
+})
+
+test('a hidden account never carries the one reset time and never keeps a shown account from carrying it; shown, the soonest has it (R68)', () => {
+  const all = board(input(MIXED), NOW)
+  expect(all.resetOrder[0]).toEqual({ key: 'side', window: 'five', at: NOW + 58 * MIN })
+  expect(shownOn(all, new Set(['side'])).resetOrder[0]).toEqual({ key: 'lab', window: 'five', at: NOW + 3 * HOUR })
+  expect(shownOn(all, new Set(['side', 'lab', 'work'])).resetOrder).toEqual([])
+  // Hiding an account that is back later moves nothing.
+  expect(shownOn(all, new Set(['work'])).resetOrder[0]).toEqual(all.resetOrder[0])
+  // In use, the hidden account is shown, and being the soonest it has the time again.
+  expect(shownOn(board(input(MIXED, 'side'), NOW), new Set(['side'])).resetOrder[0]?.key).toBe('side')
+})
+
+test("a tile's count leaves hidden accounts out, and still counts the shown accounts that do not fit (R67)", () => {
+  const all = board(input(MIXED), NOW)
+  expect(tile(all, 4)).toMatchObject({ more: 5, moreAtLimit: 3 })
+  expect(tile(shownOn(all, new Set(['work'])), 4)).toMatchObject({ more: 4, moreAtLimit: 2 })
+  expect(tile(shownOn(all, new Set(['work', 'lab', 'side', 'archive'])), 4)).toMatchObject({ more: 0, moreAtLimit: 0 })
+  expect(keys(tile(shownOn(all, new Set(['work', 'lab', 'side', 'archive'])), 4).shown).sort()).toEqual(['first', 'fresh', 'personal', 'spare'])
+})
+
+test('with nothing hidden a surface shows the whole board, a key no account has hides nothing, and every account hidden with none in use leaves no row (R69)', () => {
+  const all = board(input(MIXED), NOW)
+  expect(shownOn(all, new Set())).toEqual(all)
+  expect(shownOn(all, new Set(['nobody']))).toEqual(all)
+  const none = shownOn(all, new Set(MIXED.map(a => a.id)))
+  expect(none).toEqual({ ...all, rows: [], resetOrder: [] })
+  // The board itself still holds every account, which is what the Settings window lists (R66).
+  expect(all.rows.length).toBe(MIXED.length)
+  expect(isShown('work', false, new Set(['work']))).toBe(false)
+  expect(isShown('work', true, new Set(['work']))).toBe(true)
+  expect(isShown('work', false, new Set())).toBe(true)
 })
