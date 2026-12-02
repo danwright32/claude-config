@@ -4,7 +4,8 @@ import Foundation
 // The settled design's decision checks, in Swift. Each reads what the app's rules decided for a
 // frame (the list's model, the notifications) and holds it to the words of the decision's own check
 // in the design's decision map. Nothing here reads a picture: this file imports no drawing framework,
-// and a test holds it to that.
+// and a test holds it to that. What the menu bar item's own picture holds is read from its pixels by
+// the adapter and handed in as plain figures.
 //
 // A check whose sentence also covers a surface that is not built yet (the desktop tile, the buttons)
 // reports what it could read and is not ok, naming the issue that builds the rest, so a decision is
@@ -33,9 +34,43 @@ struct FrameFacts {
   var appBox: ProblemBox?
   /// The list as a window on this frame; nil for a frame that shows no list.
   var window: WindowFacts?
+  /// The gauges of a frame that shows the menu bar alone; nil for any other frame.
+  var menuBar: [Double]?
+  /// The menu bar item as it was read from its own drawn picture, on each menu bar this frame
+  /// shows, with the list open and with it closed; empty for a frame that shows no menu bar.
+  var item: [ItemRead] = []
 
   var rows: [RowModel] {
     if case .rows(let rows)? = model?.body { rows } else { [] }
+  }
+}
+
+/// What was read from the pixels of the menu bar item's own picture, drawn as its button draws it
+/// on one menu bar, after the app's own driver was told the list is open or closed.
+struct ItemRead: Equatable, Sendable {
+  /// The box behind the gauges, read where the gauges do not cover it.
+  struct Box: Equatable, Sendable {
+    /// Its color as six hex digits, and how strongly it is drawn, in percent.
+    var color: String
+    var percent: Int
+    /// Its width and height, and the radius of its corners, in points.
+    var size: [Double]
+    var corner: Double
+  }
+
+  /// "dark" or "light".
+  var bar: String
+  var listOpen: Bool
+  /// The picture's width and height, in points.
+  var size: [Double]
+  /// Nil where the picture has no box.
+  var box: Box?
+  /// The tone of the filled part of the gauges as six hex digits; nil where no gauge has any.
+  var gauges: String?
+
+  /// Whether the gauges' tone is nearer white than black.
+  var gaugesAreLight: Bool? {
+    gauges.flatMap { Int($0.prefix(2), radix: 16) }.map { $0 > 127 }
   }
 }
 
@@ -62,8 +97,6 @@ struct WindowFacts {
   var openAfterPin: Bool
   var samePlaceAfterPin: Bool
   var closedAfterRestart: Bool
-  var itemPressedWhileOpen: Bool
-  var itemPressedWhileClosed: Bool
 }
 
 /// One finding of a check: what was read, and whether it is what the decision says.
@@ -371,12 +404,23 @@ let decisionChecks: [DecisionCheck] = [
     }
   },
   DecisionCheck(id: "D35") { facts in
-    onTheWindow(facts) { window in
-      .all([
-        .same("whether the app asks for the item's pressed look while the list is open", window.itemPressedWhileOpen, true),
-        .same("whether the app asks for it while the list is closed", window.itemPressedWhileClosed, false),
-      ])
-    }
+    guard !facts.item.isEmpty else { return nil }
+    return .all(facts.item.flatMap { read -> [CheckResult] in
+      let on = "on a \(read.bar) menu bar with the list \(read.listOpen ? "open" : "closed")"
+      let always: [CheckResult] = [
+        .same("the item's picture \(on), in points", read.size, [34, 20]),
+        .same("the tone of the item's gauges \(on)", read.gaugesAreLight.map { $0 ? "light" : "dark" } ?? "not drawn", read.bar == "dark" ? "light" : "dark"),
+      ]
+      guard read.listOpen else {
+        return always + [.same("the item's box \(on)", read.box.map { "\($0.color) at \($0.percent) percent" } ?? "none", "none")]
+      }
+      return always + [
+        .same("the color of the item's box \(on)", read.box?.color ?? "none", "ffffff"),
+        .same("the strength of the item's box \(on), in percent", read.box?.percent ?? 0, 28),
+        .same("the item's box \(on), in points", read.box?.size ?? [], [34, 20]),
+        .same("the corners of the item's box \(on), in points", read.box?.corner ?? 0, 5),
+      ]
+    })
   },
   DecisionCheck(id: "D37") { facts in
     if let model = facts.model, let window = facts.window, let button = facts.settingsButton {

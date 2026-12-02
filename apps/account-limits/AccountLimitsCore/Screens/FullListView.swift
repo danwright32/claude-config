@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The full list and the menu bar item's three gauges. These views draw a ListModel with a Palette
-// and decide nothing: no word, level or color is chosen here.
+// The full list. These views draw a ListModel with a Palette and decide nothing: no word, level or
+// color is chosen here. The menu bar item's picture is drawn in MenuBarItem.swift.
 
 extension RGBA {
   var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha) }
@@ -484,41 +484,4 @@ struct ProblemBoxView: View {
     .padding(.vertical, 8).padding(.horizontal, 11)
     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.red.color, lineWidth: 1))
   }
-}
-
-/// The menu bar item: three small gauges in one tone.
-public struct MenuBarGaugesView: View {
-  public static let size = CGSize(width: 22, height: 13)
-
-  public let fractions: [Double]
-  public let tone: Color
-
-  public init(fractions: [Double], tone: Color) {
-    self.fractions = fractions
-    self.tone = tone
-  }
-
-  public var body: some View {
-    VStack(spacing: 2) {
-      ForEach(Array(fractions.enumerated()), id: \.offset) { _, fraction in
-        ZStack(alignment: .leading) {
-          tone.opacity(0.28)
-          tone.frame(width: Self.size.width * fraction)
-        }
-        .frame(width: Self.size.width, height: 3)
-        .clipShape(RoundedRectangle(cornerRadius: 1.5))
-      }
-    }
-    .frame(width: Self.size.width, height: Self.size.height)
-  }
-}
-
-/// The menu bar item's picture, as a template so macOS draws it in the menu bar's one tone.
-@MainActor
-public func menuBarImage(fractions: [Double]) -> NSImage? {
-  let renderer = ImageRenderer(content: MenuBarGaugesView(fractions: fractions, tone: .black))
-  renderer.scale = 2
-  guard let image = renderer.nsImage else { return nil }
-  image.isTemplate = true
-  return image
 }
