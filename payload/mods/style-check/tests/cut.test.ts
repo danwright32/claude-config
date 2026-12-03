@@ -9,7 +9,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 // answers case by case (a timeout, a failure, a call already passed on) is pinned in mod-kit's
 // tests/hold.test.ts; a cut for time is measured live, since a test would wait ten real seconds.
 const CASES: [string, Record<string, unknown>, string][] = [
-  ['a write it could not scan', { tool: 'Write', file_path: '/tmp/note.md', content: 'caf\u00e9' }, 'Blocked: the style check could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'],
+  ['a write it could not scan', { tool: 'Write', file_path: '/tmp/note.md', content: 'caf\u00e9' }, 'Blocked: the style check could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.'],
 ]
 
 for (const [what, call, words] of CASES)
