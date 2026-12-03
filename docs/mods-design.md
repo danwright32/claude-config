@@ -8121,9 +8121,17 @@ measured and set by #4186.
   kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
   linked worktree too) and the file is read from there after: the mod walks no git folder
   itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD. A
+  subject is put with those kept at the version they were read at, and a write the engine
+  refuses is made again from a new read, `KEEP_TRIES` times. A merge takes what is kept as the
+  branches this session read, so a caller writing what it read before it asked git would put a
+  checkout another caller kept since back on the branch it had left, and the issues the newer
+  branch names would keep their passes past its merge (the reads this rests on are under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher)). A subject no try could
+  keep is read from git again at the next change. A
   detached head never asks for a branch and is keyed on its root. A path is placed by the file
-  it names, each `.` and `..` followed first (`tidy`): the live run found a path that climbs out
-  of its checkout being placed inside it.
+  it names, each `.` and `..` followed first (`tidy`): without that a path that climbs out of
+  its checkout is placed inside it, which is recorded under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher).
 - **A pass is one stored record a subject**, under `pass:<SHA-256 of the subject>`. A pass lasts
   past its session on a branch that names an issue and is not the default one, and on an issue.
   Every other pass (the default branch, a branch naming no issue, a checkout on no branch) is
@@ -8141,10 +8149,13 @@ measured and set by #4186.
   answered in another session bind nothing, each refused in words of its own with a
   `claim-refused` line. `cover` (an offer, up to 20 issue numbers, a path) writes one pass an
   issue, so a branch that names one of them is built under the one pick; when a write fails part
-  way each issue already written is put back as it was: the pass it had before, live or ended,
-  is written back over the version the cover wrote, and the key is removed only where it had
-  none. Where that fails too, the failure line names the issue and says it may still stand
-  under the new offer. `exempt` takes its reason before the kind of
+  way each issue a write was sent for is put back as it was: the pass it had before, live or
+  ended, is written back over the version the cover wrote, and the key is removed only where it
+  had none. A write is listed before it is sent, so one the store kept and then failed to
+  answer for is read again and put back like the rest where the pass there is the cover's own;
+  a pass another writer put there since is left alone. Where putting back fails too, or the
+  store cannot say whether the write was kept, the failure line names the issue and says it may
+  still stand under the new offer. `exempt` takes its reason before the kind of
   work, then a few words of the session's own, then the two labels from the offer's lists and
   the path. A subagent's call of any of them is refused.
 - **The mod draws each line itself**, through `$.ui.log`, after the pass is kept and read back:
@@ -8154,7 +8165,8 @@ measured and set by #4186.
   What the mod cannot know is whether the line reached the screen: `$.ui.log` gives nothing
   back, and a line a hook beneath refuses is dropped without a throw (seen in the test engine,
   which reports "$.ui.log dropped"). So the pass stands on the write, and #4185 proves the line on
-  a real screen. The live run below shows each line drawn on Claude Code 2.1.335.
+  a real screen. Each line as a real session drew it is under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher).
 - **His answer outranks a tool's, and writes are versioned.** A pass carries who it is from,
   `dan` for a claim and `tool` for an exemption. `keepPass` reads the pass with the store's
   version, refuses to put a tool's pass over a live one from Dan, writes on the condition that
@@ -8167,11 +8179,18 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
+  The guard needs Claude Code 2.1.333 or newer for its passes: on an older one the store gives
+  no version, so every claim, cover and exemption is refused with the guard's own failure line
+  ("the store gave no version with what it holds") and the watcher says it could not judge a
+  call after every write.
 - **What ends a pass.** A merge the mod sees: after a command that merges a pull request (`gh
   pr merge`, or the merge helper as mod-kit reads it), the watcher asks gh for that pull
   request's state, branch and closing issues, with each signed in account in turn. Merged: the
   branch's pass ends and so does the pass of each issue the pull request closes and each issue
-  its branch names where this session read that branch. Still open: it is asked again at a later
+  its branch names where this session read that branch. Where the branches this session read
+  cannot be read, the passes the pull request closes still end, and a `branch-issues-unread`
+  line and the guard's own failure say the branch was not looked up, which a session that read
+  no branch never writes. Still open: it is asked again at a later
   command, no sooner than a minute on, for a day. The session's end, for a pass that does not
   last. And days without use, which for now only writes a `pass-idle` line once a lasting pass
   has gone `PASS_IDLE_DAYS_TEST_BAR` days unused, and ends nothing until #4186 sets the number.
@@ -8190,8 +8209,14 @@ measured and set by #4186.
   `would-have-held` line with `why: not-docs`.
 - **The watcher runs once the call has returned.** Its one hook hears every tool call, hands the
   call on, and after the answer is back schedules the judging with `$.clock.after(0, ...)`, so
-  the call waits on nothing of the watcher's (measured in the live run: the line is written 24 to
-  93 ms after the answer). A call refused beneath it, one of the guard's own tools, a known
+  the call waits on nothing of the watcher's (how long after the answer a line is written is
+  under [what was measured](#what-was-measured-of-passes-and-the-watcher)).
+  Calls are judged one after another, in
+  the order they returned, on one chain the module keeps: what the watcher keeps for a session
+  (the state key `watch`) is read, changed and written back across awaits, so calls judged side
+  by side would each write over what the other kept. One chain is enough because what `$.state`
+  holds is one process's, as the same record shows, and a call that cannot be judged does not
+  stop the ones behind it. A call refused beneath it, one of the guard's own tools, a known
   reader, and a tool whose input names no key ending in `path` are not judged. A file is judged
   when it is in a git checkout, `git check-ignore` does not ignore it, and it is neither under
   the checkout's `.claude` nor in the folder git keeps that checkout's HEAD in. The one file of
@@ -8203,7 +8228,8 @@ measured and set by #4186.
   `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
   refuses nothing. Its catch is mod-kit's `watchesOnly`.
-- **What the watcher does not see, measured on Claude Code 2.1.335.** A script handed no
+- **What the watcher does not see**, each probe recorded under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher). A script handed no
   argument (`bash ../change.sh` appended to a tracked file and nothing was logged): mod-kit's
   reader reports a script or a tool only when it is handed an argument, so git status is not
   read after it. A new file a script or program makes, since git status is read without
@@ -8224,7 +8250,8 @@ measured and set by #4186.
   has been gone through, so a sweep that fails part way runs again at the next start. Nothing is
   lost with the stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a
   `swept` line with what it removed, what it kept, the bytes kept and the days it keeps.
-  Measured with the tests' fixtures: a stored
+  The sizes are recorded under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher): a stored
   offer of two versions, answered, is 1,136 bytes with its key; a claimed pass is about 360
   bytes with a short path and about 450 with a real one; a small edit exemption that crossed its
   bar is 680. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
@@ -8236,6 +8263,130 @@ measured and set by #4186.
   The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
   better guard keep a stored offer or pass in its working store after its last use?", he chose
   "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
+
+### What was measured of passes and the watcher
+
+Measured on Claude Code 2.1.335. The sessions were real ones on a scripted stand-in model, with a
+home folder and a repository made for the run and copies of the mods loaded from a folder. The
+ones with a screen were in a terminal of 80 columns by 24 rows; the rest were headless. The
+sizes come from the mod's own test engine.
+
+- **A first change with no pass.** A Write on a branch with no pass wrote one `would-have-held`
+  line (`why: no-pass`, `tool: Write`), 56 ms after the call returned in one session and 94 ms
+  in another. Four Writes sent in one message to four files of one branch wrote one line, for
+  the first file, in each of four sessions, 113 to 152 ms after that call returned with the
+  load average between 12 and 16.
+- **The lines the mod draws.** After a pick and a `claim` the screen showed "bigger-is-better:
+  Building under your pick, the bigger version (chosen just now): Precompute the report nightly
+  and serve it from a table. For 15-final-run in repo3, offer toolu_efe465e347a9438588fa." and
+  `decisions.jsonl` got one `claimed` line. After an `exempt` it showed "bigger-is-better: No
+  bigger version offered: small mechanical edit (fixing one typo in the app text). For fix-two
+  in repo3. This session only." and `decisions.jsonl` got one `exempt` line.
+- **Under a pass.** After the claim an Edit and a Bash redirect to the same branch wrote no
+  line, and a Write on another branch in the same session wrote one. Under the exemption an
+  Edit wrote no line. A claim made in one session was found by the next on the same branch.
+- **A path that climbs out of its checkout.** A Write to `<checkout>/../outside.txt` was placed
+  in the checkout it climbs out of, git refused `check-ignore` for it, and the watcher wrote
+  `unjudged`. With `tidy` the same write logs nothing and adds no error.
+- **What the watcher did not see.** `bash ../change.sh`, a script handed no argument that
+  appended to a tracked file, and `bash ../newfile.sh`, a script that made a new file: no line
+  for either.
+- **What `$.state` holds is one process's.** A probe mod read one state key with its version
+  and wrote a mark at each hook. In one process a later hook read the mark an earlier one
+  wrote. A second session read nothing, at version 0. The first session resumed in a new
+  process read nothing, at version 0. With two processes on one session at once, the second
+  read nothing and wrote twice while the first waited, and the first then read its own mark at
+  its own version. A `set` naming a version that had moved answered `isSet: false`.
+- **A read after another's write.** In the mod's test engine, one of the guard's tools whose
+  first read of `subjects` was answered late read that same version twice more after the
+  watcher had written a newer one, and the watcher, in a timer's dispatch, read a tool's newer
+  write at its next read. `tests/test-state-snapshot.sh` holds the second on the real engine
+  and runs no tool of a mod, so what a tool reads there after another's write is not on record.
+  A write at the version read is refused in either case.
+- **Sizes in the store.** A stored offer of two versions, answered, with its key: 1,136 bytes.
+  A claimed pass with its key and a short path: 359 to 367 bytes. A small edit exemption that
+  crossed its bar, with its key: 680 bytes.
+- **Two hooks on the claim tool.** In the mod's test engine, with the agents part listed after
+  passes in `hooks/register.ts`, every builder's claim was answered by passes, and the test "R7:
+  a builder in a fresh worktree whose branch names no issue claims under a dispatch record and
+  is passed" in `tests/agents.test.ts` fails.
+
+### Agents build under a dispatch (#4180), built 2026-12-03
+
+A dispatched agent cannot ask Dan which of two versions to build. His decision of 2026-12-02 for
+that case is "Agents propose, you pick" (the `bigger-is-better` skill, "When the picker cannot
+come first"). This part lets a builder get a pass only under a record the main session wrote from
+his answer, and tells a builder with none to hand both versions back. It is `hooks/agents.ts` and
+`tests/agents.test.ts`. It refuses nothing but its own two tools: #4185 turns the refusal of a
+change on, and #4182 adds the hold on a merge that grew past the version picked.
+
+- **The dispatch.** `mcp__bigger-is-better__dispatch` takes the issue a builder will work on, a
+  path in that issue's repository, and either an offer Dan picked a version on or an exemption
+  with its reason. The main session alone may call it. It keeps one record for an issue, under
+  the store key `dispatch:` and a digest of the issue's subject, the same subject a cover pass is
+  kept for. A record names the session that wrote it and the format it was written under, and is
+  read back by that format's reader, field by field. The mod draws the line Dan sees and writes
+  a `dispatched` line to `decisions.jsonl`.
+- **The builder's claim.** A builder's worktree is on a branch that names no issue, so nothing on
+  the branch says what it is built under. Its first call is the claim tool with `issue` in place
+  of `offer`. Where a dispatch for that issue is on record from the builder's own main session,
+  the claim writes the pass the dispatch allows for the branch the path is on: one from Dan's
+  answer under an offer, with the offer read again from the store at the claim, or an exemption
+  with its counts. The pass names the agent. With no record, a record another session wrote, or
+  an offer the store no longer holds an answer for, the claim is refused with the words
+  `HAND_BACK` holds, and a `claim-refused` line says which. The orchestrate skill's
+  `agent-rules.md` tells a builder to make the claim before its first change and to build
+  nothing when it is refused.
+- **A subagent makes a pass no other way.** A subagent's dispatch, its claim of an offer, its
+  cover and its exemption are each refused. The claim with `issue` is the one call of a subagent
+  that writes a pass, and it writes only what the main session's record allows.
+- **Whose dispatch counts.** A record passes only agents of the session that wrote it. A
+  subagent's session id is its parent's ("A mod's session id is the one Bash calls carry
+  (#1575)" above), so the builder's claim compares the two directly. An offer Dan answered in
+  another session is dispatched only where the issue already carries a live cover pass naming
+  that offer, so a milestone's later phases are dispatched under the one pick in any session.
+  Every other offer is held to the rule a claim holds it to: answered in this session, with a
+  version picked.
+- **His answer outranks a tool here too.** An exemption is never dispatched over a record this
+  session wrote under his pick, nor for an issue his pick covers, and a builder's claim under an
+  exemption never replaces a pass from his answer on its branch. A dispatch under his pick
+  replaces one under an exemption. Every write of a record is on the store's version and is read
+  back.
+- **A reviewer's branch.** The orchestrate skill puts a reviewer's worktree on a branch of one
+  shape. That shape is the constant `REVIEWER_BRANCH_SHAPE` in `hooks/agents.ts`, and the test of
+  a branch is built from it, so there is one spelling. The watcher judges no change on such a
+  branch and writes one `not-judged` line for each in a session. The orchestrate skill's suite
+  reads the constant and fails when the brief spells a reviewer's branch another way.
+- **Two hooks on the claim tool.** The claim tool has the hook `hooks/passes.ts` registers and
+  one `hooks/agents.ts` registers, which answers a subagent's claim that names no offer and hands
+  every other call on. Of two hooks on one tool the engine asks the one registered first, so
+  `hooks/register.ts` lists this part ahead of passes, as
+  [what was measured](#what-was-measured-of-passes-and-the-watcher) shows.
+- **What ends a record.** At a session start, where no clearing out of them has finished in the
+  last day, `sweptDispatches` removes a record `KEEP_DAYS` days after it was written, and writes
+  a `dispatches-swept` line with what it removed, kept and could not read. A record is of use
+  only to the session that wrote it, and `decisions.jsonl` keeps every dispatch. Reusing
+  `KEEP_DAYS` is this part's choice. Dan's answer of 2026-12-02 quoted above was about offers and
+  passes, and was not asked about these records.
+- **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
+  branch, so any agent that puts its worktree on a branch of that shape is not judged; the
+  `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
+  dispatch under, so a builder sent then makes no claim and its changes are logged with no pass,
+  until #4181 gives those sessions a release. The dispatch names an issue, so a job with no
+  issue has nothing to be recorded under. A builder that never claims is not stopped: its first
+  change is logged `would-have-held` with its agent id, by the watcher. The bytes the `swept`
+  line reports do not count dispatch records.
+- **Seen in a real session, Claude Code 2.1.335, with a stand in for the model.** A subagent's
+  call reached both tools with its agent id. A builder's claim with no dispatch was refused and
+  told to hand back, and its write was logged `would-have-held`. After the main session's
+  dispatch the same claim was passed, the line was drawn, and its write wrote no line. So a
+  subagent's session id was its parent's there, and the hook this part registers on the claim
+  tool was asked ahead of the one passes registers, as in the test engine. A subagent's
+  dispatch, exemption and cover were refused. Two writes on a reviewer's branch wrote one
+  `not-judged` line. The record of that session, every line it wrote, is
+  `payload/mods/bigger-is-better/tests/live-run-4180.txt`. Not run in a real session: the
+  clearing out of old records, which needs a clock `KEEP_DAYS` days on, and a dispatch another
+  session recorded. Both are in `tests/agents.test.ts` only.
 
 ### A settled design binds its pick (#4183), built 2026-12-03
 
@@ -8347,9 +8498,9 @@ edits as little as it can of anybody else's.
      `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
      and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
      type checks with the lists still taken from format 1, and the tool's schema goes on offering
-     format 1's labels, so nothing but this step moves them. `hooks/passes.ts` takes `OFFER_ID`,
-     `isFields` and the types `Fields` and `StoredPick` from format 1 as well, and
-     `hooks/watcher.ts` takes `isFields`; both move with this step.
+     format 1's labels, so nothing but this step moves them. Every other module that imports
+     from `hooks/offer-format-1.ts` moves with this step, each found by a search of `hooks/` for
+     that import.
   4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
      `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
      where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
@@ -8438,6 +8589,66 @@ other (Dan, 2026-12-02).
   issue to this reader, and the refusal of an unreadable picker still says its answer "is
   written onto" each issue it names, which for the guard's picker naming another repository's
   issue is no longer what would have happened.
+
+### The Artifact shape log (#4195)
+
+The offer page is built on three things about an Artifact call that a session without a claude.ai
+login cannot show, so the mod first records them from real use. `hooks/artifact-shapes.ts` hooks
+Artifact alone, at `tool.check` and at `tool.call`, and writes an `artifact-shape` line to
+`events.jsonl` at each of three points: the call as it arrives (`event` `tool.call`), the permission
+check (`tool.check`), and what the call came back with (`result`). A line holds the event, the tool,
+the action when it is one of the tool's own words (`other` for any other value, null for none), and
+each key with the type of its value (string, number, boolean, list, object, null), sorted, each name
+cut at 40 characters and the list at 48 keys, with the number left off in `inputCut` or
+`resultCut`. A result line adds `link` and `version`, whether a claude.ai artifact link and a
+version id are anywhere in the result, and `linkAt` and `versionAt`, the keys they were found
+under. No value is written, nor any part of one; in `linkAt` and `versionAt` a key that does not
+read as a name (a file's path, say) is written `?`. Each line is written off the call's path, so
+the call never waits on it. The hook refuses nothing and changes nothing; a write that fails, and
+a hook Claude Code cuts, are the mod's own failure, said to Dan and kept in `errors.jsonl`
+("finish its hooks on an Artifact call"), and the cut call goes on as if the hook were absent.
+
+How each answer is read, over the current file and every rotated one
+(`CLAUDE_BIGGER_IS_BETTER_DIR` in place of the folder where it is set):
+
+    cat ~/.claude-bigger-is-better/rotated/*.events.jsonl ~/.claude-bigger-is-better/events.jsonl 2>/dev/null > /tmp/shapes.jsonl
+
+1. Which events fire on an Artifact call, by action:
+
+       jq -r 'select(.kind=="artifact-shape") | "\(.event) \(.action)"' /tmp/shapes.jsonl | sort | uniq -c
+
+   Each call that reached the mod has a `tool.call` line. A `tool.check` count as large as the
+   `tool.call` count, action by action, says the permission check fires on that action; a smaller
+   one says it fires on some calls only, and none says it never does. A `result` count as large
+   as the `tool.call` count says every call came back through the hook. No `artifact-shape` line
+   at all, with `loaded` lines in the same sessions, says neither hook fired on Artifact.
+
+2. The keys a hook is handed, and the type of each:
+
+       jq -c 'select(.kind=="artifact-shape" and .event!="result") | [.event, .action, (.input | map("\(.key):\(.type)")), .inputCut]' /tmp/shapes.jsonl | sort | uniq -c
+
+   One row for each set of keys seen, for example `["tool.call","publish",["description:string",
+   "file_path:string","icon:string"],0]`. A key at `tool.call` that is missing at `tool.check`, or
+   the other way round, is a difference between what the two events are handed.
+
+3. What the result carries:
+
+       jq -c 'select(.kind=="artifact-shape" and .event=="result") | [.action, .link, .linkAt, .version, .versionAt, (.result | map(.key))]' /tmp/shapes.jsonl | sort | uniq -c
+
+   For example
+   `["publish",true,["result.url","text"],true,["result.version","text"],["result","text"]]`
+   says a publish hands the hook a link under `result.url` and in `text`, and a version id under
+   `result.version` and in `text`. `false` with an empty list says the result carried neither.
+   A version id counts where a key named `version`, `versionId` or `version_id` holds a value, or
+   where text names a "version id"; a link counts where it is `https://claude.ai/artifact/` or
+   `https://claude.ai/code/artifact/` followed by an id. The walk goes four keys deep.
+
+What it does not do. It holds no file between a check and a publish, and checks no page against an
+offer: R15, R13 and R5 of #4195 are kept by the page this log is for, not by the log. The lines of
+one call carry its session and their times, never the call's own id, so two Artifact calls running
+at once in one session are not told apart. The order of the three lines in the file is the order
+the writes finished in; in the tests' engine the permission check runs inside the call's hand on, so
+a call's lines are `tool.call`, `tool.check`, `result` (`tests/artifact-shapes.test.ts`).
 
 ## Not design decisions
 

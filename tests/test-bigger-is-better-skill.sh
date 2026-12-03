@@ -18,6 +18,9 @@
 #   - "Before the first change" names the claim, cover and exempt tools as the mod registers them,
 #     every field each takes and both reasons for an exemption word for word, writes as code
 #     nothing else, and gives the small edit bar as hooks/passes.ts holds it.
+#   - "When an agent builds" names the dispatch and claim tools as the mod registers them and every
+#     field the dispatch tool takes, writes as code nothing else, and spells a reviewer's branch as
+#     hooks/agents.ts holds it.
 #   - "A visual design settled in design rounds" names the design tool as the mod registers it and
 #     every field it takes, and writes as code nothing else but the skill and the script it names.
 set -u
@@ -42,11 +45,11 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=9
+EXPECTED=10
 
 cat >"$TMP/run.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
-const [offerPath, skillPath, shownPath, passesPath] = process.argv.slice(2)
+const [offerPath, skillPath, shownPath, passesPath, agentsPath] = process.argv.slice(2)
 const O = await import(offerPath)
 const K = await import(shownPath)
 const skill = readFileSync(skillPath, 'utf8')
@@ -170,6 +173,33 @@ const before = start === -1 ? '' : skill.slice(start, end === -1 ? undefined : e
       : `written as code and not a field, a reason or a tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; counts the code does not hold: ${JSON.stringify(wrong)}; the bar's counts not given: ${JSON.stringify(missing)}`,
   )
 }
+// "When an agent builds" up to the next section: the part that says how a job handed to an agent is
+// put under Dan's pick.
+const A = await import(agentsPath)
+const agentsStart = skill.indexOf('\n## When an agent builds\n')
+const agentsEnd = agentsStart === -1 ? -1 : skill.indexOf('\n## ', agentsStart + 1)
+const building = agentsStart === -1 ? '' : skill.slice(agentsStart, agentsEnd === -1 ? undefined : agentsEnd)
+{
+  n++
+  const fields = new Set()
+  const walk = (schema) => {
+    for (const [name, inner] of Object.entries(schema?.properties ?? {})) {
+      fields.add(name)
+      walk(inner)
+    }
+  }
+  walk(A.DISPATCH_SCHEMA)
+  const tools = [A.DISPATCH_TOOL, P.CLAIM_TOOL]
+  const ticked = [...building.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, ...P.EXEMPT_REASONS, ...tools, P.COVER_TOOL, O.OFFER_TOOL, A.REVIEWER_BRANCH_SHAPE])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [...fields, ...tools, A.REVIEWER_BRANCH_SHAPE].filter(f => !ticked.includes(f))
+  say(
+    'the skill names the dispatch and claim tools, every field the dispatch tool takes, and a reviewer branch as the guard holds it',
+    building !== '' && fields.size > 0 && tools.every(t => typeof t === 'string' && t.startsWith('mcp__')) && typeof A.REVIEWER_BRANCH_SHAPE === 'string' && refused.length === 0 && unnamed.length === 0,
+    building === '' ? 'the skill has no "When an agent builds" section' : `written as code and not a field, a reason, a tool or the branch shape: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
+  )
+}
 // "A visual design settled in design rounds" up to the next section, or the end: the part that
 // says how the pick a settled design records is bound.
 const D = await import(passesPath.replace(/passes\.ts$/, 'design.ts'))
@@ -192,7 +222,7 @@ const D = await import(passesPath.replace(/passes\.ts$/, 'design.ts'))
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" "$ROOT/payload/mods/bigger-is-better/hooks/passes.ts" 2>&1)"; rc=$?
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" "$ROOT/payload/mods/bigger-is-better/hooks/passes.ts" "$ROOT/payload/mods/bigger-is-better/hooks/agents.ts" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the skill was read against the guard's code under node" "exit=$rc out=$out"
 else

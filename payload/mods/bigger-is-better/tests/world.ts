@@ -111,6 +111,11 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     registerFails?: boolean
     // The engine refusing to keep the mod's state.
     stateFails?: boolean
+    // The keys of the mod's state the engine refuses to read.
+    stateUnread?: string[]
+    // One read of the mod's state answered late: the nth read of `key` from now (1 is the next) gets
+    // what the state held when it was asked, and gets it only once `until` resolves.
+    stateLate?: { key: string; nth: number; until: Promise<void> }
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
@@ -147,6 +152,17 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('state.set', ($, e, next) => (ctl.stateFails ? ({ deny: 'the state could not be kept' } as never) : next(e)))
+  on('state.get', async ($, e, next) => {
+    if (ctl.stateUnread?.includes(e.key)) return { deny: 'the state could not be read' } as never
+    const late = ctl.stateLate
+    if (late === undefined || late.key !== e.key) return next(e)
+    late.nth -= 1
+    if (late.nth !== 0) return next(e)
+    ctl.stateLate = undefined
+    const held = await next(e)
+    await late.until
+    return held
+  })
   on('tool.call', async ($, e) => {
     const refused = ahead.call?.(e)
     if (refused !== undefined) return refused as never
@@ -339,6 +355,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     deleteFails?: boolean
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
+    // The one versioned read the store refuses, counted from the next: 1 is the next one.
+    readFailsAt?: number
+    // How many more versioned reads the store answers before it refuses each one.
+    readsLeft?: number
+    // Another writer's value, landing once on the key of the next conditional write the store keeps, right after that write.
+    over?: { value: unknown }
     // What the design rounds skill's reader answers for a settled design, by the file's path; a path
     // not listed holds no file. And every run of that reader, whole. The real reader is proved
     // against real settled designs by tests/test-bigger-is-better-design-rounds.sh.
@@ -370,6 +392,17 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
     if (!e.isVersioned) return undefined
+    if (tctl.readFailsAt !== undefined) {
+      tctl.readFailsAt -= 1
+      if (tctl.readFailsAt === 0) {
+        tctl.readFailsAt = undefined
+        return { deny: 'the store could not be read' }
+      }
+    }
+    if (tctl.readsLeft !== undefined) {
+      if (tctl.readsLeft === 0) return { deny: 'the store could not be read' }
+      tctl.readsLeft -= 1
+    }
     return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
   }
   const storeSet = (e: { key: string; value?: unknown; ifVersion?: number }) => {
@@ -399,6 +432,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     const before = ver(e.key)
     if (!ctl?.setLost) store[e.key] = copy(e.value)
     versions[e.key] = before + 1
+    if (tctl.over !== undefined) {
+      store[e.key] = copy(tctl.over.value)
+      versions[e.key] = before + 2
+      tctl.over = undefined
+    }
     return { value: { isSet: true, version: before + 1 } }
   }
   const storeDelete = (e: { key: string; ifVersion?: number }) => {
