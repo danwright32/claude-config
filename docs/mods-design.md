@@ -3429,7 +3429,8 @@ known. A member renamed on the way out is not read.
   why and what to do. An unpack into a folder with no member named is judged only by the look
   changing files the command's own words name, as a download a server names is, so
   `tar -xf a.tgz -C app` is not held by it; one naming a held member is.
-- Ask before saving asks before a lasting memory file is handed to such a program.
+- Ask before saving asks before a lessons file is handed to such a program (any lasting memory file
+  until #4336 switched its question off for the others).
 - The collision guard judges what such a program is handed against other sessions' edits, the
   question naming the program. It does not note the file as this session's edit: most words such a
   program is handed name no file (`gh pr view 5` hands pr, view and 5), a session's edits are capped
@@ -3870,6 +3871,36 @@ ones marked open are the builder's choice, waiting on Dan.
 ## Ask before saving (#618), built 2026-10-04
 
 How the settled question behaves, decided at build where the spec and the rounds were silent.
+
+**The question before a save is switched off (#4336, Dan, 2026-12-03: "I want to disable that. it's
+getting in the way and claude can just write to memory as needed").** He chose, in a picker, to
+switch the question off for the memory folder, `MEMORY.md`, `CLAUDE.md` and `AGENTS.md`, to leave
+the approval of a new lessons entry exactly as it was, and to leave the code that asked in place
+rather than delete it. So everything below is how the question behaves where it is still asked,
+and how that code would behave everywhere again. What was decided at build:
+
+- **One switch, in one place.** rules.ts `askedAbout` says whether a call that names lasting memory
+  is asked about at all: only where it names a `LESSONS.md`, or where the write reader could not
+  read the command. `register.ts` puts the answer on what it read of the call (`Targets.asked`),
+  and the save question, the run question (#3811), the note under Dan's permanent words, the
+  refusal while he sleeps and the refusal of an early question (#3293) all read that one answer.
+- **A command the reader could not read is still asked about.** Nothing says it is a save, and the
+  question about it is the only thing that stops a removal of lasting memory inside it, which the
+  removal's own question never sees (#3021, #3493). Letting it through would have switched off part
+  of the removal question, which he did not ask for.
+- **A removal is asked about as before, and a subagent's save is refused as before.** Neither is the
+  question he named. The refusal a subagent gets no longer says Dan will be asked, since the main
+  session now saves unasked. A command that removes lasting memory and also saves to one of the four
+  places is still refused whole and sent apart, and its words say only the removal is asked about.
+- **The unreached code keeps its tests.** A hook runs in a copy of the mod's modules a test cannot
+  reach, so the tests of the question's code reach it through the one thing a test and a hook share,
+  the world: Claude Code's environment with `ASK_BEFORE_SAVING_EVERYWHERE` set to `1` asks about
+  every place again. A test written with `asking` (`tests/asking.ts`) runs in that world, and one
+  written with `test` runs the mod as it ships. Nothing on either Mac sets the variable.
+- **The memory section says only where a lesson is approved.** The sentence added for #3293, telling
+  every session to send a save and then ask, is not added any more (rules.ts `memoryNote`).
+- **Known and left:** a program that deletes one of the four places by its own code (python's
+  `os.remove`, say) was only ever caught as a save, so it now runs unasked.
 
 **Asked in Claude Code's own dialog, in plain words, and never for a subagent** (#777, Dan,
 2026-10-05: "I thought standing rule questions were going to be claude pickers, not the mod

@@ -66,6 +66,20 @@ const lastingByName = (abs: string, home: string): boolean => {
 export const lastingMemory = async (abs: string, home: string, inCheckout: InCheckout): Promise<boolean> =>
   lastingByName(abs, home) && (!TEMP.test(abs) || (await inCheckout(abs)))
 
+// The question before a save is switched off (#4336): it was in Dan's way, and a session may write
+// lasting memory as it needs to. A save is asked about only where it names a lessons file, whose
+// entries are approved in the durable lesson check's picker as before. Everything that asks about a
+// save to any other place is left where it was, by his choice, and is no longer reached, unless
+// Claude Code's environment sets ASK_EVERYWHERE to 1 (`everywhere` below). Nothing on either Mac
+// sets it: it is how the tests of that code still run it, and the one line that asks again.
+// One call that names another place is still asked about: a command the write reader could not
+// read (`unread`). Nothing says it is a save, and the question about it is the only thing that
+// stops a removal of lasting memory inside it, which the removal's own question never sees.
+export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
+/** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
+export const askedAbout = ({ files, unread = false }: { files: readonly string[]; unread?: boolean }, everywhere: boolean): boolean =>
+  files.length > 0 && (everywhere || unread || files.some(f => f.split('/').pop() === 'LESSONS.md'))
+
 /** A path as a tool would reach it: home spelled out, relative to cwd, dot segments gone. */
 export const resolvePath = (p: string, cwd: string, home: string): string => {
   let s = p
@@ -590,17 +604,29 @@ export const NOT_RUN = 'Not run'
 export const runWhat = (files: string[], unknown: readonly HandedUnknown[] = []): string => writesWhat(files, [], files, unknown)
 
 /**
- * What a subagent is told when its command is a run (#3811): refused and never asked about, as its
- * save is (#777), and what to carry back so the main session can ask Dan.
+ * What the refusal of a subagent's save or run says of the main session, which alone may make it
+ * (#777): that it asks Dan first, only where the main session's own call is asked about (#4336,
+ * `asked`, as askedAbout answers it). `after` follows who may do it, `will` what the main session
+ * does with what the report carries, and `told` what the main session itself reads after "save it
+ * yourself".
  */
-export const runAgentRefusal = (files: string[], unknown: readonly HandedUnknown[] = []): string =>
-  `${NOT_RUN}: ${runWhat(files, unknown)}. ${unknownRemedy(files, unknown)}Only the main session may run it, after asking Dan; a subagent never asks him. ` +
-  `Put the command and ${files.join(', ')} in your final report, and the main session will ask him.`
+export const viaMain = (asked: boolean): { after: string; will: (does: string) => string; told: string } =>
+  asked
+    ? { after: ', after asking Dan; a subagent never asks him', will: () => 'will ask him', told: ', and you will be told how to ask Dan first' }
+    : { after: '', will: does => `can ${does}`, told: '' }
+
+/**
+ * What a subagent is told when its command is a run (#3811): refused and never asked about, as its
+ * save is (#777), and what to carry back so the main session can ask Dan where it would be asked.
+ */
+export const runAgentRefusal = (files: string[], unknown: readonly HandedUnknown[], asked: boolean): string =>
+  `${NOT_RUN}: ${runWhat(files, unknown)}. ${unknownRemedy(files, unknown)}Only the main session may run it${viaMain(asked).after}. ` +
+  `Put the command and ${files.join(', ')} in your final report, and the main session ${viaMain(asked).will('run it')}.`
 
 /** What the main session is told of a run a background loop of Claude Code's tried (#3811): `command` is the command as sent. */
-export const runLoopNote = (files: readonly string[], unknown: readonly HandedUnknown[], command: string): string =>
+export const runLoopNote = (files: readonly string[], unknown: readonly HandedUnknown[], command: string, asked: boolean): string =>
   `A background loop of Claude Code's (the memory writer, or another agent no list names) tried to run ${runNamed(files, unknown)} and was refused, so nothing ran. ` +
-  `The command: ${command}. If it is worth running, run it yourself, and you will be told how to ask Dan first.`
+  `The command: ${command}. If it is worth running, run it yourself${viaMain(asked).told}.`
 
 /** What Claude is told when it asks under the id of a run's question that no longer waits (#3811). */
 export const runGone = (id: string): string => `No run is waiting under ${id}: it was answered already, or the session ended. Send the command again, and you will be told how to ask.`
@@ -640,14 +666,16 @@ export const saveIdOf = (source: unknown): string | undefined => {
 // choice of route or a question about a file's contents, so neither is refused. Another guard's
 // picker (a source of its own) and a subagent's are never this mod's to refuse.
 const SAVE_ANSWERS = new Set([FOR_GOOD, THIS_SESSION].map(x => x.toLowerCase()))
-export const asksBeforeTheSave = (ask: { questions?: unknown; metadata?: unknown }): boolean => {
+export const asksBeforeTheSave = (ask: { questions?: unknown; metadata?: unknown }, everywhere: boolean): boolean => {
   const source = typeof ask.metadata === 'object' && ask.metadata !== null ? (ask.metadata as { source?: unknown }).source : undefined
   if (source !== undefined && (typeof source !== 'string' || (source !== MOD && !source.startsWith(`${MOD}:`)) || saveIdOf(source) !== undefined)) return false
   const questions = Array.isArray(ask.questions) ? (ask.questions as { question?: unknown; options?: unknown }[]) : []
   return questions.some(q => {
     const text = typeof q?.question === 'string' ? q.question : ''
     const offers = Array.isArray(q?.options) ? (q.options as { label?: unknown }[]) : []
-    return (mentionsAny(text) || /\bmemory\b/i.test(text)) && offers.some(o => typeof o?.label === 'string' && SAVE_ANSWERS.has(o.label.trim().toLowerCase()))
+    // Only a save that is still asked about has a question to waste (#4336): one naming a lessons file.
+    const aboutASave = everywhere ? mentionsAny(text) || /\bmemory\b/i.test(text) : askedAbout({ files: text.match(MENTION) ?? [] }, false)
+    return aboutASave && offers.some(o => typeof o?.label === 'string' && SAVE_ANSWERS.has(o.label.trim().toLowerCase()))
   })
 }
 
@@ -658,10 +686,15 @@ export const askedBeforeSave =
   `Do not ask yet: ${SEND_FIRST} (the Write, Edit or Bash call that writes it). It is refused with the one question to ask him and the metadata "source" that ties his answer to it, and then you ask him once. ` +
   `A lesson entry in LESSONS.md is the exception: it is approved only in the durable lesson check's picker, which its refusal names. ` +
   `A question that is not about saving to memory offers neither ${FOR_GOOD} nor ${THIS_SESSION}.`
+// What the memory section carries (memoryNote): where a lesson entry is approved, and, only while
+// a save to the other places is asked about, to send that save before asking (#3293). With the
+// question switched off (#4336) no session is told to send a save and then ask.
+export const lessonNote = `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker.`
 export const sendFirstNote =
-  `A lesson entry in LESSONS.md is approved only in the durable lesson check's picker. ` +
+  `${lessonNote} ` +
   `Before asking Dan whether to save anything else to lasting memory (the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md), ${SEND_FIRST}. ` +
   `It is refused with the one question to ask him and the metadata "source" that ties his answer to it. A question asked before the save approves nothing, so he would be asked it twice.`
+export const memoryNote = (everywhere: boolean): string => (everywhere ? sendFirstNote : lessonNote)
 
 // The durable lesson check's picker (#867). payload/hooks/durable-lesson-check.sh tells Claude to ask
 // with this `metadata.source` and the rule in `metadata.rule`; its suite holds the two to these names.
@@ -2411,10 +2444,12 @@ const severalWays = (removes: readonly Removal[]): boolean => new Set(removes.ma
  * What a command is refused with when one question cannot cover it (#3402): it removes lasting
  * memory and also writes lasting memory that is not where a move lands, or it takes files away in
  * more than one way (one deleted, another moved or emptied). No question waits: each part is asked
- * about when it is sent by itself.
+ * about when it is sent by itself. `savesAsked` is whether the main session is asked about what it
+ * writes (#4336, askedAbout): where it is not, only what it takes away is said to be asked about.
  */
-export const splitRefusal = (removes: readonly Removal[], saves: readonly string[]): string =>
-  `Not run: this command ${splitSaid(removes, saves)}. Dan is asked about each by itself, since one answer cannot cover both. Send each as a command of its own.`
+export const splitRefusal = (removes: readonly Removal[], saves: readonly string[], savesAsked: boolean): string =>
+  `Not run: this command ${splitSaid(removes, saves)}. Dan is asked about ${eachAsked(saves, savesAsked)}, since one answer cannot cover both. Send each as a command of its own.`
+const eachAsked = (saves: readonly string[], savesAsked: boolean): string => (saves.length && !savesAsked ? 'what it takes away by itself' : 'each by itself')
 
 /**
  * Whether one question can cover a command that removes lasting memory (#3402): undefined when it
@@ -2437,9 +2472,9 @@ export const splitBy = (removes: readonly Removal[], files: readonly string[]): 
  * question covers (lessons review of #3430): a file its other half takes away has arrived, or what
  * it applies has come to name lasting memory. Dan is not asked, and the waiting question is gone.
  */
-export const splitAtAnswer = (id: string, removes: readonly Removal[], saves: readonly string[]): string =>
+export const splitAtAnswer = (id: string, removes: readonly Removal[], saves: readonly string[], savesAsked: boolean): string =>
   `Dan is not asked: read again now, this command ${splitSaid(removes, saves)}, which it did not when it was first sent. ` +
-  `One answer cannot cover both, so nothing waits under ${id} any more. Send each as a command of its own, and he is asked about each by itself.`
+  `One answer cannot cover both, so nothing waits under ${id} any more. Send each as a command of its own, and he is asked about ${eachAsked(saves, savesAsked)}.`
 
 /**
  * The same, where the command has come to write the lessons file by shell, which no question
