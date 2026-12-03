@@ -1267,24 +1267,24 @@ done
 
 # Every match the wrapper makes is read through the one function that tells a pattern that did not
 # compile from one that did not match, so a match added later cannot read the first as the second.
-# Read from the wrapper's text: outside payload_match no line holds =~, and outside payload_names
-# no line calls payload_match.
+# Read from the wrapper's text: but for payload_match's own one line, which hands on the answer
+# of its last =~, no line holds =~, and outside payload_names no line calls payload_match.
 sdg_loose(){ # sdg_loose <wrapper>: each line that matches on its own, numbered
   awk '
-    /^payload_match\(\) \{/ { inside = "match" }
-    /^payload_names\(\) \{/ { inside = "names" }
-    /^\}/ { inside = ""; next }
+    /^payload_match\(\) \{ / { next }
+    /^payload_names\(\) \{$/ { inside = 1 }
+    /^\}/ { inside = 0; next }
     /^[[:space:]]*#/ { next }
-    /=~/ && inside != "match" { print FNR ": " $0 }
-    /payload_match / && inside != "names" && !/^payload_match\(\) \{/ { print FNR ": " $0 }
+    /=~/ { print FNR ": " $0 }
+    /payload_match / && !inside { print FNR ": " $0 }
   ' "$1"
 }
 loose="$(sdg_loose "$DIR/$SDG")"
 [ -z "$loose" ] && ok || bad "#4048 $SDG matches outside the one reader that tells a pattern that does not compile from a miss, so on these lines a broken pattern reads as no match:
 $loose"
-[ "$(grep -c '^payload_match() {$' "$DIR/$SDG")" = 1 ] && [ "$(grep -c '^payload_names() {$' "$DIR/$SDG")" = 1 ] \
+[ "$(grep -c '^payload_match() { ' "$DIR/$SDG")" = 1 ] && [ "$(grep -c '^payload_names() {$' "$DIR/$SDG")" = 1 ] \
   && [ "$(grep -c -E 'payload_names (MARKERS|SCRIPTS|RUNS)' "$DIR/$SDG")" -ge 2 ] && ok \
-  || bad "#4048 $SDG should define payload_match and payload_names once each, each opening on a line of its own, and ask payload_names about its patterns, or the scan above has nothing to read"
+  || bad "#4048 $SDG should define payload_match on one line and payload_names once, opening on a line of its own, and ask payload_names about its patterns, or the scan above has nothing to read"
 # The scan seen to find a loose match, on a copy holding one of each kind.
 mkdir -p "$WORK/pat/loose"
 { cat "$DIR/$SDG"; printf '%s\n' '[[ $payload =~ $RUNS ]] || exit 0' 'payload_match "$payload" "$RUNS" || exit 0'; } > "$WORK/pat/loose/$SDG"

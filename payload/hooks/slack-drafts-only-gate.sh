@@ -138,17 +138,8 @@ done
 RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])(CURL_HOME|XDG_CONFIG_HOME|HOME)=|curlrc'
 # Under a UTF-8 locale bash's =~ stops at a byte that is not UTF-8, so a word after one would read as
 # absent and the call would pass unjudged (claude-config#1885); the C locale is tried as well.
-# Answers 0 for a match, 1 for none, and 2 for a pattern that does not compile, in either locale:
-# =~ answers 2 for that one, and it is handed on as 2, never as the 1 of a miss.
-payload_match() {
-  local rc
-  [[ $1 =~ $2 ]]; rc=$?
-  case "$rc" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
-  local LC_ALL=C
-  [[ $1 =~ $2 ]]; rc=$?
-  case "$rc" in 0|1) return "$rc" ;; esac
-  return 2
-}
+# Its answer is the last =~'s: 0 for a match, 1 for none, and 2 for a pattern that does not compile.
+payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 
 couldnt() {
   printf 'BLOCKED: slack-drafts-only-gate.sh could not judge this call (%s), so whether it sends a Slack message was not checked, and a send is the one thing this gate exists to stop (claude-config#2302). To put a message in Slack, call slack_send_message_draft with the same channel and thread, then tell Dan where the draft is. If this call does not touch Slack, the gate itself is broken: say so to Dan.\n' "$1" >&2
@@ -159,6 +150,8 @@ couldnt() {
 # does not compile matches nothing, which would read as a call the rule need not be started for
 # and pass every call only that pattern names, so the call is refused, naming the pattern
 # (claude-config#4048). Every match in this file is made here, so none reads that fault as a miss.
+# payload_match stays the one line every hook holds (test-payload-match-locale.sh), so the three
+# answers are told apart here.
 payload_names() {
   payload_match "$payload" "${!1}"
   case "$?" in 0) return 0 ;; 1) return 1 ;; esac
