@@ -8375,6 +8375,87 @@ sizes come from the mod's own test engine.
 - **Sizes in the store.** A stored offer of two versions, answered, with its key: 1,136 bytes.
   A claimed pass with its key and a short path: 359 to 367 bytes. A small edit exemption that
   crossed its bar, with its key: 680 bytes.
+- **Two hooks on the claim tool.** In the mod's test engine, with the agents part listed after
+  passes in `hooks/register.ts`, every builder's claim was answered by passes, and the test "R7:
+  a builder in a fresh worktree whose branch names no issue claims under a dispatch record and
+  is passed" in `tests/agents.test.ts` fails.
+
+### Agents build under a dispatch (#4180), built 2026-12-03
+
+A dispatched agent cannot ask Dan which of two versions to build. His decision of 2026-12-02 for
+that case is "Agents propose, you pick" (the `bigger-is-better` skill, "When the picker cannot
+come first"). This part lets a builder get a pass only under a record the main session wrote from
+his answer, and tells a builder with none to hand both versions back. It is `hooks/agents.ts` and
+`tests/agents.test.ts`. It refuses nothing but its own two tools: #4185 turns the refusal of a
+change on, and #4182 adds the hold on a merge that grew past the version picked.
+
+- **The dispatch.** `mcp__bigger-is-better__dispatch` takes the issue a builder will work on, a
+  path in that issue's repository, and either an offer Dan picked a version on or an exemption
+  with its reason. The main session alone may call it. It keeps one record for an issue, under
+  the store key `dispatch:` and a digest of the issue's subject, the same subject a cover pass is
+  kept for. A record names the session that wrote it and the format it was written under, and is
+  read back by that format's reader, field by field. The mod draws the line Dan sees and writes
+  a `dispatched` line to `decisions.jsonl`.
+- **The builder's claim.** A builder's worktree is on a branch that names no issue, so nothing on
+  the branch says what it is built under. Its first call is the claim tool with `issue` in place
+  of `offer`. Where a dispatch for that issue is on record from the builder's own main session,
+  the claim writes the pass the dispatch allows for the branch the path is on: one from Dan's
+  answer under an offer, with the offer read again from the store at the claim, or an exemption
+  with its counts. The pass names the agent. With no record, a record another session wrote, or
+  an offer the store no longer holds an answer for, the claim is refused with the words
+  `HAND_BACK` holds, and a `claim-refused` line says which. The orchestrate skill's
+  `agent-rules.md` tells a builder to make the claim before its first change and to build
+  nothing when it is refused.
+- **A subagent makes a pass no other way.** A subagent's dispatch, its claim of an offer, its
+  cover and its exemption are each refused. The claim with `issue` is the one call of a subagent
+  that writes a pass, and it writes only what the main session's record allows.
+- **Whose dispatch counts.** A record passes only agents of the session that wrote it. A
+  subagent's session id is its parent's ("A mod's session id is the one Bash calls carry
+  (#1575)" above), so the builder's claim compares the two directly. An offer Dan answered in
+  another session is dispatched only where the issue already carries a live cover pass naming
+  that offer, so a milestone's later phases are dispatched under the one pick in any session.
+  Every other offer is held to the rule a claim holds it to: answered in this session, with a
+  version picked.
+- **His answer outranks a tool here too.** An exemption is never dispatched over a record this
+  session wrote under his pick, nor for an issue his pick covers, and a builder's claim under an
+  exemption never replaces a pass from his answer on its branch. A dispatch under his pick
+  replaces one under an exemption. Every write of a record is on the store's version and is read
+  back.
+- **A reviewer's branch.** The orchestrate skill puts a reviewer's worktree on a branch of one
+  shape. That shape is the constant `REVIEWER_BRANCH_SHAPE` in `hooks/agents.ts`, and the test of
+  a branch is built from it, so there is one spelling. The watcher judges no change on such a
+  branch and writes one `not-judged` line for each in a session. The orchestrate skill's suite
+  reads the constant and fails when the brief spells a reviewer's branch another way.
+- **Two hooks on the claim tool.** The claim tool has the hook `hooks/passes.ts` registers and
+  one `hooks/agents.ts` registers, which answers a subagent's claim that names no offer and hands
+  every other call on. Of two hooks on one tool the engine asks the one registered first, so
+  `hooks/register.ts` lists this part ahead of passes, as
+  [what was measured](#what-was-measured-of-passes-and-the-watcher) shows.
+- **What ends a record.** At a session start, where no clearing out of them has finished in the
+  last day, `sweptDispatches` removes a record `KEEP_DAYS` days after it was written, and writes
+  a `dispatches-swept` line with what it removed, kept and could not read. A record is of use
+  only to the session that wrote it, and `decisions.jsonl` keeps every dispatch. Reusing
+  `KEEP_DAYS` is this part's choice. Dan's answer of 2026-12-02 quoted above was about offers and
+  passes, and was not asked about these records.
+- **What this part does not see or stop.** A reviewer's branch is named by whoever makes the
+  branch, so any agent that puts its worktree on a branch of that shape is not judged; the
+  `not-judged` lines are the count of them. With nobody at the prompt there is no answer to
+  dispatch under, so a builder sent then makes no claim and its changes are logged with no pass,
+  until #4181 gives those sessions a release. The dispatch names an issue, so a job with no
+  issue has nothing to be recorded under. A builder that never claims is not stopped: its first
+  change is logged `would-have-held` with its agent id, by the watcher. The bytes the `swept`
+  line reports do not count dispatch records.
+- **Seen in a real session, Claude Code 2.1.335, with a stand in for the model.** A subagent's
+  call reached both tools with its agent id. A builder's claim with no dispatch was refused and
+  told to hand back, and its write was logged `would-have-held`. After the main session's
+  dispatch the same claim was passed, the line was drawn, and its write wrote no line. So a
+  subagent's session id was its parent's there, and the hook this part registers on the claim
+  tool was asked ahead of the one passes registers, as in the test engine. A subagent's
+  dispatch, exemption and cover were refused. Two writes on a reviewer's branch wrote one
+  `not-judged` line. The record of that session, every line it wrote, is
+  `payload/mods/bigger-is-better/tests/live-run-4180.txt`. Not run in a real session: the
+  clearing out of old records, which needs a clock `KEEP_DAYS` days on, and a dispatch another
+  session recorded. Both are in `tests/agents.test.ts` only.
 
 ### What was measured on a Claude Code too old for the guard
 

@@ -16,7 +16,8 @@
 // docs exemption does not cover), once a session for a subject, a reason and a tool;
 // `unseen-change` (tracked changes with no pass, found by git status); `exemption-crossed`;
 // `pass-ended` and the `merge-` lines for a pull request's merge; `branch-issues-unread` for a
-// merge read while the branches this session read could not be; and `unjudged` for a call it
+// merge read while the branches this session read could not be; `not-judged` for a change on a
+// reviewer's throwaway branch, once a session for each such branch; and `unjudged` for a call it
 // could not judge, which is the guard's own failure and is also said to Dan, every time. On a
 // Claude Code too old for the guard each call still gets its `unjudged` line, and Dan is told
 // once a session, with one `too-old` line beside that telling.
@@ -26,6 +27,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
+import { isReviewerBranch } from './agents.ts'
 import { MOD, type OffersTool } from './feature.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { watchesOnly } from './mod-kit/hold.ts'
@@ -126,6 +128,15 @@ async function wouldHold($: EngineInterface, call: Call, subject: Subject, file:
   await event($, 'would-have-held', { subject: subject.key, tool: call.tool, file, why, agent: call.agent, ms: (await $.clock.now()) - call.began })
 }
 
+// A change on a reviewer's throwaway branch is not judged. Each such branch is written down once a
+// session, so what went unjudged can be counted.
+async function reviewerSeen($: EngineInterface, call: Call, subject: Subject, file: string): Promise<void> {
+  const key = `${subject.key}\nreviewer-branch`
+  if ((await watchOf($)).held.includes(key)) return
+  await keepWatch($, w => ({ ...w, held: [...w.held, key] }))
+  await event($, 'not-judged', { subject: subject.key, tool: call.tool, file, why: 'reviewer-branch', agent: call.agent })
+}
+
 // Whether git ignores a file. A tracked file is never ignored, whatever a pattern says.
 async function ignored($: EngineInterface, root: string, path: string): Promise<boolean> {
   const r = await $.process.run(['git', '--no-optional-locks', '-C', root, 'check-ignore', '-q', '--', path], { timeoutMs: GIT_MS })
@@ -138,6 +149,7 @@ async function ignored($: EngineInterface, root: string, path: string): Promise<
 // call's own input says it changes, and null where it does not say.
 async function judged($: EngineInterface, call: Call, subject: Subject, files: readonly string[], lines: number | null, fromStatus: boolean): Promise<void> {
   if (!files.length) return
+  if (isReviewerBranch(subject.branch)) return reviewerSeen($, call, subject, files[0] as string)
   const found = await passFor($, subject)
   if ('none' in found) {
     if (fromStatus) await event($, 'unseen-change', { subject: subject.key, tool: call.tool, why: found.none, count: files.length, files: files.slice(0, FILES_LOGGED), agent: call.agent })

@@ -58,7 +58,7 @@ export type Subject = { key: string; root: string; main: string; branch: string 
 /** The longest the guard waits on one git command. */
 export const GIT_MS = 10_000
 
-const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+export const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 
 /** An absolute path with each `.`, `..` and doubled slash in it followed, so a path is placed by the file it names. */
 export const tidy = (path: string): string => {
@@ -124,9 +124,9 @@ export type Pass = {
   ended?: { at: string; why: (typeof ENDINGS)[number]; pr?: number }
 }
 
-const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
+export const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
+export const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+export const among = <T extends string>(list: readonly T[], v: unknown): v is T => list.some(x => x === v)
 
 type PassReader = (subject: string, kept: Fields) => { pass: Pass } | { unread: string }
 
@@ -221,9 +221,9 @@ export const withWrite = (pass: Pass, file: string, lines: number | null, at: st
 // ---- What Dan is shown ----
 
 // A field as a sentence quotes it inside its own punctuation.
-const bare = (text: string) => text.replace(/[.\s]+$/, '')
+export const bare = (text: string) => text.replace(/[.\s]+$/, '')
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
-const clip = (text: string, max = SAID_MAX) => (text.length > max ? `${text.slice(0, max - 3)}...` : text)
+export const clip = (text: string, max = SAID_MAX) => (text.length > max ? `${text.slice(0, max - 3)}...` : text)
 
 /** How long ago a pick was made, in the largest unit that fits, so a claim of an old pick shows its age. */
 export const ago = (thenMs: number, nowMs: number): string => {
@@ -234,7 +234,7 @@ export const ago = (thenMs: number, nowMs: number): string => {
   return `${many(Math.floor(s / 86400), 'day')} ago`
 }
 
-const versionOf = (s: Stored): { name: string; what: string } => {
+export const versionOf = (s: Stored): { name: string; what: string } => {
   const offer = s.offer
   if (s.picked?.picked === 'bigger' && 'bigger' in offer) return { name: 'the bigger version', what: offer.bigger.what }
   return { name: s.picked?.picked === 'none-bigger-confirmed' ? 'the version you asked for, with no bigger one' : 'the version you asked for', what: offer.asked.what }
@@ -280,12 +280,17 @@ const PATH = text('The absolute path of a file or folder this job is about to ch
 
 export const CLAIM_SCHEMA = {
   type: 'object',
-  properties: { offer: text('The id of the offer Dan answered in this session.'), path: PATH },
-  required: ['offer', 'path'],
+  properties: {
+    offer: text('The main session: the id of the offer Dan answered in this session.'),
+    issue: { type: 'integer', minimum: 1, description: 'A dispatched agent: the number of the issue your brief names. Leave "offer" out.' },
+    path: PATH,
+  },
+  required: ['path'],
 }
 export const CLAIM_DESCRIPTION =
   'Bind an offer Dan answered in this session to the branch you are about to change, before the first change. ' +
-  'The guard shows Dan a line naming the offer and the version he chose. Only the main session claims, and only an offer he picked a version on. ' +
+  'The guard shows Dan a line naming the offer and the version he chose. The main session claims with "offer", and only an offer he picked a version on. ' +
+  'An agent the main session dispatched makes this its first call, with "issue" in place of "offer": it is taken only where the main session recorded a dispatch for that issue, and it answers with the version to build. ' +
   'On a branch that names an issue the claim lasts until its pull request merges; anywhere else it lasts for this session.'
 
 export const COVER_SCHEMA = {
@@ -323,19 +328,20 @@ export const CLAIM_TOOL = `mcp__${MOD}__claim`
 export const COVER_TOOL = `mcp__${MOD}__cover`
 export const EXEMPT_TOOL = `mcp__${MOD}__exempt`
 
-const strangers = (input: Record<string, unknown>, schema: { properties: object }, name: string): string[] =>
+export const strangers = (input: Record<string, unknown>, schema: { properties: object }, name: string): string[] =>
   Object.keys(input)
     .filter(k => !Object.keys(schema.properties).includes(k))
     .map(k => `the ${name} tool has no place for "${clip(k, 40)}"`)
-const offerFault = (v: unknown): string[] => (typeof v === 'string' && OFFER_ID.test(v) ? [] : [`"offer" must be the id of an offer ${OFFER_TOOL} stored`])
-const pathFault = (v: unknown): string[] => (typeof v === 'string' && v.startsWith('/') ? [] : ['"path" must be the absolute path of a file or folder this job is about to change'])
-const oneOf = (name: string, list: readonly string[], v: unknown): string[] => (among(list, v) ? [] : [`"${name}" must be one of: ${list.join(', ')}`])
-const refusal = (what: string, faults: readonly string[]): string =>
+export const offerFault = (v: unknown): string[] => (typeof v === 'string' && OFFER_ID.test(v) ? [] : [`"offer" must be the id of an offer ${OFFER_TOOL} stored`])
+export const pathFault = (v: unknown): string[] => (typeof v === 'string' && v.startsWith('/') ? [] : ['"path" must be the absolute path of a file or folder this job is about to change'])
+export const oneOf = (name: string, list: readonly string[], v: unknown): string[] => (among(list, v) ? [] : [`"${name}" must be one of: ${list.join(', ')}`])
+export const refusal = (what: string, faults: readonly string[]): string =>
   `${GUARD_SAID} refused this ${what}: ${faults.slice(0, FAULTS_MAX).join('; ')}${faults.length > FAULTS_MAX ? `; and ${faults.length - FAULTS_MAX} more` : ''}. Nothing was recorded.`
 
 /** Why an input is no claim, or undefined when it is one. */
 export const claimProblem = (input: Record<string, unknown>): string | undefined => {
-  const faults = [...strangers(input, CLAIM_SCHEMA, 'claim'), ...offerFault(input.offer), ...pathFault(input.path)]
+  const issueFault = input.issue === undefined ? [] : ['"issue" is for an agent the main session dispatched, and the main session claims with "offer"']
+  const faults = [...strangers(input, CLAIM_SCHEMA, 'claim'), ...offerFault(input.offer), ...issueFault, ...pathFault(input.path)]
   return faults.length ? refusal('claim', faults) : undefined
 }
 /** Why an input covers nothing, or undefined when it names issues to cover. */
@@ -345,7 +351,7 @@ export const coverProblem = (input: Record<string, unknown>): string | undefined
   const faults = [...strangers(input, COVER_SCHEMA, 'cover'), ...offerFault(input.offer), ...(named ? [] : [`"issues" must name the phase issues by number, each once, at most ${MAX_COVERED} of them`]), ...pathFault(input.path)]
   return faults.length ? refusal('cover', faults) : undefined
 }
-const whyFault = (v: unknown): string[] => {
+export const whyFault = (v: unknown): string[] => {
   if (typeof v !== 'string' || !v.trim()) return ['"why" must say what the edit is, in a few words of its own']
   const why = v.trim()
   if (/[\r\n]/.test(why)) return ['"why" must be one line']
@@ -372,7 +378,7 @@ export const exemptProblem = (input: Record<string, unknown>): string | undefine
 // Everything from here that takes `$` is a function declaration: past an import, the engine follows
 // `$` into a function declaration and into nothing else.
 
-const iso = (ms: number) => new Date(ms).toISOString()
+export const iso = (ms: number) => new Date(ms).toISOString()
 // The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
 const subjectsRef = { plugin: 'bigger-is-better', key: 'subjects' } as const
 const SUBJECTS_MAX = 50
@@ -478,7 +484,7 @@ export async function subjectAt($: EngineInterface, path: string): Promise<Subje
 // ---- Passes in the store ----
 
 /** The SHA-256 of a text as 64 hex digits. A subject holds a path, and a store key has a length limit. */
-const sha256 = async (s: string): Promise<string> => {
+export const sha256 = async (s: string): Promise<string> => {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))
   return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
 }
@@ -530,18 +536,18 @@ async function versioned($: EngineInterface): Promise<void> {
   if (needs !== null && older(running, needs)) throw new TooOld(running.join('.'), STORE_VERSIONS_SINCE)
 }
 
-async function readAt($: EngineInterface, key: string): Promise<{ value: unknown; version: number }> {
+export async function readAt($: EngineInterface, key: string): Promise<{ value: unknown; version: number }> {
   await versioned($)
   const r: unknown = await $.store.get(key, ...VERSIONED)
   if (!isFields(r) || typeof r.version !== 'number') throw new Error('the store gave no version with what it holds')
   return { value: r.value, version: r.version }
 }
-async function setAt($: EngineInterface, key: string, value: unknown, version: number): Promise<boolean> {
+export async function setAt($: EngineInterface, key: string, value: unknown, version: number): Promise<boolean> {
   const r: unknown = await $.store.set(key, value, ...ifVersion(version))
   if (!isFields(r) || typeof r.isSet !== 'boolean') throw new Error('the store did not say whether it kept the write')
   return r.isSet
 }
-async function deleteAt($: EngineInterface, key: string, version: number): Promise<boolean> {
+export async function deleteAt($: EngineInterface, key: string, version: number): Promise<boolean> {
   const r: unknown = await $.store.delete(key, ...ifVersion(version))
   if (!isFields(r) || typeof r.isDeleted !== 'boolean') throw new Error('the store did not say whether it removed the entry')
   return r.isDeleted
@@ -549,7 +555,7 @@ async function deleteAt($: EngineInterface, key: string, version: number): Promi
 
 type Held = { key: string; version: number; pass?: Pass }
 
-async function heldAt($: EngineInterface, key: string, subject: string): Promise<Held> {
+export async function heldAt($: EngineInterface, key: string, subject: string): Promise<Held> {
   const r = await readAt($, key)
   if (r.value === undefined || r.value === null) return { key, version: r.version }
   const read = readPass(subject, r.value)
@@ -557,14 +563,14 @@ async function heldAt($: EngineInterface, key: string, subject: string): Promise
   return { key, version: r.version, pass: read.pass }
 }
 
-const TRIES = 3
+export const TRIES = 3
 
 // A pass written over what the store held when it was read, and never over a live pass from Dan's
 // answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
 // with what the key held before: `replaced` where that was a live pass, `before` live or ended.
 // `sending` is handed what the key held each time a write is about to be sent, so a caller that
 // undoes its writes knows of one the store kept and this could not read back.
-async function keepPass(
+export async function keepPass(
   $: EngineInterface,
   key: string,
   next: (was: Pass | undefined) => Pass,
@@ -797,16 +803,18 @@ async function unkept($: EngineInterface, doing: string, so: string, err: unknow
   return { deny: err instanceof TooOld ? said : `${said} ${then}` }
 }
 
-type Answer = { deny: string } | { result: string }
+export type Answer = { deny: string } | { result: string }
 
-async function refused($: EngineInterface, tool: string, why: string, deny: string, rest: Record<string, unknown> = {}): Promise<Answer> {
+export async function refused($: EngineInterface, tool: string, why: string, deny: string, rest: Record<string, unknown> = {}): Promise<Answer> {
   await event($, `${tool}-refused`, { why, ...rest })
   return { deny }
 }
 
 // An offer a pass can be written from: one Dan picked a version on, in this session. A missing
 // answer is never read as his choice, so an offer still waiting, and one he closed, bind nothing.
-async function pickedHere($: EngineInterface, id: string, tool: string): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
+// `boundElsewhere` is for a caller that holds a live pass naming this offer, which binds his answer
+// whichever session he gave it in.
+export async function pickedHere($: EngineInterface, id: string, tool: string, boundElsewhere = false): Promise<{ stored: Stored; picked: StoredPick } | Answer> {
   let s: Stored | undefined
   try {
     s = await storedOffer($, id)
@@ -817,14 +825,14 @@ async function pickedHere($: EngineInterface, id: string, tool: string): Promise
   if (s.state === 'pending') return refused($, tool, 'unanswered', `Offer ${id} still waits on Dan's choice, so there is nothing to build under yet. Ask him with the call the offer tool handed over.`, { offer: id })
   if (s.state === 'declined' || s.picked === undefined)
     return refused($, tool, 'declined', `Offer ${id} was closed with no pick: Dan does not accept that there is no bigger version. Work out a bigger version and make a new offer with ${OFFER_TOOL}.`, { offer: id })
-  if (s.picked.session !== (await $.session.id()))
+  if (!boundElsewhere && s.picked.session !== (await $.session.id()))
     return refused($, tool, 'another-session', `Offer ${id} was answered in another session, and a pass binds an answer Dan gave in this one. Make the offer again here with ${OFFER_TOOL} and ask him.`, { offer: id })
   return { stored: s, picked: s.picked.picked }
 }
 
 // The subject a tool's path stands in, or the answer that refuses it. A refusal is logged under
 // the tool's own name, and `called` is the word Dan reads for what the tool records.
-async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
+export async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
   let subject: Subject | null
   try {
     subject = await subjectAt($, path)
@@ -835,7 +843,7 @@ async function placed($: EngineInterface, path: string, tool: string, called: st
   return { subject }
 }
 
-const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
+export const SUBAGENT = 'Stop, and hand what you have back to the main session in your report.'
 
 async function takeClaim($: EngineInterface, input: Record<string, unknown>, agent: string | null): Promise<Answer> {
   if (agent !== null) return refused($, 'claim', 'subagent', `Only the main session claims an offer for a job. ${SUBAGENT}`, { agent })

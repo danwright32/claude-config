@@ -42,7 +42,7 @@ test('the kinds of pass, the reasons for an exemption, and the three tools a sta
   const w = await app($, on)
   expect([...PASS_KINDS]).toEqual(['claimed', 'exempt', 'released', 'pairing', 'predates-guard'])
   expect([...EXEMPT_REASONS]).toEqual(['small mechanical edit', 'notes or docs only'])
-  expect(w.tools.map(t => t.name)).toEqual(['offer', 'claim', 'cover', 'exempt'])
+  expect(w.tools.map(t => t.name).filter(n => ['offer', 'claim', 'cover', 'exempt'].includes(n))).toEqual(['offer', 'claim', 'cover', 'exempt'])
 })
 
 test('the exempt tool takes its reason before the kind of work, and its labels are the two fixed lists', () => {
@@ -50,7 +50,7 @@ test('the exempt tool takes its reason before the kind of work, and its labels a
   expect(EXEMPT_SCHEMA.properties.kindOfWork.enum).toEqual([...KINDS_OF_WORK])
   expect(EXEMPT_SCHEMA.properties.whatItIsFor.enum).toEqual([...WHAT_IT_IS_FOR])
   expect(EXEMPT_SCHEMA.properties.reason.enum).toEqual([...EXEMPT_REASONS])
-  expect(Object.keys(CLAIM_SCHEMA.properties)).toEqual(['offer', 'path'])
+  expect(Object.keys(CLAIM_SCHEMA.properties)).toEqual(['offer', 'issue', 'path'])
   expect(Object.keys(COVER_SCHEMA.properties)).toEqual(['offer', 'issues', 'path'])
 })
 
