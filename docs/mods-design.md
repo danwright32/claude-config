@@ -5872,9 +5872,12 @@ merge of any other branch, and a stash stay asked."
 - **Each skip is written to the guard's log** (rules.ts `onDefaultSaid`): the files, the command,
   and the commit of the default branch they were read against. It is the only trace, since nothing
   is asked and nothing recorded for Dan.
-- **Costs three more reads of git, and only when a look changing file arrives**: the default
-  branch's commit, the shared commit, and, where the commit is not on the default branch, the list
-  of what it holds beyond it. Each was measured at 10 to 32 ms for #3345.
+- **Costs reads of git only when a look changing file arrives.** Three for the rule itself: the
+  default branch's commit, the shared commit, and, where the commit is not on the default branch,
+  the list of what it holds beyond it. Each was measured at 10 to 32 ms for #3345. Since #3990
+  part 2 a merge the rule is about to leave a file unasked in costs two more (the shared commit
+  again, reading only stored history, and the list of merge programs), and three more on top of
+  those in a checkout whose settings hold a merge program ("What #3990 part 2 changed", below).
 - **Known limit.** The guard trusts the checkout's record of its remote. A command that rewrote
   that record by hand (the remote's branch ref, or which branch it calls the default) in an earlier
   call would make unshipped commits read as shipped. One on the same line as the merge is already
