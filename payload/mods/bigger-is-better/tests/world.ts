@@ -158,6 +158,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     stateLate?: { key: string; nth: number; until: Promise<void> }
     // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
     stopBlock?: string
+    // The record files failing every read.
+    recordsUnread?: boolean
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
@@ -256,6 +258,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
       }
       return answer(ok(''))
     }
+    // A read of one record file, answered with what the world has appended to it.
+    if (argv[0] === '/bin/sh' && argv[2] === READ_SCRIPT) return ctl.recordsUnread ? answer({ exitCode: 1, stdout: '', stderr: 'Permission denied' }) : answer(ok(appended[argv[4] as string] ?? ''))
     throw new Error(`unexpected run: ${argv.join(' ')}`)
   })
   const dir = init.dir ?? DIR
@@ -425,7 +429,12 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     statusCut?: boolean
     // git status still running at its time limit, which the engine ends by rejecting the run.
     statusOutOfTime?: boolean
+    // The text of the mod's exempt pairings file, where it is not the empty list, and the file failing to be read with these words.
+    pairings?: string
+    pairingsFails?: string
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
+  // Each path the exempt pairings file was read at, in order.
+  const pairingReads: string[] = []
   // Each blocked card the mod asked mod-kit to draw, as it was asked.
   const drawn: Record<string, unknown>[] = []
   // The tool of each call that got past every hook of the mod, in order.
@@ -467,6 +476,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
 
   on('fs.read', ($, e) => {
+    if (e.path.endsWith('/pairings.json')) {
+      pairingReads.push(e.path)
+      return (tctl.pairingsFails !== undefined ? { deny: tctl.pairingsFails } : { value: tctl.pairings ?? '{"v":1,"pairings":[]}' }) as never
+    }
     counts.head += 1
     if (tctl.headFails.includes(e.path)) return { deny: `EACCES: permission denied, open '${e.path}'` } as never
     for (const [root, t] of Object.entries(trees)) {
@@ -658,6 +671,6 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   /** What the store holds under the keys beginning `prefix`. */
   const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
-  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached }
+  return { ...w, trees, tctl, counts, reads, versions, call, kept, drawn, reached, pairingReads }
 }
 export type TW = ReturnType<typeof treeWorld>

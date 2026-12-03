@@ -52,10 +52,10 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=13
+EXPECTED=14
 
 cat >"$TMP/run.mjs" <<'JS'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 const [offerPath, skillPath, shownPath, passesPath, agentsPath] = process.argv.slice(2)
 const O = await import(offerPath)
 const K = await import(shownPath)
@@ -249,6 +249,30 @@ const Z = await import(passesPath.replace(/passes\.ts$/, 'results.ts'))
     '"The result" names the result tool as the mod registers it, every field and label it takes and the offer\'s removes, and writes as code nothing else',
     body !== '' && typeof Z.RESULT_TOOL === 'string' && Z.RESULT_TOOL.startsWith('mcp__') && fields.length > 0 && labels.length > 0 && removes.length === 1 && refused.length === 0 && unnamed.length === 0,
     body === '' ? 'the skill has no "The result" section' : `written as code and not a field, a label, the tool or the offer's removes: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the offer tool takes removes for its bigger version: ${removes.length === 1}`,
+  )
+}
+// "An exempt pairing": the tool that builds under one or has Dan asked, the list, and the review.
+const G = await import(passesPath.replace(/passes\.ts$/, 'pairings.ts'))
+const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
+{
+  n++
+  const body = section('An exempt pairing')
+  const fields = Object.keys(G.PAIRING_SCHEMA?.properties ?? {})
+  const asks = G.PAIRING_SCHEMA?.properties?.ask?.enum ?? []
+  const scriptPath = passesPath.replace(/mods\/bigger-is-better\/hooks\/passes\.ts$/, 'hooks/lib/bigger-is-better-review.mjs')
+  const script = existsSync(scriptPath) ? readFileSync(scriptPath, 'utf8') : ''
+  // The command is the one the weekly line hands Dan, and it names the script where it is installed.
+  const command = typeof V.REVIEW_COMMAND === 'string' && V.REVIEW_COMMAND.endsWith(' ~/.claude/hooks/lib/bigger-is-better-review.mjs') ? [V.REVIEW_COMMAND] : []
+  const since = script.includes("'--since'") ? ['--since'] : []
+  const named = [V.PAIRING_TOOL, ...fields, ...asks, G.PAIRINGS_IN_REPO, ...command, ...since]
+  const ticked = [...body.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...named, O.OFFER_TOOL])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = named.filter(f => !ticked.includes(f))
+  say(
+    '"An exempt pairing" names the pairing tool as the mod registers it, every field and ask it takes, the committed list and the review command, and writes as code nothing else',
+    body !== '' && typeof V.PAIRING_TOOL === 'string' && V.PAIRING_TOOL.startsWith('mcp__') && fields.length > 0 && asks.length > 0 && typeof G.PAIRINGS_IN_REPO === 'string' && command.length === 1 && since.length === 1 && refused.length === 0 && unnamed.length === 0,
+    body === '' ? 'the skill has no "An exempt pairing" section' : `written as code and not a field, an ask, the tool, the list or the review command: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; the review command reads from the mod: ${command.length === 1}; the script takes --since: ${since.length === 1}`,
   )
 }
 {

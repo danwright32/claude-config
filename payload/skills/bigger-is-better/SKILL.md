@@ -274,6 +274,7 @@ these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
     logs it as grown past 3 files or 30 changed lines. A job that grows gets an offer.
   - `notes or docs only`: it covers files the guard reads as docs (md, mdx, markdown, txt, rst,
     adoc) and no other file.
+- **Dan exempted the job's pairing.** "An exempt pairing" below says how that pass is recorded.
 
 A lookup, an answer and a draft message change no file, so there is nothing to record for them.
 
@@ -395,6 +396,40 @@ record beside that promise before it merges, and the guard holds the merge until
 The guard also writes down the size of each merged pull request beside the size the version Dan
 picked stated, for a job picked as asked or built while he was away too. It holds nothing for size
 until its bar is set (#4186).
+
+## An exempt pairing
+
+A pairing is a kind of work with what it is for. Dan can exempt one, and its jobs are then built
+as asked with no offer of two versions. The exempt pairings are a list in the claude-config
+repository, `payload/mods/bigger-is-better/pairings.json`, each entry with the day he decided and
+the issue that records it. The guard reads that list and never writes it. It changes only by a
+pull request made after his answer, and a pairing is exempt on a Mac once that change is installed
+there.
+
+- **Building a job of an exempt pairing.** In place of an offer, call
+  `mcp__bigger-is-better__pairing` with `kindOfWork`, `whatItIsFor` and `path`, the absolute path
+  of a file or folder the job is about to change. Only the main session calls it. The guard checks
+  the pairing against the list and shows Dan a line with the pairing, the day he decided and the
+  issue. A pairing that is not on the list is refused: make the offer with
+  `mcp__bigger-is-better__offer`. Where the branch is already being built under his pick, the call
+  is refused too: carry on under the pick.
+- **Asking Dan about a pairing.** Call the same tool with `kindOfWork`, `whatItIsFor` and `ask` in
+  place of `path`. `ask` is `exempt`, for whether its jobs stop getting an offer, or
+  `switch back`, for whether an exempt pairing gets its offer back. The tool hands you the
+  question in the guard's own words, with his picks for the pairing or the jobs it let through:
+  call AskUserQuestion with exactly that input and nothing beside it. His answer comes back with
+  what to do next. A yes is a pull request that changes the list, never a change of your own to
+  the file on this Mac.
+- **When to ask.** When Dan raises it, or when the review lists the pairing. Never ask to get a
+  job past its offer.
+
+The review prints what the guard has counted on this Mac, as tallies with no name beside them.
+Run it with
+`node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
+and add `--since` with a day as YYYY-MM-DD to count from that day on. It writes no file. It lists
+every exempt pairing with how many jobs went through under it and the call that has Dan asked
+again, and it lists a pairing for exemption only once it has enough of his picks. A pairing with
+fewer prints as not yet measured: do not ask him to exempt that one because of the review.
 
 ## A better idea found mid-build
 
