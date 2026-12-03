@@ -8442,6 +8442,9 @@ with one answer, and makes the answer reach the branch as a pass.
   and reads them with `recordIn` from `hooks/design.ts` on a real shell: the line the real reader
   prints is the line `tests/fixtures.ts` holds, byte for byte, the reader's two refusals start
   with the words the mod keys on, and an offer id is one pattern in both.
+- **Seen on the real engine.** One interactive session with a scratch home and a stand in model
+  registered the tool, bound a pick read from a design `make-settled.py` sealed, drew the claim's
+  line, and passed the first change: `tests/live-run-4183.txt`. No refusal was run there.
 
 What this part does not do:
 
