@@ -60,8 +60,10 @@ Dan decided these three cases on 2026-12-02.
   deeper fix. "An urgent patch" below has the steps.
 - **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
   asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
-  every field from "Write the two versions", have the guard release the job, and build the version
-  asked for. Never wait on a picker nobody can answer. "While Dan is away" below has the steps.
+  every field from "Write the two versions", have the guard release the job, and
+  build the version asked for. Say in the report Dan reads on his return that the bigger version
+  waits as the guard's question. Never wait on a picker nobody can answer. "While Dan is away"
+  below has the steps.
 - **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
   version its brief names and puts any bigger idea in its report for the session that dispatched
   it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
@@ -313,7 +315,8 @@ picker, and the job still goes ahead as it was asked for.
    anybody can answer: the session start's own word on whether somebody is at the prompt, then
    scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
 3. Build the version he asked for and nothing of the bigger one. A release is no pick of his: the
-   offer still waits, and nothing built under a release counts as his choice of a version.
+   offer still waits, and nothing built under a release counts as his choice of a version. Say in
+   your report that the bigger version waits as the guard's question.
 4. On his return the guard lists the question at the next session start in that repository, and
    stops that session's turn end with the question to ask, in its own words: keep what was built,
    or build the bigger one next. Building the bigger one next is a new job with an offer of its own.
