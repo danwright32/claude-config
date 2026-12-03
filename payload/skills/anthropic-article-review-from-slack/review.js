@@ -2,7 +2,7 @@
 'use strict';
 //
 // review.js: the bookkeeping behind the anthropic-article-review-from-slack skill
-// (claude-config#3544). The session reads Slack and the articles and makes every judgement; this
+// (claude-config#3544). The session reads Slack and the articles and makes every judgment; this
 // script holds the rules that must not drift from run to run: which posts still need a review,
 // what the log may contain, which emoji an outcome earns, when a kind of article has a track
 // record, and whether an app's standing description still matches the app.
