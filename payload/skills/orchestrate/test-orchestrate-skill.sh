@@ -188,6 +188,31 @@ briefs="$(section "## 3. Briefs")"
 check "#3542 a brief names only what is particular to its item" "$(text_has "$briefs" 'a brief names only what is particular to its item' 'section 3 does not limit a brief to its item')"
 check "#3542 a brief never restates a shared rule" "$(text_has "$briefs" 'never restates a shared rule' 'section 3 does not forbid restating a shared rule')"
 
+# claude-config#3974: on 2026-11-30 a restart of the personal MacBook emptied the scratchpad about
+# four and a half hours into a count whose finished results were held there, and it began again from
+# nothing. The rule keeps those results under the notes folder and lives once, in the agent rules;
+# the Scope rule and the brief's working folder part point at it. The keep rules' own numbers are
+# read from keep_rules.py, so the rule cannot drift from what the daily clean up does.
+check "#3974 agent rules keep a long count's finished results under the working folder, never the scratchpad" "$(has "$RULES" 'keeps the results it has finished, the part that costs hours to make again, in a folder under your working folder')"
+check "#3974 agent rules send only what a count can rebuild in minutes to the scratchpad" "$(has "$RULES" 'Only what it can rebuild in minutes')"
+check "#3974 agent rules have a count's usage text name its two folders apart" "$(has "$RULES" 'usage text names the two folders apart')"
+KEEP="${ORCHESTRATE_KEEP_RULES:-$DIR/../../hooks/lib/keep_rules.py}"
+quiet="$(sed -n 's/^QUIET_DAYS = \([0-9][0-9]*\).*/\1/p' "$KEEP" 2>/dev/null)"
+said_days="$(sed -n 's/.*has been written within the last \([0-9][0-9]*\) days.*/\1/p' "$RULES" 2>/dev/null)"
+said_days="${said_days%%$'\n'*}"
+check "#3974 agent rules state the clean up's quiet days as keep_rules.py sets them" "$([ -n "$quiet" ] && [ -n "$said_days" ] && [ "$quiet" = "$said_days" ] && echo ok || echo "keep_rules.py says ${quiet:-nothing}, the agent rules say ${said_days:-nothing}")"
+bulky="$(sed -n 's/^BULKY_BYTES = \([0-9][0-9 *]*\)$/\1/p' "$KEEP" 2>/dev/null)"
+[ -n "$bulky" ] && bulky=$(( bulky ))
+said_mb="$(sed -n 's/.*folder inside a working folder that takes \([0-9][0-9]*\) MB or more.*/\1/p' "$RULES" 2>/dev/null)"
+said_mb="${said_mb%%$'\n'*}"
+check "#3974 agent rules state the clean up's size floor as keep_rules.py sets it" "$([ -n "$bulky" ] && [ -n "$said_mb" ] && [ "$bulky" = "$(( said_mb * 1048576 ))" ] && echo ok || echo "keep_rules.py says ${bulky:-nothing} bytes, the agent rules say ${said_mb:-nothing} MB")"
+rules_scope="$(awk '$0 == "## Scope" { on = 1; next } on && /^## / { exit } on { print }' "$RULES" 2>/dev/null)"
+check "#3974 the Scope rule's scratchpad sentence points at the count exception" "$(text_has "$rules_scope" 'The one exception is the finished results of a long count' 'the Scope rule sends everything bulky to the scratchpad with no exception named')"
+check "#3974 the brief's working folder part points at the agent rules for a count's results" "$(text_has "$briefs" 'stay under the working folder whoever runs the count, as `agent-rules.md` says under Building' 'section 3 does not point at the count rule')"
+in_rules="$(grep -c -F -- 'Only what it can rebuild in minutes' "$RULES" 2>/dev/null)"
+in_skill="$(grep -c -F -- 'Only what it can rebuild in minutes' "$SKILL" 2>/dev/null)"
+check "#3974 the count rule lives once, in the agent rules" "$([ "$in_rules" = "1" ] && [ "$in_skill" = "0" ] && echo ok || echo "agent rules hold it ${in_rules:-no} times, the skill ${in_skill:-no} times")"
+
 # claude-config#2563: the merge command written in the skill and in the global rules must carry
 # every argument the helper's usage marks required, say it runs from inside a checkout, and say how
 # the merge method is chosen. Required is read from the helper's own usage line: a token outside [].
@@ -279,6 +304,40 @@ check "#3317 the script the skill names is there and executable" "$([ -x "$DIR/c
 check "#3932 a reviewer's worktree goes on a throwaway named branch, never a detached head" "$(holds "$briefs" 'on a throwaway named branch (`review/<pull request or issue number>-<round>-throwaway`), never a detached head' 'section 3 does not put a reviewer worktree on a throwaway named branch')"
 check "#3932 the rule gives its reason: the guard holds a test merge of main on a detached head" "$(holds "$briefs" 'The design round guard holds a test merge of main (`git merge --no-ff --no-commit origin/main`) on a detached head' 'section 3 gives no reason for the named branch')"
 check "#3932 the rule says the same merge goes through on a named branch" "$(holds "$briefs" 'lets the same merge through on a named branch' 'section 3 does not say the merge goes through on a named branch')"
+
+# claude-config#4011: one check on pull request 3728 failed on every head for four days while four
+# fix rounds and four reviews passed over it, because the push gates on the Mac run only a share of
+# the suites and nothing said to read the checks on GitHub. The session reads the pushed head's
+# checks after every push, scoped to that head, and every reviewer reports them.
+checks_heading='### Reading a pull request'"'"'s checks after every push'
+checks_rule="$(section "$checks_heading")"
+reports="$(section "## 5. When an agent reports")"
+check "#4011 the skill holds the section on reading checks exactly once" "$([ "$(grep -c -x -F -- "$checks_heading" "$SKILL" 2>/dev/null)" = "1" ] && echo ok || echo "the section is missing or repeated")"
+check "#4011 a step of section 5 reads the checks of the head the agent pushed" "$(holds "$reports" 'Read the checks of the head the agent pushed' 'section 5 has no step reading the pushed head checks')"
+check "#4011 the step reads them again after every later push, a fix round's included" "$(holds "$reports" "again after every later push to the pull request, each fix round's push included" 'section 5 does not read the checks after every push')"
+# No pipeline: grep stops at its own first match, and the line number is cut off in the shell.
+check_step="$(grep -n -m 1 -F 'Read the checks of the head the agent pushed' <<< "$reports")"
+check_step="${check_step%%:*}"
+review_step_n="$(grep -n -m 1 -F 'Review the full diff against the item' <<< "$reports")"
+review_step_n="${review_step_n%%:*}"
+check "#4011 the checks are read before the diff is reviewed and findings go back" "$([ -n "$check_step" ] && [ -n "$review_step_n" ] && [ "$check_step" -lt "$review_step_n" ] && echo ok || echo "checks step line '${check_step}', review step line '${review_step_n}'")"
+check "#4011 the review step sends a failing check back among the problems" "$(holds "$reports" 'a failing check among them' 'the review step does not send a failing check back')"
+check "#4011 the section says why: the push gates run only a share of the suites" "$(holds "$checks_rule" 'The push gates on the Mac run only a share of the suites' 'no reason given')"
+check "#4011 the section says gh pr checks names no commit" "$(holds "$checks_rule" '`gh pr checks <n>` names no commit' 'no word that gh pr checks names no commit')"
+check "#4011 the section reads the head and its checks in one answer" "$(holds "$checks_rule" 'gh pr view <n> --repo <owner/repo> --json headRefOid,mergeable,statusCheckRollup' 'no one call reading the head with its checks')"
+check "#4011 an answer about another head says nothing about the pushed one" "$(holds "$checks_rule" 'When `headRefOid` is not the commit the agent reported pushing' 'no comparison of the head with the pushed commit')"
+check "#4011 a check still running is not green" "$(holds "$checks_rule" 'A check still queued or running is not green' 'no word that a running check is not green')"
+check "#4011 a head with no checks at all is not green" "$(holds "$checks_rule" 'a head with no checks at all is not green either' 'no word that no checks is not green')"
+check "#4011 the wait never uses gh's own watch loop" "$(holds "$checks_rule" "never with gh's own \`--watch\`" 'no word against the watch loop')"
+check "#4011 a failing check is a must fix in the next round" "$(holds "$checks_rule" 'A failing check is a must fix in the next round' 'no word that a failing check is a must fix')"
+check "#4011 the findings name the check and the row it failed on" "$(holds "$checks_rule" 'name the check and the row it failed on' 'no word of naming the check and its row')"
+check "#4011 the section says every reviewer reports the checks" "$(holds "$checks_rule" 'Every reviewer reports the checks at the head it reviewed' 'no word of the reviewers reporting checks')"
+rules_report="$(awk '$0 == "## Your report" { on = 1; next } on && /^## / { exit } on { print }' "$RULES" 2>/dev/null)"
+check "#4011 agent rules ask a reviewer for the checks at the head it reviewed" "$(holds "$rules_report" 'For a review of a pull request: the state of its checks on GitHub at the head you reviewed' 'the report rules ask a reviewer for no checks')"
+check "#4011 agent rules ask for the head, the failing checks with their rows, or why none failed" "$(holds "$rules_report" 'that some were still running, or that it had none' 'the report rules name no state but red')"
+pointed="$(sed -n 's/.*Read them as "\([^"]*\)" in `~\/.claude\/skills\/orchestrate\/SKILL.md`.*/\1/p' <<< "$rules_report")"
+pointed="${pointed%%$'\n'*}"
+check "#4011 agent rules point at the section on reading checks, which exists once" "$([ -n "$pointed" ] && [ "$(grep -c -x -F -- "### $pointed" "$SKILL" 2>/dev/null)" = "1" ] && echo ok || echo "pointer '${pointed}' names no single section of $SKILL")"
 
 echo ""
 echo "passed: $pass, failed: $fail"
