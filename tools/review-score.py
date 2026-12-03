@@ -66,7 +66,7 @@ run, so they read the cached lessons back rather than each writing them.
 
 RESULTS go to --results-dir (default <cases>/results): run-<UTC time>.json per run, holding every
 review's raw findings, and baseline.json. A comparison re-matches BOTH runs against the case set as
-it is now, over only the cases both measured, so a judgement added after the baseline was taken
+it is now, over only the cases both measured, so a judgment added after the baseline was taken
 applies to both sides, and a subset run is compared like for like. The terminal shows ids and
 counts only, never a finding's text, which can quote private code (L222).
 
