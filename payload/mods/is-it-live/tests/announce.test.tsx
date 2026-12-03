@@ -117,7 +117,7 @@ type World = {
   reader: (repo: string, pr: { labels: { name: string }[]; body: string }) => Gh
   /** When given, answers a `gh pr view` asking for labels and body first. */
   labelsRead?: (argv: string[]) => Gh | undefined
-  /** The one judgement of a draft (hooks/lib/announce-compare.js, `draft`), as its command line prints it. */
+  /** The one judgment of a draft (hooks/lib/announce-compare.js, `draft`), as its command line prints it. */
   judge: (input: Judged) => Gh
   /**
    * Whether the wording about to be drafted is the wording the pull request merged on
@@ -149,7 +149,7 @@ const reads = (repo: string, pr: { labels: { name: string }[]; body: string }): 
   pr.labels.some(l => l.name === LABEL) ? answer({ state: 'owed', channel: CH, text: pr.body }) : answer({ state: 'none' })
 
 /**
- * The judgement, standing in for the hooks' command line, whose own suite
+ * The judgment, standing in for the hooks' command line, whose own suite
  * (hooks/test-announce-compare.sh) proves the real one: an error is an error, no draft_id is a draft
  * not kept, and a kept draft is the approved wording when its words are, markup and spacing aside.
  */
@@ -519,7 +519,7 @@ test('an answer holding no draft_id keeps the announcement owed and says a draft
   expect(toasts).toEqual([`No Slack draft was saved for the announcement for agents for ${NAME}: a draft is already waiting in that channel. It is still owed.`])
 })
 
-test('an error from Slack, or a judgement that cannot be made, each has its own sentence and keeps the announcement owed', withKit, async ($, on) => {
+test('an error from Slack, or a judgment that cannot be made, each has its own sentence and keeps the announcement owed', withKit, async ($, on) => {
   const { w, store, toasts } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED }, slackDraft: { text: '{"ok":false,"error":"not_in_channel"}', isError: true } })
   await start($)
   await bash($, 'gh pr merge 7 --squash')
