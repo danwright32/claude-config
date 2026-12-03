@@ -4,7 +4,9 @@
 // start adds one more line, where the start says; nothing else in this file changes.
 
 import type { Register } from 'claude-code'
+import { agents, sweptDispatches } from './agents.ts'
 import type { Tool } from './feature.ts'
+import { artifactShapes } from './artifact-shapes.ts'
 import { offer } from './offer.ts'
 import { listed, owed } from './owed.ts'
 import { passes, swept } from './passes.ts'
@@ -20,8 +22,12 @@ export const register: Register = on => {
   // The list: one line a feature. Each registers its own hooks on `on`, and hands `tool` every
   // tool it offers.
   offer(on, tool)
+  // Ahead of passes: of two hooks on one tool the engine asks the one registered first, and this
+  // feature's hook on the claim tool answers a dispatched agent's claim and hands on every other.
+  agents(on, tool)
   passes(on, tool)
   watcher(on, tool)
+  artifactShapes(on, tool)
   owed(on, tool)
 
   on('session.start', async ($, e, next) => {
@@ -47,6 +53,7 @@ export const register: Register = on => {
       void (async () => {
         await opened($, e.cwd)
         await swept($)
+        await sweptDispatches($)
         await listed($, e.cwd)
       })()
     })

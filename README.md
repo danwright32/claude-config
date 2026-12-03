@@ -14023,6 +14023,16 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept and it says so each time.
+Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
+`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
+picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
+worktree branch names no issue, makes one call first: the claim tool with the issue's number,
+which gives its branch a pass only under a dispatch its own main session recorded. With none it
+is told to stop and hand back both versions to the main session, and a subagent can put a pass
+on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
+once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
+suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
 The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
 cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
@@ -14030,6 +14040,10 @@ rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The w
 from the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
+Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
+check, at the call and for its result, one `artifact-shape` line in `events.jsonl` with the
+action, each key and the type of its value, and whether the result carries a claude.ai link and
+a version id. It refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log").
 Since #4181 two more tools pass a job with no pick of Dan's, for the main session only. Each
 first writes the question it owes him to the store (`owed:<id>`) and reads it back, and where
 that record cannot be kept no pass is made. `mcp__bigger-is-better__urgent` takes `broken`, one
@@ -14055,7 +14069,7 @@ a real shell and checks where the writes land.
 
 </td><td>
 
-#4178, #4179, #4181
+#4178, #4179, #4180, #4181
 
 </td></tr>
 </tbody>

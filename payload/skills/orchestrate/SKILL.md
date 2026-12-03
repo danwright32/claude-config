@@ -94,6 +94,23 @@ The builder type starts with less than a general purpose agent (Dan, 2026-11-25,
 - It cannot reach Slack, a database or any other connector, so an item that needs one is not dispatched as this type.
 - It does not carry the global rules' two UI sections, "Progress & Feedback (UI)" and "Building UI" (Dan, 2026-11-25: "Cut the UI sections first"). The brief for an item that builds or changes anything a person sees on a screen says to read those two sections of `~/.claude/CLAUDE.md` before writing it.
 
+### An item that builds something is dispatched twice
+
+A dispatched agent cannot show Dan a picker, so it cannot ask him which of two versions to build ("Agents propose, you pick" in the `bigger-is-better` skill, Dan, 2026-12-02). The bigger is better guard gives a builder a pass only under a dispatch this session recorded for the builder's issue (claude-config#4180). So an item that builds something goes out in two dispatches:
+
+1. To investigate. The first agent's brief asks it to hand back both versions of the job, the one asked for and the deeper one, each with its size, its risk and its ceiling, in the fields the `bigger-is-better` skill's "Write the two versions" lists. It builds nothing: its board row is `investigate`, its brief says "read only", and it needs no claim on the issue.
+2. To build, after Dan's pick. Make the offer from what came back and show him the picker, as the `bigger-is-better` skill says. Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`: `issue`, the number of the issue the builder will work on, `offer`, the id of the offer he answered, and `path`, the checkout of that issue's repository. Part 8 of the builder's brief names the version he picked, and the builder's first call is its claim under that record.
+
+One dispatch is enough in three cases:
+
+- The item is exempt (a small mechanical edit, or notes and docs only). Record the dispatch with `exempt` in place of `offer`, holding the `reason`, `why`, `kindOfWork` and `whatItIsFor` an exemption takes, and dispatch the builder.
+- Dan already picked. A milestone phase whose issue his pick covers, or a fix for a review finding on an item he picked a version of, is dispatched under the same offer: record the dispatch with that offer and dispatch the builder.
+- Nobody is at the prompt: the session is in away or asleep mode or the run is headless ("Build as asked, save the offer" in the `bigger-is-better` skill). Never wait on a picker nobody can answer. The item is dispatched once, to build the version asked for, and its brief asks the builder to write the bigger version, with its ceiling and every field from "Write the two versions", into `pr-body.md`, so the report Dan reads on his return offers it. The guard takes a dispatch only under an offer he answered or an exemption, so until its release for these sessions exists (claude-config#4181) no dispatch is recorded: part 8 of the brief says so, the builder makes no claim, and the guard logs its changes as made with no pass.
+
+The guard keeps one dispatch record for each issue, for the agents this session sends, and takes none from a subagent. An item with no issue has nothing to record a dispatch under: part 8 of its brief says that no dispatch is recorded, and its builder makes no claim. A refused dispatch says why, and what it says is final: never send the builder without the record to get past it.
+
+A reviewer needs no dispatch. Its throwaway branch (part 3 of the brief) is one the guard does not judge.
+
 ## 3. Briefs
 
 Every brief has exactly these parts, in this order, and nothing else:
@@ -105,6 +122,7 @@ Every brief has exactly these parts, in this order, and nothing else:
 5. The working folder: `<notes folder>/<item number>-<short name>/` for its written notes, under the notes folder the session start notice names (`~/.claude/state/session-notes/<project>/<session>/`), never the scratchpad, which a restart of the Mac empties (claude-config#2490). Bulky scratch (fixtures, repository copies, bisect trees, tar files) goes in the session scratchpad under `<scratchpad>/<item number>-<short name>/` instead, since the daily keep rules remove such leftovers from an ended session's notes folder (claude-config#3235).
 6. What done means for this item, and what must come back to Dan instead of being done. Wording does not come back to him by default, never "any new sentence a person reads" (claude-config#2570): a Slack alert's wording follows the `slack-alerts` skill and passes its checker, and a repo wide rewrite of alerts merges when its checks and the lessons review pass, with nothing brought back to him (Dan, 2026-11-17: "it should literally just go through in every repo (separate issues for each repo) and update all alerts without me"). For a `build` item whose issue carries a `Must always be true` list, done includes what keeps each of its rules true, built and seen to fail, and a pull request body that passes the built check, both as `~/.claude/skills/milestone/MUST-ALWAYS-BE-TRUE.md` says. When the issue has no such list, say so in the brief and have the builder write one into `pr-body.md` before it builds.
 7. For a `build` item only: the `Claude-Session:` line for commits and the session link line for the PR body, copied from this session's attribution note.
+8. For a `build` item only: the picked version, under the heading `PICKED VERSION`, in one of three forms ("An item that builds something is dispatched twice" above). Under an offer: the offer's id, which version Dan picked, and that version's own words from the offer, with "Before your first change, call `mcp__bigger-is-better__claim` with issue <number> and a path inside your worktree." Under an exemption: the reason and the few words given for it, with the same claim line. With no dispatch recorded: "No dispatch is recorded, so make no claim", the reason (nobody at the prompt, or the item has no issue), and the version asked for.
 
 The rules every agent shares live in `agent-rules.md`, so a brief names only what is particular to its item (the load limit, the suites to run, the files off limits) and never restates a shared rule (claude-config#3542). Send a whole wave in one message, one `Agent` call per agent, all in the background, each carrying the `model` its board row shows.
 

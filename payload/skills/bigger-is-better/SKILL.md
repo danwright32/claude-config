@@ -68,7 +68,8 @@ Dan decided these three cases on 2026-12-02.
   version its brief names and puts any bigger idea in its report for the session that dispatched
   it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
   one. It then starts work on neither version, and hands the offer's id back in its report with
-  both versions: the tool says the same, and only the main session asks Dan.
+  both versions: the tool says the same, and only the main session asks Dan. "When an agent
+  builds" says how its build is put under his pick.
 
 ## Find the ceiling
 
@@ -254,8 +255,8 @@ seconds. The offer it makes:
 
 The guard keeps a pass for each branch a job changes. Until its refusal is turned on (#4185) it
 only records: a change made with no pass is written to its log, and nothing is held. Put the pass
-on record before the first change, from the main session. A dispatched agent calls none of these
-tools: it hands back to the session that dispatched it.
+on record before the first change, from the main session. A dispatched agent makes one call of
+these, a claim with `issue` in place of `offer`, as "When an agent builds" says.
 
 - **Dan picked a version.** Call `mcp__bigger-is-better__claim` with `offer`, the id of the offer
   he answered in this session, and `path`, the absolute path of a file or folder the job is about
@@ -279,6 +280,43 @@ A lookup, an answer and a draft message change no file, so there is nothing to r
 A claim binds only an offer Dan picked a version on, in this session. An offer still waiting on
 him, one he closed with no pick, and one he answered in another session are refused: ask him here
 first. An exemption never replaces a claim, so under his pick carry on under the pick.
+
+## When an agent builds
+
+A dispatched agent cannot ask Dan anything, so the main session puts the agent's build under his
+pick before sending it, and the agent claims under that record. Until the guard's refusal is turned
+on (#4185) it only records here too: a change an agent makes with no pass is written to its log.
+
+- **The main session records the dispatch.** Before sending a builder, call
+  `mcp__bigger-is-better__dispatch` with `issue`, the number of the issue the builder will work
+  on, `path`, the checkout of that issue's repository, and one of two:
+  - `offer`, the id of the offer Dan picked a version on. The guard shows him a line naming the
+    version the agent is sent to build. An offer he answered in another session is taken only
+    where his pick already covers that issue, through `mcp__bigger-is-better__cover`.
+  - `exempt`, for a job that is exempt: `reason`, `why`, `kindOfWork` and `whatItIsFor`, as an
+    exemption takes them. The guard shows him a line with your reason. An exemption never
+    replaces a dispatch or a pass under his pick.
+
+  The record is for the agents this session sends. A subagent cannot make one.
+- **The builder claims first.** A builder's worktree is often on a branch that names no issue. So
+  before its first change it calls `mcp__bigger-is-better__claim` with `issue`, the number its
+  brief names, and `path`, a path inside its worktree, and leaves `offer` out. Under a dispatch
+  the guard gives that branch the pass the dispatch allows and shows Dan a line. The builder
+  builds that version and no other.
+- **No dispatch, no pass.** Where its own main session recorded no dispatch for that issue, the
+  claim is refused, and the agent is told to stop, change no file, and hand back both versions to
+  the main session: the one asked for and the deeper one, each with its size, its risk and its
+  ceiling. Dan picks, and the main session dispatches the build. A subagent can put a pass on
+  record no other way: claiming an offer, covering issues and declaring an exemption are the main
+  session's.
+- **A reviewer is not judged.** A branch named as the orchestrate skill names a reviewer's,
+  `review/<pull request or issue number>-<round>-throwaway`, needs no dispatch and no claim. The
+  guard judges no change on it and writes one line to its log for each such branch in a session.
+- **Nobody at the prompt.** The guard takes a dispatch only under an offer Dan answered or an
+  exemption. So a session in away or asleep mode, or a headless run, dispatches the builder once,
+  to build the version asked for, with no dispatch recorded and no claim made, until the guard's
+  release for those sessions exists (#4181). The builder's report carries the bigger version for
+  the report Dan reads on his return.
 
 ## An urgent patch
 
