@@ -510,9 +510,9 @@ test('the question about deleted files is worded for several files where the pul
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
   const call = callIn((await merge($, w)).deny)
-  expect(call.questions[0].question.split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list under what it removes:`)
-  expect(call.questions[0].question.split('\n').at(-1)).toBe('Allow the deletion, or keep the files?')
-  expect(call.questions[0].options).toEqual([
+  expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list under what it removes:`)
+  expect((typeof call.questions[0]?.question === 'string' ? call.questions[0].question : 'the held call carries no question').split('\n').at(-1)).toBe('Allow the deletion, or keep the files?')
+  expect(call.questions[0]?.options).toEqual([
     { label: 'Allow the deletion', description: 'The files go as the pull request has it. The merge is no longer held for them.' },
     { label: 'Keep the files', description: 'The session restores them on the branch before the merge.' },
   ])
