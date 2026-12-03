@@ -18,6 +18,11 @@ export type BiggerIsBetterSubjects = Record<
  * merge command, to ask about again (`waiting`).
  */
 export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
+/**
+ * The id of the session that was told its Claude Code is too old for the guard; null until one was.
+ * The line is said once to a session, and a session with another id is told again.
+ */
+export type BiggerIsBetterTooOldTold = string | null
 
 declare module 'claude-code' {
   interface PluginState {
@@ -26,6 +31,7 @@ declare module 'claude-code' {
       headless: BiggerIsBetterHeadless
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
+      tooOldTold: BiggerIsBetterTooOldTold
     }
   }
 }
