@@ -188,6 +188,31 @@ briefs="$(section "## 3. Briefs")"
 check "#3542 a brief names only what is particular to its item" "$(text_has "$briefs" 'a brief names only what is particular to its item' 'section 3 does not limit a brief to its item')"
 check "#3542 a brief never restates a shared rule" "$(text_has "$briefs" 'never restates a shared rule' 'section 3 does not forbid restating a shared rule')"
 
+# claude-config#3974: on 2026-11-30 a restart of the personal MacBook emptied the scratchpad about
+# four and a half hours into a count whose finished results were held there, and it began again from
+# nothing. The rule keeps those results under the notes folder and lives once, in the agent rules;
+# the Scope rule and the brief's working folder part point at it. The keep rules' own numbers are
+# read from keep_rules.py, so the rule cannot drift from what the daily clean up does.
+check "#3974 agent rules keep a long count's finished results under the working folder, never the scratchpad" "$(has "$RULES" 'keeps the results it has finished, the part that costs hours to make again, in a folder under your working folder')"
+check "#3974 agent rules send only what a count can rebuild in minutes to the scratchpad" "$(has "$RULES" 'Only what it can rebuild in minutes')"
+check "#3974 agent rules have a count's usage text name its two folders apart" "$(has "$RULES" 'usage text names the two folders apart')"
+KEEP="${ORCHESTRATE_KEEP_RULES:-$DIR/../../hooks/lib/keep_rules.py}"
+quiet="$(sed -n 's/^QUIET_DAYS = \([0-9][0-9]*\).*/\1/p' "$KEEP" 2>/dev/null)"
+said_days="$(sed -n 's/.*has been written within the last \([0-9][0-9]*\) days.*/\1/p' "$RULES" 2>/dev/null)"
+said_days="${said_days%%$'\n'*}"
+check "#3974 agent rules state the clean up's quiet days as keep_rules.py sets them" "$([ -n "$quiet" ] && [ -n "$said_days" ] && [ "$quiet" = "$said_days" ] && echo ok || echo "keep_rules.py says ${quiet:-nothing}, the agent rules say ${said_days:-nothing}")"
+bulky="$(sed -n 's/^BULKY_BYTES = \([0-9][0-9 *]*\)$/\1/p' "$KEEP" 2>/dev/null)"
+[ -n "$bulky" ] && bulky=$(( bulky ))
+said_mb="$(sed -n 's/.*folder inside a working folder that takes \([0-9][0-9]*\) MB or more.*/\1/p' "$RULES" 2>/dev/null)"
+said_mb="${said_mb%%$'\n'*}"
+check "#3974 agent rules state the clean up's size floor as keep_rules.py sets it" "$([ -n "$bulky" ] && [ -n "$said_mb" ] && [ "$bulky" = "$(( said_mb * 1048576 ))" ] && echo ok || echo "keep_rules.py says ${bulky:-nothing} bytes, the agent rules say ${said_mb:-nothing} MB")"
+rules_scope="$(awk '$0 == "## Scope" { on = 1; next } on && /^## / { exit } on { print }' "$RULES" 2>/dev/null)"
+check "#3974 the Scope rule's scratchpad sentence points at the count exception" "$(text_has "$rules_scope" 'The one exception is the finished results of a long count' 'the Scope rule sends everything bulky to the scratchpad with no exception named')"
+check "#3974 the brief's working folder part points at the agent rules for a count's results" "$(text_has "$briefs" 'stay under the working folder whoever runs the count, as `agent-rules.md` says under Building' 'section 3 does not point at the count rule')"
+in_rules="$(grep -c -F -- 'Only what it can rebuild in minutes' "$RULES" 2>/dev/null)"
+in_skill="$(grep -c -F -- 'Only what it can rebuild in minutes' "$SKILL" 2>/dev/null)"
+check "#3974 the count rule lives once, in the agent rules" "$([ "$in_rules" = "1" ] && [ "$in_skill" = "0" ] && echo ok || echo "agent rules hold it ${in_rules:-no} times, the skill ${in_skill:-no} times")"
+
 # claude-config#2563: the merge command written in the skill and in the global rules must carry
 # every argument the helper's usage marks required, say it runs from inside a checkout, and say how
 # the merge method is chosen. Required is read from the helper's own usage line: a token outside [].
