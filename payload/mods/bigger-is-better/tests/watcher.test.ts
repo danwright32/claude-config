@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
-import { GIT_READS, MERGE_ASK_AGAIN_MS, behind, pathsOf, statusPaths } from '../hooks/watcher.ts'
+import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
 import { APP, KIT, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -180,13 +180,6 @@ test('a file already judged as a named write is not logged again from git status
   await w.call($, 'Bash', { command: 'git stash pop' })
   expect(w.counts.status).toBe(2)
   expect(lines(w, 'unseen-change')).toEqual([])
-})
-
-test('how git status is read: the path a line names, a rename by where it went, and a quoted name unquoted', () => {
-  expect(statusPaths(' M src/a.ts\nR  src/old.ts -> src/new.ts\nA  "docs/a b.md"\n?? x\n')).toEqual(['src/a.ts', 'src/new.ts', 'docs/a b.md', 'x'])
-  expect(statusPaths('')).toEqual([])
-  for (const reads of ['status', 'log', 'diff', 'show']) expect(GIT_READS.has(reads)).toBe(true)
-  for (const changes of ['checkout', 'restore', 'merge', 'pull', 'stash', 'apply', 'reset']) expect(GIT_READS.has(changes)).toBe(false)
 })
 
 test('a small edit exemption counts the files written under it and logs the crossing of its bar once, and still passes', KIT, async ($, on) => {

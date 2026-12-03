@@ -18,6 +18,11 @@ export type BiggerIsBetterSubjects = Record<
  * merge command, to ask about again (`waiting`).
  */
 export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
+/**
+ * The files the last reading of git status listed as changed or new this session, by subject, so
+ * the next reading judges only what it did not list.
+ */
+export type BiggerIsBetterListed = Record<string, string[]>
 
 declare module 'claude-code' {
   interface PluginState {
@@ -26,6 +31,7 @@ declare module 'claude-code' {
       headless: BiggerIsBetterHeadless
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
+      listed: BiggerIsBetterListed
     }
   }
 }
