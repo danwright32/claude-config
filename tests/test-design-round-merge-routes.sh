@@ -157,8 +157,7 @@ g -C "$(W incoming)" checkout -q 978-design-round-guard
 
 # Route 5 by the command alone: the checkout's settings hold the merge program and nothing in the
 # checkout names it for the look file. An attributes file outside the checkout does, which git reads
-# only where the command says to: by a setting, by a settings file that holds the setting, or as
-# the attributes file of a settings folder the command names.
+# only where the command says to: by a setting, or by a settings file that holds the setting.
 ATTRS="$T/attrs"
 printf 'app/globals.css merge=pick\n' > "$ATTRS"
 printf '[core]\n\tattributesFile = %s\n' "$ATTRS" > "$T/settings"
