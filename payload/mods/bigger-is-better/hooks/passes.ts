@@ -93,6 +93,9 @@ export const PASS_KINDS = ['claimed', 'exempt', 'released', 'pairing', 'predates
 export type PassKind = (typeof PASS_KINDS)[number]
 export const EXEMPT_REASONS = ['small mechanical edit', 'notes or docs only'] as const
 export type ExemptReason = (typeof EXEMPT_REASONS)[number]
+/** The reason of the exemption the urgent tool writes (owed.ts). The exempt tool offers its own list and never this one. */
+export const URGENT_REASON = 'urgent patch'
+const PASS_REASONS = [...EXEMPT_REASONS, URGENT_REASON] as const
 const WRITERS = ['dan', 'tool'] as const
 const ENDINGS = ['merged'] as const
 const PICKS: readonly StoredPick[] = ['asked', 'bigger', 'none-bigger-confirmed']
@@ -120,7 +123,7 @@ export type Pass = {
   whatItIsFor?: (typeof WHAT_IT_IS_FOR)[number]
   offer?: string
   picked?: StoredPick
-  exempt?: { reason: ExemptReason; why: string; files: string[]; lines: number; crossed?: string }
+  exempt?: { reason: (typeof PASS_REASONS)[number]; why: string; files: string[]; lines: number; crossed?: string }
   ended?: { at: string; why: (typeof ENDINGS)[number]; pr?: number }
 }
 
@@ -155,7 +158,7 @@ const readPass1: PassReader = (subject, x) => {
   if (x.kind === 'exempt') {
     const e = isFields(x.exempt) ? x.exempt : {}
     if (x.from !== 'tool') return { unread: 'it is an exemption, and who wrote it is not a tool' }
-    if (!among(EXEMPT_REASONS, e.reason) || typeof e.why !== 'string' || !Array.isArray(e.files) || !e.files.every(f => typeof f === 'string') || !isCount(e.lines) || (e.crossed !== undefined && !isTime(e.crossed)))
+    if (!among(PASS_REASONS, e.reason) || typeof e.why !== 'string' || !Array.isArray(e.files) || !e.files.every(f => typeof f === 'string') || !isCount(e.lines) || (e.crossed !== undefined && !isTime(e.crossed)))
       return { unread: 'it is an exemption and holds no record of one' }
     pass.exempt = { reason: e.reason, why: e.why, files: e.files as string[], lines: e.lines, ...(e.crossed !== undefined ? { crossed: e.crossed } : {}) }
   }
@@ -624,6 +627,37 @@ export async function endPasses($: EngineInterface, main: string, branch: string
     await failed($, `end the passes of pull request ${pr} it saw merge`, 'those passes still pass', err)
   }
   return ended
+}
+
+// ---- What another feature of the guard keeps beside the passes ----
+
+/**
+ * Keeps `pass` as the pass of `subject`, written over what the store held when it was read and read
+ * back. It answers what it kept, with the live pass it replaced, or the live pass from Dan's answer
+ * that stands in a tool's way. Throws when the store fails or does not keep it.
+ */
+export async function passKept($: EngineInterface, subject: Subject, pass: Pass): Promise<{ kept: Pass; replaced?: Pass } | { standing: Pass }> {
+  const done = await keepPass($, await passKey(subject.key, subject.lasting, pass.session), () => pass)
+  if ('standing' in done) return done
+  return { kept: done.kept, ...(done.replaced !== undefined ? { replaced: done.replaced } : {}) }
+}
+
+/** The pass a subject holds for a session, live or ended, or none. Throws when the stored one cannot be read. */
+export async function passOf($: EngineInterface, subject: string, lasting: boolean, session: string): Promise<Pass | undefined> {
+  return (await heldAt($, await passKey(subject, lasting, session), subject)).pass
+}
+
+/** A stored value with the version it is held at, 0 for a key that holds nothing. Throws on a store without versions. */
+export async function storeRead($: EngineInterface, key: string): Promise<{ value: unknown; version: number }> {
+  return readAt($, key)
+}
+/** A write that lands only over the version it names, and whether it landed. */
+export async function storeWrite($: EngineInterface, key: string, value: unknown, version: number): Promise<boolean> {
+  return setAt($, key, value, version)
+}
+/** A removal that lands only over the version it names, and whether it landed. */
+export async function storeRemove($: EngineInterface, key: string, version: number): Promise<boolean> {
+  return deleteAt($, key, version)
 }
 
 // ---- What ends a stored offer and a pass nobody ends ----

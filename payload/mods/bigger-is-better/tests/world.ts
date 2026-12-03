@@ -36,9 +36,10 @@ export const kit: { name: string; register: Register } = {
         gh: async input => (await ask('gh', input)) ?? undefined,
         mergeHelper: async input => (await ask('mergeHelper', input)) ?? undefined,
         repo: async input => ask('repo', input),
+        linkRepo: async input => ask('linkRepo', input),
         // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
         blocked: nope('blocked'), card: nope('card'), commands: nope('commands'),
-        goal: nope('goal'), ghRepo: nope('ghRepo'), linkRepo: nope('linkRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
+        goal: nope('goal'), ghRepo: nope('ghRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
         bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
         press: nope('press'), clickable: nope('clickable'), isDans: nope('isDans'), hold: nope('hold'), release: nope('release'),
       }
@@ -47,6 +48,42 @@ export const kit: { name: string; register: Register } = {
   },
 }
 export const KIT = { plugins: [kit] }
+
+// Scope modes and is it live, standing in as mod-kit does: each member asks the world through a
+// process a world that keeps checkouts answers (`__scope`, `__live`). A test run with KIT alone has
+// neither mod loaded.
+export const scope: { name: string; register: Register } = {
+  name: 'scope-modes',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const ask = async (what: string, input: unknown = null) => {
+        const r = await built.process.run(['__scope', what, JSON.stringify(input)])
+        if (r.exitCode !== 0) throw new Error(r.stderr)
+        return JSON.parse(r.stdout)
+      }
+      const scopeModes = { isAway: async () => ask('isAway'), isAsleep: async () => ask('isAsleep'), sleepNote: async (note: unknown) => ask('sleepNote', note) }
+      return { ...built, scopeModes } as typeof built
+    })
+  },
+}
+export const live: { name: string; register: Register } = {
+  name: 'is-it-live',
+  register: on => {
+    on('engine.create', async ($, e, next) => {
+      const built = await next(e)
+      const isItLive = {
+        verdict: async (q: unknown) => {
+          const r = await built.process.run(['__live', 'verdict', JSON.stringify(q)])
+          if (r.exitCode !== 0) throw new Error(r.stderr)
+          return JSON.parse(r.stdout)
+        },
+      }
+      return { ...built, isItLive } as typeof built
+    })
+  },
+}
+export const KIT_SCOPE_LIVE = { plugins: [kit, scope, live] }
 
 export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
@@ -110,6 +147,8 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     registerFails?: boolean
     // The engine refusing to keep the mod's state.
     stateFails?: boolean
+    // What a hook beneath the mod answers a turn's end with, as another mod's hold would.
+    stopBlock?: string
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
@@ -146,6 +185,7 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('state.set', ($, e, next) => (ctl.stateFails ? ({ deny: 'the state could not be kept' } as never) : next(e)))
+  on('classic.Stop', () => (ctl.stopBlock !== undefined ? { block: ctl.stopBlock } : {}) as never)
   on('tool.call', async ($, e) => {
     const refused = ahead.call?.(e)
     if (refused !== undefined) return refused as never
@@ -304,7 +344,7 @@ export const onBranch = (branch: string, issues: number[] = [], over: Partial<Tr
   ...over,
 })
 
-type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null }
+type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null; link?: string }
 
 export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const trees: Record<string, Tree> = {}
@@ -338,7 +378,19 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     deleteFails?: boolean
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
-  } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
+    // Where scope modes says Dan is and whether the Mac is asleep, the notes it took for the
+    // morning report, and its members failing. Asked only in a test run with the scope stand in.
+    place?: 'away'
+    asleep?: boolean
+    scopeFails?: boolean
+    notes: Record<string, unknown>[]
+    // The verdict of is it live's newest card for a pull request, by `owner/name#number`.
+    verdicts: Record<string, string>
+    // Keys beginning with this take a conditional write and do not keep it.
+    lost?: string
+    // What gh lists as the pull requests of a branch, by the branch.
+    lists: Record<string, Record<string, unknown>[] | string>
+  } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [], notes: [], verdicts: {}, lists: {} }
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
   let store: Record<string, unknown> = {}
@@ -390,6 +442,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       tctl.race = undefined
     }
     if (ver(e.key) !== e.ifVersion) return { value: { isSet: false, version: ver(e.key) } }
+    if (tctl.lost !== undefined && e.key.startsWith(tctl.lost)) {
+      versions[e.key] = ver(e.key) + 1
+      return { value: { isSet: true, version: versions[e.key] } }
+    }
     const before = ver(e.key)
     if (!ctl?.setLost) store[e.key] = copy(e.value)
     versions[e.key] = before + 1
@@ -434,6 +490,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[((input as { words?: string[] }).words ?? []).join(' ')] ?? null)))
       if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
+      if (what === 'linkRepo') {
+        const [scheme, , host, owner, name] = (input.link ?? '').split('/')
+        return answer(ok(JSON.stringify(scheme === 'https:' && host === 'github.com' && owner && name ? `${owner}/${name}` : null)))
+      }
       return answer({ exitCode: 1, stdout: '', stderr: `mod-kit's ${what} is not stood in by these tests` })
     }
     if (argv[0] === 'git') {
@@ -456,6 +516,25 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       }
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
       throw new Error(`unexpected git: ${argv.join(' ')}`)
+    }
+    if (argv[0] === '__scope') {
+      if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })
+      if (argv[1] === 'isAsleep') return answer(ok(JSON.stringify(tctl.asleep === true)))
+      if (argv[1] === 'isAway') return answer(ok(JSON.stringify(tctl.place === 'away' || tctl.asleep === true)))
+      if (argv[1] === 'sleepNote') {
+        if (tctl.asleep === true) tctl.notes.push(JSON.parse(argv[2] as string) as Record<string, unknown>)
+        return answer(ok(JSON.stringify({ isNoted: tctl.asleep === true })))
+      }
+    }
+    if (argv[0] === '__live') {
+      const q = JSON.parse(argv[2] as string) as { repo?: string; pr?: number }
+      const state = tctl.verdicts[`${q.repo}#${q.pr}`]
+      return answer(ok(JSON.stringify(state === undefined ? null : { state, at: T0 })))
+    }
+    if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
+      counts.gh.push(argv)
+      const listed = tctl.lists[argv[argv.indexOf('--head') + 1] as string] ?? []
+      return typeof listed === 'string' ? answer({ exitCode: 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
     }
     if (argv[0] === 'gh') {
       counts.gh.push(argv)

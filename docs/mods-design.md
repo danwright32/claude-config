@@ -8237,6 +8237,84 @@ measured and set by #4186.
   better guard keep a stored offer or pass in its working store after its last use?", he chose
   "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
 
+### Urgent patches and work while Dan is away (#4181), built 2026-12-03
+
+`hooks/owed.ts` and `tests/owed.test.ts`. Two tools pass a job with no pick of Dan's, and each
+leaves a question the guard owes him. The question is the guard's: it words it, says when it is
+due, and records only his own choice.
+
+- **The question is stored first.** A record under `owed:<id>` (`Owed`, format 1, read field by
+  field by `readOwed`) is written over an empty key and read back before any pass is written.
+  Where it cannot be kept the tool refuses and no pass is made. Where the pass then cannot be
+  kept, or a pass from Dan's own answer stands for the subject, the question is taken back. The
+  `owed` line goes into `decisions.jsonl` before the pass's own line.
+- **`mcp__bigger-is-better__urgent`** takes `broken` and `path`, for the main session only.
+  `broken` is one line of at least four words and at most 160 characters. The
+  pass is an exemption whose reason is `urgent patch`, a reason only this tool writes: the exempt
+  tool's schema does not offer it, and format 1's reader of a pass takes it, which unreads
+  nothing already stored. A branch already under Dan's pick is refused. Declared again for the
+  same subject in the same session, the one question is kept with the newer words.
+- **When the deeper fix comes due.** Never on the session's word. The question is due once the
+  subject's pass has ended as merged at or after the patch was declared (the watcher saw the
+  merge command and asked gh, "Passes and the watcher" above), or gh lists a pull request of the
+  branch as merged since the patch was declared, or lists one open that is it live's newest card
+  in this session calls live. gh is asked at a session start in that repository and, off the
+  turn end's own path, no more than once in ten minutes for a question and three questions at a
+  time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
+  branch never gets a pull request, never comes due by itself: it is listed as waiting at every
+  start, and the session can still ask its question so Dan can settle it.
+- **`mcp__bigger-is-better__release`** takes `offer` and `path`. It passes only where nobody can
+  answer, and reads that itself, in this order: the session start's interactive flag as
+  `hooks/records.ts` kept it (headless), then `scopeModes.isAsleep()`, then
+  `scopeModes.isAway()`. Scope modes not loaded reads as home and awake, and so does a scope
+  modes that throws, which also writes a `scope-unread` event. The offer must be this
+  session's, stored, and neither answered nor closed. The pass has kind `released` and carries
+  the offer's two labels; the `released` line names which reading said nobody could answer. A
+  release is never a pick: the stored offer stays pending, `claim` still refuses it, and the
+  question copies the offer's words so it outlives the stored offer's sweep.
+- **Who set the mode cannot be read from here.** The noun hands back a boolean and nothing about
+  who wrote the place. Scope modes itself takes the place only from a prompt that mod-kit's
+  `isDans` reads as Dan's (`payload/mods/scope-modes/`), so that rule is scope modes' to keep and
+  phase 9 (#4185) tests whether a session can get past it. The `released` line keeps what was
+  read (`absent`, `read`), so a release made under a mode a session set would be on record.
+- **The list at a session start.** `listed` runs under the sweep. It removes an answered question
+  `KEEP_DAYS` days after its answer and never an unanswered one. In an interactive session, awake
+  and home, it says to Dan what is due in this repository and what is still waiting on a merge.
+  Asleep, each due question goes to the morning report once (`scopeModes.sleepNote`). Away or
+  headless it says nothing and the next start says it. A record that does not read is the
+  guard's own failure, said, with the others still listed.
+- **The turn end hold.** A `classic.Stop` hook holds for a due question made by this session or
+  standing in its repository, only where the start said somebody is at the prompt and scope
+  modes says neither asleep nor away. It holds once for a question in a chain of turn ends
+  (`stop_hook_active`), and again in the next chain while the question is unanswered. A hold
+  from a hook beneath is kept and the guard's is added under it. The hook is this mod's one hook
+  on the turn's end, so a later feature that needs that event shares it. Claude Code's security
+  default sends `classic.Stop` past user tier mods, so the hold runs only while the managed
+  settings file is in place (`tools/sec-default-bypassed-hooks.tsv` is the list of such hooks).
+  Without it the list at each start still stands and no turn end is held.
+- **The question's picker.** Asked under `bigger-is-better-owed:<id>`, a source mod-kit's
+  `biggerOffer` does not read as an offer's, so picker manners and ask before saving treat it as
+  any other picker. The hook passes every other picker on untouched. Under its own source it
+  refuses a subagent, answers filled in, more than one question and any wording but its own,
+  handing back the exact input; an id that names no open question is refused with each question
+  that waits in this repository and its call. Only a label Dan chose in the dialog is recorded:
+  words he typed, an empty answer and a dialog that closed by itself record nothing, and the
+  question is still owed. His answer is written on the store's version and read back, then
+  logged as `owed-answered` with `chose` one of `patch`, `deeper`, `keep`, `bigger` or
+  `look-again`. "Build the deeper fix" and "Build the bigger one next" are each a new job that
+  gets an offer of its own; neither is counted as a pick of a version.
+- **Volume.** A question is written for each urgent patch and each release, so a handful a week
+  is expected; no rate is measured and no cap is built. An unanswered question is kept until
+  Dan answers it. `swept`'s count of the store's bytes does not include `owed:` records.
+- **Engine calls the pinned types do not know**, each reached by a cast:
+  `$.scopeModes.isAsleep`, `isAway` and `sleepNote`, `$.isItLive.verdict`, and
+  `stop_hook_active` on the `classic.Stop` event. Run on Claude Code 2.1.335 with only mod-kit
+  and this mod loaded: both nouns missing read as home, awake and not live, the turn end was
+  held once in a chain of two ends, and a headless start released. The nouns' answers with scope
+  modes and is it live loaded were run only against the tests' stand ins. The pull request for
+  #4181 holds the run. The store's versioned calls are phase three's, reached through
+  `storeRead`, `storeWrite` and `storeRemove` in `hooks/passes.ts`.
+
 ### How a later part is added
 
 The later phases are built several at once (Dan, 2026-12-02), so each adds a file of its own and

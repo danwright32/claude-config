@@ -18,6 +18,12 @@ export type BiggerIsBetterSubjects = Record<
  * merge command, to ask about again (`waiting`).
  */
 export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
+/**
+ * What the owed feature keeps for its session: the questions a turn end was held for in the chain
+ * of turn ends now running (`held`), and when GitHub was last asked about each urgent patch not yet
+ * seen merged (`sought`), by the question's id.
+ */
+export type BiggerIsBetterOwed = { held: string[]; sought: Record<string, number> }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -26,6 +32,9 @@ declare module 'claude-code' {
       headless: BiggerIsBetterHeadless
       subjects: BiggerIsBetterSubjects
       watch: BiggerIsBetterWatch
+      owed: BiggerIsBetterOwed
+      // When this session's start asked GitHub about a question, by the question's id.
+      owedStart: Record<string, number>
     }
   }
 }

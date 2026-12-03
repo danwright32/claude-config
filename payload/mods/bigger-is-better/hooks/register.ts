@@ -6,6 +6,7 @@
 import type { Register } from 'claude-code'
 import type { Tool } from './feature.ts'
 import { offer } from './offer.ts'
+import { listed, owed } from './owed.ts'
 import { passes, swept } from './passes.ts'
 import { failed, keepHeadless, opened } from './records.ts'
 import { watcher } from './watcher.ts'
@@ -21,6 +22,7 @@ export const register: Register = on => {
   offer(on, tool)
   passes(on, tool)
   watcher(on, tool)
+  owed(on, tool)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -45,6 +47,7 @@ export const register: Register = on => {
       void (async () => {
         await opened($, e.cwd)
         await swept($)
+        await listed($, e.cwd)
       })()
     })
     return r

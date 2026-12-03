@@ -56,11 +56,12 @@ so a wrong classification is visible to Dan before anything is built.
 Dan decided these three cases on 2026-12-02.
 
 - **Urgent**, something live is harming people now ("Patch first, deeper fix right after"): ship the
-  patch first. Once it is live, offer the two versions for the deeper fix.
+  patch first, under the guard's urgent pass. Once it is live the guard has you ask Dan about the
+  deeper fix. "An urgent patch" below has the steps.
 - **Nobody at the prompt**, the session is in away or asleep mode or the run is headless ("Build as
-  asked, save the offer"): build the version asked for, and write the bigger version, with its
-  ceiling and every field from "Write the two versions", into the report Dan reads on his return,
-  so he can pick it then. Never wait on a picker nobody can answer.
+  asked, save the offer"): make the offer, so the bigger version is stored with its ceiling and
+  every field from "Write the two versions", have the guard release the job, and build the version
+  asked for. Never wait on a picker nobody can answer. "While Dan is away" below has the steps.
 - **Agents** ("Agents propose, you pick"): a dispatched agent never shows a picker. It builds the
   version its brief names and puts any bigger idea in its report for the session that dispatched
   it, which offers it to Dan. An agent makes an offer with the tool only when its brief asks for
@@ -276,3 +277,43 @@ A lookup, an answer and a draft message change no file, so there is nothing to r
 A claim binds only an offer Dan picked a version on, in this session. An offer still waiting on
 him, one he closed with no pick, and one he answered in another session are refused: ask him here
 first. An exemption never replaces a claim, so under his pick carry on under the pick.
+
+## An urgent patch
+
+Something live is harming people now, so the patch does not wait on a picker.
+
+1. Call `mcp__bigger-is-better__urgent` with `broken`, one sentence saying what is broken and for
+   whom, and `path`, the absolute path of a file or folder the patch is about to change. The guard
+   first puts on record that the deeper fix is owed to Dan, then passes the patch, and shows him a
+   line with your sentence. Only the main session calls it. On a branch already being built under
+   his pick it is refused: carry on under the pick.
+2. Patch what is broken and no more, and ship it.
+3. Leave the deeper fix to the guard. It does not take your word that the patch is live. It asks
+   once it has seen the patch merge (the merge command run in this session, or GitHub listing the
+   branch's pull request as merged) or the is it live card for that pull request say live. At that
+   turn's end it stops you and hands you the question to ask, in its own words: call
+   AskUserQuestion with exactly that input and nothing beside it.
+4. Dan chooses between leaving it at the patch and building the deeper fix. The deeper fix is a new
+   job: work out the fix, make the offer for it with `mcp__bigger-is-better__offer`, and ask him.
+
+A patch with no pull request never comes due by itself. The guard lists it to Dan at each session
+start in that repository as still waiting. When he asks to settle one, call AskUserQuestion with
+`metadata` set to `{"source": "bigger-is-better-owed:"}`: the guard refuses that call and hands
+back each question that waits, with the call that asks it.
+
+## While Dan is away
+
+The session is in away or asleep mode, or the run has nobody at the prompt. Nobody can answer a
+picker, and the job still goes ahead as it was asked for.
+
+1. Make the offer first, with `mcp__bigger-is-better__offer`, as for any job. The guard stores it.
+   Do not ask the picker.
+2. Call `mcp__bigger-is-better__release` with `offer`, the id the offer tool gave, and `path`, the
+   absolute path of a file or folder the job is about to change. The guard reads for itself whether
+   anybody can answer: the session start's own word on whether somebody is at the prompt, then
+   scope modes for asleep and away. With Dan at the prompt it refuses, and you ask him.
+3. Build the version he asked for and nothing of the bigger one. A release is no pick of his: the
+   offer still waits, and nothing built under a release counts as his choice of a version.
+4. On his return the guard lists the question at the next session start in that repository, and
+   stops that session's turn end with the question to ask, in its own words: keep what was built,
+   or build the bigger one next. Building the bigger one next is a new job with an offer of its own.
