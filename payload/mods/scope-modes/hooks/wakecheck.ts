@@ -62,7 +62,9 @@ export const ROW_KINDS = {
   lessonsInstalled: 'The installed LESSONS.md changed overnight',
   // Healthy runs are counted in `checked`, never rows (#2766, #3282): what is left failed, was still
   // running at wake, or is a passing deploy nothing accounts for: a push's deploy of a merge the
-  // night recorded nothing about, or a dispatch whose workflow file holds no schedule.
+  // night recorded nothing about, or a dispatch not shown to run on a schedule (its workflow file
+  // holds none, cannot be read, is not named by the run, or is not a plain file under
+  // .github/workflows).
   deploy: 'Deploy run overnight',
   scheduled: 'Scheduled run overnight',
   dispatched: 'Dispatched run overnight',
@@ -660,8 +662,9 @@ export const wakeCheck = async (
       // #2766: read through the REST API, which says who started each run and how it ended, created
       // since sleep began. A run started by a schedule, or dispatched by a cron (a bot started it),
       // that passed, was skipped or is still running needs nobody, so it is counted, never listed;
-      // one that failed, was cancelled or timed out is listed. A deploy that passed for a merge the
-      // night's notes account for is counted too. #3282 widened the first rule to every run no change
+      // one that failed, was cancelled or timed out is listed. Two passing deploys are counted too: one
+      // for a merge the night's notes account for, and a dispatched one whose workflow file holds a
+      // schedule. #3282 widened the first rule to every run no change
       // to the code started, whoever started it (said where it is decided, below).
       type Actor = { login?: string; type?: string } | null
       type RunRow = { id?: number; name?: string; path?: string; event?: string; status?: string; conclusion?: string | null; created_at?: string; html_url?: string; head_sha?: string; triggering_actor?: Actor; actor?: Actor }
