@@ -17,7 +17,7 @@ open the plain ranking stands. Every SLOT line names which of those happened.
 THE ORDER. p0, then lesson sweeps (oldest first), then p1 to p4; within a level user-facing, then
 the milestone just shipped, then bugs, then recently touched files, then oldest first. Oldest
 first replaces the prose's value for effort (claude-config#2300 kept it): effort is recorded on no
-issue, so it was a judgement the reader made freely and the place a slot could be reasoned away.
+issue, so it was a judgment the reader made freely and the place a slot could be reasoned away.
 
 RECENTLY TOUCHED FILES (claude-config#2300). #1505 asked the slot to prefer a structural issue
 "whose files recent fixes keep touching". With --touched, a file holding gh's merged pull request
