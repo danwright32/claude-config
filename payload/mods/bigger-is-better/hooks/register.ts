@@ -5,6 +5,7 @@
 
 import type { Register } from 'claude-code'
 import type { Tool } from './feature.ts'
+import { artifactShapes } from './artifact-shapes.ts'
 import { offer } from './offer.ts'
 import { passes, swept } from './passes.ts'
 import { failed, keepHeadless, opened } from './records.ts'
@@ -21,6 +22,7 @@ export const register: Register = on => {
   offer(on, tool)
   passes(on, tool)
   watcher(on, tool)
+  artifactShapes(on, tool)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

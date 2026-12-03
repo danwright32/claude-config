@@ -14030,6 +14030,10 @@ rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The w
 from the top: the chip and up to six rows of the question (the line of labels, then the start
 of the version asked for) are above the top edge, the dialog says how many lines are above, and
 the bigger version, the recommendation and the answers stay in view.
+Since #4195 the mod logs the shape of each Artifact call and never a value: at the permission
+check, at the call and for its result, one `artifact-shape` line in `events.jsonl` with the
+action, each key and the type of its value, and whether the result carries a claude.ai link and
+a version id. It refuses and changes nothing (`docs/mods-design.md`, "The Artifact shape log").
 `tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
 a real shell and checks where the writes land.
 
