@@ -1987,8 +1987,8 @@ export const register: Register = on => {
 
   // The rules Dan gave for this session only ride the system prompt's memory section, which is
   // assembled afresh for every request, so a compaction of the conversation keeps them. The same
-  // section says where a lesson entry is approved. It told every session, before it asked anything,
-  // to send a save first (#3293), and no longer does while that question is switched off (#4336).
+  // section says where a lesson entry is approved. Only where the question is asked about every
+  // place (`everywhere`, #4336) does it also tell a session to send a save before asking (#3293).
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
     const r = await next(e)
     const note = memoryNote(await asksEverywhere($))

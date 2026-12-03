@@ -237,4 +237,5 @@ python3 ~/.claude/skills/draft-edit-review/decisions.py forget "<kind>"
 ```
 
 Forgetting an accepted kind does not remove the rule that was written. Tell Dan where it is, and
-remove it only if he asks, through the same Edit and the same check at the save.
+remove it only if he asks, through the same Edit. Nothing asks at that save: the ask before saving
+mod asks nothing before a removal from any of the three places.

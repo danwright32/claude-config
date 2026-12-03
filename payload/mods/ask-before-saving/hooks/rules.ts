@@ -69,9 +69,10 @@ export const lastingMemory = async (abs: string, home: string, inCheckout: InChe
 // The question before a save is switched off (#4336): it was in Dan's way, and a session may write
 // lasting memory as it needs to. A save is asked about only where it names a lessons file, whose
 // entries are approved in the durable lesson check's picker as before. Everything that asks about a
-// save to any other place is left where it was, by his choice, and is no longer reached, unless
-// Claude Code's environment sets ASK_EVERYWHERE to 1 (`everywhere` below). Nothing on either Mac
-// sets it: it is how the tests of that code still run it, and the one line that asks again.
+// save to any other place is left where it was, by his choice, and is not reached unless Claude
+// Code's environment sets ASK_BEFORE_SAVING_EVERYWHERE (the name ASK_EVERYWHERE holds) to 1
+// (`everywhere` below). Nothing on either Mac sets it: it is how the tests of that code still run
+// it, and the one setting that asks again.
 // One kind of call that names another place is still asked about: one where the write reader
 // cannot name every file the command writes (`unnamed`). Nothing says such a call is a save, and
 // the question is the only thing that stops a removal of lasting memory inside it, which the
@@ -667,10 +668,11 @@ export const saveIdOf = (source: unknown): string | undefined => {
 // approve nothing: the save was refused and he was asked the identical question again (twice in
 // one session on 2026-11-19). Matching such an answer to a later save was ruled unsafe, since it
 // could approve a save he did not mean, so the question is refused before he is asked instead.
-// Recognised narrowly, by the mod's own answers: a question that names lasting memory (a file, as
-// `mentioned` reads one, or the word) and offers For good or Just this session. Counted over this
-// Mac's session records on 2026-11-21 before it refused anything: 4 of 1,651 pickers with no save id
-// took that shape, each followed by the refused save and the same question with the id; a question
+// Recognised narrowly, by the mod's own answers: a question that names a save still asked about (a
+// lessons file, as `mentioned` reads one) and offers For good or Just this session. Only where
+// `everywhere` is set does a question naming any lasting memory (a file or the word) count, the
+// shape counted over this Mac's session records on 2026-11-21 before it refused anything: 4 of
+// 1,651 pickers with no save id took it, each followed by the refused save and the same question with the id; a question
 // that only names a memory file (35) or says save and memory (10) was as often something else, a
 // choice of route or a question about a file's contents, so neither is refused. Another guard's
 // picker (a source of its own) and a subagent's are never this mod's to refuse.

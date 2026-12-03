@@ -12,8 +12,11 @@ import { pythonText } from './mod-kit/hooks/code.ts'
 import { type TypedAnswer, typedAnswerText, typedToast } from './mod-kit/hooks/typed.ts'
 import { reasonOf, standInCore } from './mod-kit/tests/core.ts'
 
-// Ask before saving (claude-config#618) in a session: every route to lasting memory is refused until
-// Dan answers, his own permanent words skip the question, and each answer does what the spec says.
+// Ask before saving (claude-config#618) in a session. A save to lasting memory goes through unasked,
+// except a write of a lessons file and a command whose writes the reader cannot all name (#4336):
+// those are refused until Dan answers, his own permanent words skip that question, and each answer
+// does what the spec says. A test written with `asking` runs the question as it was asked about
+// every place (tests/asking.ts says why).
 // Since #777 Claude asks in Claude Code's own dialog (AskUserQuestion), told how by the refusal, and
 // the mod reads Dan's answer from that dialog's result; a subagent's write is refused, never asked.
 // A write is never held open while Dan reads: a hook that waits on him is cut at its 10 second
@@ -3989,8 +3992,8 @@ test('an Edit or Write that only adds or changes an entry still goes to the less
   expect(refusalOf(await call($, both))).toBe(pickerOnly(LESSONS_SHOWN, 'Write', ['L1'], undefined))
   expect(w.asked).toEqual([])
   // A lessons file elsewhere (a checkout's copy, whose entries no picker approves), by Edit: the
-  // same instruction as ever, and the session's own wording is asked. Until #4336 this was a
-  // project's CLAUDE.md, which nobody is asked about now.
+  // same instruction as ever, and the session's own wording is asked. It is a lessons file because
+  // an Edit of any other place is not asked about (#4336).
   w.files[`${CWD}/payload/LESSONS.md`] = '# Slate\n\n## Rules\n- **L5. Never destroy good state.**\n'
   const other = { tool: 'Edit', file_path: 'payload/LESSONS.md', old_string: '## Rules\n- **L5. Never destroy good state.**\n', new_string: '' }
   const r = await call($, other)
@@ -5811,8 +5814,8 @@ for (const [place, path] of FOUR_PLACES)
     expect(w.toasts).toEqual([])
   })
 
-// A script file handed the file was a row here until it was asked about again: what the script does
-// to the file cannot be read (the test of a patch, xargs and a script file, below).
+// Each save here is one the reader can name every write of, so none is asked about. A command whose
+// writes it cannot name is still asked about, and is no row here.
 test('#4336: a save through a variable, into the memory folder by cd, and one sent while permanent words stand all go through with nothing said of a question', withKit, async ($, on) => {
   const w = world($, on)
   const commands = [`F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`, `cd ~/.claude/projects/p/memory && printf 'x\\n' > note.md`]
@@ -5821,7 +5824,8 @@ test('#4336: a save through a variable, into the memory folder by cd, and one se
     expect(`${command}: ${refusalOf(r)}`).toBe(`${command}: `)
     expect(contextOf(r)).toBe('')
   }
-  // His words once skipped the question and said so. With no question to skip, nothing is said.
+  // His permanent words skip a question only where one is asked; a save to a CLAUDE.md has none to
+  // skip, so the call goes on as any other and nothing is said of his words.
   await dan($, 'From now on, ask before you merge anything.')
   const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.' })
   expect(refusalOf(r)).toBe('')
