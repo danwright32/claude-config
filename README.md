@@ -7525,8 +7525,9 @@ pieces turn the edits he keeps making into written rules, each one his to accept
   through `/no-ai-tells` before that question, so the sentence he accepts is the sentence written,
   word for word. On Accept a second question asks where the rule goes (the no-ai-tells skill, the Slack
   section of the global `CLAUDE.md`, or the project's own file), and the session makes that edit
-  itself. What checks the save depends on the place. The ask before saving mod asks him before a
-  save to a `CLAUDE.md`, an `AGENTS.md` or a memory file. It does not ask about a skill file, so
+  itself. What checks the save depends on the place. Nothing asks again before a save to a
+  `CLAUDE.md` or an `AGENTS.md`: the ask before saving mod asked there until its question was
+  switched off (#4336). It never asked about a skill file, so
   for the no-ai-tells skill the skill asks one more question of its own, showing the final sentence
   and the file's name, before the edit. `skills/draft-edit-review/decisions.py` keeps each answer,
   and the reader reads that file itself, so a kind he accepted or declined for good is left out
@@ -10619,6 +10620,10 @@ again, or on any press on the item, the list, its pin, its Settings button or th
 an alert Dan ended stays away until one of the first two happens; what is remembered is kept in
 `notices.json` with the other notices. Whether a notification stays on screen until dismissed is
 the person's choice, never the app's: System Settings, Notifications, AccountLimits, Persistent.
+The app asks macOS for permission to notify each time it starts, before any notification is due,
+and macOS lists it there only once it has asked (#4261). macOS puts the question to the person only
+the first time; a refusal, or a question that cannot be asked, is said on standard error, and the
+list and the menu bar item carry on as before.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
@@ -11561,6 +11566,25 @@ are in "An approved announcement is owed as a Slack draft until it is settled (#
 
 </td><td>
 
+**The question before a save is switched off (#4336; Dan, 2026-12-03: "I want to disable that. it's
+getting in the way and claude can just write to memory as needed").** The main session writes to the
+memory folder, a `MEMORY.md`, a `CLAUDE.md` and an `AGENTS.md` unasked, by Write, Edit or Bash, and
+the memory section no longer tells a session to send a save and then ask about it. Still asked
+about, as before: a write that names a `LESSONS.md` (a new or changed entry in
+`~/.claude/LESSONS.md` only in the durable lesson check's picker), a removal of lasting memory, and
+any command naming lasting memory where the write reader cannot name every file it writes, since
+the question is the only thing that stops a removal inside one: a command the reader could not
+read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on program code
+(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about), a patch, a name
+handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
+the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
+an Edit, a shell write to a path the words name, and a program read as only writing the files it
+names. A subagent's write of lasting memory is still refused and handed to the main session,
+which now saves it unasked. The code that asked is left in place, by his choice, behind one
+switch (rules.ts `askedAbout`). So the rest of this row
+describes the question as that code asks it where it is still reached, and as it would ask
+everywhere if Claude Code's environment set `ASK_BEFORE_SAVING_EVERYWHERE` to `1`, which nothing
+on either Mac does and the mod's tests of that code do (`tests/asking.ts`).
 Before anything reaches lasting memory (the memory folder, any `MEMORY.md`, `CLAUDE.md`, `AGENTS.md`
 or `LESSONS.md`, outside a temporary folder or inside a checkout there, which a session started in
 it loads) by Write, Edit or Bash (every write mod-kit's `$.modkit.writes` reads, a `cd` before it
@@ -11602,9 +11626,10 @@ managed settings file keeps it out of first place, so it reaches the system prom
 file is in place, as it has been on both Macs since 2026-10-07 (#876; "Setting up a new Mac"; the
 hook is listed in `tools/sec-default-bypassed-hooks.tsv`). Each save asks under its own id, so a
 press answers only the save it was drawn for; a second save waits behind the first. That id is
-handed out only in the save's refusal, so since #3293 the memory section tells every session to
-send a save before asking about it, and a question with no save id that names lasting memory (a
-file or the word) and offers For good or Just this session is refused before Dan reads it, since
+handed out only in the save's refusal, so from #3293 until #4336 the memory section told every
+session to send a save before asking about it (it now says only where a lesson entry is approved),
+and a question with no save id that names a `LESSONS.md` (before #4336, any lasting memory, a file
+or the word) and offers For good or Just this session is refused before Dan reads it, since
 his answer could approve nothing and he would be asked again. Another guard's picker, a subagent's
 and any other question about a memory file are left alone (counted 2026-11-21: 4 of 1,651 pickers
 with no id had that shape, each followed by the refused save and the same question). Each answer
@@ -12834,7 +12859,11 @@ needs Dan (#2766): a run started by a schedule, or dispatched by a cron (a bot s
 passed, was skipped or is still running, a run anyone dispatched whose name is not a deploy's and
 that ended the same way, any run a schedule, a dispatch or another workflow started that skipped
 (#3282), a deploy that passed for a merge the night's notes account
-for, and a milestone change made from any account gh is logged in to on the Mac are counted instead,
+for, a deploy a person's account dispatched that passed on a workflow whose own file holds a
+schedule trigger (a timer outside GitHub dispatching with a person's token looks the same to
+GitHub; the file is read raw from the default branch once a night per workflow, and a run whose
+file cannot be read stays listed, saying why), and a milestone change made from any account gh is
+logged in to on the Mac are counted instead,
 in one line it writes every time it runs, so a final report with no note of the check says it did
 not run. A failed, cancelled or timed out run is listed. An issue filed overnight is read whole,
 with its repository's open issues read once, and one with a milestone, a priority level, a
