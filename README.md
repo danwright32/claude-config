@@ -10947,7 +10947,12 @@ some characters and markup as nothing, so the whole call, every field beside the
 included, is judged before he is asked: a character he cannot see, more than 1,500 UTF-16 code
 units, more than 20 rows as a window 76 columns wide wraps, a run of blank lines, a tag, a link, a
 link definition, a character reference or a link to a file. There is one set of limits for every
-picker, and a picker too long for one is asked in parts. The lesson and memory save pickers, the
+picker, and a picker too long for one is asked in parts. One picker has two rows more, by Dan's
+answer of 2026-12-02: the bigger is better guard's, under a `bigger-is-better:<id>` source, where
+the second row of the line saying what the ceiling rests on and of the line giving the reason are
+not counted against the 20. `askFault` takes those rows from its caller as `spare`, never more
+than two and for the question alone, and `biggerSpareRows` in `hooks/biggerisbetter.ts` is the
+one place that counts them, 0 for every other source. The lesson and memory save pickers, the
 design round guard's two questions, the area check's restructure question, sleep mode's recorded
 morning pickers (`hooks/unread.ts` in scope modes) and picker manners, for a picker whose answer it
 would write onto an issue, refuse a picker that fails (picker manners since #3321, Dan, 2026-11-21:
@@ -13028,7 +13033,13 @@ written to the issue only once the guard says it recorded Dan's answer (`$.desig
 and then checked off with that answer; an answer the guard records nothing for on the issue (Run
 design rounds, Not yet, Not a look change, a typed answer, a dialog closed while Dan was
 away) writes nothing, and a question in the
-guard's words asked any other way is never written as settled (#2253, #2261). Picker manners also
+guard's words asked any other way is never written as settled (#2253, #2261). The bigger is better
+guard's picker (a `bigger-is-better:<id>` source) is written only onto an issue in the session's own
+repository, named as `owner/name#N` or as `issue #N`; an issue in any other repository is left
+off, and so is every issue when the session's repository cannot be told. Dan is told in a line
+which were left off and the session in the dialog's result (Dan, 2026-12-02, #4178). Every other
+picker is written as before. That picker also gets up to two more question rows from the check
+of whether Dan could read it, the same two its own mod gives it. Picker manners also
 gives `$.designRound` a do nothing default, since a hook on a noun no loaded mod gives stops the mod
 loading.
 
@@ -13854,6 +13865,72 @@ the kernel does not show.
 </td><td>
 
 #1563, #1749, #1818, #3770, #3817, #3843
+
+</td></tr>
+<tr><td>
+
+`bigger-is-better`
+
+</td><td>
+
+Takes an offer of two versions of a job before it starts, through its own tool
+`mcp__bigger-is-better__offer`: the version Dan asked for and a bigger one, the best the job could
+realistically be. The fields are written evidence first: the kind of work (number goal, new
+feature, bug fix, visual design, upkeep) and what it is for (customer screen, internal tool screen,
+alert or automated message, background job, config and tooling, integration or data), each from
+its fixed list; each version's size as files and lines, its risk, what it removes, any new
+recurring cost and the safety controls it touches; for the bigger one, what its ceiling rests on,
+whether that was measured or estimated, and what it promises; then the reason, and last which
+version is recommended. A third shape, no bigger version, carries why the version asked for is
+already at its ceiling. The tool refuses, naming every field at fault, an offer with a field
+missing, a label outside its list, a size that is not two whole numbers, a reason or a basis that
+is one word, holds no word or only repeats its label, a field the offer has no place
+for, a field holding a line break or anything Dan could not see, and an offer whose picker would
+be taller than it may be (mod-kit's `askFault`). This one picker may be 22 question rows where
+every other is held to 20: the second row of the line saying what the ceiling rests on, and of
+the line giving the reason, are not counted, and no other row is given (Dan, 2026-12-02).
+Nothing of a refused offer is stored.
+An accepted offer is stored pending in the mod's store under its own call's id, and the answer
+hands the session the exact AskUserQuestion call to make, under `metadata.source`
+`bigger-is-better:<id>`. The mod words that picker itself from the stored offer, one fact to a line
+with what a version removes and its new recurring cost each on a line of their own, and under its
+source refuses any other wording, a description on an answer, a second question, a field sent
+beside the questions, answers already filled in, a subagent's picker, and an offer already
+answered; each refusal hands back the call to make. Only Dan choosing an answer in the dialog
+records a pick: it is written onto the offer with which version was recommended, read back from
+the store, and one `picked` line goes to `decisions.jsonl` with both labels, the label he chose
+and the question he read. An answer he types is said to him through mod-kit and answered by the
+session, which then asks the same picker again; a dialog that closed by itself or was answered
+with nothing records nothing. On an offer of no bigger version, "Look for a bigger version"
+closes the offer with no pick, and each later refusal of that offer says nothing is built on it.
+A stored offer names the format that wrote it and is read by that format's reader alone; one
+naming a format this version cannot read is the mod's own failure, and none of it is judged.
+When Claude Code cuts the picker's hook after he answered, the
+mod reads its store and says, to him and to the session, whether his answer is recorded: one
+that is not is asked again, and nothing is built on it. Picker manners writes this picker onto
+an issue it names only when the issue is in the repository the session is working in, and says
+which issues it left off; every other picker is written as before. An offer is never removed
+from the store in this part, and Claude Code refuses a write past 4 MiB of store, which is
+about 1,700 to 3,300 offers; once full, every new offer is refused with the failure line
+(`docs/mods-design.md`, "What this part does not do"). The records are kept in
+`~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
+that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
+`events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
+whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
+a call of its own. Every line carries a format version and whether the session was headless.
+The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
+cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
+rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
+from the top: the chip and up to six rows of the question (the line of labels, then the start
+of the version asked for) are above the top edge, the dialog says how many lines are above, and
+the bigger version, the recommendation and the answers stay in view.
+`tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
+a real shell and checks where the writes land.
+
+</td><td>
+
+#4178
 
 </td></tr>
 </tbody>

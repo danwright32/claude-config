@@ -38,7 +38,7 @@ The grilling is not optional and not a formality: this is the last moment a huma
 
 Ask only what you genuinely cannot determine from the code yourself: don't quiz the user on what a quick read answers. Keep grilling until you could hand the panel a brief with no critical unknowns left; stop when the answers stop changing your understanding, not after a fixed number of questions.
 
-Then, before the brief goes to the panel, offer the two versions as the `bigger-version` skill says, and put the version Dan picked into the panel's `constraints`, so every specialist designs for that version; when the feature interview already showed them, use that pick without asking again.
+Then, before the brief goes to the panel, offer the two versions as the `bigger-is-better` skill says, and put the version Dan picked into the panel's `constraints`, so every specialist designs for that version; when the feature interview already showed them, use that pick without asking again.
 
 **If the plan will read, parse, classify, or geo-locate external source pages, fetch a real example of each source FIRST and quote its raw strings into the framing**, the same way you read the DB schema before writing SQL. For a scraper the external pages ARE part of the system under design; grounding only in the code produces plans that are internally rigorous and wrong about the world. On a past run the panel fitted a parser to the one source it had ever scouted and picked a winner that two 30-second `WebFetch` calls then refuted. Hand the panel those verbatim snippets so it designs against the real pages, not the exception.
 

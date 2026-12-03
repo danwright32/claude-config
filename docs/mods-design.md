@@ -7910,6 +7910,327 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
   leaves: a card that still holds another mod's step when the session records its own last step
   does not empty then, and asks nothing when that mod later takes its step off.
 
+## Bigger is better guard (#4178), offers built 2026-12-02
+
+Before a job that changes files starts, the session works out the best that job could
+realistically be (its ceiling) and shows Dan two versions: the one he asked for and a bigger one.
+This is the first built part, `payload/mods/bigger-is-better/`: the tool an offer is made through,
+the picker Dan chooses in, and the records. It holds and refuses no edit. The guard at the first
+change, claims, exemptions, results and reviews are later phases of the same milestone.
+
+- **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
+  two labels; the version asked for (what, size as files and lines, risk, removes as a list,
+  recurring cost, safety controls); the bigger version (the same, then what its ceiling rests on,
+  then whether that was measured or estimated, then what it promises, with a number, its unit and
+  its direction where there is one); then the reason, and last which version is recommended. The
+  recommendation is written after what it rests on. A third shape, `noBigger`, carries why the
+  version asked for is already at its ceiling, and no recommendation, since there is nothing to
+  choose between. The schema marks only the three fields every offer carries as required, on
+  purpose: the mod refuses every other missing field itself, in words that name the field, and
+  writes a `refused` line the reviews can count. Seen on Claude Code 2.1.334: an offer with no
+  `bigger.ceilingBasis` reached the hook and was refused in the mod's words.
+- **What is refused, every fault named at once.** A field missing or holding only spaces; a label
+  outside its list, in another case or with a space after it; a size that is not two whole
+  numbers written as numbers; a reason, a ceiling basis or a no bigger version basis that holds
+  no word, is one word, or says nothing but its own label and filler (one may begin with a
+  quote, a dollar sign or a backtick: what it begins with is not judged); a promised
+  number without its unit and direction; a field the offer has no place for, so nothing a
+  session sent is dropped quietly; a line break in a field, since each fact is one line of the
+  picker; any character Dan could not see and any markup a surface would hide (mod-kit's
+  `shownFault`, per field, so the refusal names the field); and an offer whose picker mod-kit's
+  `askFault` would refuse, naming the fields that run past their rows (two for the ceiling's
+  basis and the reason, one for every other). All of it is refused before anything is stored.
+- **The picker may be 22 rows, two more than any other (Dan, 2026-12-02).** Every picker is
+  held to 20 question rows in a window 80 columns wide. For this one the second row of the line
+  saying what the ceiling rests on, and the second row of the line giving the reason, are not
+  counted against the 20, so a fuller basis and a fuller reason do not have to be paid for by
+  shortening the other facts. Nothing else is given: a third row of either line counts, and so
+  does every row of every other line. mod-kit's `askFault` takes the rows as a third argument,
+  `spare`, clamps it to a whole number from 0 to 2, and gives it to the question alone; every
+  other text of the call is held as before. The count is `biggerSpareRows` in mod-kit's new
+  `hooks/biggerisbetter.ts`, which reads the source and the question: 0 for any source that is
+  not `bigger-is-better:<id>`, else one for the first line beginning "  Ceiling, " or "Already at
+  its ceiling: " when it takes more than one row, and one for the first line beginning
+  "Recommended: " when it does. The same file holds those three beginnings and the source's
+  reader, and `hooks/offer.ts` words its lines and reads its source from them, so the two
+  cannot drift. Picker manners, which judges every picker that names an issue, gives the same
+  rows through the same function ("What another mod now treats differently" below).
+- **The two labels are fixed lists**, kind of work (number goal, new feature, bug fix, visual
+  design, upkeep) and what it is for (customer screen, internal tool screen, alert or automated
+  message, background job, config and tooling, integration or data). They are constants in
+  `hooks/offer.ts`, the schema's enums are built from them, and every decisions line carries
+  both, so picks can be counted per pairing.
+- **The store holds the offer; the picker is worded from it when Dan is asked.** An accepted offer
+  is kept as `offer:<id>`, pending, under its own call's id, and read back before the tool
+  answers. The answer hands the session the exact AskUserQuestion input, under `metadata.source`
+  `bigger-is-better:<id>`. At the ask the hook reads the stored offer again, words the picker from
+  it, and refuses a call whose questions are not that picker to the character (another wording,
+  a description on an answer, a preview, a second question) or that sends any field beside the
+  questions and the metadata; a refusal hands back the right call. The hook then sends its own
+  picker object on, never the session's. After the answer it checks that the dialog answered for
+  the words it sent, that the offer is still pending and that its fields did not change while
+  the dialog was open, and only then writes the pick and reads it back. So the words Dan read
+  are the fields on record, or no pick is recorded and a line says why.
+- **A stored offer is believed only when it is whole.** `storedOffer`, the one reader, throws
+  unless the record carries the id it is kept under, a state an offer has, the fields of an
+  offer, a pick that offer has where it is marked picked, and a record of the refusal where it
+  is marked declined, which only an offer of no bigger version can be. A record that fails any
+  of these is the mod's own failure: the picker goes ahead unchecked with the failure line and
+  nothing is recorded. A missing pick is never read as "As asked". It is a `function`
+  declaration because it takes `$` and is called from the tool's hook, the picker's hook and
+  the catch.
+- **A stored offer is read by the format that wrote it.** Every stored offer names its format in
+  `v` (`STORED_FORMAT` in `hooks/offer.ts`), and `storedOffer` hands it to that format's reader
+  and to no other. A record naming a format this version has no reader for, or naming none, is
+  the mod's own failure in words of its own, and none of its fields is judged. A format's rules
+  are a module of their own, `hooks/offer-format-1.ts` for format 1: what each field may hold,
+  the two fixed lists of labels, and how an offer lies in the store with its answer. The module
+  imports nothing, and the reader `storedOffer` uses for format 1 is that module's own function
+  with nothing put around it, so no change made anywhere else can change how a format 1 offer is
+  read. What a new offer must satisfy is the current format's checks, reached through that same
+  module, so the rules have one copy. The one check that is no rule of a format is whether a
+  text would reach Dan as written (mod-kit's `shownFault`): the offer tool asks it of a new
+  offer, a stored offer is read without it, and the picker hook judges every picker again
+  before he is asked. Two things hold the format still. `tests/stored-format-1.ts` holds offers
+  as format 1 wrote them, written out by hand and read back under test, so a change that would
+  unread them fails there. `tests/test-bigger-is-better-format-frozen.sh`, at the repository's
+  root, holds the module to the text it shipped with and fails on any edit to it, saying that a
+  rule change is a new format. "How a later part is added" below says how one is added.
+- **Only his choice in the dialog is a pick.** Answers already filled in and a subagent's picker
+  are refused before he is asked. A dialog that closed by itself and an empty answer record
+  nothing. Words he typed record nothing and are kept in no file of the mod's: mod-kit's
+  `typedAnswer` says so to him, the session answers what he said, and asks the same picker again.
+  An offer already answered is never asked again, and the refusal is worded by how it was
+  answered: build what he chose for a pick, and for a declined offer that it is closed with no
+  pick, nothing is built on it and a bigger version is offered anew. A pick is `asked`,
+  `bigger` or `none-bigger-confirmed`, written with which version was recommended. On an offer
+  of no bigger version the second answer, "Look for a bigger version", is his refusal of the
+  claim: the offer is closed as `declined`, a state of its own and never a pick, so no later
+  phase can read it as permission to build.
+- **Records.** `~/.claude-bigger-is-better/decisions.jsonl` (`offered`, `picked`, `declined`) is
+  never rotated. `events.jsonl` (`loaded`, `refused`, `picker-refused`, `unanswered`) is renamed
+  whole into `rotated/<time>-<session>.events.jsonl` at a session start once it is over 4 MiB;
+  nothing is copied or deleted. `errors.jsonl` is written by a call of its own, so a decisions
+  line that cannot be written still leaves its error on record. Every line carries `v`, `kind`,
+  `at`, `session` and `headless`, which is null where no session start has said, a different
+  fact from false. `CLAUDE_BIGGER_IS_BETTER_DIR` moves all three; a value that is not an absolute
+  path is refused, never resolved against the engine's folder and never replaced by the real
+  one. A feature reads a file back with `readRecords`, which hands over every line as it was
+  written, counts a line that is not one JSON object, and throws when the file cannot be read or
+  comes back cut short. `tests/test-bigger-is-better-records.sh` runs every shell call against a
+  real `/bin/sh` and measures where the lines land, with the variable set, unset and wrong.
+- **Its own failure.** When the mod fails (the store cannot be read or does not keep a write, a
+  record cannot be written, the tool cannot be registered, the rotation fails) the call goes
+  ahead, the error is kept, and one line says what failed and what that means, through
+  `$.ui.log`, every time it happens and never once a session (#4178: "the call goes ahead with a
+  visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
+  was sent and its answer is not recorded; the session is told so in the dialog's own result. A
+  hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
+- **A cut picker hook.** The hook on AskUserQuestion hears every picker, so its catch is given
+  `mine`, true only under the guard's source: cut ahead of anybody else's picker it refuses
+  nothing and says nothing. Cut ahead of the guard's own, before the dialog, it refuses the
+  call. Cut after Dan answered, a bare replay of the dialog's result would hand the session an
+  answer no record stands behind, so the catch is given `after`, which reads the store and
+  adds a line to the result, said to Dan too. An offer still pending, or gone: his answer is
+  not recorded, an `unanswered` line is written with `why: hook-cut`, and the session is told
+  to start on neither version and to ask again with the same call. An answer in the store
+  other than the one this dialog gave: both are named and the session builds what he then
+  says. The same answer in the store: it stands, and its decisions line is written if it was
+  missing. A store that cannot be read: whether the answer is recorded is not known, and the
+  session is told to send the same call again. Nothing is recorded from the dialog's result at
+  this point. The tests call the registered catch directly with a stand in engine; no test
+  makes Claude Code cut a hook.
+
+### What a 24 row window shows of the picker
+
+Measured on Claude Code 2.1.334, in a real interactive session on a scripted stand-in model, in a
+terminal of 80 columns by 24 rows (what Apple Terminal's Basic profile opens at), on 2026-12-02.
+
+- The dialog's own rows are 10: a blank row, a rule, the chip, a blank row, then under the
+  question a blank row, "Type something.", a rule, "Chat about this", a blank row (or the count
+  of lines above) and the row of keys. That leaves 14 rows for the question and the answers.
+- Each question row is drawn behind a bar, wrapped at 76 columns, and a wrapped row loses its
+  indent. mod-kit's `rowsAt` counted the rows of the fixture's question as the dialog drew them.
+- An answer's description cannot carry the facts: a line break in a description is drawn as a
+  replacement mark and the lines run together. An answer's `preview` draws a side box 42 columns
+  wide that a 24 row window clips ("3 lines hidden"), and it replaces "Type something." with
+  notes. So the facts stand in the question, one to a line, and the answers have no description.
+- Two versions are at least 16 lines, so the picker is 28 rows at the least and 34 at the most
+  (22 question rows, the shared cap of 20 and this picker's two). It never fits 24 rows. The
+  window cuts it from the top and nothing goes to the scrollback: the first 4 rows of the
+  dialog and the first 0 to 6 rows of the question are above the top edge. Page Up brings the
+  top into view, and the answers then leave the bottom edge. Only a picker of up to 20 question
+  rows was drawn in a real window: the two more rows are counted by the same `rowsAt`, and
+  were not drawn.
+- What is hidden first is the line holding the two labels, then the start of the version Dan
+  asked for, which is the part he knows already. The bigger version, the recommendation and the
+  answers stay in view. The mod records the count on every `offered` line (`rows`, with
+  `hidden` for a 24 row window).
+
+The fixture's picker is 31 rows (19 of question, 2 answers, 10 of the dialog), so 7 are hidden:
+the 4 above the question and its first 3 lines. The dialog's own count read 5, two fewer than the
+rows above the edge. As drawn, the 24 rows of the window, with the bar before each question row
+and the rule on row 21 left out here:
+
+```
+ 1   Risk: a stale figure for up to ten minutes
+ 2   Removes: nothing
+ 3   New recurring cost: none
+ 4   Safety controls: none touched
+ 5 Bigger: Precompute the report nightly and serve it from a table.
+ 6   Size: 7 files, about 420 lines
+ 7   Risk: a failed nightly run leaves yesterday's figures
+ 8   Removes: the live query path; the date range filter beyond 90 days
+ 9   New recurring cost: one scheduled job a night
+10   Safety controls: none touched
+11   Ceiling, measured: the page spends 3.1 of its 3.4 seconds in the query,
+12 timed over 20 loads
+13   Promises: the page loads in 0.4 seconds (target 0.4 seconds, lower is
+14 better)
+15 Recommended: Bigger. The cache only hides the slow query, and the nightly
+16 table removes it.
+17
+18 > 1. As asked
+19   2. Bigger (Recommended)
+20   3. Type something.
+21 (a rule)
+22   4. Chat about this
+23  (up arrow) 5 more lines
+24 Enter to select, up and down to navigate, Esc to cancel
+```
+
+In the same session the 13 question lines in view matched the stored fields character for
+character, choosing the second answer wrote one `picked` line with both labels, and every file
+landed in the folder the variable named, with none made under the session's home.
+
+### How a later part is added
+
+The later phases are built several at once (Dan, 2026-12-02), so each adds a file of its own and
+edits as little as it can of anybody else's.
+
+- **One module and one test file a feature.** The offer is `hooks/offer.ts` and
+  `tests/offer.test.ts`. A feature's module exports one function that takes `on` and `tool`. It
+  registers the feature's own hooks on `on`, and hands `tool` each tool it offers.
+- **`hooks/register.ts` is the list.** A new feature adds its import and one line,
+  `<feature>(on, tool)`, and nothing else. The same file holds the mod's one session start hook,
+  which registers every tool handed over, at a headless start too, and says so to Dan when one
+  cannot be registered. A feature with work of its own at a session start adds one call there,
+  under the record files' call, as a function that never throws.
+- **`hooks/records.ts` is the only way to the three files.** `event` writes an events line,
+  `logged` a line of another file, `readRecords` reads one back, and `failed` keeps and says the
+  mod's own failure. A new kind of line needs no change there. A new file or a change to what
+  every line carries does, and so does a new format version.
+- **`hooks/feature.ts`** holds the names the mod is said by and what a feature's function is
+  handed. **`types/index.d.ts`** holds the state the mod keeps, one key to a line.
+- **The test helpers take new cases by adding.** `tests/world.ts` gets a new stand in or a new
+  switch on `ctl`; `tests/fixtures.ts` gets a new fixture. Neither has an existing one changed.
+- **A rule about what an offer may hold changes by adding a format, never by editing one.** A
+  phase that tightens a rule, adds a field or changes either list of labels leaves
+  `hooks/offer-format-1.ts` as it is and makes every change below, in the change that ships the
+  new format. Once steps 1 and 2 are made, the compiler asks for step 4, for the `Offer` of step 3
+  where the new format's offer differs in type, for the type arguments of step 5 once its entry
+  is there, and for step 6. The frozen suite asks for step 7, and then for the entry of step 5.
+  Nothing asks for the rest of step 3.
+  1. It adds `hooks/offer-format-2.ts`, a module that imports nothing and carries the whole of
+     the new format's rules, its own lists of labels included, with its own `readOffer2`,
+     `readStored2` and `Stored2`, whose `v` is 2.
+  2. It moves `STORED_FORMAT` in `hooks/offer.ts` to 2, and points what a new offer is checked
+     with (`read`) at `readOffer2`.
+  3. It imports from the new module, in place of format 1's, everything in `hooks/offer.ts` that
+     describes the format a new offer is taken under: the lists of labels the tool's schema
+     offers and the module exports, `ASKED` and `BIGGER`, `OFFER_ID`, `isFields`, and the types
+     `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
+     and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
+     type checks with the lists still taken from format 1, and the tool's schema goes on offering
+     format 1's labels, so nothing but this step moves them.
+  4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
+     `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
+     where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
+     `v: STORED_FORMAT` fails. `StoredReader` is written against `Stored`, so the union reaches
+     the result it allows a reader.
+  5. It adds `[2, readStored2]` to `STORED_READERS`, beside format 1's, and gives that `Map` its
+     type arguments (`new Map<number, StoredReader>`): inferred from format 1's entry alone, the
+     map refuses format 2's reader.
+  6. Where the new format narrows what a field may hold, an offer stored under format 1 is no
+     longer the current `Offer`, and the compiler names each place a stored offer reaches a
+     function taking the current one (`pickerOf`, `pickedBy`, `recommendedOf`). Each is widened
+     to the offer of every format the store can hold.
+  7. It adds the new module to the list in `tests/test-bigger-is-better-format-frozen.sh` with
+     the digest of its text, with a file of offers as the new format wrote them beside
+     `tests/stored-format-1.ts`. That suite fails when a format module on disk is missing from
+     its list, when one imports anything, and when `hooks/offer.ts` reads a listed format through
+     anything but the module's own reader.
+
+Four rules of the engine shaped this, each a load that failed when it was tried on Claude Code
+2.1.334, with the engine naming the rule:
+
+- `on` is called where it stands or passed to a function of the mod's own, and what that
+  function gives back cannot be kept. So a feature cannot be an object in a list whose hooks a
+  loop registers, and the list is a list of calls.
+- The mod has one hook without a matcher for an event ("registered twice without a matcher").
+  So the session start is register.ts's alone, and two features that each need another event
+  with no matcher (the prompt, the turn's end) share one hook for it. Two hooks on the same tool
+  with a matcher loaded and ran.
+- Past an import, `$` is followed only into a function declaration. So everything in
+  records.ts that takes `$` is written `function`, never a const, and `$` cannot be handed to a
+  function taken from a list, which is why a feature's start is a call written out by name.
+- A reference handed to `$.state` or `$.store` spells its plugin and key as string literals in
+  the file that uses it.
+
+### What this part does not do
+
+- It refuses no write to the mod's store file by a session; that refusal holds an edit, and comes
+  with the guard at the first change.
+- It does not judge whether the version asked for was written fairly, whether a ceiling labeled
+  measured was measured well, or whether a safety control is loosened: the picker shows the
+  safety controls line and Dan reads it.
+- An old offer is never removed from the store, a pending one a session abandoned included. How
+  long one lives is decided with the claims that read it, and that phase has a limit to decide
+  inside: Claude Code refuses a write that takes a mod's store past 4 MiB of JSON text in all
+  (the pinned types, `.claude-plugin/types/claude-code/index.d.ts`, on `$.store.set`: "Rejects
+  a function, a cycle, or a store over 4 MiB of JSON text in all"). A stored offer measured
+  1,261 bytes for the tests' two version fixture, answered, with its key, and is about 2.5 KB
+  at the most the picker's own limits let through, so the store holds between about 1,700 and
+  3,300 offers. At 20 offers a day that is 12 weeks to 5 months, and at 40 a day 6 to 12 weeks.
+  No rate is written in the plan; tens a day is the review's reading of it. Once the store is
+  full every new offer is refused with the mod's failure line ("store the offer", "nothing was
+  stored") and an `errors.jsonl` line, each time, and offers already answered go on being read.
+  It fails loud and it stops every offer, so removal has to ship before then.
+
+### What another mod now treats differently
+
+Two changes outside this mod, both for a picker under a `bigger-is-better:<id>` source and for no
+other (Dan, 2026-12-02).
+
+- **Picker manners gives the same two rows.** It refuses any picker that names an issue and
+  that Dan could not read whole, with mod-kit's `askFault`. That call now passes
+  `biggerSpareRows(source, question)`, so the guard's picker is asked at 21 and 22 question
+  rows and refused at 23, and every other picker is refused at 21 as before (its tests: "an
+  ordinary picker naming an issue is still refused at 21 rows", and mod-kit's "a caller may
+  give one question a row or two past the limit, never more, and every other text is held as
+  before"). `tools/picker-check-count.ts` counts past pickers with the same rows.
+- **What it cannot tell.** Picker manners reads the source and the question, never the bigger
+  is better guard's store. When that mod is loaded, its own hook lets only its own words through
+  under that source. When it is not loaded, any picker a session sends under a
+  `bigger-is-better:` source whose lines begin as the guard's two do gets up to two more
+  question rows from picker manners, 22 in place of 20. Closing it would mean picker manners
+  asking whether another mod is loaded, or an entry in a list of what a mod may do. Dan allowed
+  it as it is (2026-12-02, by picker, "Yes, allow it"; the option read "Picker manners gives
+  two extra rows to any picker marked as a bigger version offer. The worst case is a question
+  two lines longer than usual.").
+- **Picker manners writes the guard's picker only onto an issue in the session's own
+  repository.** A question that names an issue is written onto that issue's Open questions
+  with Dan's answer. For the guard's picker, `ownRepoIssues` keeps only the issues in the
+  repository the session is working in, named as `owner/name#N` in any case or as "issue #N",
+  and with that repository not known it keeps none: it fails toward not writing. Each issue
+  left off is said to Dan in a line and to the session in the dialog's result, with the
+  repository or why it is not known. A picker naming no issue asks nothing of the repository.
+  Every other picker is written as before, one naming another repository's issue included.
+  Two things are as they were for every picker: a bare "#N" without the word "issue" names no
+  issue to this reader, and the refusal of an unreadable picker still says its answer "is
+  written onto" each issue it names, which for the guard's picker naming another repository's
+  issue is no longer what would have happened.
+
 ## Not design decisions
 
 The rounds were HTML pages standing in for a terminal. The browser window, the font and the exact
