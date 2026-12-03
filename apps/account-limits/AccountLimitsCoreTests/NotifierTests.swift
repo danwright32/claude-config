@@ -29,7 +29,119 @@ import Testing
     try files.read(path).map { try JSONDecoder().decode(NoticeRecord.self, from: $0) }
   }
 
-  @Test func nothingIsAskedShownOrWrittenUntilANoticeIsDue() async throws {
+  /// Waits until `holds` is true, giving up after about five seconds, and says whether it came true.
+  func waitUntil(_ holds: @escaping @Sendable () async -> Bool) async throws -> Bool {
+    for _ in 0..<2_500 {
+      if await holds() { return true }
+      try await Task.sleep(for: .milliseconds(2))
+    }
+    return await holds()
+  }
+
+  /// The app starting: the notifier runs, and this waits until the question it asks at its start has
+  /// been answered, or for about five seconds when nothing is asked.
+  func started(_ notifier: Notifier) async throws -> Task<Void, Never> {
+    let running = Task { () -> Void in await notifier.run() }
+    let fake = sender
+    _ = try await waitUntil { @Sendable () async -> Bool in await fake.asked > 0 }
+    await notifier.askingAtStart?.value
+    return running
+  }
+
+  // R78, R79: the question is asked once at the start with nothing due, and the start sends nothing.
+  @Test(.timeLimit(.minutes(1)))
+  func startingAsksWhetherItMayNotifyOnceAndSendsNothing() async throws {
+    let notifier = notifier()
+    let running = try await started(notifier)
+    defer { running.cancel() }
+    #expect(await sender.asked == 1)
+    #expect(await sender.shown == [])
+    #expect(await sender.withdrawn == [])
+    #expect(try kept() == nil)
+    #expect(said.lines == [])
+  }
+
+  // R78's still possible: a notice due after an allowed start is shown, after the check before
+  // showing it, which is still made because the answer can change while the app runs.
+  @Test(.timeLimit(.minutes(1)))
+  func aNoticeDueAfterAnAllowedStartIsStillShown() async throws {
+    let notifier = notifier()
+    let running = try await started(notifier)
+    defer { running.cancel() }
+    var awake: Int64 = 0
+    await fail(notifier, minutes: 62, awake: &awake)
+    #expect(await sender.shown.map(\.problem) == [.reader])
+    #expect(await sender.asked == 2)
+    #expect(try kept()?.sent == ["reader"])
+    #expect(said.lines == [])
+  }
+
+  // R79: a start refused is said once, in the words a refusal always had, and asks nothing more that
+  // run; the notifier goes on deciding, so the menu bar item's alert still comes and goes.
+  @Test(.timeLimit(.minutes(1)))
+  func aStartThatIsRefusedIsSaidOnceAndTheNotifierStillDecides() async throws {
+    await sender.answer(allows: false)
+    let alerts = AlertsSaid()
+    let notifier = Notifier(sender: sender, files: files, path: path, zone: At.zone, log: said.add, onAlert: alerts.add)
+    let running = try await started(notifier)
+    defer { running.cancel() }
+    #expect(said.lines == ["notifications are not allowed for this app, so none is sent until it starts again; the list still says the problem"])
+    var awake: Int64 = 0
+    await fail(notifier, minutes: 62, awake: &awake)
+    await notifier.consider(UsableAlertTests.facts(UsableAlertTests.full))
+    #expect(alerts.all.last == "Side can be used")
+    await notifier.consider(UsableAlertTests.facts(UsableAlertTests.room))
+    #expect(alerts.all.last == .some(nil))
+    #expect(await sender.asked == 1)
+    #expect(await sender.shown == [])
+    #expect(try kept()?.sent == [])
+    #expect(said.lines.count == 1)
+  }
+
+  // R79: a start where the question cannot be asked is said once, in the words already used for it,
+  // and the notifier goes on deciding without sending.
+  @Test(.timeLimit(.minutes(1)))
+  func aStartWhereAskingFailsIsSaidOnceAndTheNotifierStillDecides() async throws {
+    await sender.failToAsk("the center is not there")
+    let alerts = AlertsSaid()
+    let notifier = Notifier(sender: sender, files: files, path: path, zone: At.zone, log: said.add, onAlert: alerts.add)
+    let running = try await started(notifier)
+    defer { running.cancel() }
+    #expect(said.lines == ["could not ask whether notifications are allowed (the center is not there), so none is sent until the app starts again"])
+    var awake: Int64 = 0
+    await fail(notifier, minutes: 62, awake: &awake)
+    await notifier.consider(UsableAlertTests.facts(UsableAlertTests.full))
+    #expect(alerts.all.last == "Side can be used")
+    #expect(await sender.asked == 1)
+    #expect(await sender.shown == [])
+    #expect(try kept()?.sent == [])
+    #expect(said.lines.count == 1)
+  }
+
+  // R79: while the person has not yet answered the question asked at the start, what is offered is
+  // still decided, so the menu bar item's alert is not held up; a notice due meanwhile waits for the
+  // answer and is shown once.
+  @Test(.timeLimit(.minutes(1)))
+  func whileTheStartQuestionIsUnansweredTheAlertIsStillDecidedAndItsNoticeWaitsForTheAnswer() async throws {
+    let gate = Gate()
+    await sender.hold(gate)
+    let alerts = AlertsSaid()
+    let notifier = Notifier(sender: sender, files: files, path: path, zone: At.zone, log: said.add, onAlert: alerts.add)
+    let running = Task { () -> Void in await notifier.run() }
+    defer { running.cancel() }
+    #expect(try await waitUntil { @Sendable () async -> Bool in await gate.arrivals() == 1 })
+    notifier.offer(UsableAlertTests.facts(UsableAlertTests.full))
+    #expect(try await waitUntil { @Sendable () async -> Bool in alerts.all == ["Side can be used"] })
+    #expect(await sender.shown == [])
+    #expect(await sender.asked == 1)
+    await gate.release()
+    let fake = sender
+    #expect(try await waitUntil { @Sendable () async -> Bool in await fake.shown.count == 1 })
+    #expect(await sender.shown.map(\.problem) == [.usable])
+    #expect(said.lines == [])
+  }
+
+  @Test func consideringAsksShowsAndWritesNothingUntilANoticeIsDue() async throws {
     let notifier = notifier()
     var awake: Int64 = 0
     await notifier.consider(NoticeFacts(now: At.now, awakeMs: 0, hidden: []))
