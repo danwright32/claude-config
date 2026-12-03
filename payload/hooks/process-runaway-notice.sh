@@ -36,7 +36,7 @@ HISTORY="$COUNT_DIR/history"
 # The ordinary prompt: nothing on record, nothing read, nothing started.
 [ -e "$WARNING" ] || [ -s "$HISTORY" ] || exit 0
 
-input="$(cat 2>/dev/null || true)"
+IFS= read -r -d '' input || true
 session=""
 re_sid='"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'
 re_event='"hook_event_name"[[:space:]]*:[[:space:]]*"([A-Za-z]+)"'
@@ -48,6 +48,12 @@ key="${session//[^A-Za-z0-9_-]/_}"
 STATE_DIR="${CLAUDE_PROCESS_NOTICE_STATE_DIR:-${TMPDIR:-/tmp}}"
 TOLD="$STATE_DIR/claude-process-runaway-${key:-no-session}.told"
 MAC_TOLD="$STATE_DIR/claude-process-runaway-mac.told"
+# The ordinary prompt once an episode has been and gone: nothing stands, and the history has not
+# changed since this Mac and this session last dealt with it, so nothing is read and nothing starts.
+if [ ! -e "$WARNING" ] && [ -e "$MAC_TOLD" ] && [ ! "$HISTORY" -nt "$MAC_TOLD" ] \
+  && { [ ! -e "$TOLD" ] || [ ! "$HISTORY" -nt "$TOLD" ]; }; then
+  exit 0
+fi
 now="${CLAUDE_PROCESS_NOTICE_NOW:-}"
 case "$now" in ''|*[!0-9]*) now="$(date +%s)" ;; esac
 
@@ -114,8 +120,11 @@ if [ ! -e "$WARNING" ] && [ -s "$HISTORY" ]; then
           msg="Process counter: the runaway said earlier in this session has ended, at $(et "$hend"): $story"
           remember "$TOLD" "end $hstart"
         fi
-      elif [ $(( now - hend )) -le 604800 ] && ! grep -qxF -- "$hstart" "$MAC_TOLD" 2>/dev/null; then
-        msg="Process counter: a runaway ran from $(et "$hstart") to $(et "$hend"): $story The counter's history is in $HISTORY. This is said once on this Mac."
+      elif ! grep -qxF -- "$hstart" "$MAC_TOLD" 2>/dev/null; then
+        # An episode over a week old is recorded as dealt with but not said.
+        if [ $(( now - hend )) -le 604800 ]; then
+          msg="Process counter: a runaway ran from $(et "$hstart") to $(et "$hend"): $story The counter's history is in $HISTORY. This is said once on this Mac."
+        fi
         remember "$MAC_TOLD" "$hstart"
       fi ;;
   esac

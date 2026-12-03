@@ -339,8 +339,9 @@ choices, from the plan Dan approved on #4036 on 2026-12-02 ("Approve as recommen
   the 10,666 limit is about five minutes, and the threshold decides false alarms rather than how much
   warning there is. The hourly log exists to replace this with a week's measurement (plan step 23).
 - **Half the per user limit as well**, so a runaway spread over many different lines is not missed.
-- **Every 20 seconds.** Measured on 2026-12-03 at a load average of 113: 0.030 s of CPU per poll
-  (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB resident.
+- **Every 20 seconds.** Measured on 2026-12-03 at 00:38 AM ET while the load average was 113: 0.030 s
+  of CPU per poll (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB
+  resident. A sample at low load is still owed: the load stayed above 100 for the rest of that night.
 - **The warning is a file, replaced whole.** Writing a file starts no process, so it works with the
   table nearly full; the session notice and status read it. The one Mac notification is the only
   child process, started at the first crossing while slots remain, and tried again on the next poll if
