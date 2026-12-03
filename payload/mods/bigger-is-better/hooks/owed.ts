@@ -302,16 +302,21 @@ const some = (items: readonly string[]): string => `${items.slice(0, LISTED_MAX)
 const callsFor = (list: readonly Owed[], nowMs: number): string =>
   [...list.slice(0, LISTED_MAX).map((o, i) => `${i + 1}. ${named(o, nowMs)}:\n${JSON.stringify(askInput(o.id, pickerOf(o)))}`), ...(list.length > LISTED_MAX ? [`And ${list.length - LISTED_MAX} more, handed over once these are answered.`] : [])].join('\n')
 
+/**
+ * What a session is told to do where Dan's answer starts more work: the work is a new job, so its
+ * offer and his pick come before its first change.
+ */
+export const OFFER_FIRST = `make the offer for it with ${OFFER_TOOL} and ask him, before its first change`
+
 // What the session is told once Dan chose.
 const tells = (o: Owed, chose: string): string => {
   const label = labelOf(o, chose)
   if (o.worded !== undefined) return `Dan chose ${label}: ${o.worded.options.find(p => p.chose === chose)?.tells ?? 'it is recorded.'}`
-  const offering = `make the offer for it with ${OFFER_TOOL} and ask him, before its first change`
   if (chose === 'patch') return `Dan chose ${label}: nothing more is built for it.`
-  if (chose === 'deeper') return `Dan chose ${label}. It is a new job: work out the fix under the patch, ${offering}.`
+  if (chose === 'deeper') return `Dan chose ${label}. It is a new job: work out the fix under the patch, ${OFFER_FIRST}.`
   if (chose === 'keep') return `Dan chose ${label}: ${o.bigger !== undefined ? 'the bigger version is not built' : 'no bigger version is looked for'}.`
-  if (chose === 'bigger') return `Dan chose ${label} (${bare(o.bigger ?? '')}). It is a new job, and this answer is no pick the claim tool reads: ${offering}.`
-  return `Dan chose ${label}: he does not accept that there is none. It is a new job: work one out, ${offering}.`
+  if (chose === 'bigger') return `Dan chose ${label} (${bare(o.bigger ?? '')}). It is a new job, and this answer is no pick the claim tool reads: ${OFFER_FIRST}.`
+  return `Dan chose ${label}: he does not accept that there is none. It is a new job: work one out, ${OFFER_FIRST}.`
 }
 
 // ---- What the tools take ----

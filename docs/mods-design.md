@@ -8493,6 +8493,18 @@ for such a job is held until it has. What ran in real sessions is under
   the job ships the answers are ship as is, keep going and fall back; once it has shipped they
   are keep it, keep going and roll it back. A result not judged offers "It met the promise"
   first. What Dan chose is copied from the question onto the result, which outlasts it.
+- **Rolling back is a new job with an offer of its own.** That is Dan's decision. Asked by
+  picker on 2026-12-03 about a result measured after shipping that falls short of what the
+  picked version promised, he chose "Roll it back opens its own job (Recommended)", whose
+  description read "The same three answers, but Roll it back starts a job of its own with its
+  own two version offer, because reverting a shipped change is itself a change with a size and
+  a risk. One more picker for you when you choose to roll back." So "Roll it back" is recorded
+  as `roll-back`, on the question and then on the result, and the session is told the rollback
+  is a new job: it works out what rolling back takes, makes the offer and asks him, before the
+  job's first change, and is told that nothing is rolled back on this answer. "Keep going" on
+  a shipped result, "Build the deeper fix" and "Build the bigger one next" say the same in one
+  phrase, `OFFER_FIRST` in `hooks/owed.ts`. The answer writes no pass and is no pick of a
+  version, so a change made for the rollback is judged as any other job's is.
 - **Whether a job has shipped** is the guard's own reading: its pass ended as merged, a session
   start wrote it down as merged with no result, an earlier result for it was already marked
   shipped, or it was due after shipping and its day has come.
@@ -8574,6 +8586,8 @@ stand in for gh that wrote down each call it was asked. The whole record is
 - The three questions (the shortfall before shipping, the deleted file, the shortfall after
   shipping) each drew whole in a window 24 rows tall. The deleted file question ran as it was
   worded before its words for one file were made singular; the reworded one ran in the tests.
+  The shortfall question after shipping ran with Roll it back described as "The merged change
+  is reverted."; described as a new job, which takes one row more, it ran in the tests.
 - Once a result met the promise and the deletion was allowed, the merge ran, and the
   `merge-size` event and the `grew` line were written.
 - A merge of a branch with no job ran with no call to gh ahead of it.

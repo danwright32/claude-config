@@ -390,7 +390,9 @@ record beside that promise before it merges, and the guard holds the merge until
 5. A result recorded as `after-ship` is listed to Dan at each session start in that repository once
    its day has passed, and so is a bigger pick whose pull request merged with no result. Measure it
    then and record it with the same tool. A shortfall found after shipping is his to answer too:
-   keep it, keep going, or roll it back. Keeping going is then a new job with an offer of its own.
+   keep it, keep going, or roll it back. Keeping going and rolling it back are then each a new job
+   with an offer of its own. When he chooses to roll it back, change nothing yet: work out what
+   rolling it back takes, make its offer, ask him, and build the version he picks.
 
 The guard also writes down the size of each merged pull request beside the size the version Dan
 picked stated, for a job picked as asked or built while he was away too. It holds nothing for size

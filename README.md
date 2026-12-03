@@ -14071,7 +14071,9 @@ bigger version came to, for the main session only: `label` (measured, estimated 
 what was promised from the stored offer, shows Dan one line with the two, and where both carry
 a number works out whether the promise was met. A short result, and one it cannot compare, is
 a question it owes him, asked in the mod's own words like the others: ship as is, keep going
-or fall back before the job ships, and keep it, keep going or roll it back after. A hook on
+or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
+has shipped, keeping going and rolling it back are each a new job: the session is told to make
+an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
 It holds with no result on record, with a short or uncompared result Dan has not answered,

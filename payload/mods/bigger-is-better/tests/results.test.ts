@@ -104,8 +104,11 @@ const SHIPPED_QUESTION = [
 const SHIPPED_OPTIONS = [
   { label: 'Keep it', description: 'What shipped stays. Nothing more is built for it.' },
   { label: 'Keep going', description: 'A new job: the session offers you the work that closes the gap before its first change.' },
-  { label: 'Roll it back', description: 'The merged change is reverted.' },
+  { label: 'Roll it back', description: 'A new job: the session offers you two versions of the rollback before its first change.' },
 ]
+// What the session is told once Dan chose to roll back, which starts a job and changes nothing itself.
+const ROLL_BACK_TOLD =
+  'Dan chose Roll it back: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
 const SIDE_BY_SIDE_QUESTION = [
   `The guard cannot tell whether the bigger version for ${SHOWN} met what it promised.`,
   'Promised: the report opens without a visible wait.',
@@ -686,9 +689,32 @@ test('a result due after shipping is listed at each session start once its day h
   expect(kept(w)[0]).toMatchObject({ label: 'measured', verdict: 'short', shipped: true })
   expect(w.logs.at(-1)).toContain('Short of what was promised: the session asks you whether to keep it.')
   const told = await chose($, w, handed(r), 'Roll it back')
-  expect(said(told)).toContain('Dan chose Roll it back: revert the merged change, and tell him once it is reverted.')
+  expect(said(told)).toContain(`${ROLL_BACK_TOLD} Recorded on t1.`)
   await again($, w, 's5')
   expect(w.logs.filter(l => l.includes('due after shipping'))).toHaveLength(2)
+})
+
+test('Dan choosing Roll it back is kept on the result and starts a new job with an offer of its own: the session is told to change nothing first, no pass is written, and a change made for it is judged as any other', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 's2')
+  const r = await result($, { ...FORTY, path: `${APP}/README.md` })
+  const passes = JSON.stringify(w.kept('pass:'))
+  const told = await chose($, w, handed(r), 'Roll it back')
+  expect(said(told)).toContain(`${ROLL_BACK_TOLD} Recorded on t1.`)
+  expect(said(told)).not.toMatch(/revert/i)
+  expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'roll-back', session: 's2' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'roll-back', label: 'Roll it back', question: SHIPPED_QUESTION, offer: 'o1' })
+  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one.
+  expect(of(w.events(), 'would-have-held')).toEqual([])
+  await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })
+  expect(of(w.events(), 'would-have-held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts' }])
+  expect(w.kept('pass:')).toHaveLength(1)
+  expect(JSON.stringify(w.kept('pass:'))).toBe(passes)
+  await again($, w, 's3')
+  expect(kept(w)[0]).toMatchObject({ verdict: 'short', shipped: true, answer: { chose: 'roll-back' } })
 })
 
 test('a bigger pick whose pull request merged with no result is listed at every session start until one is recorded', KIT, async ($, on) => {

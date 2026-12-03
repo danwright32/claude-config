@@ -132,6 +132,11 @@ The dialog of step 14, whole in the 24 rows:
     4. Type something.
     5. Chat about this
 
+This dialog was recorded before rolling back was made a job of its own. Its third answer is now
+described "A new job: the session offers you two versions of the rollback before its first
+change.", which takes two rows where the description above takes one, as Keep going's does. The
+reworded dialog, and what the session is told once Roll it back is chosen, ran in the tests only.
+
 Every call the stand in for gh was asked, with the local time. Steps 3, 6, 7 and 9 are one read
 each and no merge: the merge command never reached it. Step 10 is the read ahead of the merge,
 the merge, and the watcher's own read after it. Step 11 has no read ahead of the merge.
