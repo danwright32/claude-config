@@ -13926,7 +13926,8 @@ it writes `would-have-held` to `events.jsonl` for a first change with no pass, r
 after a git command or a program whose writes no word names and logs tracked changes with no
 pass, and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing;
 #4185 turns the refusal on. It does not see a script handed no argument or a new file a script
-makes (`docs/mods-design.md`, "Passes and the watcher"). At a session start, once a day, the
+makes, which #4206 closes (`docs/mods-design.md`, "Passes and the watcher"). At a session start,
+where no sweep has finished in the last day, the
 mod removes ended passes, passes their session left behind and offers no pass names, each
 `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;
 `decisions.jsonl` keeps every offer whole. The records are kept in

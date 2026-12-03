@@ -332,6 +332,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     denied?: string
     // How many more conditional writes the store keeps before it refuses each one.
     writesLeft?: number
+    // The one conditional write the store refuses, counted from the next: 1 is the next one.
+    writeFailsAt?: number
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
@@ -367,6 +369,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       // A write with no condition still moves the version a conditional writer read.
       if (store[e.key] !== undefined) versions[e.key] = ver(e.key) + 1
       return undefined
+    }
+    if (tctl.writeFailsAt !== undefined) {
+      tctl.writeFailsAt -= 1
+      if (tctl.writeFailsAt === 0) {
+        tctl.writeFailsAt = undefined
+        return { deny: 'the store could not be written' }
+      }
     }
     if (tctl.writesLeft !== undefined) {
       if (tctl.writesLeft === 0) return { deny: 'the store could not be written' }

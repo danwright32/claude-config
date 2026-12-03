@@ -9,7 +9,8 @@
 // After a git command that can change the working tree, or a command mod-kit reads as running a
 // program whose writes no word names (an inline program, or a script or tool handed an argument),
 // git status is read and the tracked changes not already judged are judged from it. A script
-// handed no argument is read by mod-kit as running nothing, so what it changes is not seen here.
+// handed no argument is read by mod-kit as running nothing, so what it changes is not seen here,
+// and neither is a new file a script makes (#4206).
 //
 // The lines it writes: `would-have-held` (a change with no pass, a pass that ended, or a file a
 // docs exemption does not cover), once a session for a subject, a reason and a tool;

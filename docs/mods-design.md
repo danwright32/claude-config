@@ -8141,7 +8141,10 @@ measured and set by #4186.
   answered in another session bind nothing, each refused in words of its own with a
   `claim-refused` line. `cover` (an offer, up to 20 issue numbers, a path) writes one pass an
   issue, so a branch that names one of them is built under the one pick; when a write fails part
-  way the passes already written are taken back. `exempt` takes its reason before the kind of
+  way each issue already written is put back as it was: the pass it had before, live or ended,
+  is written back over the version the cover wrote, and the key is removed only where it had
+  none. Where that fails too, the failure line names the issue and says it may still stand
+  under the new offer. `exempt` takes its reason before the kind of
   work, then a few words of the session's own, then the two labels from the offer's lists and
   the path. A subagent's call of any of them is refused.
 - **The mod draws each line itself**, through `$.ui.log`, after the pass is kept and read back:
@@ -8206,9 +8209,13 @@ measured and set by #4186.
   read after it. A new file a script or program makes, since git status is read without
   untracked files. Not measured: a subagent's write, a write through another server's tool
   whose input names its file under a key not ending in `path`. A tool that names a path and
-  only reads it, and is not in the watcher's list of readers, is logged as a write. Closing
-  the first two means reading git status after every command, or mod-kit reporting every
-  script it sees run; neither is built here.
+  only reads it, and is not in the watcher's list of readers, is logged as a write. The first
+  two (a script handed no argument, and a new file a script makes) are closed by #4206, "Phase
+  12: The watcher sees every change a command makes", which lands before the refusal is turned
+  on (#4185). That is Dan's decision. Asked by picker on 2026-12-02 "The watcher misses a script
+  run with no file named, and a new file a script creates. When should those two gaps be
+  closed?", he chose "1.2 Own issue before phase 9 (Recommended)". Until #4206 lands neither is
+  seen.
 - **What ends a stored offer, so the store cannot fill.** At a session start, when the store
   holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
   `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
@@ -8221,11 +8228,14 @@ measured and set by #4186.
   offer of two versions, answered, is 1,136 bytes with its key; a claimed pass is about 360
   bytes with a short path and about 450 with a real one; a small edit exemption that crossed its
   bar is 680. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
-  MB, and at 20 a day at half that, against the 4 MiB Claude Code allows. What still grows is a lasting pass whose merge the
+  MB, and at 20 a day at half that, against the 4 MiB Claude Code allows. What still grows is a
+  lasting pass whose merge the
   mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860
   to 2,190 of them, which at 5 a day is 6 to 14 months (5 a day is a guess; no rate is
   measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line.
-  `KEEP_DAYS` is this part's own number, chosen so the store cannot fill; Dan has not picked it.
+  The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
+  better guard keep a stored offer or pass in its working store after its last use?", he chose
+  "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
 
 ### How a later part is added
 

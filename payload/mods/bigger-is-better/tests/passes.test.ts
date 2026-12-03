@@ -15,6 +15,7 @@ import {
   changedLines,
   isDocs,
   readPass,
+  uncovered,
 } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, T0, KIT, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -284,6 +285,60 @@ test('R13: a cover the store stops keeping part way takes back the pass it had w
   expect(passesKept(w)).toEqual([])
   expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
   expect(w.decisions().filter(l => l.kind === 'covered')).toEqual([])
+})
+
+test('R13: a cover that fails part way puts back the pass an issue had before it, and takes back the rest', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(passesKept(w)))
+  await answered($, w, 'o2')
+  w.logs.length = 0
+  w.tctl.writeFailsAt = 3
+  const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o1']])
+  expect(passesKept(w)).toEqual(before)
+  expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be written), so no issue was covered and issue #12 keeps the pass it had before`)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect(w.decisions().filter(l => l.kind === 'covered')).toHaveLength(1)
+})
+
+test('R13: a cover that fails part way leaves the ended pass an issue had as it was', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  const [key, kept] = Object.entries(w.store).find(([k]) => k.startsWith('pass:')) as [string, object]
+  w.store[key] = { ...kept, ended: { at: '2026-12-01T10:00:00.000Z', why: 'merged', pr: 5 } }
+  const before = JSON.parse(JSON.stringify(passesKept(w)))
+  await answered($, w, 'o2')
+  w.tctl.writeFailsAt = 3
+  const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
+  expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
+  expect(passesKept(w)).toEqual(before)
+  expect(passesKept(w)[0]).toMatchObject({ offer: 'o1', ended: { why: 'merged', pr: 5 } })
+})
+
+test('what a failed cover left is said issue by issue: put back, not put back, and not taken back', () => {
+  expect(uncovered('o2', { restored: [], unrestored: [], untaken: [] })).toBe('no issue was covered')
+  expect(uncovered('o2', { restored: [12, 13], unrestored: [], untaken: [] })).toBe('no issue was covered and issues #12 and #13 keep the pass each had before')
+  expect(uncovered('o2', { restored: [], unrestored: [], untaken: [14] })).toBe('issue #14 may still stand under offer o2, since the pass written for it could not be taken back, and no other issue was covered')
+  expect(uncovered('o2', { restored: [12], unrestored: [13], untaken: [14, 15] })).toBe(
+    'issue #13 may still stand under offer o2, since the pass it had before could not be put back, issues #14 and #15 may still stand under offer o2, since the pass written for each could not be taken back, and no other issue was covered and issue #12 keeps the pass it had before',
+  )
+})
+
+test('R13: when the pass an issue had before a failed cover cannot be put back either, the failure line says the issue may still stand under the new offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  await answered($, w, 'o2')
+  w.logs.length = 0
+  w.tctl.writesLeft = 2
+  const r = await tool($, COVER, { offer: 'o2', issues: [12, 13, 14], path: FILE })
+  expect(r.deny).toContain('so issue #12 may still stand under offer o2, since the pass it had before could not be put back, and no other issue was covered')
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o2']])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(2)
+  expect(w.decisions().filter(l => l.kind === 'covered')).toHaveLength(1)
 })
 
 test('R13: a store read that comes back with no version is the guard’s own failure, and nothing is claimed'.replace('’', "'"), KIT, async ($, on) => {

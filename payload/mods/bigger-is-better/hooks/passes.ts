@@ -245,6 +245,23 @@ const listed = (issues: readonly number[]): string => {
 }
 const ONE_SESSION = ' This session only.'
 
+/**
+ * What a cover that failed part way left: the issues given back the pass each had before, those
+ * whose earlier pass could not be put back, and those whose new pass could not be taken back.
+ */
+export type Left = { restored: number[]; unrestored: number[]; untaken: number[] }
+
+/** What a failed cover left, in the words its failure line says to Dan. */
+export const uncovered = (offer: string, left: Left): string => {
+  const had = (issues: readonly number[]) => (issues.length === 1 ? 'it' : 'each')
+  const stands = [
+    ...(left.unrestored.length ? [`${listed(left.unrestored)} may still stand under offer ${offer}, since the pass ${had(left.unrestored)} had before could not be put back`] : []),
+    ...(left.untaken.length ? [`${listed(left.untaken)} may still stand under offer ${offer}, since the pass written for ${had(left.untaken)} could not be taken back`] : []),
+  ]
+  const kept = left.restored.length ? ` and ${listed(left.restored)} ${left.restored.length === 1 ? 'keeps' : 'keep'} the pass ${had(left.restored)} had before` : ''
+  return stands.length ? `${stands.join(', ')}, and no other issue was covered${kept}` : `no issue was covered${kept}`
+}
+
 /** The line Dan is shown for a claim: which version, how old his pick is, and what it is now bound to. */
 export const claimLine = (s: Stored, where: string, lasting: boolean, nowMs: number): string => {
   const v = versionOf(s)
@@ -485,8 +502,9 @@ async function heldAt($: EngineInterface, key: string, subject: string): Promise
 const TRIES = 3
 
 // A pass written over what the store held when it was read, and never over a live pass from Dan's
-// answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote.
-async function keepPass($: EngineInterface, key: string, next: (was: Pass | undefined) => Pass): Promise<{ kept: Pass; version: number; replaced?: Pass } | { standing: Pass }> {
+// answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
+// with what the key held before: `replaced` where that was a live pass, `before` live or ended.
+async function keepPass($: EngineInterface, key: string, next: (was: Pass | undefined) => Pass): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass } | { standing: Pass }> {
   for (let i = 0; i < TRIES; i++) {
     const held = await heldAt($, key, next(undefined).subject)
     const was = live(held.pass) ? held.pass : undefined
@@ -495,17 +513,25 @@ async function keepPass($: EngineInterface, key: string, next: (was: Pass | unde
     if (!(await setAt($, key, pass, held.version))) continue
     const back = await heldAt($, key, pass.subject)
     if (back.pass === undefined || back.pass.at !== pass.at || back.pass.kind !== pass.kind) throw new Error('the store did not keep it')
-    return { kept: pass, version: back.version, ...(was !== undefined ? { replaced: was } : {}) }
+    return { kept: pass, version: back.version, ...(was !== undefined ? { replaced: was } : {}), ...(held.pass !== undefined ? { before: held.pass } : {}) }
   }
   throw new Error('the pass was changed by another write each time it was tried')
 }
 
-// Takes back a pass a cover wrote before a later one of its issues failed. Never throws.
-async function unkeep($: EngineInterface, key: string, version: number): Promise<void> {
+type Written = { key: string; version: number; issue: number; before?: Pass }
+
+// Undoes one pass a cover wrote before a later one of its issues failed: the pass the issue had
+// before, live or ended, is put back over it, and the key is removed only where it had none. It
+// answers whether the issue is as it was before the cover. Never throws.
+async function unkeep($: EngineInterface, w: Written, offer: string): Promise<boolean> {
   try {
-    if (!(await deleteAt($, key, version))) throw new Error('it had changed since it was written')
+    const undone = w.before !== undefined ? await setAt($, w.key, w.before, w.version) : await deleteAt($, w.key, w.version)
+    if (!undone) throw new Error('it had changed since this cover wrote it')
+    return true
   } catch (err) {
-    await failed($, 'take back a pass of this cover', 'a pass may stand for an issue Dan was shown no line for', err)
+    const doing = w.before !== undefined ? `put back the pass issue #${w.issue} had before this cover` : `take back the pass this cover wrote for issue #${w.issue}`
+    await failed($, doing, `it may still stand under offer ${offer}`, err)
+    return false
   }
 }
 
@@ -789,7 +815,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   const now = await $.clock.now()
   const session = await $.session.id()
   const headless = await headlessOf($)
-  const written: { key: string; version: number }[] = []
+  const written: Written[] = []
   try {
     for (const n of issues) {
       const name = issueSubject(subject.main, n)
@@ -810,11 +836,17 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
         offer: id,
         picked: offer.picked,
       }))
-      if ('kept' in kept) written.push({ key, version: kept.version })
+      if ('kept' in kept) written.push({ key, version: kept.version, issue: n, ...(kept.before !== undefined ? { before: kept.before } : {}) })
     }
   } catch (err) {
-    for (const w of written) await unkeep($, w.key, w.version)
-    return { deny: `${await failed($, 'keep the passes for this cover', 'no issue was covered', err)} Send it again, and if it fails again tell Dan.` }
+    const left: Left = { restored: [], unrestored: [], untaken: [] }
+    for (const w of written) {
+      const undone = await unkeep($, w, id)
+      if (w.before === undefined) {
+        if (!undone) left.untaken.push(w.issue)
+      } else (undone ? left.restored : left.unrestored).push(w.issue)
+    }
+    return { deny: `${await failed($, 'keep the passes for this cover', uncovered(id, left), err)} Send it again, and if it fails again tell Dan.` }
   }
   const where = `${listed(issues)} in ${base(subject.main)}`
   await $.ui.log(claimLine(stored, where, true, now))
