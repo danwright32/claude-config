@@ -3653,7 +3653,11 @@ Claude Code that stops honoring `--tools` is said by name and never reviewed pas
 review records what the reviewer was offered as `tools`, or `unmeasured` when its stream named
 none. The other headless runs the hooks start, the push judge and the findings harvest, are given
 no tool at all (`--tools ""`), and `hooks/test-headless-claude-config.sh` fails on any headless
-launch that names no tools or names one beyond the three. No comment excuses a launch from that.
+launch that names no tools, names one beyond the three, or names them in a value the scan cannot
+read in full. `--tools` takes a list, so one word among them that the scan cannot read (a variable,
+a substitution, a word after an array filled in more than one place) may be the one that names the
+shell, and the launch fails for it wherever among the tools it sits. No comment excuses a launch
+from that.
 
 A branch over the cap first leaves out the files proven to need no reading (claude-config#583): a
 file `.gitattributes` marks generated at both the base and the head (so a branch cannot excuse its

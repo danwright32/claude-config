@@ -28,9 +28,17 @@ whatever project it is started in: the lessons review did, while reviewing. So e
 name its tools among its own arguments, AFTER the launch words, with --tools, and name none beyond
 READ_ONLY_TOOLS: `--tools ""` for a run that answers from its input alone, or any of Read, Grep and
 Glob for one that reads files. Every --tools on the launch is read, with every word after it up to
-the next option, since the option takes a list. A value the scan cannot read (a variable, an
-expression, nothing at all) is not a decision. In shell the arguments are the rest of the command
-over its continued lines, plus the contents of an array the command expands. No comment excuses a
+the next option, since the option takes a list. A value the scan cannot read in full is not a
+decision: a variable, an expression or a substitution in place of its words or anywhere among them
+(the one word it cannot read may be the one that names the shell), or nothing at all. In shell the
+arguments are the rest of the command over its continued lines, with each redirection taken out and
+the words after it kept, and with each array the command expands written out where it is expanded.
+An array the file fills in more than one place cannot be read where a --tools value is still open
+at the end of one of its parts, because which part follows at run time is not in the file. In a
+Python file that will not parse, a list still open at the end of the launch's line cannot be read
+either. What is read is the value of --tools and nothing else: a variable or a starred item
+elsewhere among the arguments is taken for what its place says it is, another option's value or the
+prompt, so a launch that builds an option out of one is not caught here. No comment excuses a
 launch from this one: a launch that must run a command is a change to this file, made on purpose.
 
 Launches are FOUND by scanning, never listed by hand (L96), and by what runs rather than one
@@ -53,7 +61,6 @@ stopped matching would otherwise report every tree clean (L98); 2 bad usage.
 import ast
 import os
 import re
-import shlex
 import sys
 import warnings
 
@@ -70,7 +77,8 @@ ASSIGNMENT = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)\+?=")
 ARRAY = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)\+?=\(([^)]*)\)")
 PRINT_WORD = re.compile(r"(?<![\w-])(-p|--print)(?![\w-])")
 # Where one command ends: a pipe, a list operator, a closing substitution or subshell, a backquote.
-COMMAND_END = re.compile(r"\|\||&&|[|;&)`]")
+# An & that is part of a redirection (2>&1, <&3, &>file) ends nothing: words after it are arguments.
+COMMAND_END = re.compile(r"\|\||&&|[|;)`]|(?<![<>])&(?!>)")
 PY_LAUNCH = re.compile(r"""['"]claude['"]\s*,\s*['"](-p|--print)['"]""")
 PY_PRINT = ("-p", "--print")
 SWITCH = "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"
@@ -108,17 +116,88 @@ SKIP_DIRS = {".git", "node_modules", "__pycache__"}
 READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
 TOOLS_WORD = re.compile(r"(?<![\w-])--tools(?![\w-])(=?)")
 NEXT_OPTION = re.compile(r"\s--?[A-Za-z]")
-ARRAY_USE = re.compile(r"\$\{([A-Za-z_]\w*)\[[@*]\]\}")
-TOOLS_WHY = ("A headless run reads what it is handed and never runs it (claude-config#4114). Put "
+# An array expanded whole, with the quotes it is usually written in.
+ARRAY_USE = re.compile(r"\"?\$\{([A-Za-z_]\w*)\[[@*]\]\}\"?")
+# Stands where the words of an array filled in more than one place meet. Which of its parts are
+# there at run time, and in what order, is not in the file, so a --tools value still open where
+# two parts meet cannot be read: this is a word no reading of a value accepts.
+ARRAY_PART = " $ "
+# A redirection operator at the start of a word, with the descriptor number written before it.
+REDIRECTION = re.compile(r"\d*(?:&>>?|<<<|<<-?|<>|[<>]&|>>|>\||[<>])")
+TOOLS_WHY =("A headless run reads what it is handed and never runs it (claude-config#4114). Put "
              '--tools on the launch: --tools "" for a run that answers from its input alone, or only '
              + ", ".join(READ_ONLY_TOOLS[:-1]) + " and " + READ_ONLY_TOOLS[-1]
              + " for one that reads files.")
 
 
+def shell_word(text, i, target):
+    """(word, end) for the shell word that starts at text[i], or None when it cannot be read as it
+    is written: a quote left open, or an expansion or substitution, whose value is not in the file.
+    target says the word is what a redirection reads from or writes to. That one is never an
+    argument, so only where it ends matters: an expansion is read past, and what cannot be read
+    past is a substitution, which can hold spaces."""
+    out, j, n = [], i, len(text)
+    while j < n and text[j] not in " \t\n<>&":
+        c = text[j]
+        if c == "'":
+            k = text.find("'", j + 1)
+            if k < 0:
+                return None
+            out.append(text[j + 1:k])
+            j = k + 1
+        elif c == '"':
+            k = j + 1
+            while k < n and text[k] != '"':
+                k += 2 if text[k] == "\\" else 1
+            if k >= n:
+                return None
+            body = text[j + 1:k]
+            if not target and ("$" in body or "`" in body):
+                return None
+            out.append(re.sub(r"\\(.)", r"\1", body))
+            j = k + 1
+        elif c == "\\":
+            if j + 1 >= n:
+                return None
+            out.append(text[j + 1])
+            j += 2
+        elif c in "`()" or (c == "$" and not (target and text[j + 1:j + 2] != "(")):
+            return None
+        else:
+            out.append(c)
+            j += 1
+    return "".join(out), j
+
+
+def shell_words(text):
+    """The words of a stretch of one shell command, or None when any of them cannot be read. A
+    redirection is taken out with the word it reads from or writes to and the words go on after
+    it: `--tools Read 2>/dev/null Bash` hands claude both."""
+    words, i, n = [], 0, len(text)
+    while i < n:
+        if text[i] in " \t\n":
+            i += 1
+            continue
+        redirection = REDIRECTION.match(text, i)
+        if redirection:
+            i = redirection.end()
+            while i < n and text[i] in " \t":
+                i += 1
+        got = shell_word(text, i, target=bool(redirection))
+        # No word where one must be: a redirection with nothing after it, or a stray operator.
+        if got is None or got[1] == i:
+            return None
+        if not redirection:
+            words.append(got[0])
+        i = got[1]
+    return words
+
+
 def shell_tool_values(text):
     """What every --tools in a shell launch's arguments names: one list of words per --tools, or
-    None for one whose words cannot be read. The option takes a list, so its words run to the next
-    option or redirection."""
+    None for one whose words cannot all be read. The option takes a list, so its words run to the
+    next option, and one that cannot be read makes the whole value unreadable wherever it sits
+    among them: it may be the one that names the shell."""
     values = []
     for m in TOOLS_WORD.finditer(text):
         rest = text[m.end():]
@@ -126,49 +205,82 @@ def shell_tool_values(text):
             values.append(None)
             continue
         end = NEXT_OPTION.search(rest)
-        # A redirection ends the words, with the descriptor number written before it (2>/dev/null).
-        rest = re.split(r"(?:\s\d+)?[<>]", rest[:end.start()] if end else rest)[0]
-        try:
-            words = shlex.split(rest)
-        except ValueError:
-            words = None
-        if not words or any("$" in w or "`" in w for w in words):
-            values.append(None)
-        else:
-            values.append(words)
+        values.append(shell_words(rest[:end.start()] if end else rest) or None)
     return values
+
+
+def _plain(item):
+    return isinstance(item, ast.Constant) and isinstance(item.value, str)
+
+
+def _spells_tools(item):
+    """Whether an item that is not a plain string holds the option's name, as an f-string or a
+    string joined to a name does: a --tools whose value nobody can read."""
+    return any((_plain(n) and "--tools" in n.value) or (isinstance(n, ast.Name) and "--tools" in n.id)
+               for n in ast.walk(item))
 
 
 def python_tool_values(items):
     """The same for a Python argv, from the items after claude: the string items following each
-    "--tools", up to the next option. An item that is not a plain string cannot be read."""
+    "--tools" or "--tools=...", up to the next option. An item that is not a plain string cannot be
+    read, and one anywhere among them makes the whole value unreadable, as in shell."""
     values = []
     for k, item in enumerate(items):
-        if not (isinstance(item, ast.Constant) and isinstance(item.value, str)):
+        if not _plain(item):
+            if _spells_tools(item):
+                values.append(None)
             continue
-        if item.value.startswith("--tools="):
-            values.append([item.value[len("--tools="):]])
-        elif item.value == "--tools":
+        if item.value == "--tools":
             words = []
-            for e in items[k + 1:]:
-                if not (isinstance(e, ast.Constant) and isinstance(e.value, str)):
-                    words = None if not words else words
-                    break
-                if e.value.startswith("-") and words:
-                    break
-                words.append(e.value)
-            values.append(words or None)
+        elif item.value.startswith("--tools="):
+            words = [item.value[len("--tools="):]]
+        else:
+            continue
+        for e in items[k + 1:]:
+            if not _plain(e):
+                words = None
+                break
+            if e.value.startswith("-") and words:
+                break
+            words.append(e.value)
+        values.append(words or None)
     return values
 
 
-LINE_ITEM = re.compile(r"""(['"])(.*?)\1|[^\s,\[\]()]+""")
+LINE_ITEM = re.compile(r"""(['"])(.*?)\1|[\[\]()]|[^\s,\[\]()]+""")
 
 
 def line_items(rest):
-    """The items on the rest of one line of a Python file that will not parse, in the form
-    python_tool_values reads: a quoted item as its string, anything else as a name."""
-    return [ast.Constant(value=m.group(2)) if m.group(1) else ast.Name(id=m.group(0))
-            for m in LINE_ITEM.finditer(rest)]
+    """(items, closed) for the rest of one line of a Python file that will not parse. items are in
+    the form python_tool_values reads: a quoted item as its string, anything else as a name. closed
+    says the list the launch sits in ends on this line. Where it does not, its later items are on
+    lines this reading never sees, and a comment's brackets close nothing. Nor is a line with a
+    backslash on it ever closed: an escaped quote moves where every later string on it ends, so a
+    bracket inside one would read as the list's own."""
+    items, depth = [], 0
+    for m in LINE_ITEM.finditer(rest):
+        word = m.group(0)
+        if m.group(1):
+            items.append(ast.Constant(value=m.group(2)))
+        elif word in ("[", "("):
+            depth += 1
+        elif word in ("]", ")"):
+            depth -= 1
+            if depth < 0:
+                return items, "\\" not in rest
+        elif "#" in word:
+            break
+        else:
+            items.append(ast.Name(id=word))
+    return items, False
+
+
+def line_tool_values(rest):
+    """What a launch in a Python file that will not parse names with --tools, from the rest of its
+    line. A list still open at the end of the line may name more tools on a later one, so it adds a
+    value that cannot be read."""
+    items, closed = line_items(rest)
+    return python_tool_values(items) + ([] if closed else [None])
 
 
 def tools_fault(values):
@@ -178,8 +290,12 @@ def tools_fault(values):
         return ("names no tools, so it has Claude Code's default set, a shell included, and can run "
                 "the scripts of whatever project it is started in. " + TOOLS_WHY)
     if any(v is None for v in values):
-        return ("names its tools in a value this scan cannot read (a variable, an expression, or "
-                "nothing after --tools), so what it can run is not known. " + TOOLS_WHY)
+        return ("names its tools in a value this scan cannot read in full (a variable, an expression "
+                "or a substitution in place of the tools or anywhere among them, an array filled in "
+                "more than one place, a list that runs past its line in a Python file that will not "
+                "parse, or nothing after --tools), so what it can run is not known, and it may be a "
+                "shell. Write every tool out as a plain word, and put whatever follows that is not "
+                "a tool after another option. " + TOOLS_WHY)
     named = [t for v in values for word in v for t in word.replace(",", " ").split()]
     more = sorted({t for t in named if t not in READ_ONLY_TOOLS})
     if more:
@@ -270,12 +386,36 @@ def decides(lines, start, i, col, switched, marker_re):
     return False
 
 
+def in_backquotes(code, i, col):
+    """Whether column col of line i sits inside a backquoted substitution, counted over the
+    backslash continued lines before it: after an odd number of backquotes the next one closes."""
+    start = i
+    while start > 0 and code[start - 1].rstrip().endswith("\\"):
+        start -= 1
+    return ("".join(code[start:i]) + code[i][:col]).count("`") % 2 == 1
+
+
+def arrays_written_out(rest, array_words):
+    """rest with each array the file fills written out where the command expands it, so a word
+    after the array follows the array's last word as it does when the command runs. An array the
+    file fills in more than one place has ARRAY_PART around each part. One the file never fills
+    stays as written, an expansion nobody can read."""
+    def written(use):
+        parts = array_words.get(use.group(1))
+        if not parts:
+            return use.group(0)
+        if len(parts) == 1:
+            return " " + parts[0] + " "
+        return ARRAY_PART + ARRAY_PART.join(parts) + ARRAY_PART
+    return ARRAY_USE.sub(written, rest)
+
+
 def shell_launches(lines):
     """(line, column, tools) of every launch in a shell file, one per line at most: where the
     program runs that is claude, by name, by path, or through a variable the file sets from
     something naming claude, with -p or --print (or an array holding either) after it in the same
     command. tools is what its arguments name with --tools (shell_tool_values), read from the rest
-    of the command and from every array of the file that the command expands."""
+    of the command with every array of the file that it expands written out in place."""
     code = ["" if is_comment(line) else code_part(line) for line in lines]
     # The functions that find claude: a body, up to the closing brace at the start of a line, that
     # looks claude up. A variable set from one of them holds claude as surely as one set directly.
@@ -320,11 +460,14 @@ def shell_launches(lines):
                 j += 1
                 rest = rest.rstrip()[:-1] + " " + code[j]
             end = COMMAND_END.search(rest)
-            rest = rest[:end.start()] if end else rest
+            if end and end.group() == "`" and not in_backquotes(code, i, m.start()):
+                # This backquote opens a substitution among the arguments, so its words are
+                # arguments nobody can read: it stays, as a word no reading of a value accepts.
+                rest = rest[:end.start()] + " `"
+            elif end:
+                rest = rest[:end.start()]
             if PRINT_WORD.search(rest) or (expands and expands.search(rest)):
-                expanded = " ".join(w for a in ARRAY_USE.finditer(rest)
-                                    for w in array_words.get(a.group(1), []))
-                found.append((i, m.start(), shell_tool_values(rest + " " + expanded)))
+                found.append((i, m.start(), shell_tool_values(arrays_written_out(rest, array_words))))
                 break
     return found
 
@@ -344,14 +487,14 @@ def python_launches(text, lines):
     item and "-p" or "--print" after it. A string is never one, whatever it quotes. tools is what
     the items after claude name with --tools (python_tool_values). A file that will not parse is
     read line by line for the two words as adjacent quoted items instead, and the rest of that
-    line item by item (line_items), so a list that runs on to a later line reads as naming no
-    tools: a loud false failure, never a silent pass."""
+    line item by item (line_tool_values), so a list that runs on to a later line reads as one
+    whose tools cannot be read: a loud false failure, never a silent pass."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(text)
     except (SyntaxError, ValueError):
-        return [(i, m.start(), python_tool_values(line_items(line[m.end():])))
+        return [(i, m.start(), line_tool_values(line[m.end():]))
                 for i, line in enumerate(lines) if not is_comment(line)
                 for m in [PY_LAUNCH.search(line)] if m]
     found = {}

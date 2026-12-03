@@ -500,6 +500,101 @@ says "a shell among its named tools" "$OUT" "broken-shell.py:2: this headless cl
 says "a name in place of the tools" "$OUT" "broken-variable.py:2: this headless claude launch names its tools $UNREAD_MSG"
 says "and no tools named" "$OUT" "broken-bare.py:2: this headless claude launch names no tools"
 
+# --tools takes a list, so every item up to the next option is one of its tools. An item the scan
+# cannot read can name the shell, wherever among them it sits: after a tool it could read as much as
+# in place of one.
+fresh
+printf 'cmd = [%s, "--tools", "Read", tools]\n' "$PYD" > "$FIX/after-name.py"
+printf 'cmd = [%s, "--tools", "Read", more_tools()]\n' "$PYD" > "$FIX/after-call.py"
+printf 'cmd = [%s, "--tools", "Read", *extra]\n' "$PYD" > "$FIX/after-star.py"
+printf 'cmd = [%s, "--tools", "Read", f"{extra}"]\n' "$PYD" > "$FIX/after-fstring.py"
+printf 'cmd = [%s, "--tools", "Read", tools, "--model", model]\n' "$PYD" > "$FIX/after-then-option.py"
+printf 'cmd = [%s, "--tools", "", extra]\n' "$PYD" > "$FIX/after-none.py"
+printf 'cmd = [%s, "--tools=Read", tools]\n' "$PYD" > "$FIX/after-equals.py"
+printf 'cmd = [%s, "--tools=Read", "Bash"]\n' "$PYD" > "$FIX/equals-more.py"
+printf 'cmd = [%s, "--tools", "Read", "--model", model, f"--tools={extra}"]\n' "$PYD" > "$FIX/built-option.py"
+printf 'cmd = [%s, "--tools", "Read", "--model", model, "--tools=" + extra]\n' "$PYD" > "$FIX/joined-option.py"
+run
+check "a python launch with an item the scan cannot read after a tool it can fails the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "a name after a readable tool" "$OUT" "after-name.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a call after one" "$OUT" "after-call.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a starred item after one" "$OUT" "after-star.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "an f-string after one" "$OUT" "after-fstring.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a name after one, with an option after the name" "$OUT" "after-then-option.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a name after no tool at all" "$OUT" "after-none.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a name after --tools=" "$OUT" "after-equals.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a tool named after --tools= is a tool too" "$OUT" "equals-more.py:1: this headless claude launch $MORE_MSG (Bash)"
+says "a second --tools built into an f-string" "$OUT" "built-option.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "and one joined to a name" "$OUT" "joined-option.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "all ten are counted" "$OUT" "10 that can use a tool beyond Read, Grep and Glob"
+
+# The same through a file that will not parse, which is read a line at a time: there the scan also
+# cannot read past the end of the line, so a list still open at it is one it cannot read.
+fresh
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", tools]\n' "$PYD" > "$FIX/broken-after-name.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", more_tools()]\n' "$PYD" > "$FIX/broken-after-call.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", *extra]\n' "$PYD" > "$FIX/broken-after-star.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", f"{extra}"]\n' "$PYD" > "$FIX/broken-after-fstring.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read" + extra]\n' "$PYD" > "$FIX/broken-after-plus.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "", extra]\n' "$PYD" > "$FIX/broken-after-none.py"
+printf 'def broken(:\ncmd = [%s, "--tools=Read", tools]\n' "$PYD" > "$FIX/broken-after-equals.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", "--model", model, f"--tools={extra}"]\n' "$PYD" > "$FIX/broken-built-option.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read",\n       tools]\n' "$PYD" > "$FIX/broken-runs-on.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", "--model", model,\n       "--tools", "Bash"]\n' "$PYD" > "$FIX/broken-second-line.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read",  # the rest (below)\n       tools]\n' "$PYD" > "$FIX/broken-comment.py"
+cat > "$FIX/broken-escape.py" <<'EOF'
+def broken(:
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt, "--tools", "Read", "--model", "a\"]",
+       "--tools", "Bash"]
+EOF
+run
+check "the same launches in a python file that will not parse fail the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "a name after a readable tool, unparsed" "$OUT" "broken-after-name.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a call after one, unparsed" "$OUT" "broken-after-call.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a starred item after one, unparsed" "$OUT" "broken-after-star.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "an f-string after one, unparsed" "$OUT" "broken-after-fstring.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a tool joined to a name, unparsed" "$OUT" "broken-after-plus.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a name after no tool at all, unparsed" "$OUT" "broken-after-none.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a name after --tools=, unparsed" "$OUT" "broken-after-equals.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a second --tools built into an f-string, unparsed" "$OUT" "broken-built-option.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a list whose tools run on to the next line" "$OUT" "broken-runs-on.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "a list still open at the end of the line, which a later line can add --tools to" "$OUT" "broken-second-line.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "and one a comment's bracket only seems to close" "$OUT" "broken-comment.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "or a bracket inside a string with an escaped quote in it" "$OUT" "broken-escape.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "all twelve are counted" "$OUT" "12 that can use a tool beyond Read, Grep and Glob"
+
+# And in shell, where a word after a readable one is lost three ways: a command substitution in
+# backquotes, which ends the command for the scan; a word after a redirection, which is still an
+# argument; and a word after an array the command expands, which follows the array's last one.
+fresh
+printf '%s claude -p --tools Read `cat tools` < p.txt\n' "$D" > "$FIX/backquote.sh"
+printf '%s claude -p --tools Read 2>/dev/null Bash\n' "$D" > "$FIX/redirected.sh"
+printf '%s claude -p --tools Read < p.txt Bash\n' "$D" > "$FIX/redirected-apart.sh"
+printf '%s claude -p --tools Read 2>&1 Bash\n' "$D" > "$FIX/redirected-both.sh"
+printf '%s claude -p --tools Read &>/dev/null Bash\n' "$D" > "$FIX/redirected-all.sh"
+printf '%s claude -p --tools Read <<<"$in" Bash\n' "$D" > "$FIX/here-string.sh"
+printf '%s claude -p --tools Read 2>/dev/null $extra\n' "$D" > "$FIX/redirected-variable.sh"
+printf '%s claude -p --tools Read <(echo Bash)\n' "$D" > "$FIX/process.sh"
+printf 'args=(-p --tools Read)\n%s claude "${args[@]}" Bash\n' "$D" > "$FIX/array-word.sh"
+printf 'args=(-p --tools Read)\n%s claude "${args[@]}" "$prompt"\n' "$D" > "$FIX/array-variable.sh"
+printf 'args=(-p --tools Read)\n[ -n "$m" ] && args+=(--model "$m")\nargs+=(Bash)\n%s claude "${args[@]}"\n' "$D" > "$FIX/array-parts.sh"
+printf 'more=()\n[ -n "$m" ] && more+=(--model "$m")\nmore+=(Bash)\n%s claude -p --tools Read "${more[@]}"\n' "$D" > "$FIX/array-after.sh"
+run
+check "a shell launch with a word the scan cannot read after a tool it can fails the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "a command substitution in backquotes after a tool" "$OUT" "backquote.sh:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a tool named after a redirection" "$OUT" "redirected.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "after one written apart from its file" "$OUT" "redirected-apart.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "after one that joins two streams" "$OUT" "redirected-both.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "after one that sends both streams" "$OUT" "redirected-all.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "after a here string" "$OUT" "here-string.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "a variable after a redirection" "$OUT" "redirected-variable.sh:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a process substitution after a tool" "$OUT" "process.sh:1: this headless claude launch names its tools $UNREAD_MSG"
+says "a tool named after the array that ends in --tools" "$OUT" "array-word.sh:2: this headless claude launch $MORE_MSG (Bash)"
+says "a variable after that array" "$OUT" "array-variable.sh:2: this headless claude launch names its tools $UNREAD_MSG"
+says "an array filled in parts, whose --tools a later part can add to" "$OUT" "array-parts.sh:4: this headless claude launch names its tools $UNREAD_MSG"
+says "and one filled in parts that follows a tool" "$OUT" "array-after.sh:4: this headless claude launch names its tools $UNREAD_MSG"
+says "all twelve are counted" "$OUT" "12 that can use a tool beyond Read, Grep and Glob"
+
 echo "headless claude tools: what it must leave alone"
 
 # No tool at all, or only the three that read, named every way.
@@ -541,6 +636,31 @@ printf "def broken(:\ncmd = ['env', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1', 'DISABLE
 run
 check "a launch in a python file that will not parse passes with no tools, or only the three that read" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 says "and all three launches were counted" "$OUT" "checked 3 headless"
+
+# What the scan cannot read counts against a launch only among its tools: past the next option it
+# is some other option's value, and a redirection or an array written out in one place hides nothing.
+fresh
+printf 'cmd = [%s, "--tools", "Read", "--model", model]\n' "$PYD" > "$FIX/then-option.py"
+printf 'cmd = [%s, "--tools", "", "--model", model, extra]\n' "$PYD" > "$FIX/none-then-option.py"
+printf 'cmd = [%s, "--tools=Read", "--model", model]\n' "$PYD" > "$FIX/equals-then-option.py"
+printf 'cmd = [%s, *more, "--tools", "Read,Grep"]\n' "$PYD" > "$FIX/star-before.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read", "--model", model]\n' "$PYD" > "$FIX/broken-then-option.py"
+printf 'def broken(:\ncmd = (%s, "--tools", "Read")\n' "$PYD" > "$FIX/broken-tuple.py"
+printf 'def broken(:\nrun([%s, "--tools", "Read", "--model", pick(model)], check=True)  # one line (as it must be)\n' "$PYD" > "$FIX/broken-call.py"
+printf '%s claude -p --tools Read 2>/dev/null\n' "$D" > "$FIX/redirected.sh"
+printf '%s claude -p --tools Read,Grep 2>&1 | tee log\n' "$D" > "$FIX/redirected-both.sh"
+printf '%s claude -p --tools Read < p.txt > out.txt 2>> "$log"\n' "$D" > "$FIX/redirected-thrice.sh"
+printf '%s claude -p --tools Read <<<"$in" --model "$m"\n' "$D" > "$FIX/here-string.sh"
+printf 'out=`%s claude -p --tools ""`\n' "$D" > "$FIX/in-backquotes.sh"
+printf 'out="$(%s claude -p --tools Read 2>/dev/null)"\n' "$D" > "$FIX/in-substitution.sh"
+printf '%s claude -p --tools Read --model `cat model` < p.txt\n' "$D" > "$FIX/backquote-later.sh"
+printf 'args=(-p --tools "")\n%s claude "${args[@]}" < p.txt 2>&1\n' "$D" > "$FIX/array-last.sh"
+printf 'more=(--model "$m")\n%s claude -p --tools Read "${more[@]}" < p.txt\n' "$D" > "$FIX/array-after.sh"
+printf 'args=(-p --tools Read --verbose)\n[ -n "$m" ] && args+=(--model "$m")\nargs+=("$prompt")\n%s claude "${args[@]}"\n' "$D" > "$FIX/array-parts.sh"
+run
+check "a launch whose tools are all read passes, whatever follows the next option or a redirection" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+says "and all seventeen launches were counted" "$OUT" "checked 17 headless"
+says "none of them for its tools" "$OUT" "0 that can use a tool beyond Read, Grep and Glob"
 
 echo "headless claude tools: planted in the real launches"
 

@@ -33,7 +33,15 @@ export FAKE_HANG_S="$HANG_S"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER="$DIR/lib/ai-review-run.py"
-WORKDIR="$(cd "$(mktemp -d)" && pwd -P)"
+# The cleanup below removes this folder whole, so it must be one this run made: with no name from
+# mktemp, cd would stay where the suite was started and that folder would be the one removed.
+WORKDIR="$(mktemp -d)" || WORKDIR=""
+if [ -z "$WORKDIR" ] || [ ! -d "$WORKDIR" ]; then
+  echo "FAIL: $(basename "$0"): could not make its work folder (mktemp -d failed), so no case was run and nothing was removed."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+WORKDIR="$(cd "$WORKDIR" && pwd -P)"
 trap 'rm -rf "$WORKDIR"' EXIT
 
 pass=0; fail=0
@@ -179,6 +187,20 @@ b="$(body_of tools-unknown)"
 check "a Claude Code that refuses --tools starts no review" "status=error" "$b"
 check "and the record names the refused option" "refused_option=--tools" "$b"
 is "and the script was not run" "not run" "$(marker)"
+
+# 6. A run of this suite that could not make its work folder runs nothing and deletes nothing:
+#    with no folder of its own, its cleanup would be aimed at the folder it was started in. The
+#    run inside is told it is one, so it never starts another.
+if [ -z "${REVIEW_SUITE_INSIDE:-}" ]; then
+  STARTED_IN="$WORKDIR/started-in"; NO_MKTEMP="$WORKDIR/no-mktemp"
+  mkdir -p "$STARTED_IN" "$NO_MKTEMP"
+  printf 'kept\n' > "$STARTED_IN/kept.txt"
+  printf '#!/bin/sh\nexit 1\n' > "$NO_MKTEMP/mktemp"; chmod +x "$NO_MKTEMP/mktemp"
+  inside="$(cd "$STARTED_IN" && REVIEW_SUITE_INSIDE=1 PATH="$NO_MKTEMP:$PATH" bash "$DIR/$(basename "${BASH_SOURCE[0]}")" 2>&1)"; inside_rc=$?
+  check "a run that could not make its work folder says so" "could not make its work folder" "$inside"
+  is "and fails" "1" "$inside_rc"
+  is "and leaves the folder it was started in as it was" "kept" "$(cat "$STARTED_IN/kept.txt" 2>/dev/null)"
+fi
 
 echo
 echo "passed: $pass, failed: $fail"
