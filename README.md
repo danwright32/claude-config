@@ -10411,7 +10411,11 @@ anybody wrote. Both rules were decided by Dan on 2026-11-01.
 - **What a subagent starts with, by type** (claude-config#3389). `python3 -I tools/builder-load.py
   --since type` gives each agent type's starting load (the first request's input, cache read and
   cache write) as medians, whether the load grows back during a run, and how runs ended, counts
-  only; `--before-days N` measures the days before the builder type was written instead. It needs
+  only, from the first builder run on record; `--before-days N` measures the days before that run
+  instead. It never reads the builder type file's time, which moves whenever the sync rewrites the
+  file (#4017). When a run that could be an earlier builder run is on record, or no run of another
+  type comes before the first builder run, it prints START NOT KNOWN, measures nothing and exits 1,
+  naming the `--since` to pass to measure the runs on record anyway. It needs
   Python 3.11 or newer, and on an older one says so and exits 3 rather than report an empty window.
 - Tests: `hooks/test-context-size-notice.sh`, `tools/test-cache-usage.sh`,
   `tools/test-transcript-shares.sh`, `tools/test-builder-load.sh`.
@@ -14024,7 +14028,6 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
-Its passes need Claude Code 2.1.333 or newer: on an older one none is kept and it says so each time.
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
 `mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
 picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
@@ -14034,8 +14037,12 @@ is told to stop and hand back both versions to the main session, and a subagent 
 on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
 once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
 suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
-The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
-cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
+session that this Claude Code is too old for it to judge changes and which release it needs.
+After that line a claim, cover or exempt call is refused in a few words that point back to it,
+and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
+that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
 rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
 from the top: the chip and up to six rows of the question (the line of labels, then the start
@@ -14056,7 +14063,9 @@ only where nobody can answer: the session start said nobody is at the prompt, or
 says asleep or away (scope modes not loaded reads as home and awake). A release is a pass of
 kind `released` and a `released` line in `decisions.jsonl`, never a pick, and the offer stays
 pending. What is owed is listed to Dan at every session start in that repository until he
-answers, and noted for the morning report while he is asleep. A question that has come due
+answers, and noted for the morning report while he is asleep. A patch whose checkout has no
+GitHub remote is told to him once, then listed as one that never comes due by itself; any
+other failure to ask gh is said each time. A question that has come due
 also holds the turn's end, once per question in a chain of turn ends, where the start said
 somebody is at the prompt and scope modes says neither asleep nor away. The hold hands the
 session the question to ask under a `bigger-is-better-owed:<id>` source, in the mod's own
@@ -14071,7 +14080,9 @@ bigger version came to, for the main session only: `label` (measured, estimated 
 what was promised from the stored offer, shows Dan one line with the two, and where both carry
 a number works out whether the promise was met. A short result, and one it cannot compare, is
 a question it owes him, asked in the mod's own words like the others: ship as is, keep going
-or fall back before the job ships, and keep it, keep going or roll it back after. A hook on
+or fall back before the job ships, and keep it, keep going or roll it back after. Once the job
+has shipped, keeping going and rolling it back are each a new job: the session is told to make
+an offer for it and ask him before its first change, and his answer writes no pass. A hook on
 Bash holds a merge before it runs, only for a command read as merging a pull request and only
 where the store holds a live pass under a bigger pick in the repository the command runs in.
 It holds with no result on record, with a short or uncompared result Dan has not answered,

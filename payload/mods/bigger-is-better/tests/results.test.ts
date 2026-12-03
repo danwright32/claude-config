@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE } from '../hooks/owed.ts'
+import { OWED_SOURCE, readOwed } from '../hooks/owed.ts'
 import { KEEP_DAYS } from '../hooks/passes.ts'
 import { GREW_TEST_BAR, RESULT_FORMAT, RESULT_SCHEMA, readResult, results as resultsFeature } from '../hooks/results.ts'
 import { HUNDRED, TWO, WORDS_ONLY, withPath } from './fixtures.ts'
@@ -104,8 +104,11 @@ const SHIPPED_QUESTION = [
 const SHIPPED_OPTIONS = [
   { label: 'Keep it', description: 'What shipped stays. Nothing more is built for it.' },
   { label: 'Keep going', description: 'A new job: the session offers you the work that closes the gap before its first change.' },
-  { label: 'Roll it back', description: 'The merged change is reverted.' },
+  { label: 'Roll it back', description: 'A new job: the session offers you two versions of the rollback before its first change.' },
 ]
+// What the session is told once Dan chose to roll back, which starts a job and changes nothing itself.
+const ROLL_BACK_TOLD =
+  'Dan chose Roll it back: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
 const SIDE_BY_SIDE_QUESTION = [
   `The guard cannot tell whether the bigger version for ${SHOWN} met what it promised.`,
   'Promised: the report opens without a visible wait.',
@@ -686,9 +689,32 @@ test('a result due after shipping is listed at each session start once its day h
   expect(kept(w)[0]).toMatchObject({ label: 'measured', verdict: 'short', shipped: true })
   expect(w.logs.at(-1)).toContain('Short of what was promised: the session asks you whether to keep it.')
   const told = await chose($, w, handed(r), 'Roll it back')
-  expect(said(told)).toContain('Dan chose Roll it back: revert the merged change, and tell him once it is reverted.')
+  expect(said(told)).toContain(`${ROLL_BACK_TOLD} Recorded on t1.`)
   await again($, w, 's5')
   expect(w.logs.filter(l => l.includes('due after shipping'))).toHaveLength(2)
+})
+
+test('Dan choosing Roll it back is kept on the result and starts a new job with an offer of its own: the session is told to change nothing first, no pass is written, and a change made for it is judged as any other', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 's2')
+  const r = await result($, { ...FORTY, path: `${APP}/README.md` })
+  const passes = JSON.stringify(w.kept('pass:'))
+  const told = await chose($, w, handed(r), 'Roll it back')
+  expect(said(told)).toContain(`${ROLL_BACK_TOLD} Recorded on t1.`)
+  expect(said(told)).not.toMatch(/revert/i)
+  expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'roll-back', session: 's2' } })
+  expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'roll-back', label: 'Roll it back', question: SHIPPED_QUESTION, offer: 'o1' })
+  // The job's own pass ended at its merge, so a change made now has no pass unless his answer wrote one.
+  expect(of(w.events(), 'would-have-held')).toEqual([])
+  await w.call($, 'Edit', { file_path: FILE, old_string: 'a', new_string: 'b' })
+  expect(of(w.events(), 'would-have-held')).toMatchObject([{ subject: SUBJECT, tool: 'Edit', file: 'src/export.ts' }])
+  expect(w.kept('pass:')).toHaveLength(1)
+  expect(JSON.stringify(w.kept('pass:'))).toBe(passes)
+  await again($, w, 's3')
+  expect(kept(w)[0]).toMatchObject({ verdict: 'short', shipped: true, answer: { chose: 'roll-back' } })
 })
 
 test('a bigger pick whose pull request merged with no result is listed at every session start until one is recorded', KIT, async ($, on) => {
@@ -801,6 +827,125 @@ test('a settled result is removed once it is KEEP_DAYS old and no pass names its
   // The met one of a job whose pass still stands is kept: the list of merges with no result reads it.
   expect(kept(w).map(r => r.offer).sort()).toEqual(['o1', 'o7', 'o8'])
   expect(of(w.events(), 'result-removed').map(e => [e.offer, e.verdict, e.keepDays])).toEqual([['o5', 'met', KEEP_DAYS], ['o6', 'short', KEEP_DAYS]])
+})
+
+// ---- Results beside an urgent patch whose checkout has no GitHub remote ----
+
+const PATCH_BRANCH = 'hotfix-signin'
+const GH_NO_REMOTES = 'no git remotes found'
+const DUE_DAY_ENDS = new Date(2026, 11, 10).getTime()
+// The lines as Dan reads them, written out here and never taken from the code under test.
+const RESULT_DUE = `The bigger is better guard has 1 result due after shipping in app: ${SHOWN} (offer o1, due after 2026-12-09, promised the export writes 100 rows a second). Tell the session to measure each and record it with the result tool.`
+const NO_REMOTE_LISTED =
+  'The bigger is better guard cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix after it will never come due by itself. To settle it, tell the session to ask you about it.'
+const NO_REMOTE_ONCE = 'cannot ask GitHub whether the urgent patch for hotfix-signin in app merged'
+/** An urgent patch as the store holds it while it waits on a merge, made an hour before the result came due. */
+const patchWaiting = (main = APP) => ({
+  v: 1, id: 't7', kind: 'urgent', subject: `${main}@${PATCH_BRANCH}`, main, branch: PATCH_BRANCH, lasting: true, shown: `${PATCH_BRANCH} in app`,
+  at: iso(DUE_DAY_ENDS + 1000 - HOUR), session: 's1', headless: false, broken: 'Sign in fails for every agent since the 2 PM deploy.',
+})
+/** The same patch once Dan was told its checkout has no GitHub remote. */
+const patchNoRemote = (main = APP) => ({ ...patchWaiting(main), v: 3, remoteless: { at: iso(DUE_DAY_ENDS + 1000 - HOUR), why: 'no-remote' } })
+/** A result due after shipping whose day has passed, and gh answering for the patch's branch as it does in a checkout with no remote. */
+const resultDue = async ($: T$, w: TW) => {
+  await built($, w)
+  await result($, { label: 'after-ship', basis: 'the nightly export log, once a week of real runs is in', date: '2026-12-09' })
+  await w.clock.advance(DUE_DAY_ENDS - T0 + 1000)
+  w.tctl.lists[PATCH_BRANCH] = GH_NO_REMOTES
+}
+/** A shortfall measured after the job shipped: the question the results feature words is in the store, under t1. */
+const wordedOwed = async ($: T$, w: TW) => {
+  await built($, w)
+  w.tctl.prs['34'] = pr({ state: 'MERGED' })
+  expect(await merge($, w)).toEqual(RAN)
+  await again($, w, 's2')
+  await result($, { ...FORTY, path: `${APP}/README.md` })
+  expect(w.kept('owed:')).toMatchObject([{ v: 2, id: 't1', kind: 'worded' }])
+}
+
+test('a start with a result due and a patch whose checkout has no GitHub remote says the results line first and the no remote line last, each once', KIT, async ($, on) => {
+  const w = await app($, on)
+  await resultDue($, w)
+  w.store['owed:t7'] = patchNoRemote()
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([RESULT_DUE, NO_REMOTE_LISTED])
+})
+
+test('the record of a start with a result due and a patch with no remote counts both', KIT, async ($, on) => {
+  const w = await app($, on)
+  await resultDue($, w)
+  w.store['owed:t7'] = patchNoRemote()
+  await again($, w, 's2')
+  expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ repo: APP, due: 0, waiting: 0, remoteless: 1, resultsDue: 1, resultsUnrecorded: 0, said: true })
+})
+
+test('a patch found to have no remote at the start that also has a result due is said once by the lookup and left out of the list, beside the one results line', KIT, async ($, on) => {
+  const w = await app($, on)
+  await resultDue($, w)
+  w.store['owed:t7'] = patchWaiting()
+  const before = w.logs.length
+  await again($, w, 's2')
+  const lines = w.logs.slice(before)
+  expect(lines).toHaveLength(2)
+  expect(lines.filter(l => l === RESULT_DUE)).toHaveLength(1)
+  expect(lines.filter(l => l.includes(NO_REMOTE_ONCE))).toHaveLength(1)
+  expect(w.kept('owed:')).toMatchObject([{ v: 3, remoteless: { why: 'no-remote' } }])
+  expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ remoteless: 1, resultsDue: 1, said: true })
+})
+
+test('a start with a result due and no urgent question open here says the results line and no line about a remote', KIT, async ($, on) => {
+  const w = await app($, on)
+  await resultDue($, w)
+  let before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([RESULT_DUE])
+  expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ due: 0, waiting: 0, remoteless: 0, resultsDue: 1, said: true })
+  // The one patch with no remote is another repository's: it is no question of this one.
+  w.store['owed:t7'] = patchNoRemote('/w/billing')
+  before = w.logs.length
+  await again($, w, 's3')
+  expect(w.logs.slice(before)).toEqual([RESULT_DUE])
+  expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ due: 0, waiting: 0, remoteless: 0, resultsDue: 1, said: true })
+})
+
+test('a question the results feature worded and a patch with no remote in one store are each read by the reader of their own format, and a start lists both', KIT, async ($, on) => {
+  const w = await app($, on)
+  await wordedOwed($, w)
+  const worded = w.kept('owed:')[0] as Record<string, unknown>
+  const patch = { ...patchNoRemote(), at: iso(T0), remoteless: { at: iso(T0), why: 'no-remote' } }
+  w.store['owed:t7'] = patch
+  expect(readOwed('t1', worded)).toMatchObject({ owed: { v: 2, kind: 'worded', due: { by: 'asked' }, worded: { header: 'Result' } } })
+  expect(readOwed('t7', patch)).toEqual({ owed: patch })
+  // Each under the other's number is judged by that format's reader, which holds no such question.
+  expect(readOwed('t1', { ...worded, v: 3 })).toEqual({ unread: 'its kind is none a question has' })
+  expect(readOwed('t7', { ...patch, v: 2 })).toEqual({ unread: 'it is not a question another feature of the guard worded, the one kind this format holds' })
+  w.tctl.lists[PATCH_BRANCH] = GH_NO_REMOTES
+  const before = w.logs.length
+  await again($, w, 's3')
+  const lines = w.logs.slice(before)
+  expect(lines.filter(l => l.startsWith(`${FAILED}read`))).toEqual([])
+  expect(lines.filter(l => l.includes('has 1 question waiting on you in app'))).toHaveLength(1)
+  expect(lines.filter(l => l.includes('cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app'))).toHaveLength(1)
+  expect(of(w.events(), 'owed-listed').at(-1)).toMatchObject({ due: 1, waiting: 0, remoteless: 1 })
+})
+
+test('a question the results feature worded is never rewritten under the format of a patch with no remote or under format 1, whatever GitHub answers for its checkout', KIT, async ($, on) => {
+  const w = await app($, on)
+  await wordedOwed($, w)
+  const stored = JSON.stringify(w.kept('owed:'))
+  w.tctl.lists[BRANCH] = GH_NO_REMOTES
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
+  await end($, w)
+  expect(JSON.stringify(w.kept('owed:'))).toBe(stored)
+  w.tctl.lists[BRANCH] = []
+  await w.clock.advance(HOUR)
+  await again($, w, 's4')
+  await end($, w)
+  expect(JSON.stringify(w.kept('owed:'))).toBe(stored)
+  expect(of(w.events(), 'owed-remoteless')).toEqual([])
+  expect(of(w.events(), 'owed-remote-found')).toEqual([])
 })
 
 // ---- The hold's hook failing outside its own handling ----

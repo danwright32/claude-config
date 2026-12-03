@@ -35,8 +35,8 @@ import { shownFault } from './mod-kit/shown.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { DIRECTIONS, OFFER_ID, isFields, type Fields, type Promises, type StoredPick, type TwoVersions } from './offer-format-1.ts'
-import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
-import { callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
+import { KINDS_OF_WORK, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
+import { OFFER_FIRST, callFor, owe, questionAt, releasedFrom, withdrawn, type Owed, type Waiting, type Worded } from './owed.ts'
 import { KEEP_DAYS, PASS_PREFIX, SUBAGENT, among, bare, base, clip, isCount, isTime, iso, issueSubject, live, offerFault, oneOf, readPass, refusal, refused, storeRead, storeRemove, storeWrite, strangers, subjectAt, subjectsRead, type Answer, type Pass } from './passes.ts'
 import { DECISIONS, event, failed, headlessOf, logged } from './records.ts'
 import { behind, mergeOf, originOf, type MergeCommand } from './watcher.ts'
@@ -301,9 +301,14 @@ const resultWorded = (r: Result, askedWhat: string | undefined, max: number): Wo
         chose: 'keep-going',
         label: 'Keep going',
         description: 'A new job: the session offers you the work that closes the gap before its first change.',
-        tells: `it is a new job. Work out what closes the gap, make the offer for it with ${OFFER_TOOL} and ask him, before its first change.`,
+        tells: `it is a new job. Work out what closes the gap, ${OFFER_FIRST}.`,
       },
-      { chose: 'roll-back', label: 'Roll it back', description: 'The merged change is reverted.', tells: 'revert the merged change, and tell him once it is reverted.' },
+      {
+        chose: 'roll-back',
+        label: 'Roll it back',
+        description: 'A new job: the session offers you two versions of the rollback before its first change.',
+        tells: `it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, ${OFFER_FIRST}.`,
+      },
     ]
     return short
       ? { about, lines: [`The bigger version for ${r.shown} has shipped and came in short of what it promised.`, ...facts, 'Keep it, keep going, or roll it back?'], header: 'Result', options }

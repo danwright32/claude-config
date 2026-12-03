@@ -184,25 +184,103 @@ absent "no path" "$WORK" "$out"
 absent "no transcript file name" "agent-" "$out"
 absent "no home path" "/Users/" "$out"
 
-# --since type reads the builder type file's time; --before-days measures the days before it.
-TYPEFILE="$WORK/builder.md"; printf 'invented\n' > "$TYPEFILE"
-python3 -c 'import os,sys; os.utime(sys.argv[1], (1792454400, 1792454400))' "$TYPEFILE"
-out="$(run --since type --type-file "$TYPEFILE" --until 2026-10-21T00:00:00)"; rc=$?
-exits "a window from the type file exits 0" 0 "$rc" "$out"
-check "the type file's time is printed in UTC" $'BUILDER_TYPE_WRITTEN\t2026-10-20T00:00:00 UTC' "$out"
-check "the window starts at the type file's time" $'WINDOW\tsince=2026-10-20T00:00:00\tuntil=2026-10-21T00:00:00' "$out"
-check "and measures the same runs" $'in_window_measured=6\tuntyped=1' "$out"
+# --since type starts at the first builder run on record, which no rewrite of the builder type file
+# can move. Each case has its own transcripts folder, and HOME is a folder holding a builder type file
+# whose time is set, so the file the tool would once have read is one the test controls.
+# trun <root> <home> <args>: the tool against that folder with that HOME.
+trun(){ local root="$1" home="$2"; shift 2; HOME="$home" python3 -I "$TOOL" --root "$root" "$@" 2>&1; }
+# typefile <home> <epoch>: a builder type file in that HOME, last written at that time.
+typefile(){ mkdir -p "$1/.claude/agents"; printf 'invented\n' > "$1/.claude/agents/builder.md"
+  python3 -c 'import os,sys; os.utime(sys.argv[1], (int(sys.argv[2]), int(sys.argv[2])))' "$1/.claude/agents/builder.md" "$2"; }
+# trans <root> <name> <timestamp> <cache write> [meta]: one run of one request; no meta, no meta file.
+trans(){ local d="$1/-Users-someone-Apps-claude-config/sesstype0000/subagents"; mkdir -p "$d"
+  a "msg_$2" "$3" 0 0 "$4" > "$d/agent-$2.jsonl"; [ -z "${5:-}" ] || meta "$d/agent-$2.jsonl" "$5"; }
+GP='{"agentType":"general-purpose","finished":true}'; BU='{"agentType":"builder","finished":true}'
 
-out="$(run --since type --type-file "$TYPEFILE" --before-days 1)"; rc=$?
-exits "the window before the type file exits 0" 0 "$rc" "$out"
-check "--before-days moves the window to the days before the type was written" \
-  $'WINDOW\tsince=2026-10-19T00:00:00\tuntil=2026-10-20T00:00:00' "$out"
-check "and measures only the run that started then" $'START\tmedian=111111\tleast=111111\tmost=111111' "$out"
+# A general purpose run, then two builder runs a day apart, then another general purpose run. The type
+# file was rewritten between the two builder runs, after the first.
+T="$WORK/type-told"; H="$WORK/home-late"
+trans "$T" g0 2026-10-18T12:00:00Z 30000 "$GP"
+trans "$T" b0 2026-10-19T12:00:00Z 40000 "$BU"
+trans "$T" b1 2026-10-20T12:00:00Z 50000 "$BU"
+trans "$T" g9 2026-10-20T13:00:00Z 60000 "$GP"
+typefile "$H" 1792454400   # 2026-10-20T00:00:00Z
+out="$(trun "$T" "$H" --since type)"; rc=$?
+exits "a window from the first builder run exits 0" 0 "$rc" "$out"
+check "a type file rewritten after the first builder run does not start the window: the first builder run does" \
+  $'WINDOW\tsince=2026-10-19T12:00:00.000Z\tuntil=9999' "$out"
+check "the first builder run on record is printed in UTC" $'BUILDER_FIRST_RUN\t2026-10-19T12:00:00.000Z UTC' "$out"
+check "both builder runs are measured, the one from before the rewrite included" \
+  $'TYPE\tbuilder\truns=2\tfinished=2' "$out"
+check "and the runs of other types since then" $'in_window_measured=3\tuntyped=0' "$out"
+absent "the type file's time is not printed as a date" "BUILDER_TYPE_WRITTEN" "$out"
+absent "and no path" "$WORK" "$out"
+told="$out"
 
-out="$(run --since type --type-file "$WORK/no-such-builder.md")"; rc=$?
-exits "no builder type file exits 1" 1 "$rc" "$out"
-check "no builder type file is said" "NO BUILDER TYPE" "$out"
-absent "and no window is measured" "WINDOW" "$out"
+# The same transcripts with the type file rewritten later still, and with no type file at all.
+H2="$WORK/home-later"; typefile "$H2" 1793059200   # 2026-10-27T00:00:00Z
+out="$(trun "$T" "$H2" --since type)"
+check "a run with a type file rewritten later still printed a whole report" $'\nEND' "$out"
+check "a run with a type file rewritten later printed a whole report" $'\nEND' "$told"
+if [ -n "$told" ] && [ "$out" = "$told" ]; then pass=$((pass + 1)); else fail=$((fail + 1))
+  echo "FAIL: a later rewrite of the type file changes what --since type measures"; fi
+out="$(trun "$T" "$WORK/home-none" --since type)"
+check "a run with no type file printed a whole report" $'\nEND' "$out"
+if [ -n "$told" ] && [ "$out" = "$told" ]; then pass=$((pass + 1)); else fail=$((fail + 1))
+  echo "FAIL: with no type file --since type measures something else"; fi
+
+out="$(trun "$T" "$H" --since type --before-days 1)"; rc=$?
+exits "the window before the first builder run exits 0" 0 "$rc" "$out"
+check "--before-days measures the days before the first builder run" \
+  $'WINDOW\tsince=2026-10-18T12:00:00.000Z\tuntil=2026-10-19T12:00:00.000Z' "$out"
+check "and measures only the run that started then" $'START\tmedian=30000\tleast=30000\tmost=30000' "$out"
+absent "and no builder run" $'TYPE\tbuilder' "$out"
+
+# No run of another type before the first builder run: builder runs from before it may have been
+# removed with older transcripts, so where they begin cannot be told.
+T="$WORK/type-first"
+trans "$T" b0 2026-10-19T12:00:00Z 40000 "$BU"
+trans "$T" g9 2026-10-20T13:00:00Z 60000 "$GP"
+out="$(trun "$T" "$H" --since type)"; rc=$?
+exits "a start that cannot be told exits 1" 1 "$rc" "$out"
+check "and says why, with the time to pass to measure the runs on record anyway" \
+  "START NOT KNOWN: no run of another type is on record before the first builder run (2026-10-19T12:00:00.000Z UTC)" "$out"
+check "and how" "pass --since 2026-10-19T12:00:00.000Z" "$out"
+absent "and measures no window" "WINDOW" "$out"
+absent "and prints no figure" $'TYPE\t' "$out"
+out="$(trun "$T" "$H" --since type --before-days 1)"; rc=$?
+exits "nor does --before-days measure from it" 1 "$rc" "$out"
+absent "and it measures no window" "WINDOW" "$out"
+
+# A run of another type comes first, but a run before the first builder run has no readable type,
+# and could be an earlier builder run.
+T="$WORK/type-untyped"
+trans "$T" g0 2026-10-18T12:00:00Z 30000 "$GP"
+trans "$T" u0 2026-10-18T18:00:00Z 35000
+trans "$T" b0 2026-10-19T12:00:00Z 40000 "$BU"
+out="$(trun "$T" "$H" --since type)"; rc=$?
+exits "an untyped run before the first builder run exits 1" 1 "$rc" "$out"
+check "and says one run could be an earlier builder run" \
+  "START NOT KNOWN: 1 run whose type or start cannot be read could be a builder run from before the first one on record (2026-10-19T12:00:00.000Z UTC)" "$out"
+absent "and prints no figure" $'TYPE\t' "$out"
+
+# A transcript that cannot be read at all has no start, so it could be an earlier builder run too.
+T="$WORK/type-unreadable"
+trans "$T" g0 2026-10-18T12:00:00Z 30000 "$GP"
+trans "$T" b0 2026-10-19T12:00:00Z 40000 "$BU"
+printf '\xff\xfe not text\n' > "$T/-Users-someone-Apps-claude-config/sesstype0000/subagents/agent-x0.jsonl"
+out="$(trun "$T" "$H" --since type)"; rc=$?
+exits "an unreadable transcript exits 1" 1 "$rc" "$out"
+check "and is counted among the runs that could be earlier builder runs" "START NOT KNOWN: 1 run whose type or start" "$out"
+absent "and no path" "$WORK" "$out"
+
+# No builder run on record at all.
+T="$WORK/type-none"
+trans "$T" g0 2026-10-18T12:00:00Z 30000 "$GP"
+out="$(trun "$T" "$H" --since type)"; rc=$?
+exits "no builder run exits 1" 1 "$rc" "$out"
+check "and says so" "NO BUILDER RUN: no run of type builder is on record" "$out"
+absent "and measures no window" "WINDOW" "$out"
 
 # A transcripts folder named anything at all is read, and its project folders still found.
 E="$WORK/elsewhere/-Users-someone-Apps-claude-config/sessdddd4444/subagents"; mkdir -p "$E"

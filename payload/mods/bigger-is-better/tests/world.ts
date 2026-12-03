@@ -93,6 +93,10 @@ export const HOME = `${'/Users'}/dan`
 export const DIR = `${HOME}/.claude-bigger-is-better`
 export const T0 = Date.UTC(2026, 11, 2, 15, 0, 0)
 export const OFFER_TOOL = 'mcp__bigger-is-better__offer'
+/** The Claude Code a world says it is unless a test says another: one whose store answers with versions. */
+export const RELEASE = '2.1.335'
+/** A Claude Code whose store answers a versioned read with no version. */
+export const OLD_RELEASE = '2.1.328'
 /** What the offer tool's answer says before the call it hands the session. */
 export const HANDED = 'exactly this input: '
 
@@ -160,11 +164,15 @@ export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) =>
     stopBlock?: string
     // The record files failing every read.
     recordsUnread?: boolean
+    // The Claude Code this world says it is: left unset, one whose store answers with versions;
+    // null, one that cannot say which it is.
+    release?: string | null
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
   on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
   on('session.cwd', () => ({ value: '/w/app' }) as never)
+  on('session.version', () => (ctl.release === null ? { deny: 'the release could not be read' } : { value: { version: ctl.release ?? RELEASE } }) as never)
   on('store.get', ($, e) => {
     if (ctl.getFails) return { deny: 'the store could not be read' } as never
     return (ahead.storeGet?.(e) ?? { value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) }) as never
@@ -413,6 +421,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     place?: 'away'
     asleep?: boolean
     scopeFails?: boolean
+    // Only its away member fails, so a test can tell the reading of asleep from the reading of away.
+    awayFails?: boolean
     notes: Record<string, unknown>[]
     // The verdict of is it live's newest card for a pull request, by `owner/name#number`.
     verdicts: Record<string, string>
@@ -420,6 +430,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     lost?: string
     // What gh lists as the pull requests of a branch, by the branch.
     lists: Record<string, Record<string, unknown>[] | string>
+    // The exit code gh fails a list of pull requests with, where it is not 1: 4 is gh not signed in.
+    listExit?: number
+    // git failing to list a checkout's remotes.
+    remotesFail?: boolean
     // The programs mod-kit's write reader does not know: asked about a command of one, it answers a run.
     notKnown?: string[]
     // A write reader that marks no program at all, as a copy of mod-kit without that rule would.
@@ -439,7 +453,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const drawn: Record<string, unknown>[] = []
   // The tool of each call that got past every hook of the mod, in order.
   const reached: string[] = []
-  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
+  // `atVersion` counts the store's versioned reads and its writes and deletes sent on a condition.
+  const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0, atVersion: 0 }
   // What the write reader was asked about a command's program, by that program, and each git status as it was run.
   const reads = { asked: [] as string[], status: [] as string[][] }
   // What the reader answers when asked about one command handed a path: the program no reader
@@ -491,6 +506,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const storeGet = (e: { key: string; isVersioned?: true }) => {
     counts.storeGets += 1
     if (!e.isVersioned) return undefined
+    counts.atVersion += 1
     if (tctl.readFailsAt !== undefined) {
       tctl.readFailsAt -= 1
       if (tctl.readFailsAt === 0) {
@@ -510,6 +526,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       if (store[e.key] !== undefined) versions[e.key] = ver(e.key) + 1
       return undefined
     }
+    counts.atVersion += 1
     if (tctl.writeFailsAt !== undefined) {
       tctl.writeFailsAt -= 1
       if (tctl.writeFailsAt === 0) {
@@ -544,6 +561,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   const storeDelete = (e: { key: string; ifVersion?: number }) => {
     if (e.ifVersion === undefined) return undefined
+    counts.atVersion += 1
     if (tctl.deleteFails) return { deny: 'the store could not remove the entry' }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
@@ -618,11 +636,13 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
         return answer(ok(t.status))
       }
       if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
+      if (argv[argv.length - 1] === 'remote') return tctl.remotesFail ? answer({ exitCode: 128, stdout: '', stderr: 'fatal: unable to read the config file' }) : answer(ok(t.remote === null ? '' : 'origin\n'))
       throw new Error(`unexpected git: ${argv.join(' ')}`)
     }
     if (argv[0] === '__scope') {
       if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })
       if (argv[1] === 'isAsleep') return answer(ok(JSON.stringify(tctl.asleep === true)))
+      if (argv[1] === 'isAway' && tctl.awayFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not say whether Dan is away' })
       if (argv[1] === 'isAway') return answer(ok(JSON.stringify(tctl.place === 'away' || tctl.asleep === true)))
       if (argv[1] === 'sleepNote') {
         if (tctl.asleep === true) tctl.notes.push(JSON.parse(argv[2] as string) as Record<string, unknown>)
@@ -637,7 +657,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'list') {
       counts.gh.push(argv)
       const listed = tctl.lists[argv[argv.indexOf('--head') + 1] as string] ?? []
-      return typeof listed === 'string' ? answer({ exitCode: 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
+      return typeof listed === 'string' ? answer({ exitCode: tctl.listExit ?? 1, stdout: '', stderr: listed }) : answer(ok(JSON.stringify(listed)))
     }
     if (argv[0] === 'gh') {
       counts.gh.push(argv)
