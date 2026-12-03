@@ -394,11 +394,19 @@ check("run with no flag it says how it is run, exit 2", rc == 2 and "--sealed" i
 # which offer, or why it had no such round, and design_file.py --how-far is the one reader of that.
 WARNS = "records no how far to go round"
 rc, out, plain = make("how-far-absent", spec())
-plain_src = open(plain, encoding="utf-8").read() if os.path.isfile(plain) else ""
+_plain_bytes = open(plain, "rb").read() if os.path.isfile(plain) else b""
 check("a design that records no how far to go round and no reason is still written, with a warning saying so",
       rc == 0 and os.path.isfile(plain) and "warning" in out and WARNS in out and '"howFar"' in out, out)
-check("and its page is the page it always was: no how far block, and the same text as any other written without one",
-      'id="how-far"' not in plain_src and plain_src == src, plain_src[:300])
+# The saved page is what make-settled.py at 806b73606, which had no how far round, wrote for this same
+# spec() and these same files. It names no folder, clock or Chrome, so the comparison is exact. A page
+# from this run's own code would not do: a change to every page without a record changes both alike.
+with open(os.path.join(HERE, "settled-before-how-far.html"), "rb") as _fh:
+    BEFORE = _fh.read()
+_now, _saved = _plain_bytes.split(b"\n"), BEFORE.split(b"\n")
+_first = next((i for i, (a, b) in enumerate(zip(_now, _saved)) if a != b), min(len(_now), len(_saved)))
+check("and its page is byte for byte the page written before the how far round, saved in tests/settled-before-how-far.html",
+      _plain_bytes == BEFORE, "%d lines now, %d saved; first that differs, %d:\n  now:   %r\n  saved: %r" % (
+          len(_now), len(_saved), _first + 1, (_now + [b""])[_first][:200], (_saved + [b""])[_first][:200]))
 rc, out, chosen = make("how-far-chosen", spec(howFar={"offer": "o-7f3", "chose": "ambitious"}))
 chosen_src = open(chosen, encoding="utf-8").read() if os.path.isfile(chosen) else ""
 check("a design that records the round is written with no warning", rc == 0 and "warning" not in out and WARNS not in out, out)
