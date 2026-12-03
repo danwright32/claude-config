@@ -1,5 +1,5 @@
 // The passes feature: what a change is about (its subject), the pass a subject carries, and the
-// three tools that write one. The first half is pure: the subject of a checkout, a pass as the
+// tools that write one. The first half is pure: the subject of a checkout, a pass as the
 // store holds it and the reader of each format, the lines Dan is shown, and what each tool refuses.
 // The second half is the store and the tools.
 //
@@ -17,11 +17,10 @@
 // answer never being replaced by one a tool wrote; and swept never throwing.
 
 import type { EngineInterface, On } from 'claude-code'
-import type {} from '../types/index.d.ts'
+import type { BiggerIsBetterSubjects } from '../types/index.d.ts'
 import { GUARD, GUARD_SAID, MOD, type OffersTool } from './feature.ts'
 import { cutOwn } from './mod-kit/hold.ts'
 import { shownFault } from './mod-kit/shown.ts'
-import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-1.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
@@ -306,7 +305,7 @@ export const EXEMPT_TOOL = `mcp__${MOD}__exempt`
 
 const strangers = (input: Record<string, unknown>, schema: { properties: object }, name: string): string[] =>
   Object.keys(input)
-    .filter(k => !(k in schema.properties))
+    .filter(k => !Object.keys(schema.properties).includes(k))
     .map(k => `the ${name} tool has no place for "${clip(k, 40)}"`)
 const offerFault = (v: unknown): string[] => (typeof v === 'string' && OFFER_ID.test(v) ? [] : [`"offer" must be the id of an offer ${OFFER_TOOL} stored`])
 const pathFault = (v: unknown): string[] => (typeof v === 'string' && v.startsWith('/') ? [] : ['"path" must be the absolute path of a file or folder this job is about to change'])
@@ -353,13 +352,13 @@ export const exemptProblem = (input: Record<string, unknown>): string | undefine
 // Everything from here that takes `$` is a function declaration: past an import, the engine follows
 // `$` into a function declaration and into nothing else.
 
-const msg = (err: unknown) => errorText(err, MOD)
 const iso = (ms: number) => new Date(ms).toISOString()
 // The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
 const subjectsRef = { plugin: 'bigger-is-better', key: 'subjects' } as const
 const SUBJECTS_MAX = 50
 
-type Cached = { headAt: string; head: string; subject: Subject }
+// The declared state's own type, so a field kept here and not declared there does not compile.
+type Cached = BiggerIsBetterSubjects[string]
 
 const cachedIn = (kept: unknown): Record<string, Cached> => {
   const out: Record<string, Cached> = {}
@@ -607,9 +606,9 @@ const bytesOf = (v: unknown): number => new TextEncoder().encode(JSON.stringify(
 const lastTouched = (s: Stored): number => Math.max(Date.parse(s.at), Date.parse(s.picked?.at ?? s.at), Date.parse(s.declined?.at ?? s.at))
 
 /**
- * The store's clearing out, at a session start and no more than once in SWEEP_EVERY_MS: an ended
- * pass and a pass its session left behind go once they are KEEP_DAYS old, and then an offer that
- * old which no remaining pass names. The decisions file keeps every offer whole, so nothing is lost
+ * The store's clearing out, at a session start where none has finished within SWEEP_EVERY_MS: an
+ * ended pass and a pass its session left behind go once they are KEEP_DAYS old, and then an offer
+ * that old which no remaining pass names. The decisions file keeps every offer whole, so nothing is lost
  * with the stored copy. What cannot be read is left where it is and counted. Never throws.
  */
 export async function swept($: EngineInterface): Promise<void> {
@@ -619,7 +618,6 @@ export async function swept($: EngineInterface): Promise<void> {
     const now = await $.clock.now()
     const last: unknown = await $.store.get(SWEPT_KEY)
     if (typeof last === 'number' && now >= last && now - last < SWEEP_EVERY_MS) return
-    await $.store.set(SWEPT_KEY, now)
     const old = (at: number) => now - at > KEEP_DAYS * DAY_MS
     const count = { offers: 0, passes: 0, unread: 0, idle: 0, kept: 0, bytes: 0 }
     const named = new Set<string>()
@@ -667,6 +665,8 @@ export async function swept($: EngineInterface): Promise<void> {
       count.kept++
       count.bytes += bytesOf(r.value)
     }
+    // Written once the store has been gone through, so a sweep that failed runs again at the next start.
+    await $.store.set(SWEPT_KEY, now)
     count.idle = idle.length
     await event($, 'swept', { ...count, keepDays: KEEP_DAYS })
     if (idle.length) await event($, 'pass-idle', { count: idle.length, days: PASS_IDLE_DAYS_TEST_BAR, subjects: idle.slice(0, 20) })
@@ -708,13 +708,14 @@ async function pickedHere($: EngineInterface, id: string, tool: string): Promise
   return { stored: s, picked: s.picked.picked }
 }
 
-// The subject a tool's path stands in, or the answer that refuses it.
-async function placed($: EngineInterface, path: string, tool: string): Promise<{ subject: Subject } | Answer> {
+// The subject a tool's path stands in, or the answer that refuses it. A refusal is logged under
+// the tool's own name, and `called` is the word Dan reads for what the tool records.
+async function placed($: EngineInterface, path: string, tool: string, called: string = tool): Promise<{ subject: Subject } | Answer> {
   let subject: Subject | null
   try {
     subject = await subjectAt($, path)
   } catch (err) {
-    return { deny: `${await failed($, `read which branch this ${tool} is for`, 'nothing was recorded', err)} Send it again, and if it fails again tell Dan.` }
+    return { deny: `${await failed($, `read which branch this ${called} is for`, 'nothing was recorded', err)} Send it again, and if it fails again tell Dan.` }
   }
   if (subject === null) return refused($, tool, 'no-checkout', `${clip(path)} is in no git checkout. The guard judges only changes inside one, so there is nothing to record a pass for.`)
   return { subject }
@@ -834,7 +835,7 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
   if (problem !== undefined) return refused($, 'exempt', 'input', problem)
   const reason = input.reason as ExemptReason
   const why = (input.why as string).trim()
-  const at = await placed($, input.path as string, 'exemption')
+  const at = await placed($, input.path as string, 'exempt', 'exemption')
   if (!('subject' in at)) return at
   const { subject } = at
   const now = await $.clock.now()

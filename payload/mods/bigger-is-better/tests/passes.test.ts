@@ -433,3 +433,42 @@ test('R13: a sweep that cannot read the store says so and removes nothing', KIT,
   expect(w.logs.filter(l => l.startsWith(`${FAILED}clear out`))).toHaveLength(1)
   expect(Object.keys(w.store)).toContain('offer:o1')
 })
+
+test('R13: a sweep that fails part way runs again at the next start the same day', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  await w.clock.advance((KEEP_DAYS + 2) * DAY)
+  w.tctl.noVersions = true
+  await start($, w)
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}clear out`))).toHaveLength(1)
+  expect(Object.keys(w.store)).toContain('offer:o1')
+  w.tctl.noVersions = false
+  await start($, w)
+  expect(Object.keys(w.store)).not.toContain('offer:o1')
+  expect(sweepLine(w)).toHaveLength(1)
+  await start($, w)
+  expect(sweepLine(w)).toHaveLength(1)
+})
+
+test('a field named as a part every object has is refused like any other the tool has no place for', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  for (const [name, input] of [
+    [CLAIM, { offer: 'o1', path: FILE }],
+    [COVER, { offer: 'o1', issues: [12], path: APP }],
+    [EXEMPT, SMALL],
+  ] as const) {
+    const r = await tool($, name, { ...input, constructor: 'x' })
+    expect(r.deny).toContain('has no place for "constructor"')
+  }
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs).toEqual([])
+})
+
+test('every refusal of the exempt tool is logged under one kind, a path in no checkout among them', KIT, async ($, on) => {
+  const w = await app($, on)
+  const r = await tool($, EXEMPT, { ...SMALL, path: '/tmp/notes.txt' })
+  expect(r.deny).toContain('is in no git checkout')
+  await tool($, EXEMPT, { ...SMALL, reason: 'urgent patch' })
+  expect(w.events().map(l => l.kind).filter(k => String(k).endsWith('-refused'))).toEqual(['exempt-refused', 'exempt-refused'])
+})

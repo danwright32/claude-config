@@ -6,10 +6,11 @@ export type BiggerIsBetterHeadless = boolean | null
 /**
  * The subject of each checkout this session read, by the checkout's root, with where its HEAD is and
  * what HEAD held when git was asked: the branch is read again only once HEAD holds something else.
+ * `git` is the folder git keeps that checkout's HEAD in.
  */
 export type BiggerIsBetterSubjects = Record<
   string,
-  { headAt: string; head: string; subject: { key: string; root: string; main: string; branch: string | null; issues: number[]; lasting: boolean; shown: string } }
+  { headAt: string; head: string; subject: { key: string; root: string; main: string; branch: string | null; issues: number[]; lasting: boolean; shown: string; git: string } }
 >
 /**
  * What the watcher has logged this session, so a line is written once: the would have held lines

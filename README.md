@@ -13911,7 +13911,7 @@ that is not is asked again, and nothing is built on it. Picker manners writes th
 an issue it names only when the issue is in the repository the session is working in, and says
 which issues it left off; every other picker is written as before.
 Since #4179 a change is made under a pass, one a subject: a branch of a repository, one issue of
-it, or a checkout on no branch, read from git once for a checkout and its HEAD. Three more tools
+it, or a checkout on no branch, read from git once for a checkout and its HEAD. More tools
 write one, for the main session only. `mcp__bigger-is-better__claim` binds an offer Dan picked a
 version on, in this session, to the branch about to change. `mcp__bigger-is-better__cover` names
 the phase issues of a milestone built under one pick. `mcp__bigger-is-better__exempt` takes its
@@ -13927,9 +13927,9 @@ after a git command or a program whose writes no word names and logs tracked cha
 pass, and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing;
 #4185 turns the refusal on. It does not see a script handed no argument or a new file a script
 makes (`docs/mods-design.md`, "Passes and the watcher"). At a session start, once a day, the
-mod removes ended passes, passes their session left behind and offers no pass names, each 14
-days old, so the store stays under the 4 MiB Claude Code allows; `decisions.jsonl` keeps every
-offer whole. The records are kept in
+mod removes ended passes, passes their session left behind and offers no pass names, each
+`KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;
+`decisions.jsonl` keeps every offer whole. The records are kept in
 `~/.claude-bigger-is-better/` (`CLAUDE_BIGGER_IS_BETTER_DIR` moves all three files, and a value
 that is not an absolute path is refused, never resolved): `decisions.jsonl`, never rotated;
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside

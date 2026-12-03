@@ -4,12 +4,12 @@
 //
 // What is judged is a call that by its shape can write a file: any tool but a known reader whose
 // input names a path, and a command, by the files mod-kit reads its words as writing. A file is
-// judged when it is in a git checkout, git does not ignore it, and it is not a working file under
-// the checkout's own .claude folder. After a git command that can change the working tree, or a
-// command mod-kit reads as running a program whose writes no word names (an inline program, or a
-// script or tool handed an argument), git status is read and the tracked changes not already
-// judged are judged from it. A script handed no argument is read by mod-kit as running nothing, so
-// what it changes is not seen here.
+// judged when it is in a git checkout, git does not ignore it, and it is neither a working file
+// under the checkout's own .claude folder nor in the folder git keeps that checkout's HEAD in.
+// After a git command that can change the working tree, or a command mod-kit reads as running a
+// program whose writes no word names (an inline program, or a script or tool handed an argument),
+// git status is read and the tracked changes not already judged are judged from it. A script
+// handed no argument is read by mod-kit as running nothing, so what it changes is not seen here.
 //
 // The lines it writes: `would-have-held` (a change with no pass, a pass that ended, or a file a
 // docs exemption does not cover), once a session for a subject, a reason and a tool;
@@ -18,7 +18,7 @@
 // could not judge, which is the guard's own failure and is also said to Dan, every time.
 
 import type { EngineInterface, On } from 'claude-code'
-import type {} from '../types/index.d.ts'
+import type { BiggerIsBetterWatch } from '../types/index.d.ts'
 import { MOD, type OffersTool } from './feature.ts'
 import { askAnyAccount } from './mod-kit/ghaccounts.ts'
 import { watchesOnly } from './mod-kit/hold.ts'
@@ -36,7 +36,7 @@ const OWN_TOOLS = `mcp__${MOD}__`
 
 /** The files a tool's input names: each text, or list of texts, under a top level key ending in `path` or `paths`. */
 export const pathsOf = (input: Record<string, unknown>): string[] =>
-  Object.entries(input).flatMap(([k, v]) => (!/paths?$/i.test(k) ? [] :typeof v === 'string' && v ? [v] : Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string' && p.length > 0) : []))
+  Object.entries(input).flatMap(([k, v]) => (!/paths?$/i.test(k) ? [] : typeof v === 'string' && v ? [v] : Array.isArray(v) ? v.filter((p): p is string => typeof p === 'string' && p.length > 0) : []))
 
 /** The git subcommands that leave the working tree as it was, after which git status is not read. */
 export const GIT_READS: ReadonlySet<string> = new Set([
@@ -63,8 +63,9 @@ const FILES_LOGGED = 5
 
 // ---- What the watcher keeps for its session ----
 
-type Waiting = { root: string; args: string[]; pr: string; next: number; until: number }
-type Watch = { held: string[]; seen: Record<string, string[]>; waiting: Waiting[] }
+// The declared state's own types, so a field kept here and not declared there does not compile.
+type Watch = BiggerIsBetterWatch
+type Waiting = Watch['waiting'][number]
 
 // The engine lists what a module keeps from the words of its reference, so the plugin is spelled out here.
 const watchRef = { plugin: 'bigger-is-better', key: 'watch' } as const

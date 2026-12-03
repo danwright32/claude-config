@@ -312,7 +312,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   const tctl: {
     // The session the calls come from, where it is not the world's own.
     session?: string
-    // mod-kit's readers failing, by name (workingTree, branch, writes, pipeline, git, gh, repo).
+    // mod-kit's readers failing, by name.
     kitFails: string[]
     // A branch git cannot read, by checkout.
     unreadable: string[]

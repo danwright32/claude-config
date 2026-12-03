@@ -27,7 +27,6 @@ const claimed = async ($: T$, w: TW, id = 'o1') => {
 const lines = (w: TW, kind: string) => w.events().filter(l => l.kind === kind)
 const held = (w: TW) => lines(w, 'would-have-held')
 const edit = (w: TW, $: T$, file = FILE, extra: object = {}) => w.call($, 'Edit', { file_path: file, old_string: 'a', new_string: 'b' }, extra)
-const writes = (...paths: string[]) => ({ files: paths.map(path => ({ word: path, path })), changes: [], unnamed: [] })
 
 test('a first change with no pass logs one would have held line, and the call still runs', KIT, async ($, on) => {
   const w = await app($, on)

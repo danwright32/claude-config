@@ -8108,10 +8108,10 @@ landed in the folder the variable named, with none made under the session's home
 ### Passes and the watcher (#4179), built 2026-12-02
 
 The second built part: `hooks/passes.ts` (what a change is about, the pass it is made under, and
-the three tools that write one) and `hooks/watcher.ts` (what the guard would have held, written
+the tools that write one) and `hooks/watcher.ts` (what the guard would have held, written
 down once a call has returned). It refuses no call that is not one of the mod's own tools. The
-refusal at the first change is turned on by #4185, and the four numbers named as test bars below
-are measured and set by #4186.
+refusal at the first change is turned on by #4185, and the numbers named as test bars below are
+measured and set by #4186.
 
 - **The subject of a change** is a branch of a repository (`<main working tree>@<branch>`), one
   issue of it (`issue:<main working tree>#<number>`), or a checkout on no branch
@@ -8128,14 +8128,14 @@ are measured and set by #4186.
   past its session on a branch that names an issue and is not the default one, and on an issue.
   Every other pass (the default branch, a branch naming no issue, a checkout on no branch) is
   kept under the SHA-256 of its subject and its session together, so another session's lookup
-  never finds it: that is how such a pass ends with its session. Its kinds are `claimed`,
-  `exempt`, `released`, `pairing` and `predates-guard`. This part writes the first two. The other
-  three have a reader and no writer yet; each comes with the phase that needs it.
+  never finds it: that is how such a pass ends with its session. Its kinds are `PASS_KINDS`. This
+  part writes `claimed` and `exempt`. The others have a reader and no writer yet; each comes
+  with the phase that needs it.
 - **A pass names the format that wrote it** (`v`, `PASS_FORMAT`, 1) and `readPass` hands it to
   that format's reader, which takes it field by field and gives the reason where one does not
   read. A pass naming another format, or one stored under a subject it does not name, is the
   guard's own failure and no verdict.
-- **Three tools, main session only**, each registered so a session sees it without a search:
+- **The tools, main session only**, each registered so a session sees it without a search:
   `claim` (an offer's id and a path) binds an offer Dan picked a version on, in this session, to
   the subject the path stands in. An offer still pending, one he closed with no pick, and one
   answered in another session bind nothing, each refused in words of its own with a
@@ -8143,19 +8143,19 @@ are measured and set by #4186.
   issue, so a branch that names one of them is built under the one pick; when a write fails part
   way the passes already written are taken back. `exempt` takes its reason before the kind of
   work, then a few words of the session's own, then the two labels from the offer's lists and
-  the path. A subagent's call of any of the three is refused.
-- **The mod draws both lines itself**, through `$.ui.log`, after the pass is kept and read back:
+  the path. A subagent's call of any of them is refused.
+- **The mod draws each line itself**, through `$.ui.log`, after the pass is kept and read back:
   "Building under your pick, the bigger version (chosen just now): <what>. For <branch> in
   <repository>, offer <id>." and "No bigger version offered: <reason> (<the session's words>).
   For <branch> in <repository>.", each ending "This session only." where the pass does not last.
   What the mod cannot know is whether the line reached the screen: `$.ui.log` gives nothing
   back, and a line a hook beneath refuses is dropped without a throw (seen in the test engine,
   which reports "$.ui.log dropped"). So the pass stands on the write, and #4185 proves the line on
-  a real screen. The live run below shows both lines drawn on Claude Code 2.1.335.
+  a real screen. The live run below shows each line drawn on Claude Code 2.1.335.
 - **His answer outranks a tool's, and writes are versioned.** A pass carries who it is from,
   `dan` for a claim and `tool` for an exemption. `keepPass` reads the pass with the store's
   version, refuses to put a tool's pass over a live one from Dan, writes on the condition that
-  the version has not moved, tries three times, and reads the write back. A claim replaces an
+  the version has not moved, tries `TRIES` times, and reads the write back. A claim replaces an
   exemption. Where a subject has a pass of its own and one through an issue it names, `passFor`
   takes a claim before an exemption.
 - **The store's versioned calls are newer than the pinned type files.** Claude Code 2.1.335
@@ -8170,8 +8170,8 @@ are measured and set by #4186.
   branch's pass ends and so does the pass of each issue the pull request closes and each issue
   its branch names where this session read that branch. Still open: it is asked again at a later
   command, no sooner than a minute on, for a day. The session's end, for a pass that does not
-  last. And days without use, which for now only writes a `pass-idle` line at 14 days
-  (`PASS_IDLE_DAYS_TEST_BAR`) and ends nothing until #4186 sets the number.
+  last. And days without use, which for now only writes a `pass-idle` line once a lasting pass
+  has gone `PASS_IDLE_DAYS_TEST_BAR` days unused, and ends nothing until #4186 sets the number.
 - **What the merge reading does not see.** A merge made anywhere but a command of this session
   (the web page, another session, a merge queue finishing more than a day later, `gh api`). A
   pull request in a repository that is not the checkout's origin, which writes `merge-unread`.
@@ -8209,20 +8209,23 @@ are measured and set by #4186.
   only reads it, and is not in the watcher's list of readers, is logged as a write. Closing
   the first two means reading git status after every command, or mod-kit reporting every
   script it sees run; neither is built here.
-- **What ends a stored offer, so the store cannot fill.** At a session start, no more than once
-  a day and only when the store holds an offer or a pass, `swept` removes a pass 14 days after
-  it ended, a pass that does not last 14 days after its last use, and then an offer last touched
-  more than 14 days ago that no remaining pass names (`KEEP_DAYS`). Nothing is lost with the
-  stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a `swept` line with
-  what it removed, what it kept and the bytes kept. Measured with the tests' fixtures: a stored
+- **What ends a stored offer, so the store cannot fill.** At a session start, when the store
+  holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
+  `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
+  and then an offer last touched longer ago than that which no remaining pass names. The number
+  of days is spelled in `KEEP_DAYS` and nowhere else. The day's marker is written once the store
+  has been gone through, so a sweep that fails part way runs again at the next start. Nothing is
+  lost with the stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a
+  `swept` line with what it removed, what it kept, the bytes kept and the days it keeps.
+  Measured with the tests' fixtures: a stored
   offer of two versions, answered, is 1,136 bytes with its key; a claimed pass is about 360
   bytes with a short path and about 450 with a real one; a small edit exemption that crossed its
-  bar is 680. At 40 offers a day the store levels off at 0.9 to 1.7 MB, and at 20 a day at half
-  that, against the 4 MiB Claude Code allows. What still grows is a lasting pass whose merge the
+  bar is 680. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
+  MB, and at 20 a day at half that, against the 4 MiB Claude Code allows. What still grows is a lasting pass whose merge the
   mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860
   to 2,190 of them, which at 5 a day is 6 to 14 months (5 a day is a guess; no rate is
-  measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line. The 14
-  days is this part's own number, chosen so the store cannot fill; Dan has not picked it.
+  measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line.
+  `KEEP_DAYS` is this part's own number, chosen so the store cannot fill; Dan has not picked it.
 
 ### How a later part is added
 
