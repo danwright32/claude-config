@@ -9,7 +9,7 @@ import { reasonOf, standInCore } from './core.ts'
 // did not, so the stand-in raises it only for a call the kit has not already checked: never twice,
 // never not at all.
 
-// A guard that judges every Bash call, reporting each judgement as a log line (an inline plugin
+// A guard that judges every Bash call, reporting each judgment as a log line (an inline plugin
 // cannot reach this file's variables), and refuses `refuse me`.
 const guard: { name: string; register: Register } = {
   name: 'core-guard',
@@ -23,8 +23,8 @@ const guard: { name: string; register: Register } = {
   },
 }
 const withGuard = { plugins: [guard] }
-// Every judgement the guard makes, in turn.
-const judgements = (on: On) => {
+// Every judgment the guard makes, in turn.
+const judgments = (on: On) => {
   const judged: string[] = []
   on('ui.log', ($, e) => {
     if (e.text.startsWith('JUDGED ')) judged.push(e.text.slice(7))
@@ -34,7 +34,7 @@ const judgements = (on: On) => {
 }
 
 test('a call is judged once, runs when allowed, and is refused with the guard reason when not', withGuard, async ($, on) => {
-  const judged = judgements(on)
+  const judged = judgments(on)
   const ran: string[] = []
   const core = standInCore($, on)
   on('tool.call', async ($$, e) => {
@@ -51,7 +51,7 @@ test('a call is judged once, runs when allowed, and is refused with the guard re
 })
 
 test('a call the kit never checked, as on a build whose kit does not, is checked by the stand-in', withGuard, async ($, on) => {
-  const judged = judgements(on)
+  const judged = judgments(on)
   const core = standInCore($, on)
   // Handed straight to the stand-in, as a tool.call hook is on such a build: no check came first.
   const allowed = await core({ tool: 'Bash', command: 'ls', tool_use_id: 'u1' })
@@ -62,7 +62,7 @@ test('a call the kit never checked, as on a build whose kit does not, is checked
 })
 
 test("a test's own check, which names no call, is never taken for the kit checking a call", withGuard, async ($, on) => {
-  const judged = judgements(on)
+  const judged = judgments(on)
   const core = standInCore($, on)
   await $.tool.check({ tool: 'Bash', input: { command: 'ls' } } as never)
   await core({ tool: 'Bash', command: 'ls' })
@@ -70,7 +70,7 @@ test("a test's own check, which names no call, is never taken for the kit checki
 })
 
 test('the rules beneath every plugin can refuse, and a refused call is not taken as checked', withGuard, async ($, on) => {
-  const judged = judgements(on)
+  const judged = judgments(on)
   let refuse = true
   const core = standInCore($, on, () => (refuse ? { decision: 'deny', reason: 'Blocked by a settings hook.' } : { decision: 'allow' }))
   const ran: string[] = []
