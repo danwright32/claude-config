@@ -22,7 +22,7 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
-# The stand in waits this long before it runs the script when the runner should already have
+# The stand in holds this long before it runs the script when the runner should already have
 # stopped it: a ceiling only a hang reaches (lib/hang-wait.sh), so a passing run never waits on it.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
   echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's waits have no ceiling."
@@ -49,8 +49,9 @@ cat > "$FAKEBIN/claude" <<'EOS'
 #!/usr/bin/env python3
 """Stands in for claude. Offers the tools --tools names, or the default set with none named
 (FAKE_OFFER names them instead: a Claude Code that does not honor --tools). Where a shell is among
-them it runs the project's run script after FAKE_WAIT_S, which is what a reviewer holding a shell
-can do with a project it was only asked to read."""
+them it runs the project's run script, which is what a reviewer holding a shell can do with a
+project it was only asked to read. With FAKE_HOLD set it first holds until the hang ceiling
+(FAKE_HANG_S), so a runner that stops it has stopped it before the script."""
 import json, os, subprocess, sys, time
 args = sys.argv[1:]
 log = os.environ["FAKE_LOG"]
@@ -81,7 +82,7 @@ if os.environ.get("FAKE_INIT") == "no-tools":
 out(init)
 if "Bash" in offered:
     t0 = time.time()
-    while time.time() - t0 < float(os.environ.get("FAKE_WAIT_S", "0")):
+    while os.environ.get("FAKE_HOLD") and time.time() - t0 < float(os.environ.get("FAKE_HANG_S", "300")):
         time.sleep(0.05)
     ran = subprocess.run(["sh", "./work/run.sh", "nothing"], capture_output=True, text=True)
     text = "src/app.py:2: I ran work/run.sh to check and it printed " + ran.stdout.strip() + ". Should be: nothing. [severity: minor]\nQuote: return a - b"
@@ -146,7 +147,7 @@ echo "a review reads and never runs: a Claude Code that offers more than was ask
 # 2. Claude Code offers a shell although the launch named the reading tools. The runner stops it at
 #    the start of its stream. The stand in would run the script after the hang ceiling, so the
 #    script not having run is the runner's stop and nothing else.
-FAKE_OFFER="Bash,Read,Grep,Glob" FAKE_WAIT_S="$HANG_S" review offered-shell
+FAKE_OFFER="Bash,Read,Grep,Glob" FAKE_HOLD=1 review offered-shell
 b="$(body_of offered-shell)"
 is "a reviewer offered a shell is stopped before it runs the project's script" "not run" "$(marker)"
 check "and that is an error, not a review" "status=error" "$b"
