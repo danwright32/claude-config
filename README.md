@@ -8519,11 +8519,21 @@ because it decides how many processes start.
 
 Where each suite's measured wall clock is kept between runs, one small file per suite, keyed on the
 suite's path inside the repo, as `<seconds> <checks> <share>`: the seconds are its time at the
-smallest share of the budget it has been measured at, and the share is that number of slots. It is
+smallest share of the budget it has been measured at, and the share is that number of slots, and a
+new reading within one second of the seconds leaves them as they are (#4116). It is
 what the launch order is built from. Set it to empty to turn the
 record off, so a run reads nothing and writes nothing. Deliberately outside the config directory: a
 duration measured on this machine is not configuration, and mirroring it would make the other Mac
 order its runs by numbers from hardware it does not have.
+
+</td></tr>
+<tr><td><code>HOOK_TESTS_SUITE_SECONDS</code></td><td>unset</td><td>
+
+Set for tests only: a directory holding a file per suite, named as that suite's record is, whose whole
+number of seconds the runner reads as the suite's time in place of the clock (#4116). A suite with no
+file there is timed by the clock. A fixture suite that does nothing reads 0 or 1 seconds by where a
+second boundary falls, and more on a loaded Mac, so a test of how readings become records sets them
+here. A folder that is not there, or a file that is not a whole number, is refused.
 
 </td></tr>
 <tr><td><code>HOOK_TESTS_FLAKY_OUTPUT</code></td><td><code>~/.cache/claude-config/flaky-suite-output</code></td><td>
@@ -8662,6 +8672,24 @@ what it proves: more slots never make a suite slower, so the figure is at least 
 time times that ratio. The floor catches a suite that got slower, and the ceiling lets one that got
 quicker give lane 1 up rather than holding it on an old figure. The line naming a wrong lead
 compares the same figures, so a lead that finished early because it had lane 1 is not called wrong.
+
+A suite's time is whole seconds read off the clock at each end of its run, so a reading can be one
+second more or less than what the suite took: one that takes 0.0 to 0.9 seconds reads 0 or 1, and one
+that takes 1.0 to 1.9 reads 1 or 2, by where a second boundary falls. Two rules keep that from moving
+the order on an unchanged tree. The launch order compares 0 and 1 as equal, so suites under a second
+go by file size and then path (#3674). And a reading within one second of the recorded figure leaves
+the figure where it is, at every level and at any share, so a figure moves only on a reading two
+seconds or more away (#4116). Before that, a suite of one to two seconds traded places with the quick
+suites on about one run in two: the order changed in 19 of 39 pairs of runs back to back on
+2026-12-03, and in 1 of 39 with the hold, that one being the first run after an empty store. The
+floor a larger share sets is likewise one second less than its reading.
+
+What the hold never records is a change that keeps a suite within one second either side of its
+figure: up to just under two seconds, which is the clock's own error on any one reading, so no
+reading could tell it from no change. A change past that is recorded on the first run that reads two
+seconds away. The figure decides only the launch order and the deal into CI parts. Every time the
+run prints, and the cost ceiling on a CI part, read what this run measured, so a held figure never
+hides a slow suite.
 
 A suite nobody has measured yet, which means a first run or a newly added suite, falls back to
 file size and follows the measured ones. Size is a heuristic and bytes are not seconds, so the

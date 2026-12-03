@@ -48,6 +48,9 @@
 #   HOOK_TESTS_DEADLINE_RESERVE    seconds before that deadline every recheck must end (default 120)
 #   HOOK_TESTS_NOW            the epoch second that deadline is read against, set for tests (#1937);
 #                             unset, the real clock
+#   HOOK_TESTS_SUITE_SECONDS  a directory, set for tests (#4116): a suite with a file there, named as its
+#                             record is, has that file's whole number of seconds read as its time in
+#                             place of the clock; every other suite is timed by the clock
 #   HOOK_TESTS_JOB_STARTED    the epoch second the CI job started, recorded by the workflow's first step
 #   HOOK_TESTS_JOBS           how many suites run at once
 #   HOOK_TESTS_BUDGET         processes this whole run may have in flight (default: the cores up
@@ -265,6 +268,26 @@ case "${HOOK_TESTS_NOW:-}" in
     exit 1 ;;
 esac
 run_now() { if [ -n "${HOOK_TESTS_NOW:-}" ]; then printf '%s\n' "$HOOK_TESTS_NOW"; else date +%s; fi; }
+
+# The same seam for a suite's own time (claude-config#4116): a test of how readings become records
+# and launch order sets each reading, because a fixture suite that does nothing reads 0 or 1 by where
+# a second boundary falls, and more on a loaded machine (L290). Checked whole before anything runs,
+# so a reading nobody can read is refused here rather than replaced by the clock unseen (L50).
+if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
+  if [ ! -d "$HOOK_TESTS_SUITE_SECONDS" ]; then
+    echo "run-all-tests: HOOK_TESTS_SUITE_SECONDS='$HOOK_TESTS_SUITE_SECONDS' is not a directory. Refusing rather than timing every suite by the clock instead." >&2
+    exit 1
+  fi
+  for _ss_f in "$HOOK_TESTS_SUITE_SECONDS"/*; do
+    [ -f "$_ss_f" ] || continue
+    _ss_v=""; IFS= read -r _ss_v < "$_ss_f" || true
+    case "$_ss_v" in
+      ''|*[!0-9]*)
+        echo "run-all-tests: $_ss_f in HOOK_TESTS_SUITE_SECONDS holds '$_ss_v', not a whole number of seconds. Refusing rather than timing that suite by the clock instead." >&2
+        exit 1 ;;
+    esac
+  done
+fi
 
 # How many suites run at once (claude-config#125). Since #120 this reads every directory in the
 # repo, which was 37 suites and about five minutes run one after another when #125 was written,
@@ -685,31 +708,59 @@ suite_record(){   # suite_record <suite path> -> sets _rec_sec, _rec_checks and 
 # The figure a suite is ranked by after a run, from what its record held and what this run
 # measured (claude-config#3388). Prints `<seconds> <share>`.
 #
+# A measurement is whole seconds read off the clock at each end of the suite's run, so a reading of
+# R says only that the suite took more than R - 1 seconds and less than R + 1 (claude-config#4116).
+# A suite taking 1.0 to 1.9 seconds reads 1 or 2 by where a second boundary falls, and one at 0.0 to
+# 0.9 reads 0 or 1. Every bound below uses the reading as that range and nothing finer.
+#
 # A measurement at a share no larger than the figure's replaces it, as does any measurement when
 # there is no figure or nothing says what share the figure was measured at: it is the closer
 # description of what the suite costs in an ordinary lane, which is the question the launch order
-# asks (which suite becomes the tail of the run if it does NOT get lane 1).
+# asks (which suite becomes the tail of the run if it does NOT get lane 1). Except that a reading
+# within one second of the figure leaves the seconds alone, and only takes the smaller share: such a
+# reading is the same time read off a whole second clock, and replacing the figure with it moved a
+# suite of one to two seconds across the quick suites on about one run in two (19 and 20 of 39 pairs
+# of runs back to back, in two measurements for #4116). So a figure moves only on a reading two
+# seconds or more away from it.
 #
 # A measurement at a LARGER share cannot replace it, because it describes a suite given more of the
 # machine. It is still evidence, within two bounds that need no model of how a suite divides its
-# work. More slots never make a suite slower, so the figure is at least what was just measured; and
-# s slots cannot make it more than s/r times quicker than r slots, so the figure is at most the new
-# seconds times new share over the figure's share. The measurement is whole seconds rounded down, so
-# the ceiling uses one second more than it read. The floor raises a suite that got slower; the
+# work. More slots never make a suite slower, so the figure is at least what the suite was just
+# measured to take, which is more than one second less than it read; and s slots cannot make it more
+# than s/r times quicker than r slots, so the figure is at most the new seconds times new share over
+# the figure's share, from one second more than it read. The floor raises a suite that got slower; the
 # ceiling brings down a suite that got quicker while lane 1 kept it from being measured anywhere
-# else, which would otherwise keep lane 1 for good on a figure from before it changed.
+# else, which would otherwise keep lane 1 for good on a figure from before it changed. Within one
+# second of the figure neither bound can move it, the same hold as above.
+#
+# What this never records: a suite whose time stays within one second either side of its figure,
+# so a change of up to just under two seconds (from one second below the figure to one second above
+# it) can stand unrecorded for good. That is the clock's own error on every reading, so no reading
+# could tell it from no change. A change past that is recorded on the first run that reads two
+# seconds away, and once the time is two seconds past the figure every run reads that far. The
+# figure decides only the launch order and the deal into CI parts; the run's printed times and the
+# cost ceiling read this run's own wall clock (wall_now), so a held figure never hides a slow run.
 #
 # On the 18 core Mac at a budget of 12, lane 1 is 6 slots: the sync suite's 7 minutes there bound
 # its one slot figure between 7 and 42 minutes, and its 23 to 27 minutes at one slot (both measured
 # 2026-11-20 and 2026-11-21, #2589) sit well inside, so an unchanged tree never moves it.
 rank_figure(){   # rank_figure <old seconds> <old share> <new seconds> <new share> -> "<seconds> <share>"
-  local _os="$1" _osh="$2" _ns="$3" _nsh="$4" _hi
-  if [ -z "$_os" ] || [ -z "$_osh" ] || [ -z "$_nsh" ] || [ "$_nsh" -le "$_osh" ]; then
+  local _os="$1" _osh="$2" _ns="$3" _nsh="$4" _hi _lo
+  if [ -z "$_os" ] || [ -z "$_osh" ] || [ -z "$_nsh" ]; then
     printf '%s %s' "$_ns" "$_nsh"
     return 0
   fi
+  if [ "$_nsh" -le "$_osh" ]; then
+    if [ "$_ns" -ge $(( _os - 1 )) ] && [ "$_ns" -le $(( _os + 1 )) ]; then
+      printf '%s %s' "$_os" "$_nsh"
+    else
+      printf '%s %s' "$_ns" "$_nsh"
+    fi
+    return 0
+  fi
   _hi=$(( ((_ns + 1) * _nsh + _osh - 1) / _osh ))
-  [ "$_os" -ge "$_ns" ] || _os="$_ns"
+  _lo=$(( _ns - 1 ))
+  [ "$_os" -ge "$_lo" ] || _os="$_lo"
   [ "$_os" -le "$_hi" ] || _os="$_hi"
   printf '%s %s' "$_os" "$_osh"
 }
@@ -725,10 +776,10 @@ suite_seconds(){   # suite_seconds <suite path> -> whole seconds (the ranked fig
 # writes the record the next run sorts by: two such suites would trade places from run to run. 0 and
 # 1 are the same reading and compare equal; 2 needs more than a whole second of running and is a real
 # difference. Equal figures go by file size, then by path, so suites that each take under a second
-# launch the same way every time. A suite taking between one and two seconds is not held: it reads 1
-# or 2, so it ties with those suites on one run and leads them on the next, and only a figure that
-# itself held still across runs could stop that. The check naming a wrong lead compares through this
-# too, so it agrees with the order.
+# launch the same way every time. A suite taking between one and two seconds reads 1 or 2, and what
+# holds it still is rank_figure keeping its figure on a reading within one second (#4116), not this:
+# it ties with those suites, or leads them, by whichever reading it was first recorded at, on every
+# run. The check naming a wrong lead compares through this too, so it agrees with the order.
 rank_key(){   # rank_key <whole seconds> -> sets _rank_key
   _rank_key="$1"
   [ "$1" -gt 1 ] || _rank_key=0
@@ -1788,6 +1839,13 @@ LIVECOPY
       # other run's cost, and recorded as this suite's it would set launch order and the slowest
       # list by how busy the machine was rather than by the suite (L323). Never below zero.
       _spent="$SECONDS"
+      if [ -n "${HOOK_TESTS_SUITE_SECONDS:-}" ]; then
+        _ss_k="$(suite_key "$suite")"
+        if [ -n "$_ss_k" ] && [ -f "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" ]; then
+          _ss_v=""; IFS= read -r _ss_v < "$HOOK_TESTS_SUITE_SECONDS/$_ss_k" || true
+          case "$_ss_v" in ''|*[!0-9]*) ;; *) _spent="$_ss_v" ;; esac
+        fi
+      fi
       _waited="$(grep -E '^SUITE-LOCK-WAITED [0-9]+$' "$WORK/$idx.out" 2>/dev/null | tail -1)"
       _waited="${_waited#SUITE-LOCK-WAITED }"
       case "$_waited" in
