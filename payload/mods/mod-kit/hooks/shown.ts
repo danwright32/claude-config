@@ -231,6 +231,16 @@ export const QUESTION_COLUMNS = 76
 export const MAX_QUESTION_ROWS = 20
 
 /**
+ * The most rows past MAX_QUESTION_ROWS a caller may give one question (the `spare` of shownFault
+ * and askFault): one for the second row of a line saying what a ceiling rests on and one for the
+ * second row of a line giving a reason, which is what the bigger is better guard's picker may
+ * take (biggerSpareRows in hooks/biggerisbetter.ts, #4178). Held here, so no caller can hand the
+ * check a larger number, and anything that is no whole number above zero gives none.
+ */
+export const MAX_SPARE_ROWS = 2
+const spareRows = (spare: unknown): number => (typeof spare === 'number' && Number.isInteger(spare) && spare > 0 ? Math.min(spare, MAX_SPARE_ROWS) : 0)
+
+/**
  * The rows `s` takes in a window `columns` wide: one for each line, and one more each time a line
  * runs past the width, words kept whole where they fit. Counted toward more rows wherever a
  * terminal could differ (L648): a character outside ASCII takes two columns, as the widest do; a
@@ -257,8 +267,8 @@ export const rowsAt = (s: string, columns: number = QUESTION_COLUMNS): number =>
   return rows
 }
 
-const tooTall = (rows: number): string =>
-  `it takes ${rows} rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${MAX_QUESTION_ROWS} rows, so that no part of it is far above the answers`
+const tooTall = (rows: number, limit: number = MAX_QUESTION_ROWS): string =>
+  `it takes ${rows} rows in a window ${QUESTION_COLUMNS} columns wide, and text is asked only up to ${limit} rows, so that no part of it is far above the answers`
 
 const BLANK = /^[ \t]*$/
 
@@ -273,14 +283,15 @@ const BLANK = /^[ \t]*$/
  *   (ruleText): marks set inside "<!--" or between a link's two halves once let both be written whole;
  * - two blank lines one after the other, which push what stands above them away from the answers
  *   (one blank line between paragraphs is how a question is laid out);
- * - more than MAX_QUESTION_ROWS rows (rowsAt).
+ * - more than MAX_QUESTION_ROWS rows (rowsAt), or that many and `spare` more where a caller gives
+ *   the text any (at most MAX_SPARE_ROWS).
  * A place is counted in characters, which are code points, and a length in UTF-16 code units, each
  * under its own name.
  *
  * Measured 2026-11-19 over the 895 rules of the lessons file and the 186 picker calls in the
  * transcripts this Mac kept: none is refused.
  */
-export const shownFault = (s: string): string | undefined => {
+export const shownFault = (s: string, spare: number = 0): string | undefined => {
   const unseen = unseenIn(s)
   if (unseen) return `character ${unseen.at} of it is ${unseen.code}, ${unseen.what}, ${unseen.after ? `right after ${JSON.stringify(unseen.after)}` : 'at the start of its line'}`
   if (s.length > MAX_QUESTION) return `it is ${s.length} UTF-16 code units, and the dialog shows text whole only up to ${MAX_QUESTION}`
@@ -293,7 +304,8 @@ export const shownFault = (s: string): string | undefined => {
   const second = lines.findIndex((l, k) => k > 0 && BLANK.test(l) && BLANK.test(lines[k - 1] ?? 'x'))
   if (second !== -1) return `lines ${second} and ${second + 1} of it are both blank, and a run of blank lines pushes what stands above it away from the answers`
   const rows = rowsAt(s)
-  return rows > MAX_QUESTION_ROWS ? tooTall(rows) : undefined
+  const limit = MAX_QUESTION_ROWS + spareRows(spare)
+  return rows > limit ? tooTall(rows, limit) : undefined
 }
 
 // The fields of an AskUserQuestion call that are never drawn: the engine's own, the metadata (its
@@ -315,15 +327,19 @@ const DIALOG_ROWS = new Set(['header', 'options', 'multiSelect'])
  * `files` are the names the save is for. A file's own name is the mod's to show, in the question
  * and in the answers, so one that would itself be refused is set aside before the text around it
  * is judged, or its save could never be asked about at all (L665).
+ *
+ * `spare` is the rows the question, and so the rows counted together, may take past
+ * MAX_QUESTION_ROWS: none unless the caller gives some, and never more than MAX_SPARE_ROWS. Every
+ * other text of the call is held to MAX_QUESTION_ROWS by itself whatever is given.
  */
-export const askFault = (ask: Record<string, unknown>, files: readonly string[] = []): { what: string; fault: string } | undefined => {
+export const askFault = (ask: Record<string, unknown>, files: readonly string[] = [], spare: number = 0): { what: string; fault: string } | undefined => {
   const odd = files.filter(f => f !== '' && shownFault(f) !== undefined)
   const aside = (text: string) => odd.reduce((t, f) => t.split(f).join('x'.repeat(f.length)), text)
   const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(texts) : typeof v === 'object' && v !== null ? Object.values(v).flatMap(texts) : [])
   const first: unknown = Array.isArray(ask.questions) ? ask.questions[0] : undefined
   const one = typeof first === 'object' && first !== null ? (first as Record<string, unknown>) : {}
   const question = typeof one.question === 'string' ? aside(one.question) : ''
-  const fault = shownFault(question)
+  const fault = shownFault(question, spare)
   if (fault !== undefined) return { what: 'The question', fault }
   let rows = rowsAt(question)
   const judged = (what: string, v: unknown, counted: boolean): { what: string; fault: string } | undefined => {
@@ -342,5 +358,6 @@ export const askFault = (ask: Record<string, unknown>, files: readonly string[] 
     const bad = NOT_DRAWN.has(k) ? undefined : judged(`Field ${JSON.stringify(k)}`, k === 'questions' && Array.isArray(v) ? v.slice(1) : v, true)
     if (bad !== undefined) return bad
   }
-  return rows > MAX_QUESTION_ROWS ? { what: 'The question', fault: `with the other text sent beside it, ${tooTall(rows)}` } : undefined
+  const limit = MAX_QUESTION_ROWS + spareRows(spare)
+  return rows > limit ? { what: 'The question', fault: `with the other text sent beside it, ${tooTall(rows, limit)}` } : undefined
 }

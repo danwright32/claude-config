@@ -44,6 +44,7 @@ payload/hooks/test-whole-number.sh
 tests/test-account-limits-app-scan.sh
 tests/test-area-check-check-mods-read-only.sh
 tests/test-area-check-shared-parts-read-only.sh
+tests/test-bigger-is-better-one-name.sh
 tests/test-builder-type-install.sh
 tests/test-ci-environment-tools.sh
 tests/test-ci-parts-real-tree.sh

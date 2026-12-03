@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for bigger-version-nudge.sh (claude-config#4177).
+# Tests for bigger-is-better-nudge.sh (claude-config#4177).
 #
 # It adds one standing instruction to each session, the same shape as feature-discovery-nudge.sh:
 # it does NOT try to detect a job that changes files, the line is conditional and the model filters
@@ -19,9 +19,9 @@ suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PAYLOAD="$(cd "$DIR/.." && pwd)"
-H="$DIR/bigger-version-nudge.sh"
+H="$DIR/bigger-is-better-nudge.sh"
 SIB="$DIR/feature-discovery-nudge.sh"
-SKILL="$PAYLOAD/skills/bigger-version/SKILL.md"
+SKILL="$PAYLOAD/skills/bigger-is-better/SKILL.md"
 
 pass=0
 fail=0
@@ -37,7 +37,7 @@ lines="$(grep -c . <<< "$out")"
 [ "$lines" -eq 1 ] \
   && check "the reminder is one line" ok \
   || check "the reminder is one line" "$lines lines: $out"
-grep -q '`bigger-version` skill' <<< "$out" \
+grep -q '`bigger-is-better` skill' <<< "$out" \
   && check "it names the skill it points at" ok \
   || check "it names the skill it points at" "out=$out"
 grep -qi 'two versions' <<< "$out" && grep -qi 'picker' <<< "$out" \
@@ -85,9 +85,9 @@ fi
 # The skill it points at has to exist, or the reminder sends the session after nothing (L111).
 if [ -f "$SKILL" ]; then
   check "the skill it points at is in the payload" ok
-  grep -q '^name: bigger-version$' "$SKILL" \
+  grep -q '^name: bigger-is-better$' "$SKILL" \
     && check "the skill's name is the one the reminder uses" ok \
-    || check "the skill's name is the one the reminder uses" "no 'name: bigger-version' line in $SKILL"
+    || check "the skill's name is the one the reminder uses" "no 'name: bigger-is-better' line in $SKILL"
   for section in '## Classify the job' '## Find the ceiling' '## Write the two versions'; do
     grep -qx "$section" "$SKILL" \
       && check "the skill has its section '$section'" ok \
@@ -126,8 +126,8 @@ if [ -f "$SKILL" ]; then
   done
   # The skill grows one section per phase so it never names a tool that does not exist yet (L703).
   # A tool of the guard's own named before its mod is in the payload sends a session after nothing.
-  if grep -q 'mcp__bigger-version' "$SKILL" && [ ! -d "$PAYLOAD/mods/bigger-version" ]; then
-    check "the skill names no tool of the guard while its mod is not in the payload" "it names mcp__bigger-version and payload/mods/bigger-version is absent"
+  if grep -q 'mcp__bigger-is-better' "$SKILL" && [ ! -d "$PAYLOAD/mods/bigger-is-better" ]; then
+    check "the skill names no tool of the guard while its mod is not in the payload" "it names mcp__bigger-is-better and payload/mods/bigger-is-better is absent"
   else
     check "the skill names no tool of the guard while its mod is not in the payload" ok
   fi
@@ -137,7 +137,7 @@ fi
 
 # The global rules carry one short paragraph pointing at the skill, so a session that never saw the
 # reminder (one whose context was trimmed past it) still has the rule.
-grep -q '`bigger-version` skill' "$PAYLOAD/CLAUDE.md" \
+grep -q '`bigger-is-better` skill' "$PAYLOAD/CLAUDE.md" \
   && check "the global CLAUDE.md points at the skill" ok \
   || check "the global CLAUDE.md points at the skill" "no mention in $PAYLOAD/CLAUDE.md"
 
@@ -145,7 +145,7 @@ grep -q '`bigger-version` skill' "$PAYLOAD/CLAUDE.md" \
 # written for the version Dan picked. Checked by the skill's name in each, since the line is the only
 # thing connecting them.
 for planner in feature-discovery plan-lite plan-council; do
-  grep -q '`bigger-version` skill' "$PAYLOAD/skills/$planner/SKILL.md" \
+  grep -q '`bigger-is-better` skill' "$PAYLOAD/skills/$planner/SKILL.md" \
     && check "the $planner skill places the two versions before its draft" ok \
     || check "the $planner skill places the two versions before its draft" "no mention in skills/$planner/SKILL.md"
 done
@@ -164,7 +164,7 @@ import json, re, sys
 d = json.load(open(sys.argv[1]))["hooks"]
 pat = re.compile(r"/hooks/" + re.escape(sys.argv[2]) + r"(?![A-Za-z0-9_.-])")
 print(" ".join(sorted({ev for ev, ms in d.items() for m in ms for h in m.get("hooks", []) if pat.search(h.get("command", ""))})))
-' "$SETTINGS_FILE" "bigger-version-nudge.sh" 2>/dev/null)"
+' "$SETTINGS_FILE" "bigger-is-better-nudge.sh" 2>/dev/null)"
   [ "$events" = "SessionStart" ] \
     && check "it is registered under SessionStart only" ok \
     || check "it is registered under SessionStart only" "registered under: ${events:-nothing}"
