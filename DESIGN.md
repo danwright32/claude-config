@@ -323,6 +323,44 @@ A one-off migration that MOVED the old leftovers into the new directory was cons
 nothing: finding them to move them is the same expensive read, and it would still leave nothing
 watching the location an un-upgraded copy keeps writing to.
 
+### The resident process counter (#4036)
+
+What it does is README "The process counter"; the program is `hooks/lib/process_counter.py`. The
+choices, from the plan Dan approved on #4036 on 2026-12-02 ("Approve as recommended"):
+
+- **Resident, counting from inside itself.** A hook, a timer tick or a `ps` call is a new process,
+  and on 2026-12-01 nothing new could start from 4:50 to 8:50 AM ET. A process already running can
+  still read the table through libproc and sysctl. So launchd keeps one Python process alive
+  (KeepAlive, RunAtLoad), installed by install-autosync from the same `agent_labels` as every agent,
+  so retire removes it and status reports an out of date copy for nothing.
+- **Why 300 copies.** The highest copies of one command line read on the personal MacBook were 21 on
+  2026-12-02 and 22 at 00:25 AM ET on 2026-12-03 (725 processes, load average 21.8), so 300 is about
+  14 times ordinary. The measured climb on 2026-12-01 was about 33 new processes a second, so 300 to
+  the 10,666 limit is about five minutes, and the threshold decides false alarms rather than how much
+  warning there is. The hourly log exists to replace this with a week's measurement (plan step 23).
+- **Half the per user limit as well**, so a runaway spread over many different lines is not missed.
+- **Every 20 seconds.** Measured on 2026-12-03 at a load average of 113: 0.030 s of CPU per poll
+  (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB resident.
+- **The warning is a file, replaced whole.** Writing a file starts no process, so it works with the
+  table nearly full; the session notice and status read it. The one Mac notification is the only
+  child process, started at the first crossing while slots remain, and tried again on the next poll if
+  it could not start.
+- **No whole command line on disk.** A line id keyed with a per Mac secret lets two readings be
+  compared without storing the line; the first word is kept only when it is plain lowercase letters
+  and digits, 20 characters at most, so a token passed as an argument is not.
+- **Missed run.** A dead counter is said through `claude-sync stuck`, which the per prompt sync
+  notice already reads, so no new hook is needed for it (L13). Stale is ten minutes with no heartbeat
+  measured from the later of the heartbeat, boot and the last wake (`kern.waketime`), so a Mac that
+  slept is not reported. A failed start (program missing, no python3) is written by claude-sync,
+  not by the program that failed (L561).
+- **One copy at a time.** The resident loop waits on a lock file; a typed `poll` that finds the lock
+  held says so and writes nothing.
+- **A newer program on disk** makes the loop end itself, so launchd starts the new copy (L715), but
+  never while a warning stands: losing the episode's notification state mid runaway is worse than
+  running the older code a little longer.
+- **Left out on purpose:** stopping or slowing any process; a daemon running as root; any Slack
+  message; a warning based on how fast a line climbs; testing at the real limit.
+
 ### The daily removal of leftovers (#3235)
 
 What is removed, and when, is README "Removing old leftovers by itself"; the rules are

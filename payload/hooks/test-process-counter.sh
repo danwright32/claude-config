@@ -112,6 +112,11 @@ pc "$FX" poll >/dev/null
 check "300 unreadable git processes: still a warning" test "$(field "$DIR/warning" line 2)" = 300
 check "unreadable: named by the program" test "$(field "$DIR/warning" line 3)" = git
 check "unreadable: the heartbeat counts them" test "$(cut -f9 "$DIR/heartbeat" 2>/dev/null)" = "unreadable=300"
+fresh unreadable-name
+FX="$WORK/unreadable-name.tsv"; : > "$FX"
+copies 300 "-" "?" "$OLDEST" 20000 "$FX"
+pc "$FX" poll >/dev/null
+check "unreadable name and arguments: named ? in the warning, not a made up name" test "$(field "$DIR/warning" line 3)" = "?"
 
 # ==== 5. one Mac notification at the first crossing, and only one ====
 fresh notify

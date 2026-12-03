@@ -89,7 +89,9 @@ def state_dir():
 
 
 def program_name(name):
-    name = PROGRAM_CHARS.sub("_", name or "")[:16]
+    if not name or name == "?":
+        return "?"
+    name = PROGRAM_CHARS.sub("_", name)[:16]
     return name or "?"
 
 
