@@ -220,12 +220,12 @@ check "the guard reached a verdict on real git's answers for every scenario" ok
 # each one had answers recorded.
 rounds="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "ROUNDS" { print $2 }')"
 case "$rounds" in ''|1) check "real git was asked: the guard's questions took more than one round to answer" "rounds=$rounds" ;; *) check "real git was asked: the guard's questions took more than one round to answer" ok ;; esac
-thin="$(python3 - "$T/results.json" <<'PY'
+IFS= read -r -d '' thin_prog <<'PY' || true
 import json, sys
 said = json.load(open(sys.argv[1]))['said']
 print(' '.join(n for n, s in said.items() if not any('merge-base' in k for k in s)))
 PY
-)"
+thin="$(python3 -c "$thin_prog" "$T/results.json" </dev/null)"
 [ -z "$thin" ] && check "every scenario's verdict rests on real git's own answer to the shared commit question" ok || check "every scenario's verdict rests on real git's own answer to the shared commit question" "none recorded for: $thin"
 
 verdict(){ printf '%s\n' "$out" | awk -F'\t' -v n="$1" '$1 == "RESULT" && $2 == n { print $3 }'; }
