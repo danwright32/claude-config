@@ -270,6 +270,21 @@ for kind in $SBF_FULL_NAMED; do
   names_nothing "$W" "$got" "full name, $kind, default lost: by short names the default branch names nothing, as origin/gone names nothing"
   if agree "$W"; then no "full name, $kind, default lost: the two readings are taken for one"; else ok; fi
 done
+for kind in $SBF_FULL_NAMED_LOCAL; do
+  # No remote tracking reference at all, and the full name of the remote's main is asked about.
+  W="$(sbf_held_repo "$T/named-none-$kind" src/held.ts $'// a held line\n')"
+  if sbf_apply "$W" no-remote-names && sbf_full_named "$W" "$kind" refs/remotes/origin/main; then ok
+  else no "full name, $kind, nothing of the remote: the fixture does not hold"; fi
+  is "$(under "$W" full ps__default_ref)" "" "full name, $kind, nothing of the remote: by full names there is no default branch"
+  is "$(under "$W" full ps_base_ref)" refs/heads/main "full name, $kind, nothing of the remote: the base is the local main"
+  is "$(under "$W" full ps_merge_base refs/heads/main)" "$EMPTY_TREE" "full name, $kind, nothing of the remote: the push starts at the empty tree"
+  # No local main or master either, and the full name of the local main is asked about.
+  W="$(sbf_held_repo "$T/named-nobase-$kind" src/held.ts $'// a held line\n')"
+  if sbf_apply "$W" no-base && sbf_full_named "$W" "$kind" refs/heads/main; then ok
+  else no "full name, $kind, no base: the fixture does not hold"; fi
+  is "$(under "$W" full ps_base_ref)" "" "full name, $kind, no base: by full names there is no base, since nothing is named refs/heads/main"
+  is "$(under "$W" full ps_merge_base "")" "$EMPTY_TREE" "full name, $kind, no base: the push starts at the empty tree"
+done
 # The same asked of another remote's name, and of the upstream's own.
 W="$(sbf_held_repo "$T/named-fork" src/held.ts $'// a held line\n')"
 sbf__git "$W" symbolic-ref refs/remotes/origin/HEAD refs/remotes/fork/gone >/dev/null 2>&1

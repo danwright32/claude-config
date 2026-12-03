@@ -1475,6 +1475,20 @@ for kind in $SBF_FULL_NAMED; do
   if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
 done
+# The same in a repository that holds no remote tracking reference, asked about the remote's main:
+# the push is still everything, main's change with the branch's.
+for kind in $SBF_FULL_NAMED_LOCAL; do
+  JUDGE_LOG="$TMPROOT/judge-log-fn3906-none-$kind"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" untested
+  if sbf_apply "$W" no-remote-names && sbf_full_named "$W" "$kind" refs/remotes/origin/main; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: fixture: git must answer refs/remotes/origin/main with a reference on HEAD that is not named it"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 full name, $kind, nothing of the remote: the branch's own untested change is still refused"
+  want_stderr "so it judged both" "#3906 full name, $kind, nothing of the remote: the refusal says main's change was judged with the branch's"
+  in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 full name, $kind, nothing of the remote: the judge is asked about the branch's change"
+  if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
+done
 
 # A push judged under two readings of its base is still one push: the gate's record holds one line
 # for it, the line of the reading whose answer was given. The judge passes whatever it is shown.

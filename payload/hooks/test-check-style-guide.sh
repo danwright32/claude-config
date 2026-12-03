@@ -933,6 +933,16 @@ for kind in $SBF_FULL_NAMED; do
   want_style_code 2 "#3906 full name, $kind, default lost: main's forbidden character is judged with the branch's"
   want_says "guide/old.md" "#3906 full name, $kind, default lost: the refusal names main's line"
 done
+# The same in a repository that holds no remote tracking reference, asked about the remote's main:
+# the push is still every file, and the branch's own forbidden character is refused.
+for kind in $SBF_FULL_NAMED_LOCAL; do
+  W="$(mk_merged_main_repo conflict "$BAD")"
+  if sbf_apply "$W" no-remote-names && sbf_full_named "$W" "$kind" refs/remotes/origin/main; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: fixture: git must answer refs/remotes/origin/main with a reference on HEAD that is not named it"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 full name, $kind, nothing of the remote: the branch's own forbidden character is still refused"
+  want_says "app/shared.ts" "#3906 full name, $kind, nothing of the remote: the refusal names the branch's own line"
+done
 
 # Where the two readings of the base differ, the push is judged under each, and refused when either
 # refuses (claude-config#3906). Main's own forbidden character, added to a file the branch has,

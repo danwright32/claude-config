@@ -150,6 +150,17 @@ for kind in $SBF_FULL_NAMED; do
   if [ -f "$JUDGE_IN" ] && grep -q "OWN_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
   else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: the judge was not shown the branch's own line (or never asked)"; fi
 done
+# The same in a repository that holds no remote tracking reference, asked about the remote's main.
+for kind in $SBF_FULL_NAMED_LOCAL; do
+  W="$(mmf_repo "$TMPROOT/fn3906-none-$kind" conflict lib/main_side.py $'def main_side():\n    return 1\n' lib/shared.py $'import sys  # OWN_LINE_3906\n')"
+  if mmf_built "$W" lib/main_side.py && sbf_apply "$W" no-remote-names && sbf_full_named "$W" "$kind" refs/remotes/origin/main; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: fixture: git must answer refs/remotes/origin/main with a reference on HEAD that is not named it"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-fn3906-none-$kind"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  want_code 2 "#3906 full name, $kind, nothing of the remote: the branch's own source change is still refused"
+  if [ -f "$JUDGE_IN" ] && grep -q "OWN_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: the judge was not shown the branch's own line (or never asked)"; fi
+done
 
 # A push judged under two readings of its base is still one push: the gate's record holds one line
 # for it, the line of the reading whose answer was given.
