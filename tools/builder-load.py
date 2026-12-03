@@ -2,11 +2,17 @@
 """Starting load and growth of subagent runs by agent type, from their own transcripts (claude-config#3389).
 
     python3 -I tools/builder-load.py --since ISO_UTC [--until ISO_UTC] [--root DIR] [--runs]
-    python3 -I tools/builder-load.py --since type [--before-days N] [--type-file FILE]
+    python3 -I tools/builder-load.py --since type [--before-days N]
 
-'--since type' starts the window when the builder type file (default ~/.claude/agents/builder.md)
-was written; with '--before-days N' it measures the N days before that instead (the other arm,
-when too few general purpose runs came after). No such file prints NO BUILDER TYPE and exits 1.
+'--since type' starts the window at the first run of type builder on record under --root, printed on
+a BUILDER_FIRST_RUN line; with '--before-days N' it measures the N days before that instead (the
+other arm, when too few general purpose runs came after). It never reads the builder type file's
+time: the sync rewrites that file whenever it renders it anew, so its time is the latest rewrite. The
+first builder run is taken as the start only when a run of another type is on record before it (so
+older transcripts are not simply gone) and no run before it whose type or start cannot be read could
+be an earlier builder run. Otherwise it prints START NOT KNOWN with the reason and the --since to
+pass to measure the runs on record anyway, measures nothing and exits 1; with no builder run on
+record it prints NO BUILDER RUN and exits 1.
 
 Read only. Reads <root>/<project>/<session>/subagents/agent-*.jsonl (root default
 ~/.claude/projects) and the agent-*.meta.json beside each, whose agentType names the run's type; a
@@ -76,7 +82,8 @@ FILE_TOOLS = ("Read", "Edit", "Write", "NotebookEdit", "MultiEdit")
 STOPPED = re.compile(r"(stop\w*|hand\w* back)\s+(at|on reaching|near)\s+(the\s+|my\s+|its\s+)?context line")
 # Work above the first request, judged at the hook's own line so the two never disagree.
 LINE = context_size.DEFAULT_LINE
-TYPE_FILE = "~/.claude/agents/builder.md"
+# The agent type whose first run on record starts the window of --since type.
+BUILDER = "builder"
 # What json raises for text that is not JSON: RecursionError, not ValueError, for nesting deeper than
 # the interpreter's recursion limit.
 NOT_JSON = (ValueError, RecursionError)
@@ -272,11 +279,54 @@ def read_run(path):
     }
 
 
+def meta_of(path):
+    """The meta file beside a transcript as a dict, empty when it is missing or not a JSON object."""
+    try:
+        with open(path[: -len(".jsonl")] + ".meta.json") as fh:
+            meta = json.load(fh)
+    except (OSError,) + NOT_JSON:
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def stamp(t):
+    """An instant as it is printed, in UTC to the millisecond, and as --since reads it back."""
+    return t.astimezone(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def builder_start(scanned):
+    """The start of --since type: the first builder run on record, or the line saying why there is none.
+
+    The builder type file's own time is never used: the sync rewrites that file whenever it renders
+    it anew, so its time is the latest rewrite, not when builders began. The first builder run is the
+    start only when a run of another type is on record before it, so older transcripts are not simply
+    gone, and when no run that could be a builder (one whose type, or start, cannot be read) is."""
+    builders = [s for _, _, s, m in scanned if m.get("agentType") == BUILDER and s is not None]
+    if not builders:
+        return "NO BUILDER RUN: no run of type %s is on record, so there is no start to measure from" % BUILDER
+    first = min(builders)
+
+    def other_type(m):
+        t = m.get("agentType")
+        return isinstance(t, str) and t != BUILDER
+
+    doubt = sum(1 for _, _, s, m in scanned if not other_type(m) and (s is None or s < first))
+    anchored = any(other_type(m) and s is not None and s < first for _, _, s, m in scanned)
+    again = "To measure the runs on record anyway, pass --since %s." % stamp(first)
+    if not anchored:
+        return ("START NOT KNOWN: no run of another type is on record before the first builder run (%s UTC), so "
+                "builder runs from before it may have been removed with older transcripts. %s" % (stamp(first), again))
+    if doubt:
+        return ("START NOT KNOWN: %d run%s whose type or start cannot be read could be a builder run from before the "
+                "first one on record (%s UTC). %s" % (doubt, "" if doubt == 1 else "s", stamp(first), again))
+    return first
+
+
 def main(argv):
     ap = argparse.ArgumentParser(
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Starting load and growth of subagent runs by agent type. Needs Python 3.11 or newer.",
-        epilog="exit codes:\n  0 runs measured\n  1 no run in the window measured\n"
+        epilog="exit codes:\n  0 runs measured\n  1 no run in the window measured, or with --since type no start that can be told\n"
                "  2 a bad argument, or an error not foreseen\n"
                "  3 Python older than 3.11, refused before anything is read")
     ap.add_argument("--root", default=os.path.expanduser("~/.claude/projects"))
@@ -284,44 +334,48 @@ def main(argv):
     ap.add_argument("--until", default="9999")
     ap.add_argument("--runs", action="store_true", help="also print one row per run (counts only)")
     ap.add_argument("--before-days", type=float, default=None,
-                    help="with --since type: measure the N days BEFORE the type was written instead")
-    ap.add_argument("--type-file", default=TYPE_FILE,
-                    help="with --since type: the builder type file whose time starts the window")
+                    help="with --since type: measure the N days BEFORE the first builder run on record instead")
     a = ap.parse_args(argv)
-    if a.since == "type":
-        # The time this Mac's builder type was written, from its file, in UTC.
-        try:
-            mt = os.path.getmtime(os.path.expanduser(a.type_file))
-        except OSError:
-            # A path given to --type-file is not printed, since output never carries a path.
-            print("NO BUILDER TYPE: %s is not on this Mac"
-                  % (TYPE_FILE if a.type_file == TYPE_FILE else "the file given to --type-file"))
-            return 1
-        written = datetime.datetime.fromtimestamp(mt, datetime.timezone.utc)
-        print("BUILDER_TYPE_WRITTEN\t%s UTC" % written.strftime("%Y-%m-%dT%H:%M:%S"))
-        if a.before_days:
-            a.until = written.strftime("%Y-%m-%dT%H:%M:%S")
-            written -= datetime.timedelta(days=a.before_days)
-        a.since = written.strftime("%Y-%m-%dT%H:%M:%S")
+    from_type = a.since == "type"
     try:
-        since_at = instant(a.since)
+        since_at = None if from_type else instant(a.since)
         until_at = datetime.datetime.max.replace(tzinfo=datetime.timezone.utc) if a.until == "9999" else instant(a.until)
     except ValueError:
         ap.error("--since and --until take a date and time, such as 2026-11-30T12:00:00 (read as UTC), or one ending in Z or an offset")
 
     paths = glob.glob(os.path.join(a.root, "*", "*", "subagents", "agent-*.jsonl"))
-    rows, untyped, empty, before, unreadable = [], 0, 0, 0, 0
+    # Every transcript is read once, before any window is applied, because the start of --since type
+    # is a fact about all of them: (path, run or None when unreadable, start or None, meta).
+    scanned = []
     for p in paths:
         try:
             r = read_run(p)
         except (OSError, ValueError):
             # ValueError covers bytes that are not UTF-8, whose traceback would print the path.
-            unreadable += 1
-            continue
+            r = None
         try:
-            started = instant(r["first_ts"]) if r["first_ts"] else None
+            started = instant(r["first_ts"]) if r and r["first_ts"] else None
         except ValueError:
             started = None
+        scanned.append((p, r, started, meta_of(p)))
+    if from_type:
+        start = builder_start(scanned)
+        if isinstance(start, str):
+            print(start)
+            return 1
+        print("BUILDER_FIRST_RUN\t%s UTC" % stamp(start))
+        since_at = start
+        if a.before_days:
+            until_at = start
+            since_at = start - datetime.timedelta(days=a.before_days)
+            a.until = stamp(until_at)
+        a.since = stamp(since_at)
+
+    rows, untyped, empty, before, unreadable = [], 0, 0, 0, 0
+    for p, r, started, meta in scanned:
+        if r is None:
+            unreadable += 1
+            continue
         if started is None or not (since_at <= started < until_at):
             before += 1
             continue
@@ -334,13 +388,6 @@ def main(argv):
             # Gone or changed since its first read, so its figures cannot be checked by hand.
             unreadable += 1
             continue
-        try:
-            with open(p[: -len(".jsonl")] + ".meta.json") as fh:
-                meta = json.load(fh)
-        except (OSError,) + NOT_JSON:
-            meta = {}
-        if not isinstance(meta, dict):
-            meta = {}
         t = meta.get("agentType")
         if not isinstance(t, str):
             untyped += 1
