@@ -89,7 +89,8 @@ public actor Notifier {
   /// Asks whether the person lets the app notify, then considers each thing handed over in turn,
   /// until its task is canceled. The question is asked at the start, before any notice is due, so
   /// macOS lists the app in its notification settings from its first run; it sends nothing itself.
-  /// Deciding does not wait for the answer, because the person may leave the question unanswered.
+  /// Deciding does not wait for the answer, because the person may leave the question unanswered,
+  /// until a notice falls due: that notice waits for the answer, and so does what is offered after it.
   public func run() async {
     let asking = Task { await askAtStart() }
     askingAtStart = asking
