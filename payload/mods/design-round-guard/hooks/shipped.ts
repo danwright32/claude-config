@@ -12,7 +12,8 @@
 //   - git hands a file both sides changed to a merge program where the file's `merge` attribute,
 //     or `merge.default` for a file with none, names one the settings hold (`merge.<name>.driver`),
 //     and the file comes out as that program writes it. So a file a program is named for is asked
-//     about, and so is every file where the command gives merge settings of its own.
+//     about, and so is every file where the command gives merge settings of its own or changes
+//     which attributes git reads.
 // Callers can rely on this: every question put to git changes nothing, none is put unless a file is
 // about to go unasked, and a file is left unasked only where every answer was read and said so.
 import { listed, settingShape, settingsGiven } from './rules.ts'
@@ -70,22 +71,31 @@ export const mergeAttrs = (stdout: string): ReadonlyMap<string, string> | undefi
 export const mergeProgramFor = (attr: string, byDefault: string | undefined, programs: ReadonlySet<string>): string | undefined =>
   (attr === 'unspecified' ? [byDefault, attr] : [attr]).find((name): name is string => name !== undefined && programs.has(name))
 
+// The settings that change which attributes git reads for a file, by their names in small letters:
+// an attributes file outside the checkout, the commit attributes are read from, and whether a
+// name's capitals count when an attribute line is matched against it. The guard's own check-attr
+// questions are put without the command's settings, so with one of these on the command git may
+// read a merge attribute for a file that those questions do not.
+const ATTRIBUTE_SETTINGS: ReadonlySet<string> = new Set(['core.attributesfile', 'attr.tree', 'core.ignorecase'])
+
 /**
  * How a merge or rebase command itself may name a merge program the guard's own questions do not
  * see: a `-c` or `--config-env` setting that is `merge.default`, a `merge.<name>.driver`, one that
- * reads a settings file in, or one whose name the guard cannot read; where git reads a file's
- * attributes from (`--attr-source`, GIT_ATTR_SOURCE); or the settings files themselves (a
- * GIT_CONFIG variable, HOME, XDG_CONFIG_HOME). Undefined where it gives none: any other setting
- * names no merge program. `lead` is how many of the command's words come before its subcommand.
+ * reads a settings file in, one that changes which attributes git reads for a file
+ * (ATTRIBUTE_SETTINGS), or one whose name the guard cannot read; where git reads a file's
+ * attributes from (`--attr-source`, GIT_ATTR_SOURCE, GIT_ATTR_NOSYSTEM); or the settings files
+ * themselves (a GIT_CONFIG variable, HOME, XDG_CONFIG_HOME). Undefined where it gives none: any
+ * other setting names no merge program. `lead` is how many of the command's words come before its
+ * subcommand.
  */
 export const givesMergeProgram = (words: readonly string[], lead: number, env: readonly string[]): string | undefined => {
   for (const { option, key } of settingsGiven(words, lead)) {
     if (key.includes('$') || key.includes('`')) return `gives git a setting of its own (${option}) whose name the guard could not read`
     const name = key.toLowerCase()
-    if (name === 'merge.default' || settingShape(key) === 'merge.*.driver' || /^include(?:if)?\./.test(name)) return `gives git a setting of its own (${option} ${key})`
+    if (name === 'merge.default' || settingShape(key) === 'merge.*.driver' || /^include(?:if)?\./.test(name) || ATTRIBUTE_SETTINGS.has(name)) return `gives git a setting of its own (${option} ${key})`
   }
   if (words.slice(1, lead).some(w => w === '--attr-source' || w.startsWith('--attr-source='))) return "tells git where to read a file's attributes from (--attr-source)"
-  const variable = env.map(s => s.slice(0, Math.max(0, s.indexOf('=')))).find(n => n.startsWith('GIT_CONFIG') || n === 'GIT_ATTR_SOURCE' || n === 'HOME' || n === 'XDG_CONFIG_HOME')
+  const variable = env.map(s => s.slice(0, Math.max(0, s.indexOf('=')))).find(n => n.startsWith('GIT_CONFIG') || n === 'GIT_ATTR_SOURCE' || n === 'GIT_ATTR_NOSYSTEM' || n === 'HOME' || n === 'XDG_CONFIG_HOME')
   return variable === undefined ? undefined : `runs with ${variable} set, which changes the settings or attributes git reads`
 }
 

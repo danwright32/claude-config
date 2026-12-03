@@ -162,6 +162,43 @@ test('#3990: a merge of the default branch whose command gives git merge setting
   expect(w.ran.length).toBe(3)
 })
 
+test('#3990: a merge of the default branch whose command tells git where to read attributes from, or how to match them, is asked about in a checkout whose settings hold a merge program', withKit, async ($, on) => {
+  const w = world($, on, { files: { '/w/slate/app/globals.css': 'a{}\n' } })
+  knows(w, 'origin/main', TIP)
+  shipped(w, { [TIP]: TIP })
+  w.gitSays[`/w/slate ${DIFF} HEAD...${TIP}`] = CSS
+  // The checkout's settings hold a merge program, and nothing the guard can read names it for the
+  // look file: the attributes it asks git for are read without the command's own settings.
+  w.gitSays[PROGRAMS] = 'merge.pick.driver\nsh /tmp/pick.sh %A\0'
+  w.gitSays[`${ATTR} merge -- app/globals.css`] = attrSaid('unspecified')
+  w.gitSays[`${ATTR} --source=${TIP} merge -- app/globals.css`] = attrSaid('unspecified')
+  const merge = async (command: string) => refusalOf(await call($, { tool: 'Bash', command }))
+  // The control: the same merge with no such setting runs unasked.
+  expect(await merge('git merge origin/main')).toBe('')
+  expect(w.ran.length).toBe(1)
+  const wrong: string[] = []
+  for (const [command, named] of [
+    ['git -c core.attributesFile=/tmp/attrs merge origin/main', '-c core.attributesFile'],
+    ['git -c core.attributesFile=/tmp/attrs rebase origin/main', '-c core.attributesFile'],
+    ['git -c CORE.ATTRIBUTESFILE=/tmp/attrs merge origin/main', '-c CORE.ATTRIBUTESFILE'],
+    ['ATTRS=/tmp/attrs git --config-env=core.attributesFile=ATTRS merge origin/main', '--config-env core.attributesFile'],
+    ['git -c attr.tree=origin/feat merge origin/main', '-c attr.tree'],
+    ['git -c core.ignoreCase=true merge origin/main', '-c core.ignoreCase'],
+    ['GIT_ATTR_NOSYSTEM=1 git merge origin/main', 'GIT_ATTR_NOSYSTEM'],
+    // Spellings of the same that were already asked about.
+    ['GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0=/tmp/attrs git merge origin/main', 'GIT_CONFIG_COUNT'],
+    ['git -c include.path=/tmp/settings merge origin/main', '-c include.path'],
+    ['GIT_ATTR_SOURCE=origin/feat git merge origin/main', 'GIT_ATTR_SOURCE'],
+    ['git --attr-source=origin/feat merge origin/main', '--attr-source'],
+  ] as const) {
+    const why = await merge(command)
+    if (!why.includes(HELD) || !why.includes('merge program') || !why.includes(named)) wrong.push(`${command}: ${why.slice(0, 300)}`)
+  }
+  expect(wrong).toEqual([])
+  expect(w.ran.length).toBe(1)
+  expect(skipped(w).length).toBe(1)
+})
+
 test("#3990: the merge programs in git's answer are read by name, and an answer that is not a list of them is read as none of the guard's to trust", () => {
   expect([...(mergeProgramNames('') ?? ['unread'])]).toEqual([])
   expect([...(mergeProgramNames('merge.ours.driver\ntrue\0merge.Pick.It.driver\nsh x %A\nsecond line\0') ?? ['unread'])]).toEqual(['ours', 'Pick.It'])
@@ -209,6 +246,13 @@ test('#3990: a command is read as giving merge settings of its own only for a se
     [['git', '--config-env', 'merge.pick.driver=PICK', 'merge', 'origin/main']],
     [['git', '--attr-source=origin/feat', 'merge', 'origin/main']],
     [['git', '--attr-source', 'origin/feat', 'merge', 'origin/main']],
+    [['git', '-c', 'core.attributesFile=/tmp/attrs', 'merge', 'origin/main']],
+    [['git', '-c', 'CORE.ATTRIBUTESFILE=/tmp/attrs', 'rebase', 'origin/main']],
+    [['git', '--config-env=core.attributesFile=ATTRS', 'merge', 'origin/main']],
+    [['git', '-c', 'attr.tree=origin/feat', 'merge', 'origin/main']],
+    [['git', '-c', 'Attr.Tree=origin/feat', 'rebase', 'origin/main']],
+    [['git', '-c', 'core.ignoreCase=true', 'merge', 'origin/main']],
+    [['git', 'merge', 'origin/main'], ['GIT_ATTR_NOSYSTEM=1']],
     [['git', 'merge', 'origin/main'], ['GIT_CONFIG_GLOBAL=/tmp/x']],
     [['git', 'merge', 'origin/main'], ['GIT_CONFIG_COUNT=1']],
     [['git', 'merge', 'origin/main'], ['GIT_ATTR_SOURCE=origin/feat']],
@@ -223,6 +267,8 @@ test('#3990: a command is read as giving merge settings of its own only for a se
     [['git', '-c', 'merge.conflictStyle=diff3', 'merge', 'origin/main']],
     [['git', '-c', 'merge.ff=false', 'merge', 'origin/main']],
     [['git', '-c', 'core.editor=true', 'merge', 'origin/main']],
+    [['git', '-c', 'core.quotePath=false', 'merge', 'origin/main']],
+    [['git', '-c', 'extensions.worktreeConfig=true', 'merge', 'origin/main']],
     // After the subcommand a word is the subcommand's own, and names no setting of git's.
     [['git', 'merge', '-c', 'merge.default=pick']],
     [['git', 'merge', 'origin/main'], ['GIT_EDITOR=true', 'GIT_MERGE_AUTOEDIT=no', 'LANG=C']],

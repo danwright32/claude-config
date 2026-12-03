@@ -11917,7 +11917,8 @@ skip is written to the guard's log; since #3990 part 2 (Dan, 2026-12-03, "Close 
 or a replaced commit's parents (the shared commit is asked for again reading only stored history,
 and the two must match), where a merge program is named for the file (`merge.<name>.driver`, by
 the file's `merge` attribute or by `merge.default`), or where the command gives merge settings of
-its own, and the refusal says which; a checkout whose record of where the default branch stands
+its own or changes which attributes git reads (`core.attributesFile`, `attr.tree`,
+`core.ignoreCase`, `--attr-source`), and the refusal says which; a checkout whose record of where the default branch stands
 was moved by hand is not detected, which Dan left open that day because closing it means asking
 the remote on every such merge (docs/mods-design.md, "What #3990 part 2 changed"); a cherry-pick,
 a revert, a switch, a checkout, a hard reset and

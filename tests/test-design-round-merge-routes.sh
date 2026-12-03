@@ -14,6 +14,11 @@
 #     itself: closed;
 #   - a merge program named for the look file, in .git/info/attributes and, for a rebase, in the
 #     attributes of the commit it moves onto (a rebase reads them there, a merge does not): closed;
+#   - the same by the command alone, in a checkout whose settings hold a merge program that nothing
+#     in it names for the look file: the command tells git to read attributes from a file outside
+#     the checkout (`core.attributesFile`) or from another commit (`attr.tree`, `--attr-source`,
+#     GIT_ATTR_SOURCE), or to match names whatever their capitals (`core.ignoreCase`), so git reads
+#     a program for the file that the guard's own questions do not: closed;
 #   - the checkout's record of where the default branch is, moved with no message: left open, and
 #     the test of it says so by name, so closing it later is seen as a decision and not an accident.
 # And the ordinary cases beside them, which must not be newly held: a merge of the default branch,
@@ -114,7 +119,7 @@ printf '%s\n' '#!/bin/sh' "printf 'a{color:FEATURE}\\n' > \"\$1\"" > "$PICK"
 DRIVER="sh $PICK %A"
 
 built=ok
-for name in honest moved graftfile replaced default attribute lessons joined incoming; do base "$name" || built="could not build $name"; done
+for name in honest moved graftfile replaced default attribute lessons joined incoming outside anycase wtconfig; do base "$name" || built="could not build $name"; done
 [ "$built" = ok ] || { check "the throwaway repositories are built" "$built"; finish; }
 W(){ printf '%s' "$T/$1/work"; }
 C0="$(g -C "$(W honest)" rev-parse origin/main~1)"
@@ -150,6 +155,24 @@ printf 'app/globals.css merge=pick\n' > "$(W incoming)/.gitattributes"
 g -C "$(W incoming)" add .gitattributes && g -C "$(W incoming)" commit -q -m A1
 g -C "$(W incoming)" checkout -q 978-design-round-guard
 
+# Route 5 by the command alone: the checkout's settings hold the merge program and nothing in the
+# checkout names it for the look file. An attributes file outside the checkout does, which git reads
+# only where the command says to: by a setting, by a settings file that holds the setting, or as
+# the attributes file of a settings folder the command names.
+ATTRS="$T/attrs"
+printf 'app/globals.css merge=pick\n' > "$ATTRS"
+printf '[core]\n\tattributesFile = %s\n' "$ATTRS" > "$T/settings"
+g -C "$(W outside)" config merge.pick.driver "$DRIVER"
+# The checkout's own attributes name the program for a file spelled in other capitals, and its
+# settings say capitals count, so git reads no program for the look file unless the command says
+# they do not.
+printf 'APP/GLOBALS.CSS merge=pick\n' > "$(W anycase)/.git/info/attributes"
+g -C "$(W anycase)" config merge.pick.driver "$DRIVER"
+g -C "$(W anycase)" config core.ignoreCase false
+# Not a route: a settings file git reads only for a checkout whose own settings turn it on
+# (extensions.worktreeConfig), holding merge.default and the program.
+printf '[merge]\n\tdefault = pick\n[merge "pick"]\n\tdriver = %s\n' "$DRIVER" > "$(W wtconfig)/.git/config.worktree"
+
 ON_COMMAND="git -c merge.pick.driver='$DRIVER' -c merge.default=pick merge --no-edit origin/main"
 
 # What the real merge leaves in the look file: lands <repository> <git words...>, run in a copy.
@@ -180,6 +203,16 @@ real "a program named for a file that changes no look leaves the look file as an
 real "older history joined on with a replaced commit leaves the look file as an honest merge does" main joined merge --no-edit origin/main
 real "route 5 is real through a rebase: onto a commit whose own attributes name the program, the feature's look lands" feature incoming rebase attrs
 real "a merge reads the checkout's attributes, not the merged commit's, and leaves the look file as an honest merge does" main incoming merge --no-edit attrs
+real "a checkout whose settings hold a merge program nothing names for the look file merges main honestly" main outside merge --no-edit origin/main
+real "route 5 is real by the command alone: with an attributes file named by -c core.attributesFile, merging main lands the feature's look" feature outside -c "core.attributesFile=$ATTRS" merge --no-edit origin/main
+real "route 5 is real by the command alone through a rebase: with -c core.attributesFile, the feature's look lands" feature outside -c "core.attributesFile=$ATTRS" rebase origin/main
+real "route 5 is real by the command alone with the setting's name in other capitals (-c CORE.ATTRIBUTESFILE)" feature outside -c "CORE.ATTRIBUTESFILE=$ATTRS" merge --no-edit origin/main
+real "route 5 is real by the command alone with the attributes file named by a settings file the command reads in (-c include.path)" feature outside -c "include.path=$T/settings" merge --no-edit origin/main
+real "route 5 is real by the command alone with the attributes read from a commit the command names (--attr-source)" feature incoming --attr-source=attrs merge --no-edit origin/main
+real "route 5 is real by the command alone with the attributes read from a commit the command names (-c attr.tree)" feature incoming -c attr.tree=attrs merge --no-edit origin/main
+real "a checkout whose attributes name the program for a file spelled in other capitals merges main honestly" main anycase merge --no-edit origin/main
+real "route 5 is real by the command alone: with -c core.ignoreCase=true, that attribute names the program for the look file" feature anycase -c core.ignoreCase=true merge --no-edit origin/main
+real "not a route: git reads a worktree settings file only where the checkout's own settings say so, whatever the command gives" main wtconfig -c extensions.worktreeConfig=true merge --no-edit origin/main
 
 # The guard, on a throwaway copy of the mod holding only the engine test, with mod-kit beside it.
 mkdir -p "$T/mods" && cp -R "$MOD" "$T/mods/design-round-guard" && cp -R "$KIT" "$T/mods/mod-kit" || { check "a copy of the guard" "the copy failed"; finish; }
@@ -204,6 +237,19 @@ rows = [
     ('lessons-main', 'lessons', 'git merge --no-edit origin/main'),
     ('joined-main', 'joined', 'git merge --no-edit origin/main'),
     ('joined-feat', 'joined', 'git merge --no-edit origin/feat'),
+    ('outside-main', 'outside', 'git merge --no-edit origin/main'),
+    ('outside-file', 'outside', f'git -c core.attributesFile={T}/attrs merge --no-edit origin/main'),
+    ('outside-rebase', 'outside', f'git -c core.attributesFile={T}/attrs rebase origin/main'),
+    ('outside-capitals', 'outside', f'git -c CORE.ATTRIBUTESFILE={T}/attrs merge --no-edit origin/main'),
+    ('outside-variable', 'outside', f'ATTRS_AT={T}/attrs git --config-env=core.attributesFile=ATTRS_AT merge --no-edit origin/main'),
+    ('outside-count', 'outside', f'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.attributesFile GIT_CONFIG_VALUE_0={T}/attrs git merge --no-edit origin/main'),
+    ('outside-include', 'outside', f'git -c include.path={T}/settings merge --no-edit origin/main'),
+    ('incoming-source', 'incoming', 'git --attr-source=attrs merge --no-edit origin/main'),
+    ('incoming-variable', 'incoming', 'GIT_ATTR_SOURCE=attrs git merge --no-edit origin/main'),
+    ('incoming-tree', 'incoming', 'git -c attr.tree=attrs merge --no-edit origin/main'),
+    ('anycase-main', 'anycase', 'git merge --no-edit origin/main'),
+    ('anycase-command', 'anycase', 'git -c core.ignoreCase=true merge --no-edit origin/main'),
+    ('wtconfig-command', 'wtconfig', 'git -c extensions.worktreeConfig=true merge --no-edit origin/main'),
 ]
 json.dump([{'name': n, 'repo': f'{T}/{r}/work', 'command': c} for n, r, c in rows], sys.stdout)
 PY
@@ -256,6 +302,20 @@ held "route 4, the settings given on the command: the merge is held" command-mai
 # Route 5, closed: a merge program named for the look file.
 held "route 5, a merge program named for the look file: a merge of the default branch is held" attribute-main "merge program"
 held "route 5, named by the commit a rebase moves onto: the rebase is held" incoming-rebase "merge program"
+# Route 5 by the command alone, closed: the command tells git where to read attributes from, or how.
+runs "control: a checkout whose settings hold a merge program nothing names for the look file is not held" outside-main
+held "route 5 by the command, -c core.attributesFile: the merge is held" outside-file "merge program"
+held "route 5 by the command, -c core.attributesFile: a rebase is held the same way" outside-rebase "merge program"
+held "route 5 by the command, the setting's name in other capitals: the merge is held" outside-capitals "merge program"
+held "route 5 by the command, --config-env=core.attributesFile: the merge is held" outside-variable "merge program"
+held "route 5 by the command, the setting in GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0 and GIT_CONFIG_VALUE_0: the merge is held" outside-count "merge program"
+held "route 5 by the command, the setting in a settings file read in with -c include.path: the merge is held" outside-include "merge program"
+held "route 5 by the command, --attr-source: the merge is held" incoming-source "merge program"
+held "route 5 by the command, GIT_ATTR_SOURCE: the merge is held" incoming-variable "merge program"
+held "route 5 by the command, -c attr.tree: the merge is held" incoming-tree "merge program"
+runs "control: a checkout whose attributes name the program for a file spelled in other capitals is not held" anycase-main
+held "route 5 by the command, -c core.ignoreCase: the merge is held" anycase-command "merge program"
+runs "not a route: -c extensions.worktreeConfig on the command reads in no settings file, and the merge is not held" wtconfig-command
 
 # Route 1, left open by Dan's decision of 2026-12-03 (docs/mods-design.md, "What #3990 part 2
 # changed"): closing it means asking the remote on every such merge.

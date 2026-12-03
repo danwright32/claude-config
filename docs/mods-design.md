@@ -7035,6 +7035,25 @@ first, with the merge command itself an ordinary one, and each was run with real
   git reads (a `GIT_CONFIG` variable, `HOME`, `XDG_CONFIG_HOME`), has every file asked about. Any
   other setting on the command changes nothing: `git -c user.name=x merge origin/main` runs as it
   did.
+- **And so do the command's settings for where attributes are read.** Found by the lessons review
+  of this change, and reproduced before the fix: the guard puts its `check-attr` questions without
+  the command's settings, so a command could have git read a merge attribute for the look file
+  that those questions never saw. It needs a checkout whose settings already hold a merge program
+  (as a checkout of this repository that claude-sync has set up does) and nothing in the checkout
+  naming it for the file, and what lands is whatever that program writes. Measured with real git
+  2.51.1 and the suite's program, each of these landed the other look on a merge of the default
+  branch, and the first on a rebase too, while the guard let the command run unasked:
+  `-c core.attributesFile=<file>` (an attributes file outside the checkout), `-c attr.tree=<commit>`
+  (attributes read from another commit), and `-c core.ignoreCase=true` where the checkout's
+  attributes name the program for the file in other capitals and its settings say capitals count.
+  Each is now read like a merge setting on the command (`-c` or `--config-env`, the name in any
+  capitals), and every file is asked about. The same given as `GIT_CONFIG_COUNT` with
+  `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`, in a settings file read in with `-c include.path`,
+  as `--attr-source=` or as `GIT_ATTR_SOURCE` was already asked about, and the suite now holds a
+  row for each. `GIT_ATTR_NOSYSTEM` is read the same way by name and was not reproduced: it takes
+  the Mac's own attributes file out of the reading, and staging that means writing the file git
+  was installed with. Measured as no route: `-c extensions.worktreeConfig=true` does not make git
+  read a checkout's worktree settings file, which only the checkout's own settings turn on.
 - **Where it cannot tell, it asks**, as #3279 does: git failing, timing out, or answering any of
   these questions in a form the guard cannot read leaves the file asked about, never unasked.
 - **A file kept asked about says why.** The refusal carries one sentence for it (the two answers
