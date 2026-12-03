@@ -14010,10 +14010,11 @@ ends when the mod sees its pull request merge (it asks gh after a merge command)
 session on the default branch or a branch naming no issue, and after days unused, which for now
 is only logged (#4186). A watcher runs once each call has returned and costs the call nothing:
 it writes `would-have-held` to `events.jsonl` for a first change with no pass, reads git status
-after a git command or a program whose writes no word names and logs tracked changes with no
-pass, and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing;
-#4185 turns the refusal on. It does not see a script handed no argument or a new file a script
-makes, which #4206 closes (`docs/mods-design.md`, "Passes and the watcher"). At a session start,
+after every command mod-kit's reader cannot call read only (a script, a tool, a git command
+that changes files) and logs each changed or new file with no pass once, as `unseen-change`,
+and logs a small edit that grows past 3 files or 30 changed lines. It refuses nothing; #4185
+turns the refusal on. What it still does not see is in `docs/mods-design.md`, "The watcher
+reads what a command changed (#4206)". At a session start,
 where no sweep has finished in the last day, the
 mod removes ended passes, passes their session left behind and offers no pass names, each
 `KEEP_DAYS` days old (`hooks/passes.ts`), so the store stays under the 4 MiB Claude Code allows;

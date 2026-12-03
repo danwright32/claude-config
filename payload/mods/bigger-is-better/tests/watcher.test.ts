@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
-import { GIT_READS, MERGE_ASK_AGAIN_MS, behind, pathsOf, statusPaths } from '../hooks/watcher.ts'
+import { MERGE_ASK_AGAIN_MS, behind, pathsOf } from '../hooks/watcher.ts'
 import { APP, KIT, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -181,13 +181,6 @@ test('a file already judged as a named write is not logged again from git status
   await w.call($, 'Bash', { command: 'git stash pop' })
   expect(w.counts.status).toBe(2)
   expect(lines(w, 'unseen-change')).toEqual([])
-})
-
-test('how git status is read: the path a line names, a rename by where it went, and a quoted name unquoted', () => {
-  expect(statusPaths(' M src/a.ts\nR  src/old.ts -> src/new.ts\nA  "docs/a b.md"\n?? x\n')).toEqual(['src/a.ts', 'src/new.ts', 'docs/a b.md', 'x'])
-  expect(statusPaths('')).toEqual([])
-  for (const reads of ['status', 'log', 'diff', 'show']) expect(GIT_READS.has(reads)).toBe(true)
-  for (const changes of ['checkout', 'restore', 'merge', 'pull', 'stash', 'apply', 'reset']) expect(GIT_READS.has(changes)).toBe(false)
 })
 
 test('a small edit exemption counts the files written under it and logs the crossing of its bar once, and still passes', KIT, async ($, on) => {
@@ -636,4 +629,64 @@ test("a merge run in another folder than the session's is read in that folder's 
   expect(lines(w, 'merge-unread')).toEqual([])
   expect(lines(w, 'merge-seen')).toMatchObject([{ pr: 34, branch: '12-faster-report', ended: 1 }])
   expect(w.kept('pass:')[0]).toMatchObject({ ended: { why: 'merged', pr: 34 } })
+})
+
+// ---- A merge, and the reading of git status after it ----
+
+// What mod-kit's readers answer for a merge, trimmed to what the watcher reads of it. The real
+// readers are held to these answers by tests/test-bigger-is-better-unseen.sh.
+const BILLING = '/w/billing'
+const HELPER = '~/.claude/hooks/lib/merge-when-ready.sh'
+const GH_RUN = { what: 'a program the write reader does not know', script: 'gh', tool: true, unknown: true }
+const HELPER_RUN = { what: 'a bash script file', script: HELPER }
+const OVER_THE_BAR = ' M src/a.ts\n M src/b.ts\n M src/c.ts\n M src/d.ts\n'
+/** The lines a reading under an exemption and a merge leave, in the order they were written. */
+const crossedAndEnded = (w: TW) => w.events().flatMap(l => (l.kind === 'exemption-crossed' || l.kind === 'pass-ended' ? [[l.kind, l.subject]] : []))
+
+for (const [form, merge, run] of [
+  ['gh itself', ['gh', 'pr', 'merge', '34', '--squash'], GH_RUN],
+  ['the merge helper', ['bash', HELPER, '34', '--repo', 'sam/billing', '--squash', '--delete-branch'], HELPER_RUN],
+] as const)
+  test(`a merge run in another checkout by ${form} is followed by a reading of git status there and in the session's checkout, each judged against its own checkout's pass, and only then is the merged pass ended`, KIT, async ($, on) => {
+    const w = treeWorld($, on)
+    w.trees[APP] = onBranch('main', [], { status: ' M src/local.ts\n' })
+    w.trees[BILLING] = onBranch('12-faster-report', [12], { main: BILLING, remote: 'git@github.com:sam/billing.git', status: OVER_THE_BAR })
+    w.tctl.notKnown = ['(', 'gh', 'bash']
+    await start($, w)
+    expect((await own($, EXEMPT, { ...SMALL, path: `${BILLING}/src/report.ts` })).deny).toBeUndefined()
+    w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
+    const command = `( cd ${BILLING} && ${merge.join(' ')} )`
+    w.tctl.writes[command] = { files: [], changes: [], unnamed: [], runs: [run] }
+    w.tctl.pipeline[command] = [{ words: ['('], folder: APP }, { words: ['cd', BILLING], folder: APP }, { words: [...merge], folder: BILLING }, { words: [')'], folder: BILLING }]
+    if (merge[0] === 'bash') w.tctl.helper[merge.join(' ')] = { sub: 'pr', act: 'merge', flags: [], positionals: ['34'], named: 'sam/billing', unreadable: false }
+    await w.call($, 'Bash', { command })
+    expect(w.counts.status).toBe(2)
+    expect(lines(w, 'merge-unread')).toEqual([])
+    // The session's own checkout has no pass, so what was found there is logged against it. The
+    // billing checkout's files are under its exemption, so none of them is logged as unseen.
+    expect(lines(w, 'unseen-change').map(l => [l.subject, l.why, l.files])).toEqual([[`${APP}@main`, 'no-pass', ['src/local.ts']]])
+    // Only a reading in the billing checkout counts its files under the exemption made there, and
+    // only one made ahead of the merge finds that exemption still passing.
+    expect(crossedAndEnded(w)).toEqual([
+      ['exemption-crossed', `${BILLING}@12-faster-report`],
+      ['pass-ended', `${BILLING}@12-faster-report`],
+    ])
+    expect(lines(w, 'merge-seen')).toMatchObject([{ pr: 34, branch: '12-faster-report', ended: 1 }])
+  })
+
+test("what git status lists after a merge in the session's own checkout is judged against the pass that merge then ends, never as a change made after it", KIT, async ($, on) => {
+  const w = await app($, on)
+  expect((await own($, EXEMPT, SMALL)).deny).toBeUndefined()
+  w.trees[APP] = onBranch('12-faster-report', [12], { status: OVER_THE_BAR })
+  w.tctl.notKnown = ['gh']
+  const command = 'gh pr merge 34 --squash'
+  w.tctl.writes[command] = { files: [], changes: [], unnamed: [], runs: [GH_RUN] }
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [] }
+  await w.call($, 'Bash', { command })
+  expect(w.counts.status).toBe(1)
+  expect(lines(w, 'unseen-change')).toEqual([])
+  expect(crossedAndEnded(w)).toEqual([
+    ['exemption-crossed', `${APP}@12-faster-report`],
+    ['pass-ended', `${APP}@12-faster-report`],
+  ])
 })
