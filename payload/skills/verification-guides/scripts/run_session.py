@@ -95,10 +95,15 @@ running in a session of its own with nothing recorded to stop it by. The signals
 handler and never by blocking them: a blocked signal is inherited by every child started meanwhile,
 and serve would then never see the SIGTERM that stops it (measured, claude-config#3807).
 
-A stop that cannot finish is CUT OFF, in two places. Serve that is killed and still has not gone
+A stop that cannot finish is CUT OFF, in four places. Serve that is killed and still has not gone
 within KILLED_WAIT_S ends the stop's own wait there; the cut off that follows waits up to
 KILLED_WAIT_S more for it, and then runs ps and git, which have no limit of their own on that path.
-And a supervisor whose caller is gone gives the
+The stop itself has a limit, stop_longest_s from when it begins, watched from a thread of its own
+(see watch_stop), so a stop that hangs anywhere is cut off whether or not its caller is still there
+(claude-config#3806). A stop signal that arrives while the stop is under way cuts it off at once:
+it is how a person ends a stop that hung, and it never raises into the stop, since an exception
+raised from a signal handler right after a lock was taken leaves that lock held for good. And a
+supervisor whose caller is gone gives the
 stop stop_longest_s to finish (every wait in a stop at its limit, so a slow stop is not taken for a
 hung one), counted from when the lifeline ended and whether or not an earlier `stop` already
 stands, then ends the run itself from the lifeline's thread, under a limit of its own. Cutting off
@@ -114,9 +119,9 @@ The one cut off that kills neither group is one that cannot confirm its file is 
 leaves all the same. No file operation can keep that limit from ending the supervisor: from the
 moment the lifeline ends, each one made before the limit is set, and each one on the limit's way
 out, is waited for no longer than DISK_WAIT_S, and those inside the cut off are what the limit is
-for. So a disk that hangs delays the end by seconds.
-A run with no lifeline whose stop hangs anywhere else
-is still not ended by anything; `stop` reports it as supervisor-hung.
+for. So a disk that hangs delays the end by seconds. The lifeline's own wake, a SIGTERM sent while a
+stop may already be under way, is read past by the stop's watch, which leaves that stop to the
+lifeline's limit.
 
 One run per project at a time: the supervisor also holds a lock keyed by the checkout's path, so a
 second `start` is refused with the live run's receipt id rather than fighting it for the port.
@@ -137,14 +142,15 @@ Env: VERIFICATION_HOME (see verification.py). VERIFICATION_LIFELINE_FD, read by 
 number of a descriptor that is the read end of a pipe (the lifeline above), or unset for a run with
 none; anything else is refused as `lifeline-bad` before a run starts.
 
-Three injectable clocks (L524), each a number of at
+Four injectable clocks (L524), each a number of at
 least 0 that multiplies seconds, default 1: VERIFICATION_TIME_SCALE scales every poll delay (the
 ready interval, the wait for a stopped process group to empty), VERIFICATION_DEADLINE_SCALE scales
-the run's deadline, and VERIFICATION_STOP_LIMIT_SCALE scales how long a supervisor whose caller is
-gone gives the stop before it cuts the run off. They are separate so a test can make the ready
+the run's deadline, VERIFICATION_STOP_LIMIT_SCALE scales how long a supervisor whose caller is
+gone gives the stop before it cuts the run off, and VERIFICATION_STOP_WATCH_SCALE scales the stop's
+own limit. They are separate so a test can make the ready
 polls immediate without also firing the deadline, or cut off a stop it has hung without cutting
-off every other. The last cannot make a receipt read better: it only cuts a run off sooner, and a
-run that is cut off reads unmeasured.
+off every other, and reach the lifeline's cut off before the stop's own. The last two cannot make a
+receipt read better: they only cut a run off sooner, and a run that is cut off reads unmeasured.
 
 Exit codes are verification.py's: 0 ok, 2 usage, 3 not found, 4 refused, 5 busy, 8 the run failed.
 """
@@ -1198,6 +1204,90 @@ def wake_main():
     signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
 
 
+def watch_stop(rdir, reason, fd, over, gone, limit_s, holding, leave=None, clock=time.monotonic):
+    """Give a supervisor's own stop a limit, and end a stop that a stop signal lands in
+    (claude-config#3806). Runs on a thread of its own from the moment the stop begins.
+
+    `fd` is the read end of the pipe limit_stop named with signal.set_wakeup_fd: Python's own signal
+    handler writes the number of each stop signal there as it arrives, on whichever thread, so a
+    main thread stuck in a wait of any kind cannot keep a stop signal from being seen. The main
+    thread sets `over` and writes a byte once its stop has returned, raised included. Until then a
+    stop signal cuts the run off at once, and so does limit_s passing: cut_off_and_leave records
+    why and ends this process. A stop signal while `gone` is set is the lifeline's own wake, or
+    comes after it, and is read past: the lifeline gives the stop it asked for a limit of its own.
+    Owns `fd` and closes it when it returns."""
+    why = None
+    try:
+        deadline = clock() + limit_s
+        while why is None:
+            left = deadline - clock()
+            if left <= 0:
+                why = "the stop had not finished %ss after it began" % round(limit_s, 1)
+                break
+            ready = select.select([fd], [], [], left)[0]
+            if over.is_set():
+                return
+            if not ready:
+                continue
+            try:
+                got = os.read(fd, 64)
+            except BlockingIOError:
+                continue
+            if not got:  # every write end is closed, which only the stop's own end does
+                return
+            sent = [n for n in got if n]
+            if sent and not gone.is_set():
+                why = "%s came while the stop was under way" % signal.Signals(sent[0]).name
+        if over.is_set():
+            return
+    finally:
+        os.close(fd)
+    proc, monitor = holding()
+    cut_off_and_leave(rdir, reason, why, proc=proc, monitor=monitor, leave=leave)
+
+
+def limit_stop(rdir, reason, gone, limit_s, holding):
+    """Start watch_stop for the stop about to begin and route the stop signals to it. Returns what
+    the main thread calls once its stop has returned. Called on the main thread alone, which
+    set_wakeup_fd requires, with every stop signal ignored. The handler put in place never raises:
+    an exception raised from a signal handler lands wherever the main thread is, and one landing
+    just after a lock was taken leaves that lock held for good, and a later wait on it with no
+    limit never returns (claude-config#3806). Never raises itself: when the watch cannot be set up, the log
+    says so, and the stop runs as it did before it, with no limit of its own and its stop signals
+    ignored."""
+    over = threading.Event()
+    r = w = None
+    try:
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        os.set_blocking(w, False)
+        threading.Thread(target=watch_stop, daemon=True, args=(rdir, reason, r, over, gone, limit_s, holding)).start()
+        r = None  # the watch's now, closed when it returns
+        before = signal.set_wakeup_fd(w)
+    except Exception as e:
+        over.set()
+        for fd in (r, w):
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+        say_within("verification: the stop has no limit of its own, and its stop signals are ignored: %s: %s"
+                   % (type(e).__name__, e))
+        return lambda: None
+    for s in STOP_SIGNALS:
+        signal.signal(s, lambda signum, frame: None)  # seen by the watch, through the wakeup descriptor
+
+    def done():
+        for s in STOP_SIGNALS:
+            signal.signal(s, signal.SIG_IGN)
+        signal.set_wakeup_fd(before)
+        over.set()
+        with contextlib.suppress(OSError):
+            os.write(w, b"\0")
+        os.close(w)
+
+    return done
+
+
 def watch_lifeline(rdir, fd, gone, finished, limit_s, holding, wake=wake_main, leave=None):
     """End this supervisor's run once every holder of its caller's lifeline is gone (claude-config#3682).
 
@@ -1285,10 +1375,13 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
     proc, monitor = None, None
     outcome = None  # (why the run ended, the detail), bound once and whole so a signal cannot split it
     gone, finished = threading.Event(), threading.Event()
+    stop_limit = stop_longest_s(v.TIMEOUT_DEFAULTS)  # the stop's own limit until the run's copy is read
     try:
         try:
             with open(os.path.join(rdir, "areas.json"), errors="replace") as f:
                 doc = json.load(f)
+            # Long enough that only a stop that hung is cut off, never one that is merely slow.
+            stop_limit = stop_longest_s(doc["timeouts"]) * time_scale("VERIFICATION_STOP_WATCH_SCALE")
             rec = read_receipt(rdir)
             # Before the first child there is: from here until this supervisor begins to end its
             # children itself, a `stop` that finds it gone may end them by the receipt's numbers.
@@ -1360,17 +1453,23 @@ def supervise(rdir, repo_lock_fd, pipe_w, lifeline_fd=None):
         while ok_pipe:
             os.close(ok_pipe.pop())  # start reads end of file with no "ok": the supervisor failed
         reason, detail = outcome or ("supervisor_error", None)
-        do_stop(rdir, reason, proc=proc, detail=detail, monitor=monitor, by_itself=reason == "serve_exited",
-                egress_why="the supervisor stopped (%s) before the egress monitor existed" % reason)
-        if proc is not None:
-            # How serve ended, read off its handle now the stop is over, and said in the log. The
-            # stop collects serve last (see collect), and that is what stores the exit on the handle.
-            # It is asked for only once it is stored: a wait() on a serve nothing has collected
-            # would collect it here, outside collect and whatever the supervisor's file says. One
-            # line, given DISK_WAIT_S and no longer, so a log that hangs does not keep the supervisor.
-            serve_exit = proc.wait() if proc.returncode is not None else None
-            say_within("verification: serve (process %s) %s" % (proc.pid, "was not collected by this supervisor, so"
-                       " how it ended was not read" if serve_exit is None else "ended with %s" % serve_exit))
+        # Every stop signal is ignored at this point. From here a stop signal never raises into the
+        # stop: it reaches watch_stop, which cuts the run off, unless it is the lifeline's own wake.
+        done = limit_stop(rdir, reason, gone, stop_limit, lambda: (proc, monitor))
+        try:
+            do_stop(rdir, reason, proc=proc, detail=detail, monitor=monitor, by_itself=reason == "serve_exited",
+                    egress_why="the supervisor stopped (%s) before the egress monitor existed" % reason)
+            if proc is not None:
+                # How serve ended, read off its handle now the stop is over, and said in the log. The
+                # stop collects serve last (see collect), and that is what stores the exit on the handle.
+                # It is asked for only once it is stored: a wait() on a serve nothing has collected
+                # would collect it here, outside collect and whatever the supervisor's file says. One
+                # line, given DISK_WAIT_S and no longer, so a log that hangs does not keep the supervisor.
+                serve_exit = proc.wait() if proc.returncode is not None else None
+                say_within("verification: serve (process %s) %s" % (proc.pid, "was not collected by this supervisor,"
+                           " so how it ended was not read" if serve_exit is None else "ended with %s" % serve_exit))
+        finally:
+            done()
         finished.set()
     return 0
 

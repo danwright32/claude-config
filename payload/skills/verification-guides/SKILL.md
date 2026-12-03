@@ -120,9 +120,12 @@ stamp, and `egress` (below). The three `start_` reasons mean setup failed before
 `worktree_removed` says whether the worktree went: `start_failed` a named refusal, `start_error` any other error (a full disk, a
 failed copy), `start_interrupted` an interrupt. `stop_detail` carries the error itself and any
 cleanup step that also failed, which `start` reports too, as `start-cleanup-failed`. A stop that
-could not finish is cut off (a killed serve that could not be collected, or a run whose caller was
-gone and whose stop was still going after the longest a working stop can take): `stop_detail` then
-says the run was cut off and why, and `egress` reads `unmeasured`, never a verdict. `recovered`
+could not finish is cut off (a killed serve that could not be collected, a stop still going after
+the longest a working stop can take, whether or not its caller is still there, or a stop signal sent
+to the supervisor while its stop is under way, which is how a person ends a stop that hung):
+`stop_detail` then says the run was cut off and why, the supervisor ends, and `egress` reads
+`unmeasured`, never a verdict. A `stop` typed while the supervisor is already stopping is such a
+signal. `recovered`
 means `stop` found the supervisor gone with no ending recorded. `stop` then ends the run's process
 groups by the numbers in the receipt only if the supervisor was killed outright before it began to
 end them itself, which the file `recover-by-receipt` beside the receipt says for as long as it is

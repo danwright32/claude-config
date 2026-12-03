@@ -691,5 +691,65 @@ class StreamEnding(unittest.TestCase):
         self.assertEqual(verdicts[2], verdicts[0])
 
 
+# A child that ignores SIGTERM and ends when its input closes, in a session of its own as the
+# report stream and the beat program are.
+STUBBORN = "import signal, sys\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('up', flush=True)\nsys.stdin.read()\n"
+WAIT_LIMIT_S = 30  # how long a stop is waited for here: a limit, never a wait
+
+
+class KilledAndNotCollected(unittest.TestCase):
+    """A killed child that cannot be collected is given up on after a limit (claude-config#3806).
+
+    The supervisor once hung for ever in `Popen.wait()` with no timeout: a stop signal raised inside
+    an earlier timed wait had left the Popen's own `_waitpid_lock` held, and a wait with no timeout
+    blocks on that lock however dead the child is. Here the test holds that lock, as the leak did,
+    and the limits are 0, so nothing waits for real. The child is real and is ended by its pid."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.m = egress.Monitor(self.tmp.name, RID, list(v.EGRESS_LOCAL_HOSTS), 30)
+
+    def stubborn_child_whose_lock_is_held(self):
+        p = egress.subprocess.Popen([sys.executable, "-c", STUBBORN], stdin=egress.subprocess.PIPE,
+                                    stdout=egress.subprocess.PIPE, start_new_session=True)
+        self.addCleanup(self.end, p)
+        self.assertEqual(p.stdout.readline(), b"up\n", "the stand in did not start")
+        self.assertTrue(p._waitpid_lock.acquire(blocking=False))
+        return p
+
+    def end(self, p):
+        if p._waitpid_lock.locked():
+            p._waitpid_lock.release()  # this test's: every other try at it gave up or is waiting on it
+        for f in (p.stdin, p.stdout):
+            if not f.closed:
+                f.close()  # the stand in ends when its input closes, if the code under test left it running
+        try:
+            p.wait(WAIT_LIMIT_S)
+        except egress.subprocess.TimeoutExpired:
+            egress.os.killpg(p.pid, egress.signal.SIGKILL)  # uncollected, so the number is still this child's
+            p.wait(WAIT_LIMIT_S)
+
+    def returns_within_its_limit(self, work):
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        t.join(WAIT_LIMIT_S)
+        return not t.is_alive()
+
+    def test_a_killed_stream_that_cannot_be_collected_is_given_up_on(self):
+        self.m.proc = self.stubborn_child_whose_lock_is_held()
+        with mock.patch.object(egress, "STREAM_STOP_S", 0):
+            self.assertTrue(self.returns_within_its_limit(self.m.stop_stream),
+                            "stopping the stream waited with no limit for a child it could not collect")
+        self.assertEqual(self.m.stream_exit, {"exit": None, "early": False, "killed": True})
+
+    def test_a_killed_beat_program_that_cannot_be_collected_is_given_up_on(self):
+        self.m.beat_proc = self.stubborn_child_whose_lock_is_held()
+        with mock.patch.object(egress, "BEAT_STOP_S", 0):
+            self.assertTrue(self.returns_within_its_limit(self.m._end_beat_program),
+                            "ending the beat program waited with no limit for a child it could not collect")
+        self.assertIn("was killed, and had still not ended", self.m.beat_failure or "")
+
+
 if __name__ == "__main__":
     unittest.main()

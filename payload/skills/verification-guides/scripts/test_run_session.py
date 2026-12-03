@@ -624,6 +624,42 @@ class RunSessionTests(RunFixture):
         self.assertEqual(wait_gone([rec["supervisor_pid"], int(held)]), [], "left behind by the cut off")
         self.assertFalse(os.path.exists(os.path.join(rdir, "egress-beat")), "the beat program's copy was left")
 
+    def test_a_stop_signal_during_the_stop_ends_the_supervisor(self):
+        # The stop hangs on the first ps it runs, held by this test, while the run's caller is
+        # alive, so no lifeline ends it. A stop signal sent to the supervisor then must end it, as
+        # a cut off its receipt records (claude-config#3806). The stop used to ignore every stop
+        # signal, so only SIGKILL could end a stop that hung, and that leaves no ending.
+        self.stand_in("ps", HELD_FIRST % {"python": sys.executable, "name": "ps", "before": "pass",
+                                          "then": 'os.execv("/bin/ps", ["ps"] + sys.argv[1:])'})
+        self.hold()
+        self.extra_env = {"PATH": self.path_first()}
+        r = self.start(self.commit())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rid = json.loads(r.stdout)["receipt_id"]
+        rdir = os.path.join(self.home, "receipts", rid)
+        rec = self.receipt(rid)
+        run_session.request_stop(rdir, "stop")
+        held = wait_for_file(os.path.join(self.fake, "ps-held", "pid"), stop_limit(rdir))
+        self.assertTrue(held, "the supervisor's stop never reached the ps this test holds")
+        self.assertTrue(run_session.supervisor_alive(rdir))
+        self.assertIsNone(self.receipt(rid)["stopped_at"])
+        # To the pid the supervisor's held lock vouches for, read on the line before.
+        os.kill(rec["supervisor_pid"], signal.SIGTERM)
+        try:
+            run_session.wait_for_supervisor(rdir, timeout_s=stop_limit(rdir))
+        except v.VerificationError as e:
+            self.fail("a stop signal sent during a stop that hung did not end the supervisor: %s" % e)
+        done = self.receipt(rid)
+        self.assertEqual(done["stopped_by"], "stop", done)
+        self.assertIn("cut off", done["stop_detail"])
+        self.assertIn("SIGTERM came while the stop was under way", done["stop_detail"])
+        self.assertEqual(done["egress"]["verdict"], "unmeasured", done["egress"])
+        self.assertTrue(done["worktree_removed"], done)
+        self.assertEqual(wait_group_empty(rec["serve_pgid"]), [], "serve's group outlived the cut off")
+        if rec.get("egress_monitor_pgid"):
+            self.assertEqual(wait_group_empty(rec["egress_monitor_pgid"]), [], "the report stream outlived the cut off")
+        self.assertEqual(wait_gone([rec["supervisor_pid"], int(held)]), [], "left behind by the cut off")
+
     def test_stop_recovers_when_the_supervisor_was_killed_outright(self):
         r = self.start(self.commit())
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -2790,6 +2826,102 @@ class CutOffTests(RunFixture):
         self.assertEqual((rec["stopped_by"], rec["worktree_removed"]), ("stop", True), rec)
         self.assertEqual(os.read(r, 16), b"ok\n")
         self.assertEqual(os.read(r, 16), b"", "the ok pipe was left open")
+
+    # -- the stop's own limit, and a stop signal during the stop (claude-config#3806) --
+
+    def test_a_stop_that_hangs_is_cut_off_at_its_own_limit_while_the_caller_lives(self):
+        # The stop hangs on its first look at serve's group, a stand in for ps that does not answer
+        # on the supervisor's main thread, and the run has no lifeline: the case of a run whose
+        # caller is alive or was never tied to it. The stop's own limit, scaled to 0 here, must cut
+        # the run off, record that, and end the process. Leaving is a stand in that lets the hung
+        # look go, as the process ending would.
+        rdir = self.a_run_on_disk(serve_command="exit 0")
+        released, left, really = threading.Event(), [], run_session.live_members
+
+        def hangs_on_the_main_thread(pgid):
+            if threading.current_thread() is threading.main_thread() and not released.is_set():
+                released.wait(IN_PROCESS_LIMIT_S)  # a limit: a stop with no limit of its own fails here
+            return really(pgid)
+
+        def leave():
+            left.append(True)
+            released.set()
+
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        for s in run_session.STOP_SIGNALS:
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+        with mock.patch.object(run_session, "live_members", hangs_on_the_main_thread), \
+                mock.patch.object(run_session, "leave_now", leave), \
+                mock.patch.object(run_session.egress, "Monitor", MonitorThatCannotStart), \
+                mock.patch.dict(os.environ, {"VERIFICATION_STOP_WATCH_SCALE": "0"}):
+            code = run_session.supervise(rdir, -1, w)
+        self.assertEqual(code, 0)
+        self.assertEqual(left, [True], "a stop that hung was not ended while its caller lived")
+        rec = self.on_disk(rdir)
+        self.assertEqual(rec["stopped_by"], "serve_exited", rec)
+        self.assertIn("cut off", rec["stop_detail"])
+        self.assertIn("the stop had not finished", rec["stop_detail"])
+        self.assertEqual(rec["egress"]["verdict"], "unmeasured", rec["egress"])
+        self.assertEqual(wait_group_empty(rec["serve_pgid"]), [], "serve outlived the cut off")
+        self.assertEqual(signal.set_wakeup_fd(-1), -1, "the supervisor left its wakeup descriptor set")
+
+    def watching_the_stop(self, rdir, gone, limit_s):
+        """watch_stop on a thread of its own, as a supervisor starts it. Returns the thread, the
+        read end it owns and closes when it returns, the write end it is woken through, the event
+        that says the stop is over, and what it left."""
+        r, w = os.pipe()
+        os.set_blocking(r, False)
+        self.addCleanup(os.close, w)
+        over, left = threading.Event(), []
+        watch = threading.Thread(target=run_session.watch_stop, daemon=True,
+                                 args=(rdir, "stop", r, over, gone, limit_s, lambda: (None, None)),
+                                 kwargs={"leave": lambda: left.append(True)})
+        watch.start()
+        return watch, r, w, over, left
+
+    def test_a_stop_signal_during_the_stop_cuts_the_run_off_at_once(self):
+        rdir = self.a_run_on_disk()
+        watch, r, w, over, left = self.watching_the_stop(rdir, threading.Event(), 600)
+        os.write(w, bytes([signal.SIGTERM]))  # what Python's own handler writes to the wakeup descriptor
+        watch.join(IN_PROCESS_LIMIT_S)
+        self.assertFalse(watch.is_alive(), "a stop signal during the stop was not acted on")
+        self.assertEqual(left, [True])
+        rec = self.on_disk(rdir)
+        self.assertIn("cut off", rec["stop_detail"])
+        self.assertIn("SIGTERM came while the stop was under way", rec["stop_detail"])
+
+    def test_a_stop_signal_once_the_caller_is_gone_is_left_to_the_lifeline(self):
+        # The lifeline wakes the supervisor with SIGTERM even when its stop is under way, and has
+        # its own limit for that stop: its signal must not cut the stop off at once.
+        rdir = self.a_run_on_disk()
+        gone = threading.Event()
+        gone.set()
+        watch, r, w, over, left = self.watching_the_stop(rdir, gone, 600)
+        os.write(w, bytes([signal.SIGTERM]))
+        deadline = time.monotonic() + IN_PROCESS_LIMIT_S  # on the condition, the byte read, never a fixed time
+        while pipe_pending(r) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(pipe_pending(r), 0, "the watch never read its wakeup")
+        self.assertTrue(watch.is_alive())
+        over.set()
+        os.write(w, b"\0")
+        watch.join(IN_PROCESS_LIMIT_S)
+        self.assertFalse(watch.is_alive(), "the watch outlived the stop it watched")
+        self.assertEqual(left, [])
+        self.assertIsNone(self.on_disk(rdir)["stopped_at"], "the lifeline's signal cut the stop off")
+
+    def test_a_stop_that_is_over_is_never_cut_off_by_its_limit(self):
+        rdir = self.a_run_on_disk()
+        over = threading.Event()
+        over.set()
+        left = []
+        r, w = os.pipe()  # the watch owns the read end and closes it when it returns
+        self.addCleanup(os.close, w)
+        run_session.watch_stop(rdir, "stop", r, over, threading.Event(), 0, lambda: (None, None),
+                               leave=lambda: left.append(True))
+        self.assertEqual(left, [])
+        self.assertIsNone(self.on_disk(rdir)["stopped_at"])
 
 
 # A test suite, as payload/hooks/test-skill-python-tests.sh runs one: this process builds the
