@@ -34,6 +34,11 @@ export type BiggerIsBetterResults = { sized: string[] }
  * the next reading judges only what it did not list.
  */
 export type BiggerIsBetterListed = Record<string, string[]>
+/**
+ * The id of the session that was told its Claude Code is too old for the guard; null until one was.
+ * The line is said once to a session, and a session with another id is told again.
+ */
+export type BiggerIsBetterTooOldTold = string | null
 
 declare module 'claude-code' {
   interface PluginState {
@@ -47,6 +52,7 @@ declare module 'claude-code' {
       // When this session's start asked GitHub about a question, by the question's id.
       owedStart: Record<string, number>
       listed: BiggerIsBetterListed
+      tooOldTold: BiggerIsBetterTooOldTold
     }
   }
 }

@@ -10,7 +10,9 @@
 //
 // A caller can rely on: readOwed giving a question whole or the reason it is none, by the reader of
 // the format that wrote it; an urgent question coming due only from a merge the guard saw, a merged
-// pull request GitHub lists, or is it live's verdict, never from what a session says; a turn end
+// pull request GitHub lists, or is it live's verdict, never from what a session says; a checkout
+// with no GitHub remote being said once for a question and kept on it, and every other failure to
+// ask GitHub being said each time; a turn end
 // held for a question once in a chain of turn ends and only with somebody at the prompt; and
 // listed never throwing.
 //
@@ -47,6 +49,7 @@ const LISTED_MAX = 5
 const SEEK_EVERY_MS = 10 * 60 * 1000
 const SEEK_AT_ONCE = 3
 const GH_MS = 15_000
+const GIT_MS = 10_000
 const HELD_MAX = 50
 const TRIES = 3
 
@@ -61,11 +64,16 @@ const DUE_BY = ['merged', 'live', 'released'] as const
 type DueBy = (typeof DUE_BY)[number]
 const CHOICES = ['patch', 'deeper', 'keep', 'bigger', 'look-again'] as const
 type Choice = (typeof CHOICES)[number]
+/** Why GitHub cannot be asked about a checkout's pull requests: git lists no remote for it, or gh finds no GitHub host among its remotes. */
+const REMOTELESS = ['no-remote', 'no-github-remote'] as const
+type Remoteless = (typeof REMOTELESS)[number]
 
 /** The format a question of the urgent and release tools is stored under now. A stored one names the format that wrote it (`v`) and is read by that format's reader and no other. */
 export const OWED_FORMAT = 1
 /** The format of a question another feature of the guard worded. */
 export const WORDED_FORMAT = 2
+/** The format of an urgent question once Dan was told its checkout has no GitHub remote. */
+export const REMOTELESS_FORMAT = 3
 
 /**
  * A question in the words of the feature that owes it: what a list calls it (`about`), the lines
@@ -79,10 +87,11 @@ export type Worded = { about: string; lines: string[]; header: string; options: 
  * `offer` it was released from and carries that offer's own words, so it can be asked after the
  * stored offer is gone. `due` is there once it may be asked, `noted` once the morning report holds
  * it, and `answer` once Dan chose. One another feature worded carries its `worded`, and may name
- * the `offer` it is about.
+ * the `offer` it is about. `remoteless` is there, under its own format, while the guard
+ * holds that the patch's checkout has no GitHub remote and has said so to Dan.
  */
 export type Owed = {
-  v: 1 | 2
+  v: 1 | 2 | 3
   id: string
   kind: (typeof OWED_KINDS)[number] | 'worded'
   subject: string
@@ -104,6 +113,7 @@ export type Owed = {
   due?: { at: string; by: DueBy | 'asked'; pr?: number }
   noted?: string
   answer?: { at: string; session: string; chose: string }
+  remoteless?: { at: string; why: Remoteless }
 }
 
 const isTime = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))
@@ -214,11 +224,22 @@ const readOwed2: OwedReader = (id, x) => {
   return { owed }
 }
 
+// An urgent question as format 1 holds it, with when and why Dan was told GitHub cannot be asked about it.
+const readOwed3: OwedReader = (id, x) => {
+  const read = readOwed1(id, x)
+  if ('unread' in read) return read
+  if (read.owed.kind !== 'urgent') return { unread: 'it is not an urgent patch, the one kind this format holds' }
+  const r = isFields(x.remoteless) ? x.remoteless : {}
+  if (!isTime(r.at) || !among(REMOTELESS, r.why)) return { unread: 'it does not say when and why GitHub could not be asked about it' }
+  return { owed: { ...read.owed, v: 3, remoteless: { at: r.at, why: r.why } } }
+}
+
 // One reader a format. A question is judged by the reader of the format it names, so a rule a later
 // format adds cannot unread a question already written.
-const OWED_READERS: ReadonlyMap<number, OwedReader> = new Map([
+const OWED_READERS: ReadonlyMap<number, OwedReader> = new Map<number, OwedReader>([
   [1, readOwed1],
   [2, readOwed2],
+  [3, readOwed3],
 ])
 
 /**
@@ -245,6 +266,10 @@ const clip = (text: string, max = SAID_MAX) => (text.length > max ? `${text.slic
 const quoted = (text: string) => clip(bare(text), QUOTED_MAX)
 const base = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 
+const REMOTELESS_WHY: Record<Remoteless, (repo: string) => string> = {
+  'no-remote': repo => `git lists no remote for ${repo}`,
+  'no-github-remote': repo => `gh finds no GitHub host among the remotes of ${repo}`,
+}
 const LABELS: Record<Choice, string> = { patch: 'Leave it at the patch', deeper: 'Build the deeper fix', keep: 'Keep what was built', bigger: 'Build the bigger one next', 'look-again': 'Look for a bigger version' }
 const ABSENT_NOW: Record<Absent, string> = { away: 'while you are away', asleep: 'while you are asleep', headless: 'with nobody at the prompt' }
 const ABSENT_THEN: Record<Absent, string> = { away: 'while you were away', asleep: 'while you were asleep', headless: 'with nobody at the prompt' }
@@ -579,15 +604,99 @@ async function isLive($: EngineInterface, repo: string, pr: number): Promise<boo
   }
 }
 
-// A waiting urgent question, asked of GitHub: due where its branch has a pull request merged since
-// the patch was declared, or an open one is it live says is live. Never throws.
-async function sought($: EngineInterface, o: Owed): Promise<Owed> {
-  if (o.kind !== 'urgent' || o.due !== undefined || o.answer !== undefined || o.branch === null) return o
+// How gh begins what it says of a checkout that has no GitHub remote for it to ask about.
+const GH_NO_REMOTE = /^no git remotes found\b/
+const GH_NO_GITHUB_REMOTE = /^none of the git remotes configured for this repository point to a known GitHub host\b/
+
+/**
+ * Why GitHub can never be asked about a checkout, from what gh said when it failed and from what
+ * git lists as the checkout's remotes (null where git was not asked). Null is every other
+ * failure: one that may pass, and one nothing here can place.
+ */
+const remotelessOf = (ghSaid: string, remotes: { exitCode: number; stdout: string } | null): Remoteless | null => {
+  const said = ghSaid.trim()
+  if (GH_NO_REMOTE.test(said) || (remotes !== null && remotes.exitCode === 0 && remotes.stdout.trim() === '')) return 'no-remote'
+  return GH_NO_GITHUB_REMOTE.test(said) ? 'no-github-remote' : null
+}
+
+// What git lists as a checkout's remotes.
+async function remotesAt($: EngineInterface, main: string): Promise<{ exitCode: number; stdout: string }> {
+  return $.process.run(['git', '--no-optional-locks', '-C', main, 'remote'], { timeoutMs: GIT_MS })
+}
+
+/**
+ * A checkout with no GitHub remote, said to Dan once for a question, which then keeps that it was
+ * said. The line comes before the record of it, so no question is marked for a line Dan was not
+ * shown. It answers the question as the store now holds it. Never throws.
+ */
+export async function remotelessSaid($: EngineInterface, o: Owed, why: Remoteless): Promise<Owed> {
+  if (o.remoteless !== undefined) return o
   try {
-    const r = await askAnyAccount((argv, env) => $.process.run(argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }), ['pr', 'list', '--head', o.branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'])
-    if ('failures' in r) throw new Error(clip(r.failures[0]?.stderr.trim().split('\n')[0] || 'gh gave no reason'))
+    await $.ui.log(
+      `${GUARD_SAID} cannot ask GitHub whether the urgent patch for ${o.shown} merged: ${REMOTELESS_WHY[why](base(o.main))}. The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.`,
+    )
+  } catch (err) {
+    await failed($, `say that the checkout of an urgent patch has no GitHub remote (${clip(o.shown)})`, 'it is said the next time GitHub is asked', err)
+    return o
+  }
+  try {
+    const at = iso(await $.clock.now())
+    const next = await changedOwed($, o.id, was =>
+      was.kind !== 'urgent' || was.remoteless !== undefined || was.due !== undefined || was.answer !== undefined ? undefined : { ...was, v: REMOTELESS_FORMAT, remoteless: { at, why } },
+    )
+    const back = (await owedAt($, o.id)).owed
+    if (next === undefined) return back ?? o
+    if (back?.remoteless?.at !== at) throw new Error('the store did not keep it')
+    await event($, 'owed-remoteless', { owed: o.id, why, subject: o.subject })
+    return back
+  } catch (err) {
+    await failed($, `keep on question ${o.id} that it said its checkout has no GitHub remote`, 'the same line is said again the next time GitHub is asked', err)
+    return o
+  }
+}
+
+// GitHub answered for a question kept as having no remote: it waits on a merge like any other
+// again. It answers the question as the store now holds it. Never throws.
+async function remoteFound($: EngineInterface, o: Owed): Promise<Owed> {
+  if (o.remoteless === undefined) return o
+  try {
+    const next = await changedOwed($, o.id, was => {
+      if (was.remoteless === undefined) return undefined
+      const { remoteless: _said, ...rest } = was
+      return { ...rest, v: OWED_FORMAT }
+    })
+    if (next === undefined) return (await owedAt($, o.id)).owed ?? o
+    await event($, 'owed-remote-found', { owed: o.id, subject: o.subject })
+    return next
+  } catch (err) {
+    await failed($, `keep on question ${o.id} that GitHub answers for its checkout again`, 'it is still listed as one that will never come due by itself', err)
+    return o
+  }
+}
+
+// A waiting urgent question, asked of GitHub: due where its branch has a pull request merged since
+// the patch was declared, or an open one is it live says is live. A checkout with no GitHub remote
+// is said once and kept on the question; every other failure to ask is the guard's own, said each
+// time. Never throws.
+async function sought($: EngineInterface, asked: Owed): Promise<Owed> {
+  if (asked.kind !== 'urgent' || asked.due !== undefined || asked.answer !== undefined || asked.branch === null) return asked
+  let o = asked
+  try {
+    // Another account cannot give a checkout a remote, so gh's own word for that is not asked about again.
+    const r = await askAnyAccount(
+      (argv, env) => $.process.run(argv, { cwd: o.main, timeoutMs: GH_MS, ...(env ? { env } : {}) }),
+      ['pr', 'list', '--head', asked.branch, '--state', 'all', '--json', 'number,state,mergedAt,url', '--limit', '20'],
+      f => remotelessOf(f.stderr, null) === null,
+    )
+    if ('failures' in r) {
+      const said = r.failures[0]?.stderr ?? ''
+      const why = remotelessOf(said, null) ?? remotelessOf(said, await remotesAt($, o.main))
+      if (why !== null) return await remotelessSaid($, o, why)
+      throw new Error(clip(said.trim().split('\n')[0] || 'gh gave no reason'))
+    }
     const listed: unknown = JSON.parse(r.stdout)
     if (!Array.isArray(listed)) throw new Error("gh's answer does not read as a list of pull requests")
+    o = await remoteFound($, o)
     const prs = listed.flatMap((p: unknown) => (isFields(p) && isCount(p.number) && typeof p.state === 'string' ? [{ number: p.number, state: p.state, mergedAt: p.mergedAt, url: p.url }] : []))
     const merged = prs.find(p => p.state === 'MERGED' && isTime(p.mergedAt) && Date.parse(p.mergedAt) >= Date.parse(o.at))
     if (merged !== undefined) return await markDue($, o, 'merged', merged.number)
@@ -649,7 +758,9 @@ export type Waiting = { lines: string[]; counts: Record<string, number> }
  * The session start's list, the one place the guard says what waits on Dan: an answered question
  * is removed once it is KEEP_DAYS old, and the questions still open in this repository are listed
  * to Dan where he is there to read them, or noted for the morning report while the Mac is asleep.
- * What another feature has waiting (`more`) is said after them, to the same reader. Never throws.
+ * What another feature has waiting (`more`) is said after them, to the same reader, and the urgent
+ * patches whose checkout has no GitHub remote are named last: that line asks nothing of him now.
+ * Never throws.
  */
 export async function listed($: EngineInterface, cwd: string, more: Waiting = { lines: [], counts: {} }): Promise<void> {
   try {
@@ -669,17 +780,22 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
     if (!mine.length && !more.lines.length) return
     const fresh: Owed[] = []
     const asked: Record<string, number> = {}
+    // The questions this start has just said have no remote: each has had its line, so the list leaves it out.
+    const told = new Set<string>()
     for (const o of mine) {
       let f = await passDue($, o)
       if (f.kind === 'urgent' && f.due === undefined && f.branch !== null && Object.keys(asked).length < SEEK_AT_ONCE) {
         asked[f.id] = now
+        const before = f.remoteless
         f = await sought($, f)
+        if (before === undefined && f.remoteless !== undefined) told.add(f.id)
       }
       fresh.push(f)
     }
     if (Object.keys(asked).length) await $.state.set(startRef, asked)
     const due = fresh.filter(o => o.due !== undefined)
-    const waiting = fresh.filter(o => o.due === undefined)
+    const waiting = fresh.filter(o => o.due === undefined && o.remoteless === undefined)
+    const remoteless = fresh.filter(o => o.due === undefined && o.remoteless !== undefined)
     let said = false
     if ((await scopeSays($, 'isAsleep')) === true) {
       for (const o of due) await noted($, o)
@@ -691,19 +807,25 @@ export async function listed($: EngineInterface, cwd: string, more: Waiting = { 
           `${GUARD_SAID} is waiting to see ${many(waiting.length, 'urgent patch', 'urgent patches')} merge in ${repo}: ${some(waiting.map(o => named(o, now)))}. The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.`,
         )
       for (const line of more.lines) await $.ui.log(line)
+      const alone = remoteless.filter(o => !told.has(o.id))
+      if (alone.length)
+        await $.ui.log(
+          `${GUARD_SAID} cannot see ${many(alone.length, 'urgent patch', 'urgent patches')} merge in ${repo}, where the checkout has no GitHub remote: ${some(alone.map(o => named(o, now)))}. The deeper fix after ${alone.length === 1 ? 'it' : 'each'} will never come due by itself. To settle ${alone.length === 1 ? 'it' : 'one'}, tell the session to ask you about it.`,
+        )
       said = true
     }
-    await event($, 'owed-listed', { repo: here, due: due.length, waiting: waiting.length, ...more.counts, said })
+    await event($, 'owed-listed', { repo: here, due: due.length, waiting: waiting.length, remoteless: remoteless.length, ...more.counts, said })
   } catch (err) {
     await failed($, 'list the questions it owes Dan at this start', 'they are not listed here, and a turn end is still held for one that is due', err)
   }
 }
 
 // What a turn's end is held with, or nothing. A question is this session's where the session made
-// it or stands in its repository. Asleep, a due one is noted and nothing is held. A hold needs a
+// it or stands in its repository. `asleep` is the hook's own reading of the sleep predicate, asked
+// only once a question is due: asleep, a due one is noted and nothing is held. A hold needs a
 // start that said somebody is at the prompt, and Dan not away. `chained` is a turn end that follows
 // a held one: a question held for earlier in that chain is not held for again.
-async function turnEnd($: EngineInterface, chained: boolean): Promise<string | undefined> {
+async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promise<boolean>): Promise<string | undefined> {
   const all = await allOwed($)
   if (all.unread) await event($, 'owed-unread', { count: all.unread, why: clip(all.why) })
   const open = all.owed.filter(o => o.answer === undefined)
@@ -729,7 +851,7 @@ async function turnEnd($: EngineInterface, chained: boolean): Promise<string | u
   let held = before
   let block: string | undefined
   if (due.length) {
-    if ((await scopeSays($, 'isAsleep')) === true) {
+    if (await asleep()) {
       for (const o of due) await noted($, o)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
       const hold = due.filter(o => !before.includes(o.id))
@@ -1179,9 +1301,12 @@ export const owed = (on: On, tool: OffersTool) => {
     return recorded($, r, ready)
   }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedOf(e) !== undefined, after: () => unfinished($, e, next) }))
 
+  // The hold leads to a question for Dan, so this hook reads the sleep predicate itself and the
+  // hold is decided on that reading: while the Mac is asleep nothing is held and nothing is asked.
   on('classic.Stop', async ($, e, next) => {
     const r = await next(e)
-    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true)
+    const asleep = async () => (await scopeSays($, 'isAsleep')) === true
+    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep)
     if (block === undefined) return r
     return { ...r, block: typeof r.block === 'string' && r.block ? `${r.block}\n\n${block}` : block }
   }).catch(() => cutPasses('a turn end is held only for a question this hook read as due, and a hold it could not read would cost a turn on a guess'))

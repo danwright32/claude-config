@@ -8025,7 +8025,9 @@ milestone.
   record cannot be written, the tool cannot be registered, the rotation fails) the call goes
   ahead, the error is kept, and one line says what failed and what that means, through
   `$.ui.log`, every time it happens and never once a session (#4178: "the call goes ahead with a
-  visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
+  visible line said every time (Dan, 2026-12-02)"). One failure is said once a session instead:
+  a Claude Code too old for the guard's passes, described with the store's versioned calls
+  under passes and the watcher. A picker whose check failed is asked as it
   was sent and its answer is not recorded; the session is told so in the dialog's own result. A
   hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
 - **A cut picker hook.** The hook on AskUserQuestion hears every picker, so its catch is given
@@ -8179,10 +8181,25 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
-  The guard needs Claude Code 2.1.333 or newer for its passes: on an older one the store gives
-  no version, so every claim, cover and exemption is refused with the guard's own failure line
-  ("the store gave no version with what it holds") and the watcher says it could not judge a
-  call after every write.
+  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
+  holds: on an older one the store gives no version and takes a write sent on a condition as a
+  plain write. So `versioned` asks `$.session.version()` ahead of every read of the store and
+  throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
+  once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
+  judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
+  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
+  that whole line. Each such call after the telling is refused in a few words that point back to
+  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
+  is told again; where that state cannot be read or written the line is said again. A release
+  that cannot be read is let through to the store, and a store that then gives no version is
+  the guard's own failure, said every time ("the store gave no version with what it holds").
+  These are Dan's decisions, each asked by picker on 2026-12-03. Told that on an older Claude
+  Code the guard said it could not judge a change after every write, he chose "Once per session
+  (Recommended)". For what a claim, cover or exempt call gets after the one telling he chose "A
+  short refusal each time (Recommended)", and for what is recorded he chose "One line per write,
+  silent to you (Recommended)". What each release answers is recorded under
+  [a Claude Code too old](#what-was-measured-on-a-claude-code-too-old-for-the-guard).
 - **What ends a pass.** A merge the mod sees: after a command that merges a pull request (`gh
   pr merge`, or the merge helper as mod-kit reads it), the watcher asks gh for that pull
   request's state, branch and closing issues, with each signed in account in turn. Merged: the
@@ -8228,7 +8245,8 @@ measured and set by #4186.
   sets out. A first change with no pass writes one
   `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
-  refuses nothing. Its catch is mod-kit's `watchesOnly`.
+  refuses nothing. On a Claude Code too old for the guard's passes each call still gets its
+  `unjudged` line and Dan is told once a session. Its catch is mod-kit's `watchesOnly`.
 - **What the watcher does not see**, each probe recorded under
   [what was measured](#what-was-measured-of-passes-and-the-watcher). As #4179 built it, the
   watcher saw neither a script handed no argument (`bash ../change.sh` appended to a tracked
@@ -8395,7 +8413,8 @@ leaves a question the guard owes him. The question is the guard's: it words it, 
 due, and records only his own choice.
 
 - **The question is stored first.** A record under `owed:<id>` (`Owed`, format 1, read field by
-  field by `readOwed`) is written over an empty key and read back before any pass is written.
+  field by `readOwed`, by the reader of the format it names) is written over an empty key and
+  read back before any pass is written.
   Where it cannot be kept the tool refuses and no pass is made. Where the pass then cannot be
   kept, or a pass from Dan's own answer stands for the subject, the question is taken back. The
   `owed` line goes into `decisions.jsonl` before the pass's own line.
@@ -8414,6 +8433,28 @@ due, and records only his own choice.
   time; a start that asked counts toward the ten minutes. A patch on no branch, or one whose
   branch never gets a pull request, never comes due by itself: it is listed as waiting at every
   start, and the session can still ask its question so Dan can settle it.
+- **A checkout with no GitHub remote is said once.** A failure to ask gh is placed before it is
+  said. It is permanent where gh's own first words say the checkout has no remote it can ask
+  about ("no git remotes found", or "none of the git remotes configured for this repository
+  point to a known GitHub host"), or where git lists no remote for the checkout. Dan is then
+  shown one line for that question, and the question is rewritten under format 3, which is
+  format 1's urgent question with `remoteless`: when the line was shown and which of the two
+  causes it named. An `owed-remoteless` event follows. The line is shown before the question is
+  rewritten, so no question is marked for a line that was not shown; a rewrite the store does
+  not keep is the guard's own failure, said, and the line is said again the next time. From
+  then on the same failure says nothing for that question, in any session, and each start
+  lists the patch on a line of its own as one that will never come due by itself, with how to
+  settle it. gh is still asked on the same schedule: once it answers, the question goes back
+  to format 1 and waits on a merge like any other (`owed-remote-found`). Every other failure
+  is said as the guard's own failure each time it happens: a time out, a rate limit, words of
+  gh's the guard does not know, remotes git could not list, and gh not signed in where the
+  checkout has a remote. gh not signed in is not counted as permanent. gh answers it with exit
+  4 and the same words whatever the checkout's remotes are, so it says nothing about the
+  checkout, and one login ends it; where git lists no remote, the missing remote is the cause
+  whether gh is signed in or not. What gh and git answer in each case is recorded in
+  `payload/mods/bigger-is-better/tests/measured-4181-remotes.txt`. Format 2 is left unused
+  here: #4182 stores another kind of question under it. Dan's choice, 2026-12-03: "Keep all
+  but (e): say it once (Recommended)", quoted in the pull request for #4181.
 - **`mcp__bigger-is-better__release`** takes `offer` and `path`. It passes only where nobody can
   answer, and reads that itself, in this order: the session start's interactive flag as
   `hooks/records.ts` kept it (headless), then `scopeModes.isAsleep()`, then
@@ -8430,7 +8471,8 @@ due, and records only his own choice.
   read (`absent`, `read`), so a release made under a mode a session set would be on record.
 - **The list at a session start.** `listed` runs under the sweep. It removes an answered question
   `KEEP_DAYS` days after its answer and never an unanswered one. In an interactive session, awake
-  and home, it says to Dan what is due in this repository and what is still waiting on a merge.
+  and home, it says to Dan what is due in this repository, what is still waiting on a merge,
+  and what has no GitHub remote.
   Asleep, each due question goes to the morning report once (`scopeModes.sleepNote`). Away or
   headless it says nothing and the next start says it. A record that does not read is the
   guard's own failure, said, with the others still listed.
@@ -8442,7 +8484,13 @@ due, and records only his own choice.
   on the turn's end, so a later feature that needs that event shares it. Claude Code's security
   default sends `classic.Stop` past user tier mods, so the hold runs only while the managed
   settings file is in place (`tools/sec-default-bypassed-hooks.tsv` is the list of such hooks).
-  Without it the list at each start still stands and no turn end is held.
+  Without it the list at each start still stands and no turn end is held. The hook's line on
+  that list is Dan's choice ("3.2 Approve the line", 2026-12-03, quoted in the pull request for
+  #4181). The hook's own block reads the sleep predicate (`scopeModes.isAsleep`) and hands that
+  reading to the code that decides the hold, so `tests/test-sleep-silence.sh` finds the hook
+  among the routes that consult it. Asleep, a due question is noted for the morning report and
+  nothing is held, and `tests/owed.test.ts` holds that on the reading of asleep alone, with a
+  scope modes that cannot say whether Dan is away.
 - **The question's picker.** Asked under `bigger-is-better-owed:<id>`, a source mod-kit's
   `biggerOffer` does not read as an offer's, so picker manners and ask before saving treat it as
   any other picker. The hook passes every other picker on untouched. Under its own source it
@@ -8560,6 +8608,13 @@ for such a job is held until it has. What ran in real sessions is under
   of the branch as merged since the pass began. That asks gh about at most three branches a
   start, the ones used last first, and ends no pass. A pass kept only for an issue has no
   branch to ask about and is found once its pass ends.
+- **The results lines come before the list's line on patches with no GitHub remote.** That is
+  Dan's decision: asked by picker on 2026-12-03 which comes first at a session start that has
+  both, he chose "Results first, no remote last (Recommended)", because the results lines are
+  the common case and each asks him for something now, while the no remote line is rare and
+  describes a permanent state. So `listed` says the questions due and the patches waiting on a
+  merge, then the results lines, then the line naming the patches whose checkout has no GitHub
+  remote, and its `owed-listed` record holds `remoteless` beside the two results counts.
 - **What a result is removed by.** A settled result (met, or answered) is removed at a session
   start once it is `KEEP_DAYS` old and no stored pass names its offer. One still waiting on a
   measurement or an answer is never removed, and nothing is removed while a pass cannot be read.
@@ -8600,6 +8655,39 @@ stand in for gh that wrote down each call it was asked. The whole record is
   last 40 merged pull requests: every entry carried `path`, `additions`, `deletions` and
   `changeType` (ADDED, MODIFIED, DELETED or RENAMED), and `files` held as many entries as
   `changedFiles` said in all 40, the largest being 56.
+
+### What was measured on a Claude Code too old for the guard
+
+Measured on Claude Code 2.1.328 and 2.1.335, each installed into a folder made for the run. The
+sessions were real headless ones on a scripted stand-in model, with a home folder and a
+repository made for the run and copies of the mods loaded from a folder.
+
+- **What each release answers.** A probe mod asked both. `$.session.version()` answered its
+  release on each. `$.store.get` asked for a version answered `{value, version}` on 2.1.335, and
+  on 2.1.328 the bare value, or nothing for a key not there. A `$.store.set` on a version the
+  key never had was refused on 2.1.335 (`isSet: false`) and written on 2.1.328, and a `delete`
+  on such a version was refused on 2.1.335 and carried out on 2.1.328. `$.state.get` and a
+  `$.state.set` on the version read answered alike on both, a second write at the version first
+  read answered `isSet: false` on both, and a new session read nothing, at version 0, on both.
+- **A session that only writes files, on 2.1.328.** Three Writes with a wait of six seconds or
+  more after each: the line was said once, after the first Write, with one `too-old` event and
+  one `errors.jsonl` line, and `events.jsonl` got three `unjudged` lines, one for each Write. A
+  second session of two Writes was told once again and got two `unjudged` lines. The waits, each
+  a Bash `sleep`, wrote no line.
+- **The same Writes with no wait between them, on 2.1.328.** A session of three and a session
+  of two each left `events.jsonl` with `loaded` alone and said nothing.
+- **A session whose first call is `exempt`, on 2.1.328.** The tool was refused with the whole
+  line and the same line was said once through `$.ui.log`. The Write after it wrote one
+  `unjudged` line and said nothing, and the second `exempt` was refused with "The bigger is
+  better guard recorded nothing: this Claude Code is too old for it, as its earlier line in
+  this session says."
+- **The sessions with waits, on 2.1.335.** No line was said, no `unjudged` and no `too-old`
+  line was written, and each session's first Write wrote one `would-have-held` line.
+- **The mod's tests on 2.1.328.** 224 of 314 pass. The 90 that fail are tests whose world says
+  it is 2.1.335 while the engine under it is 2.1.328, so a test that needs a pass kept cannot
+  have one. The 18 cases about a release too old, or one that cannot be read, pass there.
+- Not measured: 2.1.329 to 2.1.332 in a live session, whether what `$.state` holds outlasts a
+  resumed session, and whether a line `$.ui.log` writes reaches the model.
 
 ### How a later part is added
 

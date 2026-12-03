@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, owed as owedFeature, readOwed } from '../hooks/owed.ts'
+import { OWED_SOURCE, RELEASE_SCHEMA, URGENT_SCHEMA, owed as owedFeature, readOwed, remotelessSaid } from '../hooks/owed.ts'
 import { EXEMPT_REASONS, KEEP_DAYS, URGENT_REASON, readPass } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
 import { APP, HANDED, KIT, KIT_SCOPE_LIVE, T0, answered, ask, engine, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
@@ -253,6 +253,65 @@ test('while Dan is asleep a due question is noted for the morning report, once, 
   expect((await end($, w)).block).toContain('owes Dan 1 question')
 })
 
+test('asleep, the reading of the sleep predicate alone keeps the turn end unheld: scope modes cannot say whether Dan is away, nothing is held and the question is noted', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect((await end($, w, true)).block).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-held')).toEqual([])
+  // Asleep is settled first, so the member that fails is never asked.
+  expect(w.events().filter(e => e.kind === 'scope-unread')).toEqual([])
+  expect(w.tctl.notes).toHaveLength(1)
+})
+
+test('asleep, a hold from a hook beneath stands alone: the guard adds no question for the session to ask', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  w.ctl.stopBlock = 'A card is still owed for pull request 31.'
+  expect((await end($, w)).block).toBe('A card is still owed for pull request 31.')
+  w.tctl.asleep = false
+  w.tctl.awayFails = false
+  expect((await end($, w)).block).toContain('A card is still owed for pull request 31.\n\nThe bigger is better guard owes Dan 1 question')
+})
+
+test('a question passed over while Dan slept stays stored and unanswered, and once he is awake the next session start lists it and its first turn end is held', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect(owedKept(w)).toHaveLength(1)
+  expect(owedKept(w)[0]).toMatchObject({ id: 't1', due: { by: 'merged', pr: 31 } })
+  expect(owedKept(w)[0]?.answer).toBeUndefined()
+  expect(kinds(w.decisions())).not.toContain('owed-answered')
+  w.tctl.asleep = false
+  w.tctl.awayFails = false
+  await again($, w, 's2')
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('awake and at the prompt the turn end is held, and the sleep predicate is read at each turn end, never remembered from an earlier one', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  w.tctl.asleep = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.tctl.notes).toHaveLength(1)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect(w.events().filter(e => e.kind === 'owed-held')).toHaveLength(2)
+})
+
 test('scope modes not loaded reads as home and awake, and so does a scope modes that cannot answer', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)
@@ -379,6 +438,312 @@ test('a start that asked GitHub about a patch is not followed by a turn end aski
   await w.clock.advance(11 * 60 * 1000)
   await end($, w)
   expect(said()).toBe(2)
+})
+
+// ---- A checkout with no GitHub remote ----
+
+// What gh answers a list of pull requests with in each case, as tests/measured-4181-remotes.txt records it.
+const GH_NO_REMOTES = 'no git remotes found'
+const GH_NOT_GITHUB = 'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`'
+const GH_SIGNED_OUT = 'To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.'
+// The lines as Dan reads them, written out here and never taken from the code under test.
+const SETTLE = 'The deeper fix after it will never come due by itself, and this is said once. To settle it, tell the session to ask you about it.'
+const NO_REMOTE_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: git lists no remote for app. ${SETTLE}`
+const NOT_GITHUB_SAID = `The bigger is better guard cannot ask GitHub whether the urgent patch for hotfix-signin in app merged: gh finds no GitHub host among the remotes of app. ${SETTLE}`
+const NO_REMOTE_LISTED = (made: string) =>
+  `The bigger is better guard cannot see 1 urgent patch merge in app, where the checkout has no GitHub remote: the patch for hotfix-signin in app (made ${made}). The deeper fix after it will never come due by itself. To settle it, tell the session to ask you about it.`
+const ASK_FAILED = `${FAILED}ask GitHub whether an urgent patch merged`
+const MINUTES = 60 * 1000
+/** The app's checkout as git and gh answer for it: with no remote, or with one gh cannot use. */
+const remoteIs = (w: TW, remote: string | null, gh: string, exit = 1) => {
+  w.trees[APP] = { ...onBranch('hotfix-signin'), remote }
+  w.tctl.lists['hotfix-signin'] = gh
+  w.tctl.listExit = exit
+}
+const failures = (w: TW) => w.logs.filter(l => l.startsWith(ASK_FAILED)).length
+const marked = (w: TW) => w.events().filter(e => e.kind === 'owed-remoteless')
+
+test('a checkout git lists no remote for is said once for a patch, kept on the stored question, and not said again at a turn end, after ten minutes, or in a new session', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await w.clock.advance(HOUR)
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, kind: 'urgent', broken: BROKEN, remoteless: { at: iso(T0 + HOUR), why: 'no-remote' } })
+  expect(owedKept(w)[0]?.due).toBeUndefined()
+  expect(marked(w)).toMatchObject([{ owed: 't1', why: 'no-remote', subject: `${APP}@hotfix-signin` }])
+  expect(w.events().filter(e => e.kind === 'owed-listed').at(-1)).toMatchObject({ due: 0, waiting: 0, remoteless: 1 })
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(w.errors()).toEqual([])
+  await again($, w, 's3')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, NO_REMOTE_LISTED('1 hour ago')])
+  await w.clock.advance(3 * DAY)
+  await again($, w, 's4')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, NO_REMOTE_LISTED('1 hour ago'), NO_REMOTE_LISTED('3 days ago')])
+  expect(marked(w)).toHaveLength(1)
+  expect(failures(w)).toBe(0)
+})
+
+test('a turn end that finds the checkout has no remote says it once too, and the later turn ends of that session say nothing', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const before = w.logs.length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(w.counts.gh.filter(a => a[2] === 'list')).toHaveLength(3)
+})
+
+test('gh finding no GitHub host among the remotes is said once in its own words, and no other account is asked', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, 'git@git.example.invalid:sam/app.git', GH_NOT_GITHUB)
+  const before = w.logs.length
+  await again($, w, 's2')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NOT_GITHUB_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-github-remote' } })
+  expect(w.counts.gh.filter(a => a[1] === 'auth')).toEqual([])
+})
+
+test('gh not signed in is said as the guard’s own failure each time it is asked, in a checkout that has a remote, and nothing is kept on the question'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, 'git@github.com:sam/app.git', GH_SIGNED_OUT, 4)
+  await again($, w, 's2')
+  expect(failures(w)).toBe(1)
+  expect(w.logs.find(l => l.startsWith(ASK_FAILED))).toContain('(To get started with GitHub CLI, please run:  gh auth login)')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(2)
+  await again($, w, 's3')
+  expect(failures(w)).toBe(3)
+  expect(owedKept(w)[0]).toMatchObject({ v: 1 })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(marked(w)).toEqual([])
+  expect(w.logs.at(-1)).toContain('is waiting to see 1 urgent patch merge in app')
+})
+
+test('gh not signed in, in a checkout git lists no remote for, is the missing remote: said once', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_SIGNED_OUT, 4)
+  const before = w.logs.length
+  await again($, w, 's2')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+})
+
+test('a cause that cannot be classified is said as the guard’s own failure every time: words of gh’s the guard does not know, and remotes git could not list'.replaceAll('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, 'git@github.com:sam/app.git', 'no git remotes were found in this place')
+  await again($, w, 's2')
+  expect(failures(w)).toBe(1)
+  remoteIs(w, null, GH_SIGNED_OUT, 4)
+  w.tctl.remotesFail = true
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(2)
+  remoteIs(w, 'git@github.com:sam/app.git', 'HTTP 403: API rate limit exceeded')
+  w.tctl.remotesFail = false
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(3)
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(marked(w)).toEqual([])
+})
+
+test('the saying comes before the record of it: where the question cannot be written the line is said, the write is the guard’s own failure, and the line is said again the next time'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const before = w.logs.length
+  w.tctl.lost = 'owed:'
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, expect.stringContaining(`${FAILED}keep on question t1 that it said its checkout has no GitHub remote`)])
+  expect(w.logs.at(-1)).toContain('so the same line is said again the next time GitHub is asked')
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  w.tctl.lost = undefined
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.filter(l => l === NO_REMOTE_SAID)).toHaveLength(2)
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' } })
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.filter(l => l === NO_REMOTE_SAID)).toHaveLength(2)
+})
+
+test('a line that could not be shown is not recorded as said: the question is left as it was, nothing is written to the store, and the failure is kept', async () => {
+  const kept = { v: 1, id: 't1', kind: 'urgent', subject: `${APP}@hotfix-signin`, main: APP, branch: 'hotfix-signin', lasting: false, shown: 'hotfix-signin in app', at: iso(T0), session: 's1', headless: false, broken: BROKEN } as const
+  const w = engine({ 'owed:t1': kept })
+  const shown: string[] = []
+  ;(w.$.ui as { log: unknown }).log = async (text: string) => {
+    shown.push(text)
+    throw new Error('the line could not be shown')
+  }
+  expect(await remotelessSaid(w.$ as never, kept, 'no-remote')).toEqual(kept)
+  expect(shown[0]).toBe(NO_REMOTE_SAID)
+  expect(w.store).toEqual({ 'owed:t1': kept })
+  expect(w.errors()).toMatchObject([{ doing: 'say that the checkout of an urgent patch has no GitHub remote (hotfix-signin in app)', error: 'the line could not be shown' }])
+  expect(w.events()).toEqual([])
+})
+
+test('a question Dan answered while the line was being said is left as he answered it, with nothing kept beside his answer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const answer = { at: iso(T0 + MINUTES), session: 's1', chose: 'patch' }
+  w.tctl.race = { key: 'owed:t1', value: { ...(owedKept(w)[0] as Record<string, unknown>), answer } }
+  const before = w.logs.length
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, answer })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(marked(w)).toEqual([])
+})
+
+test('a question kept as having no remote still has every other failure said: GitHub not answering is the guard’s own failure, each time'.replace('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toMatchObject({ v: 3 })
+  remoteIs(w, 'git@github.com:sam/app.git', 'HTTP 502')
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(1)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(failures(w)).toBe(2)
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' } })
+})
+
+test('a start with nobody at the prompt says the line and keeps it on the question, and the next start with Dan there lists the patch', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  const before = w.logs.length
+  await again($, w, 's2', false)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  expect(owedKept(w)[0]).toMatchObject({ v: 3 })
+  await again($, w, 's3', false)
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID])
+  await again($, w, 's4')
+  expect(w.logs.slice(before)).toEqual([NO_REMOTE_SAID, NO_REMOTE_LISTED('just now')])
+})
+
+test('once GitHub answers for the patch again the question is an ordinary waiting one: listed as waiting, and due when its pull request merges', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  expect(owedKept(w)[0]).toMatchObject({ v: 3 })
+  remoteIs(w, 'git@github.com:sam/app.git', '')
+  w.tctl.lists['hotfix-signin'] = []
+  await w.clock.advance(HOUR)
+  await again($, w, 's3')
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, kind: 'urgent', broken: BROKEN })
+  expect(owedKept(w)[0]?.remoteless).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-remote-found')).toMatchObject([{ owed: 't1' }])
+  expect(w.logs.at(-1)).toBe(
+    'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
+  )
+  w.tctl.lists['hotfix-signin'] = [{ number: 31, state: 'MERGED', mergedAt: iso(T0 + 2 * HOUR), url: 'https://github.com/sam/app/pull/31' }]
+  await w.clock.advance(2 * HOUR)
+  await again($, w, 's4')
+  expect(owedKept(w)[0]).toMatchObject({ v: 1, due: { by: 'merged', pr: 31 } })
+})
+
+test('a merge the guard saw makes a question marked as having no remote due, and it is then listed as due and held for like any other', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await w.clock.advance(11 * MINUTES)
+  await end($, w)
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' } })
+  w.trees[APP] = onBranch('hotfix-signin')
+  await merged($, w)
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' }, due: { by: 'merged', pr: 31 } })
+  await again($, w, 's2')
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+})
+
+test('the question of a patch whose checkout has no remote is still Dan’s to settle: the session asks it in the guard’s words and his answer closes it'.replaceAll('’', "'"), KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  const r = await ask($, { questions: [{ question: 'Which?', header: 'Which', options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }], multiSelect: false }], metadata: { source: 'bigger-is-better-owed:' } })
+  const call = callIn(r.deny ?? '', 't1')
+  w.ctl.answer = 'Build the deeper fix'
+  expect((await ask($, call)).deny).toBeUndefined()
+  expect(owedKept(w)[0]).toMatchObject({ v: 3, remoteless: { why: 'no-remote' }, answer: { chose: 'deeper', session: 's2' } })
+  const logged = w.logs.length
+  await again($, w, 's3')
+  expect(w.logs).toHaveLength(logged)
+})
+
+test('a start lists what is due, what waits on a merge and what has no remote each on a line of its own, and two patches with no remote on one', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const first = owedKept(w)[0] as Record<string, unknown>
+  const at = iso(T0)
+  w.store['owed:t2'] = { ...first, id: 't2', v: 3, subject: `${APP}@hotfix-export`, branch: 'hotfix-export', shown: 'hotfix-export in app', remoteless: { at, why: 'no-remote' } }
+  w.store['owed:t3'] = { ...first, id: 't3', v: 3, subject: `${APP}@hotfix-login`, branch: 'hotfix-login', shown: 'hotfix-login in app', remoteless: { at, why: 'no-github-remote' } }
+  w.store['owed:t4'] = { ...first, id: 't4', subject: `${APP}@hotfix-mail`, branch: 'hotfix-mail', shown: 'hotfix-mail in app', due: { at, by: 'merged', pr: 9 } }
+  w.tctl.lists['hotfix-export'] = GH_NO_REMOTES
+  w.tctl.lists['hotfix-login'] = GH_NO_REMOTES
+  await w.clock.advance(HOUR)
+  const before = w.logs.length
+  await again($, w, 's2')
+  expect(w.logs.slice(before)).toEqual([
+    'The bigger is better guard has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-mail in app (merged, made 1 hour ago). The session asks at the end of its first turn.',
+    'The bigger is better guard is waiting to see 1 urgent patch merge in app: the patch for hotfix-signin in app (made 1 hour ago). The deeper fix is offered once it does. To settle one now, tell the session to ask you about it.',
+    'The bigger is better guard cannot see 2 urgent patches merge in app, where the checkout has no GitHub remote: the patch for hotfix-export in app (made 1 hour ago); the patch for hotfix-login in app (made 1 hour ago). The deeper fix after each will never come due by itself. To settle one, tell the session to ask you about it.',
+  ])
+  expect(w.events().filter(e => e.kind === 'owed-listed').at(-1)).toMatchObject({ due: 1, waiting: 1, remoteless: 2 })
+})
+
+test('a question GitHub cannot be asked about is stored under a format of its own, read field by field, and holds only an urgent patch that says when and why', KIT, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  const plain = owedKept(w)[0] as Record<string, unknown>
+  remoteIs(w, null, GH_NO_REMOTES)
+  await again($, w, 's2')
+  const good = owedKept(w)[0] as Record<string, unknown>
+  expect(readOwed('t1', good)).toEqual({ owed: { ...plain, v: 3, remoteless: { at: iso(T0), why: 'no-remote' } } })
+  for (const [change, why] of [
+    [{ remoteless: undefined }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ remoteless: 'no-remote' }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ remoteless: { at: 'this morning', why: 'no-remote' } }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ remoteless: { at: good.at, why: 'gh was not signed in' } }, 'it does not say when and why GitHub could not be asked about it'],
+    [{ kind: 'released', offer: 'o1', absent: 'away', asked: 'Cache the report query.', basis: 'Nothing bigger is in reach.' }, 'it is not an urgent patch, the one kind this format holds'],
+    [{ broken: undefined }, 'it is an urgent patch and does not say what was broken'],
+    [{ id: 't9' }, 'it is kept under another id than its own'],
+    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 2, 3'],
+  ] as const)
+    expect(readOwed('t1', { ...good, ...change })).toEqual({ unread: why })
+  // Format 1 holds no such field: one written beside it is read as nothing, never taken on trust.
+  expect(readOwed('t1', { ...plain, remoteless: { at: good.at, why: 'no-remote' } })).toEqual({ owed: plain })
 })
 
 // ---- The guard's own question ----
@@ -691,8 +1056,9 @@ test('a stored question is read by the format that wrote it, field by field, and
   const good = owedKept(w)[0] as Record<string, unknown>
   expect(readOwed('t1', good)).toMatchObject({ owed: { id: 't1', kind: 'urgent' } })
   for (const [change, why] of [
-    [{ v: 3 }, 'it was written under format 3, and this version of the guard reads only format 1, 2'],
+    [{ v: 4 }, 'it was written under format 4, and this version of the guard reads only format 1, 2, 3'],
     [{ v: 2 }, 'it is not a question another feature of the guard worded, the one kind this format holds'],
+    [{ v: 5 }, 'it was written under format 5, and this version of the guard reads only format 1, 2, 3'],
     [{ v: undefined }, 'it names no format it was written under'],
     [{ id: 't9' }, 'it is kept under another id than its own'],
     [{ kind: 'pick' }, 'its kind is none a question has'],
