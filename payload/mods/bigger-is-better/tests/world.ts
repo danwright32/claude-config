@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { HOW_FAR_SCRIPT } from '../hooks/design.ts'
 import { TWO } from './fixtures.ts'
 
 // The world the bigger is better guard's tests run in: mod-kit standing in, the mod's store, the
@@ -338,6 +339,11 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     deleteFails?: boolean
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
+    // What the design rounds skill's reader answers for a settled design, by the file's path; a path
+    // not listed holds no file. And every run of that reader, whole. The real reader is proved
+    // against real settled designs by tests/test-bigger-is-better-design-rounds.sh.
+    designs?: Record<string, Run>
+    designRan?: string[][]
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
   const counts = { branch: 0, head: 0, headPlace: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
   // The world beneath, whose store and failures these answers read. Set once it is built, below.
@@ -465,6 +471,10 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
       const pr = tctl.prs[named]
       if (pr === undefined || typeof pr === 'string') return answer({ exitCode: 1, stdout: '', stderr: pr ?? 'no pull requests found' })
       return answer(ok(JSON.stringify(pr)))
+    }
+    if (argv[0] === '/bin/sh' && argv[2] === HOW_FAR_SCRIPT) {
+      tctl.designRan?.push(argv)
+      return answer(tctl.designs?.[argv[5] as string] ?? { exitCode: 3, stdout: '', stderr: '' })
     }
     return undefined
   }

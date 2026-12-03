@@ -917,6 +917,16 @@ async function takeExempt($: EngineInterface, input: Record<string, unknown>, ag
 
 const agentOf = (x: Record<string, unknown>): string | null => (typeof x.agentId === 'string' ? x.agentId : null)
 
+/**
+ * A claim of `offer` for the branch `path` stands in, made for the main session by another feature
+ * of this mod: the claim tool's own code, so its pass, its line to Dan and its refusals are a claim's.
+ */
+export async function claimFor($: EngineInterface, offer: string, path: string): Promise<Answer> {
+  return takeClaim($, { offer, path }, null)
+}
+/** What every tool of this mod reads a call and words a refusal with, for a tool kept in another module. */
+export const toolParts = { agentOf, clip, refusal, strangers, SUBAGENT } as const
+
 /** The passes feature: the claim, cover and exempt tools, and the hook that answers each. */
 export const passes = (on: On, tool: OffersTool) => {
   tool({ name: 'claim', description: CLAIM_DESCRIPTION, inputSchema: CLAIM_SCHEMA, isDeferred: false })

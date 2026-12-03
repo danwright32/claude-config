@@ -388,6 +388,74 @@ check("an edited page sealed again passes, so the seal proves unchanged since se
 rc, said = sealed_check(src, args=())
 check("run with no flag it says how it is run, exit 2", rc == 2 and "--sealed" in said, said)
 
+# --- the how far to go round (claude-config#4183) ------------------------------------------------------
+# A design has one round whose single variable is how far to go, and its choice is the pick the bigger
+# is better guard keeps for the job. The settled design records which direction Dan chose and under
+# which offer, or why it had no such round, and design_file.py --how-far is the one reader of that.
+WARNS = "records no how far to go round"
+rc, out, plain = make("how-far-absent", spec())
+plain_src = open(plain, encoding="utf-8").read() if os.path.isfile(plain) else ""
+check("a design that records no how far to go round and no reason is still written, with a warning saying so",
+      rc == 0 and os.path.isfile(plain) and "warning" in out and WARNS in out and '"howFar"' in out, out)
+check("and its page is the page it always was: no how far block, and the same text as any other written without one",
+      'id="how-far"' not in plain_src and plain_src == src, plain_src[:300])
+rc, out, chosen = make("how-far-chosen", spec(howFar={"offer": "o-7f3", "chose": "ambitious"}))
+chosen_src = open(chosen, encoding="utf-8").read() if os.path.isfile(chosen) else ""
+check("a design that records the round is written with no warning", rc == 0 and "warning" not in out and WARNS not in out, out)
+check("its page says which direction Dan chose and under which offer, in a block of its own",
+      "Dan chose the ambitious direction" in text_of(chosen_src) and "o-7f3" in text_of(chosen_src)
+      and chosen_src.count('id="how-far"') == 1, text_of(chosen_src)[:600])
+_said = re.search(r'<p class="dr-meta">How far to go:.*?</p>\n', chosen_src)
+_block = re.search(r'<script type="application/json" id="how-far">.*?</script>\n', chosen_src, re.S)
+_unsealed = lambda t: t[:t.rstrip("\n").rfind("\n") + 1]  # noqa: E731
+check("the record adds one sentence and one block to the page, and nothing else on it differs from a page without one",
+      bool(_said and _block) and _unsealed(chosen_src) != _unsealed(src)
+      and _unsealed(chosen_src).replace(_said.group(0), "").replace(_block.group(0), "") == _unsealed(src),
+      "sentence: %r\nblock: %r" % (_said and _said.group(0), _block and _block.group(0)))
+check("and still never carries the switcher's chooser", "picker" not in chosen_src and "dr-tabs" not in chosen_src)
+rc, said = sealed_check(chosen_src)
+check("a design carrying the record is sealed like any other", rc == 0, said)
+rc, said = sealed_check(chosen_src, args=("--how-far",))
+check("design_file.py --how-far gives the record of a sealed design, as one line of JSON",
+      rc == 0 and said == '{"chose": "ambitious", "offer": "o-7f3"}\n', said)
+rc, out, expected = make("how-far-expected", spec(howFar={"offer": "o-7f3", "chose": "expected"}))
+rc2, said = sealed_check(open(expected, encoding="utf-8").read() if os.path.isfile(expected) else "", args=("--how-far",))
+check("the expected direction is recorded the same way",
+      rc == 0 and rc2 == 0 and json.loads(said) == {"offer": "o-7f3", "chose": "expected"}, out + said)
+REASON = "One confirmation line, with no further direction to take it in"
+rc, out, reasoned = make("how-far-none", spec(howFar={"none": REASON}))
+reasoned_src = open(reasoned, encoding="utf-8").read() if os.path.isfile(reasoned) else ""
+check("a design with no such round and a recorded reason is written with no warning, and shows the reason",
+      rc == 0 and "warning" not in out and REASON in text_of(reasoned_src), out)
+rc, said = sealed_check(reasoned_src, args=("--how-far",))
+check("and --how-far gives the reason", rc == 0 and json.loads(said) == {"none": REASON}, said)
+rc, said = sealed_check(src, args=("--how-far",))
+check("--how-far on a settled design with no record says it has none, exit 1", rc == 1 and WARNS in said and "{" not in said, said)
+rc, said = sealed_check(chosen_src.replace("calls open", "calls waiting"), args=("--how-far",))
+check("--how-far reads no record from a design edited since it was sealed", rc == 1 and "not sealed" in said and "o-7f3" not in said, said)
+swapped = chosen_src[:chosen_src.rstrip("\n").rfind("\n") + 1].replace('"chose": "ambitious"', '"chose": "further"')
+rc, said = sealed_check(design_file.seal(swapped), args=("--how-far",))
+check("--how-far refuses a record naming a direction that is neither, even sealed again",
+      rc == 1 and "expected" in said and "ambitious" in said and '"further"' in said, said)
+doubled = chosen_src[:chosen_src.rstrip("\n").rfind("\n") + 1].replace(
+    "<script>", '<script type="application/json" id="how-far">{"none": "A second record of it"}</script>\n<script>', 1)
+rc, said = sealed_check(design_file.seal(doubled), args=("--how-far",))
+check("and a design carrying two records", rc == 1 and "2 how-far blocks" in said, said)
+for n, (label, value, needle) in enumerate([
+    ("a how far record that is a list", [], "object"),
+    ("an empty how far record", {}, '"offer"'),
+    ("one naming an offer and no direction", {"offer": "o-7f3"}, '"chose"'),
+    ("one naming a direction that is neither", {"offer": "o-7f3", "chose": "bigger"}, "expected"),
+    ("one whose offer is not an offer's id", {"offer": "the second one", "chose": "expected"}, "id"),
+    ("one naming a direction and no offer", {"chose": "expected"}, '"offer"'),
+    ("a reason of one word", {"none": "none"}, "reason"),
+    ("a reason that is blank", {"none": "   "}, "reason"),
+    ("a reason beside a chosen direction", {"offer": "o-7f3", "chose": "expected", "none": REASON}, "keep one"),
+    ("a field the record has no place for", {"offer": "o-7f3", "chose": "expected", "round": 2}, '"round"'),
+]):
+    rc, out, path = make("how-far-bad-%d" % n, spec(howFar=value))
+    check("%s is refused, writing nothing" % label, rc == 2 and needle in out and not os.path.exists(path), out)
+
 # --- a design whose frames were captured from different pages (claude-config#1474) -------------------
 # Bidspoke's lead validation design (bidspoke#2590) had its panel captured in edit mode and its
 # card in view mode, so it was split into two settled files. Each frame now names the captured page it

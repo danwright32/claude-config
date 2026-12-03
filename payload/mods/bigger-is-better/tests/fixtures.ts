@@ -89,3 +89,10 @@ export const withPath = (offer: unknown, path: string, value: unknown): Record<s
   else at[last] = value
   return copy
 }
+
+// What the design rounds skill's reader prints for a settled design's how far record, one line
+// each. tests/test-bigger-is-better-design-rounds.sh fails when the real reader prints another line
+// for the same record, so each stays written out here whole.
+export const HOW_FAR_AMBITIOUS = '{"chose": "ambitious", "offer": "o1"}\n'
+export const HOW_FAR_EXPECTED = '{"chose": "expected", "offer": "o1"}\n'
+export const HOW_FAR_NONE = '{"none": "One confirmation line, with no further direction to take it in"}\n'

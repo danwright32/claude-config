@@ -18,6 +18,8 @@
 #   - "Before the first change" names the claim, cover and exempt tools as the mod registers them,
 #     every field each takes and both reasons for an exemption word for word, writes as code
 #     nothing else, and gives the small edit bar as hooks/passes.ts holds it.
+#   - "A visual design settled in design rounds" names the design tool as the mod registers it and
+#     every field it takes, and writes as code nothing else but the skill and the script it names.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -40,7 +42,7 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=8
+EXPECTED=9
 
 cat >"$TMP/run.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
@@ -166,6 +168,25 @@ const before = start === -1 ? '' : skill.slice(start, end === -1 ? undefined : e
     before === ''
       ? 'the skill has no "Before the first change" section'
       : `written as code and not a field, a reason or a tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; counts the code does not hold: ${JSON.stringify(wrong)}; the bar's counts not given: ${JSON.stringify(missing)}`,
+  )
+}
+// "A visual design settled in design rounds" up to the next section, or the end: the part that
+// says how the pick a settled design records is bound.
+const D = await import(passesPath.replace(/passes\.ts$/, 'design.ts'))
+{
+  n++
+  const at = skill.indexOf('\n## A visual design settled in design rounds\n')
+  const to = at === -1 ? -1 : skill.indexOf('\n## ', at + 1)
+  const settled = at === -1 ? '' : skill.slice(at, to === -1 ? undefined : to)
+  const fields = Object.keys(D.DESIGN_SCHEMA?.properties ?? {})
+  const ticked = [...settled.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, D.DESIGN_TOOL, 'design-rounds', 'make-settled.py'])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [D.DESIGN_TOOL, ...fields].filter(f => !ticked.includes(f))
+  say(
+    'the skill names the design tool as the mod registers it and every field it takes, and writes as code nothing else',
+    settled !== '' && typeof D.DESIGN_TOOL === 'string' && D.DESIGN_TOOL.startsWith('mcp__') && fields.length > 0 && refused.length === 0 && unnamed.length === 0,
+    settled === '' ? 'the skill has no "A visual design settled in design rounds" section' : `written as code and not a field, the tool or a named file: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}`,
   )
 }
 console.log(`DONE\t${n}`)

@@ -4,6 +4,7 @@
 // start adds one more line, where the start says; nothing else in this file changes.
 
 import type { Register } from 'claude-code'
+import { design } from './design.ts'
 import type { Tool } from './feature.ts'
 import { offer } from './offer.ts'
 import { passes, swept } from './passes.ts'
@@ -21,6 +22,7 @@ export const register: Register = on => {
   offer(on, tool)
   passes(on, tool)
   watcher(on, tool)
+  design(on, tool)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
