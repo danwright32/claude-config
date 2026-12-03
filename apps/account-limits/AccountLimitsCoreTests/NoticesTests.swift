@@ -326,7 +326,9 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
 
   // MARK: what the app can send today
 
-  @Test func withWhatTheAppKnowsTodayOnlyTheReaderNoticeCanBeSent() throws {
+  // The board is a fact the app has, so the usable notice may be sent; the accounts and lookups
+  // facts wait on #3983, so no notice needing them may be.
+  @Test func withWhatTheAppKnowsTodayOnlyTheReaderAndUsableNoticesCanBeSent() throws {
     let board = try Fixtures.board("fresh-figures.json")
     let events: [AppEvent] = [
       .started(at: At.now), .boardRead(.board(board)), .boardRead(.board(boardFile([]))), .boardRead(.missing),
@@ -351,11 +353,11 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
         awake += 60_000
         let facts = noticeFacts(state, now: At.now + awake, awakeMs: awake, hidden: [])
         let sent = run.consider(facts)
-        guard facts.accounts == nil, facts.lookups == nil, sent.allSatisfy({ $0.problem == .reader }) else {
+        guard facts.accounts == nil, facts.lookups == nil, sent.allSatisfy({ $0.problem == .reader || $0.problem == .usable }) else {
           Issue.record("seed \(seed) step \(step): the facts held \(String(describing: facts.accounts)) and \(String(describing: facts.lookups)), and \(sent.map(\.problem)) was sent")
           return
         }
-        readerNotices += sent.count
+        readerNotices += sent.filter { $0.problem == .reader }.count
       }
     }
     #expect(readerNotices > 50)
