@@ -89,8 +89,8 @@ const caught = <R>(answer: R, called: boolean, error?: { kind: 'throw' | 'timeou
   return { next, asked: () => asked }
 }
 const BASH = { tool: 'Bash' }
-const TIMED_OUT = 'Blocked: the probe guard could not check this call (it ran out of time), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'
-const FAILED = 'Blocked: the probe guard could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'
+const TIMED_OUT = 'Blocked: the probe guard could not check this call (it ran out of time), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.'
+const FAILED = 'Blocked: the probe guard could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.'
 
 test('#3655: a tool.call hook cut before it passed the call on is refused, in words naming the mod and the way out', async () => {
   const { next, asked } = caught<Call>({ result: 'ran' }, false, { kind: 'timeout' })
@@ -121,7 +121,7 @@ test("#3655: a mod's own tool that was cut is refused in words that do not claim
   expect(ownRefusal('the probe guard', undefined)).toContain('(it failed)')
 })
 
-test("#3655: a guard's own judgement in its catch is tried first, then its own refusal, then the last answer", async () => {
+test("#3655: a guard's own judgment in its catch is tried first, then its own refusal, then the last answer", async () => {
   const { next } = caught<Call>({ result: 'ran' }, false, { kind: 'throw', message: 'boom' })
   const own = { held: (): Call => ({ deny: 'own words' }), last: { deny: 'last words' } }
   expect(await cutCall('the probe guard', BASH, next, { ...own, work: (): Call => ({ deny: 'judged again' }) })).toEqual({ deny: 'judged again' })
