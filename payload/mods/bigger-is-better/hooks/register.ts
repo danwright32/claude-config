@@ -6,7 +6,9 @@
 import type { Register } from 'claude-code'
 import type { Tool } from './feature.ts'
 import { offer } from './offer.ts'
+import { passes, swept } from './passes.ts'
 import { failed, keepHeadless, opened } from './records.ts'
+import { watcher } from './watcher.ts'
 
 export const register: Register = on => {
   const tools: Tool[] = []
@@ -17,6 +19,8 @@ export const register: Register = on => {
   // The list: one line a feature. Each registers its own hooks on `on`, and hands `tool` every
   // tool it offers.
   offer(on, tool)
+  passes(on, tool)
+  watcher(on, tool)
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -40,6 +44,7 @@ export const register: Register = on => {
     $.clock.after(0, () => {
       void (async () => {
         await opened($, e.cwd)
+        await swept($)
       })()
     })
     return r

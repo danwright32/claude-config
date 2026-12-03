@@ -7915,8 +7915,10 @@ file is `docs/design/1563-goal-box.html`, drawn from `docs/design/1563-goal-box.
 Before a job that changes files starts, the session works out the best that job could
 realistically be (its ceiling) and shows Dan two versions: the one he asked for and a bigger one.
 This is the first built part, `payload/mods/bigger-is-better/`: the tool an offer is made through,
-the picker Dan chooses in, and the records. It holds and refuses no edit. The guard at the first
-change, claims, exemptions, results and reviews are later phases of the same milestone.
+the picker Dan chooses in, and the records. It holds and refuses no edit. Claims, exemptions and
+the watcher that records what the guard would have held are the second part, "Passes and the
+watcher" below. The refusal at the first change, results and reviews are later phases of the same
+milestone.
 
 - **One tool, `mcp__bigger-is-better__offer`, fields in the order they are to be thought.** The
   two labels; the version asked for (what, size as files and lines, risk, removes as a list,
@@ -8103,6 +8105,138 @@ In the same session the 13 question lines in view matched the stored fields char
 character, choosing the second answer wrote one `picked` line with both labels, and every file
 landed in the folder the variable named, with none made under the session's home.
 
+### Passes and the watcher (#4179), built 2026-12-02
+
+The second built part: `hooks/passes.ts` (what a change is about, the pass it is made under, and
+the tools that write one) and `hooks/watcher.ts` (what the guard would have held, written
+down once a call has returned). It refuses no call that is not one of the mod's own tools. The
+refusal at the first change is turned on by #4185, and the numbers named as test bars below are
+measured and set by #4186.
+
+- **The subject of a change** is a branch of a repository (`<main working tree>@<branch>`), one
+  issue of it (`issue:<main working tree>#<number>`), or a checkout on no branch
+  (`tree:<its root>`). `subjectAt` asks mod-kit's `workingTree` for the checkout, reads the
+  checkout's HEAD file, and asks mod-kit's `branch` only when that root and HEAD are not the pair
+  the session's state holds (key `subjects`, the newest 50 checkouts). Where the HEAD file is
+  kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
+  linked worktree too) and the file is read from there after: the mod walks no git folder
+  itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD. A
+  detached head never asks for a branch and is keyed on its root. A path is placed by the file
+  it names, each `.` and `..` followed first (`tidy`): the live run found a path that climbs out
+  of its checkout being placed inside it.
+- **A pass is one stored record a subject**, under `pass:<SHA-256 of the subject>`. A pass lasts
+  past its session on a branch that names an issue and is not the default one, and on an issue.
+  Every other pass (the default branch, a branch naming no issue, a checkout on no branch) is
+  kept under the SHA-256 of its subject and its session together, so another session's lookup
+  never finds it: that is how such a pass ends with its session. Its kinds are `PASS_KINDS`. This
+  part writes `claimed` and `exempt`. The others have a reader and no writer yet; each comes
+  with the phase that needs it.
+- **A pass names the format that wrote it** (`v`, `PASS_FORMAT`, 1) and `readPass` hands it to
+  that format's reader, which takes it field by field and gives the reason where one does not
+  read. A pass naming another format, or one stored under a subject it does not name, is the
+  guard's own failure and no verdict.
+- **The tools, main session only**, each registered so a session sees it without a search:
+  `claim` (an offer's id and a path) binds an offer Dan picked a version on, in this session, to
+  the subject the path stands in. An offer still pending, one he closed with no pick, and one
+  answered in another session bind nothing, each refused in words of its own with a
+  `claim-refused` line. `cover` (an offer, up to 20 issue numbers, a path) writes one pass an
+  issue, so a branch that names one of them is built under the one pick; when a write fails part
+  way each issue already written is put back as it was: the pass it had before, live or ended,
+  is written back over the version the cover wrote, and the key is removed only where it had
+  none. Where that fails too, the failure line names the issue and says it may still stand
+  under the new offer. `exempt` takes its reason before the kind of
+  work, then a few words of the session's own, then the two labels from the offer's lists and
+  the path. A subagent's call of any of them is refused.
+- **The mod draws each line itself**, through `$.ui.log`, after the pass is kept and read back:
+  "Building under your pick, the bigger version (chosen just now): <what>. For <branch> in
+  <repository>, offer <id>." and "No bigger version offered: <reason> (<the session's words>).
+  For <branch> in <repository>.", each ending "This session only." where the pass does not last.
+  What the mod cannot know is whether the line reached the screen: `$.ui.log` gives nothing
+  back, and a line a hook beneath refuses is dropped without a throw (seen in the test engine,
+  which reports "$.ui.log dropped"). So the pass stands on the write, and #4185 proves the line on
+  a real screen. The live run below shows each line drawn on Claude Code 2.1.335.
+- **His answer outranks a tool's, and writes are versioned.** A pass carries who it is from,
+  `dan` for a claim and `tool` for an exemption. `keepPass` reads the pass with the store's
+  version, refuses to put a tool's pass over a live one from Dan, writes on the condition that
+  the version has not moved, tries `TRIES` times, and reads the write back. A claim replaces an
+  exemption. Where a subject has a pass of its own and one through an issue it names, `passFor`
+  takes a claim before an exemption.
+- **The store's versioned calls are newer than the pinned type files.** Claude Code 2.1.335
+  answers `$.store.get` with a version and takes `ifVersion` on `set` and `delete`; the 2.1.310
+  type files `tools/check-mods.sh` checks against know neither. The calls are spelled with their
+  condition in a list those types read as empty, and each answer is taken as unknown and checked,
+  so the mod type checks against both and a Claude Code without the calls fails in the guard's
+  own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
+- **What ends a pass.** A merge the mod sees: after a command that merges a pull request (`gh
+  pr merge`, or the merge helper as mod-kit reads it), the watcher asks gh for that pull
+  request's state, branch and closing issues, with each signed in account in turn. Merged: the
+  branch's pass ends and so does the pass of each issue the pull request closes and each issue
+  its branch names where this session read that branch. Still open: it is asked again at a later
+  command, no sooner than a minute on, for a day. The session's end, for a pass that does not
+  last. And days without use, which for now only writes a `pass-idle` line once a lasting pass
+  has gone `PASS_IDLE_DAYS_TEST_BAR` days unused, and ends nothing until #4186 sets the number.
+- **What the merge reading does not see.** A merge made anywhere but a command of this session
+  (the web page, another session, a merge queue finishing more than a day later, `gh api`). A
+  pull request in a repository that is not the checkout's origin, which writes `merge-unread`.
+  And an issue the branch names when the pull request does not close it and this session never
+  read that branch, since a branch's issues are read from a checkout that is on it. Such a pass
+  stays until the idle ending is turned on.
+- **An exemption is a bounded pass.** Under `small mechanical edit` each write is counted: the
+  files, and the lines the call's own input says it changes (the lines a Write writes, the longer
+  side of an Edit, nothing for a command or a change found by git status). Past 3 files or 30
+  changed lines (`SMALL_EDIT_TEST_BAR`, a test bar) one `exemption-crossed` line is written and
+  the change still passes. Declaring the same reason again keeps the count. Under `notes or docs
+  only` a file whose name does not end md, mdx, markdown, txt, rst or adoc writes a
+  `would-have-held` line with `why: not-docs`.
+- **The watcher runs once the call has returned.** Its one hook hears every tool call, hands the
+  call on, and after the answer is back schedules the judging with `$.clock.after(0, ...)`, so
+  the call waits on nothing of the watcher's (measured in the live run: the line is written 24 to
+  93 ms after the answer). A call refused beneath it, one of the guard's own tools, a known
+  reader, and a tool whose input names no key ending in `path` are not judged. A file is judged
+  when it is in a git checkout, `git check-ignore` does not ignore it, and it is neither under
+  the checkout's `.claude` nor in the folder git keeps that checkout's HEAD in. The one file of
+  git's own this leaves judged is the `.git` file at the root of a linked worktree, which no job
+  has cause to write. A command is judged by the files mod-kit's `writes` names;
+  after a git command that can change the working tree, an inline program, or a script or tool
+  handed an argument, `git status --porcelain --untracked-files=no` is read and tracked changes
+  not already judged are logged as `unseen-change`. A first change with no pass writes one
+  `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
+  judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
+  refuses nothing. Its catch is mod-kit's `watchesOnly`.
+- **What the watcher does not see, measured on Claude Code 2.1.335.** A script handed no
+  argument (`bash ../change.sh` appended to a tracked file and nothing was logged): mod-kit's
+  reader reports a script or a tool only when it is handed an argument, so git status is not
+  read after it. A new file a script or program makes, since git status is read without
+  untracked files. Not measured: a subagent's write, a write through another server's tool
+  whose input names its file under a key not ending in `path`. A tool that names a path and
+  only reads it, and is not in the watcher's list of readers, is logged as a write. The first
+  two (a script handed no argument, and a new file a script makes) are closed by #4206, "Phase
+  12: The watcher sees every change a command makes", which lands before the refusal is turned
+  on (#4185). That is Dan's decision. Asked by picker on 2026-12-02 "The watcher misses a script
+  run with no file named, and a new file a script creates. When should those two gaps be
+  closed?", he chose "1.2 Own issue before phase 9 (Recommended)". Until #4206 lands neither is
+  seen.
+- **What ends a stored offer, so the store cannot fill.** At a session start, when the store
+  holds an offer or a pass and no sweep has finished in the last day, `swept` removes a pass
+  `KEEP_DAYS` days after it ended, a pass that does not last that many days after its last use,
+  and then an offer last touched longer ago than that which no remaining pass names. The number
+  of days is spelled in `KEEP_DAYS` and nowhere else. The day's marker is written once the store
+  has been gone through, so a sweep that fails part way runs again at the next start. Nothing is
+  lost with the stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a
+  `swept` line with what it removed, what it kept, the bytes kept and the days it keeps.
+  Measured with the tests' fixtures: a stored
+  offer of two versions, answered, is 1,136 bytes with its key; a claimed pass is about 360
+  bytes with a short path and about 450 with a real one; a small edit exemption that crossed its
+  bar is 680. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
+  MB, and at 20 a day at half that, against the 4 MiB Claude Code allows. What still grows is a
+  lasting pass whose merge the
+  mod never saw, with the offer it names, 1.5 to 2.9 KB together: the room left holds about 860
+  to 2,190 of them, which at 5 a day is 6 to 14 months (5 a day is a guess; no rate is
+  measured). Once the store holds more than 3 MiB the sweep says so to Dan in a line.
+  The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
+  better guard keep a stored offer or pass in its working store after its last use?", he chose
+  "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
+
 ### How a later part is added
 
 The later phases are built several at once (Dan, 2026-12-02), so each adds a file of its own and
@@ -8142,7 +8276,9 @@ edits as little as it can of anybody else's.
      `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
      and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
      type checks with the lists still taken from format 1, and the tool's schema goes on offering
-     format 1's labels, so nothing but this step moves them.
+     format 1's labels, so nothing but this step moves them. `hooks/passes.ts` takes `OFFER_ID`,
+     `isFields` and the types `Fields` and `StoredPick` from format 1 as well, and
+     `hooks/watcher.ts` takes `isFields`; both move with this step.
   4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
      `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
      where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
@@ -8184,9 +8320,10 @@ Four rules of the engine shaped this, each a load that failed when it was tried 
 - It does not judge whether the version asked for was written fairly, whether a ceiling labeled
   measured was measured well, or whether a safety control is loosened: the picker shows the
   safety controls line and Dan reads it.
-- An old offer is never removed from the store, a pending one a session abandoned included. How
-  long one lives is decided with the claims that read it, and that phase has a limit to decide
-  inside: Claude Code refuses a write that takes a mod's store past 4 MiB of JSON text in all
+- As first built, an old offer was never removed from the store, a pending one a session
+  abandoned included. The second part removes one ("Passes and the watcher" above, "What ends a
+  stored offer"), and what follows is the limit it had to decide inside, as measured then:
+  Claude Code refuses a write that takes a mod's store past 4 MiB of JSON text in all
   (the pinned types, `.claude-plugin/types/claude-code/index.d.ts`, on `$.store.set`: "Rejects
   a function, a cycle, or a store over 4 MiB of JSON text in all"). A stored offer measured
   1,261 bytes for the tests' two version fixture, answered, with its key, and is about 2.5 KB

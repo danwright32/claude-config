@@ -15,6 +15,9 @@
 #     read from the mod and its copy of the shared check: it gives the rows every picker is held to
 #     and the rows more this one may take, and no count of rows the code does not hold. The numbers
 #     are held, never the sentence they stand in.
+#   - "Before the first change" names the claim, cover and exempt tools as the mod registers them,
+#     every field each takes and both reasons for an exemption word for word, writes as code
+#     nothing else, and gives the small edit bar as hooks/passes.ts holds it.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
@@ -37,11 +40,11 @@ fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-bigger-is-better-skill.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
-EXPECTED=6
+EXPECTED=8
 
 cat >"$TMP/run.mjs" <<'JS'
 import { readFileSync } from 'node:fs'
-const [offerPath, skillPath, shownPath] = process.argv.slice(2)
+const [offerPath, skillPath, shownPath, passesPath] = process.argv.slice(2)
 const O = await import(offerPath)
 const K = await import(shownPath)
 const skill = readFileSync(skillPath, 'utf8')
@@ -129,10 +132,46 @@ const making = to === -1 ? '' : skill.slice(from, to)
     `the code holds, in rows, ${JSON.stringify(held)}, with ${K.QUESTION_COLUMNS} columns and ${K.MAX_QUESTION} characters; the skill lacks ${JSON.stringify(missing)}, gives no count of ${JSON.stringify(ungiven)} rows in figures, and gives ${JSON.stringify(unheld)} rows, which the code holds as no limit`,
   )
 }
+// "Before the first change" up to the next section: the part that says how a pick or an exemption
+// is put on record for the branch about to change.
+const P = await import(passesPath)
+const start = skill.indexOf('\n## Before the first change\n')
+const end = start === -1 ? -1 : skill.indexOf('\n## ', start + 1)
+const before = start === -1 ? '' : skill.slice(start, end === -1 ? undefined : end)
+{
+  n++
+  const tools = [P.CLAIM_TOOL, P.COVER_TOOL, P.EXEMPT_TOOL]
+  const unnamed = tools.filter(t => !before.includes('`' + t + '`'))
+  say(
+    'the skill names the claim, cover and exempt tools as the mod registers them',
+    before !== '' && tools.every(t => typeof t === 'string' && t.startsWith('mcp__')) && unnamed.length === 0,
+    before === '' ? 'the skill has no "Before the first change" section' : `the skill does not name ${JSON.stringify(unnamed)}`,
+  )
+}
+{
+  n++
+  const fields = new Set([P.CLAIM_SCHEMA, P.COVER_SCHEMA, P.EXEMPT_SCHEMA].flatMap(s => Object.keys(s?.properties ?? {})))
+  const ticked = [...before.matchAll(/`([^`\n]+)`/g)].map(m => m[1])
+  const taken = new Set([...fields, ...P.EXEMPT_REASONS, P.CLAIM_TOOL, P.COVER_TOOL, P.EXEMPT_TOOL, O.OFFER_TOOL])
+  const refused = [...new Set(ticked.filter(t => !taken.has(t)))]
+  const unnamed = [...fields, ...P.EXEMPT_REASONS].filter(f => !ticked.includes(f))
+  const bar = P.SMALL_EDIT_TEST_BAR
+  const counts = [...before.matchAll(/\b(\d+) (files|changed lines)\b/g)].map(m => `${m[1]} ${m[2]}`)
+  const wants = [`${bar?.files} files`, `${bar?.lines} changed lines`]
+  const wrong = counts.filter(c => !wants.includes(c))
+  const missing = wants.filter(c => !counts.includes(c))
+  say(
+    'the skill names every field of the three tools and both reasons for an exemption as the tools take them, and gives the small edit bar as the code holds it',
+    before !== '' && fields.size > 0 && P.EXEMPT_REASONS.length > 0 && refused.length === 0 && unnamed.length === 0 && wrong.length === 0 && missing.length === 0,
+    before === ''
+      ? 'the skill has no "Before the first change" section'
+      : `written as code and not a field, a reason or a tool: ${JSON.stringify(refused)}; never named: ${JSON.stringify(unnamed)}; counts the code does not hold: ${JSON.stringify(wrong)}; the bar's counts not given: ${JSON.stringify(missing)}`,
+  )
+}
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" 2>&1)"; rc=$?
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" "$ROOT/payload/mods/bigger-is-better/hooks/passes.ts" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the skill was read against the guard's code under node" "exit=$rc out=$out"
 else
