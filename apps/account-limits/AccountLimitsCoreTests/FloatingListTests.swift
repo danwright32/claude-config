@@ -24,6 +24,7 @@ final class FakeList: ListWindowSurface {
   private(set) var asked: [String] = []
   var onDragged: (() -> Void)?
   var onDragEnded: (() -> Void)?
+  var onInteracted: (() -> Void)?
 
   /// The person's drag moved the list to here, as the list's window reports it.
   func drag(to topLeft: CGPoint) {
@@ -49,6 +50,10 @@ final class FakeButton: MenuBarButtonSurface {
   var image: NSImage? { didSet { handed += 1 } }
   /// How many times it was handed a picture.
   private(set) var handed = 0
+  /// What a screen reader would say of it.
+  private(set) var spoken: String?
+
+  func setAccessibilityLabel(_ accessibilityLabel: String?) { spoken = accessibilityLabel }
 }
 
 @MainActor

@@ -12,16 +12,28 @@ public protocol NoticeSending: Sendable {
   /// Whether the person lets the app notify. The system asks them the first time this is called.
   func mayNotify() async throws -> Bool
   func show(_ notice: Notice) async throws
+  /// Takes back a notice shown earlier, from the screen and from Notification Center. It asks the
+  /// person nothing, and a notice that is no longer there is not an error.
+  func withdraw(_ problem: NoticeProblem) async
 }
 
 public actor Notifier {
+  /// What the app hands over, considered in the order it was handed over.
+  private enum Offered: Sendable {
+    case facts(NoticeFacts)
+    case interacted
+  }
+
   private let sender: any NoticeSending
   private let files: any FileStore
   private let path: String
   private let zone: TimeZone
   private let log: @Sendable (String) -> Void
-  private let offered: AsyncStream<NoticeFacts>
-  private let feed: AsyncStream<NoticeFacts>.Continuation
+  /// Told the alert that another account can be used each time it is decided, and nil when it is
+  /// not up.
+  private let onAlert: @Sendable (UsableAlert?) -> Void
+  private let offered: AsyncStream<Offered>
+  private let feed: AsyncStream<Offered>.Continuation
   private(set) var memory: NoticeMemory
   /// The record as the file holds it, or nil when the file is another version's and is never written.
   private var written: NoticeRecord?
@@ -35,14 +47,16 @@ public actor Notifier {
 
   public init(
     sender: any NoticeSending, files: any FileStore, path: String, zone: TimeZone,
-    log: @escaping @Sendable (String) -> Void = Notifier.toStandardError
+    log: @escaping @Sendable (String) -> Void = Notifier.toStandardError,
+    onAlert: @escaping @Sendable (UsableAlert?) -> Void = { _ in }
   ) {
     self.sender = sender
     self.files = files
     self.path = path
     self.zone = zone
     self.log = log
-    (offered, feed) = AsyncStream.makeStream(of: NoticeFacts.self)
+    self.onAlert = onAlert
+    (offered, feed) = AsyncStream.makeStream(of: Offered.self)
     switch NoticeRecord.load(files: files, path: path) {
     case .record(let record):
       memory = NoticeMemory(kept: record)
@@ -61,13 +75,22 @@ public actor Notifier {
 
   /// Hands over facts to be considered in the order they were offered, without waiting.
   public nonisolated func offer(_ facts: NoticeFacts) {
-    feed.yield(facts)
+    feed.yield(.facts(facts))
   }
 
-  /// Considers each offered set of facts in turn, until its task is canceled.
+  /// Says the person did something to the menu bar item, the list or the alert's notification,
+  /// without waiting. It is taken in its turn among the facts offered.
+  public nonisolated func interacted() {
+    feed.yield(.interacted)
+  }
+
+  /// Considers each thing handed over in turn, until its task is canceled.
   public func run() async {
-    for await facts in offered {
-      await consider(facts)
+    for await offer in offered {
+      switch offer {
+      case .facts(let facts): await consider(facts)
+      case .interacted: await personInteracted()
+      }
     }
   }
 
@@ -79,6 +102,7 @@ public actor Notifier {
     // Set before the first suspension, so a call arriving while the person is being asked finds the
     // notice already decided.
     memory = decided.memory
+    onAlert(decided.usable)
     var notShown: [Notice] = []
     if silenced != nil {
       notShown = decided.send
@@ -88,6 +112,17 @@ public actor Notifier {
     }
     for notice in notShown { memory = memory.forgetting(notice) }
     keep()
+    for problem in decided.withdraw { await sender.withdraw(problem) }
+  }
+
+  /// Ends the alert that another account can be used, if it is up, and takes its notice back.
+  public func personInteracted() async {
+    let decided = endedByPerson(memory)
+    guard decided.memory != memory else { return }
+    memory = decided.memory
+    onAlert(decided.usable)
+    keep()
+    for problem in decided.withdraw { await sender.withdraw(problem) }
   }
 
   /// Shows each notice, and returns those that were not shown.

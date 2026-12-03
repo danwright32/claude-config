@@ -51,6 +51,8 @@ actor FakeSender: NoticeSending {
   private var showFails: String?
   private(set) var asked = 0
   private(set) var shown: [Notice] = []
+  /// The notices it was asked to take back, in order.
+  private(set) var withdrawn: [NoticeProblem] = []
 
   private var gate: Gate?
 
@@ -68,6 +70,10 @@ actor FakeSender: NoticeSending {
   func show(_ notice: Notice) async throws {
     if let showFails { throw NSError(domain: "fake", code: 1, userInfo: [NSLocalizedDescriptionKey: showFails]) }
     shown.append(notice)
+  }
+
+  func withdraw(_ problem: NoticeProblem) async {
+    withdrawn.append(problem)
   }
 }
 

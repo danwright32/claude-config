@@ -71,12 +71,17 @@ enum DesignBar: String, CaseIterable, Sendable {
 struct MenuBarItemView: View {
   let picture: MenuBarItemPicture
   let bar: DesignBar
+  /// How many times larger than life it is drawn, for a picture a person looks at.
+  var times: CGFloat = 1
 
   var body: some View {
     Canvas { context, _ in
-      context.withCGContext { picture.draw(in: $0, onDarkBar: bar == .dark) }
+      context.withCGContext {
+        $0.scaleBy(x: times, y: times)
+        picture.draw(in: $0, onDarkBar: bar == .dark)
+      }
     }
-    .frame(width: MenuBarItemLook.size.width, height: MenuBarItemLook.size.height)
+    .frame(width: MenuBarItemLook.size.width * times, height: MenuBarItemLook.size.height * times)
   }
 }
 
@@ -88,12 +93,15 @@ struct DesignMenuBar: View {
   let fractions: [Double]
   let listOpen: Bool
   let bar: DesignBar
+  /// Whether the alert that another account can be used is up.
+  var marked = false
 
   var body: some View {
     HStack(spacing: 14) {
       Text("\u{F8FF}  Finder  File  Edit  View").font(.system(size: 13, weight: .medium))
       Spacer()
-      MenuBarItemView(picture: MenuBarItemPicture(fractions: fractions, pressed: menuBarItemLooksPressed(listOpen: listOpen)), bar: bar)
+      MenuBarItemView(picture: MenuBarItemPicture(fractions: fractions, pressed: menuBarItemLooksPressed(listOpen: listOpen), marked: marked), bar: bar)
+        .anchorPreference(key: ItemBoundsKey.self, value: .bounds) { $0 }
       ForEach(["\u{25D0}", "\u{25A4}", "\u{25CE}"], id: \.self) { Text($0).font(.system(size: 13)).opacity(0.9) }
       Text(DesignFrameView.clock).font(.system(size: 13)).monospacedDigit()
     }
@@ -150,6 +158,73 @@ struct DesignBarsFrameView: View {
       }
     }
     .frame(width: DesignFrameView.width)
+    .background(Color(.sRGB, red: 0x70 / 255, green: 0x72 / 255, blue: 0x78 / 255))
+  }
+}
+
+/// Where the menu bar item stands in the menu bar that holds it.
+struct ItemBoundsKey: PreferenceKey {
+  static let defaultValue: Anchor<CGRect>? = nil
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// The design's frame of the marked item: the right end of the menu bar with the list closed, on a
+/// dark menu bar and on a light one, each as settled and then while another account can be used.
+/// Beside each the same bar is drawn again four times larger, around the item.
+struct DesignMarkedBarsFrameView: View {
+  static let sliceHeight: CGFloat = 104
+  static let gap: CGFloat = 6
+  /// The space between the dark pair and the light pair, over the gap.
+  static let betweenBars: CGFloat = 14
+  /// How much of the desktop's width a slice shows, from its right edge.
+  static let viewWidth: CGFloat = 654
+  static let closerWidth: CGFloat = 200
+  static let closerTimes: CGFloat = 4
+  /// How much of the bar the larger drawing shows on each side of the item.
+  static let closerMargin: CGFloat = 8
+  static let slices: [(bar: DesignBar, marked: Bool, caption: String)] = [
+    (.dark, false, "Dark menu bar, as settled"), (.dark, true, "Dark menu bar, while another account can be used"),
+    (.light, false, "Light menu bar, as settled"), (.light, true, "Light menu bar, while another account can be used"),
+  ]
+  /// How far down the frame each slice starts.
+  static let tops: [CGFloat] = slices.indices.map { CGFloat($0) * (sliceHeight + gap) + ($0 >= 2 ? betweenBars : 0) }
+  static let height: CGFloat = tops[slices.count - 1] + sliceHeight
+
+  let fractions: [Double]
+
+  /// The top of a whole desktop under such a menu bar, with its caption where the slice shows it.
+  private func desk(_ slice: (bar: DesignBar, marked: Bool, caption: String)) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      DesignMenuBar(fractions: fractions, listOpen: false, bar: slice.bar, marked: slice.marked)
+      Text(slice.caption).font(.system(size: 12)).foregroundStyle(slice.bar.caption.color)
+        .padding(.top, 14).padding(.leading, DesignFrameView.width - Self.viewWidth + 16)
+    }
+    .frame(width: DesignFrameView.width, height: DesignFrameView.minHeight, alignment: .topLeading)
+    .background(DesignDesktop(bar: slice.bar))
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ForEach(Array(Self.slices.enumerated()), id: \.offset) { index, slice in
+        desk(slice)
+          .frame(width: Self.viewWidth, height: Self.sliceHeight, alignment: .topTrailing).clipped()
+          // The larger drawing is aimed at the item, whose place depends on the words beside it.
+          .overlayPreferenceValue(ItemBoundsKey.self, alignment: .topLeading) { item in
+            GeometryReader { box in
+              if let item {
+                let left = box[item].minX + DesignFrameView.width - Self.viewWidth - Self.closerMargin
+                desk(slice)
+                  .scaleEffect(Self.closerTimes, anchor: .topLeading)
+                  .offset(x: -left * Self.closerTimes)
+                  .frame(width: Self.closerWidth, height: Self.sliceHeight, alignment: .topLeading).clipped()
+                  .offset(x: Self.viewWidth + Self.gap)
+              }
+            }
+          }
+          .padding(.top, index == 0 ? 0 : Self.tops[index] - Self.tops[index - 1] - Self.sliceHeight)
+      }
+    }
+    .frame(width: DesignFrameView.width, alignment: .leading)
     .background(Color(.sRGB, red: 0x70 / 255, green: 0x72 / 255, blue: 0x78 / 255))
   }
 }
@@ -428,11 +503,11 @@ struct Picture {
   // bar is the dark box that was not chosen.
   @MainActor
   @Test func theMenuBarItemsPictureIsDrawnInItsOwnColorsAndIsNoTemplate() throws {
-    let image = menuBarImage(MenuBarItemPicture(fractions: [1, 0.17, 0.3], pressed: true))
+    let image = menuBarImage(MenuBarItemPicture(fractions: [1, 0.17, 0.3], pressed: true, marked: false))
     #expect(!image.isTemplate)
     #expect(image.size == MenuBarItemLook.size)
     let dark = try #require(DesignBar.dark.appearance)
-    let none = try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: [0, 0, 0], pressed: true)), in: dark)
+    let none = try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: [0, 0, 0], pressed: true, marked: false)), in: dark)
     let some = try Picture.draw(image, in: dark)
     #expect(some.width == Int(MenuBarItemLook.size.width) * Picture.scale)
     #expect(some.pixelsDiffering(from: none) > 100)

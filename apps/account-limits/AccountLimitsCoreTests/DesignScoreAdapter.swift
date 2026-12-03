@@ -22,6 +22,10 @@ enum FrameBuild: Equatable {
   /// The menu bar alone, the list closed and open, on a light and on a dark menu bar, with the
   /// gauges of this fixture scenario.
   case menuBars(scenario: String)
+  /// The right end of the menu bar with the list closed, on a dark and on a light menu bar, each as
+  /// settled and then with the dot it wears while another account can be used, with the gauges of
+  /// this fixture scenario.
+  case markedBars(scenario: String)
   case notBuilt(what: String, issue: Int)
   /// No picture of the build is drawn, because an exception in the design file skips this whole
   /// frame's picture. Its decisions are still checked.
@@ -29,7 +33,7 @@ enum FrameBuild: Equatable {
 
   var isBuilt: Bool {
     switch self {
-    case .list, .settings, .menuBars: true
+    case .list, .settings, .menuBars, .markedBars: true
     case .notBuilt, .pictureExcepted: false
     }
   }
@@ -49,6 +53,7 @@ let designFrameBuilds: [String: FrameBuild] = {
   for id in windowFrames.keys { all[id] = .pictureExcepted }
   all["f27"] = .menuBars(scenario: "normal")
   all["f28"] = .settings(scenario: "hidden", unsaved: "Personal")
+  all["f29"] = .markedBars(scenario: "normal")
   return all
 }()
 
@@ -267,6 +272,7 @@ extension DesignFixture {
       facts.menuBar = fractions
       facts.item = try itemReads(fractions: fractions, bars: [.light, .dark])
     }
+    if case .markedBars(let scenario)? = designFrameBuilds[frame] { facts.menuBar = try listModel(scenario).menuBar }
     if let window { facts.settings = try settingsModel(window, unsaved: unsaved) }
     if let scenario = scenarios[shown?.scenario ?? window ?? ""] {
       // Which accounts the scenario shows is worked out here from the fixture's own words, apart
@@ -357,6 +363,9 @@ enum DesignScoreAdapter {
     case .menuBars?:
       guard let fractions = facts.menuBar else { return nil }
       drawn = AnyView(DesignBarsFrameView(fractions: fractions))
+    case .markedBars?:
+      guard let fractions = facts.menuBar else { return nil }
+      drawn = AnyView(DesignMarkedBarsFrameView(fractions: fractions))
     case .notBuilt?, .pictureExcepted?, nil:
       return nil
     }
@@ -386,7 +395,7 @@ enum DesignScoreAdapter {
         // Saying this frame is not built would be dropped unread: the score skips an excepted
         // frame's picture before it reads why a build could not be drawn.
         return row
-      case .list?, .settings?, .menuBars?, nil:
+      case .list?, .settings?, .menuBars?, .markedBars?, nil:
         guard let helpers = drawn.first(where: { $0["id"] as? String == id }) else {
           throw DesignScoreAdapterError.unreadable("the helper wrote no frame \(id)")
         }

@@ -12,17 +12,36 @@ import AccountLimitsCore
 // whether it stays above other apps and when the item looks pressed. The list's Settings button
 // opens the Settings window, whose switches it hands to HiddenAccountsKeeper, which keeps this Mac's
 // hidden accounts; the list, the menu bar item and the notifier are all given that one set. After
-// every event it offers what it knows to the notifier, which decides whether a notification is due.
-// At launch it hands the system's login item to `settleLoginItem`, which decides whether to add it.
+// every event it offers what it knows to the notifier, which decides whether a notification is due
+// and whether the alert that another account can be used is up; the app puts that alert's dot on the
+// menu bar item, and tells the notifier of everything the person does to the item, the list or the
+// alert's notification. At launch it hands the system's login item to `settleLoginItem`, which decides whether to add it.
 // No rule lives here.
 
-/// Shows a notice through macOS. The notification center is first touched when a notice is due, so
-/// the person is asked whether the app may notify then and never at launch.
+/// Shows a notice through macOS. The person is asked whether the app may notify when the first
+/// notice is due and never at launch. A click on a notice is handed on by its identifier.
 final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCenterDelegate {
+  private let clicked: AsyncStream<String>.Continuation
+
+  init(clicked: AsyncStream<String>.Continuation) {
+    self.clicked = clicked
+  }
+
+  /// Starts hearing clicks on notices, those of an earlier run of the app included. macOS wants
+  /// this before the app has finished launching. It asks the person nothing.
+  func listen() {
+    UNUserNotificationCenter.current().delegate = self
+  }
+
   func mayNotify() async throws -> Bool {
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     return try await center.requestAuthorization(options: [.alert])
+  }
+
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+    clicked.yield(response.notification.request.identifier)
   }
 
   func show(_ notice: Notice) async throws {
@@ -30,6 +49,10 @@ final class SystemNoticeSender: NSObject, NoticeSending, UNUserNotificationCente
     content.title = notice.title
     content.body = notice.body
     try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notice.problem.id, content: content, trigger: nil))
+  }
+
+  func withdraw(_ problem: NoticeProblem) async {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [problem.id])
   }
 
   // Without this a notice that arrives while the app is the active one is put in Notification Center
@@ -107,7 +130,12 @@ final class AppModel: NSObject, NSWindowDelegate {
   private let runner = PosixProcessRunner()
   private let clock = SystemWallClock()
   private let awake = SystemAwakeClock()
+  private let sender: SystemNoticeSender
   private let notifier: Notifier
+  /// The alert that another account can be used, as the notifier last decided it, and the
+  /// notices the person clicked, by identifier.
+  private let alerts: AsyncStream<UsableAlert?>
+  private let clicks: AsyncStream<String>
   private let store: ListStore
   private var tasks: [Task<Void, Never>] = []
   private var redrawing: Task<Void, Never>?
@@ -129,7 +157,13 @@ final class AppModel: NSObject, NSWindowDelegate {
     self.info = info
     let paths = AppPaths(home: home, bundleID: info.bundleID ?? "local.accountlimits.AccountLimits.unknown")
     self.paths = paths
-    notifier = Notifier(sender: SystemNoticeSender(), files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent)
+    let (alerts, alertFeed) = AsyncStream.makeStream(of: UsableAlert?.self)
+    let (clicks, clickFeed) = AsyncStream.makeStream(of: String.self)
+    self.alerts = alerts
+    self.clicks = clicks
+    sender = SystemNoticeSender(clicked: clickFeed)
+    notifier = Notifier(
+      sender: sender, files: DiskFileStore(), path: paths.notices, zone: .autoupdatingCurrent, onAlert: { alertFeed.yield($0) })
     // The list of an app that has read nothing yet: it knows no account, so there is none to hide.
     store = ListStore(listModel(AppState(), now: SystemWallClock().nowMs(), zone: .autoupdatingCurrent, hidden: []))
     super.init()
@@ -172,6 +206,14 @@ final class AppModel: NSObject, NSWindowDelegate {
     keepRedrawing()
   }
 
+  /// The person did something to the menu bar item, the list or the alert's notification, which
+  /// ends the alert that another account can be used. The dot goes at once, and the notifier, which
+  /// keeps the alert, is told.
+  private func interacted() {
+    painter?.setAlert(nil)
+    notifier.interacted()
+  }
+
   private func pinPressed() {
     guard let driver else { return }
     driver.pinPressed()
@@ -180,6 +222,7 @@ final class AppModel: NSObject, NSWindowDelegate {
 
   /// Opens the Settings window, which is made the first time it is asked for.
   private func settingsPressed() {
+    interacted()
     let window = settingsWindow ?? makeSettingsWindow()
     if !window.isShown { settings.focus = SettingsFocus() }
     openSettings(window, visible: NSScreen.screens.first?.visibleFrame)
@@ -246,6 +289,7 @@ final class AppModel: NSObject, NSWindowDelegate {
         mouseIsDown: { NSEvent.pressedMouseButtons != 0 },
         save: { try loaded.save($0) },
         report: { [weak self] in self?.say($0) }))
+    driver.onInteracted = { [weak self] in self?.interacted() }
     self.driver = driver
     screensChanged = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.driver?.sync() }
@@ -267,7 +311,6 @@ final class AppModel: NSObject, NSWindowDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.button?.target = self
     item.button?.action = #selector(itemPressed)
-    item.button?.setAccessibilityLabel("Claude limits")
     statusItem = item
     painter = item.button.map { MenuBarItemPainter(button: $0) }
     let kept = HiddenAccountsStore.atLaunch(files: files, paths: paths)
@@ -300,7 +343,14 @@ final class AppModel: NSObject, NSWindowDelegate {
       await self?.apply(event)
     }
     tasks.append(Task { await reader.loop(clock: ContinuousClock()) })
+    sender.listen()
     tasks.append(Task { [notifier] in await notifier.run() })
+    tasks.append(Task { [weak self, alerts] in
+      for await alert in alerts { self?.painter?.setAlert(alert?.title) }
+    })
+    tasks.append(Task { [weak self, clicks] in
+      for await identifier in clicks where noticeClickEndsAlert(identifier: identifier) { self?.interacted() }
+    })
 
     let files = self.files, runner = self.runner, paths = self.paths, commit = info.commit
     tasks.append(Task { [weak self] in
