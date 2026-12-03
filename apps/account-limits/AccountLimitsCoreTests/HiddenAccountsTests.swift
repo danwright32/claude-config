@@ -88,11 +88,15 @@ final class FakeSettingsWindow: SettingsWindowSurface {
   }
 
   static func state(inUse: String?, names: [String] = names) -> AppState {
+    reduce(AppState(), readOfTheBoard(inUse: inUse, names: names))
+  }
+
+  static func readOfTheBoard(inUse: String?, names: [String] = names) -> AppEvent {
     let all = rows(inUse: inUse).filter { names.contains($0.name) }
     let file = BoardFile(
       v: 1, builtAt: At.now, lastGoodReadAt: At.now, inUse: inUse.map { "key-\($0)" }, problems: [],
       entries: [Board(at: At.now, notUpdating: false, rows: all, resetOrder: order.filter { reset in all.contains { $0.key == reset.key } })])
-    return reduce(AppState(), .boardRead(.board(file)))
+    return .boardRead(.board(file))
   }
 
   static func keys(_ names: String...) -> Set<String> { Set(names.map { "key-\($0)" }) }
@@ -239,7 +243,7 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     }
     #expect(rows.first { $0.name == "Personal" }?.inUse == true)
     #expect(rows.first { $0.name == "Personal" }?.words == .current)
-    #expect(settingsModel(using, now: At.now, hidden: hidden).rows.first { $0.name == "Personal" }?.on == false)
+    #expect(settingsModel(using, now: At.now, hidden: hidden, unsaved: SettingsUnsaved()).rows.first { $0.name == "Personal" }?.on == false)
     #expect(!rowNames(list(Self.state(inUse: "Work"), hidden: hidden)).contains("Personal"))
   }
 
@@ -269,22 +273,22 @@ final class FakeSettingsWindow: SettingsWindowSurface {
 
   @Test func theSettingsWindowListsEveryAccountInTheListsOrderEachWithItsSwitchAndANewAccountArrivesOn() {
     let hidden = Self.keys("Personal", "Lab")
-    let model = settingsModel(Self.state(inUse: "Work"), now: At.now, hidden: hidden)
+    let model = settingsModel(Self.state(inUse: "Work"), now: At.now, hidden: hidden, unsaved: SettingsUnsaved())
     #expect(model.rows.map(\.name) == Self.names)
     #expect(model.rows.filter { !$0.on }.map(\.name) == ["Lab", "Personal"])
     #expect(model.rows.map(\.id) == Self.names.map { "key-\($0)" })
     // An account the hidden accounts have never held, on a later board.
-    let later = settingsModel(Self.state(inUse: "Work", names: Self.names), now: At.now, hidden: Self.keys("Lab"))
+    let later = settingsModel(Self.state(inUse: "Work", names: Self.names), now: At.now, hidden: Self.keys("Lab"), unsaved: SettingsUnsaved())
     #expect(later.rows.first { $0.name == "Fresh" }?.on == true)
     #expect(model.rows.first { $0.name == "Personal" }?.switchName == "Show in list, Personal")
   }
 
   @Test func theSettingsWindowHasNothingToWaitForItsRowsComeFromTheBoardTheListAlreadyRead() {
     let state = Self.state(inUse: "Work")
-    #expect(settingsModel(state, now: At.now, hidden: []).rows.count == rowNames(list(state, hidden: [])).count)
-    #expect(settingsModel(AppState(), now: At.now, hidden: []).rows.isEmpty)
+    #expect(settingsModel(state, now: At.now, hidden: [], unsaved: SettingsUnsaved()).rows.count == rowNames(list(state, hidden: [])).count)
+    #expect(settingsModel(AppState(), now: At.now, hidden: [], unsaved: SettingsUnsaved()).rows.isEmpty)
     // The window's rows are every row of the board, whatever is hidden.
-    #expect(settingsModel(state, now: At.now, hidden: Set(Self.names.map { "key-\($0)" })).rows.count == Self.names.count)
+    #expect(settingsModel(state, now: At.now, hidden: Set(Self.names.map { "key-\($0)" }), unsaved: SettingsUnsaved()).rows.count == Self.names.count)
   }
 
   // MARK: R61, R63, D41, D42: this Mac's file
@@ -330,6 +334,374 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     #expect(keeper.hidden.isEmpty)
     #expect(said.lines.count == 1)
     #expect(said.lines.first?.contains("the disk is full") == true)
+  }
+
+  // MARK: R70, D48: the window says when a switch could not be saved
+
+  /// A Mac that knows the eight accounts and hides Personal, with its Settings window open: the
+  /// keeper over its hidden accounts file, the window's words, and what a screen reader was told.
+  @MainActor
+  final class OpenWindow {
+    let files = FakeFiles()
+    let said = Said()
+    private(set) var state = HiddenAccountsTests.state(inUse: "Work")
+    private(set) var now = At.now
+    let keeper: HiddenAccountsKeeper
+    var unsaved = SettingsUnsaved()
+    var spoken: [String] = []
+    /// The window as last drawn. Like the app's, it changes only when `redraw` runs.
+    private(set) var window = SettingsModel(rows: [])
+
+    /// `unreadable` makes the file one the app could not read as it started.
+    init(unreadable: Bool = false) {
+      let path = HiddenAccountsTests.paths.hiddenAccounts
+      files.contents[path] = Data("{\"v\":1,\"hidden\":[\"key-Personal\"]}\n".utf8)
+      if unreadable { files.readError[path] = "permission denied" }
+      let launch = HiddenAccountsStore.atLaunch(files: files, paths: HiddenAccountsTests.paths)
+      keeper = HiddenAccountsKeeper(hidden: launch.hidden, save: launch.save, report: said.add)
+      redraw()
+    }
+
+    var file: String? { files.contents[HiddenAccountsTests.paths.hiddenAccounts].map { String(decoding: $0, as: UTF8.self) } }
+
+    func savesFail(_ fail: Bool) { files.writeError[HiddenAccountsTests.paths.hiddenAccounts] = fail ? "the disk is full" : nil }
+
+    /// A press on the account's switch, as the app answers one.
+    func press(_ name: String) {
+      let row = window.rows.first { $0.name == name }
+      unsaved = pressSwitch("key-\(name)", shown: !(row?.on ?? true), keeper: keeper, unsaved: unsaved, say: { self.spoken.append($0) })
+      redraw()
+    }
+
+    func close() {
+      unsaved = unsaved.after(.windowClosed)
+      redraw()
+    }
+
+    /// The same board read again a second later, as the app reads it whenever the file changes
+    /// and draws again every second while the list is open.
+    func boardReadAgain() {
+      state = reduce(state, HiddenAccountsTests.readOfTheBoard(inUse: "Work"))
+      now += 1_000
+      redraw()
+    }
+
+    /// The window drawn from what the app's own `redraw` hands `settingsModel`.
+    private func redraw() { window = settingsModel(state, now: now, hidden: keeper.hidden, unsaved: unsaved) }
+
+    /// The accounts under whose row the window says the switch could not be saved.
+    var saysNotSavedUnder: [String] { window.rows.filter(\.notSaved).map(\.name) }
+
+    func isOn(_ name: String) -> Bool? { window.rows.first { $0.name == name }?.on }
+
+    func drawn(_ theme: Theme = .dark) throws -> Picture { try Picture.draw(SettingsView(model: window, theme: theme), scale: 1) }
+  }
+
+  /// Where rows start in a picture of the window drawn one pixel a point, and how tall a row is.
+  static let firstRowLine = 25, rowTall = 33
+  /// How far under a row's line the words about its switch start, and how tall their two lines are.
+  static let wordsUnderLine = 31, wordsTall = 30
+
+  /// The smallest box holding every pixel drawn in a red: the red of the words' first sentence, or
+  /// a blend of it with the window behind it. Nothing else in the window is red.
+  static func redBox(_ picture: Picture) -> (left: Int, top: Int, right: Int, bottom: Int)? {
+    var found: (left: Int, top: Int, right: Int, bottom: Int)?
+    for y in 0..<picture.height {
+      for x in 0..<picture.width {
+        let color = picture.color(x, y)
+        guard Int(color[0]) - Int(max(color[1], color[2])) > 60 else { continue }
+        found = found.map { (min($0.left, x), min($0.top, y), max($0.right, x), max($0.bottom, y)) } ?? (x, y, x, y)
+      }
+    }
+    return found
+  }
+
+  /// The stretches of rows of a picture that hold red, from the top: one for each place the red
+  /// sentence is drawn.
+  static func redStretches(_ picture: Picture) -> [ClosedRange<Int>] {
+    var stretches: [ClosedRange<Int>] = []
+    for y in 0..<picture.height {
+      let red = (0..<picture.width).contains { x in
+        let color = picture.color(x, y)
+        return Int(color[0]) - Int(max(color[1], color[2])) > 60
+      }
+      guard red else { continue }
+      if let last = stretches.last, last.upperBound == y - 1 {
+        stretches[stretches.count - 1] = last.lowerBound...y
+      } else {
+        stretches.append(y...y)
+      }
+    }
+    return stretches
+  }
+
+  /// Whether, in a picture of the dark window with no words over this row, the knob of the row's
+  /// switch is at its left, where an off switch has it.
+  static func knobIsAtTheLeft(_ picture: Picture, row: Int) -> Bool {
+    let text = Palette.of(.dark).text
+    let want = [text.red, text.green, text.blue].map { UInt8(($0 * 255).rounded()) }
+    return picture.color(320 - 14 - 28 + 6, firstRowLine + row * rowTall + 1 + 8 + 8) == want
+  }
+
+  // The settled design's decision D48 names this test as what holds rule R70.
+  @MainActor
+  @Test func aSwitchThatCouldNotBeSavedStaysWhereItWasAndTheWindowSaysSoUnderItsRowUntilASwitchNextSaves() throws {
+    let open = OpenWindow()
+    let personal = try #require(Self.names.firstIndex(of: "Personal"))
+    let plain = try open.drawn()
+    #expect(open.saysNotSavedUnder.isEmpty)
+    #expect(Self.redBox(plain) == nil, "a window in which no switch was pressed draws something in red")
+    #expect(Self.knobIsAtTheLeft(plain, row: personal))
+
+    open.savesFail(true)
+    let before = open.file
+    open.press("Personal")
+    #expect(open.isOn("Personal") == false, "a switch that could not be saved moved")
+    #expect(open.keeper.hidden == Self.keys("Personal"))
+    #expect(open.file == before, "a save that failed changed the hidden accounts file")
+    #expect(rowNames(list(open.state, hidden: open.keeper.hidden)).contains("Personal") == false, "the list shows an account whose switch could not be saved")
+    #expect(open.saysNotSavedUnder == ["Personal"], "the window does not say, under Personal's row, that its switch could not be saved")
+    #expect(SettingsWords.notSaved == "Could not save this change.")
+    #expect(SettingsWords.notSavedNext == "Ask a Claude Code session to check why.")
+    #expect(open.spoken == ["Could not save this change. Ask a Claude Code session to check why."], "a screen reader is not told the words when they appear")
+    #expect(open.said.lines.count == 1, "the reason was not reported")
+
+    // The drawn window: the red sentence starts under Personal's name and nowhere else, the window
+    // is taller by what the words take, and Personal's switch is still off, where it was.
+    let failed = try open.drawn()
+    let wordsTop = Self.firstRowLine + personal * Self.rowTall + Self.wordsUnderLine
+    let red = try #require(Self.redBox(failed), "the window draws no red words after a press that could not be saved")
+    #expect(red.top >= wordsTop && red.bottom < wordsTop + Self.wordsTall / 2, "the red sentence is at rows \(red.top) to \(red.bottom), and the first line under Personal's row is \(wordsTop) to \(wordsTop + Self.wordsTall / 2 - 1)")
+    #expect((14...16).contains(red.left), "the red sentence starts at \(red.left), not under Personal's name")
+    #expect(failed.height == plain.height + Int(SettingsMetrics.notSavedHeight(lines: 2)))
+    #expect(Self.knobIsAtTheLeft(failed, row: personal), "Personal's switch is drawn on after a press that could not be saved")
+
+    open.savesFail(false)
+    open.press("Personal")
+    #expect(open.isOn("Personal") == true, "a switch that saved did not move")
+    #expect(open.saysNotSavedUnder.isEmpty, "the words stay after a switch saved")
+    #expect(open.file == "{\"v\":1,\"hidden\":[]}\n")
+    #expect(open.spoken.count == 1, "a screen reader is told the words again after a switch saved")
+    let saved = try open.drawn()
+    #expect(Self.redBox(saved) == nil, "the window still draws the red words after a switch saved")
+    #expect(saved.height == plain.height)
+    #expect(!Self.knobIsAtTheLeft(saved, row: personal))
+
+    let design = try String(contentsOf: SettledDesign.url, encoding: .utf8)
+    #expect(design.contains("the app's test aSwitchThatCouldNotBeSavedStaysWhereItWasAndTheWindowSaysSoUnderItsRowUntilASwitchNextSaves (suite HiddenAccountsTests,"), "the settled design's D48 no longer names this test")
+    #expect(design.contains("\(SettingsWords.notSaved) \(SettingsWords.notSavedNext)"), "the settled design's D48 no longer holds the words the app shows")
+  }
+
+  @MainActor
+  @Test func aSwitchThatSavesMovesAtOnceAndTheWindowShowsNoWords() throws {
+    let open = OpenWindow()
+    let lab = try #require(Self.names.firstIndex(of: "Lab"))
+    #expect(open.isOn("Lab") == true)
+    open.press("Lab")
+    #expect(open.isOn("Lab") == false, "a switch that saved did not move at once")
+    #expect(open.file == "{\"v\":1,\"hidden\":[\"key-Lab\",\"key-Personal\"]}\n")
+    #expect(open.saysNotSavedUnder.isEmpty)
+    #expect(open.unsaved == SettingsUnsaved())
+    #expect(open.spoken.isEmpty)
+    #expect(open.said.lines.isEmpty)
+    let drawn = try open.drawn()
+    #expect(Self.redBox(drawn) == nil, "the window draws red words after a switch that saved")
+    #expect(drawn.height == Int(SettingsMetrics.height(rows: Self.names.count)))
+    #expect(Self.knobIsAtTheLeft(drawn, row: lab))
+    open.press("Lab")
+    #expect(open.isOn("Lab") == true)
+    #expect(open.saysNotSavedUnder.isEmpty)
+  }
+
+  @MainActor
+  @Test func aSecondPressThatCouldNotBeSavedMovesTheWordsToThatRowSoTheWindowNeverHoldsTwo() throws {
+    let open = OpenWindow()
+    let lab = try #require(Self.names.firstIndex(of: "Lab"))
+    open.savesFail(true)
+    open.press("Personal")
+    open.press("Lab")
+    #expect(open.saysNotSavedUnder == ["Lab"], "the words did not move to the row pressed last")
+    #expect(open.isOn("Lab") == true, "Lab's switch moved though it could not be saved")
+    #expect(open.isOn("Personal") == false)
+    #expect(open.spoken.count == 2, "a screen reader is not told the words again when they move")
+    let drawn = try open.drawn()
+    let wordsTop = Self.firstRowLine + lab * Self.rowTall + Self.wordsUnderLine
+    let red = try #require(Self.redBox(drawn), "the window draws no red words")
+    #expect(red.top >= wordsTop && red.bottom < wordsTop + Self.wordsTall / 2, "the red sentence is at rows \(red.top) to \(red.bottom), not under Lab's row alone")
+    #expect(drawn.height == Int(SettingsMetrics.height(rows: Self.names.count) + SettingsMetrics.notSavedHeight(lines: 2)))
+    // The same switch pressed again and still not saved keeps the words where they are.
+    open.press("Lab")
+    #expect(open.saysNotSavedUnder == ["Lab"])
+  }
+
+  @MainActor
+  @Test func theWordsStayUntilTheWindowClosesAndAWindowOpenedAgainShowsNone() throws {
+    let open = OpenWindow()
+    open.savesFail(true)
+    open.press("Personal")
+    #expect(open.saysNotSavedUnder == ["Personal"])
+    // The app draws the window again every second while the list is open and whenever the board
+    // is read, so a redraw that dropped the words would take them away within a second.
+    open.boardReadAgain()
+    #expect(open.saysNotSavedUnder == ["Personal"], "the window drawn again after the board was read no longer says Personal's switch could not be saved")
+    #expect(open.isOn("Personal") == false, "Personal's switch moved when the window was drawn again")
+    // The app's own redraw cannot run in these tests, so its source is held to the same rule: it
+    // hands the window the words as they are, and only a press and the window closing change them.
+    let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
+    let touching = try String(contentsOf: wiring, encoding: .utf8).components(separatedBy: "\n")
+      .filter { $0.contains("settings.unsaved") }.map { $0.trimmingCharacters(in: .whitespaces) }
+    #expect(
+      touching == [
+        "let rows = settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)",
+        "settings.unsaved = settings.unsaved.after(.windowClosed)",
+        "settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)",
+      ], "the app's lines that read or change the words are not the redraw, the close and the press alone: \(touching)")
+    open.close()
+    #expect(open.saysNotSavedUnder.isEmpty, "a window opened again still says a switch could not be saved")
+    #expect(open.unsaved == SettingsUnsaved())
+    #expect(open.isOn("Personal") == false)
+
+    // The window tells the app when it closes, by its close control or by Command W.
+    let window = SettingsWindow()
+    var closed = 0
+    window.onClose = { closed += 1 }
+    window.close()
+    #expect(closed == 1, "the Settings window does not say when it closes")
+    #expect(!window.isVisible)
+  }
+
+  @MainActor
+  @Test func aMacWhoseFileCouldNotBeReadAtStartSaysNothingUntilTheFirstPressAndThenSaysItUnderThatRow() {
+    let open = OpenWindow(unreadable: true)
+    #expect(open.keeper.hidden.isEmpty)
+    #expect(open.saysNotSavedUnder.isEmpty, "the window says a switch could not be saved before any switch was pressed")
+    #expect(open.spoken.isEmpty)
+    open.press("Side")
+    #expect(open.isOn("Side") == true, "a switch moved on a Mac that can save none")
+    #expect(open.saysNotSavedUnder == ["Side"])
+    #expect(open.spoken == [SettingsWords.notSavedSpoken])
+  }
+
+  @Test func theWordsFollowOnlyPressesAndTheWindowClosing() {
+    let none = SettingsUnsaved()
+    #expect(none.account == nil)
+    let failed = none.after(.pressed(account: "key-Lab", saved: false))
+    #expect(failed.account == "key-Lab")
+    #expect(failed.after(.pressed(account: "key-Side", saved: false)).account == "key-Side")
+    #expect(failed.after(.pressed(account: "key-Side", saved: true)).account == nil, "a press that saved on another row left the words")
+    #expect(failed.after(.pressed(account: "key-Lab", saved: true)).account == nil)
+    #expect(failed.after(.windowClosed).account == nil)
+    #expect(none.after(.pressed(account: "key-Lab", saved: true)).account == nil)
+    #expect(none.after(.windowClosed).account == nil)
+    // An account that has left the board takes its words with it, and no other row gets them.
+    let state = Self.state(inUse: "Work", names: ["Work", "Lab"])
+    #expect(settingsModel(state, now: At.now, hidden: [], unsaved: SettingsUnsaved(account: "key-Side")).rows.allSatisfy { !$0.notSaved })
+    #expect(settingsModel(state, now: At.now, hidden: [], unsaved: SettingsUnsaved(account: "key-Lab")).rows.map(\.notSaved) == [false, true])
+  }
+
+  /// A window of this many invented accounts with the third one hidden, saying under one row that
+  /// its switch could not be saved.
+  static func notSavedWindow(count: Int, under row: Int?) -> SettingsModel {
+    // The closure's types are written out: Xcode 26's type checker finds `!=` ambiguous here otherwise.
+    SettingsModel(rows: (0..<count).map { (i: Int) -> SettingsRow in
+      SettingsRow(id: "key-\(i)", name: "Account \(i + 1)", on: i != 2, notSaved: i == row)
+    })
+  }
+
+  @MainActor
+  @Test(arguments: [[7, 2], [7, 6], [12, 2], [12, 11]], Theme.allCases)
+  func theWordsStandInOneBlockUnderTheirRowNeverCutAndTheWindowGrowsDownwardByWhatTheyTake(window: [Int], theme: Theme) throws {
+    let count = window[0], row = window[1]
+    let plain = try Picture.draw(SettingsView(model: Self.notSavedWindow(count: count, under: nil), theme: theme), scale: 1)
+    let drawn = try Picture.draw(SettingsView(model: Self.notSavedWindow(count: count, under: row), theme: theme), scale: 1)
+    try FileManager.default.createDirectory(at: SnapshotTests.folder, withIntermediateDirectories: true)
+    // The picture kept for a person to look at is drawn two pixels a point; the one measured, one.
+    try Picture.draw(SettingsView(model: Self.notSavedWindow(count: count, under: row), theme: theme)).png
+      .write(to: SnapshotTests.folder.appendingPathComponent("settings-not-saved-row-\(row + 1)-of-\(count)-\(theme).png"))
+
+    // 4 under the row's line of name and switch, two lines of 15, and the row's 6 under them.
+    #expect(SettingsMetrics.notSavedHeight(lines: 2) == 34)
+    #expect(drawn.width == 320)
+    try #require(drawn.height == plain.height + 34, "the window is \(drawn.height) tall, and without the words \(plain.height)")
+    let wordsTop = Self.firstRowLine + row * Self.rowTall + Self.wordsUnderLine
+    // Everything down to the words is where it was: the title bar's side of the window does not move.
+    var above = 0
+    for y in 0..<(wordsTop - 4) {
+      for x in 0..<320 where Picture.drawnDifferently(plain.color(x, y), drawn.color(x, y)) { above += 1 }
+    }
+    #expect(above == 0, "\(above) pixels over the words are not where they were")
+    // Everything under them is as it was, 34 lower.
+    var moved = 0
+    for y in (wordsTop - 4)..<plain.height {
+      for x in 0..<320 where Picture.drawnDifferently(plain.color(x, y), drawn.color(x, y + 34)) { moved += 1 }
+    }
+    #expect(moved == 0, "\(moved) pixels under the words are not what was there, 34 lower")
+
+    let palette = Palette.of(theme)
+    let background = [palette.window.red, palette.window.green, palette.window.blue].map { UInt8(($0 * 255).rounded()) }
+    func marks(rows: Range<Int>, columns: Range<Int>) -> Int {
+      var count = 0
+      for y in rows { for x in columns where Picture.drawnDifferently(drawn.color(x, y), background) { count += 1 } }
+      return count
+    }
+    // The first sentence in red on the first line, and words on the second line too: it wraps.
+    let red = try #require(Self.redBox(drawn), "no red words are drawn")
+    #expect(red.top >= wordsTop && red.bottom < wordsTop + 15, "the red sentence is at rows \(red.top) to \(red.bottom)")
+    #expect((14...16).contains(red.left), "the red sentence starts at \(red.left)")
+    #expect(marks(rows: (wordsTop + 15)..<(wordsTop + 30), columns: 14..<306) > 40, "the words do not go on to a second line")
+    // The block is 292 wide: nothing of it is drawn in the window's 14 points at either side.
+    #expect(marks(rows: wordsTop..<(wordsTop + 30), columns: 0..<14) == 0)
+    #expect(marks(rows: wordsTop..<(wordsTop + 30), columns: 306..<320) == 0, "the words run into the window's right edge")
+    // 4 clear points over the words and 6 under them.
+    #expect(marks(rows: (wordsTop - 4)..<wordsTop, columns: 0..<270) == 0)
+    #expect(marks(rows: (wordsTop + 30)..<(wordsTop + 36), columns: 0..<320) == 0)
+  }
+
+  @MainActor
+  @Test(arguments: Theme.allCases)
+  func theKeyboardRingOnTheSwitchThatCouldNotBeSavedStandsClearOfTheWordsUnderIt(theme: Theme) throws {
+    let model = Self.notSavedWindow(count: 7, under: 2)
+    let noRing = try Picture.draw(SettingsView(model: model, theme: theme), scale: 1)
+    let ring = try Picture.draw(SettingsView(model: model, theme: theme, focus: SettingsFocus(row: 2)), scale: 1)
+    try FileManager.default.createDirectory(at: SnapshotTests.folder, withIntermediateDirectories: true)
+    try Picture.draw(SettingsView(model: model, theme: theme, focus: SettingsFocus(row: 2))).png
+      .write(to: SnapshotTests.folder.appendingPathComponent("settings-not-saved-keyboard-on-row-3-\(theme).png"))
+    let box = try #require(ring.boxDiffering(from: noRing), "no ring is drawn round the switch the keyboard is on")
+    // Measured from what is drawn: the ring's lowest row against the highest row of the red words.
+    let red = try #require(Self.redBox(noRing), "no red words are drawn")
+    #expect(box.bottom < red.top, "the ring reaches row \(box.bottom), and the words start at row \(red.top)")
+    #expect(Self.redBox(ring).map { [$0.left, $0.top, $0.right, $0.bottom] } == [red.left, red.top, red.right, red.bottom], "the ring changes the words")
+    #expect(box.top > Self.firstRowLine + 2 * Self.rowTall, "the ring reaches over the row's own line")
+    #expect(box.left >= 320 - 14 - 28 - 3 && box.right <= 320 - 14 + 3, "the ring is at columns \(box.left) to \(box.right)")
+  }
+
+  // The window is the app's real one over the real view, made as the app makes it and never shown.
+  // macOS sizes it to what it holds a turn of the main loop after the view changes, so each change
+  // is waited for by its own outcome, for no longer than a few seconds.
+  @MainActor
+  @Test func theSettingsWindowGrowsAndShrinksAtItsLowerEdgeSoItsTitleBarStaysWhereItIs() throws {
+    let window = SettingsWindow()
+    let host = NSHostingController(rootView: SettingsView(model: Self.notSavedWindow(count: 7, under: nil), theme: .dark))
+    host.sizingOptions = [.preferredContentSize]
+    window.contentViewController = host
+    window.fit()
+    window.move(origin: CGPoint(x: 300, y: 400))
+    let before = window.frame
+    #expect(window.contentRect(forFrameRect: before).size == CGSize(width: 320, height: SettingsMetrics.height(rows: 7)))
+
+    func show(wordsUnder row: Int?, untilTheWindowIs tall: CGFloat) {
+      host.rootView = SettingsView(model: Self.notSavedWindow(count: 7, under: row), theme: .dark)
+      host.view.layoutSubtreeIfNeeded()
+      let deadline = Date().addingTimeInterval(5)
+      while window.frame.height != tall, Date() < deadline { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01)) }
+    }
+    show(wordsUnder: 2, untilTheWindowIs: before.height + 34)
+    #expect(window.frame.height == before.height + 34, "the window did not grow by what the words take: it is \(window.frame.height) tall, and was \(before.height)")
+    #expect(window.frame.maxY == before.maxY, "the title bar moved from \(before.maxY) to \(window.frame.maxY) when the window grew")
+    #expect(window.frame.minX == before.minX)
+    show(wordsUnder: nil, untilTheWindowIs: before.height)
+    #expect(window.frame == before, "the window is not back where it was once the words are gone: \(window.frame)")
+    #expect(!window.isVisible)
   }
 
   @MainActor
@@ -409,7 +781,7 @@ final class FakeSettingsWindow: SettingsWindowSurface {
     let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
     let source = try String(contentsOf: wiring, encoding: .utf8)
     for needed in [
-      "listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)", "settingsModel(state, now: now, hidden: hidden)",
+      "listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)", "settingsModel(state, now: now, hidden: hidden, unsaved: settings.unsaved)",
       "awakeMs: awake.awakeMs(), hidden: hidden)", "HiddenAccountsStore.atLaunch(files: files, paths: paths)", "panel.onSettings",
       "panel?.hasSettingsButton = model.settingsButton", "openSettings(window",
     ] {
@@ -420,6 +792,36 @@ final class FakeSettingsWindow: SettingsWindowSurface {
       source.components(separatedBy: "listModel(state").count == source.components(separatedBy: "listModel(state, now: now, zone: .autoupdatingCurrent, hidden: hidden)").count,
       "a list is built from the state with no hidden accounts")
     #expect(!source.contains("awakeMs: awake.awakeMs())"), "the notifier is offered facts with no hidden accounts")
+  }
+
+  @Test func noListAndNoSetOfFactsForTheNotifierCanBeBuiltWithoutSayingWhichAccountsAreHidden() throws {
+    let core = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimitsCore")
+    for (file, declared) in [("ListModel.swift", ["public func listModel("]), ("Notices.swift", ["public func noticeFacts(", "  public init(now: Int64, awakeMs: Int64,"])] {
+      let lines = try String(contentsOf: core.appendingPathComponent(file), encoding: .utf8).components(separatedBy: "\n")
+      for start in declared {
+        let line = try #require(lines.first { $0.hasPrefix(start) }, "\(file) no longer declares \(start)")
+        #expect(line.contains("hidden: Set<String>)"), "\(start) in \(file) does not end with the hidden accounts")
+        #expect(!line.contains("hidden: Set<String> ="), "\(start) in \(file) lets a caller leave the hidden accounts out")
+      }
+    }
+  }
+
+  @Test func theAppAnswersEveryPressOnASwitchByReadingWhetherItSavedAndForgetsTheWordsWhenTheWindowCloses() throws {
+    let wiring = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("AccountLimits/AccountLimitsApp.swift")
+    let source = try String(contentsOf: wiring, encoding: .utf8)
+    for needed in [
+      "settings.unsaved = pressSwitch(key, shown: shown, keeper: keeper, unsaved: settings.unsaved, say: announce)",
+      "AccessibilityNotification.Announcement(words).post()",
+      "window.onClose = { [weak self] in self?.settingsClosed() }",
+      "settings.unsaved = settings.unsaved.after(.windowClosed)",
+    ] {
+      #expect(source.contains(needed), "the app's wiring does not hold: \(needed)")
+    }
+    // The mouse and the keyboard both go through the one handler, and nothing asks the keeper to
+    // switch an account without reading whether the switch was saved.
+    #expect(!source.contains("keeper?.set("), "the app switches an account without reading whether it was saved")
+    #expect(!source.contains("keeper.set("), "the app switches an account without reading whether it was saved")
+    #expect(source.components(separatedBy: "pressSwitch(").count == 2, "the app answers a press on a switch in more than one place")
   }
 
   // MARK: D37, R69: the Settings button on the list

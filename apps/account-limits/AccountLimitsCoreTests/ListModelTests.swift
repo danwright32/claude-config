@@ -7,7 +7,7 @@ import Testing
   let side = row("Side", useFirst: true, cells: [cell("five", 12), cell("week", 35, resetsAt: At.ms("2026-11-30 20:40")), cell("fable", nil)])
 
   func model(_ state: AppState, now: Int64 = At.now) -> ListModel {
-    listModel(state, now: now, zone: At.zone)
+    listModel(state, now: now, zone: At.zone, hidden: [])
   }
 
   func showing(_ rows: [BoardRow], builtAt: Int64 = At.now, later: [Board] = []) -> AppState {

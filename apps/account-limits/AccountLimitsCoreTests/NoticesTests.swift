@@ -23,7 +23,7 @@ struct NoticeRun {
     var told: [Notice] = []
     for _ in 0..<minutes {
       awake += 60_000
-      told += consider(NoticeFacts(now: At.now, awakeMs: awake, reader: readerDidNotStart))
+      told += consider(NoticeFacts(now: At.now, awakeMs: awake, reader: readerDidNotStart, hidden: []))
     }
     return told
   }
@@ -40,7 +40,7 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
   }
 
   func facts(now: Int64 = At.now, awake: Int64 = 0, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil) -> NoticeFacts {
-    NoticeFacts(now: now, awakeMs: awake, reader: reader, accounts: accounts, lookups: lookups)
+    NoticeFacts(now: now, awakeMs: awake, reader: reader, accounts: accounts, lookups: lookups, hidden: [])
   }
 
   /// One of the four notifications the design settled, by words of its `when`. A fifth in the design
@@ -80,7 +80,7 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
     for minute in Int64(0)...61 {
       let at = first + minute * 60_000
       state = reduce(state, finished(.couldNotStart("node was not found"), at: at))
-      let told = run.consider(noticeFacts(state, now: at, awakeMs: minute * 60_000))
+      let told = run.consider(noticeFacts(state, now: at, awakeMs: minute * 60_000, hidden: []))
       if minute <= 60 { #expect(told == [], "after \(minute) minutes") }
       sent += told
     }
@@ -108,14 +108,14 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
     ]
     for failure in failures {
       let state = reduce(started, failure)
-      guard let box = listModel(state, now: At.now, zone: At.zone).box else {
+      guard let box = listModel(state, now: At.now, zone: At.zone, hidden: []).box else {
         Issue.record("no box for \(failure)")
         continue
       }
       var run = NoticeRun()
       var told: [Notice] = []
       for minute in Int64(0)...61 {
-        told += run.consider(noticeFacts(state, now: At.now, awakeMs: minute * 60_000))
+        told += run.consider(noticeFacts(state, now: At.now, awakeMs: minute * 60_000, hidden: []))
       }
       #expect(told.map(\.body) == [box.body])
       let time = box.title.dropFirst("Cannot read limits since ".count).dropLast()
@@ -349,7 +349,7 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
         let event = failing ? finished(.timedOut) : events.randomElement(using: &rng) ?? .started(at: At.now)
         state = reduce(state, event)
         awake += 60_000
-        let facts = noticeFacts(state, now: At.now + awake, awakeMs: awake)
+        let facts = noticeFacts(state, now: At.now + awake, awakeMs: awake, hidden: [])
         let sent = run.consider(facts)
         guard facts.accounts == nil, facts.lookups == nil, sent.allSatisfy({ $0.problem == .reader }) else {
           Issue.record("seed \(seed) step \(step): the facts held \(String(describing: facts.accounts)) and \(String(describing: facts.lookups)), and \(sent.map(\.problem)) was sent")
@@ -378,7 +378,7 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
         state = reduce(state, finished(.exited(code: minute % 2 == 0 ? 0 : 3, stdout: "", stderr: ""), at: At.now + minute * 60_000))
         let read: BoardRead = board.map { .board($0) } ?? .missing
         state = reduce(state, .boardRead(read))
-        let facts = noticeFacts(state, now: At.now + minute * 60_000, awakeMs: minute * 60_000)
+        let facts = noticeFacts(state, now: At.now + minute * 60_000, awakeMs: minute * 60_000, hidden: [])
         let sent = run.consider(facts)
         guard facts.reader == .working, sent == [] else {
           Issue.record("minute \(minute): the reader read as \(String(describing: facts.reader)) and \(sent.map(\.problem)) was sent")
@@ -390,10 +390,10 @@ let readerDidNotStart = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), b
 
   @Test func beforeAnyRunHasFinishedTheReaderIsNotKnown() {
     let state = reduce(AppState(), .started(at: At.now))
-    #expect(noticeFacts(state, now: At.now, awakeMs: 0).reader == nil)
-    #expect(noticeFacts(reduce(state, .codeChecked(.behind)), now: At.now, awakeMs: 0).reader == nil)
+    #expect(noticeFacts(state, now: At.now, awakeMs: 0, hidden: []).reader == nil)
+    #expect(noticeFacts(reduce(state, .codeChecked(.behind)), now: At.now, awakeMs: 0, hidden: []).reader == nil)
     let ran = reduce(state, finished(.exited(code: 0, stdout: "", stderr: "")))
-    #expect(noticeFacts(ran, now: At.now, awakeMs: 0).reader == .working)
+    #expect(noticeFacts(ran, now: At.now, awakeMs: 0, hidden: []).reader == .working)
   }
 
   // MARK: the kept record

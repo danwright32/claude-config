@@ -16,8 +16,9 @@ import SwiftUI
 enum FrameBuild: Equatable {
   /// The full list under the menu bar item, from this fixture scenario.
   case list(scenario: String, theme: Theme)
-  /// The Settings window alone, in dark and in light, from this fixture scenario.
-  case settings(scenario: String)
+  /// The Settings window alone, in dark and in light, from this fixture scenario. `unsaved` names
+  /// the account whose switch was just pressed and could not be saved, on the frame that draws that.
+  case settings(scenario: String, unsaved: String?)
   /// The menu bar alone, the list closed and open, on a light and on a dark menu bar, with the
   /// gauges of this fixture scenario.
   case menuBars(scenario: String)
@@ -40,13 +41,14 @@ let designFrameBuilds: [String: FrameBuild] = {
   for frame in listFrames { all[frame.id] = .list(scenario: frame.scenario, theme: frame.id == "f6" ? .light : .dark) }
   for id in ["f1", "f2", "f3", "f4", "f18"] { all[id] = .notBuilt(what: "the desktop widget's tiles", issue: tilesIssue) }
   all["f14"] = .notBuilt(what: "Go live under way and its buttons", issue: buttonsIssue)
-  all["f19"] = .settings(scenario: "hidden")
+  all["f19"] = .settings(scenario: "hidden", unsaved: nil)
   all["f24"] = .notBuilt(what: "the Stop live buttons in the Settings window", issue: buttonsIssue)
   // macOS draws a notification's banner, so the app has no picture of this frame to give.
   all["f20"] = .pictureExcepted
   // These two show the list beside another app's window, which the app cannot draw.
   for id in windowFrames.keys { all[id] = .pictureExcepted }
   all["f27"] = .menuBars(scenario: "normal")
+  all["f28"] = .settings(scenario: "hidden", unsaved: "Personal")
   return all
 }()
 
@@ -232,10 +234,11 @@ extension DesignFixture {
     let work = AccountFact(key: "key-Work", name: "Work", lookup: .live)
     let client = AccountFact(key: "key-Client", name: "Client", lookup: .notLive)
     let failing = ReaderHealth.failing(since: At.ms("2026-11-30 13:20"), body: ListWords.didNotStart("node was not found"))
-    return first([NoticeFacts(now: At.now, awakeMs: 0, accounts: [side])])
-      + first([NoticeFacts(now: At.now, awakeMs: 0, accounts: [work]), NoticeFacts(now: At.now, awakeMs: 0, accounts: [work, client])])
-      + first((0...61).map { NoticeFacts(now: At.now, awakeMs: Int64($0) * 60_000, reader: failing) })
-      + first([NoticeFacts(now: At.now, awakeMs: 0, lookups: .running), NoticeFacts(now: At.now, awakeMs: 0, lookups: .stopped(at: At.ms("2026-11-30 14:10")))])
+    // The notifications frame hides no account.
+    return first([NoticeFacts(now: At.now, awakeMs: 0, accounts: [side], hidden: [])])
+      + first([NoticeFacts(now: At.now, awakeMs: 0, accounts: [work], hidden: []), NoticeFacts(now: At.now, awakeMs: 0, accounts: [work, client], hidden: [])])
+      + first((0...61).map { NoticeFacts(now: At.now, awakeMs: Int64($0) * 60_000, reader: failing, hidden: []) })
+      + first([NoticeFacts(now: At.now, awakeMs: 0, lookups: .running, hidden: []), NoticeFacts(now: At.now, awakeMs: 0, lookups: .stopped(at: At.ms("2026-11-30 14:10")), hidden: [])])
   }
 
   /// What the app decided for a design frame.
@@ -247,6 +250,7 @@ extension DesignFixture {
     if case .list(let scenario, let theme)? = designFrameBuilds[frame] { shown = (scenario, theme, true) }
     if let pinned = windowFrames[frame] { shown = (windowFramesScenario, .dark, pinned) }
     var window: String?
+    var unsaved: String?
     if let shown {
       let model = try listModel(shown.scenario)
       facts.model = model
@@ -257,13 +261,13 @@ extension DesignFixture {
       // The two frames about a hidden account show the window under the list.
       if scenarios[shown.scenario]?.hidden != nil { window = shown.scenario }
     }
-    if case .settings(let scenario)? = designFrameBuilds[frame] { window = scenario }
+    if case .settings(let scenario, let pressed)? = designFrameBuilds[frame] { (window, unsaved) = (scenario, pressed) }
     if case .menuBars(let scenario)? = designFrameBuilds[frame] {
       let fractions = try listModel(scenario).menuBar
       facts.menuBar = fractions
       facts.item = try itemReads(fractions: fractions, bars: [.light, .dark])
     }
-    if let window { facts.settings = try settingsModel(window) }
+    if let window { facts.settings = try settingsModel(window, unsaved: unsaved) }
     if let scenario = scenarios[shown?.scenario ?? window ?? ""] {
       // Which accounts the scenario shows is worked out here from the fixture's own words, apart
       // from the app's rule, so a check that compares the two is not the rule against itself.
@@ -275,7 +279,7 @@ extension DesignFixture {
     if frame == "f16" {
       var state = reduce(AppState(), .boardRead(.board(boardFile([row("Work", inUse: true, cells: [cell("five", 82)])]))))
       state = reduce(state, finished(.couldNotStart("node was not found"), at: At.ms("2026-11-30 13:20")))
-      facts.appBox = AccountLimitsCore.listModel(state, now: At.now, zone: At.zone).box
+      facts.appBox = AccountLimitsCore.listModel(state, now: At.now, zone: At.zone, hidden: []).box
     }
     if frame == "f20" {
       facts.notices = sentNotices()
