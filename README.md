@@ -14023,6 +14023,7 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept and it says so each time.
 Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
 `mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
 picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
