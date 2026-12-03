@@ -3640,6 +3640,21 @@ rounds on one pull request (#804). It also starts with no MCP servers (`--strict
 `--mcp-config`), since a review of a diff calls none of them and loading every connected one cost
 startup on each review (#956).
 
+The reviewer reads and never runs (#4114). Its tools are Read, Grep and Glob and nothing else
+(`--tools Read,Grep,Glob`). With none named it had Claude Code's default set, a shell included,
+under the session's permission mode, and it ran what it was reading: of 1,365 reviews from
+2026-11-30 to 2026-12-03, 135 called a shell, 278 calls in all, among them one project's run script
+with a made up step name, this repository's suites and its push scanners. Of those 278 calls, 193
+began with grep, 25 with sed, 17 with git and 5 with ls, which is reading, and the three tools do
+it. The first event of the reviewer's stream lists the tools it was offered. When any lies beyond
+the three, the runner stops the reviewer there, before its first answer, and the review ends as an
+error that names the tools and the Claude Code version (`extra_tools` in the stored review), so a
+Claude Code that stops honoring `--tools` is said by name and never reviewed past. Every stored
+review records what the reviewer was offered as `tools`, or `unmeasured` when its stream named
+none. The other headless runs the hooks start, the push judge and the findings harvest, are given
+no tool at all (`--tools ""`), and `hooks/test-headless-claude-config.sh` fails on any headless
+launch that names no tools or names one beyond the three. No comment excuses a launch from that.
+
 A branch over the cap first leaves out the files proven to need no reading (claude-config#583): a
 file `.gitattributes` marks generated at both the base and the head (so a branch cannot excuse its
 own file by adding the mark), a data file (json, csv, xml, txt and the like) under a `fixtures`

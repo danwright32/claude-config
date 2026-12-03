@@ -3237,6 +3237,18 @@ switch the global config off or say why they keep it, enforced by `hooks/test-he
 The same scan makes each headless launch choose its prompt cache lifetime (`DISABLE_PROMPT_CACHING=1`,
 `CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>`, or a `# prompt-cache-ok: <reason>` comment), because on a
 subscription the default writes to the one hour cache at twice the input price (#1573, #1601).
+And it holds each launch to its tools (#4114): `--tools` on the launch, naming no tool or only Read,
+Grep and Glob, because a headless run that names none has a shell, and the lessons review, which
+also inherited the session's permission mode, ran a project's own script while reviewing it. Two
+other ways were looked at and not taken. Leaving the shell and relying on the permission mode: the
+push judge runs in the default mode, where its one attempt to run a script was refused for want of
+approval, but that rests on Claude Code judging every command a reviewer writes, so the shell stays
+one misjudged command away. A fixed list of shell commands the
+reviewer may run: rules of that kind match a command's opening words, whether `git -c`, `find -exec`
+or a `sed` script that writes get past them was not measured, and it did not need to be, because
+nothing the reviewers used a shell for needed one (README "The lessons review" has the counts). So the reviewer gets three tools that cannot run
+anything, the runner checks the tool list Claude Code reports back on every review, and this
+decision, unlike the other two, has no comment that excuses a launch.
 
 **Every lesson in every session was reversed on 2026-09-24, in favour of a core and a checkpoint**
 (milestone 17, plan record on #560, recorded here by #565). Dan's decisions: "Small core,

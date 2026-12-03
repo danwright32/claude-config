@@ -15,6 +15,11 @@
 # launch carries DISABLE_PROMPT_CACHING=1 or CLAUDE_CODE_PROMPT_CACHE_TTL=<lifetime>, or a
 # `# prompt-cache-ok: <reason>` comment saying why the default is right.
 #
+# And each launch names its tools (claude-config#4114): with none named a headless run has Claude
+# Code's default set, a shell included, and the lessons review ran a project's own script while it
+# reviewed. So a launch carries --tools with no tool at all or only Read, Grep and Glob, and there
+# is no comment that excuses one.
+#
 # Driven against fixtures FIRST, so every outcome is produced rather than merely reachable (L151),
 # then against the real tree, because a scan proven only over files this suite wrote says nothing
 # about the one anybody runs (L52).
@@ -100,8 +105,8 @@ check "a marker with no worded reason does not count" "$([ "$RC" -eq 1 ] && echo
 fresh
 cat > "$FIX/far.sh" <<'EOF'
 # claude-mds-ok: this one is measured
-first=$(DISABLE_PROMPT_CACHING=1 claude -p --setting-sources local < a.txt)
-second=$(DISABLE_PROMPT_CACHING=1 claude -p < b.txt)
+first=$(DISABLE_PROMPT_CACHING=1 claude -p --tools "" --setting-sources local < a.txt)
+second=$(DISABLE_PROMPT_CACHING=1 claude -p --tools "" < b.txt)
 EOF
 run
 check "a marker covers only the statement directly beneath it" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC")"
@@ -114,10 +119,10 @@ echo "headless claude config: what it must leave alone"
 fresh
 cat > "$FIX/off.sh" <<'EOF'
 out=$(printf '%s' "$PROMPT" \
-  | CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 with_deadline 60 claude -p --model haiku)
+  | CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 with_deadline 60 claude -p --model haiku --tools "")
 EOF
 cat > "$FIX/off.py" <<'EOF'
-cmd = ["env", "-u", "CLAUDECODE", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "claude", "-p", prompt]
+cmd = ["env", "-u", "CLAUDECODE", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "claude", "-p", prompt, "--tools", ""]
 EOF
 run
 check "a launch that switches the config off passes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
@@ -132,7 +137,7 @@ if true; then
   # prompt-cache-ok: one request per run, and this caller measured the default as cheapest.
   envelope="$(printf '%s' "$x" | ( cd "$J" && \
     claude -p --model sonnet --output-format json \
-      --setting-sources local ) )"
+      --tools "" --setting-sources local ) )"
 fi
 EOF
 run
@@ -149,7 +154,7 @@ cat > "$FIX/talk.py" <<'EOF'
 EOF
 # One real, switched off launch beside them, so a clean exit means they were not counted rather
 # than that nothing was found at all.
-printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p < p.txt\n' > "$FIX/real.sh"
+printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --tools "" < p.txt\n' > "$FIX/real.sh"
 run
 check "a comment or docstring naming the command is not a launch" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 says "and only the real launch was counted" "$OUT" "checked 1 headless"
@@ -157,7 +162,7 @@ says "and only the real launch was counted" "$OUT" "checked 1 headless"
 # A test suite's stubs are not launches, and this suite's own fixtures above are exactly that.
 fresh
 printf 'claude -p --model haiku < prompt.txt\n' > "$FIX/test-something.sh"
-printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p < p.txt\n' > "$FIX/real.sh"
+printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --tools "" < p.txt\n' > "$FIX/real.sh"
 run
 check "a test suite is not scanned" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 says "and its stub was not counted" "$OUT" "checked 1 headless"
@@ -173,7 +178,7 @@ says "and says it found none" "$OUT" "no headless"
 # A script that cannot be READ could hold a launch, so it is a refusal, never a silent skip (L11).
 # Extensionless, because such a file is only recognised by opening it to read its first line.
 fresh
-printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p < p.txt\n' > "$FIX/real.sh"
+printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --tools "" < p.txt\n' > "$FIX/real.sh"
 printf '#!/usr/bin/env bash\nclaude -p < p.txt\n' > "$FIX/sealed"; chmod 000 "$FIX/sealed"
 run
 chmod 600 "$FIX/sealed"
@@ -206,11 +211,11 @@ says "and names it" "$OUT" "cache-unset.py:1"
 fresh
 cat > "$FIX/crossed.sh" <<'EOF'
 # claude-mds-ok: --setting-sources local keeps the config out.
-DISABLE_PROMPT_CACHING=1 claude -p --setting-sources local < a.txt
+DISABLE_PROMPT_CACHING=1 claude -p --tools "" --setting-sources local < a.txt
 # prompt-cache-ok: one request per run, so the lifetime never matters.
-CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 claude -p < b.txt
+CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 claude -p --tools "" < b.txt
 # prompt-cache-ok: one request per run, so the lifetime never matters.
-claude -p < c.txt
+claude -p --tools "" < c.txt
 EOF
 run
 check "a cache marker does not decide the config" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
@@ -252,15 +257,15 @@ echo "headless claude prompt cache lifetime: what it must leave alone"
 
 fresh
 # Off, on the launch.
-printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p < p.txt\n' > "$FIX/off.sh"
+printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --tools "" < p.txt\n' > "$FIX/off.sh"
 # A lifetime exported in the subshell on an earlier continued line of the same statement, the shape
 # of the push judge (lib/push-changes.sh), and one given by a variable.
 cat > "$FIX/subshell.sh" <<'EOF'
 # claude-mds-ok: --setting-sources local keeps the global config out.
 envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && \
-  claude -p --model "$1" --output-format json \
+  claude -p --model "$1" --output-format json --tools "" \
     --strict-mcp-config --setting-sources local ) 2>/dev/null )"
-CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_PROMPT_CACHE_TTL="$ttl" claude -p < p.txt
+CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_PROMPT_CACHE_TTL="$ttl" claude -p --tools "" < p.txt
 EOF
 # A python argv whose lifetime sits on the line before the launch words, the shape of the PR
 # lessons reviewer (lib/ai-review-run.py), inside a function, under a marker-free comment.
@@ -269,13 +274,13 @@ def review(prompt):
     # Five minutes: reviews start close together.
     cmd = ["env", "-u", "CLAUDECODE", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m",
            "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "claude", "-p", prompt,
-           "--model", "sonnet"]
+           "--model", "sonnet", "--tools", "Read,Grep,Glob"]
     return cmd
 EOF
 # The default kept on purpose, with its reason.
 cat > "$FIX/kept.py" <<'EOF'
 # prompt-cache-ok: runs back to back for over an hour, so the one hour lifetime is read back.
-cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "claude", "-p", prompt]
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "claude", "-p", prompt, "--tools", ""]
 EOF
 run
 check "every way of choosing the lifetime passes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
@@ -361,7 +366,7 @@ cat > "$FIX/model-check.sh" <<'EOF'
 report(){
   local bin args
   bin="$(command -v claude)"
-  args=(-p --bare)
+  args=(-p --bare --tools "")
   # prompt-cache-ok: nothing is cached, since /model is answered locally and sends no request.
   out="$(env CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 "$bin" "${args[@]}")"
 }
@@ -377,7 +382,7 @@ bin="$(command -v claude)"
 mkdir -p "$HOME/.claude/state"
 cp -p "$bin" /tmp/x
 EOF
-printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p < p.txt\n' > "$FIX/real.sh"
+printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --tools "" < p.txt\n' > "$FIX/real.sh"
 run
 check "claude asked its version, and -p to mkdir or cp, are no launch" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 says "and only the real launch was counted" "$OUT" "checked 1 headless"
@@ -390,7 +395,7 @@ cat > "$FIX/quoted.py" <<'EOF'
 def run(prompt):
     """The argv is "claude", "-p", then the prompt."""
     note = 'built as "claude", "-p"'
-    return ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt]
+    return ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt, "--tools", ""]
 EOF
 run
 check "python text quoting the two words is not a launch" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
@@ -406,10 +411,149 @@ run
 says "a python argv with options before -p is a launch" "$OUT" "spread.py:1"
 says "and one whose program is a variable naming claude" "$OUT" "variable.py:1"
 
+echo "headless claude tools: what it must catch (claude-config#4114)"
+
+TOOLS_MSG="can run the scripts of whatever project it is started in"
+MORE_MSG="names a tool beyond the three that only read"
+UNREAD_MSG="in a value this scan cannot read"
+
+# The incident: the lessons review's launch as it stood, its config and cache lifetime decided and
+# no tools named, and a shell launch the same way.
+fresh
+cat > "$FIX/review.py" <<'EOF'
+cmd = ["env", "-u", "CLAUDECODE", "CLAUDE_CODE_PROMPT_CACHE_TTL=5m", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1",
+       "claude", "-p", prompt, "--model", model, "--disallowedTools", "ReportFindings"]
+EOF
+printf 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --model haiku < p.txt\n' > "$FIX/judge.sh"
+run
+check "a launch that names no tools fails the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "the python launch is named" "$OUT" "review.py:2"
+says "and the shell one" "$OUT" "judge.sh:1"
+says "for what it can run" "$OUT" "$TOOLS_MSG"
+says "and both are counted" "$OUT" "2 that can use a tool beyond Read, Grep and Glob"
+silent_on "and not for the config they decided (L11)" "$OUT" "$CONFIG_MSG"
+silent_on "nor the cache lifetime" "$OUT" "$CACHE_MSG"
+
+# Tools that run or write, named every way a launch can name them.
+fresh
+D='CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1'
+printf '%s claude -p --tools "Bash,Read" < p.txt\n' "$D" > "$FIX/shell.sh"
+printf '%s claude -p --tools default < p.txt\n' "$D" > "$FIX/default.sh"
+printf '%s claude -p --tools Read Write --model haiku < p.txt\n' "$D" > "$FIX/spaced.sh"
+printf '%s claude -p --tools=Edit < p.txt\n' "$D" > "$FIX/equals.sh"
+printf '%s claude -p --tools "" --model haiku --tools Bash < p.txt\n' "$D" > "$FIX/twice.sh"
+cat > "$FIX/named.py" <<'EOF'
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt, "--tools", "Read,Monitor"]
+EOF
+cat > "$FIX/spaced.py" <<'EOF'
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt, "--tools", "Read", "Task", "--model", model]
+EOF
+cat > "$FIX/array.sh" <<'EOF'
+bin="$(command -v claude)"
+args=(-p --bare --tools "Bash")
+# prompt-cache-ok: nothing is cached, since /model is answered locally and sends no request.
+out="$(env CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 "$bin" "${args[@]}")"
+EOF
+run
+check "a launch naming a tool that runs or writes fails the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "a shell among the named tools" "$OUT" "shell.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "the default set by its name" "$OUT" "default.sh:1: this headless claude launch $MORE_MSG (default)"
+says "a second word after --tools is a tool too" "$OUT" "spaced.sh:1: this headless claude launch $MORE_MSG (Write)"
+says "a value joined with an equals sign" "$OUT" "equals.sh:1: this headless claude launch $MORE_MSG (Edit)"
+says "a second --tools that names more" "$OUT" "twice.sh:1: this headless claude launch $MORE_MSG (Bash)"
+says "a python argv" "$OUT" "named.py:1: this headless claude launch $MORE_MSG (Monitor)"
+says "a python argv with a second tool as its own item" "$OUT" "spaced.py:1: this headless claude launch $MORE_MSG (Task)"
+says "and tools named in the array the launch expands" "$OUT" "array.sh:4: this headless claude launch $MORE_MSG (Bash)"
+says "all eight are counted" "$OUT" "8 that can use a tool beyond Read, Grep and Glob"
+
+# A decision the scan cannot read is not a decision, and neither is anything that is not --tools.
+fresh
+printf '%s claude -p --tools "$TOOLS" < p.txt\n' "$D" > "$FIX/variable.sh"
+printf '%s claude -p --tools < p.txt\n' "$D" > "$FIX/valueless.sh"
+printf '%s claude -p --allowedTools "Read" --disallowedTools Bash < p.txt\n' "$D" > "$FIX/allowed.sh"
+printf 'printf "%%s" "--tools Read" | %s claude -p < p.txt\n' "$D" > "$FIX/before.sh"
+cat > "$FIX/variable.py" <<'EOF'
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt, "--tools", tools]
+EOF
+cat > "$FIX/before.py" <<'EOF'
+cmd = ["echo", "--tools", "", "env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt]
+EOF
+run
+check "a launch whose tools cannot be read fails the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "a shell variable is not read" "$OUT" "variable.sh:1: this headless claude launch names its tools $UNREAD_MSG"
+says "nor --tools with nothing after it" "$OUT" "valueless.sh:1: this headless claude launch names its tools $UNREAD_MSG"
+says "nor a python name" "$OUT" "variable.py:1: this headless claude launch names its tools $UNREAD_MSG"
+says "allowing or denying one tool does not name the set" "$OUT" "allowed.sh:1"
+says "nor does --tools given to an earlier command" "$OUT" "before.sh:1"
+says "or sitting before claude in a python argv" "$OUT" "before.py:1"
+says "all six are counted" "$OUT" "6 that can use a tool beyond Read, Grep and Glob"
+
+echo "headless claude tools: what it must leave alone"
+
+# No tool at all, or only the three that read, named every way.
+fresh
+printf '%s claude -p --tools "" < p.txt\n' "$D" > "$FIX/none.sh"
+printf "%s claude -p --tools '' --model haiku < p.txt\n" "$D" > "$FIX/single.sh"
+printf '%s claude -p --tools "Read,Grep,Glob" --disallowedTools ReportFindings < p.txt\n' "$D" > "$FIX/read.sh"
+printf '%s claude -p --tools Read Grep --model haiku < p.txt\n' "$D" > "$FIX/spaced.sh"
+printf '%s claude -p --tools=Glob < p.txt\n' "$D" > "$FIX/equals.sh"
+cat > "$FIX/continued.sh" <<'EOF'
+out=$(CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 DISABLE_PROMPT_CACHING=1 claude -p --model haiku \
+        --tools "" --disable-slash-commands --strict-mcp-config --settings '{"disableAllHooks":true}')
+EOF
+cat > "$FIX/none.py" <<'EOF'
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt, "--tools", ""]
+EOF
+cat > "$FIX/read.py" <<'EOF'
+cmd = ["env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt,
+       *(["--model", model] if model else []),
+       "--tools", "Read,Grep,Glob",
+       "--disallowedTools", "ReportFindings"]
+EOF
+cat > "$FIX/array.sh" <<'EOF'
+bin="$(command -v claude)"
+args=(-p --bare --tools "" --no-session-persistence)
+args+=(--output-format stream-json --verbose /model)
+# prompt-cache-ok: nothing is cached, since /model is answered locally and sends no request.
+out="$(env CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 "$bin" "${args[@]}")"
+EOF
+run
+check "a launch with no tools, or only the three that read, passes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+says "and all nine launches were counted" "$OUT" "checked 9 headless"
+says "none of them for its tools" "$OUT" "0 that can use a tool beyond Read, Grep and Glob"
+
+echo "headless claude tools: planted in the real launches"
+
+# Each real launch that calls a model, as it stands and then with its --tools taken out, so the scan
+# is seen to fail on the shapes it will actually meet (L147, L48), each compared with its original
+# first so a planting that changed nothing is not read as a proof (L100).
+for spec in \
+  "payload/hooks/subagent-issue-harvest.sh|harvest.sh|--tools \"\" |1" \
+  "payload/hooks/lib/push-changes.sh|push-changes.sh| --tools \"\"|2" \
+  "payload/hooks/lib/ai-review-run.py|ai-review-run.py|\"--tools\", \"Read,Grep,Glob\",|1"; do
+  IFS='|' read -r rel name find n <<<"$spec"
+  fresh
+  cp "$REPO/$rel" "$FIX/$name"
+  run
+  check "the real $name passes as it stands" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+  fresh
+  plant "$REPO/$rel" "$name" "$find"
+  if cmp -s "$REPO/$rel" "$FIX/$name"; then
+    check "the tools could be removed from the real $name" "'$find' was not in it, so nothing was planted"
+    continue
+  fi
+  run
+  check "the real $name with its tools removed fails the scan" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+  says "and it is named" "$OUT" "$name:"
+  says "for what it can run" "$OUT" "$TOOLS_MSG"
+  says "at every launch that lost them" "$OUT" "$n that can use a tool beyond Read, Grep and Glob"
+  silent_on "and not for its config" "$OUT" "$CONFIG_MSG"
+done
+
 echo "headless claude config: the real tree"
 
 OUT="$(python3 "$SCAN" "$REPO/payload" "$REPO/tools" "$REPO/claude-sync" 2>&1)"; RC=$?
-check "every headless launch in this repository decides its config and its cache lifetime" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+check "every headless launch in this repository decides its config and its cache lifetime, and names no tool that runs or writes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 # The seven known launches (the harvester, the judge twice, the PR review, the lesson tagger, and
 # claude-sync's /model check twice, found since #1681) must be among what was checked, so a scan that
 # silently stopped seeing one of them fails here rather than passing on the others (L63).

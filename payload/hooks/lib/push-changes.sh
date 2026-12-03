@@ -550,6 +550,10 @@ pc_messages() {
 # lesson without it. So the flag already keeps the global CLAUDE.md and the lessons index out, and
 # each launch below carries the marker the headless launch guard reads instead of a second switch.
 #
+# No tool at all (--tools "", claude-config#4114): the judge answers from the rubric and the input
+# it is handed, and the input is a push's own text, so nothing in it may be able to ask for a
+# command. A launch that names no tools is offered Claude Code's default set, a shell included.
+#
 # Sets PC_JUDGE_OBJ to the JSON object the judge answered, compact, and returns 0. On any failure
 # returns 1 with PC_JUDGE_ERR naming which one, in words a fail open notice can carry: no CLI, timed
 # out (GNU timeout's 124, which is "too slow" rather than "down", and they have different fixes),
@@ -578,12 +582,12 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   if [ -n "$tbin" ]; then
     # claude-mds-ok: --setting-sources local keeps the global config out, measured above (#540).
     envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && "$tbin" "$2" \
-      claude -p --model "$1" --output-format json \
+      claude -p --model "$1" --output-format json --tools "" \
         --strict-mcp-config --setting-sources local --system-prompt "$3" ) 2>/dev/null )"
   else
     # claude-mds-ok: --setting-sources local keeps the global config out, measured above (#540).
     envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; cd "$jtmp" && \
-      claude -p --model "$1" --output-format json \
+      claude -p --model "$1" --output-format json --tools "" \
         --strict-mcp-config --setting-sources local --system-prompt "$3" ) 2>/dev/null )"
   fi
   status=$?

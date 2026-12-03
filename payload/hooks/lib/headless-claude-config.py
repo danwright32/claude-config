@@ -22,6 +22,17 @@ earlier one: in shell, the backslash continued lines before it (so an export in 
 line opens counts); in Python, the statement the argv list belongs to, found by parsing the file.
 Anything after the launch words, on any line, is an argument to claude and not its environment.
 
+TOOLS (claude-config#4114). A headless run that names no tools has Claude Code's default set, a
+shell included, and where it also inherits the session's permission mode it can run the scripts of
+whatever project it is started in: the lessons review did, while reviewing. So each launch must
+name its tools among its own arguments, AFTER the launch words, with --tools, and name none beyond
+READ_ONLY_TOOLS: `--tools ""` for a run that answers from its input alone, or any of Read, Grep and
+Glob for one that reads files. Every --tools on the launch is read, with every word after it up to
+the next option, since the option takes a list. A value the scan cannot read (a variable, an
+expression, nothing at all) is not a decision. In shell the arguments are the rest of the command
+over its continued lines, plus the contents of an array the command expands. No comment excuses a
+launch from this one: a launch that must run a command is a change to this file, made on purpose.
+
 Launches are FOUND by scanning, never listed by hand (L96), and by what runs rather than one
 spelling (L247, claude-config#1681). In shell, on a line that is not a comment: a program that is
 claude, named bare or by its path, or a variable the file sets from something naming claude
@@ -35,13 +46,14 @@ quoted items on a line. Test suites (`test-*`) are skipped: their stubs and fixt
 launches, and a suite must never reach the real model (L2).
 
 Usage: headless-claude-config.py <file-or-dir>...
-Exit 0 every launch decides both; 1 at least one does not (each named as path:line, once per missing
-decision); 3 no launch found at all, which is refused rather than passed, because a scan that
+Exit 0 every launch decides both and names no tool beyond the reading ones; 1 at least one does not
+(each named as path:line, once per missing decision); 3 no launch found at all, which is refused rather than passed, because a scan that
 stopped matching would otherwise report every tree clean (L98); 2 bad usage.
 """
 import ast
 import os
 import re
+import shlex
 import sys
 import warnings
 
@@ -91,6 +103,79 @@ DECISIONS = (
      "is right (claude-config#1601)."),
 )
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
+
+# The tools a headless launch may name: the three that read and cannot run, write or send.
+READ_ONLY_TOOLS = ("Read", "Grep", "Glob")
+TOOLS_WORD = re.compile(r"(?<![\w-])--tools(?![\w-])(=?)")
+NEXT_OPTION = re.compile(r"\s--?[A-Za-z]")
+ARRAY_USE = re.compile(r"\$\{([A-Za-z_]\w*)\[[@*]\]\}")
+TOOLS_WHY = ("A headless run reads what it is handed and never runs it (claude-config#4114). Put "
+             '--tools on the launch: --tools "" for a run that answers from its input alone, or only '
+             + ", ".join(READ_ONLY_TOOLS[:-1]) + " and " + READ_ONLY_TOOLS[-1]
+             + " for one that reads files.")
+
+
+def shell_tool_values(text):
+    """What every --tools in a shell launch's arguments names: one list of words per --tools, or
+    None for one whose words cannot be read. The option takes a list, so its words run to the next
+    option or redirection."""
+    values = []
+    for m in TOOLS_WORD.finditer(text):
+        rest = text[m.end():]
+        if not m.group(1) and rest[:1] not in (" ", "\t"):
+            values.append(None)
+            continue
+        end = NEXT_OPTION.search(rest)
+        # A redirection ends the words, with the descriptor number written before it (2>/dev/null).
+        rest = re.split(r"(?:\s\d+)?[<>]", rest[:end.start()] if end else rest)[0]
+        try:
+            words = shlex.split(rest)
+        except ValueError:
+            words = None
+        if not words or any("$" in w or "`" in w for w in words):
+            values.append(None)
+        else:
+            values.append(words)
+    return values
+
+
+def python_tool_values(items):
+    """The same for a Python argv, from the items after claude: the string items following each
+    "--tools", up to the next option. An item that is not a plain string cannot be read."""
+    values = []
+    for k, item in enumerate(items):
+        if not (isinstance(item, ast.Constant) and isinstance(item.value, str)):
+            continue
+        if item.value.startswith("--tools="):
+            values.append([item.value[len("--tools="):]])
+        elif item.value == "--tools":
+            words = []
+            for e in items[k + 1:]:
+                if not (isinstance(e, ast.Constant) and isinstance(e.value, str)):
+                    words = None if not words else words
+                    break
+                if e.value.startswith("-") and words:
+                    break
+                words.append(e.value)
+            values.append(words or None)
+    return values
+
+
+def tools_fault(values):
+    """None when the launch names its tools and none of them runs or writes, else what is wrong,
+    as the words that follow "this headless claude launch"."""
+    if not values:
+        return ("names no tools, so it has Claude Code's default set, a shell included, and can run "
+                "the scripts of whatever project it is started in. " + TOOLS_WHY)
+    if any(v is None for v in values):
+        return ("names its tools in a value this scan cannot read (a variable, an expression, or "
+                "nothing after --tools), so what it can run is not known. " + TOOLS_WHY)
+    named = [t for v in values for word in v for t in word.replace(",", " ").split()]
+    more = sorted({t for t in named if t not in READ_ONLY_TOOLS})
+    if more:
+        return (f"names a tool beyond the three that only read ({', '.join(more)}), so it can run "
+                "or change what it was only meant to read. " + TOOLS_WHY)
+    return None
 
 
 def kind_of(path):
@@ -176,9 +261,11 @@ def decides(lines, start, i, col, switched, marker_re):
 
 
 def shell_launches(lines):
-    """(line, column) of every launch in a shell file, one per line at most: where the program runs
-    that is claude, by name, by path, or through a variable the file sets from something naming
-    claude, with -p or --print (or an array holding either) after it in the same command."""
+    """(line, column, tools) of every launch in a shell file, one per line at most: where the
+    program runs that is claude, by name, by path, or through a variable the file sets from
+    something naming claude, with -p or --print (or an array holding either) after it in the same
+    command. tools is what its arguments name with --tools (shell_tool_values), read from the rest
+    of the command and from every array of the file that the command expands."""
     code = ["" if is_comment(line) else code_part(line) for line in lines]
     # The functions that find claude: a body, up to the closing brace at the start of a line, that
     # looks claude up. A variable set from one of them holds claude as surely as one set directly.
@@ -197,7 +284,7 @@ def shell_launches(lines):
     if finders:
         value_re = re.compile(CLAUDE_FIND.pattern + r"|(?<![\w-])(?:"
                               + "|".join(sorted(map(re.escape, finders))) + r")(?![\w-])")
-    names, arrays = set(), set()
+    names, arrays, array_words = set(), set(), {}
     for line in code:
         # Every assignment on the line is read, each with what follows it up to the next one.
         starts = list(ASSIGNMENT.finditer(line))
@@ -206,6 +293,7 @@ def shell_launches(lines):
             if value_re.search("=" + value):
                 names.add(n.group(1))
         for m in ARRAY.finditer(line):
+            array_words.setdefault(m.group(1), []).append(m.group(2))
             if PRINT_WORD.search(m.group(2)):
                 arrays.add(m.group(1))
     programs = [SHELL_CLAUDE]
@@ -224,7 +312,9 @@ def shell_launches(lines):
             end = COMMAND_END.search(rest)
             rest = rest[:end.start()] if end else rest
             if PRINT_WORD.search(rest) or (expands and expands.search(rest)):
-                found.append((i, m.start()))
+                expanded = " ".join(w for a in ARRAY_USE.finditer(rest)
+                                    for w in array_words.get(a.group(1), []))
+                found.append((i, m.start(), shell_tool_values(rest + " " + expanded)))
                 break
     return found
 
@@ -240,17 +330,21 @@ def _is_claude_item(node):
 
 
 def python_launches(text, lines):
-    """(line, column) of every launch in a Python file: a list or tuple with claude as an item and
-    "-p" or "--print" after it. A string is never one, whatever it quotes. A file that will not
-    parse is read line by line for the two words as adjacent quoted items instead."""
+    """(line, column, tools) of every launch in a Python file: a list or tuple with claude as an
+    item and "-p" or "--print" after it. A string is never one, whatever it quotes. tools is what
+    the items after claude name with --tools (python_tool_values). A file that will not parse is
+    read line by line for the two words as adjacent quoted items instead, and the rest of that
+    line as a shell command's arguments would be, so a list that runs on to a later line reads as
+    naming no tools: a loud false failure, never a silent pass."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(text)
     except (SyntaxError, ValueError):
-        return [(i, m.start()) for i, line in enumerate(lines) if not is_comment(line)
+        return [(i, m.start(), shell_tool_values(re.sub(r"[\[\],]", " ", line[m.end():])))
+                for i, line in enumerate(lines) if not is_comment(line)
                 for m in [PY_LAUNCH.search(line)] if m]
-    found = []
+    found = {}
     for node in ast.walk(tree):
         if not isinstance(node, (ast.List, ast.Tuple)):
             continue
@@ -261,9 +355,9 @@ def python_launches(text, lines):
                 i = item.lineno - 1
                 # The parser's column counts bytes; the decision reads the line as text.
                 col = len(lines[i].encode("utf-8")[:item.col_offset].decode("utf-8", "ignore"))
-                found.append((i, col))
+                found.setdefault((i, col), python_tool_values(items[k + 1:]))
                 break
-    return sorted(set(found))
+    return [(i, col, tools) for (i, col), tools in sorted(found.items())]
 
 
 def main(argv):
@@ -272,6 +366,7 @@ def main(argv):
         return 2
     checked = 0
     bad = {name: [] for name, _, _, _ in DECISIONS}
+    bad_tools = []
     for path in files_under(argv):
         kind = kind_of(path)
         if kind is None:
@@ -289,12 +384,15 @@ def main(argv):
         lines = text.splitlines()
         launches = shell_launches(lines) if kind == "shell" else python_launches(text, lines)
         spans = python_statements(text) or [] if kind == "python" and launches else None
-        for i, col in launches:
+        for i, col, tools in launches:
             checked += 1
             start = statement_start(lines, i, kind, spans)
             for name, switched, marker_re, _ in DECISIONS:
                 if not decides(lines, start, i, col, switched, marker_re):
                     bad[name].append(f"{path}:{i + 1}")
+            fault = tools_fault(tools)
+            if fault:
+                bad_tools.append(f"{path}:{i + 1}: this headless claude launch {fault}")
     if checked == 0:
         print("headless-claude-config: found no headless claude launch at all in "
               + " ".join(argv) + ", so there was nothing to check. Refusing to call that a pass: "
@@ -303,10 +401,14 @@ def main(argv):
     for name, _, _, message in DECISIONS:
         for where in bad[name]:
             print(f"{where}: {message}")
+    for line in bad_tools:
+        print(line)
     print(f"headless-claude-config: checked {checked} headless claude launches, "
           + ", ".join(f"{len(bad[name])} without a decision about {name}"
-                      for name, _, _, _ in DECISIONS) + ".")
-    return 1 if any(bad.values()) else 0
+                      for name, _, _, _ in DECISIONS)
+          + f", {len(bad_tools)} that can use a tool beyond {', '.join(READ_ONLY_TOOLS[:-1])} and "
+          + f"{READ_ONLY_TOOLS[-1]}.")
+    return 1 if any(bad.values()) or bad_tools else 0
 
 
 if __name__ == "__main__":
