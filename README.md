@@ -12841,7 +12841,8 @@ that ended the same way, any run a schedule, a dispatch or another workflow star
 for, a deploy a person's account dispatched that passed on a workflow whose own file holds a
 schedule trigger (a timer outside GitHub dispatching with a person's token looks the same to
 GitHub; the file is read raw from the default branch once a night per workflow, and a run whose
-file cannot be read stays listed, saying why), and a milestone change made from any account gh is logged in to on the Mac are counted instead,
+file cannot be read stays listed, saying why), and a milestone change made from any account gh is
+logged in to on the Mac are counted instead,
 in one line it writes every time it runs, so a final report with no note of the check says it did
 not run. A failed, cancelled or timed out run is listed. An issue filed overnight is read whole,
 with its repository's open issues read once, and one with a milestone, a priority level, a
