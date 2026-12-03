@@ -11,7 +11,7 @@
 // The engine gives a catch 1,000 ms of its own time (`next.budget`; none of its $ calls count). A
 // catch that runs past it is cut, and the call it was guarding RUNS: measured 2026-11-02 with a catch
 // awaiting a timer, and again 2026-11-05 end to end (tests/test-catch-grace.sh). A catch that judges
-// the call once more (ask-before-saving's, #2026) does the hook's whole judgement in that grace, so it
+// the call once more (ask-before-saving's, #2026) does the hook's whole judgment in that grace, so it
 // starts the rerun through withinGrace, which holds the call when less than CATCH_RESERVE_MS is left.
 // Measured unloaded (2026-11-04, 68 samples) and at load 78 to 118 (2026-11-02): every catch started
 // with 999 to 1,000 ms left and used 0 to 2 ms, a 97 KB command included, so the check holds a call
@@ -115,7 +115,7 @@ export type Caught = { readonly called: boolean; readonly error?: Cut }
 
 /** What a guard's catch does of its own, each part optional, none of it able to make the catch throw. */
 export type Own<A> = {
-  /** Tried first: the guard's own judgement of the failed call (a rerun starts through withinGrace). */
+  /** Tried first: the guard's own judgment of the failed call (a rerun starts through withinGrace). */
   readonly work?: () => A | Promise<A>
   /** The guard's own refusal, in its own words, where `work` is absent or failed. */
   readonly held?: () => A | Promise<A>
@@ -149,7 +149,7 @@ export const cutWhy = (cut: Cut): string =>
 
 /** What Claude reads when a guard was cut before it judged a call. `mod` is the guard as it names itself. */
 export const cutRefusal = (mod: string, cut: Cut): string =>
-  `Blocked: ${mod} could not check this call (${cutWhy(cut)}), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.`
+  `Blocked: ${mod} could not check this call (${cutWhy(cut)}), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.`
 
 /** The same for a mod's own tool, whose hook IS the call: part of it may have been done by the cut. */
 export const ownRefusal = (mod: string, cut: Cut): string =>
