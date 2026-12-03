@@ -307,7 +307,7 @@ Read CLAUDE.md, the package manifest, framework/config files, CI config, infra/d
 Decide the project 'type' (web-app | api | static-site | cli | library | mobile | other) and the booleans in the schema.
 Then, from this domain list, return 'applicableDomains' (the keys that genuinely apply) and 'naReasons' (one short reason per key you excluded):
 ${domainList}
-Ground every judgement in files you actually read.`,
+Ground every judgment in files you actually read.`,
   { schema: PROFILE_SCHEMA, label: 'profile', phase: 'Profile' },
 )
 
