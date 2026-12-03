@@ -9,8 +9,8 @@ repository, and the next round hands the answer in. It stops when a round leaves
 unanswered, so the verdict it reports was reached on real git's answers alone.
 
 Only questions that change nothing are put to real git. One this file does not know as a read
-stops the run with exit 3: a guard that starts changing a repository to judge a merge is a
-failure, never something to answer.
+stops the run there, with a message naming the question and exit 1: a guard that starts changing
+a repository to judge a merge is a failure, never something to answer.
 
 Usage: answer.py --mod <copy of the guard> --claude <claude> --scenarios <json> --out <json>
 The scenarios file is a list of {"name", "repo", "command"}: `repo` is the real checkout the
@@ -18,7 +18,8 @@ command is judged in, standing where the guard's tests keep /w/slate.
 
 Prints one line per scenario, `RESULT<tab>name<tab>T or H<tab>what the guard said`, T where the
 guard let the command run and H where it held it, then `ROUNDS<tab>n`. Exit 0 when every scenario
-has a verdict, 2 when the engine gave none or questions were still open after the last round.
+has a verdict, 1 when the guard asked something this file does not know as a read, 2 when the
+engine gave no result or questions were still open after the last round.
 """
 import argparse
 import json
