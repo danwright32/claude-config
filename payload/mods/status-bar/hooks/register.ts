@@ -207,7 +207,7 @@ const compactionEnded = async ($: EngineInterface) => {
 // hooks/lib/context_size.py, whose notice names it). It queues the same Compact the row's button
 // queues while a turn runs, run when the turn ends. A model cannot type /compact itself. NOT YET
 // enough for an unattended /goal run: measured on this Mac's transcripts (2026-11-01), a goal judged
-// unmet goes on inside the same turn, with no turn end between one judgement and the next, so the
+// unmet goes on inside the same turn, with no turn end between one judgment and the next, so the
 // queued Compact waits until the goal is met or stopped ($.session.compact rejects while a turn
 // runs). Refused until
 // the note is there, so a session never compacts away decisions it has not written down, and
