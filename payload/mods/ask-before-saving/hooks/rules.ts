@@ -49,7 +49,7 @@ const NAMES = new Set(['MEMORY.md', 'CLAUDE.md', 'AGENTS.md', 'LESSONS.md'])
 // into no session, so it is no lasting memory whatever it is called, unless it is in a checkout
 // there: a session started in a repository or worktree cloned under /tmp loads its CLAUDE.md or
 // AGENTS.md (#726). Whether it is, `inCheckout` asks the disk ($.modkit.workingTree), only for a
-// temporary file that would otherwise count; a disk that cannot answer fails the judgement.
+// temporary file that would otherwise count; a disk that cannot answer fails the judgment.
 const TEMP = /^(?:\/private)?\/(?:tmp|var\/folders)(?:\/|$)/
 export type InCheckout = (abs: string) => Promise<boolean>
 
@@ -155,7 +155,7 @@ export const lastingFiles = async (
 }
 
 /**
- * How a judgement reads what a command mentions (#940): `text`, the command with the sentences its
+ * How a judgment reads what a command mentions (#940): `text`, the command with the sentences its
  * programs hold taken out (withoutPythonText), when not the command itself; and `guessed`, where the
  * files found only by what the command mentions are put, so the refusal can say that is what they
  * are and a misfire shows; and `handed`, where the files found only as a script's argument are put
@@ -1247,7 +1247,7 @@ export const cannotHold = (file: string, tool: string, why: string): string =>
 
 /**
  * The first heading a question would have to name that Dan could not read as it is written
- * (shownFault, the one judgement of every text a picker shows him), with why, and whether the
+ * (shownFault, the one judgment of every text a picker shows him), with why, and whether the
  * write adds it. The question naming it would be refused for holding it (askFault), and one that
  * left it out for not naming it, so the save is refused once, in words that say so (L665).
  */
