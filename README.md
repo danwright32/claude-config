@@ -14023,6 +14023,7 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept and it says so each time.
 The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
 cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own

@@ -247,16 +247,19 @@ const ONE_SESSION = ' This session only.'
 
 /**
  * What a cover that failed part way left: the issues given back the pass each had before, those
- * whose earlier pass could not be put back, and those whose new pass could not be taken back.
+ * whose earlier pass could not be put back, those whose new pass could not be taken back, and
+ * those the store could not say it kept a new pass for.
  */
-export type Left = { restored: number[]; unrestored: number[]; untaken: number[] }
+export type Left = { restored: number[]; unrestored: number[]; untaken: number[]; unread?: number[] }
 
 /** What a failed cover left, in the words its failure line says to Dan. */
 export const uncovered = (offer: string, left: Left): string => {
   const had = (issues: readonly number[]) => (issues.length === 1 ? 'it' : 'each')
+  const unread = left.unread ?? []
   const stands = [
     ...(left.unrestored.length ? [`${listed(left.unrestored)} may still stand under offer ${offer}, since the pass ${had(left.unrestored)} had before could not be put back`] : []),
     ...(left.untaken.length ? [`${listed(left.untaken)} may still stand under offer ${offer}, since the pass written for ${had(left.untaken)} could not be taken back`] : []),
+    ...(unread.length ? [`${listed(unread)} may still stand under offer ${offer}, since the guard could not read whether the pass written for ${had(unread)} was kept`] : []),
   ]
   const kept = left.restored.length ? ` and ${listed(left.restored)} ${left.restored.length === 1 ? 'keeps' : 'keep'} the pass ${had(left.restored)} had before` : ''
   return stands.length ? `${stands.join(', ')}, and no other issue was covered${kept}` : `no issue was covered${kept}`
@@ -409,12 +412,15 @@ async function headOf($: EngineInterface, root: string, headAt: string | undefin
 
 const folderOf = (file: string) => file.slice(0, Math.max(0, file.lastIndexOf('/')))
 
-/** Every subject this session has read, by its checkout's root. Never throws. */
-export async function subjectsRead($: EngineInterface): Promise<Subject[]> {
+/**
+ * Every subject this session has read, by its checkout's root, or what stopped them being read:
+ * a session that read none answers an empty list, never `unread`. Never throws.
+ */
+export async function subjectsRead($: EngineInterface): Promise<{ subjects: Subject[] } | { unread: unknown }> {
   try {
-    return Object.values(cachedIn((await $.state.get(subjectsRef)).value)).map(c => c.subject)
-  } catch {
-    return []
+    return { subjects: Object.values(cachedIn((await $.state.get(subjectsRef)).value)).map(c => c.subject) }
+  } catch (err) {
+    return { unread: err }
   }
 }
 
@@ -504,12 +510,20 @@ const TRIES = 3
 // A pass written over what the store held when it was read, and never over a live pass from Dan's
 // answer when the new one is a tool's. It answers the pass that stands in its way, or what it wrote
 // with what the key held before: `replaced` where that was a live pass, `before` live or ended.
-async function keepPass($: EngineInterface, key: string, next: (was: Pass | undefined) => Pass): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass } | { standing: Pass }> {
+// `sending` is handed what the key held each time a write is about to be sent, so a caller that
+// undoes its writes knows of one the store kept and this could not read back.
+async function keepPass(
+  $: EngineInterface,
+  key: string,
+  next: (was: Pass | undefined) => Pass,
+  sending?: (held: Held) => void,
+): Promise<{ kept: Pass; version: number; replaced?: Pass; before?: Pass } | { standing: Pass }> {
   for (let i = 0; i < TRIES; i++) {
     const held = await heldAt($, key, next(undefined).subject)
     const was = live(held.pass) ? held.pass : undefined
     const pass = next(was)
     if (pass.from === 'tool' && was?.from === 'dan') return { standing: was }
+    sending?.(held)
     if (!(await setAt($, key, pass, held.version))) continue
     const back = await heldAt($, key, pass.subject)
     if (back.pass === undefined || back.pass.at !== pass.at || back.pass.kind !== pass.kind) throw new Error('the store did not keep it')
@@ -518,14 +532,29 @@ async function keepPass($: EngineInterface, key: string, next: (was: Pass | unde
   throw new Error('the pass was changed by another write each time it was tried')
 }
 
-type Written = { key: string; version: number; issue: number; before?: Pass }
+// One write of a cover, listed before it is sent: the key, the issue's subject, and what the key
+// held when it was read. `version` is the store's after the write, known once it was read back.
+type Written = { key: string; issue: number; subject: string; before?: Pass; version?: number }
+
+// What became of a write a cover sent and could not read back: the version to undo it at where
+// the key holds the cover's own pass, `absent` where it holds anything else, and `unread` where
+// the store could not say, which is said as a failure of its own. Never throws.
+async function unconfirmed($: EngineInterface, w: Written, own: (pass: Pass) => boolean, offer: string): Promise<number | 'absent' | 'unread'> {
+  try {
+    const held = await heldAt($, w.key, w.subject)
+    return held.pass !== undefined && own(held.pass) ? held.version : 'absent'
+  } catch (err) {
+    await failed($, `read whether the pass this cover wrote for issue #${w.issue} was kept`, `it may still stand under offer ${offer}`, err)
+    return 'unread'
+  }
+}
 
 // Undoes one pass a cover wrote before a later one of its issues failed: the pass the issue had
 // before, live or ended, is put back over it, and the key is removed only where it had none. It
 // answers whether the issue is as it was before the cover. Never throws.
-async function unkeep($: EngineInterface, w: Written, offer: string): Promise<boolean> {
+async function unkeep($: EngineInterface, w: Written, version: number, offer: string): Promise<boolean> {
   try {
-    const undone = w.before !== undefined ? await setAt($, w.key, w.before, w.version) : await deleteAt($, w.key, w.version)
+    const undone = w.before !== undefined ? await setAt($, w.key, w.before, version) : await deleteAt($, w.key, version)
     if (!undone) throw new Error('it had changed since this cover wrote it')
     return true
   } catch (err) {
@@ -820,28 +849,46 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
     for (const n of issues) {
       const name = issueSubject(subject.main, n)
       const key = await passKey(name, true, session)
-      const kept = await keepPass($, key, () => ({
-        v: PASS_FORMAT,
-        subject: name,
-        kind: 'claimed',
-        from: 'dan',
-        at: iso(now),
-        session,
-        headless,
-        agent: null,
-        lasting: true,
-        used: iso(now),
-        kindOfWork: stored.offer.kindOfWork,
-        whatItIsFor: stored.offer.whatItIsFor,
-        offer: id,
-        picked: offer.picked,
-      }))
-      if ('kept' in kept) written.push({ key, version: kept.version, issue: n, ...(kept.before !== undefined ? { before: kept.before } : {}) })
+      const w: Written = { key, issue: n, subject: name }
+      const kept = await keepPass(
+        $,
+        key,
+        () => ({
+          v: PASS_FORMAT,
+          subject: name,
+          kind: 'claimed',
+          from: 'dan',
+          at: iso(now),
+          session,
+          headless,
+          agent: null,
+          lasting: true,
+          used: iso(now),
+          kindOfWork: stored.offer.kindOfWork,
+          whatItIsFor: stored.offer.whatItIsFor,
+          offer: id,
+          picked: offer.picked,
+        }),
+        held => {
+          // Listed before the write is sent: one the store keeps and cannot read back is still undone.
+          if (!written.includes(w)) written.push(w)
+          if (held.pass !== undefined) w.before = held.pass
+          else delete w.before
+        },
+      )
+      if ('kept' in kept) w.version = kept.version
     }
   } catch (err) {
-    const left: Left = { restored: [], unrestored: [], untaken: [] }
+    const left: Required<Left> = { restored: [], unrestored: [], untaken: [], unread: [] }
+    const own = (pass: Pass) => pass.kind === 'claimed' && pass.offer === id && pass.session === session && pass.at === iso(now)
     for (const w of written) {
-      const undone = await unkeep($, w, id)
+      const version = w.version ?? (await unconfirmed($, w, own, id))
+      if (version === 'absent') continue
+      if (version === 'unread') {
+        left.unread.push(w.issue)
+        continue
+      }
+      const undone = await unkeep($, w, version, id)
       if (w.before === undefined) {
         if (!undone) left.untaken.push(w.issue)
       } else (undone ? left.restored : left.unrestored).push(w.issue)

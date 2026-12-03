@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { SMALL_EDIT_TEST_BAR, tidy } from '../hooks/passes.ts'
-import { GIT_READS, MERGE_ASK_AGAIN_MS, pathsOf, statusPaths } from '../hooks/watcher.ts'
+import { GIT_READS, MERGE_ASK_AGAIN_MS, behind, pathsOf, statusPaths } from '../hooks/watcher.ts'
 import { APP, KIT, answered, onBranch, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
@@ -416,4 +416,147 @@ test('R13: a command mod-kit cannot read is logged as not judged', KIT, async ($
   await w.call($, 'Bash', { command: 'echo x > src/a.ts' })
   expect(lines(w, 'unjudged')).toHaveLength(1)
   expect(w.logs.filter(l => l.startsWith(`${FAILED}judge a Bash call it watched`))).toHaveLength(1)
+})
+
+// ---- Calls judged at the same moment ----
+
+type Sent = [tool: string, input: object]
+const EDIT = (file: string): Sent => ['Edit', { file_path: file, old_string: 'a', new_string: 'b' }]
+const BASH = (command: string): Sent => ['Bash', { command }]
+// One turn of everything that is ready to run, on the runtime's own timer, which the types a mod is checked against do not declare.
+const turn = () => new Promise<void>(done => void (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => unknown }).setTimeout(done, 0))
+// Waits on the watcher itself and on no length of time: until git, gh and mod-kit have been asked nothing more, and no line was written, for a run of turns.
+const quiet = async (w: TW) => {
+  let was = ''
+  for (let still = 0, i = 0; still < 20 && i < 5000; i++) {
+    await turn()
+    const now = JSON.stringify([w.counts, w.events().length])
+    still = now === was ? still + 1 : 0
+    was = now
+  }
+}
+/**
+ * The calls of one message: each has returned before the first is judged. The first one's `nth`
+ * read of what the watcher keeps is answered late, with what was kept when it asked, after every
+ * call that could run beside it has had its turn.
+ */
+const together = (nth: number) => async (w: TW, $: T$, calls: Sent[]) => {
+  let open = () => {}
+  w.ctl.stateLate = { key: 'watch', nth, until: new Promise<void>(r => (open = r)) }
+  await Promise.all(calls.map(([tool, input], i) => $.tool.call({ tool, tool_use_id: `c${i}`, ...input } as never)))
+  const settled = w.clock.settle()
+  await quiet(w)
+  // The late read was asked for and is still waiting, or these calls were never judged side by side.
+  const asked = w.ctl.stateLate === undefined
+  open()
+  expect(asked).toBe(true)
+  await settled
+  await quiet(w)
+  await w.clock.settle()
+}
+/** The same calls, each judged before the next is sent. */
+const inTurn = async (w: TW, $: T$, calls: Sent[]) => {
+  for (const [tool, input] of calls) await w.call($, tool, input)
+}
+type Way = readonly [how: string, send: (w: TW, $: T$, calls: Sent[]) => Promise<void>]
+/** One after the other, and at the same moment with the first call late at each of these reads of what the watcher keeps. */
+const ways = (...lateAt: number[]): Way[] => [['one after the other', inTurn], ...lateAt.map((n): Way => [`at the same moment, the first late at read ${n}`, together(n)])]
+
+for (const [how, send] of ways(1, 2, 3))
+  test(`three changes to one branch judged ${how} leave one would have held line, and each file as seen`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.trees[APP] = onBranch('12-faster-report', [12], { status: ' M src/a.ts\n M src/b.ts\n M src/c.ts\n' })
+    await send(w, $, [EDIT(`${APP}/src/a.ts`), EDIT(`${APP}/src/b.ts`), EDIT(`${APP}/src/c.ts`)])
+    expect(held(w).map(l => [l.subject, l.tool, l.file, l.why])).toEqual([[`${APP}@12-faster-report`, 'Edit', 'src/a.ts', 'no-pass']])
+    await w.call($, 'Bash', { command: 'git stash' })
+    expect(w.counts.status).toBe(1)
+    expect(lines(w, 'unseen-change')).toEqual([])
+    expect(lines(w, 'unjudged')).toEqual([])
+  })
+
+for (const [how, send] of ways(1, 2, 3))
+  test(`calls judged ${how} that change files of different checkouts, or with different tools, each log their own line`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.trees['/w/site'] = onBranch('13-export-retry', [13], { main: '/w/site' })
+    await send(w, $, [EDIT(FILE), EDIT('/w/site/index.html'), ['Write', { file_path: `${APP}/src/new.ts`, content: 'a\n' }]])
+    expect(held(w).map(l => [l.subject, l.tool, l.file])).toEqual([
+      [`${APP}@12-faster-report`, 'Edit', 'src/report.ts'],
+      ['/w/site@13-export-retry', 'Edit', 'index.html'],
+      [`${APP}@12-faster-report`, 'Write', 'src/new.ts'],
+    ])
+  })
+
+for (const [how, send] of ways(1))
+  test(`two pull requests found open after merge commands judged ${how} are both asked about again`, KIT, async ($, on) => {
+    const w = await app($, on)
+    w.tctl.prs['34'] = { ...MERGED, state: 'OPEN' }
+    w.tctl.prs['35'] = { ...MERGED, number: 35, state: 'OPEN', headRefName: '13-export-retry' }
+    await send(w, $, [BASH('gh pr merge 34 --auto --squash'), BASH('gh pr merge 35 --auto --squash')])
+    expect(lines(w, 'merge-waiting').map(l => l.pr)).toEqual(['34', '35'])
+    await w.clock.advance(MERGE_ASK_AGAIN_MS + 1)
+    await w.call($, 'Bash', { command: 'ls' })
+    expect(w.counts.gh.filter(a => a[2] === 'view').map(a => a[3])).toEqual(['34', '35', '34', '35'])
+    expect(lines(w, 'unjudged')).toEqual([])
+  })
+
+test('a link of the chain that rejects does not stop the one behind it, which runs once it has ended', async () => {
+  const ran: string[] = []
+  let open = () => {}
+  const gate = new Promise<void>(done => (open = done))
+  const first = behind(Promise.resolve(), async () => {
+    await gate
+    ran.push('first')
+    throw new Error('lost')
+  })
+  const second = behind(first, async () => void ran.push('second'))
+  await Promise.resolve()
+  expect(ran).toEqual([])
+  open()
+  await second
+  expect(ran).toEqual(['first', 'second'])
+})
+
+test('a call the watcher could not judge does not stop the calls behind it from being judged', KIT, async ($, on) => {
+  const w = await app($, on)
+  w.tctl.kitFails.push('writes')
+  await Promise.all([BASH('echo x > src/a.ts'), EDIT(FILE)].map(([tool, input], i) => $.tool.call({ tool, tool_use_id: `c${i}`, ...input } as never)))
+  await w.clock.settle()
+  await quiet(w)
+  await w.clock.settle()
+  expect(lines(w, 'unjudged').map(l => l.tool)).toEqual(['Bash'])
+  expect(held(w).map(l => [l.tool, l.file])).toEqual([['Edit', 'src/report.ts']])
+})
+
+// ---- A merge read while the branches this session read cannot be ----
+
+test('a merge read while the branches this session read cannot be read ends the passes the pull request closes, and says the branch was not looked up', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.trees[APP] = onBranch('12-faster-report', [12])
+  await edit(w, $)
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  w.logs.length = 0
+  w.ctl.stateUnread = ['subjects']
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#13`])
+  expect(lines(w, 'merge-seen')[0]).toMatchObject({ pr: 34, branch: '12-faster-report', issues: [13], ended: 1 })
+  expect(lines(w, 'branch-issues-unread')).toHaveLength(1)
+  expect(lines(w, 'branch-issues-unread')[0]).toMatchObject({ pr: 34, branch: '12-faster-report' })
+  expect(JSON.stringify(lines(w, 'branch-issues-unread')[0])).toContain('the state could not be read')
+  expect(w.logs.filter(l => l.startsWith(`${FAILED}read which issues the branch of pull request 34 names (`))).toHaveLength(1)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect(lines(w, 'unjudged')).toEqual([])
+})
+
+test('a merge of a branch this session read no checkout on ends what the pull request closes, with no line about a branch not looked up', KIT, async ($, on) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  expect((await own($, COVER, { offer: 'o1', issues: [12, 13], path: APP })).deny).toBeUndefined()
+  w.tctl.prs['34'] = { ...MERGED, closingIssuesReferences: [{ number: 13 }] }
+  w.logs.length = 0
+  await w.call($, 'Bash', { command: 'gh pr merge 34 --squash' })
+  expect(lines(w, 'pass-ended').map(l => l.subject)).toEqual([`issue:${APP}#13`])
+  expect(lines(w, 'branch-issues-unread')).toEqual([])
+  expect(w.logs).toEqual([])
 })

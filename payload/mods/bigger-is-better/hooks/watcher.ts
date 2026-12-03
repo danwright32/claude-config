@@ -15,8 +15,12 @@
 // The lines it writes: `would-have-held` (a change with no pass, a pass that ended, or a file a
 // docs exemption does not cover), once a session for a subject, a reason and a tool;
 // `unseen-change` (tracked changes with no pass, found by git status); `exemption-crossed`;
-// `pass-ended` and the `merge-` lines for a pull request's merge; and `unjudged` for a call it
+// `pass-ended` and the `merge-` lines for a pull request's merge; `branch-issues-unread` for a
+// merge read while the branches this session read could not be; and `unjudged` for a call it
 // could not judge, which is the guard's own failure and is also said to Dan, every time.
+//
+// Calls are judged one at a time, in the order they returned, so calls sent in one message leave
+// what the same calls sent one after another would.
 
 import type { EngineInterface, On } from 'claude-code'
 import type { BiggerIsBetterWatch } from '../types/index.d.ts'
@@ -98,6 +102,14 @@ async function sawFiles($: EngineInterface, subject: string, files: readonly str
 type Call = { tool: string; agent: string | null; began: number }
 
 const msg = (err: unknown) => errorText(err, MOD)
+// A failure's words for a line, where the failure itself may not read.
+const readable = (err: unknown): string => {
+  try {
+    return msg(err)
+  } catch {
+    return 'a failure that could not be read'
+  }
+}
 const within = (root: string, path: string) => (path === root ? '' : path.slice(root.length + 1))
 // A checkout's own working files.
 const working = (rel: string) => rel === '' || rel === '.claude' || rel.startsWith('.claude/')
@@ -197,10 +209,16 @@ async function mergeRead($: EngineInterface, root: string, args: string[], pr: s
   const main = b.main
   // The issues the pull request closes, and those its branch names where this session read that branch.
   const closes = (Array.isArray(x.closingIssuesReferences) ? x.closingIssuesReferences : []).flatMap((i: unknown) => (isFields(i) && typeof i.number === 'number' && Number.isInteger(i.number) && i.number > 0 ? [i.number] : []))
-  const named = (await subjectsRead($)).filter(s => s.main === main && s.branch === x.headRefName).flatMap(s => s.issues)
+  const read = await subjectsRead($)
+  const named = 'unread' in read ? [] : read.subjects.filter(s => s.main === main && s.branch === x.headRefName).flatMap(s => s.issues)
   const issues = [...new Set([...closes, ...named])]
   const ended = await endPasses($, main, x.headRefName, issues, x.number)
   await event($, 'merge-seen', { pr: x.number, branch: x.headRefName, issues, ended: ended.length })
+  // No branch read by this session and the branches not being readable end the same passes, so the second is said.
+  if ('unread' in read) {
+    await event($, 'branch-issues-unread', { pr: x.number, branch: x.headRefName, error: readable(read.unread) })
+    await failed($, `read which issues the branch of pull request ${x.number} names`, 'a pass for an issue that branch names and the pull request does not close still passes', read.unread)
+  }
   return 'done'
 }
 
@@ -252,10 +270,14 @@ async function watchedCommand($: EngineInterface, call: Call, command: string, c
   await waitingRead($)
 }
 
+type Began = { ms: number } | { err: unknown }
+
 // Never throws: a call the watcher cannot judge is the guard's own failure, logged and said.
-async function watched($: EngineInterface, tool: string, input: Record<string, unknown>, agent: string | null): Promise<void> {
+async function watched($: EngineInterface, tool: string, input: Record<string, unknown>, agent: string | null, began: Promise<Began>): Promise<void> {
   try {
-    const call: Call = { tool, agent, began: await $.clock.now() }
+    const at = await began
+    if ('err' in at) throw at.err
+    const call: Call = { tool, agent, began: at.ms }
     const cwd = await $.session.cwd()
     if (tool === 'Bash') {
       if (typeof input.command === 'string' && input.command.trim()) await watchedCommand($, call, input.command, cwd)
@@ -263,16 +285,19 @@ async function watched($: EngineInterface, tool: string, input: Record<string, u
     }
     await judgedPaths($, call, pathsOf(input).map(p => (p.startsWith('/') ? p : `${cwd}/${p}`)), changedLines(tool, input))
   } catch (err) {
-    let error = 'a failure that could not be read'
-    try {
-      error = msg(err)
-    } catch {
-      // The line below still says what failed.
-    }
-    await event($, 'unjudged', { tool, agent, error })
+    await event($, 'unjudged', { tool, agent, error: readable(err) })
     await failed($, `judge ${/^[aeiou]/i.test(tool) ? 'an' : 'a'} ${tool} call it watched`, 'whether that change had a pass is not known, and nothing was held', err)
   }
 }
+
+// Watched calls are judged one after another, in the order they returned. What the watcher keeps
+// is read, changed and written back across awaits with no version check, so two calls judged side
+// by side would each write over what the other kept. One chain is enough while what a session
+// keeps in $.state is its own process's memory, which no other process reads or writes.
+let judging: Promise<void> = Promise.resolve()
+
+/** `next`, run once `prev` has ended, whichever way it ended: a link that rejects does not stop the one behind it. */
+export const behind = <T>(prev: Promise<unknown>, next: () => Promise<T>): Promise<T> => prev.then(next, next)
 
 /** The watcher feature: one hook that hears every call and, once a call that can write has returned, logs what the guard would have held. */
 export const watcher = (on: On, _tool: OffersTool) => {
@@ -285,7 +310,12 @@ export const watcher = (on: On, _tool: OffersTool) => {
     if (tool !== 'Bash' && pathsOf(input).length === 0) return r
     const agent = typeof x.agentId === 'string' ? x.agentId : null
     $.clock.after(0, () => {
-      void watched($, tool, input, agent)
+      // The clock is read here, ahead of the wait behind the calls before this one, so a line's `ms` counts that wait.
+      const began = $.clock.now().then(
+        (ms): Began => ({ ms }),
+        (err: unknown): Began => ({ err }),
+      )
+      judging = behind(judging, () => watched($, tool, input, agent, began))
     })
     return r
   }).catch(watchesOnly)
