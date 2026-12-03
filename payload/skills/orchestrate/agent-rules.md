@@ -58,3 +58,4 @@ Hand back one report of at most 300 words, in this order. Detail goes in files i
 4. Tests: the new test's failing line before the fix, and the final counts run against the counts that exist.
 5. What you could not verify.
 6. Anything that needs Dan's decision, with the options and what each one does.
+7. For a review of a pull request: the state of its checks on GitHub at the head you reviewed. Give that head's commit, then each failing check by name with the row it failed on, or say that every check passed, that some were still running, or that it had none. Read them as "Reading a pull request's checks after every push" in `~/.claude/skills/orchestrate/SKILL.md` says, which scopes the reading to that head: the push gates on the Mac run only a share of the suites, and a failing check passed over by four reviews was found only at the merge (claude-config#4011).
