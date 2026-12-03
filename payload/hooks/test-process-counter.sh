@@ -92,6 +92,9 @@ check "500 processes of a limit of 1000: a warning" test -f "$DIR/warning"
 check "half the limit: the reason is the total" test "$(field "$DIR/warning" why 2)" = total
 check "half the limit: it names the total and the limit" test "$(field "$DIR/warning" total 2) $(field "$DIR/warning" total 3)" = "500 1000"
 check "half the limit: it still names the top line" test "$(field "$DIR/warning" line 2)" = 100
+fresh no-limit
+LIMIT=0 pc "$FX" poll >/dev/null
+check "a limit that cannot be read: the heartbeat says half the limit is not judged" grep -q "limit could not be read" "$DIR/heartbeat"
 
 # ==== 3. an ordinary evening's load, read from this Mac, is silent ====
 fresh ordinary
@@ -251,8 +254,10 @@ fresh loop-warning
 WARN="$WORK/warn.tsv"; : > "$WARN"; copies 400 "git merge x" git "$OLDEST" 20000 "$WARN"
 MAXP=30 runloop "$WARN"
 waitfor '[ -s "$DIR/warning" ]'
+polls(){ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["polls"])' "$DIR/state.json" 2>/dev/null || echo 0; }
+EDITED_AT="$(polls)"
 printf '\n# edited again\n' >> "$COPY"
-sleep 1
+check "loop: a newer copy while a warning is active: it polls five more times" waitfor '[ "$(polls)" -ge $(( EDITED_AT + 5 )) ]'
 check "loop: a newer copy while a warning is active: it keeps counting" kill -0 "$LOOP"
 wait "$LOOP" 2>/dev/null
 check "loop: and ends only at its poll bound" grep -q "polls" "$WORK/loop.out"

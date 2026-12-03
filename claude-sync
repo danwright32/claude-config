@@ -17624,7 +17624,7 @@ report_processes_job(){   # $1 = the agents folder
   elif [ "$age" -ge "$PROCESSES_STALE" ]; then
     echo "process counter: installed, but it last polled $(age_in_words "$age"). Its output is in ~/.claude-sync.log."
   else
-    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}, the most copies of one command line ${top:-?} copies (${prog:-?}). It stops nothing."
+    echo "process counter: running, last polled $(age_in_words "$age"): ${total:-?} processes of a limit of ${limit:-?}, the most copies of one command line ${top:-?} copies (${prog:-?}). It stops nothing.$( [ "${reason:--}" = "-" ] || printf ' But: %s.' "$reason")"
   fi
   if [ -e "$dir/warning" ]; then
     echo "  A runaway warning stands, in $dir/warning; the session notice names the command."

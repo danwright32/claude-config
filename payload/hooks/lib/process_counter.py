@@ -424,7 +424,8 @@ def poll(folder, system, now):
             write_whole(os.path.join(folder, "warning"), text)
     state["episode"] = episode
     write_whole(os.path.join(folder, "state.json"), json.dumps(state))
-    write_heartbeat(folder, now, "ok", top, prog, total, limit, unreadable)
+    reason = "-" if limit else "the per user process limit could not be read, so half the limit is not judged"
+    write_heartbeat(folder, now, "ok", top, prog, total, limit, unreadable, reason)
     return {"total": total, "top": top, "prog": prog, "limit": limit, "said": said,
             "active": episode is not None}
 
