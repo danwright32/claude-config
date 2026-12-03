@@ -216,6 +216,11 @@ ps__born() { command -p ps -o lstart= -p "$1" 2>/dev/null; }
 # signal it asks whether the process with the hook's id still started when the hook did, because
 # the id of a hook that has ended can by then belong to some other process. A watcher that could
 # not read when the hook started signals nothing.
+#
+# A gate stopped for time has no finding about the push, so its refusal ends with what the person
+# does next (PS__STOPPED_NEXT). Only a gate says it: a hook that only advises holds no push, and a
+# push the other reading refused for what it holds must change before it is sent again.
+PS__STOPPED_NEXT='Nothing in the push needs to change for this: the gate ran out of time, and how long it takes depends on how busy the Mac is. Send the same push again once the Mac is less busy. If the gate is stopped the same way again, say so to Dan, since the fault is then in the gate or the Mac and not in the push.'
 PS__ONE_RUN=""; PS__ONE_RUN_AT=""; PS__ONE_RUN_NAME=""; PS__ONE_RUN_KIND=""
 ps__one_run_stop() {   # $1 = the seconds one run may take  $2 = the hook's name  $3 = gate | hook
   case "${1-}" in ''|*[!0-9]*|0*) return 0 ;; esac
@@ -257,7 +262,7 @@ ps__one_run_over() {
     printf '%s\n' "$note"
     exit 0
   fi
-  printf 'BLOCKED: %s: this gate did not finish in the %s seconds one run of it may take and was stopped, so the push was not judged. A push this gate did not judge is not let through.\n' "$PS__ONE_RUN_NAME" "$PS__ONE_RUN" >&2
+  printf 'BLOCKED: %s: this gate did not finish in the %s seconds one run of it may take and was stopped, so the push was not judged. A push this gate did not judge is not let through. %s\n' "$PS__ONE_RUN_NAME" "$PS__ONE_RUN" "$PS__STOPPED_NEXT" >&2
   exit 2
 }
 
@@ -309,7 +314,7 @@ ps__one_run_over() {
 ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's time limit, in seconds  $3 = after, or the repository's directory  $4 = advice, from a hook that only advises
   local payload="${1-}" limit="${2-}" dir="${3-.}" whole="${PS_BASE_BOTH-}" hook="${BASH_SOURCE[1]-}" name how work rc r other said mine theirs
   local short_rc=0 full_rc=0 unrun="" ans="" ans_rc=0 short_out full_out run="${PS_BASE_RUN-}" stop
-  local kind=gate
+  local kind=gate again
   PS__BASE_ADVICE=""
   if [ "${4-}" = advice ]; then PS__BASE_ADVICE=1; kind=hook; fi
   [ -z "${PS__BASE_READING-}" ] || return 0
@@ -358,7 +363,9 @@ ps_base_readings() {   # $1 = the payload as the hook read it  $2 = the hook's t
         break
       fi
       rm -rf "$work"
-      ps__readings_blocked "$name" "The reading by $r names did not finish in the $run seconds one run of this $kind may take and was stopped, so it was not judged. A single run of this $kind is stopped at the same second." "$how"
+      again=""
+      [ "$kind" != gate ] || again=" $PS__STOPPED_NEXT"
+      ps__readings_blocked "$name" "The reading by $r names did not finish in the $run seconds one run of this $kind may take and was stopped, so it was not judged. A single run of this $kind is stopped at the same second.$again" "$how"
     fi
     if [ "$r" = full ]; then full_rc="$rc"; continue; fi
     short_rc="$rc"

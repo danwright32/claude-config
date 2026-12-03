@@ -5568,7 +5568,12 @@ number (`ps_reading_seconds`); neither is given what the other left, so no push 
 reading goes unjudged, because the first run was slow. A run still going at one run's time is
 stopped and the push refused, naming the reading, unless the other reading had already refused,
 which is how a single run that reaches its limit is answered; inside that time each gate's own
-budget for its judge is unchanged, and is answered as before. What a stopped run had started is
+budget for its judge is unchanged, and is answered as before. A gate stopped for time has found
+nothing about the push, so both refusals end with what to do next (`PS__STOPPED_NEXT`): nothing
+in the push needs to change, send the same push again once the Mac is less busy, and say so to
+Dan if the gate is stopped the same way again. A hook that only advises does not say it, and
+neither does a refusal the other reading made for what the push holds.
+What a stopped run had started is
 sent the same signal, by id (`ps__beneath`), so its judge does not run on after the refusal; a
 process beneath it that ignores that signal is left. Where the base reads one way the
 hook runs once, and because Claude Code's limit now holds two runs, the library stops that one run

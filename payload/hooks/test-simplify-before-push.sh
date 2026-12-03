@@ -199,12 +199,14 @@ printf '#!/usr/bin/env bash\ncat >/dev/null\nsleep 300\n' > "$HANG_DIR/timeout";
 HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=118 run_hook "$W" "git push" "$HANG_DIR:$PATH_STUB"
 want_code 2 "#3906 two runs: a run whose judge never answers is stopped at the time one run may take, and the push refused"
 want_stderr "did not finish in the 120 seconds one run of this gate may take and was stopped, so it was not judged" "#3906 two runs: the refusal says which run was stopped, and at how many seconds"
+want_stderr "Nothing in the push needs to change for this.*Send the same push again once the Mac is less busy" "#3906 two runs: the refusal says what to do next, the same push again"
 # With one reading the gate runs once, and that run is stopped at the same 120 seconds (a setting,
 # not measured), never at the registered limit, which holds two runs.
 W="$(mk_repo)"; seed_source "$W"
 HOOK_TESTS_RUNNING=1 PS_BASE_SPENT=118 run_hook "$W" "git push" "$HANG_DIR:$PATH_STUB"
 want_code 2 "#3906 one run: with one reading, a run whose judge never answers is stopped at the time one run may take, and the push refused"
 want_stderr "this gate did not finish in the 120 seconds one run of it may take and was stopped, so the push was not judged" "#3906 one run: the refusal is the gate's, naming the seconds"
+want_stderr "Nothing in the push needs to change for this.*Send the same push again once the Mac is less busy" "#3906 one run: the refusal says what to do next, the same push again"
 
 # Reading a push from further back must never judge less than the newest commit alone did
 # (claude-config#3906). The remote holds a source line; one unpushed commit takes it out and the

@@ -3276,7 +3276,11 @@ registered with while it ran once) and is registered with two of those and 30 se
 (`PS__TWO_RUNS_ROOM`: about 9 seconds measured before the two runs begin and up to 7 of a stop
 landing late, both on the personal MacBook under load on 2026-11-30, 3 kept back for each run's
 stop, and 8 spare). Each run is stopped at one run's time from its own start, and a run stopped
-there is a refusal that says so, which is how a single run at its limit is answered. The stop
+there is a refusal that says so, which is how a single run at its limit is answered. On main
+that event was Claude Code stopping the hook, which a session answers by sending the call once
+more, so the gate's own refusal ends with the same next step in its own words
+(`PS__STOPPED_NEXT`): nothing in the push needs to change, and the same push is sent again
+once the Mac is less busy. The stop
 sends its signal to every process beneath the run as well, by id, listed while the run is still
 their parent: a gate waits for its judge in a child, which a run ended alone left running.
 Raising the

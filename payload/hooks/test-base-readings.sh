@@ -37,6 +37,9 @@ has() {  # <text> <part> <name>
 lacks() {  # <text> <part> <name>
   case "$1" in *"$2"*) no "$3: [$2] is in [${1:0:600}]" ;; *) ok ;; esac
 }
+# What a gate stopped for time says the person does next, which no other refusal says.
+NOT_THE_PUSH="Nothing in the push needs to change for this"
+SEND_AGAIN="Send the same push again once the Mac is less busy."
 T="$(mktemp -d "${TMPDIR:-/tmp}/base-readings.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 # shellcheck source=lib/shadowed-base-fixture.sh
@@ -635,14 +638,20 @@ done <<< "$two_run_gates"
 run_hook "$LOCAL" BR_RUN=2 BR_SLOW=full
 is "$RC $LOG" "2 ran short,ran full," "a run by full names that hangs is stopped at the time one run may take, and the push refused"
 has "$ERR" "The reading by full names did not finish in the 2 seconds one run of this gate may take and was stopped, so it was not judged. A single run of this gate is stopped at the same second." "and the refusal says which reading was not judged and the seconds one run may take"
-lacks "$ERR" "less busy" "and does not ask for the push again when the Mac is less busy"
+# A gate stopped for time says what the person does next: the push is not at fault, and the same
+# push is sent again. A push refused for what it holds is never told that.
+has "$ERR" "$NOT_THE_PUSH" "and says nothing in the push needs to change"
+has "$ERR" "$SEND_AGAIN" "and says what to do next: send the same push again"
 lacks "$ERR" "seconds left" "nor speak of seconds left"
 run_hook "$LOCAL" BR_BOTH=1 BR_RUN=2 BR_REFUSE=short BR_SLOW=full
 is "$RC" 2 "both: a short refusal stands where the run by full names was stopped at the time one run may take"
 has "$ERR" "the reading by full names did not finish in the 2 seconds one run may take and was stopped, so it was not judged." "both: and the note says the seconds one run may take"
+lacks "$ERR" "$SEND_AGAIN" "both: a push the run by short names refused for what it holds is not asked for again as it is"
 run_hook "$LOCAL" BR_RUN=2 BR_SLOW=short
 is "$RC $LOG" "2 ran short," "a run by short names still going at the time one run may take is stopped there, and the push refused"
 has "$ERR" "The reading by short names did not finish in the 2 seconds one run of this gate may take and was stopped, so it was not judged." "and the refusal says which reading was not judged"
+has "$ERR" "$NOT_THE_PUSH" "and says nothing in the push needs to change"
+has "$ERR" "$SEND_AGAIN" "and says what to do next: send the same push again"
 run_hook "$LOCAL" BR_LIMIT=$(( 8 + room - 1 )) BR_RUN=4
 is "$RC $LOG" "2 " "a hook whose limit cannot hold two of its runs and the room beside them refuses, and starts neither"
 has "$ERR" "This gate says one run may take 4 seconds and has $(( 8 + room - 1 )) for two" "and the refusal says the two numbers, as a fault in the gate"
@@ -659,6 +668,8 @@ t0=$SECONDS; run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_SLOW=one
 is "$RC $LOG" "2 ran one," "with one reading, a run still going at the time one run may take is stopped, and the push refused"
 has "$ERR" "BLOCKED: hook.sh: this gate did not finish in the 2 seconds one run of it may take" "and the refusal is the gate's, naming the seconds"
 has "$ERR" "so the push was not judged" "and says the push was not judged"
+has "$ERR" "$NOT_THE_PUSH" "and says nothing in the push needs to change"
+has "$ERR" "$SEND_AGAIN" "and says what to do next: send the same push again"
 if [ $(( SECONDS - t0 )) -lt 60 ]; then ok; else no "a run registered with 600 seconds and stopped at 2 took $(( SECONDS - t0 )) seconds to be refused"; fi
 run_hook "$CONTROL" BR_LIMIT=600 BR_RUN=2 BR_HANG=one
 is "$RC $LOG" "2 ran one," "a run that hangs in one child it waits for is stopped at the same second, and the push refused"
@@ -667,6 +678,7 @@ run_hook "$CONTROL" BR_ADVICE=1 BR_LIMIT=600 BR_RUN=2 BR_HANG=one
 is "$RC" 0 "a hook that only advises and hangs with one reading is stopped too, and does not refuse the push"
 has "$OUT" "gives no advice on this push" "and says its advice was not given, on standard output, where Claude Code hears a hook that exits 0"
 has "$ERR" "$OUT" "and on standard error too"
+lacks "$OUT" "$SEND_AGAIN" "and asks for no push to be sent again, since it held none"
 # The stop leaves nothing of the run behind: what the run started, and what that started, are
 # ended with it. Each wrote its id, and none of those ids is a process a moment after the stop.
 alive() { local p n=0; for p in $(cat "$1" 2>/dev/null); do if kill -0 "$p" 2>/dev/null; then n=$((n + 1)); fi; done; printf '%s' "$n"; }
@@ -853,6 +865,7 @@ advice_end "the word advice handed in as the fourth word"
 run_hook "$LOCAL" BR_ADVICE=1 BR_RUN=2 BR_SLOW=short
 advice_end "the run by short names stopped"
 has "$ERR" "was stopped, so it was not judged" "the run by short names stopped: the line says it was stopped"
+lacks "$ERR" "$SEND_AGAIN" "the run by short names stopped: a hook that only advises asks for no push to be sent again"
 lacks "$LOG" "never stopped" "the run by short names stopped: the run was ended by the stop, not by itself"
 run_hook "$LOCAL" BR_ADVICE=1 BR_RUN=2 BR_SLOW=full
 advice_end "the run by full names stopped"
