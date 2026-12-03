@@ -179,7 +179,7 @@ def make(sh_special, sh_param, unknown_dir=None):
             if total > MAX_CHOICES:
                 return None
             # Every pick of one value per name, built by hand: an import of itertools would be one more
-            # module the judgement cache must classify (test-judgement-cache.sh).
+            # module the judgment cache must classify (test-judgment-cache.sh).
             picks = [{}]
             for n in names:
                 picks = [{**p, n: v} for p in picks for v in around[n]]
