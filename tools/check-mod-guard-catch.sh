@@ -26,12 +26,13 @@
 # and fails with no catch, any other catch, watchesOnly, a pass with no reason, or a kit name its
 # file does not import from a copy that is mod-kit's. One whose own lines never refuse needs no
 # catch, and passes with none; a catch it keeps all the same must still be one of those two or
-# watchesOnly, and any other fails. The hooks owed such a catch are listed in
-# tools/lib/ts_source.py (CATCH_OWED), each with its mod, event and issue: an entry excuses one
-# hook, and one whose hook ends in a catch, or that names no hook left to excuse, fails, so the
-# list can only shrink. What this cannot see there, each of which reads as a hook that never
-# refuses or as no hook at all: a hook that refuses through a function it calls; a refusal under a
-# computed key ({ ['block']: ... }); one assigned to a property (r.block = ...; return r); a hook
+# watchesOnly, and any other fails. No hook is owed such a catch: the list of them in
+# tools/lib/ts_source.py (CATCH_OWED), each entry a mod, event and issue, holds none, and
+# tests/test-mod-guard-catch.sh fails any entry put on it. An entry would excuse one hook, and one
+# whose hook ends in a catch, or that names no hook left to excuse, fails. What this cannot see
+# there, each of which reads as a hook that never refuses or as no hook at all: a hook that
+# refuses through a function it calls; a refusal under a computed key ({ ['block']: ... }); one
+# assigned to a property (r.block = ...; return r); a hook
 # registered through `on` under another name (const hook = on); and a hook at any other classic
 # event. Nor can it see whether a mod's own catch refuses or passes: a catch through neverThrows
 # that answers nothing is a pass with no reason given, and that mod's tests are what pin it.

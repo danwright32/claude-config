@@ -12,9 +12,10 @@
 # lists hooks by what it loads and this tool by what it can read (L96).
 #
 # The same for a hook at a turn's end, a subagent's end, a permission prompt or a refused permission
-# that can refuse (sections 2b, 2c and 7b): each way it can be without a catch of the mod's own or
-# the declared pass fails, the list of hooks owed one can only shrink, and the real job watcher and
-# is it live each fail with theirs taken off.
+# that can refuse (sections 2b, 2c, 2d and 7b): each way it can be without a catch of the mod's own
+# or the declared pass fails, the list of hooks owed one holds no entry and any entry put on it
+# fails here, and the real job watcher, is it live, scope modes and manual steps each fail with
+# theirs taken off.
 #
 # No case writes anywhere but its own scratch folder.
 set -u
@@ -324,9 +325,11 @@ run "$ELSEOK"
 other | grep -qF "3 hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read: 2 ending in a catch of the mod's own, 1 declared to pass when cut, 0 owed a catch, 0 with none of those." \
   && check "and those hooks are counted by what each ends in" ok || check "and those hooks are counted by what each ends in" "$out"
 
-# 2c. The hooks owed a catch (#3655): four whose files open pull requests were rewriting when the
-#     rule was written. The list is inside the check and can only shrink: an entry excuses one bare
-#     hook, an entry whose hook has a catch fails, and so does an entry with no such hook.
+# 2c. The hooks owed a catch (#3655). The list is inside the check and holds no entry: the four it
+#     was written with, whose files open pull requests were rewriting then, each ends in its catch.
+#     So those four hooks, bare, each fail. What an entry does is still the check's own code, and it
+#     is held on a copy of the check whose list has the four planted back: an entry excuses one
+#     bare hook, an entry whose hook has a catch fails, and so does an entry with no such hook.
 owed_mods(){   # $1 = mods dir  $2 = scope modes' turn end registration
   mkkit "$1"
   mkmod "$1" scope-modes <<TS
@@ -347,18 +350,37 @@ TS
 OWED="$TMP/owed"
 owed_mods "$OWED" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' }))"
 run "$OWED"
-[ "$code" -eq 0 ] && check "the four hooks on the owed list pass with no catch" ok || check "the four hooks on the owed list pass with no catch" "exit $code: $out"
+[ "$code" -eq 1 ] && named manual-steps | grep -qF "the classic.Stop hook can refuse and has no catch" \
+  && named scope-modes | grep -qF "the classic.Stop hook can refuse and has no catch" \
+  && named scope-modes | grep -qF "the classic.PermissionRequest hook can refuse and has no catch" \
+  && named scope-modes | grep -qF "the classic.PermissionDenied hook can refuse and has no catch" \
+  && check "with no entry on the owed list, each of the four hooks it was written with fails with no catch" ok \
+  || check "with no entry on the owed list, each of the four hooks it was written with fails with no catch" "exit $code: $out"
+other | grep -qF "0 owed a catch, 4 with none of those." \
+  && check "and none of them is counted as owed" ok || check "and none of them is counted as owed" "$out"
+# The copy with the four planted back. The plant is read back through the copy's own owed-list, so
+# a line that was not found, which plants nothing and says nothing, fails here.
+PLANTED="$TMP/planted"; mkdir -p "$PLANTED/lib"
+cp "$CHECK" "$PLANTED/check-mod-guard-catch.sh"
+sed 's/^CATCH_OWED = ()$/CATCH_OWED = (("manual-steps", "classic.Stop", "#3655"), ("scope-modes", "classic.PermissionDenied", "#3655"), ("scope-modes", "classic.PermissionRequest", "#3655"), ("scope-modes", "classic.Stop", "#3655"))/' "$ROOT/tools/lib/ts_source.py" > "$PLANTED/lib/ts_source.py"
+planted="$(python3 -I "$PLANTED/lib/ts_source.py" owed-list 2>&1)"
+[ "$planted" = $'manual-steps\tclassic.Stop\t#3655\nscope-modes\tclassic.PermissionDenied\t#3655\nscope-modes\tclassic.PermissionRequest\t#3655\nscope-modes\tclassic.Stop\t#3655\nentries\t4' ] \
+  && check "the four entries were planted in a copy of the check, read back through its own list" ok \
+  || check "the four entries were planted in a copy of the check, read back through its own list" "the copy's list reads: $planted"
+run_planted(){ out="$(bash "$PLANTED/check-mod-guard-catch.sh" "$1" 2>&1)"; code=$?; }
+run_planted "$OWED"
+[ "$code" -eq 0 ] && check "with the four entries planted, the four hooks pass with no catch" ok || check "with the four entries planted, the four hooks pass with no catch" "exit $code: $out"
 other | grep -qF "4 owed a catch (#3655: manual-steps classic.Stop, scope-modes classic.PermissionDenied, scope-modes classic.PermissionRequest, scope-modes classic.Stop)" \
   && check "and each is named as owed, never counted as caught" ok || check "and each is named as owed, never counted as caught" "$out"
 PAID="$TMP/paid"
 owed_mods "$PAID" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })).catch((\$, e, next) => neverThrows(() => undefined, () => undefined, undefined))"
-run "$PAID"
+run_planted "$PAID"
 [ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes's hook at /hooks/register.ts:3: the classic.Stop hook is on the list of hooks owed a catch (#3655) and ends in one: take its entry off CATCH_OWED in tools/lib/ts_source.py" \
-  && check "an entry whose hook already ends in a catch fails, so the list can only shrink" ok || check "an entry whose hook already ends in a catch fails, so the list can only shrink" "exit $code: $out"
+  && check "an entry whose hook already ends in a catch fails, so an entry cannot outlive the catch it waited for" ok || check "an entry whose hook already ends in a catch fails, so an entry cannot outlive the catch it waited for" "exit $code: $out"
 BESIDE="$TMP/beside"
 owed_mods "$BESIDE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })).catch((\$, e, next) => neverThrows(() => undefined, () => undefined, undefined))
   on('classic.Stop', async (\$, e, next) => ({ block: 'a second one' }))"
-run "$BESIDE"
+run_planted "$BESIDE"
 [ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes's hook at /hooks/register.ts:3: this classic.Stop hook ends in a catch, and the entry on the list of hooks owed a catch (#3655) still excuses the mod's classic.Stop hook at hooks/register.ts:4, which has none: give that hook a catch too, then take the entry off CATCH_OWED in tools/lib/ts_source.py" \
   && check "a caught hook beside the bare one its entry excuses fails, in words naming the bare hook as the one still owed" ok \
   || check "a caught hook beside the bare one its entry excuses fails, in words naming the bare hook as the one still owed" "exit $code: $out"
@@ -366,12 +388,12 @@ run "$BESIDE"
   && check "and nothing there says to take off an entry that still excuses a hook" ok || check "and nothing there says to take off an entry that still excuses a hook" "$out"
 GONE="$TMP/gone"
 owed_mods "$GONE" "on('classic.Stop', async (\$, e, next) => next(e))"
-run "$GONE"
+run_planted "$GONE"
 [ "$code" -eq 1 ] && has "check-mod-guard-catch: scope-modes: CATCH_OWED in tools/lib/ts_source.py lists its classic.Stop hook as owed a catch (#3655), and it has no hook on that event that can refuse and has no catch: take the entry off" \
   && check "an entry with no such hook left fails too" ok || check "an entry with no such hook left fails too" "exit $code: $out"
 TWICE="$TMP/twice"
 owed_mods "$TWICE" "on('classic.Stop', async (\$, e, next) => ({ block: 'winding down' })); on('classic.Stop', async (\$, e, next) => ({ block: 'a second one' }))"
-run "$TWICE"
+run_planted "$TWICE"
 [ "$code" -eq 1 ] && named scope-modes | grep -qF "the classic.Stop hook can refuse and has no catch" \
   && check "an entry excuses one hook, so a second bare hook on the same event fails" ok || check "an entry excuses one hook, so a second bare hook on the same event fails" "exit $code: $out"
 ELSEWHERE="$TMP/elsewhere"
@@ -382,70 +404,54 @@ export const register = on => {
   on('classic.PermissionRequest', async ($, e, next) => ({ decision: { behavior: 'deny', message: 'no' } }))
 }
 TS
-run "$ELSEWHERE"
+run_planted "$ELSEWHERE"
 [ "$code" -eq 1 ] && named manual-steps | grep -qF "the classic.PermissionRequest hook can refuse and has no catch" && other | grep -qF "4 owed a catch" \
   && check "an entry excuses only its own event, so a bare hook of the same mod on another of the events fails, and the entry's own hook is still excused" ok \
   || check "an entry excuses only its own event, so a bare hook of the same mod on another of the events fails, and the entry's own hook is still excused" "exit $code: $out"
 
-# 2d. Which entries the owed list may hold (#3655). The rows above hold what an entry does; a
-#     count of the entries cannot hold which they are, since one taken off makes room for a new
-#     one. OWED_WRITTEN is the list as it was written and is never added to: an entry that is not
-#     one of these is a new exemption, which is Dan's to sign off. An entry naming a mod that is
-#     not in the mods folder excuses nothing and is named by no run, since the check reads the
-#     list one mod at a time. An entry taken off needs no change to OWED_WRITTEN. It does need
-#     one in 2c: owed_mods builds a bare hook for every entry and is judged against the real
-#     list, so it loses that entry's hook in the same change and the rows that count and name
-#     the owed hooks say one fewer.
-OWED_WRITTEN='manual-steps classic.Stop
-scope-modes classic.PermissionDenied
-scope-modes classic.PermissionRequest
-scope-modes classic.Stop'
-owed_pin(){   # $1 = the list, a "mod event" line for each entry  $2 = the mods folder; one line for each fault
-  local mod event
-  while read -r mod event; do
+# 2d. The owed list holds no entry (#3655). Every hook it was written with ends in its catch, so an
+#     entry now is a new exemption from the rule, which is Dan's to sign off: any entry fails here,
+#     whichever mod and event it names and whether or not that mod has such a hook. A run of the
+#     check cannot hold this, since an entry beside a bare hook passes it, as 2c shows.
+owed_pin(){   # $1 = the list as owed-list prints it; one line for each fault, nothing for a list read whole that holds no entry
+  local mod event rest counted="" entries=0
+  while IFS=$'\t' read -r mod event rest; do
     [ -n "$mod" ] || continue
-    printf '%s\n' "$OWED_WRITTEN" | grep -qxF -- "$mod $event" || echo "$mod $event is not an entry the list was written with"
-    [ -d "$2/$mod" ] || echo "$mod $event names a mod that is not in the mods folder"
+    if [ "$mod" = entries ]; then counted="$event"; continue; fi
+    entries=$((entries + 1))
+    echo "$mod $event is on the list of hooks owed a catch, which holds no entry"
   done <<EOF
 $1
 EOF
+  [ "$counted" = "$entries" ] || echo "the list's last line counts '${counted:-nothing}' entries and $entries were printed, so it was not read whole"
 }
-# The real list, whole, as the library itself prints it: every entry, whichever mods a run reads.
+# The real list, whole, as the library itself prints it, whichever mods a run reads.
 if listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" owed-list 2>&1)"; then
-  entries="$(printf '%s\n' "$listed" | awk -F '\t' 'NF { print $1, $2 }')"
-  pinned="$(owed_pin "$entries" "$ROOT/payload/mods")"
-  [ -z "$pinned" ] && check "every entry of the real owed list is one the list was written with, and names a mod that is there" ok \
-    || check "every entry of the real owed list is one the list was written with, and names a mod that is there" "$pinned"
-  # Read back against the check's own count on the real mods, so a list the library printed short
-  # cannot pass as a list that shrank.
+  pinned="$(owed_pin "$listed")"
+  [ -z "$pinned" ] && check "the real owed list holds no entry" ok || check "the real owed list holds no entry" "$pinned"
+  # And the check's own count on the real mods, which is the list as a run applies it.
   run "$ROOT/payload/mods"
   said="$(other | sed -n 's/.*, \([0-9][0-9]*\) owed a catch.*/\1/p')"
-  [ -n "$said" ] && [ "$said" = "$(printf '%s\n' "$entries" | awk 'NF' | wc -l | tr -d ' ')" ] \
-    && check "and the list the library prints is as long as the count of hooks the check excuses on the real mods" ok \
-    || check "and the list the library prints is as long as the count of hooks the check excuses on the real mods" "the check excused '${said:-unread}', the list holds: $entries"
+  [ "$said" = 0 ] && check "and the check excuses no hook on the real mods" ok \
+    || check "and the check excuses no hook on the real mods" "the check excused '${said:-unread}': $(other)"
 else
-  check "every entry of the real owed list is one the list was written with, and names a mod that is there" "the list could not be read: $listed"
+  check "the real owed list holds no entry" "the list could not be read: $listed"
 fi
-mkdir -p "$TMP/listmods/handoff" "$TMP/listmods/scope-modes"
-pinned="$(owed_pin "handoff classic.Stop
-scope-modes classic.PermissionDenied
-scope-modes classic.PermissionRequest
-scope-modes classic.Stop" "$TMP/listmods")"
-[ "$pinned" = "handoff classic.Stop is not an entry the list was written with" ] && check "an entry for another hook is named, in a list no longer than the one written" ok \
-  || check "an entry for another hook is named, in a list no longer than the one written" "the pin said: '$pinned'"
-pinned="$(owed_pin "scope-modes classic.stop" "$TMP/listmods")"
-[ "$pinned" = "scope-modes classic.stop is not an entry the list was written with" ] && check "an entry spelled in another case is not one the list was written with" ok \
-  || check "an entry spelled in another case is not one the list was written with" "the pin said: '$pinned'"
-pinned="$(owed_pin "manual-steps classic.Stop
-scope-modes classic.Stop" "$TMP/listmods")"
-[ "$pinned" = "manual-steps classic.Stop names a mod that is not in the mods folder" ] && check "an entry naming a mod that is not in the mods folder is named" ok \
-  || check "an entry naming a mod that is not in the mods folder is named" "the pin said: '$pinned'"
-pinned="$(owed_pin "scope-modes classic.PermissionDenied
-scope-modes classic.Stop" "$TMP/listmods")"
-[ -z "$pinned" ] && check "a list with entries taken off passes the pin, so the names written here stay as they are when it shrinks" ok \
-  || check "a list with entries taken off passes the pin, so the names written here stay as they are when it shrinks" "the pin said: '$pinned'"
-pinned="$(owed_pin "" "$TMP/listmods")"
-[ -z "$pinned" ] && check "and so does a list with every entry taken off" ok || check "and so does a list with every entry taken off" "the pin said: '$pinned'"
+# Each entry the list was written with, put back alone, and one for another mod's hook.
+for entry in "manual-steps classic.Stop" "scope-modes classic.PermissionDenied" "scope-modes classic.PermissionRequest" "scope-modes classic.Stop" "handoff classic.Stop"; do
+  pinned="$(owed_pin "$(printf '%s\t%s\t#3655\nentries\t1' "${entry% *}" "${entry#* }")")"
+  [ "$pinned" = "$entry is on the list of hooks owed a catch, which holds no entry" ] && check "an entry for $entry put on the list is named" ok \
+    || check "an entry for $entry put on the list is named" "the pin said: '$pinned'"
+done
+# The library's own print of a list holding entries, from the copy 2c planted them in.
+[ "$(owed_pin "$planted" | grep -c "is on the list of hooks owed a catch, which holds no entry")" -eq 4 ] \
+  && check "and the four planted in the copy of the check are each named from that copy's own print of its list" ok \
+  || check "and the four planted in the copy of the check are each named from that copy's own print of its list" "the pin said: '$(owed_pin "$planted")'"
+pinned="$(owed_pin $'entries\t0')"
+[ -z "$pinned" ] && check "a list read whole that holds no entry passes" ok || check "a list read whole that holds no entry passes" "the pin said: '$pinned'"
+pinned="$(owed_pin "")"
+[ "$pinned" = "the list's last line counts 'nothing' entries and 0 were printed, so it was not read whole" ] && check "a list that printed nothing is not read as one holding no entry" ok \
+  || check "a list that printed nothing is not read as one holding no entry" "the pin said: '$pinned'"
 
 # 3. With no mod-kit in the folder a copy cannot be held to it, and the run says so rather than
 #    reading as a full check.
@@ -508,24 +514,36 @@ if [ -d "$ROOT/payload/mods" ]; then
     || check "the real style check with its catch taken off fails the run" "exit $code: $out"
 
   # 7b. The hooks on the other events (#3655): the real mods hold some that can refuse, none of them
-  #     ends in neither catch, and no more are owed one than the four the list was written with. Then
-  #     the job watcher's subagent end hook with its catch taken off, and is it live's turn end hook
-  #     with its declared pass taken off, each fail.
+  #     ends in neither catch, and none is owed one. Then the job watcher's subagent end hook and
+  #     scope modes' three hooks with their catches taken off, and is it live's and manual steps'
+  #     turn end hooks with their declared pass taken off, each fail.
   line="$(printf '%s\n' "$real" | grep -F "hooks that can refuse at a turn's end, a subagent's end, a permission prompt or a refused permission read")"
   own="$(printf '%s\n' "$line" | sed -n "s/.* read: \([0-9][0-9]*\) ending in a catch of the mod's own, .*/\1/p")"
   declared="$(printf '%s\n' "$line" | sed -n "s/.*, \([0-9][0-9]*\) declared to pass when cut, .*/\1/p")"
   owed="$(printf '%s\n' "$line" | sed -n "s/.*, \([0-9][0-9]*\) owed a catch.*/\1/p")"
-  [ "${own:-0}" -ge 2 ] && [ "${declared:-0}" -ge 1 ] && check "the reader found the mods' refusing hooks on the other events (the job watcher's two catches, is it live's declared pass)" ok \
-    || check "the reader found the mods' refusing hooks on the other events (the job watcher's two catches, is it live's declared pass)" "read '$line'"
+  [ "${own:-0}" -ge 5 ] && [ "${declared:-0}" -ge 2 ] && check "the reader found the mods' refusing hooks on the other events (the job watcher's two catches and scope modes' three, is it live's declared pass and manual steps')" ok \
+    || check "the reader found the mods' refusing hooks on the other events (the job watcher's two catches and scope modes' three, is it live's declared pass and manual steps')" "read '$line'"
   case "$line" in *", 0 with none of those.") check "and none of them ends in neither catch" ok ;; *) check "and none of them ends in neither catch" "$line" ;; esac
-  [ -n "$owed" ] && [ "$owed" -le 4 ] && check "and no more hooks are owed a catch than the four the list was written with" ok \
-    || check "and no more hooks are owed a catch than the four the list was written with" "owed '${owed:-unread}': $line"
-  BARE="$TMP/bare"; mkdir -p "$BARE"
+  [ "$owed" = 0 ] && check "and none of them is owed a catch" ok || check "and none of them is owed a catch" "owed '${owed:-unread}': $line"
+  BARE="$TMP/bare"; mkdir -p "$BARE/scope-modes" "$BARE/manual-steps"
   cp -R "$ROOT/payload/mods/mod-kit" "$BARE/mod-kit"
   cp -R "$ROOT/payload/mods/job-watcher" "$BARE/job-watcher"
   cp -R "$ROOT/payload/mods/is-it-live" "$BARE/is-it-live"
+  # The check reads a mod's manifest and its hooks, so those two folders are the whole copy.
+  cp -R "$ROOT/payload/mods/scope-modes/.claude-plugin" "$ROOT/payload/mods/scope-modes/hooks" "$BARE/scope-modes/"
+  cp -R "$ROOT/payload/mods/manual-steps/.claude-plugin" "$ROOT/payload/mods/manual-steps/hooks" "$BARE/manual-steps/"
   sed 's/^  })\.catch((\$, e, next) => next\.called ? next(e) : neverThrows(() => stopCut(.*$/  })/' "$ROOT/payload/mods/job-watcher/hooks/register.ts" > "$BARE/job-watcher/hooks/register.ts"
   sed 's/^  })\.catch(() => cutPasses(.*$/  })/' "$ROOT/payload/mods/is-it-live/hooks/register.ts" > "$BARE/is-it-live/hooks/register.ts"
+  sed -e 's/^  })\.catch((\$, e, next) => next\.called ? next(e) : neverThrows(() => stopCut(.*$/  })/' \
+    -e 's/^  })\.catch((\$, e, next) => next\.called ? next(e) : neverThrows(() => promptCut(.*$/  })/' \
+    -e 's/^  })\.catch((\$, e, next) => neverThrows(() => deniedCut(.*$/  })/' "$ROOT/payload/mods/scope-modes/hooks/register.ts" > "$BARE/scope-modes/hooks/register.ts"
+  sed 's/^  })\.catch(() => cutPasses(.*$/  })/' "$ROOT/payload/mods/manual-steps/hooks/register.tsx" > "$BARE/manual-steps/hooks/register.tsx"
+  taken=ok
+  for catch in 'neverThrows(() => stopCut($, next.error)' 'neverThrows(() => promptCut($, e, next.error)' 'neverThrows(() => deniedCut($, e, next)'; do
+    [ "$(grep -cF -- "$catch" "$ROOT/payload/mods/scope-modes/hooks/register.ts")" -eq 1 ] && ! grep -qF -- "$catch" "$BARE/scope-modes/hooks/register.ts" || taken="$catch was not found once, or is still there"
+  done
+  [ "$(grep -c '\.catch(() => cutPasses(' "$ROOT/payload/mods/manual-steps/hooks/register.tsx")" -eq 1 ] && ! grep -qF '.catch(() => cutPasses(' "$BARE/manual-steps/hooks/register.tsx" || taken="manual steps' declared pass was not found once, or is still there"
+  check "scope modes' three catches and manual steps' declared pass were each found and taken off a copy" "$taken"
   [ "$(grep -c 'stopCut(\$, e, next.error)' "$ROOT/payload/mods/job-watcher/hooks/register.ts")" -eq 1 ] && ! grep -qF 'stopCut($, e, next.error)' "$BARE/job-watcher/hooks/register.ts" \
     && [ "$(grep -c '\.catch(() => cutPasses(' "$ROOT/payload/mods/is-it-live/hooks/register.ts")" -eq 1 ] && ! grep -qF '.catch(() => cutPasses(' "$BARE/is-it-live/hooks/register.ts" \
     && check "the job watcher's subagent end catch and is it live's declared pass were each found and taken off a copy" ok \
@@ -537,6 +555,14 @@ if [ -d "$ROOT/payload/mods" ]; then
   named is-it-live | grep -qF "the classic.Stop hook can refuse and has no catch" \
     && check "and the real is it live with its declared pass taken off fails it" ok \
     || check "and the real is it live with its declared pass taken off fails it" "exit $code: $out"
+  for event in classic.Stop classic.PermissionRequest classic.PermissionDenied; do
+    named scope-modes | grep -qF "the $event hook can refuse and has no catch" \
+      && check "and the real scope modes with its $event catch taken off fails it" ok \
+      || check "and the real scope modes with its $event catch taken off fails it" "exit $code: $(named scope-modes)"
+  done
+  named manual-steps | grep -qF "the classic.Stop hook can refuse and has no catch" \
+    && check "and the real manual steps with its declared pass taken off fails it" ok \
+    || check "and the real manual steps with its declared pass taken off fails it" "exit $code: $(named manual-steps)"
 
   # 8. Where Claude Code is installed, its own list of each mod's tool hooks is held against this
   #    tool's count, and every one of them has a catch by the engine's reading too.

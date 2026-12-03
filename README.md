@@ -14407,12 +14407,19 @@ hold it could not read would cost a model turn on a guess. Its catch says so, th
 the hook did before. `tools/check-mod-guard-catch.sh` now holds these events too: a hook at a
 turn's end, a subagent's end, a permission prompt or a refused permission whose own lines can
 refuse fails unless it ends in a catch of the mod's own through `neverThrows` or in the declared
-pass. Some hooks are still owed one, because open pull requests were rewriting their files when the
-rule was written. They are listed inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`), an
-exemption Dan signs off: every run prints the ones it excused, and
-`python3 -I tools/lib/ts_source.py owed-list` prints them all. An entry whose hook gets a catch
-fails the check until it is taken off, and the check's suite holds the list to the entries it was
-written with, so the list can only shrink (#3655). The whole
+pass. No hook is owed one any more. The last four each have theirs (#3655). Manual steps' hook at a
+turn's end passes when it is cut, declared as is it live's is: it sends a turn end back only for
+something it read in the turn. Scope modes' hook at a turn's end, cut while the session is winding
+down or working overnight, refuses that turn end once ("scope modes could not check whether this
+turn may end") and lets the next one go ahead if it cannot check that either, saying so. Its hook
+at a permission prompt, cut while Dan is asleep and the session is one of the night's workers,
+denies the prompt rather than leave it waiting until morning, leaves every other prompt as it was,
+and never approves one. Its hook at a refused permission, cut while asleep, still keeps the refused
+call from being run again. None of the four has been cut in a live session: they are read in the
+test engine. The list of hooks owed a catch is still inside the check (`CATCH_OWED` in
+`tools/lib/ts_source.py`) and holds no entry: `python3 -I tools/lib/ts_source.py owed-list` prints
+it, and the check's suite fails any entry put on it, so a new exemption is a change to that suite
+for Dan to sign off. The whole
 rule, with what a hook that never yields does to its mod and to the mods beside it, is standing
 rule 7 in `docs/mods-design.md`.
 
