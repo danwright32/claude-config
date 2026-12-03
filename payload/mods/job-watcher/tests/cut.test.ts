@@ -448,7 +448,7 @@ test('#3655: a subagent refused once for a failed check whose next stop the hook
 })
 
 // What each catch does with `next.called`, asked of the catch as registered: a stop or a prompt the
-// hook had already passed on when it failed was let through by the hook's own judgement, so the
+// hook had already passed on when it failed was let through by the hook's own judgment, so the
 // catch passes it on again and answers what is beneath, and refuses nothing.
 const passedOn = (answer: unknown, called: boolean) => {
   const next = Object.assign(
