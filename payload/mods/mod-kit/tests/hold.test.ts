@@ -137,9 +137,51 @@ test("#3655: a hook that judges the call's result says so when cut after the cal
   const noted = (n: Next<Call>) => cutCall<In, Next<Call>, Call>('the probe guard', BASH, n, { after: async () => ({ result: `${JSON.stringify(await n(BASH))} unjudged` }) })
   expect(await noted(next)).toEqual({ result: '{"result":"ran"} unjudged' })
   expect(await cutCall<In, Next<Call>, Call>('the probe guard', BASH, next, { after: boom })).toEqual({ result: 'ran' })
-  expect(asked()).toBe(2)
+  // Each catch reads the replay once itself, for a call Claude Code stopped (#4044): the first before
+  // its `after` read it again, the second with nothing more to ask once its `after` failed.
+  expect(asked()).toBe(3)
   // Cut before the call ran, the same hook refuses as any guard does.
   expect(await noted(caught<Call>({ result: 'ran' }, false, { kind: 'timeout' }).next)).toEqual({ deny: TIMED_OUT })
+})
+
+// #4044: when Claude Code replaces its hooks worker it stops every call still waiting beneath a
+// mod's tool.call hook, and the call comes back in the words of a person declining it. The hook had
+// passed the call on, so its catch replays that. A catch that hands the words on tells Claude a
+// person refused, and it stops. The three sentences below are the ones the session records hold.
+type Settled = { deny: string } | { result: unknown; text?: string; isError?: true; context?: readonly string[] }
+const WEDGED = { kind: 'throw' as const, message: 'no answer to a heartbeat within 5000ms: the hooks worker is wedged (a hook spinning without yielding)' }
+const WAITING = "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed."
+const AT_THE_CHECK = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."
+const IN_AN_AGENT = 'Permission for this tool use was denied. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). Try a different approach or report the limitation to complete your task.'
+const STOPPED =
+  'Blocked: Claude Code replaced its hooks worker while this call was still waiting (the probe guard was on it and could not finish: it ran out of time), and the call came back stopped in the words of a person declining it. Claude Code does that to every call still waiting when it replaces the worker, so nobody declined this one. It did not run: send the same call again. If it keeps happening, tell Dan.'
+
+test('#4044: a call Claude Code stopped with its hooks worker is refused in the words of what happened, never handed on as a person declining', async () => {
+  for (const words of [WAITING, AT_THE_CHECK, IN_AN_AGENT]) {
+    const stopped: Settled = { result: words, text: words, isError: true }
+    expect({ words, r: await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>(stopped, true, WEDGED).next) }).toEqual({ words, r: { deny: STOPPED } })
+    // The result as Claude Code spells an error's, where it leads with "Error: ".
+    expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>({ result: `Error: ${words}`, isError: true }, true, WEDGED).next)).toEqual({ deny: STOPPED })
+    // A hook that judges the call's result never says the call ran.
+    const after = async (): Promise<Settled> => ({ result: words, isError: true, context: ['The command ran, but it went unjudged.'] })
+    expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>(stopped, true, WEDGED).next, { after })).toEqual({ deny: STOPPED })
+  }
+  // A worker lost any other way stops the call the same, and is not said to have run out of time.
+  const died = caught<Settled>({ result: WAITING, text: WAITING, isError: true }, true, { kind: 'throw', message: 'the hooks worker died: out of memory' })
+  expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, died.next)).toEqual({ deny: STOPPED.replace('it ran out of time', 'it failed') })
+})
+
+test('#4044 controls: a call that ran, one a person declined with the worker alive, and one already refused are replayed as they settled', async () => {
+  const stopped: Settled = { result: WAITING, text: WAITING, isError: true }
+  // The hook was cut for its own time with the worker alive: nothing stopped the call beneath, so
+  // the words are a person's and are handed on.
+  expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>(stopped, true, { kind: 'timeout' }).next)).toEqual(stopped)
+  expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>(stopped, true, { kind: 'throw', message: 'boom' }).next)).toEqual(stopped)
+  // The worker was lost, and the call had settled before that: its own result, error or not.
+  for (const settled of [{ result: 'ran' }, { result: 'Error: Exit code 137', text: 'Exit code 137', isError: true as const }, { deny: 'another guard refused it' }, { result: `it printed: ${WAITING}` }] satisfies Settled[])
+    expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>(settled, true, WEDGED).next)).toEqual(settled)
+  // Before the call was passed on, the lost worker refuses as any cut does.
+  expect(await cutCall<In, Next<Settled>, Settled>('the probe guard', BASH, caught<Settled>(stopped, false, WEDGED).next)).toEqual({ deny: TIMED_OUT })
 })
 
 test("#3655: a hook that judges only some calls leaves any other to the mod's next catch, cut before or after the call ran", async () => {

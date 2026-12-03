@@ -155,6 +155,40 @@ export const cutRefusal = (mod: string, cut: Cut): string =>
 export const ownRefusal = (mod: string, cut: Cut): string =>
   `Blocked: ${mod} could not finish answering this call to its own tool (${cutWhy(cut)}), so the call was refused. What it had done by then stands, so check before sending the call again. If it keeps happening, tell Dan.`
 
+// A call Claude Code stopped with its hooks worker (#4044).
+//
+// Replacing the hooks worker, Claude Code also stops every call still waiting beneath a mod's
+// tool.call hook (in its settings hooks, or at its permission check), in every agent at once, and
+// the call settles in the words of a person declining it, though no prompt was shown. The hook had
+// passed the call on, so its catch replays that settlement, and handed on it tells Claude a person
+// refused. A { deny } from the catch reaches Claude in place of those words, so cutCall answers one.
+//
+// Told by all three of: the hook failed because the worker was lost (the failure's words name the
+// hooks worker), it had passed the call on, and the replay is an error in one of the sentences
+// below. A hook cut for its own time has a worker that is alive and a call nothing stopped, so
+// such words under it are a person's and are handed on. The sentences are Claude Code's own and may
+// change with it: tests/test-stopped-call-engine.sh reads them from the real engine and fails when
+// they no longer match. A command that was already RUNNING is killed instead and settles as its
+// exit status, which is replayed as it is.
+const WORKER_LOST = /\bhooks worker\b/i
+const STOPPED_AS_DECLINED =
+  /^(?:Error: )?(?:The user doesn't want to take this action right now\.|The user doesn't want to proceed with this tool use\.|Permission for this tool use was denied\. The tool use was rejected\b)/
+
+const stoppedWithWorker = (cut: Cut, settled: unknown): boolean => {
+  try {
+    if (typeof cut?.message !== 'string' || !WORKER_LOST.test(cut.message)) return false
+    if (typeof settled !== 'object' || settled === null) return false
+    const { isError, text, result } = settled as { isError?: unknown; text?: unknown; result?: unknown }
+    return isError === true && [text, result].some(s => typeof s === 'string' && STOPPED_AS_DECLINED.test(s))
+  } catch {
+    return false
+  }
+}
+
+/** What Claude reads in place of a decline nobody made. `mod` is the guard as it names itself. */
+export const stoppedRefusal = (mod: string, cut: Cut): string =>
+  `Blocked: Claude Code replaced its hooks worker while this call was still waiting (${mod} was on it and could not finish: ${cutWhy(cut)}), and the call came back stopped in the words of a person declining it. Claude Code does that to every call still waiting when it replaces the worker, so nobody declined this one. It did not run: send the same call again. If it keeps happening, tell Dan.`
+
 type Deny = { deny: string }
 type Denied = { decision: 'deny'; reason: string }
 
@@ -175,27 +209,30 @@ const handsOn = <A>(own: Own<A>): boolean => {
   }
 }
 
-// A result judging hook cut after the call ran: its own answer about the result, else the replay.
-const replayed = async <E, N extends (e: E) => unknown, A>(e: E, next: N, after: () => A | Promise<A>): Promise<A | Awaited<ReturnType<N>>> => {
+// A hook cut after it passed the call on: the refusal of a call Claude Code stopped with its worker,
+// else a result judging hook's own answer about the result, else the replay.
+const replayed = async <E, N extends (e: E) => unknown, A>(mod: string, e: E, next: N & Caught, after: (() => A | Promise<A>) | undefined): Promise<A | Deny | Awaited<ReturnType<N>>> => {
+  const settled = (await next(e)) as Awaited<ReturnType<N>>
+  if (stoppedWithWorker(next.error, settled)) return { deny: stoppedRefusal(mod, next.error) }
+  if (!after) return settled
   try {
     return await after()
   } catch {
-    return (await next(e)) as Awaited<ReturnType<N>>
+    return settled
   }
 }
 
 /**
  * What the catch of a tool.call hook that can refuse or ask answers. A hook cut after it passed the
  * call on replays what the call settled to (it already ran, so a refusal saying it did not would be
- * false); one cut before that refuses.
+ * false), but for a call Claude Code stopped with its hooks worker, which did not run and is refused
+ * in words that say so (stoppedRefusal); one cut before it passed the call on refuses.
  */
-export const cutCall = <E, N extends ((e: E) => unknown) & Caught, A = Deny>(mod: string, e: E, next: N, own: Own<A> = {}): ReturnType<N> | Promise<A | Deny | Awaited<ReturnType<N>>> | undefined =>
+export const cutCall = <E, N extends ((e: E) => unknown) & Caught, A = Deny>(mod: string, e: E, next: N, own: Own<A> = {}): Promise<A | Deny | Awaited<ReturnType<N>>> | undefined =>
   handsOn(own)
     ? undefined
     : next.called
-      ? own.after
-        ? replayed(e, next, own.after)
-        : (next(e) as ReturnType<N>)
+      ? replayed(mod, e, next, own.after)
       : answer<A, Deny>(own, () => ({ deny: cutRefusal(mod, next.error) }), own.last ?? { deny: cutRefusal(mod, undefined) })
 
 /**

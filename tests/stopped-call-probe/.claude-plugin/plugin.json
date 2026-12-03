@@ -1,0 +1,6 @@
+{
+  "name": "stopped-call-probe",
+  "version": "0.1.0",
+  "description": "A test fixture for tests/test-stopped-call-engine.sh: a hook that passes a Bash call on and then holds the hooks worker, so Claude Code replaces the worker and stops the call, and the suite reads what the model is handed for it (#4044).",
+  "author": { "name": "Dan Wright" }
+}
