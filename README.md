@@ -6934,10 +6934,89 @@ names is read as an import, and where the table's answer is not Python's the com
 again so the table reads it as Python does, from its words as written, and judged so. The
 table's own reading still follows, so a command refused before is refused still. A spelling the
 gate cannot build is refused as unread where typed, and left as it was in a script on disk.
-Not covered by that reading, each measured on 2026-11-24 as allowed where the file posts:
-`python3 -i quiet.py < posts.py`, which runs the lines on its input after the script;
-`PYTHONWARNINGS`, which names a module as `-W` does; and a shell handed `--` and a script whose
-name starts with a dash (`bash -- -post.sh`), the shells' options being read by the table still.
+Three more routes of that family are read since claude-config#3600, each measured on main on
+2026-11-25 as allowed where the file posts, against what `python3` 3.14.4 and 3.9.6, node
+22.22.2, perl 5.34.1, ruby 2.6.10, bash 3.2.57, zsh 5.9, dash and ksh ran with stand in scripts
+that only wrote a marker (one run of each shape). `python3 -i quiet.py < posts.py` runs the lines
+on its input once the script ends, as it does after code given by `-c` or a module given by
+`-m`: with `-i` among Python's own option letters, what the command is fed (a file, a pipe, a
+here string, a heredoc) is now read as the gate reads the input of a `python3` given no script,
+and input it cannot read is refused as unread. Where nothing feeds the command, the line is not
+taken for its input, so an endpoint the line only mentions (in a comment, in an `echo` beside
+it) refuses nothing. That holds only where nothing around the command hands it a pipe or a file,
+it is not a line of a script on disk, and the line holds none of `<`, `|`, `>(`, `coproc`, a copy
+of another descriptor onto the input (`0>&3`), zsh's `sysopen`, or the name of a program found to
+type into the terminal of a program it started (`zpty`, `screen`): the list is `SH_MAY_FEED`,
+and it holds what was found so far. `python3 -i` ran a line typed by zsh's `zpty` (measured
+2026-12-01) and by `screen -p 0 -X stuff` (screen 4.00.03, measured 2026-12-02). A listed name
+counts as the shell reads the word, with the quotes and backslashes inside it taken out
+(`SH_WORD_QUOTING`): zsh 5.9 ran `z''pty` as `zpty` (measured 2026-12-02). The list's two
+operators, `0>&` and `>(`, are not made by taking quotes out, since a quote keeps its character
+out of the operator: `echo "exit 0">&2` beside the command copies nothing onto the input and
+refuses nothing. They are read with the quoting taken out in two places only: across a backslash
+and line break, which bash 3.2 joined into a real copy, and on a line that holds a word found to
+make the shell read text a second time (`SH_READS_AGAIN`: `eval`, `alias` and zsh's alias
+tables, `trap`, `source`, the dot command, zsh's `functions` table and `emulate`), where
+`eval exec 0\>\&3` copied descriptor 3 onto the input and `python3 -i` ran what it held (zsh 5.9
+and bash 3.2, measured 2026-12-02). Any other word that makes the shell read text again is not
+read, and on a line that holds a listed one the harmless `echo "exit 0">&2` stays refused. A
+name built from a variable (`m=zpt; ${m}y`), a substitution or an escape is not read. Neither is
+one written with a brace range (zsh 5.9 and bash 3.2 expand `z{p..p}ty` to `zpty`) or in another
+letter case (`SCREEN` resolves to `/usr/bin/SCREEN` on this Mac's file system, which does not
+tell case apart; both measured 2026-12-02), and neither is any other program that types into a terminal (tmux, kitty, wezterm, zellij and dtach were not
+installed to measure; claude-config#4049). `node -i -e CODE` and `perl -d -e CODE` run
+their input the same way and are read the same way (`input_after_code` in
+`lib/code-loaders.py`); ruby has no such option. `PYTHONWARNINGS` names a module as `-W` does,
+one for each filter of its comma separated list, and `PYTHONSTARTUP` names a file `python3 -i`
+runs first: both are read wherever a command sets one or adds to one with `+=`, whatever
+program it runs (`py_env_loads`, beside the reading of `NODE_OPTIONS`; the wrapper starts the
+gate for either name), and a value the gate cannot work out is refused as unread where typed.
+Not read, as the same spellings in front of `NODE_OPTIONS` are not: one set through
+`builtin export` or behind an array assignment (`arr[0]=1 PYTHONWARNINGS=...`), and a module
+found only through a `PYTHONPATH` set by `declare -x`, `typeset -x` or `readonly`.
+A `PYTHONPATH+=` in front of a command is read as added to the session's value, and a
+`PYTHONWARNINGS` module is looked for through the value the line gave the variable before it
+with the addition as well (`export PYTHONPATH=on; PYTHONPATH+=path ...` hands the program
+`onpath`): one more reading, which refuses a module it finds to post and allows nothing.
+A refusal claims a post only where the gate saw the command run what posts: a `PYTHONSTARTUP`
+file anywhere but in front of a `python3` given `-i` and nothing to run (a dash alone, its
+input, is nothing to run), a `PYTHONWARNINGS` module that stands only in the folder the
+command runs in, which no entry of `PYTHONPATH` names (an empty entry names it), one in
+front of a program the gate did not see start a `python3` (`git status`, `make`, `pip3`; a
+command that names a python where a program stands, a script on disk that runs one, or a
+`python3` started later on the line is seen to; `echo python3` is not), either one in front
+of a `python3` given `-E` or `-I`, which ignores both variables, and a later match of a
+pattern handed to `source`, which runs the first match and hands it the rest, are refused
+as a check that could not be made. And a file whose name starts with a dash is read where the
+program reads no more options of its own (`dash_named` in `lib/program-runs.py`): after `--`,
+after a lone `-`, after the script as its argument, or fed with `<`, so `bash -- -post.sh`,
+`bash - -post.sh`, `ruby -- -post.rb` and a script that runs the file it is handed, handed
+`-post.sh`, are each judged by that file; `source -- post.sh`, where the word `--` was read
+for the file, is judged spelled without it. A word starting with a dash where the program
+still reads its options stays an option. A file named `--` or `-` is read in the same places
+(`bash -- --`, `bash < --`, `ruby -- --`), a dash alone in the script's place for a shell only:
+`bash -- -` ran the file named `-`, where ruby, perl, node and `python3` read their input
+(measured 2026-12-01). A dash named file given by a pattern the shell fills in
+(`bash -- -pos*.sh`, with `?`, `[ ]` or `{ }` as well) is read as the same pattern is with no
+dash in front, and a file `source` is handed by a pattern (`source pos*.sh`,
+`source -- -pos*.sh`, and `source -pos*.sh`, which zsh runs since its `source` reads no
+option) is read too, which no pattern there was before. A pattern after `<` is
+read for every file it matches, since zsh feeds the program each one in turn (`bash < -?.sh`
+ran both files the pattern names; bash stops at more than one match). A pattern glued to the
+`<` (`bash <pos*.sh`, `bash 0<-?.sh`) is read as one written apart from it is (`pattern_bare`),
+with or without a dash: only after a `<` or `0<` of the input, and never a pattern in quotes,
+which the shell hands on as written. A pattern glued to the `<` straight after another
+redirection (`bash 2>&1<pos*.sh`) is not read, on main either: bash 3.2 ran the one match
+(measured 2026-12-01) and zsh stops with a parse error. Not covered, each measured on
+2026-11-25 as run and as allowed where the file posts: `sitecustomize.py` and
+`usercustomize.py` in a folder `PYTHONPATH` names, `RUBYOPT` (`-r`), `PERL5OPT` (`-M`),
+`BASH_ENV`, `ENV` for a shell given `-i`, and `.zshenv` in the folder `ZDOTDIR` names
+(claude-config#3675); and a `PYTHONWARNINGS` or `PYTHONSTARTUP` the session's own environment
+holds. `node -- -post.js` is judged by the
+file of that name in the folder the command runs in, as it is for the other interpreters, and
+is refused where that file posts, although node 22 did not run that file in the measurement:
+it looked for the name under `node_modules`. A file of that name under `node_modules` is not
+read, and whether node runs one there was not measured.
 Not covered, each measured on 2026-11-22 as allowed where the file posts:
 a Python file on disk that runs a file it names
 (`python3 runner.py`, `import runner`); code the shell fills in whole

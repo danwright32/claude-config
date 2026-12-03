@@ -95,6 +95,9 @@ RUNS+='|[[:space:]]-(exec|execdir|ok|okdir)[[:space:]]'
 # NODE_OPTIONS set for any program, which loads the modules it names in every node that program
 # starts (claude-config#2912).
 RUNS+='|NODE_OPTIONS'
+# PYTHONWARNINGS or PYTHONSTARTUP set for any program, which has every python3 that program starts
+# import a module or run a file (claude-config#3600).
+RUNS+='|PYTHONWARNINGS|PYTHONSTARTUP'
 # eval, which runs text it is handed: `eval "$(cat cmd.txt)"` names no script, shell or interpreter,
 # so it went unjudged whatever the file held (claude-config#3020).
 RUNS+='|(^|[^A-Za-z0-9_]|\\[nrt])eval([^A-Za-z0-9_.]|$)'

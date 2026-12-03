@@ -1615,6 +1615,22 @@ SH_GLUED_NAME = re.compile(r"""((?:[^\s'"\\<>&|;()`$]|\\.|'[^']*'|"(?:[^"\\$`]|\
 SH_GLUED_INPUT = re.compile(r"(?<!<)<(?![<(&>\s])")
 # The redirections that give a command its input (Judge.input_redirs).
 SH_INPUT_OP = re.compile(r"0?(<<<|<<-|<<|<>|<&|<)")
+# What a line must hold for any of its text to reach a command's input: a redirection of the input,
+# a pipe, a process substitution, a coprocess, zsh's sysopen (which opens a file on a descriptor
+# with no redirection at all), the name of a program found to type into the terminal of a program
+# it started (zpty, screen), or the input copied from another descriptor with `0>&` (`0>&-` closes
+# it and feeds nothing). A list of what was found, so any other program that types into a terminal
+# is not read (Judge.nothing_fed).
+SH_FEED_NAME = re.compile(r"\b(?:coproc|sysopen|zpty|screen)\b")
+SH_MAY_FEED = re.compile(r"[<|]|>\(|" + SH_FEED_NAME.pattern + r"|(?<!\d)0>&(?!\s*-)")
+# The quoting the shell takes out of a word: a quote, a backslash, a backslash and line break, and
+# the `$` of `$'..'`. The list's names are looked for again without it, so `z''pty` counts as zpty.
+# A name built from a variable, a substitution or an escape is not read (Judge.nothing_fed).
+SH_WORD_QUOTING = re.compile(r"""\\\n|\$(?=['"])|['"\\]""")
+# Words that make the shell read text a second time, which turns a quoted operator into a real
+# one: `eval exec 0\>\&3` copies descriptor 3 onto the input, where `echo "exit 0">&2` alone
+# copies nothing. A list of what was found, so any other such word is not read (Judge.nothing_fed).
+SH_READS_AGAIN = re.compile(r"\b(?:eval|[gs]?alias(?:es)?|trap|source|functions|emulate)\b|(?<![^\s;&|({])\.(?=[ \t])")
 # The programs whose output is exactly their words or the files they name (Judge.sh_prints).
 SH_PRINTERS = frozenset({"printf", "gprintf", "echo", "gecho", "cat", "gcat"})
 # A directory the resolver does not know (claude-config#2465): where a command runs when that is not
@@ -1693,10 +1709,12 @@ def remember_readings(mod):
             # cause by itself: it hides the ) or the quote that closes something).
             if marks:
                 # Which kind of heredoc was named, for the reason alone: one whose opener line
-                # ends in a backslash ("joined"), or one whose marker holds a line break ("split").
-                at, joins = marks[0][0], []
-                opener = mod.heredoc_opener(s, at, joins=joins) if s.startswith("<<", at) else None
-                raise UnsureComment(s, at, "joined" if joins else "split" if opener and "\n" in opener[0] else "")
+                # ends in a backslash ("joined"), one whose marker holds a line break ("split"),
+                # or one whose marker holds a dollar quote ("dollar", claude-config#3600).
+                at, joins, doubts = marks[0][0], [], []
+                opener = mod.heredoc_opener(s, at, joins=joins, doubts=doubts) if s.startswith("<<", at) else None
+                raise UnsureComment(s, at, "joined" if joins else "split" if opener and "\n" in opener[0] else
+                                    "dollar" if doubts else "")
 
     def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None):
         if heredocs is not None or spans is not None or comments is not None:
@@ -1903,7 +1921,8 @@ class UnsureComment(BaseException):
     heredoc, was named. opener says what about the heredoc's opener had it named, for the reason
     given: "joined" where its line ends in a backslash, which every shell joins to the next line,
     so that the end marker is not the word that line shows, "split" where its quoted marker holds
-    a line break, which no line of a body can be, and "" otherwise (review of #3495)."""
+    a line break, which no line of a body can be, "dollar" where its marker holds a dollar quote,
+    which shells read differently (claude-config#3566, #3600), and "" otherwise (review of #3495)."""
 
     def __init__(self, text, at, opener=""):
         super().__init__(at)
@@ -1947,6 +1966,13 @@ def heredoc_why(line, one_line=False, opener=""):
                 "that keeps the heredoc open feeds the rest of the text to the heredoc's command, which "
                 "the gate could not read for certain. Write the end marker as one word on the line that "
                 "opens the heredoc (claude-config#3492)" % line)
+    if opener == "dollar":
+        return ("it opens a heredoc the gate cannot find the end of, in the line `%s`: its end marker holds "
+                "a dollar quote ($'...' or $\"...\"), which shells read differently, so the heredoc ends at "
+                "one line in bash and zsh and at another, or at none, in dash and the shells that read as it "
+                "does. A shell that keeps the heredoc open feeds the rest of the text to the heredoc's "
+                "command, which the gate could not read for certain. Write the end marker in plain single "
+                "quotes (<<'EOF'), which every shell reads alike (claude-config#3566)" % line)
     return ("it opens a heredoc the gate cannot find the end of, in the line `%s`: the end marker is not "
             "quoted, and it either never stands on a line of its own or stands right after a line that "
             "ends in a backslash, which a shell joins to the marker's line, so that the heredoc does not "
@@ -1990,6 +2016,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.acting = set()  # the real path of each script acts() is judging, so a cycle ends
         self.unfollowed = []  # each thing the walk could not follow or read (unfollow)
         self.named_only = []  # each refusal for a file that only names an endpoint (name_only, #3410)
+        self.py_ran = 0  # commands judged so far whose program is a python (py_seen_started)
+        self.unseen = []  # each refusal for code the gate could not tell the command runs (unseen_run, #3600)
         # (the reason, the mod's folder) of a refused `bun test` the call's own line runs in a mod's
         # folder, for the sentence that names the command to run instead (mod_tests_seen, #3356).
         self.mod_tests = None
@@ -2672,6 +2700,46 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         text as the commands or code it is (a heredoc's, as before, where the command is)."""
         pieces = self.fed_pieces(d, text, whole)
         return None if pieces is False else self.pieces_reason(name, pieces, d, depth, shell_hint, lang)
+
+    def input_script(self, name, d, text, whole, depth, lang, here, fed_by):
+        """The reason the script an interpreter reads from its input posts, or None: the text that
+        feeds it by the endpoint it names, a file or text fed to it as the code it is (input_code),
+        and the imports of a heredoc's body, which for Python is read as code given by -c is
+        (lib/py-file-runs.py, claude-config#3397). The one reading of an interpreter's input as its
+        script: of one given no script at all, and of one that goes on to run its input after the
+        script or the code it was given (python3 -i, node -i, perl -d; claude-config#3600)."""
+        fed, is_body = self.fed(fed_by, whole)
+        hit = MARKER.search(fed)
+        if hit:
+            return f"{name} runs a script from its input that names {hit.group(0)}"
+        reason = self.input_code(name, d, text, whole, depth, False, lang)
+        if reason:
+            return reason
+        reason = self.imports(f"the script {name} reads from its input", None, here, fed, lang) if lang else None
+        if lang == "py" and is_body and not reason:
+            reason = self.py_fed_runs(f"the code {name} reads from its input", fed, here, d, depth, fed_by)
+        return reason
+
+    def nothing_fed(self, text, whole, fed_by):
+        """Whether nothing the line writes can reach this command's input (claude-config#3600):
+        what is around it hands it no pipe or file (held_input), it is not after a pipe or inside
+        a process substitution, and neither it nor the line it is in holds an input redirection,
+        a pipe, a process substitution, a coprocess or anything else SH_MAY_FEED lists. The line is then
+        not what a program that goes on to run its input is fed (fed), so an endpoint the line
+        only mentions, in a comment or in another command, is no script that program runs. Any
+        doubt answers no, and the line is read as what feeds it, as it was: so does a line of
+        a script on disk, whose commands read what the command that runs the script is fed."""
+        if self.sh_in_script() or self.shell.get("after_pipe") or self.shell.get("in_proc") \
+                or self.held_input(whole) is not None:
+            return False
+        line = "\n".join((text, whole, fed_by))
+        bare = SH_WORD_QUOTING.sub("", line)
+        if SH_MAY_FEED.search(line) or SH_FEED_NAME.search(bare):
+            return False
+        # An operator that shows only with the quoting taken out is real where the shell joins a
+        # backslash and line break, or where a word on the line makes it read the text again.
+        return not (SH_MAY_FEED.search(bare)
+                    and (SH_MAY_FEED.search(line.replace("\\\n", "")) or SH_READS_AGAIN.search(bare)))
 
     def pieces_reason(self, name, pieces, d, depth, shell_hint, lang, file_how="runs what it reads on its input",
                       text_how="runs commands from its input", unread=None):
@@ -3446,6 +3514,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         lib/unknown-program.py), and this refusal stands wherever it stood (Dan, 2026-11-21, #3218).
         Nothing reads this list but main(), so recording here changes no verdict."""
         self.named_only.append(why)
+        return why
+
+    def unseen_run(self, why):
+        """Record a refusal for code that posts where the gate did not see the command run it,
+        and give it back: a file PYTHONSTARTUP names, a module a PYTHONWARNINGS value names
+        that stands only beside the command or in front of a program not seen to start a
+        python3, either one in front of a python3 given -E or -I (py_env_loads in
+        lib/py-file-runs.py, claude-config#3600), and a later match of a pattern handed to
+        source, which the first match is handed and was not seen to run (sourced_pattern in
+        lib/program-runs.py). main() then says the check could not be made. Kept apart from
+        unfollowed as named_only is, and for its reason: nothing reads this list but main(), so
+        recording here changes no verdict."""
+        self.unseen.append(why)
         return why
 
     def import_targets(self, text, kind, cur_dir, root, inserts=((), ()), strings=True, tagged=False, path=None,
@@ -6095,6 +6176,20 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             for w in self.words_of(a) if a.strip() else ():
                 if w.startswith("PYTHONPATH="):
                     value = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d)
+        # An assignment the reader left among the words, behind one that adds to a variable
+        # (py_appended in lib/py-file-runs.py, #3600); one adding to PYTHONPATH adds to the session's.
+        # Where the command itself, or the text before it, gave the variable a value, the shell
+        # adds to that one: it is kept as a second PYTHONPATH (also), which a PYTHONWARNINGS
+        # module is looked for through as well (py_env_loads), so it can only refuse more.
+        also = None
+        for w in words[:self.py_appended(words)]:
+            if w.startswith("PYTHONPATH="):
+                value, also = self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), None
+            elif w.startswith("PYTHONPATH+="):
+                held = also if also is not None else self.sh_var("PYTHONPATH") if value is None else value
+                if held is not None:
+                    also = self.sh_pythonpath(held + w[len("PYTHONPATH+="):], text, d)
+                value = self.sh_pythonpath(os.environ.get("PYTHONPATH", "") + w[len("PYTHONPATH+="):], text, d)
         if words and words[0] == "export":
             for w in words[1:]:
                 if w.startswith("PYTHONPATH="):
@@ -6103,12 +6198,17 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             self.exported = self.py_path(value, d)
         here = os.path.abspath(d or os.getcwd())
         if value is not None:
-            path = self.py_path(value, d)
+            path, raw = self.py_path(value, d), value
         elif self.exported is not None:
-            path = self.exported
+            path, raw = self.exported, self.sh_var("PYTHONPATH")
         else:
-            path = self.py_path(os.environ.get("PYTHONPATH", ""), d)
+            raw = os.environ.get("PYTHONPATH", "")
+            path = self.py_path(raw, d)
+        # An empty entry in PYTHONPATH is the folder the command runs in, which py_path leaves out
+        # (py_only_beside in lib/py-file-runs.py, claude-config#3600).
+        empty = bool(raw) and "" in raw.split(os.pathsep)
         interp = next((w for w in words[:3] if PY_RUNTIME.match(os.path.basename(w))), None)
+        self.py_ran += bool(interp)
         # plain: the interpreter is the command itself (run by name, or by its path, which the shell
         # words call a "direct" wrapper), as written, past only reserved words and assignments: not
         # one a runner command_rest reads past runs (sudo, env, exec), nor a wrapper's string (bash
@@ -6120,15 +6220,28 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             while typed and (typed[0] in self.sw.RESERVED or SH_ASSIGN_LIKE.match(typed[0].lstrip("\"'"))):
                 typed = typed[1:]
             plain = typed[:1] == [interp] and not PY_ENV_CHANGE.search(whole or "")
-        saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain}
+        saved, self.py_cmd = self.py_cmd, {"path": path, "cwd": here, "interp": interp, "plain": plain,
+                                           "empty": empty}
+        if also:
+            self.py_cmd["also"] = {"path": self.py_path(also, d), "empty": "" in also.split(os.pathsep)}
         # An export read inside a script this command runs in its own shell ends with that shell; one
         # read inside a sourced script (`source`, `.`) really exports into the caller, so it is kept
         # (claude-config#2409).
         sourced = bool(words) and words[0] in ("source", ".")
         saved_exported = self.exported
         try:
-            # The modules a NODE_OPTIONS it sets has node load, whatever it runs (#2912).
-            reason = self.node_options(text, d, depth) or self.judge(d, text, wrapper, why, depth, whole)
+            # The modules a NODE_OPTIONS it sets has node load, whatever it runs (#2912), and what a
+            # PYTHONWARNINGS or PYTHONSTARTUP it sets has python3 load (lib/py-file-runs.py, #3600).
+            # The line past this command, where a python3 a module exported before it reaches may
+            # be started: from the last place the command is written, so none before it counts.
+            # Worked out only where py_env_loads asks for it: the search and the copy are as long
+            # as the whole text, so made for every command of a script they cost its length squared.
+            def later():
+                at = (whole or "").rfind(text.strip())
+                return whole[at + len(text.strip()):] if at >= 0 and text.strip() else ""
+            reason = self.node_options(text, d, depth) \
+                or self.py_env_loads(text, d, depth, lambda: self.judge(d, text, wrapper, why, depth, whole), later) \
+                or self.judge(d, text, wrapper, why, depth, whole)
             if not reason:
                 codes = len(self.made_code)
                 self.note_writes(d, text, whole)  # for a later command that runs what it wrote (#2525, #2721)
@@ -6402,6 +6515,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             operand, inline, stdin = self.operands(words)
             lang = "js" if JS_RUNTIME.match(name) else "py" if PY_RUNTIME.match(name) else "php" if name == "php" else None
             here = os.path.abspath(d or os.getcwd())
+
+            # What a program that goes on to run its input once what it was given ends (python3 -i,
+            # node -i, perl -d) is fed, read as its script: nothing where nothing feeds it.
+            def run_on():
+                return None if self.nothing_fed(text, whole, fed_by) else \
+                    self.input_script(name, d, text, whole, depth, lang, here, fed_by)
+
             if name == "perl":
                 # A name perl's <> runs as a command, written out or from a glob (#2912).
                 reason = self.perl_pipe_names(words, {inline[1]} if inline else set(), d, depth, text)
@@ -6413,8 +6533,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # And the command as python3 itself reads its options, where the table above places
                 # what runs otherwise (py_own_reading in lib/py-file-runs.py, claude-config#3539):
                 # judged first, and then as the table reads it below, so this can only refuse more.
-                reason = self.py_own_reading(name, words, text, here, lambda again: self.judge_written(
-                    d, again, wrapper, why, depth, whole, fed_by))
+                # Given -i it goes on to run its input, read as its script is (claude-config#3600).
+                reason = self.py_own_reading(
+                    name, words, text, here,
+                    lambda again: self.judge_written(d, again, wrapper, why, depth, whole, fed_by), run_on)
                 if reason:
                     return reason
             if inline:
@@ -6439,6 +6561,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     reason = self.imports(label, None, here, more, lang)
                     if reason:
                         break
+                # node given -i and perl given -d go on to run their input once the code ends
+                # (input_after_code in lib/code-loaders.py, claude-config#3600).
+                reason = reason or self.input_after_code(name, [w for w in words[1:] if w is not code], run_on)
                 if reason:
                     return reason
                 # The files after it are the code's arguments, never a script the program runs: each is
@@ -6492,23 +6617,25 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return self.split_here(name, operand, d, text, whole, depth, False, lang) or \
                     self.unworked_path(text, "operand", d, "runs")
             if stdin:
-                fed, is_body = self.fed(fed_by, whole)
-                hit = MARKER.search(fed)
-                if hit:
-                    return f"{name} runs a script from its input that names {hit.group(0)}"
-                reason = self.input_code(name, d, text, whole, depth, False, lang)
-                if reason:
-                    return reason
-                reason = self.imports(f"the script {name} reads from its input", None, here, fed, lang) if lang else None
-                if lang == "py" and is_body and not reason:
-                    # Code in a heredoc, read as code given by -c is (lib/py-file-runs.py, #3397).
-                    reason = self.py_fed_runs(f"the code {name} reads from its input", fed, here, d, depth, fed_by)
-                return reason
+                return self.input_script(name, d, text, whole, depth, lang, here, fed_by)
             return None
         # A launcher handed `.` runs the package in the folder it is in, never the shell's builtin (#3083).
         if name in ("source", ".") and not (launcher and name == "."):
             if len(words) < 2:
                 return None
+            # After --, the next word is the file whatever it starts with: judged spelled without
+            # the -- first (source_past_dashes in lib/program-runs.py, claude-config#3600), and
+            # then as written below, as before, so this can only refuse more.
+            reason = self.source_past_dashes(words, text, lambda again: self.judge_written(
+                d, again, wrapper, why, depth, whole, fed_by))
+            if reason:
+                return reason
+            # A file given by a pattern the shell fills in is each file the pattern matches
+            # (sourced_pattern in lib/program-runs.py, claude-config#3600), read before the word as
+            # written below, so this can only refuse more.
+            reason = self.sourced_pattern(words, d, lambda found: self.script(found, d, depth, True, sourced=True))
+            if reason:
+                return reason
             # A path built from a variable or a substitution is worked out with the resolver (#2449)
             # and the file it names read (claude-config#2465): `. "$ROOT/lib/x.sh"` was never read, so a
             # sourced helper that posts passed. A literal path is read as it always was, ~ included. One
@@ -6766,12 +6893,32 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # #3251): the words are read as written, as before, and then again with each pattern
         # replaced by its matches, so the second reading can only refuse more.
         if not expanded:
-            more, unread = self.patterned(words, d, bool(actor))
+            more, unread = self.patterned(words, d, bool(actor), bool(inline or actor))
             if unread:
                 return unread
             if more != words:
                 rest = (d, depth, shell_hint, lang, inline, held_code, actor, True)
-                return self.every_file(words, *rest) or self.every_file(more, *rest)
+                reason = self.every_file(words, *rest) or self.every_file(more, *rest)
+                # And once more for each later match of a pattern after <, as the one file fed on
+                # the input (fed_patterned in lib/program-runs.py, claude-config#3600).
+                for fed in () if reason else self.fed_patterned(words, d, bool(actor), bool(inline or actor)):
+                    reason = self.every_file(fed, *rest)
+                    if reason:
+                        break
+                return reason
+        # A word that starts with a dash and names a file, where the program reads no option of its
+        # own, is that file (dash_named in lib/program-runs.py, claude-config#3600): the words are
+        # read with ./ in front of each, and then as written below, so this can only refuse more.
+        dashed = self.dash_named(words, d, bool(inline or actor))
+        if dashed is not words:
+            reason = self.every_file(dashed, d, depth, shell_hint, lang, inline, held_code, actor, expanded)
+            if reason:
+                prog = os.path.basename(words[0])
+                where = (f"since every word {prog} is given here is an argument it is handed, whatever the word "
+                         "starts with" if inline or actor else
+                         f"which is what {prog} runs or is handed after --, a lone - or its script")
+                return (f"{reason} (read with each word that starts with a dash and names a file as that file, "
+                        f"{where}: claude-config#3600)")
         if lang == "py":
             # A folder Python is handed is the __main__.py in it, and an archive it runs is one the
             # gate does not open (py_run_words in lib/py-file-runs.py, claude-config#3441): the
@@ -8312,9 +8459,16 @@ def main():
         # Nor is a file that only names an endpoint, handed to a script the gate could not see to be
         # unable to act on it (name_only): it stays refused, and says what was measured (#3410).
         named_only = not unfollowed and any(why in reason for why in judge.named_only)
+        # Nor is code that posts where the gate could not tell whether the command has it run
+        # (unseen_run): it stays refused, and says so (claude-config#3600).
+        unseen = not unfollowed and not named_only and any(why in reason for why in judge.unseen)
         lead = ("REFUSED: the gate could not check whether this command posts to Slack: "
-                if unfollowed or named_only else "REFUSED: this command posts to Slack: ")
-        if named_only:
+                if unfollowed or named_only or unseen else "REFUSED: this command posts to Slack: ")
+        if unseen:
+            advice = ("This is not a finding that it posts: the code named above posts, and the gate did not "
+                      "see this command run it. Take that code out of what the command sets or names, or, "
+                      "if it must run as written, say so to Dan (claude-config#3600).")
+        elif named_only:
             # The file may be a message's payload or a text that mentions the name, and the gate
             # cannot tell which, so both are answered: the draft rule, and where to go with neither.
             advice = ("This is not a finding that it posts: the file only names a Slack posting endpoint, and "
