@@ -161,6 +161,16 @@ def python_tool_values(items):
     return values
 
 
+LINE_ITEM = re.compile(r"""(['"])(.*?)\1|[^\s,\[\]()]+""")
+
+
+def line_items(rest):
+    """The items on the rest of one line of a Python file that will not parse, in the form
+    python_tool_values reads: a quoted item as its string, anything else as a name."""
+    return [ast.Constant(value=m.group(2)) if m.group(1) else ast.Name(id=m.group(0))
+            for m in LINE_ITEM.finditer(rest)]
+
+
 def tools_fault(values):
     """None when the launch names its tools and none of them runs or writes, else what is wrong,
     as the words that follow "this headless claude launch"."""
@@ -334,14 +344,14 @@ def python_launches(text, lines):
     item and "-p" or "--print" after it. A string is never one, whatever it quotes. tools is what
     the items after claude name with --tools (python_tool_values). A file that will not parse is
     read line by line for the two words as adjacent quoted items instead, and the rest of that
-    line as a shell command's arguments would be, so a list that runs on to a later line reads as
-    naming no tools: a loud false failure, never a silent pass."""
+    line item by item (line_items), so a list that runs on to a later line reads as naming no
+    tools: a loud false failure, never a silent pass."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tree = ast.parse(text)
     except (SyntaxError, ValueError):
-        return [(i, m.start(), shell_tool_values(re.sub(r"[\[\],]", " ", line[m.end():])))
+        return [(i, m.start(), python_tool_values(line_items(line[m.end():])))
                 for i, line in enumerate(lines) if not is_comment(line)
                 for m in [PY_LAUNCH.search(line)] if m]
     found = {}

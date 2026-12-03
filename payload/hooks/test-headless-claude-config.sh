@@ -488,6 +488,18 @@ says "nor does --tools given to an earlier command" "$OUT" "before.sh:1"
 says "or sitting before claude in a python argv" "$OUT" "before.py:1"
 says "all six are counted" "$OUT" "6 that can use a tool beyond Read, Grep and Glob"
 
+# A Python file that will not parse is read a line at a time, and each fault keeps its own message.
+fresh
+PYD='"env", "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1", "DISABLE_PROMPT_CACHING=1", "claude", "-p", prompt'
+printf 'def broken(:\ncmd = [%s, "--tools", "Bash,Read", "--model", model]\n' "$PYD" > "$FIX/broken-shell.py"
+printf 'def broken(:\ncmd = [%s, "--tools", tools]\n' "$PYD" > "$FIX/broken-variable.py"
+printf 'def broken(:\ncmd = [%s, "--model", model]\n' "$PYD" > "$FIX/broken-bare.py"
+run
+check "a launch in a python file that will not parse fails for its tools" "$([ "$RC" -eq 1 ] && echo ok || echo "exit $RC: $OUT")"
+says "a shell among its named tools" "$OUT" "broken-shell.py:2: this headless claude launch $MORE_MSG (Bash)"
+says "a name in place of the tools" "$OUT" "broken-variable.py:2: this headless claude launch names its tools $UNREAD_MSG"
+says "and no tools named" "$OUT" "broken-bare.py:2: this headless claude launch names no tools"
+
 echo "headless claude tools: what it must leave alone"
 
 # No tool at all, or only the three that read, named every way.
@@ -521,6 +533,14 @@ run
 check "a launch with no tools, or only the three that read, passes" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
 says "and all nine launches were counted" "$OUT" "checked 9 headless"
 says "none of them for its tools" "$OUT" "0 that can use a tool beyond Read, Grep and Glob"
+
+fresh
+printf 'def broken(:\ncmd = [%s, "--tools", ""]\n' "$PYD" > "$FIX/broken-none.py"
+printf 'def broken(:\ncmd = [%s, "--tools", "Read,Grep,Glob", "--disallowedTools", "ReportFindings"]\n' "$PYD" > "$FIX/broken-read.py"
+printf "def broken(:\ncmd = ['env', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS=1', 'DISABLE_PROMPT_CACHING=1', 'claude', '-p', prompt, '--tools=Glob']\n" > "$FIX/broken-equals.py"
+run
+check "a launch in a python file that will not parse passes with no tools, or only the three that read" "$([ "$RC" -eq 0 ] && echo ok || echo "exit $RC: $OUT")"
+says "and all three launches were counted" "$OUT" "checked 3 headless"
 
 echo "headless claude tools: planted in the real launches"
 

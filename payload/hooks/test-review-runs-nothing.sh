@@ -49,7 +49,8 @@ cat > "$FAKEBIN/claude" <<'EOS'
 #!/usr/bin/env python3
 """Stands in for claude. Offers the tools --tools names, or the default set with none named
 (FAKE_OFFER names them instead: a Claude Code that does not honor --tools). Where a shell is among
-them it runs the project's run script, as the reviewer of 2026-12-01 did, after FAKE_WAIT_S."""
+them it runs the project's run script after FAKE_WAIT_S, which is what a reviewer holding a shell
+can do with a project it was only asked to read."""
 import json, os, subprocess, sys, time
 args = sys.argv[1:]
 log = os.environ["FAKE_LOG"]
