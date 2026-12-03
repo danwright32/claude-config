@@ -1460,6 +1460,22 @@ for shape in $SBF_SHAPES; do
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
 done
 
+# A full name that no reference carries is not answered by a reference of another name
+# (claude-config#3906). origin/HEAD points at refs/remotes/origin/gone, which nothing is named, and
+# a branch, a tag or another reference whose own name ends in it sits on HEAD, which is what git
+# answers that name with. The same untested change is still refused, and the judge asked.
+for kind in $SBF_FULL_NAMED; do
+  JUDGE_LOG="$TMPROOT/judge-log-fn3906-$kind"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" untested
+  if sbf_apply "$W" control && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 full name, $kind: the branch's own untested change is still refused"
+  in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 full name, $kind: the judge is asked about the branch's change"
+  if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
+done
+
 # A push judged under two readings of its base is still one push: the gate's record holds one line
 # for it, the line of the reading whose answer was given. The judge passes whatever it is shown.
 ledger_count() { if [ -f "$LEDGER" ]; then awk 'END { print NR }' "$LEDGER"; else echo 0; fi; }

@@ -251,6 +251,46 @@ W="$T/agree-no-base/work"
 is "$(under "$W" short ps_merge_base "")" "$(git -C "$W" rev-parse HEAD~1)" "no-base: by short names the push starts at the commit before HEAD"
 is "$(under "$W" full ps_merge_base "")" "$(git -C "$W" hash-object -t tree /dev/null)" "no-base: by full names it starts at the empty tree"
 
+# A full name that no reference carries names nothing, whatever git answers it with. Asked about
+# refs/remotes/origin/gone where nothing is named that, git answers with any reference whose own
+# name ends in it: a branch, a tag, a reference under refs, or one under refs/remotes
+# (sbf_full_named puts each on HEAD). So neither reading may take git's answer for the name.
+names_nothing() {  # <work> <name> <row>
+  if git -C "$1" rev-parse --verify --quiet "$2" >/dev/null 2>&1; then no "$3: git resolves [$2] to $(git -C "$1" rev-parse --symbolic-full-name "$2" 2>/dev/null)"; else ok; fi
+}
+EMPTY_TREE="$(git hash-object -t tree /dev/null)"
+for kind in $SBF_FULL_NAMED; do
+  # origin/HEAD points at a name nothing carries, and the remote's main is still there.
+  W="$(sbf_held_repo "$T/named-lost-$kind" src/held.ts $'// a held line\n')"
+  if sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then ok
+  else no "full name, $kind, default lost: the fixture does not hold"; fi
+  is "$(under "$W" full ps__default_ref)" refs/remotes/origin/main "full name, $kind, default lost: by full names the default branch is the remote's main, since nothing is named what origin/HEAD points at"
+  got="$(under "$W" short ps__default_ref)"
+  is "$(under "$W" short ps_ref_label "$got")" origin/gone "full name, $kind, default lost: by short names the default branch is still called origin/gone"
+  names_nothing "$W" "$got" "full name, $kind, default lost: by short names the default branch names nothing, as origin/gone names nothing"
+  if agree "$W"; then no "full name, $kind, default lost: the two readings are taken for one"; else ok; fi
+done
+# The same asked of another remote's name, and of the upstream's own.
+W="$(sbf_held_repo "$T/named-fork" src/held.ts $'// a held line\n')"
+sbf__git "$W" symbolic-ref refs/remotes/origin/HEAD refs/remotes/fork/gone >/dev/null 2>&1
+if sbf_full_named "$W" branch refs/remotes/fork/gone; then ok; else no "full name, another remote: the fixture does not hold"; fi
+is "$(under "$W" full ps__default_ref)" refs/remotes/origin/main "full name, another remote: an origin/HEAD pointed at another remote's name nothing carries is passed over"
+names_nothing "$W" "$(under "$W" short ps__default_ref)" "full name, another remote: by short names the default branch names nothing"
+W="$(sbf_held_repo "$T/named-upstream" src/held.ts $'// a held line\n')"
+sbf__git "$W" update-ref -d refs/remotes/origin/feat >/dev/null 2>&1
+if sbf_full_named "$W" branch refs/remotes/origin/feat; then ok; else no "full name, the upstream: the fixture does not hold"; fi
+is "$(under "$W" full ps_base_ref)" refs/remotes/origin/main "full name, the upstream: an upstream nothing carries is not the base, and the remote's main is"
+names_nothing "$W" "$(under "$W" short ps_base_ref)" "full name, the upstream: by short names the base names nothing"
+# A short name that does resolve is named as the reference that carries it, never as a spelling
+# that only another reference's name ends in: the branch refs/tags/origin/main is no tag.
+W="$(sbf_held_repo "$T/named-carried" src/held.ts $'// a held line\n')"
+sbf__git "$W" update-ref refs/heads/refs/tags/origin/main refs/remotes/origin/main >/dev/null 2>&1
+if [ "$(git -C "$W" rev-parse --verify --quiet refs/tags/origin/main 2>/dev/null)" = "$(git -C "$W" rev-parse --verify --quiet refs/remotes/origin/main 2>/dev/null)" ] \
+   && ! git -C "$W" show-ref --verify --quiet refs/tags/origin/main 2>/dev/null; then ok
+else no "full name, a short name that resolves: the fixture does not hold"; fi
+is "$(under "$W" short ps__default_ref)" refs/remotes/origin/main "full name, a short name that resolves: by short names the default branch is the reference that carries origin/main"
+if agree "$W"; then ok; else no "full name, a short name that resolves: a checkout with one reading is given two"; fi
+
 # ---- 4. which reading a run is ----
 W="$T/agree-control/work"
 # Small scripts, written out so that every command this suite runs stands in a file: ask.sh

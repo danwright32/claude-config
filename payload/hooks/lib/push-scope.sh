@@ -2065,10 +2065,20 @@ ps__default_ref() {
 }
 
 # Does $1, a reference named in full, name a commit? A short name is never asked about: it is
-# refused, so no caller can hand one on by mistake.
+# refused, so no caller can hand one on by mistake. A reference of exactly that name must be
+# there (ps__carried), since git's answer for a full name is not always that reference's.
 ps__names_commit() {   # $1 = a reference named in full
-  case "${1:-}" in refs/?*) ;; *) return 1 ;; esac
+  ps__carried "${1:-}" || return 1
   git rev-parse --verify --quiet "$1^{commit}" >/dev/null 2>&1
+}
+
+# Is there a reference named exactly $1, a name in full? git show-ref --verify looks at that name
+# and nowhere else. git rev-parse does not: asked about a full name no reference carries, it goes on
+# to a tag, a local branch or any other reference whose own name ends in it, so one local
+# `git branch refs/remotes/origin/main HEAD` answers for a remote's main that was never fetched.
+ps__carried() {   # $1 = a reference named in full
+  case "${1:-}" in refs/?*) ;; *) return 1 ;; esac
+  git show-ref --verify --quiet -- "$1" 2>/dev/null
 }
 
 # A reference named in full as a person writes it (origin/main, main), for a message. Never handed
@@ -2222,14 +2232,16 @@ ps_reading_short() { [ "${PS__BASE_READING-}" = short ]; }
 # to code written for one. git looks for a short name under refs, then among the tags, the local
 # branches and the remote tracking references, in that order, and the first of those holding what
 # the short name resolves to is the one. (git rev-parse --symbolic-full-name prints nothing for a
-# name two references answer to, so it cannot be asked.) A name that resolves to nothing is
-# answered as the remote tracking reference of that name, which resolves to nothing either.
+# name two references answer to, so it cannot be asked.) Each is taken only where a reference of
+# exactly that name is there (ps__carried). A name that resolves to nothing is handed back as it
+# is, the text the code before #3906 handed git: the full name of a remote tracking reference
+# would not do, since git may answer a full name nothing carries with another reference.
 ps__short_named() {   # $1 = a short name
   local id c
   id="$(git rev-parse --verify --quiet "$1" 2>/dev/null)" || id=""
-  if [ -z "$id" ]; then printf 'refs/remotes/%s' "$1"; return 0; fi
+  if [ -z "$id" ]; then printf '%s' "$1"; return 0; fi
   for c in "$1" "refs/$1" "refs/tags/$1" "refs/heads/$1" "refs/remotes/$1" "refs/remotes/$1/HEAD"; do
-    case "$c" in refs/?*) ;; *) continue ;; esac
+    ps__carried "$c" || continue
     if [ "$(git rev-parse --verify --quiet "$c" 2>/dev/null)" = "$id" ]; then printf '%s' "$c"; return 0; fi
   done
   printf '%s' "$id"

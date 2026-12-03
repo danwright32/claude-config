@@ -136,6 +136,21 @@ for shape in $SBF_SHAPES; do
   else fail=$((fail+1)); echo "FAIL: #3906 $shape: the judge was not shown the branch's own line (or never asked)"; fi
 done
 
+# A full name that no reference carries is not answered by a reference of another name
+# (claude-config#3906). origin/HEAD points at refs/remotes/origin/gone, which nothing is named, and
+# a branch, a tag or another reference whose own name ends in it sits on HEAD, which is what git
+# answers that name with. The judge is still shown the branch's own line.
+for kind in $SBF_FULL_NAMED; do
+  W="$(mmf_repo "$TMPROOT/fn3906-$kind" conflict lib/main_side.py $'def main_side():\n    return 1\n' lib/shared.py $'import sys  # OWN_LINE_3906\n')"
+  if mmf_built "$W" lib/main_side.py && sbf_apply "$W" control && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-fn3906-$kind"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BLOCK_OUT" run_hook "$W" "git push"
+  want_code 2 "#3906 full name, $kind: the branch's own source change is still refused"
+  if [ -f "$JUDGE_IN" ] && grep -q "OWN_LINE_3906" "$JUDGE_IN"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: the judge was not shown the branch's own line (or never asked)"; fi
+done
+
 # A push judged under two readings of its base is still one push: the gate's record holds one line
 # for it, the line of the reading whose answer was given.
 ledger_count() { if [ -f "$LEDGER" ]; then awk 'END { print NR }' "$LEDGER"; else echo 0; fi; }

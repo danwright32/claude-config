@@ -913,6 +913,27 @@ for state in $SBF_DEFAULT_LOST; do
   want_says "guide/old.md" "#3906 default lost, $state: the refusal names main's line"
 done
 
+# A full name that no reference carries is not answered by a reference of another name
+# (claude-config#3906). origin/HEAD points at refs/remotes/origin/gone, which nothing is named, and
+# a branch, a tag or another reference whose own name ends in it sits on HEAD, which is what git
+# answers that name with. The push is read as it is with origin/HEAD lost alone: the branch's own
+# forbidden character, in the merge's resolution under one later clean commit, is refused, and
+# main's is judged with the branch's.
+for kind in $SBF_FULL_NAMED; do
+  W="$(mk_merged_main_repo conflict "$BAD")"
+  if sbf_apply "$W" control && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 full name, $kind: the branch's own forbidden character is still refused"
+  want_says "app/shared.ts" "#3906 full name, $kind: the refusal names the branch's own line"
+  W="$(mk_merged_main_repo clean)"
+  if mmf_built "$W" guide/old.md && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, default lost: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 full name, $kind, default lost: main's forbidden character is judged with the branch's"
+  want_says "guide/old.md" "#3906 full name, $kind, default lost: the refusal names main's line"
+done
+
 # Where the two readings of the base differ, the push is judged under each, and refused when either
 # refuses (claude-config#3906). Main's own forbidden character, added to a file the branch has,
 # arrives through a merge of main, one unpushed commit takes it out and the newest puts it back, and

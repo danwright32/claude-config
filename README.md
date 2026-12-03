@@ -5452,6 +5452,13 @@ or `refs/heads/<branch>` where the upstream was set to a local branch),
 `refs/remotes/origin/<branch>` for the remote's default branch, and `refs/heads/main` or
 `refs/heads/master` for the last local fallback, never the short `origin/<branch>`. The default
 branch and the fallback are checked to name a commit; the upstream is whatever git resolves it to.
+The check asks `git show-ref --verify` first, which looks at the exact name alone: asked about a
+full name no reference carries, git answers with a tag, a branch or any other reference whose own
+name ends in it, so `git branch refs/remotes/origin/main HEAD` would otherwise stand in for a
+remote's main that was never fetched. The reading by short names hands a short name that resolves
+to nothing on as it is, for the same reason. `sbf_full_named` in the fixture puts each such
+reference on the pushed commit, and the style, test and simplify suites and
+`test-base-readings.sh` hold the answers.
 git resolves a short name to a tag of
 that name first, then a local branch, and only then the remote tracking reference, so one local
 `git branch origin/main HEAD` (or a tag of that name) made the short name mean the commit being

@@ -56,6 +56,18 @@
 #     elsewhere   it points at another remote's branch, on the repository's first commit
 #   Returns 0 only when origin/HEAD reads so and the remote's main (or master) still names a commit.
 #
+#   sbf_full_named <work> <kind> <name> : <name> is a reference named in full that no reference
+#                              carries. git answers such a name with a reference of another name
+#                              that ends in it, and this puts one on HEAD (SBF_FULL_NAMED):
+#     branch       the local branch refs/heads/<name>, as git branch <name> makes it
+#     tag          the tag refs/tags/<name>, as git tag <name> makes it
+#     remote       refs/remotes/<name>, the branch of a remote called refs
+#     remote-head  refs/remotes/<name>/HEAD
+#     under-refs   refs/<name>
+#   Returns 0 only when no reference is named <name> and git resolves <name> to HEAD.
+#   SBF_FULL_NAMED_LOCAL are the kinds that put nothing under refs/remotes, for a repository that
+#   holds no remote tracking reference: there the other two are one, on HEAD.
+#
 # The builders below each end with the upstream made a local branch on HEAD, so the reading by
 # short names starts at the commit before HEAD and the reading by full names at what the remote
 # holds. In each the newest commit alone is what a gate that read short names judged:
@@ -94,6 +106,8 @@ SBF_NAMED="control master-branch default-branch default-tag upstream-branch upst
 SBF_SHAPES="$SBF_NAMED no-remote-names no-base local-upstream"
 SBF_PUT_BACK="control upstream-on-head upstream-one-back no-default"
 SBF_DEFAULT_LOST="gone elsewhere"
+SBF_FULL_NAMED_LOCAL="branch tag under-refs"
+SBF_FULL_NAMED="$SBF_FULL_NAMED_LOCAL remote remote-head"
 
 sbf__git() {  # <work> <git args...>
   local w="$1"; shift
@@ -418,4 +432,22 @@ sbf_default_lost() {  # <work> <state>
     gone) [ "$target" = refs/remotes/origin/gone ] && ! git -C "$w" rev-parse --verify --quiet "$target" >/dev/null 2>&1 ;;
     elsewhere) [ "$target" = refs/remotes/fork/main ] && git -C "$w" rev-parse --verify --quiet "$target^{commit}" >/dev/null 2>&1 ;;
   esac
+}
+
+sbf_full_named() {  # <work> <kind> <name>
+  local w="$1" name="$3"
+  case "$name" in refs/?*) ;; *) return 1 ;; esac
+  {
+    case "$2" in
+      branch) sbf__git "$w" branch "$name" HEAD ;;
+      tag) sbf__git "$w" tag "$name" HEAD ;;
+      remote) sbf__git "$w" update-ref "refs/remotes/$name" HEAD ;;
+      remote-head) sbf__git "$w" update-ref "refs/remotes/$name/HEAD" HEAD ;;
+      under-refs) sbf__git "$w" update-ref "refs/$name" HEAD ;;
+      *) return 1 ;;
+    esac
+  } >/dev/null 2>&1
+  # show-ref --verify answers for the exact name alone, where rev-parse looks further.
+  git -C "$w" show-ref --verify --quiet "$name" 2>/dev/null && return 1
+  [ "$(git -C "$w" rev-parse --verify --quiet "$name^{commit}" 2>/dev/null)" = "$(git -C "$w" rev-parse --verify --quiet HEAD 2>/dev/null)" ]
 }

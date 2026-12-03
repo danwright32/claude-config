@@ -3178,6 +3178,14 @@ Three ways out were weighed.
   `ps_base_ref` and `ps__default_ref` now print full names, and `ps_ref_label` turns one back
   into the short form for a message only. The default branch and the last local fallback are
   checked to name a commit; the upstream is handed on as git records it, unchecked.
+  That a full name is resolved first holds only while a reference of exactly that name exists.
+  Asked about a full name nothing carries, git goes on to a tag, a branch or any other reference
+  whose own name ends in it, so `git branch refs/remotes/origin/main HEAD` in a repository with
+  no such remote tracking reference made the full name mean the pushed commit too (a later
+  review measured it). So `ps__names_commit` first asks `git show-ref --verify`, which looks at the
+  exact name and nowhere else, and the reading by short names hands a short name that resolves
+  to nothing on as it is, the text the code before handed git, never as the full name of a
+  remote tracking reference. git itself answers an upstream whose reference is gone with nothing.
 
 What naming in full cannot do: a remote tracking reference is a file in the checkout too, and
 `git update-ref refs/remotes/origin/main HEAD` moves it. Only the remote can say what it holds, and
