@@ -10615,6 +10615,10 @@ again, or on any press on the item, the list, its pin, its Settings button or th
 an alert Dan ended stays away until one of the first two happens; what is remembered is kept in
 `notices.json` with the other notices. Whether a notification stays on screen until dismissed is
 the person's choice, never the app's: System Settings, Notifications, AccountLimits, Persistent.
+The app asks macOS for permission to notify each time it starts, before any notification is due,
+and macOS lists it there only once it has asked (#4261). macOS puts the question to the person only
+the first time; a refusal, or a question that cannot be asked, is said on standard error, and the
+list and the menu bar item carry on as before.
 
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
