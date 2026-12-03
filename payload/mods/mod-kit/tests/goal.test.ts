@@ -15,7 +15,7 @@ const att = (a: Record<string, unknown>, o: Record<string, unknown> = {}) =>
 const SET = (c: string) => att({ met: false, sentinel: true, condition: c })
 const CLEARED = (c: string) => att({ met: true, sentinel: true, condition: c })
 const JUDGED = (c: string, met: boolean) => att({ met, condition: c, reason: 'Four issues remain open.' })
-// #1563: a judgement that cleared the goal as met, as Claude Code 2.1.310 wrote one on 2026-10-24
+// #1563: a judgment that cleared the goal as met, as Claude Code 2.1.310 wrote one on 2026-10-24
 // (measured in a headless session: the record lands after the Stop hooks, before the turn ends),
 // with the fields every one of the 16 such records on this Mac carries.
 const MET = (c: string, o: Record<string, unknown> = {}) =>
@@ -38,7 +38,7 @@ describe('the goal a session has set, from its transcript lines', () => {
       met: { condition: 'close #12', reason: 'Issue #12 is closed and its PR #14 is merged.', id: 'met-1' },
     })
   })
-  test('#1563 only a judgement that cleared the goal as met carries the met goal; one ended any other way carries none', () => {
+  test('#1563 only a judgment that cleared the goal as met carries the met goal; one ended any other way carries none', () => {
     expect(goalIn([SET('close #12'), CLEARED('close #12')].join('\n'))).toEqual({ state: 'none' })
     expect(goalIn([SET('close #12'), JUDGED('close #12', false)].join('\n'))).toEqual({ state: 'set', condition: 'close #12' })
   })
@@ -50,7 +50,7 @@ describe('the goal a session has set, from its transcript lines', () => {
     expect(goalIn([SET('close #12'), MET('close #12'), SET('finish the parser')].join('\n'))).toEqual({ state: 'set', condition: 'finish the parser' })
     expect(goalIn([SET('close #12'), MET('close #12'), SET('finish the parser'), CLEARED('finish the parser')].join('\n'))).toEqual({ state: 'none' })
   })
-  test('#1563 a met judgement is told apart by its record id, else its time; one with no words or a reason that is not text is read with what it has', () => {
+  test('#1563 a met judgment is told apart by its record id, else its time; one with no words or a reason that is not text is read with what it has', () => {
     expect(goalIn(MET('close #12', { uuid: undefined }))).toEqual({ state: 'none', met: { condition: 'close #12', reason: 'Issue #12 is closed and its PR #14 is merged.', id: '2026-10-20T17:30:23.444Z' } })
     expect(goalIn(att({ met: true, condition: '  ' }, { uuid: 'm' }))).toEqual({ state: 'none' })
     expect(goalIn(att({ met: true, condition: 'close #12', reason: 7 }, { uuid: 'm' }))).toEqual({ state: 'none', met: { condition: 'close #12', reason: '', id: 'm' } })
