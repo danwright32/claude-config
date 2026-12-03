@@ -1207,13 +1207,15 @@ SDG_STARTED="stand in rule 4048 was started for this call"
 # added to the end of the pattern, on a line of its own after the last line that sets or adds to
 # it (added any earlier, a bracket left open is closed by the pattern's own later text), beside the
 # stand in rule and the libraries of the hooks under test. Prints how many lines the copy gained:
-# one, or the pattern was never touched and the copy is the wrapper as it is.
+# one, or the pattern was never touched and the copy is the wrapper as it is. The wrapper is read
+# twice, so the two reads share a file name and only the pass marker set between them tells them
+# apart.
 pattern_copy(){
   mkdir -p "$1" || return 1
   awk -v n="$2" -v add="$3" '
-    NR == FNR { if (index($0, n "=") == 1 || index($0, n "+=") == 1) last = FNR; next }
+    pass == 1 { if (index($0, n "=") == 1 || index($0, n "+=") == 1) last = FNR; next }
     { print }
-    FNR == last { print n "+=\047" add "\047" }' "$DIR/$SDG" "$DIR/$SDG" > "$1/$SDG"
+    FNR == last { print n "+=\047" add "\047" }' pass=1 "$DIR/$SDG" pass=2 "$DIR/$SDG" > "$1/$SDG"
   ln -s "$DIR/lib" "$1/lib"
   printf '%s\n' 'import sys' 'sys.stdin.buffer.read()' "print('refuse\\n$SDG_STARTED')" > "$1/slack_drafts_only_gate.py"
   diff "$DIR/$SDG" "$1/$SDG" | grep -c '^>'

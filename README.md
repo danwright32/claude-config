@@ -6555,9 +6555,8 @@ disk or a package script, and an endpoint assembled from pieces on purpose. The 
 a session that means well choosing the quickest way to post. It fails closed: a python that is
 missing or crashes, or a payload it cannot read that names a send route, is refused with the reason.
 So is a call the wrapper cannot place because one of its own patterns does not compile
-(claude-config#4048). The wrapper starts the rule only for a call one of three patterns names
-(`MARKERS`, `SCRIPTS` and `RUNS` in `slack-drafts-only-gate.sh`), and bash answers 2 for a pattern
-it cannot compile, which the wrapper read as no match: an edit that left one invalid passed, in
+(claude-config#4048). The wrapper starts the rule only for a call that one of its own patterns in
+`slack-drafts-only-gate.sh` names, and bash answers 2 for a pattern it cannot compile, which the wrapper read as no match: an edit that left one invalid passed, in
 silence, every call only that pattern names. Now each match is read three ways, a match, a miss or
 a pattern that does not compile, and the last refuses the call, naming the pattern and the file to
 repair. With a pattern broken that is every call that reaches it, the ordinary ones included, on

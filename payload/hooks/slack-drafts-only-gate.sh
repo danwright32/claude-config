@@ -53,8 +53,8 @@
 # ps_unparsed_refuse, #1922); one naming none passes, as every refusing gate does, and so does an
 # empty one. python3 missing or crashing on a call it would judge is refused too: letting a send
 # through unjudged is exactly the harm this exists to stop, and the remedy (save a draft) is always
-# open. So is a call that reaches one of the three patterns below when that pattern does not
-# compile, the refusal naming it (claude-config#4048).
+# open. So is a call that reaches a pattern below that picks the calls the rule is started for,
+# when that pattern does not compile, the refusal naming it (claude-config#4048).
 
 set -uo pipefail
 
