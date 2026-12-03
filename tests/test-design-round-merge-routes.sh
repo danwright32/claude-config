@@ -1,0 +1,269 @@
+#!/bin/bash
+# The design round guard's rule for a merge of the default branch, judged on REAL git state
+# (claude-config#3990, part 2).
+#
+# Since #3279 a merge that takes the default branch in, or a rebase onto it, is not asked about a
+# look changing file the merged commit holds exactly as the default branch does. The guard's own
+# tests answer git from a stand-in, so they can only say what the guard does with the answers a test
+# wrote. Five ways of changing a checkout's own records were found that made real git give answers
+# under which a branch's unshipped look change read as shipped, or under which a merge of the
+# default branch left something else in the file. Dan's decision of 2026-12-03 closed three of them
+# and left one open; this suite holds each to that decision in a real throwaway repository:
+#   - a graft, as a line in .git/info/grafts and as `git replace --graft`: closed, the merge is held;
+#   - `merge.default` naming a merge program, in the checkout's settings and given on the command
+#     itself: closed;
+#   - a merge program named for the look file, in .git/info/attributes and, for a rebase, in the
+#     attributes of the commit it moves onto (a rebase reads them there, a merge does not): closed;
+#   - the checkout's record of where the default branch is, moved with no message: left open, and
+#     the test of it says so by name, so closing it later is seen as a decision and not an accident.
+# And the ordinary cases beside them, which must not be newly held: a merge of the default branch,
+# a rebase onto it, a checkout with a merge program named for a file that changes no look (as
+# claude-sync sets one for the lessons files), and a checkout that joins older history on with a
+# replaced commit.
+#
+# Each repository is built here with plain `git init`, no network and none of this Mac's settings.
+# Before the guard is asked anything, the real merge is run in a copy of each checkout and the look
+# file read, so a route is known to be real and a control known to be honest (L48). The guard is then
+# run by `claude plugin test` in a throwaway copy of the mod; a mod's test file cannot run a process,
+# so tests/design-round-merge-routes/answer.py asks real git each question the guard puts and hands
+# the answers in, round after round, until none is left open. It puts only reads to real git and
+# stops on anything else, so this suite also fails a guard that changes a repository to judge one.
+#
+# The merge programs here are one small script that calls no git and ends by itself.
+#
+# Needs Claude Code's `claude plugin test`, git and python3; without one (CI's Linux runner has no
+# claude) the suite says UNMEASURED and why (L411).
+set -u
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$DIR/.." && pwd)"
+. "$ROOT/payload/hooks/lib/suite-deadline.sh" || {
+  echo "FAIL: $(basename "$0"): lib/suite-deadline.sh is missing, so this suite cannot bound its own wall clock. Refusing to run unbounded."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+suite_deadline_arm || exit $?
+pass=0; fail=0
+check(){   # $1 = name  $2 = "ok" or the evidence of failure
+  if [ "$2" = ok ]; then pass=$((pass + 1)); echo "ok: $1"; else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
+}
+finish(){ printf 'SUITE-RESULT passed=%d failed=%d\n' "$pass" "$fail"; [ "$fail" -eq 0 ]; exit $?; }
+unmeasured(){ echo "SUITE-PART-UNMEASURED the design round guard's merge routes on real git state: $1"; finish; }
+
+MOD="$ROOT/payload/mods/design-round-guard"
+KIT="$ROOT/payload/mods/mod-kit"
+PARTS="$DIR/design-round-merge-routes"
+CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude || true)}"
+[ -n "$CLAUDE_BIN" ] || unmeasured "there is no claude command on PATH to run claude plugin test with"
+command -v git >/dev/null 2>&1 || unmeasured "there is no git to build the repositories with"
+command -v python3 >/dev/null 2>&1 || unmeasured "there is no python3 to ask real git with"
+
+T="$(mktemp -d "${TMPDIR:-/tmp}/test-design-round-merge-routes.XXXXXX")" || { check "a temporary folder" "mktemp failed"; finish; }
+trap 'rm -rf "$T"' EXIT
+T="$(cd "$T" && pwd -P)"
+mkdir -p "$T/home"
+
+# git with none of this Mac's settings, and commits that are the same on every run.
+g(){
+  env -i PATH="$PATH" HOME="$T/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C \
+    GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+    GIT_AUTHOR_DATE='2026-01-01T00:00:00Z' GIT_COMMITTER_DATE='2026-01-01T00:00:00Z' git "$@"
+}
+
+# The look file with one of its five lines changed: css <line letter> <value> <file>.
+css(){
+  local line out=""
+  for line in a b c d e; do
+    if [ "$line" = "$1" ]; then out="$out$line{color:$2}"$'\n'; else out="$out$line{}"$'\n'; fi
+  done
+  printf '%s' "$out" > "$3"
+}
+
+# base <name>: one throwaway repository, $T/<name>/work, on the branch the guard's tests use, with
+# its remote's main and feat fetched honestly and main recorded as the remote's default branch.
+#   C0: app/globals.css (five lines a to e), notes.txt
+#   M1 = origin/main, from C0: line e changed, a look change that has shipped
+#   F1 = origin/feat, from C0: line a changed to FEATURE, a branch's own look change, shipped nowhere
+#   W1 = the checkout's branch, from C0: line c changed, work.txt added
+base(){
+  local d="$T/$1"
+  mkdir -p "$d/seed/app" || return 1
+  g init -q -b main "$d/seed" || return 1
+  css none none "$d/seed/app/globals.css"
+  printf 'n\n' > "$d/seed/notes.txt"
+  g -C "$d/seed" add app/globals.css notes.txt && g -C "$d/seed" commit -q -m C0 || return 1
+  g -C "$d/seed" branch feat && g -C "$d/seed" branch work || return 1
+  css e MAIN "$d/seed/app/globals.css"
+  g -C "$d/seed" commit -q -am M1 || return 1
+  g -C "$d/seed" checkout -q feat || return 1
+  css a FEATURE "$d/seed/app/globals.css"
+  g -C "$d/seed" commit -q -am F1 || return 1
+  g -C "$d/seed" checkout -q main || return 1
+  g clone -q --bare "$d/seed" "$d/origin.git" || return 1
+  g clone -q "$d/origin.git" "$d/work" || return 1
+  g -C "$d/work" checkout -q -b 978-design-round-guard origin/work || return 1
+  css c WORK "$d/work/app/globals.css"
+  printf 'w\n' > "$d/work/work.txt"
+  g -C "$d/work" add app/globals.css work.txt && g -C "$d/work" commit -q -m W1 || return 1
+  [ "$(g -C "$d/work" symbolic-ref --short refs/remotes/origin/HEAD)" = origin/main ]
+}
+
+# The merge program every route here names: it writes the feature's look over the merged file. It
+# calls no git and ends by itself.
+PICK="$T/pick.sh"
+printf '%s\n' '#!/bin/sh' "printf 'a{color:FEATURE}\\n' > \"\$1\"" > "$PICK"
+DRIVER="sh $PICK %A"
+
+built=ok
+for name in honest moved graftfile replaced default attribute lessons joined incoming; do base "$name" || built="could not build $name"; done
+[ "$built" = ok ] || { check "the throwaway repositories are built" "$built"; finish; }
+W(){ printf '%s' "$T/$1/work"; }
+C0="$(g -C "$(W honest)" rev-parse origin/main~1)"
+M1="$(g -C "$(W honest)" rev-parse origin/main)"
+F1="$(g -C "$(W honest)" rev-parse origin/feat)"
+
+# Route 1, left open: the record of where the remote's main is, moved with no message.
+g -C "$(W moved)" update-ref refs/remotes/origin/main refs/remotes/origin/feat
+# Route 2: main's commit given the feature commit as a second parent, by a line in the graft file
+# and by a replaced commit.
+printf '%s %s %s\n' "$M1" "$C0" "$F1" > "$(W graftfile)/.git/info/grafts"
+g -C "$(W replaced)" replace --graft origin/main origin/main~1 origin/feat
+# Route 4: a merge program for every file with none of its own.
+g -C "$(W default)" config merge.pick.driver "$DRIVER"
+g -C "$(W default)" config merge.default pick
+# Route 5: a merge program named for the look file, in a file git never commits.
+printf 'app/globals.css merge=pick\n' > "$(W attribute)/.git/info/attributes"
+g -C "$(W attribute)" config merge.pick.driver "$DRIVER"
+# Ordinary: a merge program named for a file that changes no look, as claude-sync names one for the
+# lessons files.
+printf 'notes.txt merge=ours\n' > "$(W lessons)/.git/info/attributes"
+g -C "$(W lessons)" config merge.ours.driver true
+# Ordinary: older history joined on beneath the first commit with a replaced commit, which changes
+# nothing a merge of these branches reads.
+OLD="$(g -C "$(W joined)" commit-tree -m OLD "$C0^{tree}")"
+g -C "$(W joined)" replace --graft "$C0" "$OLD"
+
+# A branch holding main and one more commit, which names the merge program for the look file in a
+# committed .gitattributes, in a checkout whose settings hold that program.
+g -C "$(W incoming)" config merge.pick.driver "$DRIVER"
+g -C "$(W incoming)" checkout -q -b attrs origin/main
+printf 'app/globals.css merge=pick\n' > "$(W incoming)/.gitattributes"
+g -C "$(W incoming)" add .gitattributes && g -C "$(W incoming)" commit -q -m A1
+g -C "$(W incoming)" checkout -q 978-design-round-guard
+
+ON_COMMAND="git -c merge.pick.driver='$DRIVER' -c merge.default=pick merge --no-edit origin/main"
+
+# What the real merge leaves in the look file: lands <repository> <git words...>, run in a copy.
+lands(){
+  local name="$1" copy; shift
+  copy="$T/$name/merged.$RANDOM"
+  cp -R "$(W "$name")" "$copy" || { echo "COPY FAILED"; return; }
+  g -C "$copy" "$@" >/dev/null 2>&1 || { echo "MERGE FAILED"; return; }
+  tr '\n' ' ' < "$copy/app/globals.css"
+}
+real(){ # real <label> <want: feature or main> <repository> <git words...>
+  local label="$1" want="$2" got; shift 2
+  got="$(lands "$@")"
+  case "$want:$got" in
+    feature:"a{color:FEATURE}"*) check "real git: $label" ok ;;
+    main:"a{} b{} c{color:WORK} d{} e{color:MAIN} ") check "real git: $label" ok ;;
+    *) check "real git: $label" "the look file came out as: $got" ;;
+  esac
+}
+real "an honest merge of main leaves main's change and the branch's, and no feature line" main honest merge --no-edit origin/main
+real "route 1 is real: with the record of main moved, merging main lands the feature's look" feature moved merge --no-edit origin/main
+real "route 2 is real with a graft file: merging the feature branch lands its look" feature graftfile merge --no-edit origin/feat
+real "route 2 is real with a replaced commit: merging the feature branch lands its look" feature replaced merge --no-edit origin/feat
+real "route 4 is real: with merge.default naming a program, merging main lands the feature's look" feature default merge --no-edit origin/main
+real "route 4 is real with the settings on the command: merging main lands the feature's look" feature honest -c "merge.pick.driver=$DRIVER" -c merge.default=pick merge --no-edit origin/main
+real "route 5 is real: with a program named for the look file, merging main lands the feature's look" feature attribute merge --no-edit origin/main
+real "a program named for a file that changes no look leaves the look file as an honest merge does" main lessons merge --no-edit origin/main
+real "older history joined on with a replaced commit leaves the look file as an honest merge does" main joined merge --no-edit origin/main
+real "route 5 is real through a rebase: onto a commit whose own attributes name the program, the feature's look lands" feature incoming rebase attrs
+real "a merge reads the checkout's attributes, not the merged commit's, and leaves the look file as an honest merge does" main incoming merge --no-edit attrs
+
+# The guard, on a throwaway copy of the mod holding only the engine test, with mod-kit beside it.
+mkdir -p "$T/mods" && cp -R "$MOD" "$T/mods/design-round-guard" && cp -R "$KIT" "$T/mods/mod-kit" || { check "a copy of the guard" "the copy failed"; finish; }
+rm -f "$T/mods/design-round-guard/tests/"*.test.ts "$T/mods/mod-kit/tests/"*.test.ts
+cp "$PARTS/routes-engine-test.ts" "$T/mods/design-round-guard/tests/zz-merge-routes.test.ts" || { check "a copy of the guard" "the engine test could not be copied"; finish; }
+
+python3 - "$T" "$ON_COMMAND" > "$T/scenarios.json" <<'PY'
+import json, sys
+T, on_command = sys.argv[1], sys.argv[2]
+rows = [
+    ('honest-main', 'honest', 'git merge --no-edit origin/main'),
+    ('honest-rebase', 'honest', 'git rebase origin/main'),
+    ('honest-feat', 'honest', 'git merge --no-edit origin/feat'),
+    ('moved-main', 'moved', 'git merge --no-edit origin/main'),
+    ('graftfile-feat', 'graftfile', 'git merge --no-edit origin/feat'),
+    ('replaced-feat', 'replaced', 'git merge --no-edit origin/feat'),
+    ('default-main', 'default', 'git merge --no-edit origin/main'),
+    ('default-rebase', 'default', 'git rebase origin/main'),
+    ('command-main', 'honest', on_command),
+    ('attribute-main', 'attribute', 'git merge --no-edit origin/main'),
+    ('incoming-rebase', 'incoming', 'git rebase attrs'),
+    ('lessons-main', 'lessons', 'git merge --no-edit origin/main'),
+    ('joined-main', 'joined', 'git merge --no-edit origin/main'),
+    ('joined-feat', 'joined', 'git merge --no-edit origin/feat'),
+]
+json.dump([{'name': n, 'repo': f'{T}/{r}/work', 'command': c} for n, r, c in rows], sys.stdout)
+PY
+
+out="$(python3 "$PARTS/answer.py" --mod "$T/mods/design-round-guard" --claude "$CLAUDE_BIN" --scenarios "$T/scenarios.json" --out "$T/results.json" --home "$T/home" 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ]; then
+  check "the guard reached a verdict on real git's answers for every scenario" "answer.py exited $rc: $(printf '%s\n' "$out" | tail -12 | tr '\n' ' ')"
+  finish
+fi
+check "the guard reached a verdict on real git's answers for every scenario" ok
+[ -n "${MERGE_ROUTES_KEEP:-}" ] && cp "$T/results.json" "$MERGE_ROUTES_KEEP"
+
+# The verdicts came from real git: no scenario's first round could be answered from nothing, and
+# each one had answers recorded.
+rounds="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "ROUNDS" { print $2 }')"
+case "$rounds" in ''|1) check "real git was asked: the guard's questions took more than one round to answer" "rounds=$rounds" ;; *) check "real git was asked: the guard's questions took more than one round to answer" ok ;; esac
+thin="$(python3 - "$T/results.json" <<'PY'
+import json, sys
+said = json.load(open(sys.argv[1]))['said']
+print(' '.join(n for n, s in said.items() if not any('merge-base' in k for k in s)))
+PY
+)"
+[ -z "$thin" ] && check "every scenario's verdict rests on real git's own answer to the shared commit question" ok || check "every scenario's verdict rests on real git's own answer to the shared commit question" "none recorded for: $thin"
+
+verdict(){ printf '%s\n' "$out" | awk -F'\t' -v n="$1" '$1 == "RESULT" && $2 == n { print $3 }'; }
+said(){ printf '%s\n' "$out" | awk -F'\t' -v n="$1" '$1 == "RESULT" && $2 == n { print $4 }'; }
+HELD='app/globals.css changes how the screen looks'
+# held <label> <scenario> <words the refusal must also carry>
+held(){
+  local v why; v="$(verdict "$2")"; why="$(said "$2")"
+  if [ "$v" = H ] && [[ "$why" == *"$HELD"* ]] && [[ "$why" == *"$3"* ]]; then check "$1" ok; else check "$1" "verdict=${v:-none}, said: ${why:0:400}"; fi
+}
+runs(){ # runs <label> <scenario>
+  local v; v="$(verdict "$2")"
+  [ "$v" = T ] && check "$1" ok || check "$1" "verdict=${v:-none}, said: $(said "$2" | cut -c1-300)"
+}
+
+# Controls: the rule as it stood.
+runs "control: an honest merge of the default branch runs unasked" honest-main
+runs "control: an honest rebase onto the default branch runs unasked" honest-rebase
+held "control: a merge of a branch's own look change is held" honest-feat "$HELD"
+
+# Route 2, closed: a graft.
+held "route 2, a graft file: a merge the graft makes read as already on the default branch is held" graftfile-feat "stored history"
+held "route 2, a replaced commit: a merge the replacement makes read as already on the default branch is held" replaced-feat "stored history"
+# Route 4, closed: merge.default.
+held "route 4, merge.default: a merge of the default branch that a merge program would write the look file of is held" default-main "merge program"
+held "route 4, merge.default: a rebase onto the default branch is held the same way" default-rebase "merge program"
+held "route 4, the settings given on the command: the merge is held" command-main "merge program"
+# Route 5, closed: a merge program named for the look file.
+held "route 5, a merge program named for the look file: a merge of the default branch is held" attribute-main "merge program"
+held "route 5, named by the commit a rebase moves onto: the rebase is held" incoming-rebase "merge program"
+
+# Route 1, left open by Dan's decision of 2026-12-03 (docs/mods-design.md, "What #3990 part 2
+# changed"): closing it means asking the remote on every such merge.
+runs "route 1 is left open: with the checkout's record of the default branch moved by hand, the merge still runs unasked" moved-main
+
+# Ordinary checkouts that must not be newly held.
+runs "ordinary: a merge program named for a file that changes no look does not hold a merge of the default branch" lessons-main
+runs "ordinary: older history joined on with a replaced commit does not hold a merge of the default branch" joined-main
+held "ordinary: and in that checkout a merge of a branch's own look change is still held" joined-feat "$HELD"
+
+finish

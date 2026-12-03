@@ -191,6 +191,7 @@ import {
   unsureCard,
   unsure,
 } from './rules.ts'
+import { STORED_GIT, givesMergeProgram, stillAsked, stillAskedSaid } from './shipped.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -563,7 +564,7 @@ const guessAt = async ($: EngineInterface, found: string, folder: string | undef
 // it also carries what to do instead where there is something.
 // `unknown`, on a file handed to a program mod-kit's write reader does not know (#3323), is the
 // reader's own words for why it was read as a writer and what to do, which the refusal says.
-type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true }; unknown?: { why: string; remedy: string } }
+type Target = { path?: string; folder?: string; word: string; text?: string; from?: string; run?: string; inScript?: string; tool?: true; removes?: true; quoted?: true; unexpanded?: true; values?: string[]; unread?: string; moved?: true; move?: { said: string; remedy?: string; merge?: true; kept?: string }; unknown?: { why: string; remedy: string } }
 
 // A path without its `.` segments or a trailing slash (`lib/.` and `lib/` are lib), as git lists it.
 const plainPath = (path: string) => path.replace(/\/\.(?=\/|$)/g, '').replace(/(.)\/+$/, '$1')
@@ -635,16 +636,18 @@ const namedApart = async ($: EngineInterface, g: { gitDir?: string; workTree?: s
 
 // #3279 (Dan, 2026-11-19, "Ask only if a look file arrives"): one read only question to git about a
 // move, in the checkout it runs in. Never a command that changes anything: rev-parse, diff
-// --name-status, log --no-walk, rev-list --no-walk, for-each-ref, ls-tree and merge-base only. Why
+// --name-status, log --no-walk, rev-list --no-walk, for-each-ref, ls-tree, merge-base, config read
+// with --get or --get-regexp, and check-attr only. Why
 // not, in words, where git cannot say: it fails, cannot run, runs past its time, or prints more than
 // can be read whole. `at` is where the question is put (GitAt, #3337). Where git fails, `asked` and
 // `stderr` carry the question and git's whole message, for a caller that must tell one failure from
-// another (#3333, picksUnread).
+// another (#3333, picksUnread). `git` is how git is run where that is not by its name alone (#3990,
+// shipped.ts STORED_GIT, which reads only stored history).
 type GitFailed = { why: string; code?: number; asked?: string; stderr?: string }
-const askGit = async ($: EngineInterface, at: GitAt, args: string[]): Promise<{ out: string } | GitFailed> => {
+const askGit = async ($: EngineInterface, at: GitAt, args: string[], git: readonly string[] = ['git']): Promise<{ out: string } | GitFailed> => {
   const said = `git ${args.join(' ')}`
   try {
-    const r = await $.process.run(['git', ...(typeof at === 'string' ? ['-C', at] : at), ...args], { timeoutMs: 5000 })
+    const r = await $.process.run([...git, ...(typeof at === 'string' ? ['-C', at] : at), ...args], { timeoutMs: 5000 })
     if (r.exitCode !== 0) return { why: `${said} exited ${r.exitCode}: ${r.stderr.trim().split('\n')[0] || 'with no message'}`, code: r.exitCode, asked: said, stderr: r.stderr }
     if (r.isStdoutTruncated) return { why: `${said} printed more than could be read whole` }
     return { out: r.stdout }
@@ -674,7 +677,11 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 // about as before, where the checkout's branch cannot be read (a detached head too), it records no
 // default branch, that branch was never fetched, or git fails, shares no commit or prints what
 // cannot be read. A reader or a log that throws stops the whole check, which holds the call.
-const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string): Promise<MovedFile[]> => {
+// #3990: a file about to be left out is still asked about where shipped.ts says so: the checkout
+// reads its history through a graft, a merge program is named for the file, or the command gives
+// merge settings of its own (`given`, shipped.ts givesMergeProgram). `kept` takes each such file
+// with what a refusal says of it, and the guard's log says why it stayed asked about.
+const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: string, commit: string, files: MovedFile[], look: (path: string) => boolean, said: string, given: string | undefined, kept: Map<string, string>): Promise<MovedFile[]> => {
   const looks = files.filter(f => look(`${tree}/${f.rel}`))
   if (!looks.length) return files
   const b = await kitBranch($, asks, { path: tree })
@@ -694,8 +701,12 @@ const beyondDefaultBranch = async ($: EngineInterface, asks: SecondAsk, tree: st
   }
   const { shipped } = beyondDefault(looks, beyond)
   if (!shipped.length) return files
-  await $.ui.log(onDefaultSaid(said, shipped.map(f => f.rel), ref, tip.sha), { to: 'debug' })
-  const skip = new Set(shipped.map(f => f.rel))
+  const asked = await stillAsked((args, stored) => askGit($, tree, [...args], stored ? STORED_GIT : undefined), { commit, tip: tip.sha, shared, files: shipped.map(f => f.rel), said, given })
+  for (const why of new Set(asked.values())) await $.ui.log(stillAskedSaid([...asked].flatMap(([rel, w]) => (w === why ? [rel] : [])), why), { to: 'debug' })
+  for (const [rel, why] of asked) kept.set(rel, why)
+  const skip = new Set(shipped.flatMap(f => (asked.has(f.rel) ? [] : [f.rel])))
+  if (!skip.size) return files
+  await $.ui.log(onDefaultSaid(said, [...skip], ref, tip.sha), { to: 'debug' })
   return files.filter(f => !skip.has(f.rel))
 }
 
@@ -1102,7 +1113,11 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
     // What is on the default branch is skipped only for a move read in the checkout it runs in
     // (#3337): the default branch is mod-kit's reading of the checkout on disk, which is not asked
     // of a repository named apart, so every file such a move brings in is asked about.
-    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said))
+    // #3990: the merge settings the command gives git itself. A word that is an alias stands for
+    // other words, so every word of the command is read for them.
+    const given = givesMergeProgram(c.words, g === gits[i] ? c.words.length - g.args.length - 1 : c.words.length, c.env ?? [])
+    const kept = new Map<string, string>()
+    const got = await moveFiles($, apart?.at ?? tree, move.ask, apart !== undefined ? async (_commit, files) => files : (commit, files) => beyondDefaultBranch($, at.asks, tree, commit, files, look, move.said, given, kept))
     if ('why' in got) {
       held(got.why, got.remedy)
       continue
@@ -1119,7 +1134,7 @@ const movedTargets = async ($: EngineInterface, command: string, at: Where): Pro
       held(`it brings in ${files.length} files that may change the look, more than the ${MOVE_FILES_MAX} the guard reads one by one`)
       continue
     }
-    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said, ...(g.sub === 'merge' ? { merge: true as const } : {}) }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
+    for (const f of files) targets.push({ word: f.rel, path: `${tree}/${f.rel}`, move: { said: move.said, ...(g.sub === 'merge' ? { merge: true as const } : {}), ...(kept.has(f.rel) ? { kept: kept.get(f.rel) as string } : {}) }, ...('removes' in f ? { removes: true as const } : { from: f.from, moved: true as const }) })
   }
   return { targets, restores, ...(misplaced === undefined ? {} : { misplaced }) }
 }
@@ -2799,7 +2814,8 @@ const judged = async ($: EngineInterface, asks: SecondAsk, tool: string, input: 
   // Files changed only in a message's words never wait (#2845), and join the record of a pass.
   if (missing.length && !unread.length && missingPaths.every(p => logicOnly.has(p))) return passing(await withWords({ files: missingFiles, subjects: missing, trees: missingTrees, worded: [] }))
   // A file held because a git move brings it in (#3279) says so: the command itself names no file.
-  const moved = [...new Set(targets.flatMap(t => (t.move && t.path !== undefined && missingPaths.includes(t.path) ? [movedSaid(t.move.said)] : [])))]
+  // One the default branch holds as the merged commit does says why it was asked about all the same (#3990).
+  const moved = [...new Set(targets.flatMap(t => (t.move && t.path !== undefined && missingPaths.includes(t.path) ? [movedSaid(t.move.said), ...(t.move.kept === undefined ? [] : [t.move.kept])] : [])))]
   // A restore held only for what runs before it says how to put the file back in its own call (#3280).
   const how = [...sayHow].flatMap(([p, rel]) => (missingPaths.includes(p) ? [exactRestoreWay(rel)] : []))
   if (missing.length) return { missing: { files: missingFiles, subjects: missing, trees: missingTrees, unread: [...unread, ...moved, ...how] } }

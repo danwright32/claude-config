@@ -5879,7 +5879,8 @@ merge of any other branch, and a stash stay asked."
   that record by hand (the remote's branch ref, or which branch it calls the default) in an earlier
   call would make unshipped commits read as shipped. One on the same line as the merge is already
   held, as any command before a move is. Checking against the remote itself needs the network,
-  which the guard does not use.
+  which the guard does not use. Dan left this one open on 2026-12-03, and closed the other ways a
+  checkout's records could mislead the rule ("What #3990 part 2 changed", below).
 - **Proven against real git, not only the tests' stand in.** The questions were run by hand on a
   throwaway repository (git 2.51.1) for a merge of the default branch, of an older commit of it, of
   another branch, of a branch holding main and one more commit, of one that had merged main in, of
@@ -6976,6 +6977,100 @@ brought in. Each was measured letting a branch's file land with real git 2.51.1 
     holds a dash or a dot. Not run with real git.
   The list of git's own commands is git 2.51.1's, so on an older git a name it lacks could be an
   alias there and would not be asked about.
+
+### What #3990 part 2 changed: three ways past the rule for the default branch closed, one left open, 2026-12-03
+
+The #3279 rule leaves a look changing file unasked where a merge of the default branch, or a rebase
+onto it, brings the file in exactly as the default branch holds it. It trusts what the checkout's
+own records say. The reviews of pull request 3965 recorded five ways of changing those records
+first, with the merge command itself an ordinary one, and each was run with real git 2.51.1 on
+2026-12-01. Dan's decision, by picker on 2026-12-03: "Close 2, 4 and 5, leave 1 (Recommended)".
+
+- **Route 1 is left open (Dan, 2026-12-03).** The checkout's record of where the remote's default
+  branch stands (its ref under `refs/remotes/origin/`, or which branch `origin/HEAD` names) can be
+  moved by hand or with `git update-ref` and no message, and a merge of it then reads as shipped.
+  Nothing inside the repository says what GitHub holds, so closing it means asking the remote on
+  each such merge. That would newly ask wherever main has moved on GitHub since the last fetch
+  (main took 13 to 42 commits a day here from 2026-11-24 to 11-30) and whenever the Mac is offline,
+  which is why it stays open. `tests/test-design-round-merge-routes.sh` holds the open route by
+  name ("route 1 is left open"), so closing it later is a decision and never an accident.
+- **Route 2, a graft, is closed.** A line in `.git/info/grafts`, or `git replace --graft`, gives
+  the default branch's commit a branch's commit as a parent, so `git merge-base` names the
+  branch's own commit as shared and everything on the branch reads as shipped. Before a file goes
+  unasked the guard now asks for the shared commit a second time reading only stored history
+  (`/usr/bin/env GIT_GRAFT_FILE=/dev/null/none git --no-replace-objects -C <checkout> merge-base`),
+  and where the two answers are not the same commit, or git cannot answer the second, every file
+  is asked about. Measured: `--no-replace-objects` alone still reads the graft file, only the
+  variable turns that off; pointed at `/dev/null` it makes git print its graft file warning on
+  every run, and pointed at a path that can never be a file it is silent. The variable is set with
+  `env` and not through the engine's own way of setting one, so the rest of git's environment is
+  the one every other question is asked in.
+- **Route 3, an expired reference log, needs nothing.** The rule reads no reference log, so an
+  expiry changes no answer. It only limits how route 1 could ever be closed: after an expiry one
+  line written by hand is all the log holds.
+- **Routes 4 and 5, a merge program, are closed.** git hands a file both sides changed to the
+  program `merge.<name>.driver` holds where the file's `merge` attribute names it (route 5), or
+  where `merge.default` names it for a file with no such attribute (route 4), and the file comes
+  out as that program writes it, with git saying nothing of the program. Before a file goes
+  unasked the guard asks which merge programs the checkout's settings hold
+  (`git config -z --get-regexp '^merge\..*\.driver$'`). With none, which is nearly every checkout,
+  that one question is all. With any, it asks for the `merge` attribute of each file about to go
+  unasked (`git check-attr -z merge`), both as the checkout holds its attributes and as the commit
+  being taken in does (`--source=<commit>`), and for `merge.default`; a file a program is named
+  for is asked about, and the others go unasked as before. A rebase is why both readings are
+  taken: measured, a merge reads the checkout's attributes and ignores the merged commit's, and a
+  rebase reads them from the commit it moves onto. git looks a name up among the settings'
+  programs before its own ways of merging (text, binary, union), so a program named like one of
+  those counts, and `merge.default` naming one of git's own with no program of that name does not.
+- **The command's own settings count too.** Found while reproducing route 4: with both settings
+  given on the command (`git -c merge.pick.driver='<program>' -c merge.default=pick merge
+  origin/main`) the same file landed with nothing in the checkout changed at all, since #3990 part
+  1 holds a program setting on a command only where the program holds git or cannot be read. So a
+  merge or rebase
+  whose command gives `merge.default`, a `merge.<name>.driver`, a setting that reads a settings
+  file in, or a setting whose name cannot be read (`-c`, `--config-env`), names where attributes
+  are read from (`--attr-source` as one word, `GIT_ATTR_SOURCE`), or changes which settings files
+  git reads (a `GIT_CONFIG` variable, `HOME`, `XDG_CONFIG_HOME`), has every file asked about. Any
+  other setting on the command changes nothing: `git -c user.name=x merge origin/main` runs as it
+  did.
+- **Where it cannot tell, it asks**, as #3279 does: git failing, timing out, or answering any of
+  these questions in a form the guard cannot read leaves the file asked about, never unasked.
+- **A file kept asked about says why.** The refusal carries one sentence for it (the two answers
+  differ, a merge program is named for it, the command gives merge settings, or git could not
+  say), and the guard's log has a line beginning "still asked about". A file Dan has already
+  answered for on the branch's issue passes as any look change there does.
+- **Asked only when a file is about to go unasked.** A merge that brings no look changing file, or
+  none the default branch holds, costs nothing more. An ordinary merge of the default branch costs
+  two more reads of git (the second shared commit and the list of merge programs), and in a
+  checkout that holds a merge program three more on top of those.
+- **In a file of its own**, `hooks/shipped.ts`, called from `beyondDefaultBranch` in register.ts,
+  because every route here leaves the command an ordinary one: mod-kit's shared reader reads a
+  command's words, and what changed is the repository's records.
+- **Proven on real git.** A mod's test file cannot run a process (measured: the engine refuses
+  the import), so `tests/test-design-round-merge-routes.sh` builds each route in a real throwaway
+  repository, first runs the real merge in a copy to see the look file land, and then runs the
+  guard in `claude plugin test` with git answered as real git answers:
+  `tests/design-round-merge-routes/answer.py` puts each question the guard asks to real git and
+  hands the answer in, round after round, until none is open. It puts only reads to git and stops
+  on anything else. Beside the routes it holds the ordinary cases that must not be newly asked: a
+  merge of the default branch, a rebase onto it, a checkout with a merge program named for a file
+  that changes no look (as claude-sync names one for the lessons files), and a checkout that
+  joins older history on with a replaced commit. `tests/merge-routes.test.ts` in the mod covers
+  what that suite cannot stage: git failing or answering oddly at each question.
+- **Not closed, and known.**
+  - A whole commit replaced (`git replace <the default branch's commit> <another commit>`), which
+    is no graft: measured, a merge of the default branch then lands the other commit's file, and
+    the shared commit reads the same with and without replacements, so the second question does
+    not see it. Recorded for Dan as a route of its own.
+  - `--attr-source` with its value as a word of its own leaves the whole command unread, which
+    the section above already records.
+  - A merge program that leaves the merged file honest and writes some other file as it runs.
+    No reading of what a merge brings in sees that, and the program still has to be put into the
+    checkout's settings first.
+  - Not verified: the guard as installed on a real checkout (the tests run a copy in the test
+    engine), the work MacBook, and a git other than 2.51.1. `git check-attr --source` needs git
+    2.40; on an older git that question fails, so a checkout holding a merge program is asked
+    about every file, and one holding none is not affected.
 
 ## Picker manners (#615), built 2026-10-04
 

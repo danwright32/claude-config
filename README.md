@@ -11912,7 +11912,15 @@ never a name the command gives, and a file is skipped only where the commit bein
 exactly as the newest commit it shares with that branch does (`git merge-base`, then
 `git diff --name-status` between the two), so a merge of another branch, or of a local main that is
 ahead of the remote's, is still asked about everything it holds beyond the default branch, and each
-skip is written to the guard's log; a cherry-pick, a revert, a switch, a checkout, a hard reset and
+skip is written to the guard's log; since #3990 part 2 (Dan, 2026-12-03, "Close 2, 4 and 5, leave
+1") such a file is asked about all the same where the checkout reads its history through a graft
+or a replaced commit's parents (the shared commit is asked for again reading only stored history,
+and the two must match), where a merge program is named for the file (`merge.<name>.driver`, by
+the file's `merge` attribute or by `merge.default`), or where the command gives merge settings of
+its own, and the refusal says which; a checkout whose record of where the default branch stands
+was moved by hand is not detected, which Dan left open that day because closing it means asking
+the remote on every such merge (docs/mods-design.md, "What #3990 part 2 changed"); a cherry-pick,
+a revert, a switch, a checkout, a hard reset and
 a stash are asked as before whatever commit they name, and so is a merge where the checkout records
 no default branch, never fetched it, stands on a detached head, or git cannot answer (a merge held
 on a detached head is told to run on a throwaway named branch, `git switch -c <name>`, where the

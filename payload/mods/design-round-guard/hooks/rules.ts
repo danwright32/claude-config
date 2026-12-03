@@ -5506,7 +5506,7 @@ const runsAddress = (key: string, value: string | undefined): string | undefined
 const IPV6_IN_BRACKETS = /\[[0-9a-f:.]+(?:%[\w.-]+)?\]/gi
 
 // A setting's name as the two lists above hold it.
-const settingShape = (key: string): string => {
+export const settingShape = (key: string): string => {
   const parts = key.toLowerCase().split('.')
   return parts.length > 2 ? `${parts[0]}.*.${parts[parts.length - 1]}` : parts.join('.')
 }
@@ -5517,7 +5517,7 @@ export const namesProgram = (key: string): boolean => PROGRAM_SECTIONS.has(key.t
 // The `-c` and `--config-env` settings among a git command's first `lead` words: the option, the
 // setting's name, and what follows the name's `=` (`rest`: the value for `-c`, a variable's name
 // for `--config-env`), which is undefined where the setting holds no `=`.
-const settingsGiven = (words: readonly string[], lead: number): { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] => {
+export const settingsGiven = (words: readonly string[], lead: number): { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] => {
   const out: { option: '-c' | '--config-env'; key: string; rest: string | undefined }[] = []
   for (let i = 1; i < lead; i++) {
     const w = words[i] as string
