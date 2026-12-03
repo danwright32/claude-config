@@ -6,7 +6,7 @@ shown the review's findings: the typed helper key's folder, the secret those rec
 a review's read keys file, and the functions that write or reach them (claude-config#1700, #1719).
 It used to refuse every command whose text merely NAMED one of them, so an edit to its own suite
 that wrote the name into a test, and a read only `gh pr diff | grep`, were refused like a forgery
-(claude-config#2050). This is the judgement between the two, asked only once the gate has seen a
+(claude-config#2050). This is the judgment between the two, asked only once the gate has seen a
 name in the command.
 
   stdin: the command, as typed (newlines kept)
