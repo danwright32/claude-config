@@ -7013,8 +7013,10 @@ first, with the merge command itself an ordinary one, and each was run with real
   where `merge.default` names it for a file with no such attribute (route 4), and the file comes
   out as that program writes it, with git saying nothing of the program. Before a file goes
   unasked the guard asks which merge programs the checkout's settings hold
-  (`git config -z --get-regexp '^merge\..*\.driver$'`). With none, which is nearly every checkout,
-  that one question is all. With any, it asks for the `merge` attribute of each file about to go
+  (`git config -z --get-regexp '^merge\..*\.driver$'`). With none, that one question is all. A
+  checkout of this repository that claude-sync has set up holds one (`merge.ours.driver`), so there
+  the questions below are asked on each such merge. With any, it asks for the `merge` attribute of
+  each file about to go
   unasked (`git check-attr -z merge`), both as the checkout holds its attributes and as the commit
   being taken in does (`--source=<commit>`), and for `merge.default`; a file a program is named
   for is asked about, and the others go unasked as before. A rebase is why both readings are
