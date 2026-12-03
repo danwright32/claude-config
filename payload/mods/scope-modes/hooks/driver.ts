@@ -589,7 +589,7 @@ export const SLEEP_START = 'Sleep mode is on: start the night\'s work toward you
 
 /**
  * Why a start message was not delivered, as one of three things (#2062, L11): auto mode's check
- * refused it, it gave no verdict on it (it could not judge it, which is not a judgement that it is
+ * refused it, it gave no verdict on it (it could not judge it, which is not a judgment that it is
  * unsafe), or the send failed for any other reason (a hook, a session gone, a throw). Read from the
  * reason's words, as Claude Code 2.1.316 writes them: "Auto mode classifier gave no verdict for",
  * "was not reviewed", "classifier unavailable", "transcript too long" for no verdict, and "Auto mode
