@@ -529,7 +529,7 @@ export type ModKitGit = { sub: string | undefined; args: string[]; dir: string |
 
 /** The goal a session's transcript says is set now, as `goal` reads it. */
 export type ModKitGoal = { state: 'set'; condition: string } | { state: 'none'; met?: ModKitGoalMet } | { state: 'unreadable'; why: string }
-/** The judgement that cleared a session's newest goal as met (#1563), as `goal` reads it. */
+/** The judgment that cleared a session's newest goal as met (#1563), as `goal` reads it. */
 export type ModKitGoalMet = { condition: string; reason: string; id: string }
 
 /**
