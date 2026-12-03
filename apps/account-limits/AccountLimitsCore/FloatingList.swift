@@ -356,6 +356,8 @@ public protocol ListWindowSurface: AnyObject {
   var onDragged: (() -> Void)? { get set }
   /// Called when the press that could drag the list is let go.
   var onDragEnded: (() -> Void)? { get set }
+  /// Called for everything the person does to the list: a press, a drag, a scroll or a key.
+  var onInteracted: (() -> Void)? { get set }
 }
 
 /// The menu bar item, as the driver uses it.
@@ -394,6 +396,9 @@ public final class ListWindowDriver {
   private var saved: ListWindowState
   private var refused: ListWindowState?
   private var syncing = false
+  /// Called for everything the person does to the menu bar item or the list: a press on the item,
+  /// the pin, and whatever the list's window reports.
+  public var onInteracted: (() -> Void)?
 
   public init(state: ListWindowState, list: any ListWindowSurface, item: any MenuBarItemSurface, world: World) {
     self.state = state
@@ -403,9 +408,11 @@ public final class ListWindowDriver {
     saved = state
     list.onDragged = { [weak self] in self?.listDragged() }
     list.onDragEnded = { [weak self] in self?.sync() }
+    list.onInteracted = { [weak self] in self?.onInteracted?() }
   }
 
   public func itemPressed() {
+    onInteracted?()
     let sight = list.sight
     let move = itemPressMove(listOpen: state.open, sight: sight)
     state = reduce(state, .itemPressed(sight))
@@ -420,6 +427,7 @@ public final class ListWindowDriver {
   }
 
   public func pinPressed() {
+    onInteracted?()
     state = reduce(state, .pinPressed)
     sync()
   }
@@ -507,12 +515,25 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
 
   public var onDragged: (() -> Void)?
   public var onDragEnded: (() -> Void)?
+  public var onInteracted: (() -> Void)?
   /// Where the mouse is on the screen. A drag follows this and not an event's place in the window,
   /// which is measured from where the window was when the event was made and lags a moving window.
   public var mouseOnScreen: () -> CGPoint = { NSEvent.mouseLocation }
   /// Where the mouse and the window's top left corner were when the press that may drag the list
   /// began. The top left corner is the list's place, and the list grows from its lower edge.
   private var grip: (mouse: CGPoint, topLeft: CGPoint)?
+
+  /// Whether an event of this kind is the person doing something to the list: a press, a drag, a
+  /// scroll or a key. The mouse passing over the list is not.
+  public static func isInteraction(_ type: NSEvent.EventType) -> Bool {
+    switch type {
+    case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+         .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp:
+      true
+    default:
+      false
+    }
+  }
 
   /// Whether a mouse event is over the pin's box.
   public func isOnPin(_ locationInWindow: CGPoint) -> Bool {
@@ -531,6 +552,7 @@ public final class FloatingListPanel: NSPanel, ListWindowSurface {
   // views: a window that is never the key window gives its views a first click only if they ask
   // for it. A press that began on one of them never drags the list.
   public override func sendEvent(_ event: NSEvent) {
+    if Self.isInteraction(event.type) { onInteracted?() }
     switch event.type {
     case .leftMouseDown where control(at: event.locationInWindow) != nil:
       pressed = control(at: event.locationInWindow)

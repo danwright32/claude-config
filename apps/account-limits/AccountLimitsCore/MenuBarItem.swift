@@ -49,6 +49,25 @@ public enum MenuBarItemLook {
   public static func isDarkBar(_ appearance: NSAppearance) -> Bool {
     appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
   }
+
+  /// The dot the item wears while another account can be used, in the picture's top right corner,
+  /// clear of the gauges.
+  public static let dot = CGRect(x: 29, y: 0, width: 5, height: 5)
+
+  /// The dot's green: the green of the theme that matches the menu bar.
+  public static func dotColor(onDarkBar: Bool) -> RGBA {
+    Palette.of(onDarkBar ? .dark : .light).green
+  }
+}
+
+public enum MenuBarItemWords {
+  public static let name = "Claude limits"
+
+  /// The item as a screen reader says it: its name, and while it wears the dot the alert's title,
+  /// which is the notification's.
+  public static func spoken(alert: String?) -> String {
+    alert.map { "\(name), \($0)" } ?? name
+  }
 }
 
 /// What the menu bar item's picture holds.
@@ -56,10 +75,14 @@ public struct MenuBarItemPicture: Equatable, Sendable {
   public let fractions: [Double]
   /// Whether the gauges sit in the box.
   public let pressed: Bool
+  /// Whether the picture wears the dot. Never true of a pressed picture, whatever was asked for.
+  public let marked: Bool
 
-  public init(fractions: [Double], pressed: Bool) {
+  public init(fractions: [Double], pressed: Bool, marked: Bool) {
     self.fractions = fractions
     self.pressed = pressed
+    // The dot never shows while the list is open, so it is never worn with the box.
+    self.marked = marked && !pressed
   }
 
   /// Draws the picture with its top left corner at the context's origin and y running down.
@@ -91,6 +114,11 @@ public struct MenuBarItemPicture: Equatable, Sendable {
       context.restoreGState()
       top += tall + MenuBarItemLook.gaugeGap
     }
+    if marked {
+      let green = MenuBarItemLook.dotColor(onDarkBar: onDarkBar)
+      context.setFillColor(CGColor(srgbRed: green.red, green: green.green, blue: green.blue, alpha: green.alpha))
+      context.fillEllipse(in: MenuBarItemLook.dot)
+    }
   }
 }
 
@@ -110,37 +138,60 @@ public func menuBarImage(_ picture: MenuBarItemPicture) -> NSImage {
 @MainActor
 public protocol MenuBarButtonSurface: AnyObject {
   var image: NSImage? { get set }
+  /// What a screen reader says of the button.
+  func setAccessibilityLabel(_ accessibilityLabel: String?)
 }
 
 extension NSStatusBarButton: MenuBarButtonSurface {}
 
 /// Keeps the menu bar item's picture on its button: the gauges, in the box while the item looks
-/// pressed. The box is part of the app's own picture, so nothing is asked of macOS for it. The
-/// button has a picture from the moment the painter is made, so the item is never without a width.
+/// pressed, and with the dot while another account can be used and the item is at rest. The box and
+/// the dot are part of the app's own picture, so nothing is asked of macOS for them. The button has
+/// a picture and a spoken name from the moment the painter is made, so the item is never without a
+/// width.
 @MainActor
 public final class MenuBarItemPainter: MenuBarItemSurface {
   private let button: any MenuBarButtonSurface
   /// The picture on the button now.
   public private(set) var shown: MenuBarItemPicture
+  /// What a screen reader says of the button now.
+  public private(set) var spoken: String
+  /// The title of the alert that another account can be used, while that alert is up.
+  private var alert: String?
 
   public var looksPressed: Bool { shown.pressed }
 
   public init(button: any MenuBarButtonSurface) {
     self.button = button
-    shown = MenuBarItemPicture(fractions: menuBarFractions([]), pressed: false)
+    shown = MenuBarItemPicture(fractions: menuBarFractions([]), pressed: false, marked: false)
+    spoken = MenuBarItemWords.spoken(alert: nil)
     button.image = menuBarImage(shown)
+    button.setAccessibilityLabel(spoken)
   }
 
   public func show(fractions: [Double]) {
-    put(MenuBarItemPicture(fractions: fractions, pressed: shown.pressed))
+    put(fractions: fractions, pressed: shown.pressed)
   }
 
   public func setPressed(_ pressed: Bool) {
-    put(MenuBarItemPicture(fractions: shown.fractions, pressed: pressed))
+    put(fractions: shown.fractions, pressed: pressed)
   }
 
-  /// The button is handed a new picture only when what it holds changed.
-  private func put(_ picture: MenuBarItemPicture) {
+  /// Puts the alert up with this title, or takes it down with nil.
+  public func setAlert(_ title: String?) {
+    alert = title
+    put(fractions: shown.fractions, pressed: shown.pressed)
+  }
+
+  /// The button is handed a new picture, and new words to say, only when what it holds changed.
+  private func put(fractions: [Double], pressed: Bool) {
+    let picture = MenuBarItemPicture(fractions: fractions, pressed: pressed, marked: alert != nil)
+    // The alert is said only while its dot shows.
+    let words = MenuBarItemWords.spoken(alert: picture.marked ? alert : nil)
+    if words != spoken {
+      spoken = words
+      button.setAccessibilityLabel(words)
+    }
     guard picture != shown else { return }
     shown = picture
     button.image = menuBarImage(picture)

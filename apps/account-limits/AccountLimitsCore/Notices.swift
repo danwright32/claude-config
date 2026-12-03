@@ -16,6 +16,9 @@ public enum NoticeProblem: Hashable, Sendable {
   case reader
   /// Lookups have stopped themselves.
   case lookupsStopped
+  /// Nothing to fix: the account in use is at a limit and another account can be used. It is told
+  /// once each time that alert comes up, and taken back when the alert ends.
+  case usable
 
   static let signInPrefix = "signin:"
 
@@ -26,6 +29,7 @@ public enum NoticeProblem: Hashable, Sendable {
     case .notLive(let account): "notlive:\(account)"
     case .reader: "reader"
     case .lookupsStopped: "lookups"
+    case .usable: "usable"
     }
   }
 }
@@ -50,6 +54,15 @@ public enum NoticeWords {
   public static func notUpdatedTitle(since: String) -> String { "Limits have not updated since \(since)" }
   public static func lookupsStoppedTitle(at: String) -> String { "Lookups stopped at \(at)" }
   public static let lookupsStoppedBody = "One read could not be shown to have sent no message, so none run now. Ask a Claude Code session to check the lookups."
+  public static func usableTitle(_ name: String) -> String { "\(name) can be used" }
+  public static func usableBody(inUse: String, limit: String, name: String) -> String {
+    "\(inUse) is at its \(limit) limit. Switch to \(name) to keep going."
+  }
+  /// Said in place of "can be used" when the named account's figures are old.
+  public static func usableOldTitle(_ name: String) -> String { "\(name) should be usable" }
+  public static func usableOldBody(inUse: String, limit: String, name: String, lastRead: String) -> String {
+    "\(inUse) is at its \(limit) limit. \(name)'s figures were last read at \(lastRead), so check them after you switch."
+  }
 }
 
 /// This Mac's reader, judged by its own runs and never by how old the board is.
@@ -99,16 +112,19 @@ public struct NoticeFacts: Equatable, Sendable {
   /// accounts of the first board are never taken for new ones.
   public var accounts: [AccountFact]?
   public var lookups: LookupsFact?
+  /// The whole board as it is now, hidden accounts included. Nil until a board has been read.
+  public var board: Board?
   /// The accounts hidden on this Mac, by key. No notification is about one of them, even while it
   /// is the account in use and so shown.
   public var hidden: Set<String>
 
-  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil, hidden: Set<String>) {
+  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil, board: Board? = nil, hidden: Set<String>) {
     self.now = now
     self.awakeMs = awakeMs
     self.reader = reader
     self.accounts = accounts
     self.lookups = lookups
+    self.board = board
     self.hidden = hidden
   }
 }
@@ -123,13 +139,17 @@ public struct NoticeRecord: Codable, Equatable, Sendable {
   /// The accounts that are not new: those of the first sight, and each one since as it was first
   /// seen, which is when it is told if it is not live. Nil until accounts were first known.
   public var knownAccounts: Set<String>?
+  /// The alert that another account can be used, while it is up or was ended by the person. A file
+  /// written before the app had that alert holds none, and reads as no alert.
+  public var usable: UsableKept?
 
   public static let version = 1
 
-  public init(sent: Set<String> = [], knownAccounts: Set<String>? = nil) {
+  public init(sent: Set<String> = [], knownAccounts: Set<String>? = nil, usable: UsableKept? = nil) {
     v = Self.version
     self.sent = sent
     self.knownAccounts = knownAccounts
+    self.usable = usable
   }
 
   public enum Load: Equatable, Sendable {
@@ -192,6 +212,10 @@ public struct NoticeMemory: Equatable, Sendable {
 public struct NoticeDecision: Equatable, Sendable {
   public let memory: NoticeMemory
   public let send: [Notice]
+  /// The alert that another account can be used, while it is up. Nil also when no board is known.
+  public let usable: UsableAlert?
+  /// Notices shown earlier that are to be taken back.
+  public let withdraw: [NoticeProblem]
 }
 
 /// The reader must have failed for longer than this, awake, before its notification.
@@ -258,11 +282,27 @@ public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: Ti
   case .stopped(let at)?:
     tell(.lookupsStopped, title: NoticeWords.lookupsStoppedTitle(at: when.time(at)), body: NoticeWords.lookupsStoppedBody)
   }
-  return NoticeDecision(memory: memory, send: send)
+
+  // The alert that another account can be used is in `sent` exactly while it is up and was told, so
+  // it is told once each time it comes up, and taken back when it is up no longer.
+  var usable: UsableAlert?
+  var withdraw: [NoticeProblem] = []
+  if let board = facts.board {
+    let decided = decideUsableAlert(board: board, hidden: facts.hidden, now: facts.now, zone: zone, remembered: memory.kept.usable)
+    memory.kept.usable = decided.remembered
+    usable = decided.alert
+    if let alert = decided.alert {
+      tell(.usable, title: alert.title, body: alert.body)
+    } else if memory.kept.sent.remove(NoticeProblem.usable.id) != nil {
+      withdraw.append(.usable)
+    }
+  }
+  return NoticeDecision(memory: memory, send: send, usable: usable, withdraw: withdraw)
 }
 
 /// The facts the app has today. Nothing yet says whether an account is live or whether lookups have
-/// stopped (#3983), so those two are left unknown.
+/// stopped (#3983), so those two are left unknown. The board is the entry of the last board read
+/// whose time has come, which is the one the list draws.
 public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64, hidden: Set<String>) -> NoticeFacts {
   let reader: ReaderHealth?
   if let failure = readerFailure(state) {
@@ -270,5 +310,5 @@ public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64, hidden: S
   } else {
     reader = state.lastRun == nil ? nil : .working
   }
-  return NoticeFacts(now: now, awakeMs: awakeMs, reader: reader, hidden: hidden)
+  return NoticeFacts(now: now, awakeMs: awakeMs, reader: reader, board: state.board.flatMap { currentBoard($0, now: now) }, hidden: hidden)
 }

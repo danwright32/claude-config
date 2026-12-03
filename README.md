@@ -10529,6 +10529,14 @@ the app's tests both read it, and `tests/test-account-limits-board.sh` fails whe
 the helper answers now. After changing either, write it again with
 `node tools/account-limits-board.ts shown-cases payload/mods/account-room/tests/shown-cases.ts`.
 
+While the account in use on a Mac has a limit at 100% and another account shown in the list can be
+used, the menu bar item carries a green dot in its top right corner and the app sends one
+notification naming that account (#4191). It ends when the account in use changes or has room
+again, or on any press on the item, the list, its pin, its Settings button or the notification, and
+an alert Dan ended stays away until one of the first two happens; what is remembered is kept in
+`notices.json` with the other notices. Whether a notification stays on screen until dismissed is
+the person's choice, never the app's: System Settings, Notifications, AccountLimits, Persistent.
+
 A change to a mod that is already named does reach running interactive sessions (a headless one
 never reloads by default, #2514 above): each one reloads the mod's code, at once when idle and at
 the end of its turn when busy. When one delivery changes mod-kit and

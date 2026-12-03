@@ -199,7 +199,7 @@ import Testing
   @MainActor
   @Test func theFirstGaugeIsTheTopOne() throws {
     let dark = try #require(DesignBar.dark.appearance)
-    let picture = try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: [1, 0, 0], pressed: false)), in: dark)
+    let picture = try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: [1, 0, 0], pressed: false, marked: false)), in: dark)
     try #require(picture.height == 20 * Picture.scale, "the picture is \(picture.height) pixels tall")
     let across = picture.width / 2
     // The gauges are three points tall, two apart, and start three and a half points down.
@@ -214,7 +214,7 @@ import Testing
     let button = FakeButton()
     let painter = MenuBarItemPainter(button: button)
     #expect(try #require(button.image).size == CGSize(width: 34, height: 20))
-    #expect(painter.shown == MenuBarItemPicture(fractions: [0, 0, 0], pressed: false))
+    #expect(painter.shown == MenuBarItemPicture(fractions: [0, 0, 0], pressed: false, marked: false))
     #expect(!painter.looksPressed)
   }
 
@@ -232,7 +232,7 @@ import Testing
     painter.setPressed(true)
     painter.show(fractions: [1, 0.17, 0])
     #expect(button.handed == 3)
-    #expect(painter.shown == MenuBarItemPicture(fractions: [1, 0.17, 0], pressed: true))
+    #expect(painter.shown == MenuBarItemPicture(fractions: [1, 0.17, 0], pressed: true, marked: false))
     painter.show(fractions: [1, 0.18, 0])
     #expect(button.handed == 4)
     #expect(painter.looksPressed, "new figures took the item out of its box")
@@ -242,7 +242,7 @@ import Testing
   @MainActor
   @Test func aFigureOutsideItsRangeIsDrawnInsideTheGauge() throws {
     let dark = try #require(DesignBar.dark.appearance)
-    func drawn(_ fractions: [Double]) throws -> Picture { try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: fractions, pressed: false)), in: dark) }
+    func drawn(_ fractions: [Double]) throws -> Picture { try Picture.draw(menuBarImage(MenuBarItemPicture(fractions: fractions, pressed: false, marked: false)), in: dark) }
     #expect(try drawn([7, -3, .nan]).pixelsDiffering(from: try drawn([1, 0, 0])) == 0)
   }
 }
