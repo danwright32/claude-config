@@ -23,7 +23,7 @@ const kit: { name: string; register: Register } = {
   },
 }
 const CASES: [string, Record<string, unknown>, string][] = [
-  ['a call its tool.call hook answers', { tool: 'mcp__scope-modes__switch_to_build', change: 'fix the header' }, 'Blocked: scope modes could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'],
+  ['a call its tool.call hook answers', { tool: 'mcp__scope-modes__switch_to_build', change: 'fix the header' }, 'Blocked: scope modes could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.'],
 ]
 
 for (const [what, call, words] of CASES)
@@ -51,6 +51,6 @@ test("#3655, #1495: a TaskStop whose hook throws is let through, and an edit who
   expect(stop.deny).toBeUndefined()
   expect(ran).toEqual(['TaskStop'])
   const edit = await $.tool.call({ tool: 'Edit', file_path: '/repo/app.ts', old_string: 'a', new_string: 'b', tool_use_id: 't2' } as never)
-  expect(edit.deny).toBe('Blocked: scope modes could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.')
+  expect(edit.deny).toBe('Blocked: scope modes could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.')
   expect(ran).toEqual(['TaskStop'])
 })
