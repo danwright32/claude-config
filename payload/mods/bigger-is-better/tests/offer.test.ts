@@ -1011,7 +1011,7 @@ const cutNext = (called: boolean, settled?: unknown, kind = 'error') => {
 }
 const DEPLOY = { tool: 'AskUserQuestion', tool_use_id: 'q1', questions: [{ question: 'Deploy now?', header: 'Deploy', options: [{ label: 'Yes', description: 'a' }, { label: 'No', description: 'b' }], multiSelect: false }] }
 const CUT_REFUSAL =
-  'Blocked: the bigger is better guard could not check this call (it failed), so the call was refused and did not run. This is not a judgement of what the call does: send the same call again. If it keeps happening, tell Dan.'
+  'Blocked: the bigger is better guard could not check this call (it failed), so the call was refused and did not run. This is not a judgment of what the call does: send the same call again. If it keeps happening, tell Dan.'
 // The offer as the store holds it while it waits, the call that asks about it, and what the dialog answers.
 const PENDING = { v: 1, id: 'o1', state: 'pending', at: AT, session: 's1', headless: false, agent: null, offer: TWO }
 const OWN_CALL = { tool: 'AskUserQuestion', tool_use_id: 'q1', ...askInput('o1', pickerOf(two())) }
