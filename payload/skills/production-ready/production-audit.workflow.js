@@ -306,7 +306,7 @@ Consumer messaging is judged for the BUSINESS, not the repo: much consumer email
 - financialProduct, healthData, mayReachChildren (anyone under 13), sellsSubscriptions, acceptsUserUploads: what the product does, from the code and its copy.${focusLine}
 Then, from this domain list, return 'applicableDomains' (the keys that genuinely apply) and 'naReasons' (one short reason per key you excluded):
 ${domainList}
-Ground every judgement in files you actually read.`,
+Ground every judgment in files you actually read.`,
   { schema: PROFILE_SCHEMA, label: 'profile', phase: 'Profile' },
 )
 
