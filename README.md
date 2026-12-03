@@ -14023,6 +14023,15 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
+Since #4180 the main session puts a job it hands to an agent under his pick before sending it.
+`mcp__bigger-is-better__dispatch` records, for the issue a builder will work on, the offer Dan
+picked a version on, or an exemption, and the mod draws the line he sees. The builder, whose
+worktree branch names no issue, makes one call first: the claim tool with the issue's number,
+which gives its branch a pass only under a dispatch its own main session recorded. With none it
+is told to stop and hand back both versions to the main session, and a subagent can put a pass
+on record no other way. A reviewer's throwaway branch is not judged, and is logged `not-judged`
+once a session: its shape is one constant in `hooks/agents.ts`, which the orchestrate skill's
+suite reads its brief against. Dispatch records `KEEP_DAYS` days old go at a session start.
 The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
 cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
@@ -14035,7 +14044,7 @@ a real shell and checks where the writes land.
 
 </td><td>
 
-#4178, #4179
+#4178, #4179, #4180
 
 </td></tr>
 </tbody>

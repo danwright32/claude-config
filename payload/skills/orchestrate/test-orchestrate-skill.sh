@@ -280,6 +280,27 @@ check "#3932 a reviewer's worktree goes on a throwaway named branch, never a det
 check "#3932 the rule gives its reason: the guard holds a test merge of main on a detached head" "$(holds "$briefs" 'The design round guard holds a test merge of main (`git merge --no-ff --no-commit origin/main`) on a detached head' 'section 3 gives no reason for the named branch')"
 check "#3932 the rule says the same merge goes through on a named branch" "$(holds "$briefs" 'lets the same merge through on a named branch' 'section 3 does not say the merge goes through on a named branch')"
 
+# claude-config#4180: a dispatched agent cannot ask Dan which of two versions to build, so an item
+# that builds something goes out twice, the builder's brief names the version he picked, and the
+# builder claims under the dispatch the session recorded before it changes anything.
+twice="$(section "### An item that builds something is dispatched twice")"
+check "#4180 the first dispatch hands back both versions, each with its size, risk and ceiling" "$(holds "$twice" 'hand back both versions of the job, the one asked for and the deeper one, each with its size, its risk and its ceiling' 'no first dispatch that hands back both versions')"
+check "#4180 the first dispatch builds nothing" "$(holds "$twice" 'It builds nothing' 'the first dispatch is not said to build nothing')"
+check "#4180 the build waits for the pick" "$(holds "$twice" "after Dan's pick" 'the second dispatch is not said to follow his pick')"
+check "#4180 the session records the dispatch before it sends the builder" "$(holds "$twice" 'Before sending the builder, record the dispatch with `mcp__bigger-is-better__dispatch`' 'no dispatch recorded before the builder is sent')"
+check "#4180 the skill says what nobody at the prompt means, in the bigger is better skill's words" "$(holds "$twice" '"Build as asked, save the offer"' 'the two step dispatch does not say what happens with nobody at the prompt')"
+check "#4180 with nobody at the prompt the item is dispatched once" "$(holds "$twice" 'is dispatched once, to build the version asked for' 'nobody at the prompt is not said to mean one dispatch')"
+check "#4180 the skill names the rule an agent works under, in the bigger is better skill's words" "$(holds "$twice" '"Agents propose, you pick"' 'the agents case is not named')"
+check "#4180 a brief has a named part for the picked version" "$(holds "$briefs" '8. For a `build` item only: the picked version, under the heading `PICKED VERSION`' 'section 3 has no part for the picked version')"
+check "#4180 the picked version part names the claim as the builder's first call" "$(holds "$briefs" 'mcp__bigger-is-better__claim' 'the picked version part does not name the claim')"
+check "#4180 agent rules: a builder claims before its first change" "$(has "$RULES" 'Before your first change, call `mcp__bigger-is-better__claim`')"
+check "#4180 agent rules: a refused claim means build nothing and hand back both versions" "$(has "$RULES" 'build nothing and hand back both versions')"
+check "#4180 agent rules: a builder builds the picked version and no other" "$(has "$RULES" 'Build that version and no other')"
+# The reviewer branch's shape has one home, the guard's own constant. The brief spells the same.
+shape="$(sed -n "s/^export const REVIEWER_BRANCH_SHAPE = '\(.*\)'\$/\1/p" "$DIR/../../mods/bigger-is-better/hooks/agents.ts" 2>/dev/null)"
+check "#4180 the guard holds the shape of a reviewer's branch" "$([ -n "$shape" ] && echo ok || echo "no REVIEWER_BRANCH_SHAPE in the bigger is better mod's hooks/agents.ts")"
+check "#4180 the brief spells a reviewer's branch as the guard holds it" "$([ -n "$shape" ] && holds "$briefs" "on a throwaway named branch (\`$shape\`)" "section 3 does not spell the reviewer branch as the guard holds it: $shape")"
+
 echo ""
 echo "passed: $pass, failed: $fail"
 echo "SUITE-RESULT passed=$pass failed=$fail"
