@@ -15,14 +15,19 @@ let everywhere = false
 /** What a world adds to Claude Code's environment: the switch, only inside a test written with `asking`. */
 export const askEnv = (): Record<string, string> => (everywhere ? { [ASK_EVERYWHERE]: '1' } : {})
 
-const asked = (body: TestBody): TestBody => async ($, on) => {
+/** A test body run in the asking world; exported so a test can hold its end to handing the switch back. */
+export const asked = (body: TestBody): TestBody => async ($, on) => {
   everywhere = true
   try {
     return await body($, on)
   } finally {
-    // What the test left waiting ends in the world it began in, then the switch goes back.
-    await endHeld()
-    everywhere = false
+    // What the test left waiting ends in the world it began in, then the switch goes back, even when
+    // ending it throws: every later test written with `test` reads the switch.
+    try {
+      await endHeld()
+    } finally {
+      everywhere = false
+    }
   }
 }
 

@@ -4,7 +4,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { APPROVAL_MS, LOOKS_MS, MAX_CHECK, MAX_QUESTION, MAX_QUESTION_ROWS, MAX_SHORT_TEXT, MOVE_LOOK_MS, QUESTION_COLUMNS, askInstruction, pickerOnly, rowsAt, sendFirstNote, shownFault } from '../hooks/rules.ts'
 import { SHAPED, entryOf, without } from './lessons-shaped.ts'
-import { askEnv, asking } from './asking.ts'
+import { askEnv, asked, asking } from './asking.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
@@ -439,6 +439,19 @@ test("a TaskStop, the job watcher's own with no call id or Claude's with one, go
   expect([refusalOf(own), refusalOf(claudes)]).toEqual(['', ''])
   expect(w.ran.map(r => r.tool)).toEqual(['TaskStop', 'TaskStop'])
   quietOnMain(w)
+})
+
+// Every later test written with `test` reads the switch from askEnv(), so a test written with
+// `asking` must hand it back however it ends, or those tests run the old question unseen.
+test('a test written with asking hands the switch back when its body throws, and when what it left waiting throws as it is ended', async ($, on) => {
+  await expect(asked(async () => { throw new Error('the body threw') })($, on)).rejects.toThrow('the body threw')
+  expect(askEnv()).toEqual({})
+  const leftWaiting = asked(async () => {
+    expect(askEnv()).not.toEqual({})
+    void never(() => { throw new Error('its end threw') })
+  })
+  await expect(leftWaiting($, on)).rejects.toThrow('its end threw')
+  expect(askEnv()).toEqual({})
 })
 
 asking('a Write to a project CLAUDE.md is refused, and Claude is told to ask Dan in the dialog, naming the file, in plain words', withKit, async ($, on) => {
