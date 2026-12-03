@@ -17,7 +17,9 @@
 // `unseen-change` (tracked changes with no pass, found by git status); `exemption-crossed`;
 // `pass-ended` and the `merge-` lines for a pull request's merge; `branch-issues-unread` for a
 // merge read while the branches this session read could not be; and `unjudged` for a call it
-// could not judge, which is the guard's own failure and is also said to Dan, every time.
+// could not judge, which is the guard's own failure and is also said to Dan, every time. On a
+// Claude Code too old for the guard each call still gets its `unjudged` line, and Dan is told
+// once a session, with one `too-old` line beside that telling.
 //
 // Calls are judged one at a time, in the order they returned, so calls sent in one message leave
 // what the same calls sent one after another would.
