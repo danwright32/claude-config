@@ -14086,12 +14086,33 @@ asked too. One past `GREW_TEST_BAR` (three times its lines or its files) is a `g
 in a repository lists the results due after shipping whose day has passed and the bigger picks
 whose pull request merged with no result, until one is recorded (`docs/mods-design.md`,
 "Results and the merge hold").
+Since #4184 the pairings Dan exempted are a list in the mod, `pairings.json`, each entry with
+the day he decided and its issue, changed only by a pull request after his answer and never
+written by the mod. An entry with no day or no issue makes the whole file unread, and an unread
+file exempts nothing. `mcp__bigger-is-better__pairing`, for the main session only, builds a job
+of a listed pairing as asked, with a line to Dan each time, or keeps a question for him about
+exempting a pairing or switching one back; a pass under a pairing stops passing once its entry
+is gone. The review is a script, run by hand or by a session Dan asks:
+`node --experimental-strip-types --no-warnings ~/.claude/hooks/lib/bigger-is-better-review.mjs`,
+with `--since YYYY-MM-DD` to count from a day on. It prints tallies only and writes no file:
+what followed each would have held line, picks by pairing, exemptions, every exempt pairing
+with the jobs it let through, questions unanswered, merges with no result and judgement time.
+A count nothing writes a line for yet prints as not measured, and a pairing with fewer picks
+than the test bar as not yet measured. The end of turn issue review carries one line about the
+guard, at most once a week and only when something needs Dan: errors, a mod that never started,
+questions unanswered for over a day, merges with no result, exemptions past their bar, a record
+file that could not be read. A clean week says nothing. The week restarts in
+`~/.claude-bigger-is-better/weekly-line.stamp` only once the review carrying the line went out,
+and a suite never reaches the real records: under a test run or a redirected spool nothing runs
+unless `CLAUDE_BIGGER_IS_BETTER_DIR` names a folder (`docs/mods-design.md`, "Reviews and exempt
+pairings").
 `tests/test-bigger-is-better-records.sh` runs the three shell calls (append, read, rotate) against
-a real shell and checks where the writes land.
+a real shell and checks where the writes land. `tests/test-bigger-is-better-review.sh` runs the
+review script and the weekly line against invented records.
 
 </td><td>
 
-#4178, #4179, #4180, #4181, #4182
+#4178, #4179, #4180, #4181, #4182, #4184
 
 </td></tr>
 </tbody>
