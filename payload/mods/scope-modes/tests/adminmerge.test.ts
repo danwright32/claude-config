@@ -82,9 +82,9 @@ describe('the repository must opt in, and its night must let it merge', () => {
     expect(await judge(PINNED, green(), nightWith({ repo: 'o/r', mergeDeploys: 'unknown', adminMerge: 'green-pinned' }), asked)).toBe('admin merge a PR in o/r, where whether a merge deploys is not recorded, so it is never merged overnight')
     expect(asked).toEqual([])
   })
-  // #3534: the merge helper asks the same judgement before the bypass merge it sends itself, with
+  // #3534: the merge helper asks the same judgment before the bypass merge it sends itself, with
   // no command to read, so what the lists alone answer is one function both go through.
-  test('what the lists alone answer is one judgement, which judgeAdminMerge asks first and the merge helper asks too', async () => {
+  test('what the lists alone answer is one judgment, which judgeAdminMerge asks first and the merge helper asks too', async () => {
     expect(adminMergeNightRefusal(NIGHT, 'o/r')).toBeUndefined()
     expect(adminMergeNightRefusal(NIGHT, 'O/R')).toBeUndefined()
     const nights: unknown[] = [
