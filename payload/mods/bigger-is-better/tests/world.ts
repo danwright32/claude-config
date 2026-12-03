@@ -3,6 +3,7 @@ import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import type { ModKit } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { APPEND_SCRIPT, READ_SCRIPT, ROTATE_SCRIPT } from '../hooks/records.ts'
+import { TWO } from './fixtures.ts'
 
 // The world the bigger is better guard's tests run in: mod-kit standing in, the mod's store, the
 // record files it appends to and the dialog, each answered here and each able to fail on request.
@@ -25,10 +26,20 @@ export const kit: { name: string; register: Register } = {
       const modkit: ModKit = {
         screen: async call => ask('screen', call),
         typedAnswer: async input => ask('typedAnswer', input),
+        // The readers of a checkout and of a command, answered by a world that keeps checkouts
+        // (treeWorld) and an unexpected run in one that keeps none.
+        workingTree: async input => ask('workingTree', input),
+        branch: async input => ask('branch', input),
+        writes: async input => ask('writes', input),
+        pipeline: async input => ask('pipeline', input),
+        git: async input => (await ask('git', input)) ?? undefined,
+        gh: async input => (await ask('gh', input)) ?? undefined,
+        mergeHelper: async input => (await ask('mergeHelper', input)) ?? undefined,
+        repo: async input => ask('repo', input),
         // The kit's other members each refuse by name, so a test fails loudly should the mod ask one.
-        blocked: nope('blocked'), card: nope('card'), commands: nope('commands'), writes: nope('writes'), git: nope('git'), gh: nope('gh'), mergeHelper: nope('mergeHelper'),
-        goal: nope('goal'), ghRepo: nope('ghRepo'), linkRepo: nope('linkRepo'), pipeline: nope('pipeline'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
-        workingTree: nope('workingTree'), repo: nope('repo'), branch: nope('branch'), bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
+        blocked: nope('blocked'), card: nope('card'), commands: nope('commands'),
+        goal: nope('goal'), ghRepo: nope('ghRepo'), linkRepo: nope('linkRepo'), pythonText: nope('pythonText'), login: nope('login'), account: nope('account'),
+        bandRow: nope('bandRow'), clearBandRow: nope('clearBandRow'), pane: nope('pane'), clearPane: nope('clearPane'),
         press: nope('press'), clickable: nope('clickable'), isDans: nope('isDans'), hold: nope('hold'), release: nope('release'),
       }
       return { ...built, modkit }
@@ -48,8 +59,22 @@ export type Run = { exitCode: number; stdout: string; stderr: string }
 /** `dir` is what CLAUDE_BIGGER_IS_BETTER_DIR names for the run; unset, the files are kept under HOME. */
 export type Init = { dir?: string; home?: string }
 type Sent = { questions?: { question: string; header: string; options: { label: string; description: string }[] }[]; metadata?: unknown }
+type StoreAsk = { key: string; value?: unknown; isVersioned?: true; ifVersion?: number }
+/**
+ * What a world built on this one answers first, for the events both hear: the engine takes one
+ * hook an event from a test, so this world asks these before answering itself. Each answers
+ * undefined to leave the event to this world.
+ */
+export type Ahead = {
+  session?: () => string | undefined
+  call?: (e: { tool: string }) => unknown
+  storeGet?: (e: StoreAsk) => unknown
+  storeSet?: (e: StoreAsk) => unknown
+  storeDelete?: (e: StoreAsk) => unknown
+  run?: (argv: string[]) => unknown
+}
 
-export const world = ($: unknown, on: On, init: Init = {}) => {
+export const world = ($: unknown, on: On, init: Init = {}, ahead: Ahead = {}) => {
   const home = init.home ?? HOME
   const store: Record<string, unknown> = {}
   const logs: string[] = []
@@ -88,16 +113,23 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   } = { appendFails: [], rotated: {} }
   const clock = mock.clock(on, { now: T0 })
   on('env.get', ($, e) => ({ value: e.name === 'HOME' ? home || undefined : e.name === 'CLAUDE_BIGGER_IS_BETTER_DIR' ? init.dir : undefined }) as never)
-  on('session.id', () => ({ value: 's1' }) as never)
+  on('session.id', () => ({ value: ahead.session?.() ?? 's1' }) as never)
   on('session.cwd', () => ({ value: '/w/app' }) as never)
-  on('store.get', ($, e) => (ctl.getFails ? ({ deny: 'the store could not be read' } as never) : ({ value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) } as never)))
+  on('store.get', ($, e) => {
+    if (ctl.getFails) return { deny: 'the store could not be read' } as never
+    return (ahead.storeGet?.(e) ?? { value: store[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(store[e.key])) }) as never
+  })
   on('store.set', ($, e) => {
     if (ctl.setFails) return { deny: 'the store could not be written' } as never
+    const first = ahead.storeSet?.(e)
+    if (first !== undefined) return first as never
     if (!ctl.setLost) store[e.key] = JSON.parse(JSON.stringify(e.value))
     return { value: undefined } as never
   })
   on('store.keys', () => ({ value: Object.keys(store) }) as never)
   on('store.delete', ($, e) => {
+    const first = ahead.storeDelete?.(e)
+    if (first !== undefined) return first as never
     delete store[e.key]
     return { value: undefined } as never
   })
@@ -115,6 +147,8 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('state.set', ($, e, next) => (ctl.stateFails ? ({ deny: 'the state could not be kept' } as never) : next(e)))
   on('tool.call', async ($, e) => {
+    const refused = ahead.call?.(e)
+    if (refused !== undefined) return refused as never
     if (e.tool !== 'AskUserQuestion') return { result: 'ran beneath' } as never
     const sent = e as unknown as Sent
     asked.push(JSON.parse(JSON.stringify({ questions: sent.questions, metadata: sent.metadata })) as Sent)
@@ -130,6 +164,8 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
   on('process.run', async ($, e) => {
     const argv = e.argv.map(String)
     const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
+    const first = ahead.run?.(argv)
+    if (first !== undefined) return first as never
     if (argv[0] === '__modkit') {
       const input = JSON.parse(argv[2] as string) as Record<string, unknown>
       if (argv[1] === 'screen') return answer(ok(JSON.stringify(ctl.screenRefuses !== undefined && JSON.stringify(input).includes(ctl.screenRefuses) ? { deny: 'Blocked: this call carries a secret. Refer to it by its name, not its value.' } : null)))
@@ -196,6 +232,12 @@ export const handed = (r: R): { questions: Record<string, unknown>[]; metadata: 
 }
 /** The picker as Claude sends it: the call it was handed, or another. */
 export const ask = async ($: T$, input: object, extra: object = {}) => (await $.tool.call({ tool: 'AskUserQuestion', tool_use_id: 'q1', ...input, ...extra } as never)) as R
+/** An offer Dan answered in the dialog, under `id`: the two version offer with the bigger one chosen, unless told otherwise. */
+export const answered = async ($: T$, w: W, id: string, input: object = TWO, answer = 'Bigger (Recommended)') => {
+  w.ctl.answer = answer
+  const r = await ask($, handed(await offer($, input, id)))
+  if (r.deny !== undefined) throw new Error(`the picker for offer ${id} was refused: ${r.deny}`)
+}
 /** Everything a call's answer says to Claude. */
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.deny ?? '', r.text ?? ''].join(' ')
 
@@ -239,3 +281,196 @@ export const engine = (store: Record<string, unknown> = {}) => {
   const lines = (name: string) => (files[`${DIR}/${name}`] ?? '').split('\n').filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>)
   return { $, ctl, store, logs, files, decisions: () => lines('decisions.jsonl'), events: () => lines('events.jsonl'), errors: () => lines('errors.jsonl') }
 }
+
+// ---- Checkouts, passes and the watcher ----
+//
+// What a feature that judges a change stands on: checkouts with a HEAD, git and gh as processes,
+// mod-kit's readers of a command, and a store whose writes are versioned. Each is answered ahead of
+// the world above, which is handed whatever is not asked of these.
+
+/** A checkout as the tests keep it. `gitdir` is set for a linked worktree, whose `.git` is a file. */
+export type Tree = { main: string; head: string; gitdir?: string; defaultBranch: string | null; issues: number[]; ignored: string[]; status: string; remote: string | null }
+
+export const APP = '/w/app'
+/** A checkout of an invented app on a branch naming issue 12. */
+export const onBranch = (branch: string, issues: number[] = [], over: Partial<Tree> = {}): Tree => ({
+  main: APP,
+  head: `ref: refs/heads/${branch}\n`,
+  defaultBranch: 'main',
+  issues,
+  ignored: [],
+  status: '',
+  remote: 'git@github.com:sam/app.git',
+  ...over,
+})
+
+type Asked = { command?: string; path?: string; words?: string[]; root?: string | null; remote?: string | null }
+
+export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
+  const trees: Record<string, Tree> = {}
+  const versions: Record<string, number> = {}
+  const tctl: {
+    // The session the calls come from, where it is not the world's own.
+    session?: string
+    // mod-kit's readers failing, by name (workingTree, branch, writes, pipeline, git, gh, repo).
+    kitFails: string[]
+    // A branch git cannot read, by checkout.
+    unreadable: string[]
+    // What mod-kit reads a command as writing, and as running, by the command's text.
+    writes: Record<string, unknown>
+    pipeline: Record<string, unknown>
+    // What the merge helper reads a command as merging, by the command's words joined.
+    helper: Record<string, unknown>
+    // A pull request as gh answers for it, by what it was asked for ('' for the current branch); a string is gh's failure.
+    prs: Record<string, Record<string, unknown> | string>
+    // git itself failing every call, and the HEAD files that cannot be read.
+    gitFails?: boolean
+    headFails: string[]
+    // A writer that got to a key first, once: its value lands before the next conditional write there.
+    race?: { key: string; value: unknown }
+    // A call refused beneath the mod, as another guard refuses it.
+    denied?: string
+    // How many more conditional writes the store keeps before it refuses each one.
+    writesLeft?: number
+    // A store that answers a versioned read with no version, as an engine without them would.
+    noVersions?: boolean
+  } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
+  const counts = { branch: 0, head: 0, ignore: 0, status: 0, gh: [] as string[][], storeGets: 0 }
+  // The world beneath, whose store and failures these answers read. Set once it is built, below.
+  let store: Record<string, unknown> = {}
+  let ctl: W['ctl'] | undefined
+  const rootOf = (path: string) =>
+    Object.keys(trees)
+      .filter(r => path === r || path.startsWith(`${r}/`))
+      .sort((a, b) => b.length - a.length)[0]
+  const ver = (key: string) => (store[key] === undefined ? 0 : (versions[key] ??= 1))
+  const copy = (v: unknown) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)))
+  const ok = (stdout: string): Run => ({ exitCode: 0, stdout, stderr: '' })
+  const answer = (r: Run) => ({ value: { ...r, isStdoutTruncated: false, isStderrTruncated: false } }) as never
+
+  on('fs.read', ($, e) => {
+    counts.head += 1
+    if (tctl.headFails.includes(e.path)) return { deny: `EACCES: permission denied, open '${e.path}'` } as never
+    for (const [root, t] of Object.entries(trees)) {
+      if (e.path === `${root}/.git/HEAD`) return t.gitdir === undefined ? ({ value: t.head } as never) : ({ deny: `ENOTDIR: not a directory, open '${e.path}'` } as never)
+      if (e.path === `${root}/.git`) return t.gitdir === undefined ? ({ deny: `EISDIR: illegal operation on a directory, read` } as never) : ({ value: `gitdir: ${t.gitdir}\n` } as never)
+      if (t.gitdir !== undefined && e.path === `${t.gitdir}/HEAD`) return { value: t.head } as never
+    }
+    return { deny: `ENOENT: no such file or directory, open '${e.path}'` } as never
+  })
+  const storeGet = (e: { key: string; isVersioned?: true }) => {
+    counts.storeGets += 1
+    if (!e.isVersioned) return undefined
+    return tctl.noVersions ? { value: copy(store[e.key]) } : { value: copy(store[e.key]), version: ver(e.key) }
+  }
+  const storeSet = (e: { key: string; value?: unknown; ifVersion?: number }) => {
+    if (e.ifVersion === undefined) {
+      // A write with no condition still moves the version a conditional writer read.
+      if (store[e.key] !== undefined) versions[e.key] = ver(e.key) + 1
+      return undefined
+    }
+    if (tctl.writesLeft !== undefined) {
+      if (tctl.writesLeft === 0) return { deny: 'the store could not be written' }
+      tctl.writesLeft -= 1
+    }
+    if (tctl.race !== undefined && tctl.race.key === e.key) {
+      const first = ver(e.key)
+      store[e.key] = copy(tctl.race.value)
+      versions[e.key] = first + 1
+      tctl.race = undefined
+    }
+    if (ver(e.key) !== e.ifVersion) return { value: { isSet: false, version: ver(e.key) } }
+    const before = ver(e.key)
+    if (!ctl?.setLost) store[e.key] = copy(e.value)
+    versions[e.key] = before + 1
+    return { value: { isSet: true, version: before + 1 } }
+  }
+  const storeDelete = (e: { key: string; ifVersion?: number }) => {
+    if (e.ifVersion === undefined) return undefined
+    if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
+    delete store[e.key]
+    delete versions[e.key]
+    return { value: { isDeleted: true, version: 0 } }
+  }
+  const run = (argv: string[]) => {
+    if (argv[0] === '__modkit' && !['screen', 'typedAnswer'].includes(argv[1] as string)) {
+      const what = argv[1] as string
+      const input = JSON.parse(argv[2] as string) as Asked
+      if (tctl.kitFails.includes(what)) return answer({ exitCode: 1, stdout: '', stderr: `mod-kit could not read it (${what})` })
+      const words = input.words ?? []
+      if (what === 'workingTree') return answer(ok(JSON.stringify(rootOf(input.path ?? '') ?? null)))
+      if (what === 'branch') {
+        counts.branch += 1
+        const root = rootOf(input.path ?? '')
+        const t = root === undefined ? undefined : trees[root]
+        if (root === undefined || t === undefined) return answer(ok('null'))
+        const branch = /^ref: refs\/heads\/(.+)\n$/.exec(t.head)?.[1]
+        if (branch === undefined || tctl.unreadable.includes(root)) return answer(ok(JSON.stringify({ root, main: t.main, unreadable: 'git could not read the branch' })))
+        return answer(ok(JSON.stringify({ root, main: t.main, branch, defaultBranch: t.defaultBranch, isDefault: branch === (t.defaultBranch ?? 'main'), issues: t.issues })))
+      }
+      if (what === 'writes') return answer(ok(JSON.stringify(tctl.writes[input.command ?? ''] ?? { files: [], changes: [], unnamed: [] })))
+      if (what === 'pipeline') return answer(ok(JSON.stringify(tctl.pipeline[input.command ?? ''] ?? [{ words: (input.command ?? '').split(' ') }])))
+      if (what === 'git') {
+        if (words[0] !== 'git') return answer(ok('null'))
+        const at = words[1] === '-C' ? 3 : 1
+        return answer(ok(JSON.stringify({ sub: words[at], args: words.slice(at + 1), dir: words[1] === '-C' ? words[2] : undefined })))
+      }
+      if (what === 'gh') {
+        if (words[0] !== 'gh') return answer(ok('null'))
+        const repoAt = words.indexOf('--repo')
+        const rest = words.slice(3).filter((w, i) => !w.startsWith('-') && i + 3 !== repoAt + 1)
+        return answer(ok(JSON.stringify({ sub: words[1], act: words[2], flags: [], positionals: rest, ...(repoAt === -1 ? {} : { named: words[repoAt + 1] }), unreadable: false })))
+      }
+      if (what === 'mergeHelper') return answer(ok(JSON.stringify(tctl.helper[((input as { words?: string[] }).words ?? []).join(' ')] ?? null)))
+      if (what === 'repo') return answer(ok(JSON.stringify({ github: /github\.com[:/](.+?)(\.git)?$/.exec(input.remote ?? '')?.[1] ?? null, name: 'app' })))
+      return answer({ exitCode: 1, stdout: '', stderr: `mod-kit's ${what} is not stood in by these tests` })
+    }
+    if (argv[0] === 'git') {
+      if (tctl.gitFails) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' })
+      const dir = argv[argv.indexOf('-C') + 1] as string
+      const t = trees[rootOf(dir) ?? '']
+      if (t === undefined) return answer({ exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' })
+      if (argv.includes('check-ignore')) {
+        counts.ignore += 1
+        const path = argv[argv.length - 1] as string
+        return answer({ exitCode: t.ignored.some(i => path.includes(i)) ? 0 : 1, stdout: '', stderr: '' })
+      }
+      if (argv.includes('status')) {
+        counts.status += 1
+        return answer(ok(t.status))
+      }
+      if (argv.includes('get-url')) return t.remote === null ? answer({ exitCode: 2, stdout: '', stderr: "error: No such remote 'origin'" }) : answer(ok(`${t.remote}\n`))
+      throw new Error(`unexpected git: ${argv.join(' ')}`)
+    }
+    if (argv[0] === 'gh') {
+      counts.gh.push(argv)
+      if (argv[1] === 'auth') return answer(ok(''))
+      const json = argv.indexOf('--json')
+      const named = argv.slice(3, json).filter((w, i, all) => !w.startsWith('-') && all[i - 1] !== '--repo')[0] ?? ''
+      const pr = tctl.prs[named]
+      if (pr === undefined || typeof pr === 'string') return answer({ exitCode: 1, stdout: '', stderr: pr ?? 'no pull requests found' })
+      return answer(ok(JSON.stringify(pr)))
+    }
+    return undefined
+  }
+  const w = world($, on, init, {
+    session: () => tctl.session,
+    call: e => (tctl.denied !== undefined && e.tool !== 'AskUserQuestion' ? { deny: tctl.denied } : undefined),
+    storeGet,
+    storeSet,
+    storeDelete,
+    run,
+  })
+  store = w.store
+  ctl = w.ctl
+  /** A call a session makes, with whatever the watcher does once it has returned settled. */
+  const call = async ($t: T$, tool: string, input: object, extra: object = {}) => {
+    const r = (await $t.tool.call({ tool, tool_use_id: 'c1', ...input, ...extra } as never)) as R
+    await w.clock.settle()
+    return r
+  }
+  /** What the store holds under the keys beginning `prefix`. */
+  const kept = (prefix: string) => Object.entries(w.store).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v as Record<string, unknown>)
+  return { ...w, trees, tctl, counts, versions, call, kept }
+}
+export type TW = ReturnType<typeof treeWorld>

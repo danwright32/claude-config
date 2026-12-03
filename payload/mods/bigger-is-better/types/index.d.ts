@@ -3,12 +3,28 @@
  * start has said. In $.state so a reload of the mod keeps it, and written on every record line.
  */
 export type BiggerIsBetterHeadless = boolean | null
+/**
+ * The subject of each checkout this session read, by the checkout's root, with where its HEAD is and
+ * what HEAD held when git was asked: the branch is read again only once HEAD holds something else.
+ */
+export type BiggerIsBetterSubjects = Record<
+  string,
+  { headAt: string; head: string; subject: { key: string; root: string; main: string; branch: string | null; issues: number[]; lasting: boolean; shown: string } }
+>
+/**
+ * What the watcher has logged this session, so a line is written once: the would have held lines
+ * (`held`), the files judged in each subject (`seen`), and the pull requests found open after their
+ * merge command, to ask about again (`waiting`).
+ */
+export type BiggerIsBetterWatch = { held: string[]; seen: Record<string, string[]>; waiting: { root: string; args: string[]; pr: string; next: number; until: number }[] }
 
 declare module 'claude-code' {
   interface PluginState {
     // One key to a line, so a feature that keeps state adds its own line and edits no other.
     'bigger-is-better': {
       headless: BiggerIsBetterHeadless
+      subjects: BiggerIsBetterSubjects
+      watch: BiggerIsBetterWatch
     }
   }
 }
