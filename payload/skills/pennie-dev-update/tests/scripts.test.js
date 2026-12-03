@@ -1578,7 +1578,7 @@ if (POSTED) {
 // Dan's fourth answer for an announcement that is live and was never drafted (2026-11-25: "Draft it
 // now"). The wording comes from the gathered file into a file the session passes on, it is drafted
 // only when it is the wording the pull request merged on (the hooks' one check, claimedNow), and it
-// is recorded as drafted only when Slack's answer holds a draft_id (the hooks' one judgement,
+// is recorded as drafted only when Slack's answer holds a draft_id (the hooks' one judgment,
 // judgeDraft). The record of approvals here is a scratch one inside the case's own folder.
 const KEPT_ANSWER = '{"result":"Draft created","draft_id":"Dr0123ABC","channel_link":"https://example.slack.com/archives/' + ANN_CHANNEL + '"}';
 const NOT_KEPT_ANSWER = '{"result":"Draft created","channel_link":"https://example.slack.com/archives/' + ANN_CHANNEL + '"}';
