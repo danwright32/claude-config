@@ -8572,7 +8572,8 @@ stand in for gh that wrote down each call it was asked. The whole record is
   blocked card: with no result recorded, with a short result Dan had not answered, after he
   chose Keep going, and for a deleted file the picked version did not list.
 - The three questions (the shortfall before shipping, the deleted file, the shortfall after
-  shipping) each drew whole in a window 24 rows tall.
+  shipping) each drew whole in a window 24 rows tall. The deleted file question ran as it was
+  worded before its words for one file were made singular; the reworded one ran in the tests.
 - Once a result met the promise and the deletion was allowed, the merge ran, and the
   `merge-size` event and the `grew` line were written.
 - A merge of a branch with no job ran with no call to gh ahead of it.

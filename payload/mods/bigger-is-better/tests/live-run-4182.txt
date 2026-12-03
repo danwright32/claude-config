@@ -107,6 +107,12 @@ The dialog of step 9, whole in the 24 rows under the last three rows of its card
     3. Type something.
     4. Chat about this
 
+This dialog was recorded before its words for one deleted file were made singular. For one file
+it now ends "Allow the deletion, or keep the file?", its first answer's description reads "The
+file goes as the pull request has it. The merge is no longer held for it.", and its second answer
+is "Keep the file" with "The session restores it on the branch before the merge." The reworded
+dialog ran in the tests only. No line of it is longer than the line it replaces above.
+
 The dialog of step 14, whole in the 24 rows:
     Result
   │ The bigger version for 14-export-retry in repo6 has shipped and came in short

@@ -117,7 +117,7 @@ const REMOVAL_QUESTION = [
   `Pull request #34 for ${SHOWN} deletes 1 file the bigger version did not list under what it removes:`,
   'src/legacy/query.ts',
   'It lists: the live query path; the date range filter beyond 90 days.',
-  'Allow the deletion, or keep the files?',
+  'Allow the deletion, or keep the file?',
 ].join('\n')
 const DELETES = pr({
   deletions: 160,
@@ -453,8 +453,8 @@ test('a pull request deleting a file the picked version did not list is held and
     question: REMOVAL_QUESTION,
     header: 'Removal',
     options: [
-      { label: 'Allow the deletion', description: 'The files go as the pull request has it. The merge is no longer held for them.' },
-      { label: 'Keep the files', description: 'The session restores them on the branch before the merge.' },
+      { label: 'Allow the deletion', description: 'The file goes as the pull request has it. The merge is no longer held for it.' },
+      { label: 'Keep the file', description: 'The session restores it on the branch before the merge.' },
     ],
     multiSelect: false,
   })
@@ -466,7 +466,7 @@ test('a pull request deleting a file the picked version did not list is held and
   expect(of(w.decisions(), 'removed')).toHaveLength(1)
   expect(w.kept('owed:')).toHaveLength(1)
   const told = await chose($, w, call, 'Allow the deletion')
-  expect(said(told)).toContain('Dan chose Allow the deletion: the guard no longer holds the merge for these files.')
+  expect(said(told)).toContain('Dan chose Allow the deletion: the guard no longer holds the merge for this file.')
   expect(await merge($, w)).toEqual(RAN)
   // Another file deleted later is another question.
   w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
@@ -489,18 +489,37 @@ test('a deleted file the picked version names under removes is not asked about, 
   expect(w.kept('owed:')).toEqual([])
 })
 
-test('Dan choosing Keep the files holds the merge while the pull request still deletes them', KIT, async ($, on) => {
+test('Dan choosing Keep the file holds the merge while the pull request still deletes it', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = DELETES
-  const told = await chose($, w, callIn((await merge($, w)).deny), 'Keep the files')
-  expect(said(told)).toContain('Dan chose Keep the files: restore src/legacy/query.ts on the branch before merging. The guard holds the merge while the pull request still deletes them.')
+  const told = await chose($, w, callIn((await merge($, w)).deny), 'Keep the file')
+  expect(said(told)).toContain('Dan chose Keep the file: restore src/legacy/query.ts on the branch before merging. The guard holds the merge while the pull request still deletes it.')
   const held = await merge($, w)
-  expect(held.deny).toContain('Dan chose Keep the files, and the pull request still deletes src/legacy/query.ts. Restore it on the branch.')
+  expect(held.deny).toContain('Dan chose Keep the file, and the pull request still deletes src/legacy/query.ts. Restore it on the branch.')
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: it still deletes 1 file you chose to keep, for ${SHOWN}.`, safeWay: 'The session restores the file on the branch, then sends the same merge again.' })
   expect(of(w.events(), 'merge-held').at(-1)).toMatchObject({ why: ['removal-kept'] })
   w.tctl.prs['34'] = pr()
   expect(await merge($, w)).toEqual(RAN)
+})
+
+test('the question about deleted files is worded for several files where the pull request deletes several', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  await result($, ONE_TEN)
+  w.tctl.prs['34'] = pr({ files: [...DELETES.files, { path: 'src/legacy/range.ts', additions: 0, deletions: 30, changeType: 'DELETED' }] })
+  const call = callIn((await merge($, w)).deny)
+  expect(call.questions[0].question.split('\n').at(0)).toBe(`Pull request #34 for ${SHOWN} deletes 2 files the bigger version did not list under what it removes:`)
+  expect(call.questions[0].question.split('\n').at(-1)).toBe('Allow the deletion, or keep the files?')
+  expect(call.questions[0].options).toEqual([
+    { label: 'Allow the deletion', description: 'The files go as the pull request has it. The merge is no longer held for them.' },
+    { label: 'Keep the files', description: 'The session restores them on the branch before the merge.' },
+  ])
+  const told = await chose($, w, call, 'Keep the files')
+  expect(said(told)).toContain('Dan chose Keep the files: restore src/legacy/query.ts, src/legacy/range.ts on the branch before merging. The guard holds the merge while the pull request still deletes them.')
+  expect((await merge($, w)).deny).toContain('Dan chose Keep the files, and the pull request still deletes src/legacy/query.ts, src/legacy/range.ts. Restore them on the branch.')
+  expect(w.drawn.at(-1)).toMatchObject({ reason: `This merge of pull request #34 is held: it still deletes 2 files you chose to keep, for ${SHOWN}.`, safeWay: 'The session restores the files on the branch, then sends the same merge again.' })
 })
 
 test('a pull request of more files than gh lists is said to be read short, and is not held for what was not read', KIT, async ($, on) => {

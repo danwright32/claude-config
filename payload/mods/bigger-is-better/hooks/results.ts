@@ -345,26 +345,32 @@ const resultQuestion = (r: Result, askedWhat: string | undefined): Worded => {
   return shownFault(full.lines.join('\n')) === undefined ? full : resultWorded(r, askedWhat, QUOTED_TIGHT)
 }
 
-const removalQuestion = (shown: string, pr: number, files: readonly string[], removes: readonly string[]): Worded => ({
-  about: `what pull request #${pr} deletes for ${shown}`,
-  lines: [
-    `Pull request #${pr} for ${shown} deletes ${many(files.length, 'file')} the bigger version did not list under what it removes:`,
-    ...files.slice(0, FILES_SAID).map(showable),
-    ...(files.length > FILES_SAID ? [`and ${files.length - FILES_SAID} more`] : []),
-    `It lists: ${removes.length ? some(removes.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`,
-    'Allow the deletion, or keep the files?',
-  ],
-  header: 'Removal',
-  options: [
-    { chose: 'delete', label: 'Allow the deletion', description: 'The files go as the pull request has it. The merge is no longer held for them.', tells: 'the guard no longer holds the merge for these files.' },
-    {
-      chose: 'keep-files',
-      label: 'Keep the files',
-      description: 'The session restores them on the branch before the merge.',
-      tells: `restore ${filesSaid(files)} on the branch before merging. The guard holds the merge while the pull request still deletes them.`,
-    },
-  ],
-})
+// The words for the deleted files of one question, which differ for one file and for several.
+const fileWords = (count: number) => (count === 1 ? { noun: 'file', go: 'The file goes', them: 'it', these: 'this file' } : { noun: 'files', go: 'The files go', them: 'them', these: 'these files' })
+
+const removalQuestion = (shown: string, pr: number, files: readonly string[], removes: readonly string[]): Worded => {
+  const w = fileWords(files.length)
+  return {
+    about: `what pull request #${pr} deletes for ${shown}`,
+    lines: [
+      `Pull request #${pr} for ${shown} deletes ${many(files.length, 'file')} the bigger version did not list under what it removes:`,
+      ...files.slice(0, FILES_SAID).map(showable),
+      ...(files.length > FILES_SAID ? [`and ${files.length - FILES_SAID} more`] : []),
+      `It lists: ${removes.length ? some(removes.map(x => quoted(x, QUOTED_TIGHT))) : 'nothing'}.`,
+      `Allow the deletion, or keep the ${w.noun}?`,
+    ],
+    header: 'Removal',
+    options: [
+      { chose: 'delete', label: 'Allow the deletion', description: `${w.go} as the pull request has it. The merge is no longer held for ${w.them}.`, tells: `the guard no longer holds the merge for ${w.these}.` },
+      {
+        chose: 'keep-files',
+        label: `Keep the ${w.noun}`,
+        description: `The session restores ${w.them} on the branch before the merge.`,
+        tells: `restore ${filesSaid(files)} on the branch before merging. The guard holds the merge while the pull request still deletes ${w.them}.`,
+      },
+    ],
+  }
+}
 
 // The line Dan is shown for a result.
 const resultLine = (r: Result): string => {
@@ -775,13 +781,14 @@ async function removalJudged($: EngineInterface, callId: unknown, job: Standing,
   if (!unlisted.length) return []
   const hold = (why: string, said: string, card: string, safe: string): Hold => ({ offer: job.offer, pr: pull.number, shown: at.shown, why, said, card, safe })
   const count = many(unlisted.length, 'file')
+  const words = fileWords(unlisted.length)
   if (was !== undefined && same && was.answer?.chose === 'keep-files')
     return [
       hold(
         'removal-kept',
-        `Dan chose Keep the files, and the pull request still deletes ${filesSaid(unlisted)}. Restore ${unlisted.length === 1 ? 'it' : 'them'} on the branch.`,
+        `Dan chose Keep the ${words.noun}, and the pull request still deletes ${filesSaid(unlisted)}. Restore ${words.them} on the branch.`,
         `it still deletes ${count} you chose to keep, for ${at.shown}.`,
-        'The session restores the files on the branch, then sends the same merge again.',
+        `The session restores the ${words.noun} on the branch, then sends the same merge again.`,
       ),
     ]
   let q = was !== undefined && same ? await questionAt($, was.question) : undefined
