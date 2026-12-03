@@ -14031,8 +14031,12 @@ that is not an absolute path is refused, never resolved): `decisions.jsonl`, nev
 `events.jsonl` (loaded, an offer refused, a picker refused or left unanswered), moved aside
 whole into `rotated/` at a session start once it is over 4 MiB; and `errors.jsonl`, written by
 a call of its own. Every line carries a format version and whether the session was headless.
-The mod holds and refuses no edit. When it fails itself (its store unreadable, a record that
-cannot be written) the call goes ahead and a line says so to Dan every time, never once a
+Its passes need Claude Code 2.1.333 or newer: on an older one none is kept, and it says once a
+session that this Claude Code is too old for it to judge changes and which release it needs.
+After that line a claim, cover or exempt call is refused in a few words that point back to it,
+and `events.jsonl` gets one `unjudged` line for each write, shown to nobody.
+The mod holds and refuses no edit. When it fails any other way (its store unreadable, a record
+that cannot be written) the call goes ahead and a line says so to Dan every time, never once a
 session. Measured on Claude Code 2.1.334 in a window of 80 columns by 24 rows: the dialog's own
 rows are 10, so a picker of two versions, 28 to 34 rows, never fits whole. The window cuts it
 from the top: the chip and up to six rows of the question (the line of labels, then the start

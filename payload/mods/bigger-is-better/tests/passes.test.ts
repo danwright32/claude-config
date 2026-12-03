@@ -18,7 +18,7 @@ import {
   uncovered,
 } from '../hooks/passes.ts'
 import { NONE, TWO } from './fixtures.ts'
-import { APP, T0, KIT, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
+import { APP, T0, KIT, OLD_RELEASE, answered, offer, onBranch, said, start, treeWorld, type R, type T$, type TW } from './world.ts'
 
 const CLAIM = 'mcp__bigger-is-better__claim'
 const COVER = 'mcp__bigger-is-better__cover'
@@ -341,6 +341,14 @@ test('what a failed cover left is said issue by issue: put back, not put back, a
   )
 })
 
+test('what a failed cover left names an issue whose write the store could not say it kept', () => {
+  expect(uncovered('o2', { restored: [], unrestored: [], untaken: [], unread: [] })).toBe('no issue was covered')
+  expect(uncovered('o2', { restored: [], unrestored: [], untaken: [], unread: [14] })).toBe('issue #14 may still stand under offer o2, since the guard could not read whether the pass written for it was kept, and no other issue was covered')
+  expect(uncovered('o2', { restored: [12], unrestored: [], untaken: [13], unread: [14, 15] })).toBe(
+    'issue #13 may still stand under offer o2, since the pass written for it could not be taken back, issues #14 and #15 may still stand under offer o2, since the guard could not read whether the pass written for each was kept, and no other issue was covered and issue #12 keeps the pass it had before',
+  )
+})
+
 test('R13: when the pass an issue had before a failed cover cannot be put back either, the failure line says the issue may still stand under the new offer', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
@@ -353,6 +361,97 @@ test('R13: when the pass an issue had before a failed cover cannot be put back e
   expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#12`, 'o2']])
   expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(2)
   expect(w.decisions().filter(l => l.kind === 'covered')).toHaveLength(1)
+})
+
+// The issues the store still holds a live pass for under `offer`, and whether a failed cover's answer names each.
+const standing = (w: TW, offer: string) => passesKept(w).flatMap(p => (p.offer === offer && p.ended === undefined ? [Number(String(p.subject).split('#').pop())] : []))
+const namesEach = (r: R, w: TW, offer: string) => standing(w, offer).every(n => new RegExp(`#${n}\\b[^.]*may still stand under offer ${offer}`).test(r.deny ?? ''))
+
+test('R13: a pass a cover wrote and could not read back is taken back when the cover fails, so no issue is covered', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  // The fourth read is the one that reads issue #14's write back.
+  w.tctl.readFailsAt = 4
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store could not be read), so no issue was covered;`)
+  expect(passesKept(w)).toEqual([])
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(1)
+  expect(w.decisions().filter(l => l.kind === 'covered')).toEqual([])
+})
+
+test('R13: a failed cover puts back the pass an issue had before a write it could not read back', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  expect((await tool($, COVER, { offer: 'o1', issues: [12], path: FILE })).deny).toBeUndefined()
+  const before = JSON.parse(JSON.stringify(passesKept(w)))
+  await answered($, w, 'o2')
+  await w.clock.advance(5000)
+  w.tctl.readFailsAt = 2
+  const r = await tool($, COVER, { offer: 'o2', issues: [12, 13], path: FILE })
+  expect(r.deny).toContain('so no issue was covered and issue #12 keeps the pass it had before')
+  expect(passesKept(w)).toEqual(before)
+  expect(standing(w, 'o2')).toEqual([])
+})
+
+test('R13: when a pass a cover could not read back cannot be taken back either, the failure line names that issue', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  w.tctl.readFailsAt = 4
+  w.tctl.deleteFails = true
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
+  expect(standing(w, 'o1')).toEqual([13, 14])
+  expect(r.deny).toContain('so issues #13 and #14 may still stand under offer o1, since the pass written for each could not be taken back, and no other issue was covered')
+  expect(namesEach(r, w, 'o1')).toBe(true)
+})
+
+test('R13: when the store cannot say whether a pass a failed cover wrote was kept, the failure line names that issue', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  // Three reads are answered: the fourth, which reads issue #14's write back, and every one after it are refused.
+  w.tctl.readsLeft = 3
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14, 15], path: FILE })
+  expect(standing(w, 'o1')).toEqual([14])
+  expect(r.deny).toContain('so issue #14 may still stand under offer o1, since the guard could not read whether the pass written for it was kept, and no other issue was covered')
+  expect(namesEach(r, w, 'o1')).toBe(true)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}read whether the pass this cover wrote for issue #14 was kept (the store could not be read), so it may still stand under offer o1`))).toBe(true)
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(2)
+})
+
+test('a failed cover leaves alone a pass another writer put where its own write had been, and does not name that issue', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  const theirs = { ...PASS, subject: `issue:${APP}#13`, offer: 'o9', session: 's7', at: '2026-12-02T16:00:00.000Z' }
+  w.tctl.over = { value: theirs }
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
+  expect(r.deny).toContain(`${FAILED}keep the passes for this cover (the store did not keep it), so no issue was covered;`)
+  expect(passesKept(w)).toEqual([theirs])
+})
+
+test('after a cover fails, every issue that still has a pass under its offer is named in the failure line, however the store failed', KIT, async ($, on) => {
+  const w = await app($, on)
+  let n = 0
+  for (const breakIt of [
+    () => void (w.tctl.writeFailsAt = 2),
+    () => void ((w.tctl.writeFailsAt = 2), (w.tctl.deleteFails = true)),
+    () => void (w.tctl.readFailsAt = 4),
+    () => void ((w.tctl.readFailsAt = 4), (w.tctl.deleteFails = true)),
+    () => void (w.tctl.readFailsAt = 2),
+    () => void (w.tctl.readsLeft = 3),
+    () => void (w.tctl.readsLeft = 1),
+    () => void (w.tctl.writesLeft = 1),
+    () => void (w.ctl.setLost = true),
+  ]) {
+    const id = `o${++n}`
+    await answered($, w, id)
+    breakIt()
+    const r = await tool($, COVER, { offer: id, issues: [20 + 3 * n, 21 + 3 * n, 22 + 3 * n], path: FILE })
+    w.tctl.writeFailsAt = w.tctl.readFailsAt = w.tctl.readsLeft = w.tctl.writesLeft = w.tctl.deleteFails = w.ctl.setLost = undefined
+    expect(r.deny).toContain(`${FAILED}keep the passes for this cover`)
+    expect([id, namesEach(r, w, id)]).toEqual([id, true])
+  }
 })
 
 test('R13: a store read that comes back with no version is the guard’s own failure, and nothing is claimed'.replace('’', "'"), KIT, async ($, on) => {
@@ -540,4 +639,60 @@ test('every refusal of the exempt tool is logged under one kind, a path in no ch
   expect(r.deny).toContain('is in no git checkout')
   await tool($, EXEMPT, { ...SMALL, reason: 'urgent patch' })
   expect(w.events().map(l => l.kind).filter(k => String(k).endsWith('-refused'))).toEqual(['exempt-refused', 'exempt-refused'])
+})
+
+// ---- A Claude Code older than the store's versions ----
+
+const TOO_OLD =
+  'The bigger is better guard cannot judge changes in this session: this Claude Code is 2.1.328, too old for it, and the guard needs 2.1.333 or newer. No claim, cover or exemption is kept, and nothing is held. This is said once a session; the error is kept in ~/.claude-bigger-is-better/errors.jsonl.'
+const TOLD_BEFORE = 'The bigger is better guard recorded nothing: this Claude Code is too old for it, as its earlier line in this session says.'
+const THREE_TOOLS = [
+  ['claim', CLAIM, { offer: 'o1', path: FILE }],
+  ['cover', COVER, { offer: 'o1', issues: [12, 13], path: APP }],
+  ['exemption', EXEMPT, SMALL],
+] as const
+/** The app on main with offer o1 answered, on a Claude Code older than the store's versions. */
+const onOld = async ($: T$, on: Parameters<typeof treeWorld>[1]) => {
+  const w = await app($, on, 'main', [])
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  w.ctl.release = OLD_RELEASE
+  return w
+}
+
+for (const [what, name, input] of THREE_TOOLS)
+  test(`on a Claude Code too old for the guard, a first ${what} is refused in the one line Dan is shown, with no advice to send it again, and nothing is kept`, KIT, async ($, on) => {
+    const w = await onOld($, on)
+    const r = await tool($, name, input)
+    expect(r.deny).toBe(TOO_OLD)
+    expect(w.logs).toEqual([TOO_OLD])
+    expect(passesKept(w)).toEqual([])
+    expect(w.errors()).toHaveLength(1)
+    expect(w.events().filter(l => l.kind === 'too-old')).toHaveLength(1)
+    expect(w.counts.atVersion).toBe(0)
+  })
+
+test('on a Claude Code too old for the guard, every claim, cover and exemption after the one telling is refused in a few words that point back to it, and Dan is shown nothing more', KIT, async ($, on) => {
+  const w = await onOld($, on)
+  expect((await tool($, CLAIM, { offer: 'o1', path: FILE })).deny).toBe(TOO_OLD)
+  for (const [, name, input] of [...THREE_TOOLS, ...THREE_TOOLS]) {
+    const r = await tool($, name, input)
+    expect(r.deny).toBe(TOLD_BEFORE)
+    expect(r.result).toBeUndefined()
+  }
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(w.errors()).toHaveLength(1)
+  expect(w.events().filter(l => l.kind === 'too-old')).toHaveLength(1)
+  expect(passesKept(w)).toEqual([])
+})
+
+test('on a Claude Code too old for the guard, a session start with an offer in the store says the one line and no failure to clear the store, and the next start says nothing', KIT, async ($, on) => {
+  const w = await onOld($, on)
+  await start($, w)
+  expect(w.logs).toEqual([TOO_OLD])
+  await w.clock.advance(SWEEP_EVERY_MS + 1)
+  await start($, w)
+  expect(w.logs).toEqual([TOO_OLD])
+  expect(Object.keys(w.store)).toContain('offer:o1')
+  expect(w.errors()).toHaveLength(1)
 })

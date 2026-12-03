@@ -8025,7 +8025,9 @@ milestone.
   record cannot be written, the tool cannot be registered, the rotation fails) the call goes
   ahead, the error is kept, and one line says what failed and what that means, through
   `$.ui.log`, every time it happens and never once a session (#4178: "the call goes ahead with a
-  visible line said every time (Dan, 2026-12-02)"). A picker whose check failed is asked as it
+  visible line said every time (Dan, 2026-12-02)"). One failure is said once a session instead:
+  a Claude Code too old for the guard's passes, described with the store's versioned calls
+  under passes and the watcher. A picker whose check failed is asked as it
   was sent and its answer is not recorded; the session is told so in the dialog's own result. A
   hook Claude Code cuts answers through mod-kit's `cutOwn` and `cutCall`.
 - **A cut picker hook.** The hook on AskUserQuestion hears every picker, so its catch is given
@@ -8121,9 +8123,17 @@ measured and set by #4186.
   kept is asked of git once for a checkout (`git rev-parse --git-path HEAD`, which answers for a
   linked worktree too) and the file is read from there after: the mod walks no git folder
   itself, which is mod-kit's part to keep. So git is asked once for a checkout and its HEAD. A
+  subject is put with those kept at the version they were read at, and a write the engine
+  refuses is made again from a new read, `KEEP_TRIES` times. A merge takes what is kept as the
+  branches this session read, so a caller writing what it read before it asked git would put a
+  checkout another caller kept since back on the branch it had left, and the issues the newer
+  branch names would keep their passes past its merge (the reads this rests on are under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher)). A subject no try could
+  keep is read from git again at the next change. A
   detached head never asks for a branch and is keyed on its root. A path is placed by the file
-  it names, each `.` and `..` followed first (`tidy`): the live run found a path that climbs out
-  of its checkout being placed inside it.
+  it names, each `.` and `..` followed first (`tidy`): without that a path that climbs out of
+  its checkout is placed inside it, which is recorded under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher).
 - **A pass is one stored record a subject**, under `pass:<SHA-256 of the subject>`. A pass lasts
   past its session on a branch that names an issue and is not the default one, and on an issue.
   Every other pass (the default branch, a branch naming no issue, a checkout on no branch) is
@@ -8141,10 +8151,13 @@ measured and set by #4186.
   answered in another session bind nothing, each refused in words of its own with a
   `claim-refused` line. `cover` (an offer, up to 20 issue numbers, a path) writes one pass an
   issue, so a branch that names one of them is built under the one pick; when a write fails part
-  way each issue already written is put back as it was: the pass it had before, live or ended,
-  is written back over the version the cover wrote, and the key is removed only where it had
-  none. Where that fails too, the failure line names the issue and says it may still stand
-  under the new offer. `exempt` takes its reason before the kind of
+  way each issue a write was sent for is put back as it was: the pass it had before, live or
+  ended, is written back over the version the cover wrote, and the key is removed only where it
+  had none. A write is listed before it is sent, so one the store kept and then failed to
+  answer for is read again and put back like the rest where the pass there is the cover's own;
+  a pass another writer put there since is left alone. Where putting back fails too, or the
+  store cannot say whether the write was kept, the failure line names the issue and says it may
+  still stand under the new offer. `exempt` takes its reason before the kind of
   work, then a few words of the session's own, then the two labels from the offer's lists and
   the path. A subagent's call of any of them is refused.
 - **The mod draws each line itself**, through `$.ui.log`, after the pass is kept and read back:
@@ -8154,7 +8167,8 @@ measured and set by #4186.
   What the mod cannot know is whether the line reached the screen: `$.ui.log` gives nothing
   back, and a line a hook beneath refuses is dropped without a throw (seen in the test engine,
   which reports "$.ui.log dropped"). So the pass stands on the write, and #4185 proves the line on
-  a real screen. The live run below shows each line drawn on Claude Code 2.1.335.
+  a real screen. Each line as a real session drew it is under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher).
 - **His answer outranks a tool's, and writes are versioned.** A pass carries who it is from,
   `dan` for a claim and `tool` for an exemption. `keepPass` reads the pass with the store's
   version, refuses to put a tool's pass over a live one from Dan, writes on the condition that
@@ -8167,11 +8181,33 @@ measured and set by #4186.
   condition in a list those types read as empty, and each answer is taken as unknown and checked,
   so the mod type checks against both and a Claude Code without the calls fails in the guard's
   own words. Refreshing the pinned files is a change for every mod and is left to one of its own.
+  The guard needs Claude Code 2.1.333 or newer for its passes, the release `STORE_VERSIONS_SINCE`
+  holds: on an older one the store gives no version and takes a write sent on a condition as a
+  plain write. So `versioned` asks `$.session.version()` ahead of every read of the store and
+  throws `TooOld` on an older release, before the store is asked. `failed` says that one failure
+  once a session: a line through `$.ui.log` saying this Claude Code is too old for the guard to
+  judge changes, the release it is and the release the guard needs, with one `errors.jsonl` line
+  and one `too-old` event. A claim, cover or exempt call that meets it first is refused with
+  that whole line. Each such call after the telling is refused in a few words that point back to
+  it, and each watched write still gets its `unjudged` event, shown to nobody. The session told
+  is kept by its id in `$.state` (`tooOldTold`), written at the version read, so a new session
+  is told again; where that state cannot be read or written the line is said again. A release
+  that cannot be read is let through to the store, and a store that then gives no version is
+  the guard's own failure, said every time ("the store gave no version with what it holds").
+  These are Dan's decisions, each asked by picker on 2026-12-03. Told that on an older Claude
+  Code the guard said it could not judge a change after every write, he chose "Once per session
+  (Recommended)". For what a claim, cover or exempt call gets after the one telling he chose "A
+  short refusal each time (Recommended)", and for what is recorded he chose "One line per write,
+  silent to you (Recommended)". What each release answers is recorded under
+  [a Claude Code too old](#what-was-measured-on-a-claude-code-too-old-for-the-guard).
 - **What ends a pass.** A merge the mod sees: after a command that merges a pull request (`gh
   pr merge`, or the merge helper as mod-kit reads it), the watcher asks gh for that pull
   request's state, branch and closing issues, with each signed in account in turn. Merged: the
   branch's pass ends and so does the pass of each issue the pull request closes and each issue
-  its branch names where this session read that branch. Still open: it is asked again at a later
+  its branch names where this session read that branch. Where the branches this session read
+  cannot be read, the passes the pull request closes still end, and a `branch-issues-unread`
+  line and the guard's own failure say the branch was not looked up, which a session that read
+  no branch never writes. Still open: it is asked again at a later
   command, no sooner than a minute on, for a day. The session's end, for a pass that does not
   last. And days without use, which for now only writes a `pass-idle` line once a lasting pass
   has gone `PASS_IDLE_DAYS_TEST_BAR` days unused, and ends nothing until #4186 sets the number.
@@ -8190,8 +8226,14 @@ measured and set by #4186.
   `would-have-held` line with `why: not-docs`.
 - **The watcher runs once the call has returned.** Its one hook hears every tool call, hands the
   call on, and after the answer is back schedules the judging with `$.clock.after(0, ...)`, so
-  the call waits on nothing of the watcher's (measured in the live run: the line is written 24 to
-  93 ms after the answer). A call refused beneath it, one of the guard's own tools, a known
+  the call waits on nothing of the watcher's (how long after the answer a line is written is
+  under [what was measured](#what-was-measured-of-passes-and-the-watcher)).
+  Calls are judged one after another, in
+  the order they returned, on one chain the module keeps: what the watcher keeps for a session
+  (the state key `watch`) is read, changed and written back across awaits, so calls judged side
+  by side would each write over what the other kept. One chain is enough because what `$.state`
+  holds is one process's, as the same record shows, and a call that cannot be judged does not
+  stop the ones behind it. A call refused beneath it, one of the guard's own tools, a known
   reader, and a tool whose input names no key ending in `path` are not judged. A file is judged
   when it is in a git checkout, `git check-ignore` does not ignore it, and it is neither under
   the checkout's `.claude` nor in the folder git keeps that checkout's HEAD in. The one file of
@@ -8202,8 +8244,10 @@ measured and set by #4186.
   not already judged are logged as `unseen-change`. A first change with no pass writes one
   `would-have-held` line a session for a subject, a reason and a tool. When the watcher cannot
   judge a call it writes `unjudged` and says the guard's own failure to Dan, every time, and
-  refuses nothing. Its catch is mod-kit's `watchesOnly`.
-- **What the watcher does not see, measured on Claude Code 2.1.335.** A script handed no
+  refuses nothing. On a Claude Code too old for the guard's passes each call still gets its
+  `unjudged` line and Dan is told once a session. Its catch is mod-kit's `watchesOnly`.
+- **What the watcher does not see**, each probe recorded under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher). A script handed no
   argument (`bash ../change.sh` appended to a tracked file and nothing was logged): mod-kit's
   reader reports a script or a tool only when it is handed an argument, so git status is not
   read after it. A new file a script or program makes, since git status is read without
@@ -8224,7 +8268,8 @@ measured and set by #4186.
   has been gone through, so a sweep that fails part way runs again at the next start. Nothing is
   lost with the stored copy: `decisions.jsonl` keeps every offer whole. Each sweep writes a
   `swept` line with what it removed, what it kept, the bytes kept and the days it keeps.
-  Measured with the tests' fixtures: a stored
+  The sizes are recorded under
+  [what was measured](#what-was-measured-of-passes-and-the-watcher): a stored
   offer of two versions, answered, is 1,136 bytes with its key; a claimed pass is about 360
   bytes with a short path and about 450 with a real one; a small edit exemption that crossed its
   bar is 680. With `KEEP_DAYS` as built, at 40 offers a day the store levels off at 0.9 to 1.7
@@ -8236,6 +8281,82 @@ measured and set by #4186.
   The keep time is Dan's decision. Asked by picker on 2026-12-02 "How long should the bigger is
   better guard keep a stored offer or pass in its working store after its last use?", he chose
   "1.1 14 days (Recommended)", which is the value `KEEP_DAYS` holds.
+
+### What was measured of passes and the watcher
+
+Measured on Claude Code 2.1.335. The sessions were real ones on a scripted stand-in model, with a
+home folder and a repository made for the run and copies of the mods loaded from a folder. The
+ones with a screen were in a terminal of 80 columns by 24 rows; the rest were headless. The
+sizes come from the mod's own test engine.
+
+- **A first change with no pass.** A Write on a branch with no pass wrote one `would-have-held`
+  line (`why: no-pass`, `tool: Write`), 56 ms after the call returned in one session and 94 ms
+  in another. Four Writes sent in one message to four files of one branch wrote one line, for
+  the first file, in each of four sessions, 113 to 152 ms after that call returned with the
+  load average between 12 and 16.
+- **The lines the mod draws.** After a pick and a `claim` the screen showed "bigger-is-better:
+  Building under your pick, the bigger version (chosen just now): Precompute the report nightly
+  and serve it from a table. For 15-final-run in repo3, offer toolu_efe465e347a9438588fa." and
+  `decisions.jsonl` got one `claimed` line. After an `exempt` it showed "bigger-is-better: No
+  bigger version offered: small mechanical edit (fixing one typo in the app text). For fix-two
+  in repo3. This session only." and `decisions.jsonl` got one `exempt` line.
+- **Under a pass.** After the claim an Edit and a Bash redirect to the same branch wrote no
+  line, and a Write on another branch in the same session wrote one. Under the exemption an
+  Edit wrote no line. A claim made in one session was found by the next on the same branch.
+- **A path that climbs out of its checkout.** A Write to `<checkout>/../outside.txt` was placed
+  in the checkout it climbs out of, git refused `check-ignore` for it, and the watcher wrote
+  `unjudged`. With `tidy` the same write logs nothing and adds no error.
+- **What the watcher did not see.** `bash ../change.sh`, a script handed no argument that
+  appended to a tracked file, and `bash ../newfile.sh`, a script that made a new file: no line
+  for either.
+- **What `$.state` holds is one process's.** A probe mod read one state key with its version
+  and wrote a mark at each hook. In one process a later hook read the mark an earlier one
+  wrote. A second session read nothing, at version 0. The first session resumed in a new
+  process read nothing, at version 0. With two processes on one session at once, the second
+  read nothing and wrote twice while the first waited, and the first then read its own mark at
+  its own version. A `set` naming a version that had moved answered `isSet: false`.
+- **A read after another's write.** In the mod's test engine, one of the guard's tools whose
+  first read of `subjects` was answered late read that same version twice more after the
+  watcher had written a newer one, and the watcher, in a timer's dispatch, read a tool's newer
+  write at its next read. `tests/test-state-snapshot.sh` holds the second on the real engine
+  and runs no tool of a mod, so what a tool reads there after another's write is not on record.
+  A write at the version read is refused in either case.
+- **Sizes in the store.** A stored offer of two versions, answered, with its key: 1,136 bytes.
+  A claimed pass with its key and a short path: 359 to 367 bytes. A small edit exemption that
+  crossed its bar, with its key: 680 bytes.
+
+### What was measured on a Claude Code too old for the guard
+
+Measured on Claude Code 2.1.328 and 2.1.335, each installed into a folder made for the run. The
+sessions were real headless ones on a scripted stand-in model, with a home folder and a
+repository made for the run and copies of the mods loaded from a folder.
+
+- **What each release answers.** A probe mod asked both. `$.session.version()` answered its
+  release on each. `$.store.get` asked for a version answered `{value, version}` on 2.1.335, and
+  on 2.1.328 the bare value, or nothing for a key not there. A `$.store.set` on a version the
+  key never had was refused on 2.1.335 (`isSet: false`) and written on 2.1.328, and a `delete`
+  on such a version was refused on 2.1.335 and carried out on 2.1.328. `$.state.get` and a
+  `$.state.set` on the version read answered alike on both, a second write at the version first
+  read answered `isSet: false` on both, and a new session read nothing, at version 0, on both.
+- **A session that only writes files, on 2.1.328.** Three Writes with a wait of six seconds or
+  more after each: the line was said once, after the first Write, with one `too-old` event and
+  one `errors.jsonl` line, and `events.jsonl` got three `unjudged` lines, one for each Write. A
+  second session of two Writes was told once again and got two `unjudged` lines. The waits, each
+  a Bash `sleep`, wrote no line.
+- **The same Writes with no wait between them, on 2.1.328.** A session of three and a session
+  of two each left `events.jsonl` with `loaded` alone and said nothing.
+- **A session whose first call is `exempt`, on 2.1.328.** The tool was refused with the whole
+  line and the same line was said once through `$.ui.log`. The Write after it wrote one
+  `unjudged` line and said nothing, and the second `exempt` was refused with "The bigger is
+  better guard recorded nothing: this Claude Code is too old for it, as its earlier line in
+  this session says."
+- **The sessions with waits, on 2.1.335.** No line was said, no `unjudged` and no `too-old`
+  line was written, and each session's first Write wrote one `would-have-held` line.
+- **The mod's tests on 2.1.328.** 224 of 314 pass. The 90 that fail are tests whose world says
+  it is 2.1.335 while the engine under it is 2.1.328, so a test that needs a pass kept cannot
+  have one. The 18 cases about a release too old, or one that cannot be read, pass there.
+- Not measured: 2.1.329 to 2.1.332 in a live session, whether what `$.state` holds outlasts a
+  resumed session, and whether a line `$.ui.log` writes reaches the model.
 
 ### How a later part is added
 
@@ -8276,9 +8397,9 @@ edits as little as it can of anybody else's.
      `Offer`, `Version`, `Promises`, `Recommended`, `StoredPick` and `Fields`. Only `readStored1`
      and `Stored1` are still taken from format 1. Where the new format only adds a label, the mod
      type checks with the lists still taken from format 1, and the tool's schema goes on offering
-     format 1's labels, so nothing but this step moves them. `hooks/passes.ts` takes `OFFER_ID`,
-     `isFields` and the types `Fields` and `StoredPick` from format 1 as well, and
-     `hooks/watcher.ts` takes `isFields`; both move with this step.
+     format 1's labels, so nothing but this step moves them. Every other module that imports
+     from `hooks/offer-format-1.ts` moves with this step, each found by a search of `hooks/` for
+     that import.
   4. It makes `Stored` the union of every format's stored offer (`Stored1 | Stored2`), since
      `storedOffer` hands back an offer of any format. Pointed at `Stored2` alone, `Stored` fails
      where `storedOffer` returns format 1's offer, and left at `Stored1`, the new offer's
