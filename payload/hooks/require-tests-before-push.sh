@@ -39,9 +39,13 @@
 # before #1998 that alone refused the push, so failing open there would loosen the gate. And the
 # first call refuses when too little time is left to start it, or when it runs to a timeout the
 # deadline shortened (#2249): the hook used to be killed there, which refused with no reason.
+# A third refuses before anything is judged: a push is refused, naming the file, when
+# lib/two-base-readings.sh cannot be loaded whole, since the push would be judged under one reading
+# of its base alone (#3906).
 #
-# Every push it reaches is recorded, override included, in the ledger the simplify gate writes too
-# (claude-config#1075, #1077): lib/push-gate-report.py reads it.
+# Every other push it reaches is recorded, override included, in the ledger the simplify gate
+# writes too (claude-config#1075, #1077): lib/push-gate-report.py reads it. A push refused for that
+# file is not, nor is an override of that refusal: what writes the record loads after the file.
 
 JUDGE_MODEL="sonnet"
 JUDGE_TIMEOUT=90       # seconds for the model call
@@ -63,8 +67,9 @@ TEST_PARTS_MAX=40
 # does not, it is refused as could not judge, never allowed unread.
 PARTS_AT_ONCE=16
 PART_OVERLAP=4096      # bytes of a file repeated at the start of the next part, so a test cut in two is whole in one
-# The hook's own finish line, inside the 120 seconds its registration in settings.hooks.json sets
-# (a setting, not measured; these two are settings too): any call, the first included (#2249), is
+# The hook's own finish line, inside the 120 seconds one run of it may take (PS_BASE_RUN below; its
+# registration in settings.hooks.json sets 270, which holds two full runs where the base of a push
+# reads two ways) (a setting, not measured; these two are settings too): any call, the first included (#2249), is
 # started only with PART_MIN_SECONDS left, and its timeout never runs past this. A hook killed at
 # its timeout refuses with no reason ("onFailure": "block"), so the gate stops first and says why.
 # REQUIRE_TESTS_DEADLINE_SECONDS sets another, for the suite; it can only end the readings sooner.
@@ -144,6 +149,32 @@ refuse() {   # $1 = outcome  $2 = detail  $3 = judged
 HOOK_DIR="$TG_DIR"
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # This one library refuses where the others here allow: without it a push whose base reads two
+  # ways would be judged under one reading alone, with nothing said. A push is refused, naming
+  # the file, unless the command carries the override, and any other command passes. A command
+  # of one line with no backslash and no heredoc opener has one reading, and ps_is_git_push is
+  # asked of it as it is with the file whole. Any other command may have a reading that only
+  # the one ps_both_readings call judges, which stands below this block, so its text decides,
+  # read across each backslash and line break: holding the word push, it is refused. Where
+  # there is no command to ask (a payload that does not parse, or a lib/push-scope.sh that
+  # loaded without what asks), the text of the whole call decides, the override with it.
+  payload="$(cat)"
+  cmd=""
+  if declare -F ps_clean_payload ps_parse_payload ps_is_git_push ps_has_override >/dev/null; then
+    payload="$(ps_clean_payload "$payload")"
+    cmd="$(ps_parse_payload "$payload" raw)" && cmd="${cmd%%$'\x1f'*}" || cmd=""
+  fi
+  case "$cmd" in
+    '') case "$payload" in *SKIP_TEST_CHECK=1*) exit 0 ;; *push*) ;; *) exit 0 ;; esac ;;
+    *$'\n'*|*'\'*|*'<<'*) case "${cmd//\\$'\n'/}" in *push*) ;; *) exit 0 ;; esac ;;
+    *) ps_is_git_push "$cmd" || exit 0 ;;
+  esac
+  [ -z "$cmd" ] || ! ps_has_override "$cmd" SKIP_TEST_CHECK || exit 0
+  echo "BLOCKED: require-tests-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Put the file back by copying payload/hooks/lib/two-base-readings.sh over it from the clone claude-sync runs from (~/claude-config-sync). A claude-sync pull can leave it as it is, since it takes a file missing or changed on this Mac for an edit made here. For this one command: SKIP_TEST_CHECK=1 <the same command>" >&2
+  exit 2
+}
 # is_test / is_source: the file classifier, shared with simplify-before-push.sh so the two gates
 # cannot drift over what counts as source (L263). It moved to the lib verbatim from here.
 # shellcheck source=lib/source-class.sh
@@ -188,7 +219,7 @@ gate_clock() {
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 120
+ps_both_readings "$payload" 270
 
 parsed="$(ps_parse_payload "$payload" segmented)" || fail_open "hook payload did not parse"
 cmd="${parsed%%$'\x1f'*}"
@@ -220,6 +251,13 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 120 seconds
+# (settings, not measured), the 110 of the gate's own finish line (TESTS_DEADLINE) and 10 past it
+# to say what it found. A single run is stopped there too, and the registered limit holds two.
+PS_BASE_RUN=120
+ps_base_readings "$payload" 270
+
 # ---------------------------------------------------------------------------
 # 3. The files the push carries: the committed range plus, when the command commits before it
 # pushes, what that commit will take (lib/push-changes.sh, from lib/push-scope.sh's contract).
@@ -229,11 +267,16 @@ cd "$repo_dir" 2>/dev/null || exit 0
 # With an upstream, empty means the gate compared against the real remote tip
 # and this push genuinely adds nothing. Correct verdict, stay quiet.
 #
-# Without one, the base fell back through origin/HEAD, origin/main, origin/master,
-# main, master. On an unpushed branch that can land on the CURRENT branch, so
-# merge-base is HEAD, the diff is empty, and the hook sees nothing to gate while
-# real commits are about to ship. That is the trap that fake-greened the #733
-# scratch scripts. "I saw nothing" is not "there is nothing to see". (#736)
+# Without one, the base falls back through origin/HEAD, origin/main, origin/master,
+# main, master, under either reading of it. Read by short names, on an unpushed
+# branch that can land on the CURRENT branch, where merge-base is HEAD. The start
+# then falls back to the commit before HEAD, so the push is read as its newest
+# commit alone, and the list is empty only where the branch holds one commit, or
+# where the command commits before it pushes and that commit takes nothing. There
+# the hook sees nothing to gate while real commits are about to ship.
+# "I saw nothing" is not "there is nothing to see" (#736). Read by full names, a
+# base the remote does not hold starts the push at the most it could carry
+# (ps__unplaced_start), so the list is not emptied that way and the gate judges it.
 #
 # The pending files are folded in before that decision: a no-upstream
 # `add && commit && push` chain still has visible staged work, so the gate is
@@ -280,7 +323,7 @@ stacked_note() {
   # judged, and the reason is what the person refused can act on (L11).
   if [ -z "${PC_STACKED:-}" ] && [ -n "${PC_STACKED_WHY:-}" ]; then
     echo "Note: another branch on origin lies under this one, and the gate still judged this"
-    echo "branch from ${PC_BASE:-its base}, that branch's changes included, because:"
+    echo "branch from $(ps_ref_label "${PC_BASE:-its base}"), that branch's changes included, because:"
     echo "$PC_STACKED_WHY."
     echo ""
     return 0
@@ -532,14 +575,17 @@ branch_tests() {
   # branch: the range the push carries already starts there, so nothing earlier is this branch's,
   # and the base's own test files are never counted as tests this branch pushed.
   if [ -n "${PC_STACKED:-}" ]; then
-    BRANCH_DEF="$PC_BASE"; BRANCH_BASE="$PC_MB"; return 0
+    BRANCH_DEF="$(ps_ref_label "$PC_BASE")"; BRANCH_BASE="$PC_MB"; return 0
   fi
-  BRANCH_DEF="$(ps__default_ref)" || BRANCH_DEF=""
-  if [ -z "$BRANCH_DEF" ]; then
+  # git is asked by the full name; BRANCH_DEF is its short form, for the messages and the prompt.
+  local def
+  def="$(ps__default_ref)" || def=""
+  BRANCH_DEF="$(ps_ref_label "$def")"
+  if [ -z "$def" ]; then
     BRANCH_NOTE="this checkout knows no default branch for origin (no origin/HEAD, origin/main or origin/master)"; return 0
   fi
   # The shared reading (#457), never a hook's own: it prints nothing when there is no merge base.
-  BRANCH_BASE="$(ps__base_merge_base "$BRANCH_DEF")" || BRANCH_BASE=""
+  BRANCH_BASE="$(ps__base_merge_base "$def")" || BRANCH_BASE=""
   if [ -z "$BRANCH_BASE" ]; then
     BRANCH_NOTE="git found no point where this branch left $BRANCH_DEF"; return 0
   fi
@@ -971,7 +1017,7 @@ MISSING_EOF
     left=$(( TESTS_DEADLINE - $(gate_clock) ))
     if [ "$left" -lt "$PART_MIN_SECONDS" ]; then
       RT_CAUSE=time
-      RT_WHY="it ran out of time: $(gate_clock) seconds had gone and the hook must finish inside 120"; break
+      RT_WHY="it ran out of time: $(gate_clock) seconds had gone and one run of the gate must finish inside 120"; break
     fi
     t=$JUDGE_TIMEOUT; [ "$left" -lt "$t" ] && t=$left
     last=$(( k + PARTS_AT_ONCE - 1 ))
@@ -1064,7 +1110,7 @@ except Exception:
         " $fj") why="reading $fj of the rest was asked $tries $how and never answered in a form the gate could read: ${part_err[fj]}" ;;
         *) why="readings$todo of the rest were each asked $tries $how and never answered in a form the gate could read (reading $fj: ${part_err[fj]})" ;;
       esac
-      [ "$RT_CAUSE" = notime ] && why="$why; there was no time to ask again: $(gate_clock) seconds had gone and the hook must finish inside 120"
+      [ "$RT_CAUSE" = notime ] && why="$why; there was no time to ask again: $(gate_clock) seconds had gone and one run of the gate must finish inside 120"
       RT_WHY="${RT_WHY:+$RT_WHY, and }$why"
     fi
     k=$((last + 1))
@@ -1106,7 +1152,7 @@ first_t=$JUDGE_TIMEOUT; [ "$first_left" -lt "$first_t" ] && first_t=$first_left
 # leaves its base up to that commit, whatever commits the push command names, and a branch whose in
 # between commits are red cannot be pushed one at a time past the whole repository scanners anyway.
 range_note() {
-  printf 'The gate reads every commit the checked out commit adds to %s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "${PC_BASE:-its base}"
+  printf 'The gate reads every commit the checked out commit adds to %s, whichever commits\nthe push command names, so pushing one commit at a time does not make it read less.\n' "$(ps_ref_label "${PC_BASE:-its base}")"
 }
 first_cut() {   # $1 = why the reading was not made or not finished
   refuse cantjudge "$1" "${2:-}" <<REFUSAL
@@ -1126,7 +1172,7 @@ makes sense. Never override silently.
 REFUSAL
 }
 if [ "$first_left" -lt "$PART_MIN_SECONDS" ]; then
-  first_cut "The gate ran out of time before its first reading: $(gate_clock) seconds had gone reading the push, and the hook must finish inside 120"
+  first_cut "The gate ran out of time before its first reading: $(gate_clock) seconds had gone reading the push, and one run of the gate must finish inside 120"
 fi
 # The first reading, asked again while its answer could not be read (no single JSON object, an
 # error envelope, or nothing at all), up to READ_TRIES times in all and only with PART_MIN_SECONDS
@@ -1158,10 +1204,10 @@ if ! first_reading; then
   fi
   if [ "$first_t" -lt "$JUDGE_TIMEOUT" ]; then
     case "$PC_JUDGE_ERR" in
-      "judge timed out"*) first_cut "The first reading was cut short at the gate's deadline: it started ${first_left} seconds before it, short of the ${JUDGE_TIMEOUT} a reading may take, and the hook must finish inside 120" judged ;;
+      "judge timed out"*) first_cut "The first reading was cut short at the gate's deadline: it started ${first_left} seconds before it, short of the ${JUDGE_TIMEOUT} a reading may take, and one run of the gate must finish inside 120" judged ;;
     esac
     if [ -n "$last_start" ] && [ -n "$last_end" ] && [ $(( last_end - last_start )) -ge "$first_t" ]; then
-      first_cut "The first reading ran to the gate's deadline without an answer ($PC_JUDGE_ERR), and the hook must finish inside 120" judged
+      first_cut "The first reading ran to the gate's deadline without an answer ($PC_JUDGE_ERR), and one run of the gate must finish inside 120" judged
     fi
   fi
   fail_open "$PC_JUDGE_ERR" judged
@@ -1218,7 +1264,7 @@ push does not make them smaller; if they alone are too many, split the branch."$
       # are the reviewer or the clock, which the same push sent again can get past.
       case "$RT_CAUSE" in
         cap) rt_advice="The branch's test changes are more than the gate reads for one push. Move a self
-contained part of the work to its own branch cut from ${PC_BASE:-its base} and push that first." ;;
+contained part of the work to its own branch cut from $(ps_ref_label "${PC_BASE:-its base}") and push that first." ;;
         time|notime) rt_advice="Nothing in the push needs to change for this: how long the readings take depends on
 how busy the Mac is, so send the same push again, when fewer test suites are running if you can." ;;
         split) rt_advice="That was the gate's own scratch work failing, not a finding about the push. Nothing

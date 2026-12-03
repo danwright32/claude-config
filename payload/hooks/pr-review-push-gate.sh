@@ -23,8 +23,9 @@
 #
 # THE WAIT. A review usually starts at COMMIT time (ai-review-on-pr.sh), so it is often done by the
 # push. When it is still running, or this gate had to start it, the push waits for it, polling,
-# for at most PR_REVIEW_PUSH_WAIT_SECONDS (100 by default, inside the hook's 150 s timeout so the
-# hook is never killed into allowing; L110, L743). Past that the push is refused with how long it
+# for at most PR_REVIEW_PUSH_WAIT_SECONDS (100 by default, inside the 150 seconds one run of the
+# hook may take so the hook is never killed into allowing; L110, L743; the registered limit is 330,
+# which holds two full runs where the base of a push reads two ways). Past that the push is refused with how long it
 # waited and how long the review has run against its own deadline, and the review goes on in the
 # background for the next attempt. Never an unbounded wait.
 #
@@ -83,6 +84,12 @@ if ! . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null || ! declare -F ps_is_git_pus
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
   refuse "Refusing to push: lib/merge-target.sh, lib/push-scope.sh or lib/whole-number.sh is missing, so pr-review-push-gate.sh cannot tell whether this command pushes, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
 fi
+# shellcheck source=lib/two-base-readings.sh
+if ! . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null || ! declare -F ps_two_readings_whole >/dev/null; then
+  named_whole || exit 0
+  case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
+  refuse "Refusing to push: lib/two-base-readings.sh is missing, so pr-review-push-gate.sh cannot judge this push under each reading of its base, and the lessons review of the branch cannot be asked. $OVERRIDE_HOW"
+fi
 if ps_reader_missing jq python3; then
   named_whole || exit 0
   case "$payload" in *SKIP_PR_REVIEW=1*) exit 0 ;; esac
@@ -95,7 +102,7 @@ fi
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 150
+ps_both_readings "$payload" 330
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" pr-review-push-gate.sh SKIP_PR_REVIEW "a push" '*push*'
 command="${parsed%%$'\x1f'*}"
@@ -127,6 +134,13 @@ esac
 top="$MT_PUSH_GATE_TOP"
 head="$MT_PUSH_GATE_HEAD"
 branch="$MT_PUSH_GATE_BRANCH"
+
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 150 seconds
+# (settings, not measured), the 100 of the wait for the review and 50 for the rest of the gate. A
+# single run is stopped there too, and the registered limit holds two.
+PS_BASE_RUN=150
+ps_base_readings "$payload" 330 "$top"
 
 [ -f "$HOOK_DIR/lib/pr-review.sh" ] \
   || refuse "Refusing to push: the lessons review could not run, because $HOOK_DIR/lib/pr-review.sh is missing. $OVERRIDE_HOW"
@@ -166,7 +180,8 @@ if . "$HOOK_DIR/lib/stacked-base.sh" 2>/dev/null && declare -F sb_stacked_base >
     STACK_NOTE=" This branch is stacked on $review_base (pull request #$(sb_field "$stacked" pr), open), so the review read only what the branch adds to that branch's head ${stacked_tip:0:7}; that branch's own changes are read on its own pull request."
   fi
 fi
-[ -n "$review_base" ] || review_base="$(cd "$top" 2>/dev/null && ps__default_ref)" || review_base=""
+# lib/pr-review.sh fetches and reads its base by the short origin/<branch> form, so that is what it is handed.
+[ -n "$review_base" ] || review_base="$(cd "$top" 2>/dev/null && ps_ref_label "$(ps__default_ref)")" || review_base=""
 
 args=(check --gate push --dir "$top" --sha "$head")
 [ -n "$branch" ] && args+=(--branch "$branch")

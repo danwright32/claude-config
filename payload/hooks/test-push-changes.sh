@@ -33,6 +33,8 @@ PATH_BASE="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
 
 # shellcheck source=lib/push-scope.sh
 . "$DIR/lib/push-scope.sh"
+# shellcheck source=lib/two-base-readings.sh
+. "$DIR/lib/two-base-readings.sh"
 # shellcheck source=lib/push-changes.sh
 . "$LIB"
 
@@ -148,12 +150,41 @@ W="$(mk_repo)"
 ( cd "$W" && pc_resolve "git push"; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 1 ]; then ok; else no "a push carrying nothing with an upstream should return 1, got $(tail -1 "$TMPROOT/rc")"; fi
 
-# No upstream and a local base that is the current commit: blind, 2 (#736).
+# No upstream and a local base that is the current commit: the base cannot be placed, so the push is
+# read as the most it could hold. Nothing on a remote holds any of it here, so that is every file,
+# and a push read as nothing would pass unjudged (#736).
 B="$(mktemp -d "$TMPROOT/noup.XXXXXX")"
 ( cd "$B" && git init -q -b main && git config user.email t@e && git config user.name t \
     && git config commit.gpgsign false && echo x > a.txt && git add a.txt && git commit -qm x ) >/dev/null 2>&1
-( cd "$B" && pc_resolve "git push"; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
-if [ "$(tail -1 "$TMPROOT/rc")" = 2 ]; then ok; else no "a push with no upstream and the base at HEAD should return 2 (blind), got $(tail -1 "$TMPROOT/rc")"; fi
+( cd "$B" && pc_resolve "git push"; rc=$?; echo "files=$(printf '%s' "$PC_FILES" | tr '\n' ' ')"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=a.txt" "$TMPROOT/rc"; then ok
+else no "a push with no upstream and the base at HEAD should carry every file (0, a.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+
+# The same repository under the reading by short names (ps_base_readings in lib/two-base-readings.sh),
+# with a second commit and a file staged. That reading places the base at the current commit, so
+# it has no range to read. A command that commits before it pushes carries the commit it makes
+# alone. A command that only pushes carries the newest commit, because a push read as carrying
+# nothing would be judged by no gate.
+( cd "$B" && echo y > b.txt && git add b.txt && git commit -qm y && echo z > c.txt && git add c.txt ) >/dev/null 2>&1
+( cd "$B" && PS__BASE_READING=short && pc_resolve "git commit -m z && git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[c.txt\] start=\[\]" "$TMPROOT/rc"; then ok
+else no "by short names, a command that commits first, with no upstream and the base at HEAD, should carry the commit it makes alone (0, c.txt, no start), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+# Only the reading by short names reads no range there. By full names the same command carries
+# every commit nothing on the remote holds as well as the commit it makes.
+( cd "$B" && PS__BASE_READING=full && pc_resolve "git commit -m z && git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[a.txt b.txt c.txt\] start=\[$(git -C "$B" hash-object -t tree /dev/null)\]" "$TMPROOT/rc"; then ok
+else no "by full names, a command that commits first, with no upstream and the base at HEAD, should carry every file from the empty tree (0, a.txt b.txt c.txt), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+( cd "$B" && PS__BASE_READING=short && pc_resolve "git push"; rc=$?; echo "files=[$(printf '%s' "$PC_FILES" | tr '\n' ' ')] start=[$PC_MB]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 0 ] && grep -q "^files=\[b.txt\] start=\[$(git -C "$B" rev-parse HEAD~1)\]" "$TMPROOT/rc"; then ok
+else no "by short names, a command that only pushes, with no upstream and the base at HEAD, should carry the newest commit (0, b.txt, from the commit before HEAD), got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
+
+# A new branch with no upstream, standing on a commit the remote's default branch already holds:
+# the push carries nothing and there is no upstream to say so against, which is 2, for the caller
+# to say rather than pass quietly (#736).
+W="$(mk_repo)"
+( cd "$W" && git checkout -qb fresh >/dev/null 2>&1 && pc_resolve "git push"; rc=$?; echo "files=[$PC_FILES] upstream=[$PC_UPSTREAM]"; echo "$rc" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = 2 ] && grep -q "^files=\[\] upstream=\[\]" "$TMPROOT/rc"; then ok
+else no "a new branch with no upstream on a commit the remote holds should return 2 with no files, got $(tail -1 "$TMPROOT/rc") and $(head -1 "$TMPROOT/rc")"; fi
 
 # A listing git FAILED is not a push carrying nothing (claude-config#2349): it returned 1 or 2 like
 # one, and the suite deadline check in scanners-before-push.sh judged nothing and let an unarmed
@@ -184,10 +215,11 @@ NU="$(mktemp -d "$TMPROOT/noup-fail.XXXXXX")"
 ( cd "$NU" && PATH="$GF_COMMITTED:$PATH" pc_resolve "git push" >/dev/null 2>&1; echo "$?" ) > "$TMPROOT/rc" 2>/dev/null
 if [ "$(tail -1 "$TMPROOT/rc")" = 3 ]; then ok
 else no "a failed committed listing with no upstream should return 3, not the blind 2, got $(tail -1 "$TMPROOT/rc")"; fi
-# The control: the same repository with the real git still reads the committed file.
-( cd "$NU" && pc_resolve "git push" >/dev/null 2>&1; echo "$? [$PC_FILES]" ) > "$TMPROOT/rc" 2>/dev/null
-if [ "$(tail -1 "$TMPROOT/rc")" = "0 [b.txt]" ]; then ok
-else no "(control) the same push read with the real git should carry b.txt, got [$(tail -1 "$TMPROOT/rc")]"; fi
+# The control: the same repository with the real git still reads the committed file, and with it
+# the file under the local main, which no remote tracking reference holds (claude-config#3906).
+( cd "$NU" && pc_resolve "git push" >/dev/null 2>&1; echo "$? [$(printf '%s' "$PC_FILES" | tr '\n' ' ')]" ) > "$TMPROOT/rc" 2>/dev/null
+if [ "$(tail -1 "$TMPROOT/rc")" = "0 [a.txt b.txt]" ]; then ok
+else no "(control) the same push read with the real git should carry a.txt and b.txt, got [$(tail -1 "$TMPROOT/rc")]"; fi
 
 # A DIFF git failed is not an empty diff either (#2349 review): pc_diff hid git's error and returned
 # 0, so the simplify gate allowed the push as "empty" and the test gate judged a diff with parts

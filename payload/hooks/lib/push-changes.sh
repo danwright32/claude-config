@@ -75,9 +75,9 @@ pc_files_since() {   # $1 = commit or tree
 # and moves the shell to the repository root, which every path above is relative to.
 #
 # Returns 0 when the push carries files, 1 when it carries none with an upstream to compare against
-# (a correct, quiet verdict), and 2 when it carries none and there is no upstream: the base may have
-# fallen back to the current commit, so "nothing" is the gate being blind, not the push being empty
-# (#736), and the caller must say so. Returns 3 when git failed a listing (#2349), whatever the
+# (a correct, quiet verdict), and 2 when it carries none and there is no upstream, which the caller
+# must say rather than pass quietly (#736): with nothing on the remote to compare against, a push
+# that reads as empty is the case most worth a line. Returns 3 when git failed a listing (#2349), whatever the
 # others found: PC_FILES is then only part of the push, and an empty one is not an empty push, so
 # the caller refuses or says it could not read, never passes quietly as it does on 1.
 pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked branch from its base
@@ -89,12 +89,20 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
 
   # Where the committed range starts, from the shared contract in lib/push-scope.sh, ps_pending_base
   # for a plain push too: against a REMOTE base a merge base at HEAD means the push carries no
-  # commit, and the plain push helper would re-read the last commit already on the remote. Except
-  # the case #736 records: no upstream, and the base fell back to a local branch that IS the current
-  # commit. The last commit is then not a measurement of what the push adds, so no range is read.
+  # commit, and the plain push helper would re-read the last commit already on the remote. A base
+  # that is not on the remote (no upstream, and only a local branch to fall back to) is read from
+  # the widest start the library gives, which can be the empty tree: every file is then the push's.
+  #
+  # In a run by short names (ps_base_readings in lib/two-base-readings.sh) the range is read as it was
+  # before claude-config#3906, with one case of it narrowed. That code read no range at all in the
+  # case #736 records: no upstream, and the base fell back to a local branch that IS the current
+  # commit. Where the command commits before it pushes, that stands: the commit it makes is judged
+  # alone, as it was. Where the command only pushes, the answer was "carries nothing", which every
+  # caller lets through, so the newest commit is read instead, as the gates that take their start
+  # from ps_merge_base always read it. That can add a refusal and cannot take one away.
   PC_MB=""
   local base_is_head=0
-  if [ -z "$PC_UPSTREAM" ] && [ -n "$PC_BASE" ]; then
+  if ps_reading_short && [ "$PC_COMMIT_IN_CHAIN" -eq 1 ] && [ -z "$PC_UPSTREAM" ] && [ -n "$PC_BASE" ]; then
     case "$(git rev-parse --symbolic-full-name "$PC_BASE" 2>/dev/null)" in
       refs/remotes/*) : ;;
       *) [ "$(git rev-parse --verify --quiet "$PC_BASE" 2>/dev/null)" = "$(git rev-parse --verify --quiet HEAD 2>/dev/null)" ] && base_is_head=1 ;;
@@ -102,7 +110,10 @@ pc_resolve() {   # $1 = command  $2 = stacked, for a gate that judges a stacked 
   fi
   [ "$base_is_head" -eq 1 ] || PC_MB="$(ps_pending_base "$PC_BASE")"
   PC_STACKED=""; PC_STACKED_WHY=""
-  if [ "${2:-}" = stacked ] && [ -n "$PC_MB" ]; then pc__stacked_start; fi
+  # Only a commit can be the floor a base branch is looked for above.
+  if [ "${2:-}" = stacked ] && [ -n "$PC_MB" ] && git rev-parse --verify --quiet "$PC_MB^{commit}" >/dev/null 2>&1; then
+    pc__stacked_start
+  fi
   PC_FROM="$PC_MB"; PC_MERGED=""; PC_MERGE_UNSPLIT=""
   [ -n "$PC_MB" ] && pc__set_apart_merged
 
@@ -532,10 +543,12 @@ pc_subjects_note_set() {   # $1 = paths the gate counted as tested and does not 
 # The subjects of the commits the push carries, bounded, less those a merge of the default branch
 # brought in (pc__set_apart_merged), which describe changes the diff no longer shows.
 pc_messages() {
-  local m
+  local m range="${PC_MB:-HEAD}..HEAD"
   local -a not=()
   [ -n "${PC_MERGED:-}" ] && not=("^$PC_MERGED")
-  m="$(git log --no-merges --format='- %s' "${PC_MB:-HEAD}"..HEAD ${not[@]+"${not[@]}"} 2>/dev/null)"
+  # A start that names no commit is the empty tree: every commit is then the push's.
+  if [ -n "${PC_MB:-}" ] && ! git rev-parse --verify --quiet "$PC_MB^{commit}" >/dev/null 2>&1; then range=HEAD; fi
+  m="$(git log --no-merges --format='- %s' "$range" ${not[@]+"${not[@]}"} 2>/dev/null)"
   printf '%s' "${m:0:4000}"
 }
 
@@ -725,9 +738,10 @@ pc_record() {   # $1 = outcome  $2 = detail  $3 = judged (when a judge was calle
     fi
   fi
   local tree; tree="$(pc_push_tree)"
+  # Through ps_keep, so a push judged under two readings of its base leaves one line.
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$now" "$host" "${PC_GATE:-}" "$outcome" "$repo" "$head" "${PC_CALL_ID:-}" \
-    "$model" "$wall" "$ms" "$cost" "$bytes" "$start" "$detail" "$tree" 2>/dev/null >> "$file" || return 1
+    "$model" "$wall" "$ms" "$cost" "$bytes" "$start" "$detail" "$tree" 2>/dev/null | ps_keep append "$file" || return 1
   return 0
 }
 

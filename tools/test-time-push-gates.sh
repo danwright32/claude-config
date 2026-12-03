@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for time-push-gates.sh, which times every gate a `git push` waits on (claude-config#523).
 #
-# Four hooks declare timeouts of 30, 120, 180 and 300 seconds, which the settings SET and are not
-# measurements of anything, and only one gate had ever been timed, so the real cost of pushing was
+# The hooks a push waits on each declare a timeout, which the settings SET and which is not a
+# measurement of anything, and only one gate had ever been timed, so the real cost of pushing was
 # a sum of guesses. A gate's own guards are an untimed
 # pipeline (L300), and a declared timeout is evidence of what somebody feared, not of what it costs.
 set -uo pipefail

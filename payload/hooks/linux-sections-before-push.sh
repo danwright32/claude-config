@@ -48,6 +48,15 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: linux-sections-before-push.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_LINUX_CHECK=1 <the same command>" >&2
   exit 2
 }
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
+  payload="$(ps_read_payload)"
+  case "$payload" in *SKIP_LINUX_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: linux-sections-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_LINUX_CHECK=1 <the same command>" >&2
+  exit 2
+}
 # The one test of a whole number above zero, 00 included as zero (claude-config#1948), which reads
 # the Linux run's budget. Missing, the same as above: a push is refused, naming the file, and any
 # other command passes.
@@ -63,7 +72,7 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 300
+ps_both_readings "$payload" 630
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" linux-sections-before-push.sh SKIP_LINUX_CHECK "a push" '*push*'
 cmd="${parsed%%$'\x1f'*}"
@@ -79,6 +88,22 @@ ps_is_git_push "$cmd" || exit 0
 # the push's.
 repo_dir="$(ps_repo_dir "$cmd" "$cwd" 2>/dev/null)" || repo_dir=""
 if [ -n "$repo_dir" ]; then cd "$repo_dir" 2>/dev/null || repo_dir=""; fi
+
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 300 seconds
+# (settings, not measured), the 240 of the Linux run's budget and 60 to stop it and say so. A
+# single run is stopped there too, and the registered limit holds two. The
+# repository is handed over by its top, which is empty when none was found: the shell may then
+# stand in some other checkout, which is not the push's, and the call goes on as one run.
+# It asks for both: a refusal here is the audit's report about the base it was handed, and by short
+# names that base can be the pushed commit itself, against which nothing shows as changed. So the
+# run by full names is made even after a refusal by short names, and is the one reported when it
+# refuses too.
+top=""
+[ -z "$repo_dir" ] || top="$(git rev-parse --show-toplevel 2>/dev/null)" || top=""
+PS_BASE_BOTH=1
+PS_BASE_RUN=300
+ps_base_readings "$payload" 630 "$top"
 
 _ls_state_dir="${LINUX_SECTIONS_STATE_DIR:-$HOME/.claude/state/linux-sections}"
 _ls_key(){   # -> this repository's record file, keyed on the origin remote
@@ -224,7 +249,7 @@ if ! ps_has_override "$cmd" ALLOW_DIRECT_MAIN_PUSH; then
   if [ -n "$repo_dir" ]; then
     # Resolved: the push is judged by where it actually goes. Only a destination on the shared
     # repository counts, whatever the remote is called, and whatever this checkout looks like.
-    _ls_def="$(ps__default_ref 2>/dev/null)"; _ls_def="${_ls_def#*/}"; _ls_def="${_ls_def:-main}"
+    _ls_def="$(ps_ref_label "$(ps__default_ref 2>/dev/null)")"; _ls_def="${_ls_def#*/}"; _ls_def="${_ls_def:-main}"
     while IFS=$'\x1f' read -r _ls_r _ls_d; do
       [ -n "$_ls_d" ] || continue
       case "$_ls_d" in ALL|"$_ls_def") ;; *) continue ;; esac
@@ -308,7 +333,13 @@ fi
 
 ps_has_override "$cmd" SKIP_LINUX_CHECK && exit 0
 
-base="$(ps_base_ref)" || exit 0
+base="$(ps_base_ref)" || base=""
+# A base that is not a remote tracking reference says nothing about what the remote holds, so the
+# audit is handed the widest start the library gives instead: a commit, or the empty tree. In a run
+# by short names (ps_base_readings) the base is handed on as it is, as it was before
+# claude-config#3906, and with none there is nothing to audit against.
+if ps_reading_short; then [ -n "$base" ] || exit 0
+else case "$base" in refs/remotes/?*) ;; *) base="$(ps_merge_base "$base")" || exit 0 ;; esac; fi
 git rev-parse --verify --quiet "$base" >/dev/null 2>&1 || exit 0
 
 # 0 is a pass or an honest nothing-to-do, and 2 is the audit refusing to answer, which is its own
@@ -342,22 +373,25 @@ _ls_record(){        # $1 = judged | stood-down  -> prints "<judged> of the <tot
   case "$total" in ''|*[!0-9]*) total=0 ;; esac
   total=$(( total + 1 ))
   [ "$1" = "judged" ] && judged=$(( judged + 1 ))
+  # Through ps_keep, so a push judged under two readings of its base is counted once.
   {
     printf '# how often %s was judged on Linux before a push (claude-config#529)\n' "$remote"
     printf 'judged: %s\n' "$judged"
     printf 'with_sections: %s\n' "$total"
     printf 'last: %s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$1"
-  } > "$file" 2>/dev/null || return 1
+  } | ps_keep replace "$file" || return 1
   printf '%s of the %s' "$judged" "$total"
 }
 
 # THE RUN'S OWN BUDGET (claude-config#1899). The registration carries onFailure "block", so a run
-# Claude Code kills at the registration's 300 second timeout REFUSES the push, and the Linux run had
-# no bound of its own: one section slow on Linux would have refused every push of that change. A run
-# this gate could not finish is a push nothing judged on Linux, which its design lets through and
-# says so (above), so the gate stops the run itself first, at a budget below the declared timeout,
-# and stands down UNMEASURED. 240 seconds by default, leaving 60 of the 300 to stop the container and
-# say so on a loaded machine; the suite fails if this default ever reaches the declared timeout.
+# that reaches the 300 seconds one run of this gate may take (PS_BASE_RUN above; the registration is
+# 630, which holds two full runs where the base of a push reads two ways) REFUSES the push, and the
+# Linux run had no bound of its own: one section slow on Linux would have refused every push of that
+# change. A run this gate could not finish is a push nothing judged on Linux, which its design lets
+# through and says so (above), so the gate stops the run itself first, at a budget below what one
+# run may take, and stands down UNMEASURED. 240 seconds by default, leaving 60 of the 300 to stop
+# the container and say so on a loaded machine; the suite fails if this default ever reaches what
+# one run may take, or if the declared timeout stops holding two runs.
 # The 240, 300 and 60 here are settings, not measurements: how long a Linux run takes has not been
 # measured on this Mac, whose docker daemon was not running on 2026-10-29.
 #

@@ -238,6 +238,18 @@ want_hook 0 "#3015 a line already on main, arriving only through a merge of main
 hook_run "$M" "git commit -q --allow-empty -m more && git push"
 want_hook 0 "#3015 the same holds when the command commits before it pushes"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own line is in the merge's resolution, under one later clean
+# commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  M="$(mk_merged "s-$shape" conflict "$QV_LINE")"
+  if sbf_apply "$M" "$shape"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  hook_run "$M" "git push"
+  want_hook 2 "#3906 $shape: the branch's own line is still refused"
+  hook_says "scripts/shared.sh" "#3906 $shape: the refusal names the branch's own line"
+done
+
 M="$(mk_merged mm2 conflict "$QV_LINE")"
 if mmf_built "$M" scripts/old.sh; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3015 the conflict fixture did not build"; fi
 hook_run "$M" "git push"

@@ -131,6 +131,9 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # shellcheck source=lib/merge-target.sh
 { . "$HOOK_DIR/lib/merge-target.sh" 2>/dev/null && declare -F mt_push_gate_scope >/dev/null; } \
   || did_not_run "could not load lib/merge-target.sh, or lib/push-scope.sh beneath it (reinstall the hooks with claude-sync pull)"
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } \
+  || did_not_run "could not load lib/two-base-readings.sh (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null \
   || did_not_run "could not load lib/ai-review-common.sh (reinstall the hooks with claude-sync pull)"
@@ -219,6 +222,12 @@ command -v python3 >/dev/null 2>&1 || say "skipped: python3 is not on PATH, and 
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+
+# This hook runs after the push, so it has nothing left to refuse and makes no second run: it reads
+# the base by full names, and says so here where the gates judge a push under each reading
+# (claude-config#3906). ps_on_default_branch, asked above through mt_push_gate_scope, is the
+# exception: in a run that is neither reading it asks both, and says yes only when both do.
+ps_base_readings "$payload" 15 after
 
 head_sha="$(git rev-parse HEAD 2>/dev/null)"
 [ -n "$head_sha" ] || say "skipped: could not read HEAD in $repo_dir."

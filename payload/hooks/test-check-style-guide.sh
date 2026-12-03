@@ -870,6 +870,126 @@ want_style_code 0 "#3015 a forbidden character already on main, arriving only th
 run_style_hook "$E2E" "cd $W && git commit -q --allow-empty -m more && git push"
 want_style_code 0 "#3015 the same holds when the command commits before it pushes"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own forbidden character is in the merge's resolution, under one
+# later clean commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mk_merged_main_repo conflict "$BAD")"
+  if sbf_apply "$W" "$shape"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 $shape: the branch's own forbidden character is still refused"
+  want_says "app/shared.ts" "#3906 $shape: the refusal names the branch's own line"
+done
+
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds a forbidden character; one unpushed commit takes it out and
+# the newest puts it back. Against the remote's own upstream the line is not the push's. Where the
+# base cannot be placed on the remote, the newest commit alone adds it, and the push is refused.
+for state in $SBF_PUT_BACK; do
+  W="$(sbf_held_repo "$WORKDIR/putback.$state.$RANDOM$RANDOM" guide/held.md "# Held script
+$BAD
+")"
+  if sbf_put_back "$W" guide/held.md "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $state: fixture: the newest commit alone must add the line the remote holds"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  if [ "$state" = control ]; then
+    want_style_code 0 "#3906 put back, control: a line the remote's upstream holds is not this push's"
+  else
+    want_style_code 2 "#3906 put back, $state: the line the newest commit adds is refused"
+    want_says "guide/held.md" "#3906 put back, $state: the refusal names the file"
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# lines are judged with the branch's, as they were when the name was read short.
+for state in $SBF_DEFAULT_LOST; do
+  W="$(mk_merged_main_repo clean)"
+  if mmf_built "$W" guide/old.md && sbf_default_lost "$W" "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: fixture: origin/HEAD must read as $state with origin/main still there"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 default lost, $state: main's forbidden character is judged with the branch's"
+  want_says "guide/old.md" "#3906 default lost, $state: the refusal names main's line"
+done
+
+# A full name that no reference carries is not answered by a reference of another name
+# (claude-config#3906). origin/HEAD points at refs/remotes/origin/gone, which nothing is named, and
+# a branch, a tag or another reference whose own name ends in it sits on HEAD, which is what git
+# answers that name with. The push is read as it is with origin/HEAD lost alone: the branch's own
+# forbidden character, in the merge's resolution under one later clean commit, is refused, and
+# main's is judged with the branch's.
+for kind in $SBF_FULL_NAMED; do
+  W="$(mk_merged_main_repo conflict "$BAD")"
+  if sbf_apply "$W" control && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 full name, $kind: the branch's own forbidden character is still refused"
+  want_says "app/shared.ts" "#3906 full name, $kind: the refusal names the branch's own line"
+  W="$(mk_merged_main_repo clean)"
+  if mmf_built "$W" guide/old.md && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, default lost: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 full name, $kind, default lost: main's forbidden character is judged with the branch's"
+  want_says "guide/old.md" "#3906 full name, $kind, default lost: the refusal names main's line"
+done
+# The same in a repository that holds no remote tracking reference, asked about the remote's main:
+# the push is still every file, and the branch's own forbidden character is refused.
+for kind in $SBF_FULL_NAMED_LOCAL; do
+  W="$(mk_merged_main_repo conflict "$BAD")"
+  if sbf_apply "$W" no-remote-names && sbf_full_named "$W" "$kind" refs/remotes/origin/main; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: fixture: git must answer refs/remotes/origin/main with a reference on HEAD that is not named it"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 full name, $kind, nothing of the remote: the branch's own forbidden character is still refused"
+  want_says "app/shared.ts" "#3906 full name, $kind, nothing of the remote: the refusal names the branch's own line"
+done
+
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). Main's own forbidden character, added to a file the branch has,
+# arrives through a merge of main, one unpushed commit takes it out and the newest puts it back, and
+# the upstream is a local branch on HEAD: read by short names the newest commit alone adds it, and
+# read from the remote the merge is set apart.
+W="$(sbf_held_repo "$WORKDIR/mergedback.$RANDOM$RANDOM" guide/old.md "# Old script
+")"
+if sbf_merged_put_back "$W" guide/old.md "$BAD
+"; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 merged put back: fixture: the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3906 merged put back: main's forbidden character, which the newest commit alone adds, is refused"
+want_says "guide/old.md" "#3906 merged put back: the refusal names main's line"
+want_says "This refusal is from the reading by short names" "#3906 merged put back: the refusal says which reading refused"
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+# The line the remote holds is put back between two new lines, which diff.interHunkContext joins
+# into one hunk with it.
+W="$(sbf_held_repo "$WORKDIR/putbetween.$RANDOM$RANDOM" guide/held.md "$BAD
+")"
+if sbf_put_back_between "$W" guide/held.md && sbf_setting "$W" diff.interHunkContext=3; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 put back between, diff.interHunkContext: fixture: the newest commit must add the held line between two new ones"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 2 "#3906 put back between, diff.interHunkContext: the line the newest commit adds is refused"
+want_says "guide/held.md" "#3906 put back between, diff.interHunkContext: the refusal names the file"
+for setting in $SBF_SETTINGS_LINES; do
+  W="$(sbf_held_repo "$WORKDIR/putback.${setting%%=*}.$RANDOM$RANDOM" guide/held.md "# Held script
+$BAD
+")"
+  if sbf_put_back "$W" guide/held.md upstream-on-head && sbf_setting "$W" "$setting"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $setting: fixture: the newest commit alone must add the line, with the setting read back"; fi
+  run_style_hook "$E2E" "cd $W && git push"
+  want_style_code 2 "#3906 put back, $setting: the line the newest commit adds is refused"
+  want_says "guide/held.md" "#3906 put back, $setting: the refusal names the file"
+done
+
+# A line the remote holds is never the push's because its file was touched twice: neither reading
+# shows it as added, so neither run refuses it.
+W="$(sbf_held_repo "$WORKDIR/touched.$RANDOM$RANDOM" guide/held.md "# Held script
+$BAD
+")"
+if sbf_touched_twice "$W" guide/held.md; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 touched twice: fixture: the newest commit must change the first line back, under a local upstream on HEAD"; fi
+run_style_hook "$E2E" "cd $W && git push"
+want_style_code 0 "#3906 touched twice: a forbidden character the remote holds, in a file two unpushed commits touch, is not this push's"
+
 W="$(mk_merged_main_repo conflict "$BAD")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/app/shared.ts"; then pass=$((pass+1))
 else fail=$((fail+1)); echo "FAIL: #3015 fixture: the conflict was not resolved into one merge commit"; fi

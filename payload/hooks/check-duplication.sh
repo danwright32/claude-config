@@ -102,12 +102,21 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: check-duplication.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DUPLICATION_CHECK=1 <the same command>" >&2
   exit 2
 }
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
+  payload="$(ps_read_payload)"
+  case "$payload" in *SKIP_DUPLICATION_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: check-duplication.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DUPLICATION_CHECK=1 <the same command>" >&2
+  exit 2
+}
 DETECTOR="$HOOK_DIR/lib/duplication.py"
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 60
+ps_both_readings "$payload" 150
 
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || ps_unparsed_refuse "$payload" check-duplication.sh SKIP_DUPLICATION_CHECK "a push" '*push*'
@@ -139,6 +148,12 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree could be found
 [ -n "$repo_dir" ] || skip "no git work tree could be found for this command, so nothing was compared."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was compared."
 
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take the seconds
+# set here, where a single run is stopped too, and the registered limit holds two.
+PS_BASE_RUN=60
+ps_base_readings "$payload" 150
+
 # Does this same command commit before it pushes? Then nothing is in history yet and the pushed
 # side has to be built from what that commit will carry (claude-config#350, #457).
 from_worktree=0
@@ -166,7 +181,7 @@ if [ "$from_worktree" -eq 1 ]; then
 else
   mb="$(ps_merge_base "$base")"
 fi
-[ -n "$mb" ] || skip "no base commit could be worked out for this push (no upstream, no origin/main, no previous commit), so nothing was compared."
+[ -n "$mb" ] || skip "no base commit could be worked out for this push (no commits yet, or a single commit with none before it), so nothing was compared."
 
 # A copy is this push's only when the branch itself adds it (claude-config#3054). After a branch
 # pushed once merges main in, the tree at its upstream lacks everything main gained since, so this
@@ -279,7 +294,7 @@ fi
 # The refusal may claim only what it measured (L11).
 {
   base_label="$(git rev-parse --short "$mb" 2>/dev/null)"
-  [ -n "$base" ] && base_label="$base_label (the merge base with $base)"
+  [ -n "$base" ] && base_label="$base_label (the merge base with $(ps_ref_label "$base"))"
   [ "$from" != "$mb" ] && base_label="$base_label with the default branch it merges in"
   if [ "$from_worktree" -eq 1 ]; then
     echo "PUSH BLOCKED: the commit this command is about to make would add duplicated code"

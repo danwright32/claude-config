@@ -851,7 +851,7 @@ want_code 2 "#3333 earlier branch tests whose reading could not start are still 
 want_stderr "once that reason is cleared" "#3333 for a reading that failed, so this case is not about size"
 case "$ERR" in *'split the branch'*|*'pushed earlier are read with every push'*) fail=$((fail+1)); echo "FAIL: #3333 a refusal for a reading that could not start still says to split the branch" ;; *) pass=$((pass+1)) ;; esac
 
-# Out of time: the hook must finish inside the 120 seconds its registration sets (a setting, not
+# Out of time: one run of the hook must finish inside the 120 seconds it may take (a setting, not
 # measured), so a later call is not started without time for it, and the push is refused saying so.
 # Since #2249 the first call keeps to the deadline too, so the deadline here (25) leaves the first
 # call its 20 seconds, and the stand in judge taking 6 seconds leaves the later call short of them.
@@ -1137,11 +1137,12 @@ STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}
   run_hook "$W" "git add . && git commit -m 'x' && git push"
 want_code 0 "chain: source with a test reaches the judge and passes"
 
-# --- #736: a base that resolves to HEAD itself means the gate is blind ------
-# With no upstream, the base falls back through origin/HEAD, origin/main,
-# origin/master, main, master. On an unpushed branch that lands on the CURRENT
-# branch, so merge-base is HEAD, the diff is empty, and the hook finds nothing
-# to gate. That is the trap that fake-greened the #733 scratch scripts.
+# --- #736: a push with no upstream is never passed in silence ---------------
+# With no upstream, what the push carries is read against what the remote
+# tracking references already hold. Where they hold every commit of the branch
+# the diff is empty, and a gate that said nothing would read as one that had
+# judged the push, so it says it is blind. Where there is no remote tracking
+# reference at all, every commit is the push's and the gate judges them.
 
 # A repo with real commits and NO upstream at all.
 mk_repo_no_upstream() {
@@ -1160,10 +1161,20 @@ mk_repo_no_upstream() {
   printf '%s' "$root/work"
 }
 
+# Such a push is read as the most it could hold (claude-config#3906): with no remote tracking
+# reference at all that is every commit, so the untested source is judged and refused.
 W="$(mk_repo_no_upstream)"; seed_source_only "$W"
 run_hook "$W" "git push"
-want_allowed_notice "no upstream: gate is blind and must say so"
-want_stderr "upstream" "no upstream: gate is blind and must say so"
+want_code 2 "no upstream and nothing on a remote: every commit is the push's, and untested source is refused"
+want_stderr "lib/calc\.js" "no upstream and nothing on a remote: the refusal names the source no test covers"
+
+# The notice still stands where a push carries nothing and has no upstream to say so against
+# (#736): a new branch standing on a commit the remote's default branch already holds.
+W="$(mk_repo)"
+( cd "$W" && git checkout -qb fresh ) >/dev/null 2>&1
+run_hook "$W" "git push"
+want_allowed_notice "no upstream and nothing to carry: gate is blind and must say so"
+want_stderr "no upstream branch" "no upstream and nothing to carry: the notice names the missing upstream"
 
 # Nothing new to push, WITH an upstream, is a legitimate empty diff. The gate
 # saw everything and there was nothing to gate, so it must stay silent.
@@ -1425,6 +1436,158 @@ want_stderr "lib/own\.js" "#2028 the refusal names the branch's change"
 not_in_stderr "lib/big\.js" "the refusal does not name main's change"
 in_call "$JUDGE_LOG/call.1" "tests/shared.test.js" "the untested push is judged against the test the branch pushed earlier"
 not_in_call "$JUDGE_LOG/call.1" "BIG_MAIN_MARKER" "the untested push is judged without main's change"
+
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The same untested change under one later clean commit; control is the push
+# with no such name, and every shape must answer as it does: refused, the judge asked, and the
+# record holding a refusal, never "empty".
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  JUDGE_LOG="$TMPROOT/judge-log-3906-$shape"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" untested
+  if sbf_apply "$W" "$shape"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 $shape: the branch's own untested change is still refused"
+  # With no remote tracking reference main's change cannot be set apart, so the judge is shown it
+  # too and the stand in names that one; the refusal then says both were judged.
+  case "$shape" in
+    no-remote-names|no-base) want_stderr "so it judged both" "#3906 $shape: the refusal says main's change was judged with the branch's" ;;
+    *) want_stderr "lib/own\.js" "#3906 $shape: the refusal names the branch's change" ;;
+  esac
+  in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 $shape: the judge is asked about the branch's change"
+  if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 $shape: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
+done
+
+# A full name that no reference carries is not answered by a reference of another name
+# (claude-config#3906). origin/HEAD points at refs/remotes/origin/gone, which nothing is named, and
+# a branch, a tag or another reference whose own name ends in it sits on HEAD, which is what git
+# answers that name with. The same untested change is still refused, and the judge asked.
+for kind in $SBF_FULL_NAMED; do
+  JUDGE_LOG="$TMPROOT/judge-log-fn3906-$kind"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" untested
+  if sbf_apply "$W" control && sbf_default_lost "$W" gone && sbf_full_named "$W" "$kind" refs/remotes/origin/gone; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: fixture: git must answer the name origin/HEAD points at with a reference on HEAD that is not named it"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 full name, $kind: the branch's own untested change is still refused"
+  in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 full name, $kind: the judge is asked about the branch's change"
+  if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
+done
+# The same in a repository that holds no remote tracking reference, asked about the remote's main:
+# the push is still everything, main's change with the branch's.
+for kind in $SBF_FULL_NAMED_LOCAL; do
+  JUDGE_LOG="$TMPROOT/judge-log-fn3906-none-$kind"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" untested
+  if sbf_apply "$W" no-remote-names && sbf_full_named "$W" "$kind" refs/remotes/origin/main; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: fixture: git must answer refs/remotes/origin/main with a reference on HEAD that is not named it"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 full name, $kind, nothing of the remote: the branch's own untested change is still refused"
+  want_stderr "so it judged both" "#3906 full name, $kind, nothing of the remote: the refusal says main's change was judged with the branch's"
+  in_call "$JUDGE_LOG/call.1" "lib/own.js" "#3906 full name, $kind, nothing of the remote: the judge is asked about the branch's change"
+  if [ "$(ledger_last 4)" = block ]; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 full name, $kind, nothing of the remote: the gate's record holds [$(ledger_last 4)], not a refusal"; fi
+done
+
+# A push judged under two readings of its base is still one push: the gate's record holds one line
+# for it, the line of the reading whose answer was given. The judge passes whatever it is shown.
+ledger_count() { if [ -f "$LEDGER" ]; then awk 'END { print NR }' "$LEDGER"; else echo 0; fi; }
+JUDGE_LOG="$TMPROOT/judge-log-once3906"; mkdir -p "$JUDGE_LOG"
+: > "$TMPROOT/judge-rules-none"
+W="$(mk_repo)"; mk_merged_main "$W" own
+if sbf_apply "$W" default-branch; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 one record: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+once_before="$(ledger_count)"
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$TMPROOT/judge-rules-none" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#3906 one record: a push both readings allow is allowed"
+once_added=$(( $(ledger_count) - once_before ))
+if [ "$once_added" -eq 1 ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 one record: the push left $once_added lines in the gate's record, not one"; fi
+if [ "$(ledger_last 4)" = pass ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 one record: the line holds [$(ledger_last 4)], not the pass of the reading that judged the change"; fi
+
+# The gate's time limit holds two full runs (claude-config#3906): each is stopped at the 120
+# seconds one run may take (a setting, not measured), counted from its own start, and neither is
+# given what the other left, so nothing here depends on how long the first took.
+# test-base-readings.sh holds the gate's numbers and the stop of each run.
+JUDGE_LOG="$TMPROOT/judge-log-two3906"; mkdir -p "$JUDGE_LOG"
+W="$(mk_repo)"; mk_merged_main "$W" own
+if sbf_apply "$W" default-branch; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 two runs: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$TMPROOT/judge-rules-none" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 0 "#3906 two runs: the push both runs allow is allowed"
+if [ -f "$JUDGE_LOG/call.1" ] && [ "$(ledger_last 4)" = pass ]; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 two runs: the judge was not asked, or the record holds [$(ledger_last 4)] and not the pass of the reading that judged the change"; fi
+
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds an untested source file; one unpushed commit empties it and
+# the newest puts it back. Against the remote's own upstream the push carries nothing. Where the
+# base cannot be placed on the remote, the newest commit alone adds it, and the push is refused.
+merge_block_rules lib/held.js
+for state in $SBF_PUT_BACK; do
+  JUDGE_LOG="$TMPROOT/judge-log-pb3906-$state"; mkdir -p "$JUDGE_LOG"
+  W="$(sbf_held_repo "$TMPROOT/pb3906-$state" lib/held.js $'export function held() { return 5; }\n')"
+  if sbf_put_back "$W" lib/held.js "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $state: fixture: the newest commit alone must add the line the remote holds"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  if [ "$state" = control ]; then
+    want_code 0 "#3906 put back, control: a file the remote's upstream holds is not this push's"
+  else
+    want_code 2 "#3906 put back, $state: the file the newest commit adds is refused"
+    want_stderr "lib/held\.js" "#3906 put back, $state: the refusal names the file"
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# change is judged with the branch's, as it was when the name was read short.
+for state in $SBF_DEFAULT_LOST; do
+  JUDGE_LOG="$TMPROOT/judge-log-dl3906-$state"; mkdir -p "$JUDGE_LOG"
+  W="$(mk_repo)"; mk_merged_main "$W" own
+  if sbf_default_lost "$W" "$state"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 default lost, $state: fixture: origin/HEAD must read as $state with origin/main still there"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 default lost, $state: main's change is judged with the branch's"
+  want_stderr "so it judged both" "#3906 default lost, $state: the refusal says main's change was judged with the branch's"
+done
+
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). A file the newest commit changes with no added line is still in
+# what the reading by short names lists: an untested source file, refused.
+for kind in $SBF_NO_ADDED_LINE; do
+  JUDGE_LOG="$TMPROOT/judge-log-nal3906-$kind"; mkdir -p "$JUDGE_LOG"
+  W="$(sbf_held_repo "$TMPROOT/nal3906-$kind" lib/held.js $'export function held() { return 5; }\n')"
+  if sbf_no_added_line "$W" lib/held.js "$kind"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 no added line, $kind: fixture: the newest commit must change the file alone and add no line"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 no added line, $kind: the source file the newest commit changes is refused"
+  want_stderr "lib/held\.js" "#3906 no added line, $kind: the refusal names the file"
+  want_stderr "This refusal is from the reading by short names" "#3906 no added line, $kind: the refusal says which reading refused"
+done
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+for setting in $SBF_SETTINGS; do
+  JUDGE_LOG="$TMPROOT/judge-log-set3906-${setting%%=*}"; mkdir -p "$JUDGE_LOG"
+  W="$(sbf_held_repo "$TMPROOT/set3906-${setting%%=*}" lib/held.js $'export function held() { return 5; }\n')"
+  if sbf_put_back "$W" lib/held.js upstream-on-head && sbf_setting "$W" "$setting"; then pass=$((pass+1))
+  else fail=$((fail+1)); echo "FAIL: #3906 put back, $setting: fixture: the newest commit alone must add the line, with the setting read back"; fi
+  STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+  want_code 2 "#3906 put back, $setting: the file the newest commit adds is refused"
+  want_stderr "lib/held\.js" "#3906 put back, $setting: the refusal names the file"
+done
+
+# Main's own change, to a file the branch has, arrives through a merge of main, one unpushed commit
+# takes it out and the newest puts it back, and the upstream is a local branch on HEAD: read by
+# short names the newest commit alone adds it, and read from the remote the merge is set apart.
+JUDGE_LOG="$TMPROOT/judge-log-mpb3906"; mkdir -p "$JUDGE_LOG"
+W="$(sbf_held_repo "$TMPROOT/mpb3906" lib/held.js $'export function held() { return 5; }\n')"
+if sbf_merged_put_back "$W" lib/held.js $'export function mainSide() { return 7; }\n'; then pass=$((pass+1))
+else fail=$((fail+1)); echo "FAIL: #3906 merged put back: fixture: the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+STUB_CLAUDE_LOG="$JUDGE_LOG" STUB_CLAUDE_RULES="$MERGE_RULES" STUB_CLAUDE_OUT="$PASS_JSON" run_hook "$W" "git push"
+want_code 2 "#3906 merged put back: main's change, which the newest commit alone adds, is refused"
+want_stderr "lib/held\.js" "#3906 merged put back: the refusal names the file"
+want_stderr "This refusal is from the reading by short names" "#3906 merged put back: the refusal says which reading refused"
+merge_block_rules lib/own.js
 
 # A conflict resolution is a change in the merge result in neither parent: it is still judged.
 JUDGE_LOG="$TMPROOT/judge-log-2028c"; mkdir -p "$JUDGE_LOG"
@@ -2382,6 +2545,74 @@ W="$(mk_repo)"; seed_source_and_test "$W"
 STUB_CLAUDE_OUT="$UNREADABLE" run_hook "$W" "git push"
 want_allowed_notice "#3327 a first reading never readable"
 want_stderr "asked 3 times" "#3327 the notice says how many times the first reading was asked"
+
+# With lib/two-base-readings.sh missing or damaged the gate refuses a push, naming the file,
+# whatever its judge would say, and passes any other command in silence (claude-config#3906). The
+# control is the same copy of the gate with the file whole, where the judge's answer is the gate's.
+. "$DIR/lib/broken-readings-fixture.sh"
+REAL_HOOK="$HOOK"
+BRF_REFUSES='{"result":"{\"verdict\":\"block\",\"changes\":[],\"missing\":[\"the add() fix\"]}"}'
+BRF_ALLOWS='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}'
+W_REFUSED="$(mk_repo)"; seed_source_and_test "$W_REFUSED"
+W_ALLOWED="$(mk_repo)"; seed_source_and_test "$W_ALLOWED"
+for state in whole $BRF_BROKEN; do
+  HOOK="$(brf_copy "$DIR" require-tests-before-push.sh "$state" "$TMPROOT/brf")"; made=$?
+  if [ "$made" -eq 3 ]; then echo "SUITE-PART-UNMEASURED #3906 two readings file $state: this machine cannot hold the state (the file is still read with no permission to), so its rows were not run"; continue; fi
+  if [ "$made" -ne 0 ]; then fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: fixture: the state could not be made"; continue; fi
+  JUDGE_IN="$TMPROOT/judge-stdin-brf-$state"; rm -f "$JUDGE_IN"
+  STUB_CLAUDE_STDIN="$JUDGE_IN" STUB_CLAUDE_OUT="$BRF_REFUSES" run_hook "$W_REFUSED" "git push"
+  want_code 2 "#3906 two readings file $state: a push the judge refuses is refused"
+  if [ "$state" = whole ]; then
+    want_stderr "have no test covering them" "#3906 two readings file whole: control: the refusal is the judge's"
+    if [ -e "$JUDGE_IN" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file whole: control: the judge was not asked, so its absence below would show nothing"; fi
+    STUB_CLAUDE_OUT="$BRF_ALLOWS" run_hook "$W_ALLOWED" "git push"
+    want_code 0 "#3906 two readings file whole: control: a push the judge allows is allowed"
+  else
+    want_stderr "could not load .*/lib/two-base-readings\.sh" "#3906 two readings file $state: the refusal names the file"
+    want_stderr "copying payload/hooks/lib/two-base-readings\.sh over it from the clone claude-sync runs from" "#3906 two readings file $state: the refusal says how to put the file back"
+    case "$ERR" in
+      *"Reinstall the hooks with claude-sync pull"*) fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the refusal names a pull, which can leave a file missing or changed here as it is, as what puts it back" ;;
+      *) pass=$((pass+1)) ;;
+    esac
+    if [ ! -e "$JUDGE_IN" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the judge was asked about a push the gate cannot judge under each reading of its base"; fi
+    STUB_CLAUDE_OUT="$BRF_ALLOWS" run_hook "$W_ALLOWED" "git push"
+    want_code 2 "#3906 two readings file $state: a push the judge allows is refused too"
+    want_stderr "could not load .*/lib/two-base-readings\.sh" "#3906 two readings file $state: that refusal names the file too"
+  fi
+  run_hook "$W_ALLOWED" "ls -la"
+  want_code 0 "#3906 two readings file $state: a command that is not a push passes"
+  if [ -z "$OUT$ERR" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the gate said something on a command that is not a push: [$OUT] [$ERR]"; fi
+  # The gate takes for a push only what it takes for one with the file whole.
+  seen=0; told=""
+  while IFS=$'\t' read -r verdict what; do
+    case "$verdict" in
+      ok) pass=$((pass+1)); seen=$((seen + 1)) ;;
+      bad) fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: $what"; seen=$((seen + 1)) ;;
+      ran) told="$what" ;;
+    esac
+  done <<< "$(BRF_PATH="$PATH_STUB" brf_calls "$HOOK" "$state" "$TMPROOT/brf-calls" SKIP_TEST_CHECK)"
+  if [ "$seen" -gt 0 ] && [ "$seen" = "$told" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: #3906 two readings file $state: the calls that hold the word push were not all answered: $seen read, and the fixture ran [$told]"; fi
+done
+# The override is read from the command there, as it is with the file whole.
+if HOOK="$(brf_copy "$DIR" require-tests-before-push.sh missing "$TMPROOT/brf")"; then
+  STUB_CLAUDE_OUT="$BRF_REFUSES" run_hook "$W_REFUSED" "SKIP_TEST_CHECK=1 git push"
+  want_code 0 "#3906 two readings file missing: the gate's override still passes the push"
+else
+  fail=$((fail+1)); echo "FAIL: #3906 two readings file missing: fixture: the state could not be made for the override row"
+fi
+# Beside a lib/push-scope.sh that loads and defines nothing, the call is still read: its text decides.
+if HOOK="$(brf_copy "$DIR" require-tests-before-push.sh scope-empty "$TMPROOT/brf")"; then
+  STUB_CLAUDE_OUT="$BRF_ALLOWS" run_hook "$W_ALLOWED" "git push"
+  want_code 2 "#3906 two readings file missing beside an empty lib/push-scope.sh: a push is refused"
+  want_stderr "could not load .*/brf/scope-empty/lib/two-base-readings\.sh" "#3906 two readings file missing beside an empty lib/push-scope.sh: the refusal names the file"
+  run_hook "$W_ALLOWED" "ls -la"
+  want_code 0 "#3906 two readings file missing beside an empty lib/push-scope.sh: a command that is not a push passes"
+  STUB_CLAUDE_OUT="$BRF_REFUSES" run_hook "$W_REFUSED" "SKIP_TEST_CHECK=1 git push"
+  want_code 0 "#3906 two readings file missing beside an empty lib/push-scope.sh: the gate's override still passes the push"
+else
+  fail=$((fail+1)); echo "FAIL: #3906 two readings file missing beside an empty lib/push-scope.sh: fixture: the state could not be made"
+fi
+HOOK="$REAL_HOOK"
 
 echo
 echo "passed: $pass, failed: $fail"

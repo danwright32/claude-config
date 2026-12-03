@@ -506,6 +506,18 @@ want_notice "#3054 and the pass says no new groups" "no new duplicate groups" "$
 run_hook "$W" "git commit -q --allow-empty -m more && git push"
 want_eq "#3054 the same holds when the command commits before it pushes" 0 "$HOOK_RC"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own copy is in the merge's resolution, under one later clean
+# commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mk_merged "s-$shape" conflict "$DUP_LINE")"
+  if sbf_apply "$W" "$shape"; then ok; else bad "#3906 $shape: fixture: the short name does not resolve to HEAD apart from the reference in full"; fi
+  run_hook "$W" "git push"
+  want_eq "#3906 $shape: the branch's own copy is still refused" 2 "$HOOK_RC"
+  want_has "#3906 $shape: the refusal names the file the branch added it to" "src/shared.py" "$HOOK_ERR"
+done
+
 W="$(mk_merged mm2 conflict "$DUP_LINE")"
 if mmf_built "$W" src/dupe.py && grep -q "as the branch has it" "$W/src/shared.py"; then ok; else bad "#3054 the conflict fixture was not resolved into one merge commit"; fi
 run_hook "$W" "git push"

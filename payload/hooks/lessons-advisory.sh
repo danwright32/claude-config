@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # lessons-advisory.sh
-# Claude Code PreToolUse(Bash) hook: ADVISORY, never blocking.
+# Claude Code PreToolUse(Bash) hook: ADVISORY, registered as a hook that never refuses.
 #
 # When a `git push` introduces code matching a pattern that a past defect was
 # made of, hand Claude the specific lessons from ~/.claude/LESSONS.md that apply,
@@ -76,8 +76,8 @@ payload="$(cat)"
 
 # A library this hook cannot load, or a payload it cannot parse, is not a push with no advice
 # (claude-config#1922): it used to stop here in silence, which reads exactly like a push it checked.
-# Said once, and only on a call whose raw text names a push, the one call it advises on. It never
-# refuses: it is advice.
+# Said once, and only on a call whose raw text names a push, the one call it advises on. Nothing
+# is refused here: the hook is registered as one that never refuses, and this is advice.
 did_not_run() {   # $1 = what went wrong, as a clause
   case "$payload" in
     *push*) hook_allow_notice "LESSONS ADVISORY DID NOT RUN: lessons-advisory.sh $1, so this push was not checked against the lessons." ;;
@@ -87,6 +87,9 @@ did_not_run() {   # $1 = what went wrong, as a clause
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null \
   || did_not_run "could not load lib/push-scope.sh (reinstall the hooks with claude-sync pull)"
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } \
+  || did_not_run "could not load lib/two-base-readings.sh (reinstall the hooks with claude-sync pull)"
 # shellcheck source=lib/failure-handling.sh
 . "$HOOK_DIR/lib/failure-handling.sh" 2>/dev/null \
   || did_not_run "could not load lib/failure-handling.sh (reinstall the hooks with claude-sync pull)"
@@ -102,7 +105,7 @@ COOLDOWN=90
 payload="$(ps_clean_payload "$payload")"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 30
+ps_both_readings "$payload" 90
 parsed="$(ps_parse_payload "$payload" segmented)" \
   || did_not_run "could not parse its hook payload as JSON (neither jq nor python3 read it)"
 cmd="${parsed%%$'\x1f'*}"
@@ -114,6 +117,14 @@ ps_is_git_push "$cmd" || exit 0
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+
+# Where the base of this push reads two ways, it is read under each, in a full run of this hook per
+# reading (claude-config#3906). One run may take the seconds set here, where a single run is
+# stopped too, and the registered limit holds two. This hook only advises and says so here, so
+# where one of those runs cannot be made it gives no advice, says that in one line, and holds no
+# push.
+PS_BASE_RUN=30
+ps_base_readings "$payload" 90 . advice
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 
 stamp_dir="${TMPDIR:-/tmp}"

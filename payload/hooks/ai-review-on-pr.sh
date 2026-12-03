@@ -44,6 +44,8 @@ did_not_run() {   # $1 = the library, $2 = who acts instead
 }
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run push-scope.sh "the merge gate will start one"
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || did_not_run two-base-readings.sh "the merge gate will start one"
 # shellcheck source=lib/ai-review-common.sh
 . "$HOOK_DIR/lib/ai-review-common.sh" 2>/dev/null || did_not_run ai-review-common.sh "the merge gate will say why"
 
@@ -88,6 +90,12 @@ if [ "$create_interrupted" = "true" ]; then
   [ "$mode" = create ] || exit 0
   say "the pull request creation was interrupted, so no lessons review was started."
 fi
+
+# This hook runs after the command, so it has nothing left to refuse and makes no second run: it
+# reads the base by full names, and says so here where the gates judge a push under each reading
+# (claude-config#3906). ps_on_default_branch, asked below at a commit, is the exception: in a run
+# that is neither reading it asks both, and says yes only when both do.
+ps_base_readings "$payload" 30 after
 
 if [ "$mode" = commit ]; then
   # Quiet unless it starts something: most commands that commit are not worth a line, and a commit

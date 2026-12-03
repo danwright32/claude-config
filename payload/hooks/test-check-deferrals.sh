@@ -499,12 +499,19 @@ commit_file "$W" payload/hooks/lib/deferral-phrases.txt $'TODO # the marker\n'
 run_push "$W" "git push"
 want_rc 0 "push hook: the phrase list and a suite under payload/hooks are exempt"
 
-# A repository with nothing to compare against skips OUT LOUD (L98).
-mkdir -p "$WORK/lonely" && ( cd "$WORK/lonely" && "${G[@]}" init -q -b main . && printf '%s' $'// TODO\n' > a.ts && "${G[@]}" add a.ts && "${G[@]}" commit -qm one ) >/dev/null 2>&1
+# A repository with nothing to compare against skips OUT LOUD (L98): its one commit is already on
+# the remote, so there is no earlier commit and nothing more the push could hold.
+mkdir -p "$WORK/lonely" && ( cd "$WORK/lonely" && "${G[@]}" init -q -b main . && printf '%s' $'// TODO\n' > a.ts && "${G[@]}" add a.ts && "${G[@]}" commit -qm one \
+  && "${G[@]}" init -q --bare "$WORK/lonely.git" && "${G[@]}" remote add origin "$WORK/lonely.git" && "${G[@]}" push -q -u origin main ) >/dev/null 2>&1
 run_push "$WORK/lonely" "git push"
-want_rc 0 "push hook: a repo with one commit and no upstream is allowed"
+want_rc 0 "push hook: a repo whose one commit is already on the remote is allowed"
 want_says "check-deferrals: skipped" "push hook: and it says it skipped rather than passing silently"
 want_notice "check-deferrals: skipped" "#1906 push hook: and says it where the person sees it"
+# The same one commit with nothing on a remote is the whole push, and is judged (claude-config#3906).
+mkdir -p "$WORK/lonely2" && ( cd "$WORK/lonely2" && "${G[@]}" init -q -b main . && printf '%s' $'// TODO\n' > a.ts && "${G[@]}" add a.ts && "${G[@]}" commit -qm one ) >/dev/null 2>&1
+run_push "$WORK/lonely2" "git push"
+want_rc 2 "#3906 push hook: a repo with one commit and nothing on a remote is judged, and its deferral refused"
+want_says "a.ts" "#3906 push hook: and the refusal names the file"
 
 # Not a push: nothing to judge, nothing said.
 W="$(mk_repo p11)"
@@ -519,7 +526,7 @@ want_rc 0 "push hook: a command that merely mentions a push is ignored"
 # copy of itself whose lib/ holds no detector.
 mkdir -p "$WORK/nolib/lib"
 cp "$PUSH_HOOK" "$WORK/nolib/check-deferrals.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORK/nolib/lib" push-scope.sh \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WORK/nolib/lib" push-scope.sh two-base-readings.sh \
   || check "#2204 push-scope.sh could be installed into the copy with no detector" "the install refused"
 W="$(mk_repo p12)"
 commit_file "$W" src/a.ts $'// TODO wire the retry\n'
@@ -710,6 +717,88 @@ run_push "$W" "git push"
 want_rc 0 "#3015 a deferral already on main, arriving only through a merge of main, is not this push's"
 run_push "$W" "git commit -q --allow-empty -m more && git push"
 want_rc 0 "#3015 the same holds when the command commits before it pushes"
+
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own deferral is in the merge's resolution, under one later
+# clean commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  W="$(mk_merged_main "s-$shape" conflict "// the retry is good enough for now")"
+  if sbf_apply "$W" "$shape"; then check "#3906 $shape: fixture holds" ok
+  else check "#3906 $shape: fixture holds" "the short name does not resolve to HEAD apart from the reference in full"; fi
+  run_push "$W" "git push"
+  want_rc 2 "#3906 $shape: the branch's own deferral is still refused"
+  want_says "src/shared.ts:2: for now:" "#3906 $shape: the refusal names the branch's own line"
+done
+
+# Reading a push from further back must never judge less than the newest commit alone did
+# (claude-config#3906). The remote holds a deferral; one unpushed commit takes it out and the newest
+# puts it back. Against the remote's own upstream the line is not the push's. Where the base cannot
+# be placed on the remote, the newest commit alone adds it, and the push is refused for it.
+for state in $SBF_PUT_BACK; do
+  W="$(sbf_held_repo "$WORK/pb-$state" src/held.ts $'// the retry is good enough for now\n')"
+  if sbf_put_back "$W" src/held.ts "$state"; then check "#3906 put back, $state: fixture holds" ok
+  else check "#3906 put back, $state: fixture holds" "the newest commit alone must add the line the remote holds"; fi
+  run_push "$W" "git push"
+  if [ "$state" = control ]; then
+    want_rc 0 "#3906 put back, control: a line the remote's upstream holds is not this push's"
+  else
+    want_rc 2 "#3906 put back, $state: the line the newest commit adds is refused"
+    want_says "src/held.ts:1: for now:" "#3906 put back, $state: the refusal names the line"
+  fi
+done
+
+# An origin/HEAD no default branch can be read from sets nothing apart (claude-config#3906): main's
+# lines are judged with the branch's, as they were when the name was read short, and the refusal
+# says how to give origin a default branch again.
+for state in $SBF_DEFAULT_LOST; do
+  W="$(mk_merged_main "dl-$state" clean)"
+  if mmf_built "$W" guide/old.md && sbf_default_lost "$W" "$state"; then check "#3906 default lost, $state: fixture holds" ok
+  else check "#3906 default lost, $state: fixture holds" "origin/HEAD must read as $state with origin/main still there"; fi
+  run_push "$W" "git push"
+  want_rc 2 "#3906 default lost, $state: main's deferral is judged with the branch's"
+  want_says "git remote set-head origin --auto" "#3906 default lost, $state: the refusal says how to give origin a default branch"
+done
+
+# Where the two readings of the base differ, the push is judged under each, and refused when either
+# refuses (claude-config#3906). Main's own deferral, added to a file the branch has, arrives through
+# a merge of main, one unpushed commit takes it out and the newest puts it back, and the upstream is
+# a local branch on HEAD: read by short names the newest commit alone adds it, and read from the
+# remote the merge is set apart.
+W="$(sbf_held_repo "$WORK/mpb" guide/old.md $'# Old script\n')"
+if sbf_merged_put_back "$W" guide/old.md $'# good enough for now, the lock comes with the outbox\n'; then check "#3906 merged put back: fixture holds" ok
+else check "#3906 merged put back: fixture holds" "the newest commit alone must add main's lines, under a local upstream on HEAD"; fi
+run_push "$W" "git push"
+want_rc 2 "#3906 merged put back: main's deferral, which the newest commit alone adds, is refused"
+want_says "guide/old.md" "#3906 merged put back: the refusal names main's line"
+want_says "This refusal is from the reading by short names" "#3906 merged put back: the refusal says which reading refused"
+want_says "the local branch sbf-local" "#3906 merged put back: the refusal says the upstream is a local branch"
+
+# A setting in the checkout's own git config that changes what git diff prints changes no answer.
+# The line the remote holds is put back between two new lines, which diff.interHunkContext joins
+# into one hunk with it.
+W="$(sbf_held_repo "$WORK/pbb" src/held.ts $'// the retry is good enough for now\n')"
+if sbf_put_back_between "$W" src/held.ts && sbf_setting "$W" diff.interHunkContext=3; then check "#3906 put back between, diff.interHunkContext: fixture holds" ok
+else check "#3906 put back between, diff.interHunkContext: fixture holds" "the newest commit must add the held line between two new ones, with the setting read back"; fi
+run_push "$W" "git push"
+want_rc 2 "#3906 put back between, diff.interHunkContext: the line the newest commit adds is refused"
+want_says "src/held.ts:2: for now:" "#3906 put back between, diff.interHunkContext: the refusal names the line"
+for setting in $SBF_SETTINGS_LINES; do
+  W="$(sbf_held_repo "$WORK/pbs-${setting%%=*}" src/held.ts $'// the retry is good enough for now\n')"
+  if sbf_put_back "$W" src/held.ts upstream-on-head && sbf_setting "$W" "$setting"; then check "#3906 put back, $setting: fixture holds" ok
+  else check "#3906 put back, $setting: fixture holds" "the newest commit alone must add the line, with the setting read back"; fi
+  run_push "$W" "git push"
+  want_rc 2 "#3906 put back, $setting: the line the newest commit adds is refused"
+  want_says "src/held.ts:1: for now:" "#3906 put back, $setting: the refusal names the line"
+done
+
+# A line the remote holds is never the push's because its file was touched twice: neither reading
+# shows it as added, so neither run refuses it.
+W="$(sbf_held_repo "$WORK/tt" src/held.ts $'// A first line.\n// the retry is good enough for now\n')"
+if sbf_touched_twice "$W" src/held.ts; then check "#3906 touched twice: fixture holds" ok
+else check "#3906 touched twice: fixture holds" "the newest commit must change the first line back, under a local upstream on HEAD"; fi
+run_push "$W" "git push"
+want_rc 0 "#3906 touched twice: a deferral the remote holds, in a file two unpushed commits touch, is not this push's"
 
 W="$(mk_merged_main m2 conflict "// the retry is good enough for now")"
 if mmf_built "$W" guide/old.md && grep -q "as the branch has it" "$W/src/shared.ts" 2>/dev/null; then check "#3015 conflict fixture builds" ok

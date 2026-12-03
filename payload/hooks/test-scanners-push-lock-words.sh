@@ -83,6 +83,15 @@ exit 0
 EOF
 chmod +x "$REPO/payload/hooks/run-all-tests.sh" "$REPO/payload/hooks/test-kappa.sh"
 git -C "$REPO" add -A >/dev/null 2>&1; git -C "$REPO" commit -q -m "fixture" >/dev/null 2>&1
+# Every case fires a push that carries nothing new, so that only the locks decide it. The gate reads
+# a repository holding no remote tracking reference as one that has pushed nothing and judges its
+# whole history (claude-config#3906), test-kappa.sh with it, so the repository is given the
+# reference a fetch would have left: the current branch's, on the commit.
+git -C "$REPO" update-ref "refs/remotes/origin/$(git -C "$REPO" symbolic-ref --quiet --short HEAD)" HEAD >/dev/null 2>&1 || {
+  echo "FAIL: $(basename "$0"): the fixture's remote tracking reference could not be made, so its push would not be one that carries nothing new."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 runs(){ grep -c . "$RAN" 2>/dev/null || true; }
 
 # Each gate call runs in a process group of its own and is stopped, with whatever it started, at

@@ -92,12 +92,21 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: check-doc-issue-refs.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DOC_REFS_CHECK=1 <the same command>" >&2
   exit 2
 }
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
+  payload="$(ps_read_payload)"
+  case "$payload" in *SKIP_DOC_REFS_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: check-doc-issue-refs.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DOC_REFS_CHECK=1 <the same command>" >&2
+  exit 2
+}
 SCANNER="$HOOK_DIR/lib/doc-issue-refs.py"
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 60
+ps_both_readings "$payload" 150
 
 # THE DETECTOR'S OWN READER, asked before anything is measured (claude-config#486, L490).
 #
@@ -147,6 +156,12 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take the seconds
+# set here, where a single run is stopped too, and the registered limit holds two.
+PS_BASE_RUN=60
+ps_base_readings "$payload" 150
 
 [ -f "$SCANNER" ] || hook_allow_notice "note: skipping the doc issue reference check: its scanner is missing at $SCANNER, so nothing was checked."
 

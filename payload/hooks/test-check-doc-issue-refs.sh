@@ -719,6 +719,19 @@ want_code 2 "with no default branch known the merge is not set apart, so main's 
 want_says "docs/pii.md:2" "the whole range was read"
 want_says "could not be told from the branch's" "the refusal says part of what it judged came in through the merge"
 
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). The branch's own stale claim sits before the merge, under one later clean
+# commit; control is the same push with no such name, and every shape must answer as it does.
+. "$DIR/lib/shadowed-base-fixture.sh"
+for shape in $SBF_SHAPES; do
+  BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"; set_state "$BIN" 77 CLOSED "Export the report"
+  R="$(mk_merged "#77 is the issue for exporting the report.")"
+  if sbf_apply "$R" "$shape"; then ok; else bad "#3906 $shape: fixture: the shape does not hold on this repository"; fi
+  run_hook "$BIN" "$R" "git push"
+  want_code 2 "#3906 $shape: a stale claim the branch adds is still refused"
+  want_says "docs/feat.md:1" "#3906 $shape: the refusal names the branch's own line"
+done
+
 # ... and the same when the helper that sets the merge apart is missing beside the hook.
 NOPC="$WORKDIR/nopc"; mkdir -p "$NOPC"
 cp "$HOOK" "$NOPC/" && cp -R "$DIR/lib" "$NOPC/lib" && rm -f "$NOPC/lib/push-changes.sh"

@@ -47,6 +47,9 @@
 #                  (lib/hook-notice.sh, #1912), the same shape require-tests-before-push.sh uses. It
 #                  was exit 1, the non-blocking error, until "onFailure": "block" made exit 1 a
 #                  refusal. Reserved for a detector that wanted to decide and could not.
+#   lib/two-base-readings.sh could not be loaded whole
+#                  exit 2 on a push, naming the file: the push would be judged under one reading
+#                  of its base alone (claude-config#3906). Any other command passes.
 #   findings       exit 2, the refusal on stderr, naming each file and what to do.
 #
 # Override: SKIP_ASSET_CHECK=1 git push ...  Explain to the user first, never skip silently.
@@ -68,11 +71,37 @@ did_not_run() {
 
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || did_not_run "shared push-scope library missing"
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # This one library refuses where the one above allows: without it a push whose base reads two
+  # ways would be judged under one reading alone, with nothing said. A push is refused, naming
+  # the file, unless the command carries the override, and any other command passes. A command
+  # of one line with no backslash and no heredoc opener has one reading, and ps_is_git_push is
+  # asked of it as it is with the file whole. Any other command may have a reading that only
+  # the one ps_both_readings call judges, which stands below this block, so its text decides,
+  # read across each backslash and line break: holding the word push, it is refused. Where
+  # there is no command to ask (a payload that does not parse, or a lib/push-scope.sh that
+  # loaded without what asks), the text of the whole call decides, the override with it.
+  payload="$(cat)"
+  cmd=""
+  if declare -F ps_clean_payload ps_parse_payload ps_is_git_push ps_has_override >/dev/null; then
+    payload="$(ps_clean_payload "$payload")"
+    cmd="$(ps_parse_payload "$payload" raw)" && cmd="${cmd%%$'\x1f'*}" || cmd=""
+  fi
+  case "$cmd" in
+    '') case "$payload" in *SKIP_ASSET_CHECK=1*) exit 0 ;; *push*) ;; *) exit 0 ;; esac ;;
+    *$'\n'*|*'\'*|*'<<'*) case "${cmd//\\$'\n'/}" in *push*) ;; *) exit 0 ;; esac ;;
+    *) ps_is_git_push "$cmd" || exit 0 ;;
+  esac
+  [ -z "$cmd" ] || ! ps_has_override "$cmd" SKIP_ASSET_CHECK || exit 0
+  echo "BLOCKED: check-public-assets.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Put the file back by copying payload/hooks/lib/two-base-readings.sh over it from the clone claude-sync runs from (~/claude-config-sync). A claude-sync pull can leave it as it is, since it takes a file missing or changed on this Mac for an edit made here. For this one command: SKIP_ASSET_CHECK=1 <the same command>" >&2
+  exit 2
+}
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 30
+ps_both_readings "$payload" 90
 # A payload nothing can parse is not a push with no assets (claude-config#1922): one whose raw text
 # names a push is let through saying so, the way this gate lets through anything it could not measure.
 parsed="$(ps_parse_payload "$payload" segmented)" || {
@@ -93,6 +122,12 @@ fi
 repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
+
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take the seconds
+# set here, where a single run is stopped too, and the registered limit holds two.
+PS_BASE_RUN=30
+ps_base_readings "$payload" 90
 
 [ -f "$SCANNER" ] || did_not_run "detector $SCANNER missing"
 command -v python3 >/dev/null 2>&1 || did_not_run "python3 not found"

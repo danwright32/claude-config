@@ -28,9 +28,13 @@
 # Fails OPEN, never quietly: any parse / git / judge error allows the push AND says why via
 # fail_open(), because blocking on infrastructure trouble is worse than allowing, but a push that was
 # never judged must not look identical to one the gate approved (L98, L42).
+# One exception refuses: a push is refused, naming the file, when lib/two-base-readings.sh cannot
+# be loaded whole, since the push would be judged under one reading of its base alone (#3906).
 #
-# Every push it reaches is recorded, override included (claude-config#1075), so whether the cheap
-# judge cries wolf is read from what it did rather than guessed: lib/push-gate-report.py.
+# Every other push it reaches is recorded, override included (claude-config#1075), so whether the
+# cheap judge cries wolf is read from what it did rather than guessed: lib/push-gate-report.py. A
+# push refused for that file is not, nor is an override of that refusal: what writes the record
+# loads after the file.
 
 JUDGE_MODEL="haiku"    # the simplification judgment is coarse (block only on blatant issues), so the
                        # cheap model carries it. Bump to sonnet here if it starts crying wolf: the
@@ -72,6 +76,32 @@ allow() {   # $1 = outcome  $2 = detail  $3 = judged
 
 # shellcheck source=lib/push-scope.sh
 . "$HOOK_DIR/lib/push-scope.sh" 2>/dev/null || fail_open "shared push-scope library missing"
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # This one library refuses where the others here allow: without it a push whose base reads two
+  # ways would be judged under one reading alone, with nothing said. A push is refused, naming
+  # the file, unless the command carries the override, and any other command passes. A command
+  # of one line with no backslash and no heredoc opener has one reading, and ps_is_git_push is
+  # asked of it as it is with the file whole. Any other command may have a reading that only
+  # the one ps_both_readings call judges, which stands below this block, so its text decides,
+  # read across each backslash and line break: holding the word push, it is refused. Where
+  # there is no command to ask (a payload that does not parse, or a lib/push-scope.sh that
+  # loaded without what asks), the text of the whole call decides, the override with it.
+  payload="$(cat)"
+  cmd=""
+  if declare -F ps_clean_payload ps_parse_payload ps_is_git_push ps_has_override >/dev/null; then
+    payload="$(ps_clean_payload "$payload")"
+    cmd="$(ps_parse_payload "$payload" raw)" && cmd="${cmd%%$'\x1f'*}" || cmd=""
+  fi
+  case "$cmd" in
+    '') case "$payload" in *SKIP_SIMPLIFY_CHECK=1*) exit 0 ;; *push*) ;; *) exit 0 ;; esac ;;
+    *$'\n'*|*'\'*|*'<<'*) case "${cmd//\\$'\n'/}" in *push*) ;; *) exit 0 ;; esac ;;
+    *) ps_is_git_push "$cmd" || exit 0 ;;
+  esac
+  [ -z "$cmd" ] || ! ps_has_override "$cmd" SKIP_SIMPLIFY_CHECK || exit 0
+  echo "BLOCKED: simplify-before-push.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Put the file back by copying payload/hooks/lib/two-base-readings.sh over it from the clone claude-sync runs from (~/claude-config-sync). A claude-sync pull can leave it as it is, since it takes a file missing or changed on this Mac for an edit made here. For this one command: SKIP_SIMPLIFY_CHECK=1 <the same command>" >&2
+  exit 2
+}
 # shellcheck source=lib/source-class.sh
 . "$HOOK_DIR/lib/source-class.sh" 2>/dev/null || fail_open "shared source-class library missing"
 # What the push carries, the judge call and the record, shared with the test gate (#1076).
@@ -85,7 +115,7 @@ PC_GATE=simplify
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 120
+ps_both_readings "$payload" 270
 parsed="$(ps_parse_payload "$payload" segmented)" || fail_open "hook payload did not parse"
 cmd="${parsed%%$'\x1f'*}"
 cwd="${parsed#*$'\x1f'}"
@@ -108,9 +138,17 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || exit 0
 [ -n "$repo_dir" ] || exit 0
 cd "$repo_dir" 2>/dev/null || exit 0
 
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take 120 seconds
+# (settings, not measured), the 90 of the model call (JUDGE_TIMEOUT) and 30 for the rest of the
+# gate. A single run is stopped there too, and the registered limit holds two.
+PS_BASE_RUN=120
+ps_base_readings "$payload" 270
+
 # ---------------------------------------------------------------------------
 # 3. The files the push carries, from the shared contract (lib/push-changes.sh). Nothing, with an
-#    upstream, means the push adds nothing: stay quiet. Without one the gate may be blind (#736).
+#    upstream, means the push adds nothing: stay quiet. Nothing, without one, is said in a line:
+#    the push is allowed, and the allow recorded as a push the gate did not judge (#736).
 # ---------------------------------------------------------------------------
 pc_resolve "$cmd"
 resolved=$?

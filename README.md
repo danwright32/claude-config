@@ -3074,8 +3074,10 @@ after the fact catch in one booking app session was this review, at about 5 minu
 `ai-review-on-pr.sh` starts the review of a branch's new head when a `git commit` succeeds there,
 so it has usually finished by the push, and `pr-review-push-gate.sh` asks `lib/pr-review.sh check
 --gate push` before any push of a branch other than the default one. A review still running is
-waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the hook's 150
-second timeout so a slow review can never time the hook out into allowing); past that the push is
+waited for, polling, for at most 100 seconds (`PR_REVIEW_PUSH_WAIT_SECONDS`, inside the 150 seconds
+one run of the hook may take, so a slow review can never time the hook out into allowing; its
+registered timeout is 330, which holds two full runs where the base of a push reads two ways); past
+that the push is
 refused with how long it waited, and the review goes on for the next attempt. Unread findings
 refuse the push with their read key, and `PR_REVIEW_READ=<key> <the push command>` goes through; 0
 findings and an empty diff pass; a review that could not run refuses in its own words with the
@@ -4372,7 +4374,7 @@ the rule lives, which was 8 to 16 ms of python3 on the same day.
 
 ### What a push actually waits on
 
-Forty-four PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 300 seconds,
+Forty-four PreToolUse hooks fire on a `git push` here, declaring timeouts of 10 to 630 seconds,
 which the settings SET and are not measurements of anything. `bash tools/time-push-gates.sh --list`
 names them from the installed settings, and `tools/test-time-push-gates.sh` reads the same list from
 `payload/settings.hooks.json` and fails until this sentence carries its count and its timeouts
@@ -5020,9 +5022,11 @@ Two things the timing showed that no timeout could:
   because docker is installed on this Mac and its daemon is not running. It said nothing at all, so a push nobody had
   checked on Linux read exactly like one that passed. It now repeats the audit's UNMEASURED notice
   (#523), and the audit's closing line no longer claims that sections it never judged passed.
-- `require-tests-before-push.sh` declares 120 seconds, a number the settings set, for a model call
+- `require-tests-before-push.sh` declared 120 seconds, a number the settings set, for a model call
   it did not make on either push of 2026-09-21, because the change carried a test. The gate is cheap when the answer is obvious; the
-  declared ceiling is for the case where it asks.
+  declared ceiling is for the case where it asks. It declares 270 since #3906, which holds two full
+  runs of 120 where the base of a push reads two ways ("The two model judged push gates, and their
+  record", below).
 
 A scanner that already passed on exactly this tree and these uncommitted files is not run again
 (#531). The key is the commit's tree plus a digest of every file that differs from it on disk: a
@@ -5042,7 +5046,8 @@ passed on its own tree. The merge is written beside the file and renamed over it
 push writing at the same moment never loses a pass. A tree's file nobody has added to for a day is
 removed by the next write. A pass that could not be written is said, and the next push runs it again.
 
-The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 its registration declares (#1881).
+The gate stops waiting at a budget of 140 seconds (150 until #3357), inside the 180 one run of it may take (#1881).
+Its registration declared those 180 until #3906 and declares 390 since, which holds two full runs where the base of a push reads two ways.
 Claude Code lets a tool call through when it kills a PreToolUse hook at its timeout (its hooks
 documentation says so, and a headless probe on Claude Code 2.1.312 confirmed it on 2026-10-28), and
 on that day the gate was killed at 180 seconds on three of three readings at a load average of about
@@ -5136,7 +5141,8 @@ when the lock library or the folder for runs is missing.
 Every other PreToolUse gate that can refuse a call carries `onFailure: "block"` too (#1899), so a
 gate killed at its timeout, or one that crashes or cannot start, refuses the call instead of
 letting it through in silence. Claude Code counts any exit other than 0 or 2 as a failure, so the
-field is left off the hooks that never refuse (`rtk-rewrite.sh`, `lessons-advisory.sh`), where it
+field is left off the hooks registered as hooks that never refuse (`rtk-rewrite.sh`,
+`lessons-advisory.sh`), where it
 would turn slow advice into blocked work, and `hooks/test-gate-onfailure.sh` holds the list saying
 which hook is which and fails on a PreToolUse hook in neither. The four gates that used to say
 "could not judge, allowed" with exit 1 (`require-tests-before-push.sh`, `simplify-before-push.sh`,
@@ -5151,7 +5157,7 @@ load averages of 145 measured the day before, now that running out of time refus
 
 `linux-sections-before-push.sh` had no bound of its own on its Linux run, so with the field one
 slow section would have refused every push of that change. It now stops the run at a budget of 240
-seconds, inside the 300 its registration declares (`LINUX_SECTIONS_BUDGET_SECONDS` sets another;
+seconds, inside the 300 one run of the gate may take (`LINUX_SECTIONS_BUDGET_SECONDS` sets another;
 zero, written any way, `00` included, means the default, #1931, read by `lib/whole-number.sh`,
 the one test of a whole number above zero every setting uses, #1948),
 stops the container by the name it gave `tests/run-on-linux.sh` (killing the docker client leaves
@@ -5164,6 +5170,18 @@ either, and is said the same way, UNMEASURED with its exit code, rather than let
 (#1947). How
 long a Linux run takes is not measured on this Mac, whose docker daemon was not running on
 2026-10-29, so 240 is a setting.
+
+Where the base of a push reads two ways the gate runs once under each reading, and each is a full
+run (#3906, described further down): each has the 300 seconds one run may take and the same 240
+second budget for its Linux run, whatever the other took, so whatever a single run has time to see
+fail on Linux is refused under either reading. A Linux run past its budget stands down UNMEASURED
+and says so, as a single run's does, and no run goes short because the other was slow. The
+registered timeout is 630 seconds for that, two runs of 300 and the 30 the library asks for beside
+them, by Dan's answer of 2026-11-30; Claude Code's hooks page gives 600 as a command hook's
+default and states no maximum. With one reading the gate is stopped at 300, as before.
+`test-linux-sections-before-push.sh` fails unless one run is the budget and 60 seconds past it
+and the declared timeout is two runs and that room. Every number in this paragraph is one the hook or its
+registration sets, not measured.
 
 The readings are of the INSTALLED hooks, which is what a push waits on. A gate edited in this
 checkout costs nothing until it is installed (L423).
@@ -5299,7 +5317,8 @@ refused as untested only when every part has been read and none tests it, and th
 many parts it was read in. At most 40 further calls are made (it was three until #2153, when a
 436 KB batch needed 15 and four tested issues in it were refused as untested), up to 16 at once in
 waves, no wave started with fewer than 20 seconds left of the 110 the gate allows itself inside the
-120 its registration declares, and no wave started once every change is found tested. The width of
+120 one run of it may take (its registration declares 270, which holds two full runs where the base
+of a push reads two ways), and no wave started once every change is found tested. The width of
 16 holds the 15 further readings of that batch in one wave even if each takes 58 seconds, the
 longest judge call in the gate's record on 2026-11-03; the record held calls running up to 6 at
 once (a median of 10 seconds, at most 26) and none at 16, so the time at 16 at once is unmeasured.
@@ -5426,6 +5445,180 @@ spelling of `git merge` that concludes a merge in progress (measured on git 2.51
 Reading the pending merge as a merge of its second parent was the other option, and was not taken:
 each gate reads a pending commit its own way, so it would have been one change per gate, and a gate
 added later would miss it without a word.
+
+Every base a push gate works from is named in full (#3906). `ps_base_ref` and `ps__default_ref` in
+`lib/push-scope.sh` print the upstream as git records it in full (`refs/remotes/<remote>/<branch>`,
+or `refs/heads/<branch>` where the upstream was set to a local branch),
+`refs/remotes/origin/<branch>` for the remote's default branch, and `refs/heads/main` or
+`refs/heads/master` for the last local fallback, never the short `origin/<branch>`. The default
+branch and the fallback are checked to name a commit; the upstream is whatever git resolves it to.
+The check asks `git show-ref --verify` first, which looks at the exact name alone: asked about a
+full name no reference carries, git answers with a tag, a branch or any other reference whose own
+name ends in it, so `git branch refs/remotes/origin/main HEAD` would otherwise stand in for a
+remote's main that was never fetched. The reading by short names hands a short name that resolves
+to nothing on as it is, for the same reason. `sbf_full_named` in the fixture puts each such
+reference on the pushed commit, and the style, test and simplify suites and
+`test-base-readings.sh` hold the answers.
+git resolves a short name to a tag of
+that name first, then a local branch, and only then the remote tracking reference, so one local
+`git branch origin/main HEAD` (or a tag of that name) made the short name mean the commit being
+pushed. The merge of main a gate sets apart was then the push itself, and the gate read nothing: the
+deferral, style, duplication, grep quiet invert, simplify, scanners, test, public assets and doc
+issue reference gates each let through a push they refuse without that branch, the Linux sections
+gate handed its audit the pushed commit as the base, and the lessons advisory said nothing. An
+`origin/HEAD` that names no commit, or that was pointed at a local branch, is passed over for
+`refs/remotes/origin/main` and then `refs/remotes/origin/master` by the reading by full names; such
+a checkout is one where the two readings differ, so its pushes are judged under each (below). A
+message still shows the name as a person writes it, through `ps_ref_label`. Each gate's suite proves
+it with the shapes that put a name in the way (`SBF_NAMED` in `lib/shadowed-base-fixture.sh`: a
+local branch or a tag named like the default branch reference, the same where the default branch is
+master, and a local branch named like the upstream, with and without git's warning about ambiguous
+names). What this does not cover: a remote tracking reference is itself a
+file in the checkout, so `git update-ref refs/remotes/origin/main HEAD` still moves it, and the
+lessons review engine (`lib/pr-review.sh`) still takes its base as a short name from its callers.
+
+A push whose base cannot be placed on the remote is read as the most it could hold (#3906). The
+base is placed when it is a remote tracking reference that names a commit and shares history with
+the checked out commit. It is not placed when there is none at all, when it is the local `main` or
+`master` that `ps_base_ref` falls back to last, when the upstream was set to a local branch, or when
+it shares no history with what is being pushed. Before, most of those were read as the newest commit
+alone (an upstream set to a local branch further back was read from that branch), and the test and
+simplify gates let a push with no upstream and a local base on the pushed
+commit through with a notice that they were blind (#736). These local commands reached that state
+from any branch: unset the upstream, delete the remote tracking references, move the local `main`
+onto the commit. Now `ps_merge_base` hands back the widest start (`ps__unplaced_start`): the commit
+that everything no remote tracking reference holds was built on, and the id of the empty tree when
+no remote tracking reference shares history with the commit, so every file is the push's. The
+answer is never later than the one the base alone gave. What that changes for an ordinary
+repository: its very first push, before anything has been fetched or pushed, is judged over its
+whole history rather than its newest commit. A caller that needs commits from the start
+(`pc_messages`, the stacked base lookup) checks that it names one first. The commit message check
+in `lib/work-names-messages.sh` no longer sets apart the commits on an upstream that is a local
+branch, and `linux-sections-before-push.sh` hands the audit that widest start in place of a local
+base. The same fixture makes these shapes for every gate's suite: no remote tracking reference
+with the local `main` on the pushed commit, the same with no local `main` or `master`, and an
+upstream that is a local branch.
+
+Where the two readings of the base differ, a push is judged under each, and refused when either
+refuses (#3906). Reading by full names and from further back is not always reading more: a range
+read from further back shows the net change, so a line the remote already holds, taken out in one
+unpushed commit and put back in the newest, is in the newest commit alone and in no diff from the
+remote; a file the newest commit changes with no added line is in one reading's list and not the
+other's; and a default branch found where the short reading found none sets a merge of main apart
+that the short reading judged whole. Two rounds built one start meant to show what both readings
+show, and each time a review found pushes where it showed less, so nothing is built from the two
+any more. `lib/push-scope.sh` keeps the reading by short names as the code stood before
+(`ps__short_default_ref`, `ps__short_base_ref`, `ps__short_merge_base`, `ps__short_pending_base`),
+handing each short name on as the full name git resolves it to, and `ps_base_readings`, which every
+gate that reads a base calls once it stands in the repository, decides how many runs a push gets.
+`ps_base_readings`, and what a reading keeps and is told (`ps_keep`, `ps_reading_seconds`), are in
+`lib/two-base-readings.sh`, which each of those gates sources beside `lib/push-scope.sh`. It is a
+file of its own because the merge helper sources `lib/push-scope.sh` and judges no push: the Slack
+drafts gate reads everything the helper sources, within a budget of steps, each time a session runs
+it, and `test-two-base-readings.sh` fails if anything the helper sources names that file or calls
+into it, or if a hook that uses it does not source it.
+With that file missing, unreadable, empty or cut short, every gate that uses it refuses a push and
+names the file, and still honors its own override.
+That includes the test gate, the simplify gate and the public assets check, which let a push
+through, saying so, when the library they cannot load is `lib/push-scope.sh` (#735). Those three
+ask a command of one line (with no backslash and no heredoc opener) what they ask it with the file
+whole, so one that is not a push passes whatever words it holds, and take for their override only
+one the command itself carries. So a push that `ps_is_git_push` does not read as one (through an
+alias or a variable, say) passes there, as it does with the file whole and on main. Any other command may have a second reading, which only the
+gate's one `ps_both_readings` call judges, so it is refused when its text holds the word push.
+The other gates read the call's raw text, as they do when `lib/push-scope.sh` is the file they
+cannot load (#1900): a call whose text holds the word push is refused, and the override counts
+wherever in that text it stands.
+The three say what puts the file back: a copy of `payload/hooks/lib/two-base-readings.sh` from the
+clone `claude-sync` runs from. A `claude-sync pull` can leave a file that is missing or changed on
+this Mac as it is, since it takes that for an edit made here (#781). The other gates' refusal
+still says `Reinstall the hooks with claude-sync pull`, the sentence every hook has for a library
+it cannot load.
+A hook that only advises says so in that call (`ps_base_readings "$payload" 30 . advice`, as
+`lessons-advisory.sh` does). Where a reading cannot be made (the time limit spent, a run stopped,
+no working folder) a gate refuses the push, and such a hook gives no advice, says so in one line
+and exits 0. `test-base-readings.sh` holds each state for both, and fails a hook whose call and
+registration disagree about which it is: only a hook registered with no `onFailure` block may say
+`advice`.
+One case of the run by short names is narrowed (`pc_resolve`): with no upstream and a base that is a
+local branch on the pushed commit, a command that only pushes has its newest commit read, where the
+code before read no range and let the push through with a notice.
+When both readings name the same default branch, the same base and the same two starts, and the
+base is a branch on the remote, the gate goes on by itself, exactly as before. Otherwise it runs
+its own file twice, as two child processes, each with one reading throughout: by short names, then
+by full names. One reading is the answer, and its words alone are reported: a refusal by full names
+where there is one, then a refusal by short names, with a note under it saying which reading
+refused, what the other answered, how the two differ in this checkout, and the repair where there
+is one to name (the local branch or tag that answers for the short name, or
+`git remote set-head origin --auto` where `origin/HEAD` is what differs). A refusal by short names
+ends the judging, except in a gate that sets `PS_BASE_BOTH=1` because its refusal is a report about
+the base it was handed (the Linux sections gate): there the run by full names is always made.
+Whatever a gate keeps of a push (the Linux gate's count, the test and simplify gates' line in the
+push gate ledger) is written through `ps_keep`, which sets a reading's writes aside so that only
+the answering reading's are written: one push, one record. Each of the two runs is a full run, by
+Dan's answer of 2026-11-30 ("Raise each such check registered time limit so two full runs fit"):
+every hook that can run twice says how long one run of it may take (`PS_BASE_RUN`, the limit it
+was registered with while it only ran once), and is registered with two of those and 30 seconds
+beside them (`PS__TWO_RUNS_ROOM`). The test gate and the simplify gate declare 270 seconds (two
+runs of 120), the lessons review gate 330 (two of 150), the scanners gate 390 (two of 180), the
+Linux sections gate 630 (two of 300), the duplication check and the doc issue references check
+150 (two of 60), and the style guide, grep, asset and deferral checks and the lessons advisory 90
+(two of 30). Each run is stopped at one run's time, counted from its own start, and told that
+number (`ps_reading_seconds`); neither is given what the other left, so no push is refused, and no
+reading goes unjudged, because the first run was slow. A run still going at one run's time is
+stopped and the push refused, naming the reading, unless the other reading had already refused,
+which is how a single run that reaches its limit is answered; inside that time each gate's own
+budget for its judge is unchanged, and is answered as before. A gate stopped for time has found
+nothing about the push, so both refusals end with what to do next (`PS__STOPPED_NEXT`): nothing
+in the push needs to change, send the same push again once the Mac is less busy, and say so to
+Dan if the gate is stopped the same way again. A hook that only advises does not say it, and
+neither does a refusal the other reading made for what the push holds.
+What a stopped run had started is
+sent the same signal, by id (`ps__beneath`), so its judge does not run on after the refusal; a
+process beneath it that ignores that signal is left. Where the base reads one way the
+hook runs once, and because Claude Code's limit now holds two runs, the library stops that one run
+itself at one run's time, counted from the hook's start (`ps__one_run_stop`): a watcher signals
+the hook, which ends every process beneath it, refuses in its own words (the lessons advisory
+gives no advice and holds nothing) and exits, so a hook that hangs is stopped at the second it
+was before. The watcher is no child of the hook, so a hook's wait for its own children is never
+held by it, and it ends by itself within a second of the hook.
+The stop is set where the hook calls `ps_base_readings`, so what a hook does before
+that call is bounded by the registered limit alone. The 30 seconds are a setting sized from two
+measurements on the personal MacBook under load on 2026-11-30: about 9 seconds before the two
+runs begin, and a stop that landed up to 7 seconds late; 3 more are kept back for each run's
+stop, and 8 are spare. The cost
+is that a push in such a checkout can wait up to twice as long at each gate. A command that hides
+another (#3739) still has its two readings share the registered limit, which is now the larger
+one, with each of those runs stopped at one run's time.
+`test-base-readings.sh` holds each of those registered limits against the hook's own numbers,
+and fails a hook that reads a base without the call to `ps_base_readings`. What it costs, only in a checkout where the readings differ: the gate's
+work is done twice, a model judge asked twice included, and that covers the first push of a
+repository nothing has been fetched into. Some questions are asked outside the two runs, by the
+push notice hook, which makes none, and by a gate before it makes them, and each answers for both
+readings: `ps_on_default_branch` answers yes only when both readings do, and
+`ps_pending_merge_of_default` and `ps_push_to_held_branch` refuse when either does. The same suite
+derives from the libraries which functions read a base under one reading, so a hook that names one
+before that call fails it. A hook that runs after the command (the
+push review) cannot refuse, makes no second run and reads by full names, except where it asks
+`ps_on_default_branch` (the review started at a commit does, and so does the push review, through
+`mt_push_gate_scope` before it reads a base), which answers for both readings there too. `ps__unplaced_start` also leaves out a
+symbolic reference under `refs/remotes`, which can be pointed at a local branch.
+`lib/shadowed-base-fixture.sh` makes the shapes for the style, deferral, test and simplify suites
+(`sbf_put_back`, `sbf_default_lost`, `sbf_merged_put_back`, `sbf_no_added_line`,
+`sbf_put_back_between`, `sbf_touched_twice`, and `sbf_setting` for a setting in the checkout's own
+git config that changes what `git diff` prints).
+
+What changed for a person, all of it stricter. In a repository with no remote tracking reference:
+the test gate refuses untested source on a branch with no upstream where it let it through with a
+notice, the deferral gate judges a repository with one commit where it skipped with a notice, and a
+branch cut from a local `main` carries the files under that `main` too. In a repository that has
+remote tracking references, a push is now judged from where the branch leaves the remote, where
+before only its newest commit was read, in these states: the upstream is a local branch; the
+upstream branch was deleted on the remote (after its pull request merged, say), so more commits
+pushed from the same local branch are judged together with everything the branch held; the
+upstream shares no history with the branch; there is no upstream and origin holds neither `HEAD`,
+`main` nor `master`; and `origin/HEAD` names a local branch, or nothing, in place of a branch of
+origin.
 
 A commit written inside brackets is read like any other (#3091): `(git commit -m x) && git push`
 and `x=$(git merge --continue) && git push` were read as no commit, because the pattern that finds

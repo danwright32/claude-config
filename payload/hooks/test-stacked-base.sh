@@ -208,6 +208,25 @@ check "S2 the base has no pull request: not established, in those words" "none G
 check_not "S2 and no base is named" "base origin" "$out"
 check_eq "S2 a branch under this one that is not its base answers 2, for a refusal to say why" "2" "$rc"
 
+# The remote's default branch is never the base a branch is stacked on, whichever reading of the
+# base a run is (claude-config#3906). A local branch named origin/main sits on the first commit, and
+# origin's main has moved on to the base's head, where GitHub is made to hold an open pull request
+# for main. In a run by short names the default branch is that local branch, and origin's main must
+# still be passed over by its name.
+mk_stack s2r
+G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
+G update-ref refs/remotes/origin/main "$BASE_TIP"
+pr_json main OPEN "$BASE_TIP"
+# The one function, asked in a run by short names (lib/two-base-readings.sh ps_base_readings). A reading
+# is believed only from the process's parent, so a small script names itself as that parent.
+cat > "$ROOT/short.sh" <<'SHORT'
+PS_BASE_READING="short:$$" bash -c '. "$1/lib/stacked-base.sh" && sb_stacked_base "$2" ""' _ "$1" "$2"
+exit $?
+SHORT
+out="$(env PATH="$JUDGEBIN:$SYS_PATH" bash "$ROOT/short.sh" "$DIR" "$REPO" 2>&1)"
+check "S2r by short names, with a local branch named like the default branch: the base with no pull request is the one asked about" "none GitHub named no pull request for origin/base/one" "$out"
+check_not "S2r and origin's default branch is not named as the base" "base origin/main" "$out"
+
 # A read of GitHub that fails is not "no pull request": the reason says the read failed (L11).
 mk_stack s2b
 pr_json base/one OPEN "$BASE_TIP"
@@ -513,6 +532,20 @@ run_tests_gate "git push -u origin child/two"
 check_eq "T10 a stacked branch with source and no test of its own: refused" "2" "$TG_RC"
 check "T10 by the floor, which the base's test does not satisfy" "adds or modifies no tests" "$TG_ERR"
 check "T10 and the refusal says the branch was judged from its base" "stacked on origin/base/one" "$TG_ERR"
+# The base is named as a person writes it, as the default branch is on the other route.
+check "T10 and names the base the branch left by its short name" "since it left origin/base/one." "$TG_ERR"
+
+# T11: the gate's time limit holds two full runs where the base reads two ways (claude-config#3906).
+# A local branch named origin/main is in the way, so the push is judged under each reading. Each
+# run has the 120 seconds one run may take (a setting, not measured), counted from its own start,
+# and neither is given what the other left, so nothing here depends on how long the first took.
+# test-base-readings.sh holds the gate's numbers and the stop of each run.
+mk_stack t11
+pr_json base/one OPEN "$BASE_TIP"
+G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
+run_tests_gate "git push -u origin child/two"
+check_not "T11 both readings are judged" "was not judged" "$TG_ERR"
+check_not "T11 and nothing asks for the push again when the Mac is less busy" "less busy" "$TG_ERR"
 
 # ===========================================================================================
 # L. The lessons review before a push, and the review a commit starts.
@@ -577,6 +610,18 @@ pr_json base/one OPEN "$BASE_TIP"
 payload_of "git commit -m x" PostToolUse | env PATH="$REVIEWBIN:$PATH" bash "$DIR/ai-review-on-pr.sh" >/dev/null 2>&1
 hang_wait '[ -e "$(review_file "$CHILD_TIP")" ]'
 check_eq "L8 the review a commit starts on a stacked branch reads from the base's head" "$BASE_TIP" "$(meta "$(review_file "$CHILD_TIP")" base)"
+
+# L9: the gate's time limit holds two full runs where the base reads two ways (claude-config#3906).
+# A local branch named origin/main is in the way, so the push is judged under each reading. Each
+# run has the 150 seconds one run may take (a setting, not measured), counted from its own start,
+# and neither is given what the other left. test-base-readings.sh holds the gate's numbers and the
+# stop of each run.
+mk_stack l9
+pr_json base/one OPEN "$BASE_TIP"
+G branch -q origin/main "$(G rev-list --max-parents=0 HEAD)"
+run_review_gate "git push -u origin child/two"
+check_not "L9 both readings are judged" "was not judged" "$RG_OUT"
+check_not "L9 and nothing asks for the push again when the Mac is less busy" "less busy" "$RG_OUT"
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -90,12 +90,21 @@ HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
   echo "BLOCKED: check-deferrals.sh could not load $HOOK_DIR/lib/push-scope.sh, which reads whether this command pushes and what it carries, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DEFERRAL_CHECK=1 <the same command>" >&2
   exit 2
 }
+# shellcheck source=lib/two-base-readings.sh
+{ . "$HOOK_DIR/lib/two-base-readings.sh" 2>/dev/null && declare -F ps_two_readings_whole >/dev/null; } || {
+  # The same answer as for lib/push-scope.sh above, which loaded: the call is read through its reader.
+  payload="$(ps_read_payload)"
+  case "$payload" in *SKIP_DEFERRAL_CHECK=1*) exit 0 ;; esac
+  case "$payload" in *push*) ;; *) exit 0 ;; esac
+  echo "BLOCKED: check-deferrals.sh could not load $HOOK_DIR/lib/two-base-readings.sh, which judges a push under each reading of its base, so this command could not be checked. A library this gate cannot load is not a push with nothing to check. Reinstall the hooks with claude-sync pull. For this one command: SKIP_DEFERRAL_CHECK=1 <the same command>" >&2
+  exit 2
+}
 DETECTOR="$HOOK_DIR/lib/deferrals.py"
 
 payload="$(ps_read_payload)"
 # What the segmented form hides is judged in a run of its own, in what is left of this hook's
 # registered time limit, which is the number here (claude-config#3739).
-ps_both_readings "$payload" 30
+ps_both_readings "$payload" 90
 
 # THE DETECTOR'S OWN READER, asked before anything is measured (claude-config#486, L490).
 #
@@ -151,6 +160,12 @@ repo_dir="$(ps_repo_dir "$cmd" "$cwd")" || skip "no git work tree was named by t
 [ -n "$repo_dir" ] || skip "no git work tree was named by the command or the session directory, so nothing was judged."
 cd "$repo_dir" 2>/dev/null || skip "could not enter $repo_dir, so nothing was judged."
 
+# Where the base of this push reads two ways, it is judged under each, in a full run of this hook
+# per reading, and refused when either refuses (claude-config#3906). One run may take the seconds
+# set here, where a single run is stopped too, and the registered limit holds two.
+PS_BASE_RUN=30
+ps_base_readings "$payload" 90
+
 base="$(ps_base_ref || true)"
 commit_in_chain=0
 ps_commit_in_chain "$cmd" && commit_in_chain=1
@@ -171,7 +186,7 @@ EXCLUDES=(':(exclude)*.lock' ':(exclude)*-lock.json' ':(exclude)*.snap'
   ':(exclude)*.png' ':(exclude)*.jpg' ':(exclude)*.jpeg' ':(exclude)*.gif'
   ':(exclude)*.pdf' ':(exclude)*.woff' ':(exclude)*.woff2')
 
-# No merge base (one commit, nothing upstream) means no COMMITTED range to read; the pending
+# No start (no commit yet, or a single commit with none before it) means no COMMITTED range to read; the pending
 # reading below still runs, because a first commit made by the same command is exactly what
 # such a repository pushes. The skip for having read nothing at all is decided after both.
 #
@@ -237,7 +252,7 @@ fi
 if [ -z "$committed_diff$pending_diff" ]; then
   # Nothing added is an ordinary allowed push. Having had NOTHING to read is a skip, and is said.
   if [ -z "$mb" ] && [ "$commit_in_chain" -eq 0 ]; then
-    skip "no commit to compare this push against (a repository with one commit and no upstream), so nothing was judged."
+    skip "no commit to compare this push against (no commits yet, or a single commit with none before it), so nothing was judged."
   fi
   exit 0
 fi

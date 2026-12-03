@@ -207,32 +207,39 @@ checkout_parts(){
   printf 'SUITE-PART-UNMEASURED the checks of which real suites the gate selects in this repository: %s is not the payload of a claude-config checkout (lib/checkout-root.sh), so there is no selection to read here; they run where the repository is\n' "$DIR/.."
   fi
 
-  # The default budget must sit below the timeout the registration declares, or Claude Code kills
-  # the gate first and the push goes through unscanned, which is the defect. Both numbers are read
-  # from their files, so moving either one without the other fails here. The registration also asks
-  # Claude Code to BLOCK the call if the gate is killed anyway (onFailure, measured working on
-  # 2.1.312 the same day), so a gate that overruns its own budget still cannot let a push through.
+  # The default budget must sit below what one run of the gate may take, and the timeout the
+  # registration declares must be two such runs and the room the library asks for beside them, or
+  # Claude Code kills the gate first and the push goes through unscanned, which is the defect. The
+  # declared timeout holds two runs since claude-config#3906, so the budget and the stop are held
+  # against one run's share of it (the gate's PS_BASE_RUN), never against the whole of it, which
+  # would let either grow by a run's time unseen. All the numbers are read from their files, so moving one without the others fails
+  # here. The registration also asks Claude Code to BLOCK the call if the gate is killed anyway
+  # (onFailure, measured working on 2.1.312 the same day), so a gate that overruns its own budget
+  # still cannot let a push through.
   _reg=""
   . "$DIR/lib/settings-file.sh" 2>/dev/null && _reg="$(hook_settings_file "$DIR/..")"
   if [ -n "$_reg" ] && command -v jq >/dev/null 2>&1; then
     _declared="$(jq -r '[.hooks.PreToolUse[].hooks[] | select(.command | endswith("/scanners-before-push.sh"))][0].timeout // empty' "$_reg")"
     _onfail="$(jq -r '[.hooks.PreToolUse[].hooks[] | select(.command | endswith("/scanners-before-push.sh"))][0].onFailure // empty' "$_reg")"
     _default="$(sed -n 's/^_sc_budget_default=\([0-9][0-9]*\)$/\1/p' "$H")"
-    if [ -n "$_declared" ] && [ -n "$_default" ] && [ "$_default" -lt "$_declared" ]; then
-      check "#1881 the default budget sits below the declared hook timeout" ok
+    _run="$(sed -n 's/^PS_BASE_RUN=\([0-9][0-9]*\)$/\1/p' "$H")"
+    _room="$(sed -n 's/^PS__TWO_RUNS_ROOM=\([0-9][0-9]*\)$/\1/p' "$DIR/lib/two-base-readings.sh")"
+    if [ -n "$_declared" ] && [ -n "$_default" ] && [ -n "$_run" ] && [ -n "$_room" ] && [ "$_default" -lt "$_run" ] \
+       && [ $(( 2 * _run + _room )) -eq "$_declared" ]; then
+      check "#1881 the default budget sits below what one run may take, and the declared hook timeout is two runs and the room beside them" ok
     else
-      check "#1881 the default budget sits below the declared hook timeout" "budget=${_default:-unread} timeout=${_declared:-unread}"
+      check "#1881 the default budget sits below what one run may take, and the declared hook timeout is two runs and the room beside them" "budget=${_default:-unread} one run=${_run:-unread} room=${_room:-unread} timeout=${_declared:-unread}"
     fi
-    # The hard stop over the whole run (claude-config#3357) must leave room inside the declared
-    # timeout for the time before the gate's clock starts, which Claude Code's limit counts. The
-    # floor of 15 is a setting, not a measurement: that time under load is not yet measured, and
-    # the stop now prints it so it can be.
+    # The hard stop over the whole run (claude-config#3357) must leave room inside one run's share
+    # of the declared timeout for the time before the gate's clock starts, which Claude Code's
+    # limit counts. The floor of 15 is a setting, not a measurement: that time under load is not
+    # yet measured, and the stop now prints it so it can be.
     _cap="$(sed -n 's/^_sc_stop_cap=\([0-9][0-9]*\)$/\1/p' "$H")"
-    if [ -n "$_declared" ] && [ -n "$_cap" ] && [ -n "$_default" ] && [ "$_default" -lt "$_cap" ] \
-       && [ $(( _cap + 15 )) -le "$_declared" ]; then
-      check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" ok
+    if [ -n "$_declared" ] && [ -n "$_cap" ] && [ -n "$_default" ] && [ -n "$_run" ] && [ "$_default" -lt "$_cap" ] \
+       && [ $(( _cap + 15 )) -le "$_run" ] && [ -n "$_room" ] && [ $(( 2 * _run + _room )) -eq "$_declared" ]; then
+      check "#3357 the hard stop sits above the budget and at least 15 seconds below what one run may take of the declared timeout" ok
     else
-      check "#3357 the hard stop sits above the budget and at least 15 seconds below the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} timeout=${_declared:-unread}"
+      check "#3357 the hard stop sits above the budget and at least 15 seconds below what one run may take of the declared timeout" "budget=${_default:-unread} stop=${_cap:-unread} one run=${_run:-unread} timeout=${_declared:-unread}"
     fi
     [ "$_onfail" = "block" ] && check "#1881 the registration blocks the push if the gate is killed anyway" ok \
       || check "#1881 the registration blocks the push if the gate is killed anyway" "onFailure=${_onfail:-absent}"
@@ -312,8 +319,23 @@ if _wn_got="$(whole_above_zero "$FIRE_DEADLINE")"; then FIRE_DEADLINE="$_wn_got"
   exit 2
 fi
 FIRE_DEADLINE_LOG="$TMPROOT/fire-deadlines"
+# A fixture with no remote of its own stands for a checkout whose commits are all on its remote
+# already, so the push it fires carries nothing new. The gate reads a repository holding no remote
+# tracking reference as one that has pushed nothing, and judges its whole history
+# (claude-config#3906), so the fixture is given the reference a fetch would have left: the current
+# branch's, at HEAD. A fixture that has a remote keeps exactly what it pushed and fetched. A case
+# about a repository that has never pushed sets FIRE_NEVER_PUSHED=1 on its call.
+pushed_already(){    # $1 = repo
+  local b
+  [ -z "${FIRE_NEVER_PUSHED:-}" ] || return 0
+  case "$1" in "$TMPROOT"/*) ;; *) return 0 ;; esac
+  [ -z "$(git -C "$1" remote 2>/dev/null)" ] || return 0
+  b="$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 0
+  git -C "$1" update-ref "refs/remotes/origin/$b" HEAD >/dev/null 2>&1 || true
+}
 fire(){              # $1 = repo  $2 = the command  -> prints the hook's output, exits with its code
   local payload
+  pushed_already "$1"
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
   bounded_run "$FIRE_DEADLINE" bash "$H" <<< "$payload"
   printf '%s' "$BOUNDED_OUT"
@@ -396,6 +418,7 @@ grep -qiE 'no scanner|found none|nothing to scan' <<< "$o3" \
 . "$DIR/lib/hook-notice.sh"
 fire_stdout(){       # $1 = repo  $2 = the command  [$3 = env assignment]  -> sets FS_OUT and FS_RC
   local payload
+  pushed_already "$1"
   payload="$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$2" "$1")"
   bounded_run "$FIRE_DEADLINE" env ${3:+"$3"} bash -c 'bash "$0" 2>/dev/null' "$H" <<< "$payload"
   FS_OUT="$BOUNDED_OUT"; FS_RC="$BOUNDED_RC"
@@ -706,7 +729,7 @@ o38="$(fire "$R38" "git push")"; c38=$?
 # and, since #1910, the key's, and nothing else.
 FAKEHOOKS="$TMPROOT/fakehooks"; mkdir -p "$FAKEHOOKS/lib"
 cp "$H" "$FAKEHOOKS/scanners-before-push.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$FAKEHOOKS/lib" push-scope.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh || check "the install of the fake hooks' helpers" "the install refused"
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$FAKEHOOKS/lib" push-scope.sh two-base-readings.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh suite-arms-check.sh || check "the install of the fake hooks' helpers" "the install refused"
 cat > "$FAKEHOOKS/lib/repo-files.sh" <<EOF
 #!/usr/bin/env bash
 case "\$1" in --uncommitted|--changed) echo "repo-files: git could not list the files under \$2 that are not committed." >&2; exit 1 ;; esac
@@ -837,7 +860,7 @@ printf '#!/usr/bin/env bash\nonly="${SECTION_%s:-}"\nsection "talks about a scan
 # that variable was taken for one that runs by section, and with no section making a globbed
 # listing it was neither listed nor run, while the floor went on counting it as selected.
 printf '#!/usr/bin/env bash\n# not run by section: SECTION_%s is only named here\ngit ls-files >/dev/null\nexit 0\n' ONLY > "$RMC/payload/hooks/test-secnote.sh"
-commit_all "$RMC"
+commit_all "$RMC"; pushed_already "$RMC"
 _ml="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RMC" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 grep -q 'test-quoted[.]sh' <<< "$_ml" \
   && check "#3409 and the listing does not name it, as a scanner or as anything else" "got=$_ml" \
@@ -878,7 +901,7 @@ osn="$(fire "$RSN" "git push")"; csn=$?
 #     run, so asking what the gate covers cost exactly what the gate costs (L102).
 R10="$(mkrepo listonly)"
 printf '#!/usr/bin/env bash\ngit ls-files >/dev/null\n: > "%s/ran"\nexit 0\n' "$R10" > "$R10/payload/hooks/test-eta.sh"
-commit_all "$R10"
+commit_all "$R10"; pushed_already "$R10"
 _l="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$R10" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 [ ! -e "$R10/ran" ] && grep -q '^SUITE payload/hooks/test-eta.sh$' <<< "$_l" \
   && check "listing the selection names it without running it" ok \
@@ -2163,6 +2186,8 @@ counted(){ grep -c . "$1" 2>/dev/null || true; }
 R1910="$(mkrepo pertree)"; RAN1910="$TMPROOT/pertree-ran"
 add_counting_scanner "$R1910" lambda "$RAN1910"; commit_all "$R1910"
 git -C "$R1910" remote add origin "$(cd "$R1910" && pwd -P)"
+# Fetched, as a checkout with a remote has been, so the commit above reads as one the remote holds.
+git -C "$R1910" fetch -q origin >/dev/null 2>&1
 W1910="$TMPROOT/pertree-wt"
 git -C "$R1910" worktree add -q -b other "$W1910" >/dev/null 2>&1
 echo "other" > "$W1910/other.txt"; commit_all "$W1910"
@@ -2179,6 +2204,7 @@ o1910w="$(treefire "$W1910" "git push")"; c1910w=$?
 R1910m="$(mkrepo pertreemerge)"; RAN1910m="$TMPROOT/pertreemerge-ran"
 add_counting_scanner "$R1910m" mu "$RAN1910m"; commit_all "$R1910m"
 git -C "$R1910m" remote add origin "$(cd "$R1910m" && pwd -P)"
+git -C "$R1910m" fetch -q origin >/dev/null 2>&1
 W1910m="$TMPROOT/pertreemerge-wt"
 git -C "$R1910m" worktree add -q --detach "$W1910m" HEAD >/dev/null 2>&1
 echo "a" > "$R1910m/draft-a.txt"; echo "b" > "$W1910m/draft-b.txt"
@@ -2264,7 +2290,7 @@ treefire "$R1910e" "git push" >/dev/null
 nokey_hooks(){   # $1 = folder  $2 = the one thing missing: listing (the listings of what is not committed fail), pidlock or recorded (that lock library is absent), or state (nothing; the state folder is made bad by the caller)
   mkdir -p "$1/lib"
   cp "$H" "$1/scanners-before-push.sh"
-  python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$1/lib" push-scope.sh load-average.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js pid-lock.sh recorded-pid.sh repo-files.sh push-changes.sh suite-arms-check.sh || check "the install of the nokey hooks' helpers" "the install refused"
+  python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$1/lib" push-scope.sh two-base-readings.sh load-average.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js pid-lock.sh recorded-pid.sh repo-files.sh push-changes.sh suite-arms-check.sh || check "the install of the nokey hooks' helpers" "the install refused"
   # The one library this case is missing, removed on purpose after the install.
   [ "$2" = pidlock ] && rm -f "$1/lib/pid-lock.sh"
   [ "$2" = recorded ] && rm -f "$1/lib/recorded-pid.sh"
@@ -2528,28 +2554,30 @@ RN="$(mkrepo wnames-noremote)"; add_scanner "$RN" alpha 0; commit_all "$RN"
 wn_commit "$RN" "First
 
 from ACME-HQ/widget#6"
-out="$(wn_fire "$RN" "git push")"; rc=$?
-[ "$rc" -eq 2 ] && grep -q -F "commit $(git -C "$RN" rev-parse --short HEAD):3:" <<< "$out" \
+out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RN" "git push")"; rc=$?
+[ "$rc" -eq 2 ] && [ -z "$(git -C "$RN" for-each-ref refs/remotes)" ] \
+  && grep -q -F "commit $(git -C "$RN" rev-parse --short HEAD):3:" <<< "$out" \
   && check "#1995 with no remote to compare against, every commit is judged, never none" ok \
   || check "#1995 with no remote to compare against, every commit is judged, never none" "exit=$rc out=$out"
 # A command that commits before it pushes: the message it is about to write is not in git yet, so it
 # cannot be read, and that is said, never passed.
 RC2="$(mkrepo wnames-chain)"; add_scanner "$RC2" alpha 0; commit_all "$RC2"
-out="$(wn_fire "$RC2" "git commit -q --allow-empty -m next && git push")"; rc=$?
+out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RC2" "git commit -q --allow-empty -m next && git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "not written yet" <<< "$out" \
   && check "#1995 a push chained after its commit is refused, saying the message could not be read yet" ok \
   || check "#1995 a push chained after its commit is refused, saying the message could not be read yet" "exit=$rc out=$out"
-# A scanner that cannot judge (here, a registry it cannot read) is no clean push.
-out="$(wn_fire "$RC2" "git push" "$WN_BROKEN")"; rc=$?
-[ "$rc" -eq 2 ] && grep -q -F "could not judge" <<< "$out" \
+# A scanner that cannot judge (here, a registry it cannot read) is no clean push. The repository has
+# never pushed, so the push carries a commit whose message there is to judge.
+out="$(FIRE_NEVER_PUSHED=1 wn_fire "$RC2" "git push" "$WN_BROKEN")"; rc=$?
+[ "$rc" -eq 2 ] && [ -z "$(git -C "$RC2" for-each-ref refs/remotes)" ] && grep -q -F "could not judge" <<< "$out" \
   && check "#1995 messages the scanner could not judge stop the push, saying so" ok \
   || check "#1995 messages the scanner could not judge stop the push, saying so" "exit=$rc out=$out"
 # A copy of the gate without the library that reads the messages is no push with clean messages.
 WN_NOLIB="$TMPROOT/wn-nolib-hooks"; mkdir -p "$WN_NOLIB/lib"
 cp "$H" "$WN_NOLIB/scanners-before-push.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WN_NOLIB/lib" push-scope.sh whole-number.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$WN_NOLIB/lib" push-scope.sh two-base-readings.sh whole-number.sh >/dev/null \
   || check "#2204 push-scope.sh and whole-number.sh could be installed with what they source" "the install refused"
-out="$(H="$WN_NOLIB/scanners-before-push.sh" wn_fire "$RC2" "git push")"; rc=$?
+out="$(FIRE_NEVER_PUSHED=1 H="$WN_NOLIB/scanners-before-push.sh" wn_fire "$RC2" "git push")"; rc=$?
 [ "$rc" -eq 2 ] && grep -q -F "wn-nolib-hooks/lib/work-names-messages.sh, which reads the messages" <<< "$out" \
   && check "#1995 a gate that cannot load the message reader refuses the push, naming the file" ok \
   || check "#1995 a gate that cannot load the message reader refuses the push, naming the file" "exit=$rc out=$out"
@@ -2588,6 +2616,81 @@ grep -q -F "tests/test-old.sh" <<< "$out" \
 grep -q -F "scan(s) passed" <<< "$out" \
   && check "#2330 and refuses before any scanner suite is spent" "out=$out" \
   || check "#2330 and refuses before any scanner suite is spent" ok
+# A local branch or tag named like a remote tracking reference does not move where the push starts
+# (claude-config#3906). A pushed branch adds a suite that does not arm, merges main, and commits
+# once more; control is that push with no such name, and every shape must answer as it does. Each
+# shape gets a copy of the repository and of its remote, since one of them renames the remote's
+# default branch.
+. "$DIR/lib/shadowed-base-fixture.sh" || check "#3906 lib/shadowed-base-fixture.sh loads" "it is missing"
+for shape in $SBF_SHAPES; do
+  SB="$TMPROOT/rd-3906-$shape"
+  cp -R "$RD" "$SB"; cp -R "$DLB" "$SB.origin.git"; git -C "$SB" remote set-url origin "$SB.origin.git"
+  git -C "$SB" checkout -q main; git -C "$SB" checkout -q -B feat
+  printf 'feat\n' >> "$SB/README.md"; commit_all "$SB"; git -C "$SB" push -q -u origin feat >/dev/null 2>&1
+  git -C "$SB" checkout -q main; printf 'main side\n' > "$SB/MAIN.md"; commit_all "$SB"
+  git -C "$SB" push -q origin main >/dev/null 2>&1; git -C "$SB" fetch -q origin >/dev/null 2>&1
+  git -C "$SB" checkout -q feat
+  printf '#!/usr/bin/env bash\necho new\n' > "$SB/payload/hooks/test-s3906.sh"; commit_all "$SB"
+  git -C "$SB" merge -q --no-edit origin/main >/dev/null 2>&1
+  [ "$(git -C "$SB" rev-list --merges --count '@{u}..HEAD' 2>/dev/null)" = 1 ] && sbf_apply "$SB" "$shape" \
+    && check "#3906 $shape: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full" ok \
+    || check "#3906 $shape: fixture: one merge of main, and the short name resolving to HEAD apart from the reference in full" "it did not build"
+  out="$(wn_fire "$SB" "git push")"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q -F "payload/hooks/test-s3906.sh" <<< "$out" && grep -q -F "$DL_WHY" <<< "$out" \
+    && check "#3906 $shape: a suite the branch adds that does not arm is still refused, naming it" ok \
+    || check "#3906 $shape: a suite the branch adds that does not arm is still refused, naming it" "exit=$rc out=${out:0:400}"
+done
+# The commit message check reads the same two names (lib/work-names-messages.sh): a commit the
+# branch adds whose message names a work organisation is still refused under every shape.
+for shape in $SBF_SHAPES; do
+  WS="$(mkrepo "wn3906-$shape")"; add_scanner "$WS" alpha 0; commit_all "$WS"
+  git init -q --bare "$WS.origin.git"
+  git -C "$WS" branch -M main; git -C "$WS" remote add origin "$WS.origin.git"
+  git -C "$WS" push -q origin main >/dev/null 2>&1; git -C "$WS" fetch -q origin >/dev/null 2>&1
+  git -C "$WS" checkout -q -b feat
+  wn_commit "$WS" "Add the reader"; git -C "$WS" push -q -u origin feat >/dev/null 2>&1
+  wn_commit "$WS" "Quote the refusal
+
+it named acme-hq/widget#4 in the fixture"
+  named="$(git -C "$WS" rev-parse --short HEAD)"
+  sbf_apply "$WS" "$shape" && check "#3906 $shape: fixture for the commit messages holds" ok \
+    || check "#3906 $shape: fixture for the commit messages holds" "the shape does not hold on this repository"
+  out="$(wn_fire "$WS" "git push")"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q -F "commit $named:3: a work organisation name" <<< "$out" \
+    && check "#3906 $shape: a commit the branch adds whose message names a work organisation is still refused" ok \
+    || check "#3906 $shape: a commit the branch adds whose message names a work organisation is still refused" "exit=$rc out=${out:0:400}"
+done
+# The gate's time limit holds two full runs (claude-config#3906): each is stopped at the 180
+# seconds one run may take (a setting, not measured), counted from its own start, and neither is
+# given what the other left, so nothing here depends on how long the first took.
+# test-base-readings.sh holds the gate's numbers and the stop of each run.
+#
+# One of the fixture's scanners runs through unless its hold file is there, so the one push is
+# judged twice below: allowed with no hold, and with the hold as a push whose first run does not
+# finish. That second case is what gives the allowed one's silence about a stopped run a meaning.
+WT="$(mkrepo two3906)"; add_scanner "$WT" alpha 0
+TWO_HOLD="$TMPROOT/two3906.hold"; add_held_scanner "$WT" two3906held "$TWO_HOLD" 0; commit_all "$WT"
+git init -q --bare "$WT.origin.git"
+git -C "$WT" branch -M main; git -C "$WT" remote add origin "$WT.origin.git"
+git -C "$WT" push -q origin main >/dev/null 2>&1; git -C "$WT" fetch -q origin >/dev/null 2>&1
+git -C "$WT" checkout -q -b feat
+wn_commit "$WT" "Add the reader"; git -C "$WT" push -q -u origin feat >/dev/null 2>&1
+wn_commit "$WT" "Say what the reader does"
+sbf_apply "$WT" default-branch && check "#3906 two runs: fixture holds" ok \
+  || check "#3906 two runs: fixture holds" "the shape does not hold on this repository"
+out="$(wn_fire "$WT" "git push")"; rc=$?
+[ "$rc" -eq 0 ] && grep -q -F "scan(s) passed" <<< "$out" && ! grep -q -F "was not judged" <<< "$out" \
+  && check "#3906 two runs: the push both runs allow is allowed, and no run is said to have been stopped" ok \
+  || check "#3906 two runs: the push both runs allow is allowed, and no run is said to have been stopped" "exit=$rc out=${out:0:600}"
+# The same push with the hold in place, and a state folder of its own so the scans are not taken
+# as passed already. The suite says all but 2 of the 180 seconds one run may take are spent
+# (settings, not measured), so the stop lands at once and the refusal still names the 180.
+: > "$TWO_HOLD"
+out="$(PS_BASE_SPENT=178 SCANNERS_STATE_DIR="$TMPROOT/two3906-stop-state" wn_fire "$WT" "git push")"; rc=$?
+rm -f "$TWO_HOLD"; note_held two3906held
+[ "$rc" -eq 2 ] && grep -q -F "The reading by short names did not finish in the 180 seconds one run of this gate may take and was stopped, so it was not judged." <<< "$out" \
+  && check "#3906 two runs: a run that does not finish in one run's time is stopped, and the push is refused as not judged" ok \
+  || check "#3906 two runs: a run that does not finish in one run's time is stopped, and the push is refused as not judged" "exit=$rc out=${out:0:600}"
 # The same suite, armed, goes through.
 dl_branch add-armed; dl_armed "$RD/tests/test-armed.sh" armed; commit_all "$RD"
 out="$(wn_fire "$RD" "git push -u origin add-armed")"; rc=$?
@@ -2657,7 +2760,7 @@ out="$(PATH="$DL_GITFAIL:$PATH" wn_fire "$RD" "git push -u origin list-fails")";
 # suite nobody judged.
 DL_NOLIB="$TMPROOT/dl-nolib-hooks"; mkdir -p "$DL_NOLIB/lib"
 cp "$H" "$DL_NOLIB/scanners-before-push.sh"
-python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DL_NOLIB/lib" push-scope.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh >/dev/null \
+python3 "$DIR/lib/install-hook-libs.py" "$DIR/lib" "$DL_NOLIB/lib" push-scope.sh two-base-readings.sh whole-number.sh work-names-messages.sh work-names.py dev-update-registry.js push-changes.sh >/dev/null \
   || check "#2330 the gate's other libraries could be installed for the missing check case" "the install refused"
 rm -f "$DL_NOLIB/lib/suite-arms-check.sh"
 dl_branch docs
@@ -2855,7 +2958,7 @@ kind nametext \
   'check_eq "each suite asks lib/checkout-root.sh" \' \
   '  "yes" "$uses"' \
   'python3 -c "import os, sys; list(os.walk(sys.argv[1]))" "$T/lib"'
-commit_all "$RK"
+commit_all "$RK"; pushed_already "$RK"
 _kl="$(printf '{"tool_name":"Bash","tool_input":{"command":"git push"},"cwd":"%s"}' "$RK" | SCANNERS_LIST=1 bash "$H" 2>&1)"
 for _k in oswalk rglob find beside inlib; do
   grep -q -x "WHEN-A-SUITE-CHANGES payload/hooks/test-k-$_k.sh" <<< "$_kl" \
