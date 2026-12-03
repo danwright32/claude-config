@@ -574,8 +574,9 @@ describe('what needs nobody is counted, never listed (#2766)', () => {
         run(1, { event: 'workflow_dispatch', conclusion: 'success', triggering_actor: bot }),
         run(2, { event: 'workflow_dispatch', conclusion: 'failure', triggering_actor: bot }),
         // A deploy dispatched from the gh login, as a session would, for no merge the night
-        // accounts for: listed however it ended. #3282 counts a person's passing canary instead,
-        // since a run whose name is not a deploy's changed nothing when it passed.
+        // accounts for, in a workflow whose file holds no schedule: listed however it ended, since
+        // no timer can have started it. #3282 counts a person's passing canary instead, since a
+        // run whose name is not a deploy's changed nothing when it passed.
         run(3, { event: 'workflow_dispatch', name: 'Deploy', conclusion: 'success', triggering_actor: { login: 'dan', type: 'User' }, path: '.github/workflows/deploy.yml' }),
       ]),
       // Its workflow has no schedule, so a timer cannot be what started it.

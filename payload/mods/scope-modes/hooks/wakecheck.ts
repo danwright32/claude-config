@@ -60,8 +60,9 @@ export const ROW_KINDS = {
   // or a sync pull of the other Mac's day, changes it too, and the check cannot tell them apart yet.
   lessonsGithub: 'LESSONS.md changed overnight on GitHub',
   lessonsInstalled: 'The installed LESSONS.md changed overnight',
-  // Healthy runs are counted in `checked`, never rows (#2766, #3282): what is left failed, is a
-  // passing deploy of a merge nothing the night recorded accounts for, or was still running at wake.
+  // Healthy runs are counted in `checked`, never rows (#2766, #3282): what is left failed, was still
+  // running at wake, or is a passing deploy nothing accounts for: a push's deploy of a merge the
+  // night recorded nothing about, or a dispatch whose workflow file holds no schedule.
   deploy: 'Deploy run overnight',
   scheduled: 'Scheduled run overnight',
   dispatched: 'Dispatched run overnight',
@@ -746,7 +747,8 @@ export const wakeCheck = async (
         // schedule, a dispatch, another workflow) needs nobody when it ended well, whoever started
         // it: one whose name is not a deploy's that passed, was skipped or is still running, and any
         // that skipped, since a skipped run ran no job. A deploy one that passed or is running is
-        // still judged below, as is every run a push started; anything that failed is listed.
+        // still judged below, as is every run a push started (a passing dispatched deploy is also
+        // counted there when its workflow's file holds a schedule); anything that failed is listed.
         const unprompted = r.event === 'schedule' || dispatch || r.event === 'workflow_run'
         const healthy = !done || conclusion === 'success' || conclusion === 'skipped'
         if (healthy && (cron || (unprompted && (!deployNamed || conclusion === 'skipped')))) {
