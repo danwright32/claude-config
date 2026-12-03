@@ -670,9 +670,10 @@ const commitOf = async ($: EngineInterface, at: GitAt, name: string): Promise<{ 
 // the commit holds exactly as the default branch does (rules.ts beyondDefault), which has shipped.
 // The default branch is the one mod-kit reads from the checkout's own record of its remote, at the
 // commit last fetched; it is never taken from the command, and nothing here reaches the network.
-// Three more questions that change nothing, asked only when a look changing file arrives: the
-// default branch's commit (rev-parse), the newest commit the two share (merge-base), and, where
-// that is not the commit itself, what the commit holds beyond it (diff --name-status). Each skip
+// Its questions change nothing and are asked only when a look changing file arrives: the default
+// branch's commit (rev-parse), the newest commit the two share (merge-base), and, where that is
+// not the commit itself, what the commit holds beyond it (diff --name-status); then, only where a
+// file is about to be left out, the ones shipped.ts stillAsked puts. Each skip
 // is written to the guard's log before the files are left out. Every file is returned, so asked
 // about as before, where the checkout's branch cannot be read (a detached head too), it records no
 // default branch, that branch was never fetched, or git fails, shares no commit or prints what
