@@ -157,6 +157,7 @@ enum DesignFixtureError: Error {
   case noScenario(String)
   case wordsOutsideTheSet(String)
   case noNotice(String)
+  case noAccount(String, scenario: String)
 }
 
 /// The frames of the settled design that show the full list, each with the scenario it draws. The
@@ -174,10 +175,10 @@ extension DesignFixture {
   func listModel(_ name: String) throws -> ListModel {
     guard let scenario = scenarios[name] else { throw DesignFixtureError.noScenario(name) }
     if scenario.loading != nil {
-      return AccountLimitsCore.listModel(reduce(AppState(), .started(at: At.now - 8_000)), now: At.now, zone: At.zone)
+      return AccountLimitsCore.listModel(reduce(AppState(), .started(at: At.now - 8_000)), now: At.now, zone: At.zone, hidden: [])
     }
     if scenario.empty == true {
-      return AccountLimitsCore.listModel(reduce(AppState(), .boardRead(.board(boardFile([])))), now: At.now, zone: At.zone)
+      return AccountLimitsCore.listModel(reduce(AppState(), .boardRead(.board(boardFile([])))), now: At.now, zone: At.zone, hidden: [])
     }
     // The fixture names its accounts and its hidden ones by name, so the name stands for the key.
     let hidden = Set(scenario.hidden ?? [])
@@ -201,10 +202,13 @@ extension DesignFixture {
       menuBar: inUse.map { if case .figure(_, let fraction, _) = $0.gauge { fraction } else { 0 } })
   }
 
-  /// The Settings window as the app draws this scenario: every account, hidden or not.
-  func settingsModel(_ name: String) throws -> SettingsModel {
+  /// The Settings window as the app draws this scenario: every account, hidden or not. `unsaved`
+  /// names the account whose switch was just pressed and could not be saved, if the frame draws that.
+  func settingsModel(_ name: String, unsaved: String?) throws -> SettingsModel {
     guard let scenario = scenarios[name] else { throw DesignFixtureError.noScenario(name) }
     let hidden = Set(scenario.hidden ?? [])
-    return SettingsModel(rows: (scenario.accounts ?? []).map { SettingsRow(id: $0.name, name: $0.name, on: !hidden.contains($0.name)) })
+    let accounts = scenario.accounts ?? []
+    if let unsaved, !accounts.contains(where: { $0.name == unsaved }) { throw DesignFixtureError.noAccount(unsaved, scenario: name) }
+    return SettingsModel(rows: accounts.map { SettingsRow(id: $0.name, name: $0.name, on: !hidden.contains($0.name), notSaved: $0.name == unsaved) })
   }
 }

@@ -1329,6 +1329,38 @@ fi
 grep -qF 'echo "Swift tests: $passed passed, $failed failed"' "$DIR/test-account-limits-app.sh" \
   && check "#3981 the app suite prints the count line the step reads" ok \
   || check "#3981 the app suite prints the count line the step reads" "tests/test-account-limits-app.sh no longer echoes 'Swift tests: N passed, N failed'"
+# A build that fails on the runner is read only from what the suite prints, so a failed xcodebuild
+# must show its errors even when the result bundle holds counts that are all zero, as it does when
+# the test bundle never compiled. The app suite runs here against stand ins for uname, xcodebuild and
+# xcrun that start nothing. The stub's log is longer than the tail the suite prints, so its error
+# line is seen once, from the distinct list, and its last line from the log's end.
+SB="$TMPROOT/app-suite-stubs"; mkdir -p "$SB"
+printf '#!/usr/bin/env bash\necho Darwin\n' > "$SB/uname"
+cat > "$SB/xcodebuild" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+  *" -version "*) echo "Xcode 0.0"; exit 0 ;;
+  *" -configuration Debug "*)
+    printf '    PRODUCT_BUNDLE_IDENTIFIER = stub.app.debug\n    ACCOUNT_LIMITS_RUNS_LOOKUPS = NO\n'; exit 0 ;;
+  *" -configuration Release "*)
+    printf '    PRODUCT_BUNDLE_IDENTIFIER = stub.app\n    ACCOUNT_LIMITS_RUNS_LOOKUPS = YES\n'; exit 0 ;;
+  *" test "*)
+    printf 'Stub.swift:3:9: error: the stub test bundle did not compile\nStub.swift:3:9: error: the stub test bundle did not compile\n'
+    for i in $(seq 1 25); do echo "stub log line $i"; done
+    echo "The stub log ends here"; exit 65 ;;
+esac
+exit 1
+STUB
+cat > "$SB/xcrun" <<'STUB'
+#!/usr/bin/env bash
+echo '{"failedTests":0,"finishTime":1,"passedTests":0,"result":"Failed"}'
+STUB
+chmod +x "$SB/uname" "$SB/xcodebuild" "$SB/xcrun"
+suite_out="$(PATH="$SB:$PATH" ACCOUNT_LIMITS_DERIVED_DATA="$TMPROOT/app-suite-dd" bash "$DIR/test-account-limits-app.sh" 2>&1)"; suite_rc=$?
+{ [ "$suite_rc" -ne 0 ] && [ "$(grep -c 'error: the stub test bundle did not compile' <<< "$suite_out")" = 1 ] \
+    && grep -q '^The stub log ends here$' <<< "$suite_out"; } \
+  && check "#4165 the app suite prints a failed build's distinct errors and the log's end, though the bundle counted zero" ok \
+  || check "#4165 the app suite prints a failed build's distinct errors and the log's end, though the bundle counted zero" "rc=$suite_rc: $(tail -6 <<< "$suite_out" | tr '\n' ' ')"
 app_job="$(wf_job_block "$APPWF" app 2>/dev/null)"
 grep -qE -- '-configuration Release .*CODE_SIGNING_ALLOWED=NO build|CODE_SIGNING_ALLOWED=NO .*-configuration Release' <<< "$(tr '\n' ' ' <<< "$app_job")" \
   && check "#3981 the job builds the app in Release with signing off" ok \

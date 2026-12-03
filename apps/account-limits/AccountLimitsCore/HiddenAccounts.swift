@@ -155,6 +155,13 @@ public enum SettingsWords {
   public static func switchName(_ account: String) -> String {
     "\(showInList), \(account)"
   }
+
+  /// Under an account's row when its switch could not be saved: what happened, then what to do
+  /// about it.
+  public static let notSaved = "Could not save this change."
+  public static let notSavedNext = "Ask a Claude Code session to check why."
+  /// The two sentences as a screen reader is told them when they appear.
+  public static let notSavedSpoken = "\(notSaved) \(notSavedNext)"
 }
 
 public struct SettingsRow: Equatable, Sendable, Identifiable {
@@ -164,14 +171,58 @@ public struct SettingsRow: Equatable, Sendable, Identifiable {
   /// Whether the switch is on. It follows the hidden accounts alone, so a hidden account that is
   /// shown because it is in use still has its switch off.
   public let on: Bool
+  /// Whether the window says, under this row, that this account's switch could not be saved.
+  public let notSaved: Bool
 
-  public init(id: String, name: String, on: Bool) {
+  public init(id: String, name: String, on: Bool, notSaved: Bool = false) {
     self.id = id
     self.name = name
     self.on = on
+    self.notSaved = notSaved
   }
 
   public var switchName: String { SettingsWords.switchName(name) }
+}
+
+/// What happens to a Show in list switch, as the words about a switch that could not be saved
+/// follow it.
+public enum SwitchEvent: Equatable, Sendable {
+  /// This account's switch was pressed, and its change was saved or could not be.
+  case pressed(account: String, saved: Bool)
+  case windowClosed
+}
+
+/// The account whose switch was pressed last and could not be saved, which the Settings window
+/// says under that account's row. There is none in a window just opened, and none once a press
+/// has saved.
+public struct SettingsUnsaved: Equatable, Sendable {
+  /// The account's key on the board.
+  public var account: String?
+
+  public init(account: String? = nil) {
+    self.account = account
+  }
+
+  /// The words never go by themselves: only a press that saves or the window closing clears them,
+  /// and a press that could not be saved moves them to the row just pressed.
+  public func after(_ event: SwitchEvent) -> SettingsUnsaved {
+    switch event {
+    case .pressed(let account, let saved): SettingsUnsaved(account: saved ? nil : account)
+    case .windowClosed: SettingsUnsaved()
+    }
+  }
+}
+
+/// A press on an account's Show in list switch. The keeper is asked to save it; when it could not,
+/// the switch stays where it was, the window says so under that account's row, and a screen reader
+/// is told the same words through `say`.
+@MainActor
+public func pressSwitch(
+  _ key: String, shown: Bool, keeper: HiddenAccountsKeeper, unsaved: SettingsUnsaved, say: (String) -> Void
+) -> SettingsUnsaved {
+  let saved = keeper.set(key, shown: shown)
+  if !saved { say(SettingsWords.notSavedSpoken) }
+  return unsaved.after(.pressed(account: key, saved: saved))
 }
 
 /// The Settings window as its view draws it.
@@ -184,10 +235,11 @@ public struct SettingsModel: Equatable, Sendable {
 }
 
 /// Every account this Mac knows, in the list's order, each with its switch. It reads the board the
-/// list has already read, so there is nothing for the window to wait for.
-public func settingsModel(_ state: AppState, now: Int64, hidden: Set<String>) -> SettingsModel {
+/// list has already read, so there is nothing for the window to wait for. The account `unsaved`
+/// names, if it is still on the board, has the words about its switch under its row.
+public func settingsModel(_ state: AppState, now: Int64, hidden: Set<String>, unsaved: SettingsUnsaved) -> SettingsModel {
   let rows = state.board.flatMap { currentBoard($0, now: now) }?.rows ?? []
-  return SettingsModel(rows: rows.map { SettingsRow(id: $0.key, name: $0.name, on: !hidden.contains($0.key)) })
+  return SettingsModel(rows: rows.map { SettingsRow(id: $0.key, name: $0.name, on: !hidden.contains($0.key), notSaved: $0.key == unsaved.account) })
 }
 
 /// A Show in list switch as it is drawn.
@@ -231,9 +283,20 @@ public enum SettingsMetrics {
 
   static let rowHeight: CGFloat = 1 + rowPadding + rowContent + rowPadding
 
+  /// The words under a row whose switch could not be saved: the space between the row's line of
+  /// name and switch and the words, their size, and the height of each line they take.
+  static let notSavedAbove: CGFloat = 4
+  static let notSavedFontSize: CGFloat = 11
+  static let notSavedLineHeight: CGFloat = 15
+
   /// What the window holds under its title bar, for this many accounts.
   public static func height(rows: Int) -> CGFloat {
     topInset + headingAbove + headingLine + headingBelow + CGFloat(rows) * rowHeight + bottomInset
+  }
+
+  /// How much taller a row is, and so the window, while the words stand under it on this many lines.
+  public static func notSavedHeight(lines: Int) -> CGFloat {
+    notSavedAbove + CGFloat(lines) * notSavedLineHeight
   }
 }
 
@@ -320,6 +383,8 @@ public func openSettings(_ window: SettingsWindowSurface, visible: CGRect?) {
 public final class SettingsWindow: NSWindow, SettingsWindowSurface {
   /// Called with each key the window's rows answer.
   public var onKey: ((SettingsKey) -> Void)?
+  /// Called once the window has closed, by its close control or by Command W.
+  public var onClose: (() -> Void)?
 
   public init() {
     var style: NSWindow.StyleMask = [.titled]
@@ -359,6 +424,11 @@ public final class SettingsWindow: NSWindow, SettingsWindowSurface {
   public override func keyDown(with event: NSEvent) {
     guard let key = Self.key(code: event.keyCode, shift: event.modifierFlags.contains(.shift)) else { return super.keyDown(with: event) }
     onKey?(key)
+  }
+
+  public override func close() {
+    super.close()
+    onClose?()
   }
 
   public var isShown: Bool { isVisible }

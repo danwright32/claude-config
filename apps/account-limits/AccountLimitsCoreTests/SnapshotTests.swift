@@ -466,7 +466,7 @@ struct Picture {
 
     var state = reduce(AppState(), .boardRead(.board(boardFile([row("Work", inUse: true, cells: [cell("five", 82)])]))))
     state = reduce(state, finished(.couldNotStart("node was not found"), at: At.ms("2026-11-30 13:20")))
-    let box = try #require(listModel(state, now: At.now, zone: At.zone).box)
+    let box = try #require(listModel(state, now: At.now, zone: At.zone, hidden: []).box)
     #expect([box.title, box.body] == fixture.scenarios["noreader"]?.banner)
 
     #expect(ListWords.behind == fixture.scenarios["behind"]?.footNote)

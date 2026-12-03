@@ -142,7 +142,7 @@ public func currentBoard(_ file: BoardFile, now: Int64) -> Board? {
 /// gauges are all taken from the board as `shownOn` leaves it, so none of them decides for itself
 /// which accounts are shown. A Mac whose accounts are all hidden still knows them: its list has
 /// no row, and is never the list of a Mac with no accounts.
-public func listModel(_ state: AppState, now: Int64, zone: TimeZone, hidden: Set<String> = []) -> ListModel {
+public func listModel(_ state: AppState, now: Int64, zone: TimeZone, hidden: Set<String>) -> ListModel {
   let when = WhenWords(zone: zone, now: now)
   let whole = state.board.flatMap { currentBoard($0, now: now) }
   let board = whole.map { shownOn($0, hidden: hidden) }

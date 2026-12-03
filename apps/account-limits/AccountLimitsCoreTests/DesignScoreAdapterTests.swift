@@ -330,10 +330,24 @@ struct Broken: CustomTestStringConvertible, Sendable {
         #expect(picture.colorAt(x: 430, y: 899)?.alphaComponent == 0, "\(id) draws something under the frame")
       }
     }
-    // Every list frame, the Settings window's own frame and the frame of the menu bar alone, in the
-    // design's order.
-    #expect(built == design.frameIDs.filter { id in ["f19", "f27"].contains(id) || listFrames.contains { $0.id == id } })
-    #expect(built.count == listFrames.count + 2)
+    // Every list frame, the Settings window's two frames and the frame of the menu bar alone, in
+    // the design's order.
+    #expect(built == design.frameIDs.filter { id in ["f19", "f27", "f28"].contains(id) || listFrames.contains { $0.id == id } })
+    #expect(built.count == listFrames.count + 3)
+  }
+
+  // The frame of the Settings window just after a press that could not be saved, as the score draws
+  // the app's side of it, one pixel a point: it holds the red sentence once in each of its two
+  // windows, and the design's own frame is taller than the plain window's frame by exactly what
+  // the words take in the app, twice.
+  @Test func theAppsPictureOfTheFrameAfterAPressThatCouldNotBeSavedHoldsTheWordsInBothItsWindows() throws {
+    let plain = try #require(design.frameSizes["f19"]), after = try #require(design.frameSizes["f28"])
+    #expect(after.height - plain.height == 2 * SettingsMetrics.notSavedHeight(lines: 2), "the design's frame gives the words \(after.height - plain.height) points over its two windows")
+    #expect(HiddenAccountsTests.redStretches(try appPicture("f19")).isEmpty, "the plain window's frame holds red")
+    let words = HiddenAccountsTests.redStretches(try appPicture("f28"))
+    #expect(words.count == 2, "the red sentence is drawn \(words.count) times: \(words)")
+    #expect(try fixture.facts(for: "f28").settings?.rows.filter(\.notSaved).map(\.name) == ["Personal"])
+    #expect(try fixture.facts(for: "f28").settings?.rows.filter { !$0.on }.map(\.name) == ["Personal"], "the switch that could not be saved is not where it was")
   }
 
   // The frame of the menu bar alone, as the score draws the app's side of it, one pixel a point: on
@@ -448,7 +462,7 @@ struct Broken: CustomTestStringConvertible, Sendable {
   }
 
   @Test func everyFrameOfTheDesignIsInTheTable() {
-    #expect(design.frameIDs.count == 27)
+    #expect(design.frameIDs.count == 28)
     #expect(Set(design.frameIDs) == Set(designFrameBuilds.keys))
   }
 

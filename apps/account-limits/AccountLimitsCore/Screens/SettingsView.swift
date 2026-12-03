@@ -1,8 +1,9 @@
 import SwiftUI
 
 // What the Settings window holds under its title bar: one line reading Show in list, and a row for
-// every account with its switch. These views draw a SettingsModel with a Palette and decide
-// nothing; a press on a switch is handed back to the app.
+// every account with its switch, with the words about a switch that could not be saved under the
+// row it belongs to. These views draw a SettingsModel with a Palette and decide nothing; a press on
+// a switch is handed back to the app.
 
 public struct SettingsView: View {
   public let model: SettingsModel
@@ -74,8 +75,28 @@ struct SettingsRowView: View {
           .frame(width: SettingsMetrics.switchCell, alignment: .trailing)
       }
       .frame(height: SettingsMetrics.rowContent)
-      .padding(.vertical, SettingsMetrics.rowPadding)
+      .padding(.top, SettingsMetrics.rowPadding)
+      if row.notSaved {
+        NotSavedWords(palette: palette).padding(.top, SettingsMetrics.notSavedAbove)
+      }
     }
+    .padding(.bottom, SettingsMetrics.rowPadding)
+  }
+}
+
+/// What the window says under the row of a switch that could not be saved: what happened, in the
+/// red kept for what needs fixing, then what to do about it. The block is as wide as the row and
+/// wraps, so it is never cut short.
+struct NotSavedWords: View {
+  let palette: Palette
+
+  var body: some View {
+    SettledText(
+      text: Text(SettingsWords.notSaved).fontWeight(.semibold).foregroundStyle(palette.red.color)
+        + Text(" " + SettingsWords.notSavedNext).foregroundStyle(palette.note.color),
+      fontSize: SettingsMetrics.notSavedFontSize, lineHeight: SettingsMetrics.notSavedLineHeight
+    )
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 

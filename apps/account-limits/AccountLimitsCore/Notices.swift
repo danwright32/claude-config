@@ -103,7 +103,7 @@ public struct NoticeFacts: Equatable, Sendable {
   /// is the account in use and so shown.
   public var hidden: Set<String>
 
-  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil, hidden: Set<String> = []) {
+  public init(now: Int64, awakeMs: Int64, reader: ReaderHealth? = nil, accounts: [AccountFact]? = nil, lookups: LookupsFact? = nil, hidden: Set<String>) {
     self.now = now
     self.awakeMs = awakeMs
     self.reader = reader
@@ -263,7 +263,7 @@ public func decideNotices(_ facts: NoticeFacts, _ memory: NoticeMemory, zone: Ti
 
 /// The facts the app has today. Nothing yet says whether an account is live or whether lookups have
 /// stopped (#3983), so those two are left unknown.
-public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64, hidden: Set<String> = []) -> NoticeFacts {
+public func noticeFacts(_ state: AppState, now: Int64, awakeMs: Int64, hidden: Set<String>) -> NoticeFacts {
   let reader: ReaderHealth?
   if let failure = readerFailure(state) {
     reader = .failing(since: failure.since, body: failure.body)
