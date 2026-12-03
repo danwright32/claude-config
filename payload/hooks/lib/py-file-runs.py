@@ -643,8 +643,8 @@ def make(py_nodes, unknown_dir):
                     return True
             for source in sources:
                 try:
-                    # Through the gate's own open, so the judgement cache records the read
-                    # (lib/judgement-cache.py); 2 is io.SEEK_END, written out because the cache's
+                    # Through the gate's own open, so the judgment cache records the read
+                    # (lib/judgment-cache.py); 2 is io.SEEK_END, written out because the cache's
                     # stand in for os knows only the names it lists.
                     with open(source, "rb") as f:
                         f.seek(0, 2)
