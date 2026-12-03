@@ -72,19 +72,19 @@ export const lastingMemory = async (abs: string, home: string, inCheckout: InChe
 // save to any other place is left where it was, by his choice, and is no longer reached, unless
 // Claude Code's environment sets ASK_EVERYWHERE to 1 (`everywhere` below). Nothing on either Mac
 // sets it: it is how the tests of that code still run it, and the one line that asks again.
-// Two calls that name another place are still asked about, since nothing says either is a save and
+// One kind of call that names another place is still asked about: one where the write reader
+// cannot name every file the command writes (`unnamed`). Nothing says such a call is a save, and
 // the question is the only thing that stops a removal of lasting memory inside it, which the
-// removal's own question never sees: a command the write reader could not read (`unread`), and a
-// program whose own code names the file where the reader cannot say what the code does to it
-// (`program`: an inline python or node program that deletes, renames or empties it reads the same
-// as one that writes it). A program the reader reads as only writing the files it names is a save
-// like any other and is not asked about.
+// removal's own question never sees. That is a command the reader could not read, a program whose
+// own code names the file (one that deletes, renames or empties it reads the same as one that
+// writes it), a patch, a name handed over by xargs, a file handed to a script file, and a target
+// the words cannot name beside a mention of the file. A save the reader can name is not asked
+// about: a Write, an Edit, a shell write to a path the words name, and a program the reader reads
+// as only writing the files it names.
 export const ASK_EVERYWHERE = 'ASK_BEFORE_SAVING_EVERYWHERE'
 /** Whether a call naming these files as lasting memory, each as a refusal names it, is asked about at all. */
-export const askedAbout = (
-  { files, unread = false, program = false }: { files: readonly string[]; unread?: boolean; program?: boolean },
-  everywhere: boolean,
-): boolean => files.length > 0 && (everywhere || unread || program || files.some(f => f.split('/').pop() === 'LESSONS.md'))
+export const askedAbout = ({ files, unnamed = false }: { files: readonly string[]; unnamed?: boolean }, everywhere: boolean): boolean =>
+  files.length > 0 && (everywhere || unnamed || files.some(f => f.split('/').pop() === 'LESSONS.md'))
 
 /** A path as a tool would reach it: home spelled out, relative to cwd, dot segments gone. */
 export const resolvePath = (p: string, cwd: string, home: string): string => {
@@ -154,6 +154,7 @@ export const lastingFiles = async (
     const byName = !f.path && NAMES.has(f.word.split('/').pop() ?? '') && (await throughSettable(f.word, command, isSet))
     const hit = f.path ? (await lastingMemory(f.path, home, inCheckout)) && display(f.path, home) : byName && f.word
     if (hit) {
+      if (f.run && read.ran && !read.ran.includes(hit)) read.ran.push(hit)
       if (f.run && !out.includes(hit)) {
         handed.push(hit)
         if (f.by) unknown.push({ file: hit, ...f.by })
@@ -181,9 +182,11 @@ export const lastingFiles = async (
  * are and a misfire shows; and `handed`, where the files found only as a script's argument are put
  * (#1592), so the refusal says what it measured: that the file is handed to a script. `unknown`,
  * where those of them handed to a program the write reader does not know are put (#3323), so the
- * refusal names that program, never a script nobody ran.
+ * refusal names that program, never a script nobody ran. `ran`, where every file handed to a script
+ * or program is put, one the words also write by name included, so a caller can tell that what is
+ * done to the file cannot be read.
  */
-export type MentionRead = { text?: string; guessed?: string[]; handed?: string[]; unknown?: HandedUnknown[] }
+export type MentionRead = { text?: string; guessed?: string[]; handed?: string[]; unknown?: HandedUnknown[]; ran?: string[] }
 
 /**
  * Whether a variable could hold a value when the command runs (#777). Each Bash call is a fresh

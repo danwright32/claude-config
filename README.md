@@ -11568,14 +11568,16 @@ memory folder, a `MEMORY.md`, a `CLAUDE.md` and an `AGENTS.md` unasked, by Write
 the memory section no longer tells a session to send a save and then ask about it. Still asked
 about, as before: a write that names a `LESSONS.md` (a new or changed entry in
 `~/.claude/LESSONS.md` only in the durable lesson check's picker), a removal of lasting memory, and
-two calls where the question is the only thing that stops a removal inside them: a command the
-write reader could not read whose words name lasting memory, and a program whose own code names a
-memory file where the reader cannot say what the code does to it (Dan, 2026-12-03: "Keep asking on
-program code (Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about, and
-a program read as only writing the files it names is not). A subagent's write of lasting memory
-is still refused and handed to the main session, which now saves it unasked. The code that asked
-is left in
-place, by his choice, behind one switch (rules.ts `askedAbout`). So the rest of this row
+any command naming lasting memory where the write reader cannot name every file it writes, since
+the question is the only thing that stops a removal inside one: a command the reader could not
+read, a program whose own code names the file (Dan, 2026-12-03: "Keep asking on program code
+(Recommended)"; `python3 -c "import os; os.remove('CLAUDE.md')"` is asked about), a patch, a name
+handed over by xargs (`echo CLAUDE.md | xargs rm`), a script file handed the file, and a target
+the words cannot name beside a mention of it. A save the reader can name stays unasked: a Write,
+an Edit, a shell write to a path the words name, and a program read as only writing the files it
+names. A subagent's write of lasting memory is still refused and handed to the main session,
+which now saves it unasked. The code that asked is left in place, by his choice, behind one
+switch (rules.ts `askedAbout`). So the rest of this row
 describes the question as that code asks it where it is still reached, and as it would ask
 everywhere if Claude Code's environment set `ASK_BEFORE_SAVING_EVERYWHERE` to `1`, which nothing
 on either Mac does and the mod's tests of that code do (`tests/asking.ts`).

@@ -5135,8 +5135,8 @@ test('a removal that also writes other lasting memory by the time Dan would be a
   w.files[`${CWD}/fix.patch`] = PATCH_FILE(`${REMOVAL_MEMDIR}/note.md`)
   expect((await askRemoval($, w, refused, 'Delete', question)).deny).toBe(
     `Dan is not asked: read again now, this command deletes lasting memory (${SWEPT}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/note.md), which it did not when it was first sent. ` +
-      // The write is to the memory folder, which is not asked about (#4336), so only the deletion is said to be.
-      `One answer cannot cover both, so nothing waits under ${idIn(refused)} any more. Send each as a command of its own, and he is asked about what it takes away by itself.`,
+      // The write is a patch's, which is still asked about (#4336), so each half is said to be.
+      `One answer cannot cover both, so nothing waits under ${idIn(refused)} any more. Send each as a command of its own, and he is asked about each by itself.`,
   )
   expect(w.asked).toEqual([])
   expect(refusalOf(await call($, { tool: 'Bash', command: SWEEP }))).toContain(`Not run: this command deletes lasting memory (${SWEPT}) and also writes lasting memory (${REMOVAL_MEM_SHOWN}/note.md)`)
@@ -5798,9 +5798,11 @@ for (const [place, path] of FOUR_PLACES)
     expect(w.toasts).toEqual([])
   })
 
-test('#4336: a save through a variable, into the memory folder by cd, by a script handed the file, and one sent while permanent words stand all go through with nothing said of a question', withKit, async ($, on) => {
+// A script file handed the file was a row here until it was asked about again: what the script does
+// to the file cannot be read (the test of a patch, xargs and a script file, below).
+test('#4336: a save through a variable, into the memory folder by cd, and one sent while permanent words stand all go through with nothing said of a question', withKit, async ($, on) => {
   const w = world($, on)
-  const commands = [`F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`, `cd ~/.claude/projects/p/memory && printf 'x\\n' > note.md`, 'python3 tools/tidy.py CLAUDE.md']
+  const commands = [`F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"`, `cd ~/.claude/projects/p/memory && printf 'x\\n' > note.md`]
   for (const command of commands) {
     const r = await call($, { tool: 'Bash', command })
     expect(`${command}: ${refusalOf(r)}`).toBe(`${command}: `)
@@ -5811,7 +5813,7 @@ test('#4336: a save through a variable, into the memory folder by cd, by a scrip
   const r = await call($, { tool: 'Edit', file_path: 'CLAUDE.md', old_string: 'a', new_string: 'a\n- Ask before merging.' })
   expect(refusalOf(r)).toBe('')
   expect(contextOf(r)).toBe('')
-  expect(w.ran.map(x => x.tool)).toEqual(['Bash', 'Bash', 'Bash', 'Edit'])
+  expect(w.ran.map(x => x.tool)).toEqual(['Bash', 'Bash', 'Edit'])
   expect(w.asked).toEqual([])
   quietOnMain(w)
   expect(w.toasts).toEqual([])
@@ -5935,5 +5937,66 @@ test('#4336: beside it, a Write, an Edit, a plain shell write, a program the rea
     expect(contextOf(r)).toBe('')
   }
   expect(w.ran.map(r => r.tool)).toEqual(['Write', 'Edit', 'Bash', 'Bash', 'Bash'])
+  expect(w.asked).toEqual([])
+})
+
+// Any other command that names one of the four places where the reader cannot name every file it
+// writes is asked about too: each of these could delete the file, and before the question was
+// switched off it was the question that stopped them.
+const deletingPatch = (path: string) => `patch -p0 <<'EOF'\n--- ${path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-# Rules\nEOF`
+for (const [place, path] of FOUR_PLACES)
+  test(`#4336: a patch that deletes ${place}, its name handed to rm by xargs, and a script file handed it are each asked about again`, withKit, async ($, on) => {
+    const w = world($, on, { files: { [path]: '# Rules\n' } })
+    const shown = shownAs(path)
+    for (const command of [deletingPatch(path), `echo ${path} | xargs rm`]) {
+      const why = refusalOf(await call($, { tool: 'Bash', command }))
+      expect(`${command}: ${why}`).toContain(`${command}: ${PROGRAM_ASKED(shown)}`)
+      expect(why).toContain(ASKS)
+    }
+    const script = `python3 tools/tidy.py ${path}`
+    const run = refusalOf(await call($, { tool: 'Bash', command: script }))
+    expect(`${script}: ${run}`).toContain(`${script}: Not run yet: this hands lasting memory (${shown}) to a script, which may write it, so Dan decides first.`)
+    expect(run).toContain('with the options Run it and Do not run it')
+    expect(w.ran).toEqual([])
+  })
+
+test('#4336: a patch file that names one of the four places, and a write whose target the words cannot name beside a mention of one, are asked about; with no such place named, each runs unasked', withKit, async ($, on) => {
+  const w = world($, on, { files: { [`${CWD}/CLAUDE.md`]: 'a\n', [`${CWD}/fix.patch`]: PATCH_FILE('a/CLAUDE.md'), [`${CWD}/other.patch`]: PATCH_FILE('a/notes.md') } })
+  // The last two also write the file by name: the plain write beside it does not make the rest readable.
+  const asked = ['git apply fix.patch', `: CLAUDE.md; printf 'x\\n' >> "$(cat where.txt)"`, `printf 'x\\n' >> CLAUDE.md; python3 tools/tidy.py CLAUDE.md`, `printf 'x\\n' >> CLAUDE.md; echo CLAUDE.md | xargs rm`]
+  for (const command of asked) {
+    const why = refusalOf(await call($, { tool: 'Bash', command }))
+    expect(`${command}: ${why}`).toContain(`${command}: Not saved yet: this `)
+    expect(why).toContain('CLAUDE.md')
+    expect(why).toContain(ASKS)
+  }
+  expect(w.ran).toEqual([])
+  for (const command of ['git apply other.patch', `printf 'x\\n' >> "$(cat where.txt)"`, 'echo notes.md | xargs rm', 'python3 tools/tidy.py notes.md'])
+    expect(`${command}: ${refusalOf(await call($, { tool: 'Bash', command }))}`).toBe(`${command}: `)
+  expect(w.ran.map(r => r.tool)).toEqual(['Bash', 'Bash', 'Bash', 'Bash'])
+})
+
+test('#4336: beside those, a plain save stays unasked by every route the reader can name: Write, Edit, a redirect, tee, cp, sed in place, a variable the command set, a cd, a program read as only writing or only reading', withKit, async ($, on) => {
+  const path = `${CWD}/CLAUDE.md`
+  const w = world($, on, { files: { [path]: '# Rules\n', [`${CWD}/draft.md`]: '# Rules\n- Ask before merging.\n' } })
+  const unasked = [
+    { tool: 'Write', file_path: path, content: '# Rules\n- Ask before merging.\n' },
+    { tool: 'Edit', file_path: path, old_string: '# Rules', new_string: '# Rules\n- Ask before merging.' },
+    { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' >> CLAUDE.md` },
+    { tool: 'Bash', command: `printf '%s\\n' '- Ask before merging.' | tee -a CLAUDE.md` },
+    { tool: 'Bash', command: 'cp draft.md CLAUDE.md' },
+    { tool: 'Bash', command: `sed -i '' -e 's/merging/any merge/' CLAUDE.md` },
+    { tool: 'Bash', command: `cat > AGENTS.md <<'EOF'\n- Ask before merging.\nEOF` },
+    { tool: 'Bash', command: `F=~/.claude/projects/p/memory/MEMORY.md; printf 'x\\n' >> "$F"` },
+    { tool: 'Bash', command: `cd ~/.claude/projects/p/memory && printf 'x\\n' > note.md` },
+    { tool: 'Bash', command: `python3 -c "open('CLAUDE.md','a').write('- Ask before merging.')"` },
+    { tool: 'Bash', command: `python3 -c "print(open('CLAUDE.md').read())"` },
+  ]
+  for (const save of unasked) {
+    const r = await call($, save)
+    expect(`${save.command ?? save.tool}: ${refusalOf(r)}`).toBe(`${save.command ?? save.tool}: `)
+    expect(contextOf(r)).toBe('')
+  }
+  expect(w.ran.length).toBe(unasked.length)
   expect(w.asked).toEqual([])
 })

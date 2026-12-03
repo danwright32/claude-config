@@ -144,9 +144,10 @@ import {
 //
 // Since #4336 that question is switched off for every place but a lessons file (rules.ts
 // `askedAbout`): a save to the memory folder, MEMORY.md, CLAUDE.md or AGENTS.md goes through
-// unasked, and what follows describes what a save naming a lessons file, a command the reader
-// could not read, or a program whose code names lasting memory and cannot be read as only writing
-// it, still meets. A subagent's save, a removal and a lesson entry are judged as they were.
+// unasked, and what follows describes what a save naming a lessons file, or a command that names
+// lasting memory where the reader cannot name every file it writes (a program's own code, a patch,
+// xargs, a script file handed the file, a command it could not read), still meets. A subagent's
+// save, a removal and a lesson entry are judged as they were.
 //
 // Claude Code's own question dialog asks (#777, after #744 decided it for every question): the write
 // is refused with an instruction to Claude to ask Dan with AskUserQuestion, naming the file and the
@@ -297,8 +298,8 @@ const isSetIn = async ($: EngineInterface, home: string): Promise<IsSet> => {
 // `writes`, on a Bash call, is what mod-kit's reader said the command changes, kept so the removals
 // among its changes are judged from the same read (#3402).
 // `asked` is whether the main session is asked about the call at all (#4336, rules.ts `askedAbout`):
-// only where it names a lessons file, or a command the reader could not read (#3021) or a program's
-// own code names lasting memory, since nothing says either of those is a save.
+// only where it names a lessons file, or names lasting memory where the reader cannot name every
+// file the command writes, since nothing says such a call is a save.
 type Targets = { files: string[]; guessed: string[]; handed: string[]; unknown: HandedUnknown[]; writes?: Writes; asked: boolean }
 // Whether the question is asked about every place again, as it was before #4336: only while Claude
 // Code's environment sets the variable rules.ts names ASK_EVERYWHERE to 1. $.env.get takes a
@@ -401,8 +402,13 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
   const guessed: string[] = []
   const handed: string[] = []
   const unknown: HandedUnknown[] = []
-  const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown })
-  let program = false
+  const ran: string[] = []
+  const out = await lastingFiles(w, home, inCheckout, command, isSet, { text, guessed, handed, unknown, ran })
+  // Whether the reader could not name every file the command writes to lasting memory (#4336,
+  // rules.ts `askedAbout`): what such a write does to the file cannot be read, a removal included,
+  // so the call is asked about wherever the file is. Set by each write below that names lasting
+  // memory, whether or not a plain write beside it names the same file.
+  let unnamed = ran.length > 0
   for (const u of w.unnamed) {
     // A program whose text names every file it writes is judged by those files, never by every path
     // its text quotes (#830: a heredoc editing a test file quoted a memory path as test data).
@@ -418,9 +424,7 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
       const own = text.includes(u.program) ? u.program : await withoutText($, u.program)
       const said = [own, ...u.words.filter(x => x !== u.program)].join('\n')
       for (const m of await mentioned(said, home, inCheckout, isSet, u.folder, command)) {
-        // What this code does to the file it names cannot be read, a removal included, so it is
-        // asked about wherever the file is (#4336, rules.ts `askedAbout`).
-        program = true
+        unnamed = true
         if (!out.includes(m)) {
           out.push(m)
           guessed.push(m)
@@ -434,29 +438,36 @@ const lastingTargets = async ($: EngineInterface, tool: string, input: Record<st
     // A patch is judged by the lines naming the files it changes (#1883, patchNames), in a patch
     // file and in a heredoc feeding the patch alike; one naming none is read whole, as before.
     const patch = u.what === PATCH
-    for (const m of await mentioned(patch ? await patchHeredocsCut($, command, text, u.words) : text, home, inCheckout, isSet))
+    for (const m of await mentioned(patch ? await patchHeredocsCut($, command, text, u.words) : text, home, inCheckout, isSet)) {
+      unnamed = true
       if (!out.includes(m)) {
         out.push(m)
         guessed.push(m)
       }
+    }
     const read = await texts(u.inputs)
-    for (const t of read) for (const m of await mentioned(patch ? (patchNames(t) ?? t) : t, home, inCheckout, isSet)) if (!out.includes(m)) out.push(m)
+    for (const t of read)
+      for (const m of await mentioned(patch ? (patchNames(t) ?? t) : t, home, inCheckout, isSet)) {
+        unnamed = true
+        if (!out.includes(m)) out.push(m)
+      }
   }
   // #3021: a command mod-kit marks `unread` (eval, a command a value names, an alias, ssh, a trap
   // whose text the shell expands, a word rtk's proxy splits) runs what its words do not say, so its
   // words were read as writing nothing: `eval "printf ... >> AGENTS.md"` saved unasked. Guessed at
   // as a program the reader read is, from the lasting memory its words name, a bare name placed in
   // the folder mod-kit says it runs in and asked about where that cannot be followed.
-  let unread = false
   for (const u of w.unread ?? [])
     for (const m of await mentioned(u.words.join('\n'), home, inCheckout, isSet, u.folder, command)) {
-      unread = true
+      unnamed = true
       if (!out.includes(m)) {
         out.push(m)
         guessed.push(m)
       }
     }
-  return { files: out, guessed, handed, unknown, writes: w, asked: askedAbout({ files: out, unread, program }, everywhere) }
+  // A file found only by what the command mentions, beside a target the words cannot name (#743),
+  // is in `guessed` already and counts the same.
+  return { files: out, guessed, handed, unknown, writes: w, asked: askedAbout({ files: out, unnamed: unnamed || guessed.length > 0 }, everywhere) }
 }
 
 // Whether git can bring a file back once it is deleted or emptied (#3402), asked of git itself in the file's
@@ -1448,9 +1459,9 @@ const saveCheck: Hook<'tool.check'> = async ($, e, next) => {
     const ask = removalInstruction(q.id, removes)
     return { decision: 'deny', reason: mine.lapsed ? `${lapsedNote(mine.lapsed)} ${ask}` : ask }
   }
-  // The question before a save is switched off (#4336): only a save that names a lessons file, a
-  // command the reader could not read, or a program whose code cannot be read as only writing the
-  // file is asked about, and any other goes on to the checks beneath. Nothing below is reached for it.
+  // The question before a save is switched off (#4336): only a save that names a lessons file, or
+  // a command where the reader cannot name every file it writes, is asked about, and any other goes
+  // on to the checks beneath. Nothing below is reached for it.
   if (!targets.asked) return next(e)
   // What the call does to the entries of the lessons file. One that adds or changes an entry is
   // covered by Dan's answer in the lesson picker or by nothing (independent review of #3320): a For

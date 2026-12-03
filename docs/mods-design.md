@@ -3429,8 +3429,7 @@ known. A member renamed on the way out is not read.
   why and what to do. An unpack into a folder with no member named is judged only by the look
   changing files the command's own words name, as a download a server names is, so
   `tar -xf a.tgz -C app` is not held by it; one naming a held member is.
-- Ask before saving asks before a lessons file is handed to such a program (any lasting memory file
-  until #4336 switched its question off for the others).
+- Ask before saving asks before a lasting memory file is handed to such a program.
 - The collision guard judges what such a program is handed against other sessions' edits, the
   question naming the program. It does not note the file as this session's edit: most words such a
   program is handed name no file (`gh pr view 5` hands pr, view and 5), a session's edits are capped
@@ -3880,9 +3879,9 @@ rather than delete it. So everything below is how the question behaves where it 
 and how that code would behave everywhere again. What was decided at build:
 
 - **One switch, in one place.** rules.ts `askedAbout` says whether a call that names lasting memory
-  is asked about at all: only where it names a `LESSONS.md`, where the write reader could not
-  read the command, or where a program's own code names the file and cannot be read as only
-  writing it. `register.ts` puts the answer on what it read of the call (`Targets.asked`),
+  is asked about at all: only where it names a `LESSONS.md`, or where the write reader cannot
+  name every file the command writes. `register.ts` puts the answer on what it read of the call
+  (`Targets.asked`),
   and the save question, the run question (#3811), the note under Dan's permanent words, the
   refusal while he sleeps and the refusal of an early question (#3293) all read that one answer.
 - **A command the reader could not read is still asked about.** Nothing says it is a save, and the
@@ -3910,11 +3909,18 @@ and how that code would behave everywhere again. What was decided at build:
   mod-kit gives `targets` only when every write in the text is named, and a program that also
   removes, renames or truncates a file is given none (measured: a write beside an `os.remove` is
   read as a guess and asked about). A program that only reads the file is no write at all.
-- **Known and left:** a removal by a route that is neither a removal the reader reads nor a
-  program's own code was only ever caught as a save, and now runs unasked: a patch that deletes
-  the file (`git apply`), a name handed over by `xargs` (`echo CLAUDE.md | xargs rm`), and a
-  script file handed the file (`python3 tidy.py CLAUDE.md`). Each was measured asked about before
-  and unasked now.
+- **So is every other command where the reader cannot name every file it writes.** Three more
+  routes were measured asked about before #4336 and unasked after it: a patch that deletes the
+  file (`git apply`, `patch`), a name handed over by `xargs` (`echo CLAUDE.md | xargs rm`), and a
+  script file handed the file (`python3 tidy.py CLAUDE.md`, the run question of #3811). He asked
+  for the save question to go, not for a deletion of lasting memory to run unasked, so the
+  orchestrating session took the conservative reading of his pick and each is asked about again,
+  with a target the words cannot name beside a mention of the file (#743). One flag in
+  `lastingTargets`, `unnamed`, is set by every such write that names lasting memory, whether or
+  not a plain write beside it names the same file. What stays unasked is a save the reader can
+  name: a Write, an Edit, a redirect, `tee`, `cp`, `sed -i`, a variable the command set, a `cd`,
+  and a program read as only writing the files it names. None of the mod's existing tests of a
+  plain save was asked about by the flag: the two tests it changed were a patch and a script file.
 
 **Asked in Claude Code's own dialog, in plain words, and never for a subagent** (#777, Dan,
 2026-10-05: "I thought standing rule questions were going to be claude pickers, not the mod
