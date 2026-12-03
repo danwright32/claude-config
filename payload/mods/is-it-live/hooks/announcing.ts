@@ -372,13 +372,13 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
 type Called = { deny?: unknown; isError?: unknown; text?: unknown; result?: unknown; context?: readonly string[] }
 const answerText = (o: Called): string => (typeof o.text === 'string' ? o.text : typeof o.result === 'string' ? o.result : JSON.stringify(o.result ?? ''))
 
-// One draft against one announcement, by the hooks' one judgement.
+// One draft against one announcement, by the hooks' one judgment.
 async function judge($: EngineInterface, a: IsItLiveAnnouncement, message: unknown, done: Called): Promise<Judged> {
   try {
     const stdin = JSON.stringify({ text: a.text, message, answer: { text: answerText(done), isError: done.isError === true } })
     return judgedOf(await $.process.run(judgeArgv((await $.env.get('HOME')) ?? ''), { stdin, timeoutMs: 20_000 }))
   } catch (err) {
-    return { state: 'unjudged', why: `the judgement could not be run: ${msg(err)}` }
+    return { state: 'unjudged', why: `the judgment could not be run: ${msg(err)}` }
   }
 }
 
