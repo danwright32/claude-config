@@ -2329,6 +2329,20 @@ def gh_main(real, args):
     os.execve(real, [real] + list(args), env)
 
 
+# What the command hook says of a command holding a line the shared reader names
+# (claude-config#3472). The first %s is HEAD, the second the reader's own sentence for that line,
+# with how to write the command so that it can be read.
+UNCHECKED = ("%s: whether this command posts a work organisation or repository name to a public repository could "
+             "not be checked: %s. Write the command as that says, then run it again.")
+
+
+def _other_readers():
+    """The shared reader as issue_field_gate.py's copy of the scanner loaded it, which
+    field.body_files reads a command through: a module of its own, so it is asked on its own."""
+    reader = getattr(field.scan, "_sw", None)
+    return () if reader is None or reader is getattr(scan, "_sw", None) else (reader,)
+
+
 def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--gh" and sys.argv[3] == "--":
         try:
@@ -2350,7 +2364,29 @@ def main():
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
     if not re.search(r"\bgh\b", command):
         return 0
-    reasons = evaluate(command, cwd)
+    # The command is read twice (scan.asked_too, claude-config#3472): as it always was, and what
+    # that finds is refused as it always was, then as the reader gives it to a caller that asks
+    # which lines it is unsure of. A # every shell reads inside a word no longer hides a gh command,
+    # or a cd or an alias that changes what a trusted program prints into a post, on the rest of
+    # its line. GitHub and git are asked once: evaluate() is run a second time only where the
+    # reader reads the command differently for a caller that asks. A body file is read through
+    # issue_field_gate.py's own copy of the scanner, so its reader is asked as well.
+    try:
+        reasons = scan.asked_too(lambda: evaluate(command, cwd), _other_readers())
+    except scan.UnsureLine as e:
+        # A line the reader names is one nobody can read, so a command naming gh that holds one is
+        # refused whatever stands on that line, and the remedy is how to write it, never a scrub.
+        json.dump(scan.deny_payload(UNCHECKED % (HEAD, e)), sys.stdout)
+        return 0
+    except scan.Unasked as e:
+        # No rewriting of the command clears this, so it is answered as a command that cannot be
+        # read is: refused when it names a gh command that posts text.
+        if scan.gated_in_text(command, JUDGED) or CRUDE_API.search(command):
+            json.dump(scan.deny_payload(
+                "%s:\n  - this command could not be read as the shared reader gives one to a gate that asks which "
+                "lines it is unsure of (%s), and it names a gh command that posts text, so whether that text names "
+                "a work organisation or repository cannot be told." % (HEAD, e)), sys.stdout)
+        return 0
     if reasons:
         body = "\n".join("  - " + r for r in reasons)
         json.dump(scan.deny_payload("%s:\n%s\n%s" % (HEAD, body, REMEDY)), sys.stdout)

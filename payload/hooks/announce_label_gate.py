@@ -421,10 +421,9 @@ def _judge_api(args, cwd, payload, notes):
                  "read here. " + USE_PR_EDIT)
 
 
-def judge_label(command, cwd, payload, notes):
-    """None, or why the command may not put the label on what it names."""
-    if LABEL not in command.lower() or not re.search(r"\bgh\b", command):
-        return None
+def _label_held(command, cwd, payload, notes):
+    """judge_label's answer by one reading of the command, whichever the reader is giving. Raises
+    scan.Unreadable."""
     try:
         # How many commands of this call write to GitHub: an edit that leaves the description to
         # GitHub is judged by what GitHub holds now, which holds only when it is the one write. The
@@ -439,6 +438,31 @@ def judge_label(command, cwd, payload, notes):
             _judge_api(args, cwd, payload, notes)
     except Refuse as e:
         return str(e)
+    return None
+
+
+def judge_label(command, cwd, payload, notes):
+    """None, or why the command may not put the label on what it names.
+
+    The command is read twice (scan.asked_too, claude-config#3472): as it always was, and what
+    that finds is answered as it always was, then as the reader gives it to a caller that asks
+    which lines it is unsure of. A # every shell reads inside a word no longer hides a command
+    that puts the label on, and a command naming the label and gh that holds a line the reader
+    names is refused as one that cannot be checked, whatever stands on that line. GitHub is asked
+    once: the judging is run a second time only where the reader reads the command differently
+    for a caller that asks."""
+    if LABEL not in command.lower() or not re.search(r"\bgh\b", command):
+        return None
+    try:
+        return scan.asked_too(lambda: _label_held(command, cwd, payload, notes))
+    except scan.UnsureLine as e:
+        return ("it holds a line that could not be read, so whether a command on it puts " + LABEL + " on a pull "
+                "request could not be told: " + str(e) + ". Write the command as that says, then run it again.")
+    except scan.Unasked as e:
+        if CRUDE_WRITE.search(command):
+            return ("this hook could not read this command as the shared reader gives one to a gate that asks which "
+                    "lines it is unsure of (" + str(e) + "), and its text names the label and a gh command that may "
+                    "put it on a pull request. Restore the hooks with claude-sync pull, then run it again.")
     except scan.ReaderMissing as e:
         if CRUDE_WRITE.search(command):
             return ("this hook could not read this command (" + str(e) + "), and its text names the label and a gh "
