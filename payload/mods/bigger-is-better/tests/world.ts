@@ -405,6 +405,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     place?: 'away'
     asleep?: boolean
     scopeFails?: boolean
+    // Only its away member fails, so a test can tell the reading of asleep from the reading of away.
+    awayFails?: boolean
     notes: Record<string, unknown>[]
     // The verdict of is it live's newest card for a pull request, by `owner/name#number`.
     verdicts: Record<string, string>
@@ -558,6 +560,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     if (argv[0] === '__scope') {
       if (tctl.scopeFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not answer' })
       if (argv[1] === 'isAsleep') return answer(ok(JSON.stringify(tctl.asleep === true)))
+      if (argv[1] === 'isAway' && tctl.awayFails) return answer({ exitCode: 1, stdout: '', stderr: 'scope modes could not say whether Dan is away' })
       if (argv[1] === 'isAway') return answer(ok(JSON.stringify(tctl.place === 'away' || tctl.asleep === true)))
       if (argv[1] === 'sleepNote') {
         if (tctl.asleep === true) tctl.notes.push(JSON.parse(argv[2] as string) as Record<string, unknown>)

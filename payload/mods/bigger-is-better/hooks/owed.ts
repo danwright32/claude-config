@@ -533,10 +533,11 @@ export async function listed($: EngineInterface, cwd: string): Promise<void> {
 }
 
 // What a turn's end is held with, or nothing. A question is this session's where the session made
-// it or stands in its repository. Asleep, a due one is noted and nothing is held. A hold needs a
+// it or stands in its repository. `asleep` is the hook's own reading of the sleep predicate, asked
+// only once a question is due: asleep, a due one is noted and nothing is held. A hold needs a
 // start that said somebody is at the prompt, and Dan not away. `chained` is a turn end that follows
 // a held one: a question held for earlier in that chain is not held for again.
-async function turnEnd($: EngineInterface, chained: boolean): Promise<string | undefined> {
+async function turnEnd($: EngineInterface, chained: boolean, asleep: () => Promise<boolean>): Promise<string | undefined> {
   const all = await allOwed($)
   if (all.unread) await event($, 'owed-unread', { count: all.unread, why: clip(all.why) })
   const open = all.owed.filter(o => o.answer === undefined)
@@ -562,7 +563,7 @@ async function turnEnd($: EngineInterface, chained: boolean): Promise<string | u
   let held = before
   let block: string | undefined
   if (due.length) {
-    if ((await scopeSays($, 'isAsleep')) === true) {
+    if (await asleep()) {
       for (const o of due) await noted($, o)
     } else if ((await headlessOf($)) === false && (await scopeSays($, 'isAway')) !== true) {
       const hold = due.filter(o => !before.includes(o.id))
@@ -1012,9 +1013,12 @@ export const owed = (on: On, tool: OffersTool) => {
     return recorded($, r, ready)
   }).catch(($, e, next) => cutCall(GUARD, e, next, { mine: () => owedOf(e) !== undefined, after: () => unfinished($, e, next) }))
 
+  // The hold leads to a question for Dan, so this hook reads the sleep predicate itself and the
+  // hold is decided on that reading: while the Mac is asleep nothing is held and nothing is asked.
   on('classic.Stop', async ($, e, next) => {
     const r = await next(e)
-    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true)
+    const asleep = async () => (await scopeSays($, 'isAsleep')) === true
+    const block = await turnEnd($, (e as { stop_hook_active?: unknown }).stop_hook_active === true, asleep)
     if (block === undefined) return r
     return { ...r, block: typeof r.block === 'string' && r.block ? `${r.block}\n\n${block}` : block }
   }).catch(() => cutPasses('a turn end is held only for a question this hook read as due, and a hold it could not read would cost a turn on a guess'))

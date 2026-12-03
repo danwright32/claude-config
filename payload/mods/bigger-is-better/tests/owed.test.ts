@@ -253,6 +253,65 @@ test('while Dan is asleep a due question is noted for the morning report, once, 
   expect((await end($, w)).block).toContain('owes Dan 1 question')
 })
 
+test('asleep, the reading of the sleep predicate alone keeps the turn end unheld: scope modes cannot say whether Dan is away, nothing is held and the question is noted', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect((await end($, w, true)).block).toBeUndefined()
+  expect(w.events().filter(e => e.kind === 'owed-held')).toEqual([])
+  // Asleep is settled first, so the member that fails is never asked.
+  expect(w.events().filter(e => e.kind === 'scope-unread')).toEqual([])
+  expect(w.tctl.notes).toHaveLength(1)
+})
+
+test('asleep, a hold from a hook beneath stands alone: the guard adds no question for the session to ask', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  w.ctl.stopBlock = 'A card is still owed for pull request 31.'
+  expect((await end($, w)).block).toBe('A card is still owed for pull request 31.')
+  w.tctl.asleep = false
+  w.tctl.awayFails = false
+  expect((await end($, w)).block).toContain('A card is still owed for pull request 31.\n\nThe bigger is better guard owes Dan 1 question')
+})
+
+test('a question passed over while Dan slept stays stored and unanswered, and once he is awake the next session start lists it and its first turn end is held', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = true
+  w.tctl.awayFails = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect(owedKept(w)).toHaveLength(1)
+  expect(owedKept(w)[0]).toMatchObject({ id: 't1', due: { by: 'merged', pr: 31 } })
+  expect(owedKept(w)[0]?.answer).toBeUndefined()
+  expect(kinds(w.decisions())).not.toContain('owed-answered')
+  w.tctl.asleep = false
+  w.tctl.awayFails = false
+  await again($, w, 's2')
+  expect(w.logs.at(-1)).toContain('has 1 question waiting on you in app: the deeper fix after the urgent patch for hotfix-signin in app')
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+})
+
+test('awake and at the prompt the turn end is held, and the sleep predicate is read at each turn end, never remembered from an earlier one', KIT_SCOPE_LIVE, async ($, on) => {
+  const w = await app($, on)
+  await tool($, URGENT, PATCH)
+  await merged($, w)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  w.tctl.asleep = true
+  expect((await end($, w)).block).toBeUndefined()
+  expect(w.tctl.notes).toHaveLength(1)
+  w.tctl.asleep = false
+  expect((await end($, w)).block).toContain('owes Dan 1 question')
+  expect(w.events().filter(e => e.kind === 'owed-held')).toHaveLength(2)
+})
+
 test('scope modes not loaded reads as home and awake, and so does a scope modes that cannot answer', KIT, async ($, on) => {
   const w = await app($, on)
   await tool($, URGENT, PATCH)

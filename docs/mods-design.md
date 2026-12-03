@@ -8442,7 +8442,13 @@ due, and records only his own choice.
   on the turn's end, so a later feature that needs that event shares it. Claude Code's security
   default sends `classic.Stop` past user tier mods, so the hold runs only while the managed
   settings file is in place (`tools/sec-default-bypassed-hooks.tsv` is the list of such hooks).
-  Without it the list at each start still stands and no turn end is held.
+  Without it the list at each start still stands and no turn end is held. The hook's line on
+  that list is Dan's choice ("3.2 Approve the line", 2026-12-03, quoted in the pull request for
+  #4181). The hook's own block reads the sleep predicate (`scopeModes.isAsleep`) and hands that
+  reading to the code that decides the hold, so `tests/test-sleep-silence.sh` finds the hook
+  among the routes that consult it. Asleep, a due question is noted for the morning report and
+  nothing is held, and `tests/owed.test.ts` holds that on the reading of asleep alone, with a
+  scope modes that cannot say whether Dan is away.
 - **The question's picker.** Asked under `bigger-is-better-owed:<id>`, a source mod-kit's
   `biggerOffer` does not read as an offer's, so picker manners and ask before saving treat it as
   any other picker. The hook passes every other picker on untouched. Under its own source it
