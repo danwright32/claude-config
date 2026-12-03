@@ -318,6 +318,20 @@ test('R13: a cover that fails part way leaves the ended pass an issue had as it 
   expect(passesKept(w)[0]).toMatchObject({ offer: 'o1', ended: { why: 'merged', pr: 5 } })
 })
 
+test('R13: when a pass a failed cover wrote cannot be taken back, the failure line says the issue may still stand under the offer', KIT, async ($, on) => {
+  const w = await app($, on)
+  await answered($, w, 'o1')
+  w.logs.length = 0
+  w.tctl.writeFailsAt = 2
+  w.tctl.deleteFails = true
+  const r = await tool($, COVER, { offer: 'o1', issues: [13, 14], path: FILE })
+  expect(passesKept(w).map(p => [p.subject, p.offer])).toEqual([[`issue:${APP}#13`, 'o1']])
+  expect(r.deny).toContain('so issue #13 may still stand under offer o1, since the pass written for it could not be taken back, and no other issue was covered')
+  expect(w.logs.filter(l => l.startsWith(FAILED))).toHaveLength(2)
+  expect(w.logs.some(l => l.startsWith(`${FAILED}take back the pass this cover wrote for issue #13 (the store could not remove the entry), so it may still stand under offer o1`))).toBe(true)
+  expect(w.decisions().filter(l => l.kind === 'covered')).toEqual([])
+})
+
 test('what a failed cover left is said issue by issue: put back, not put back, and not taken back', () => {
   expect(uncovered('o2', { restored: [], unrestored: [], untaken: [] })).toBe('no issue was covered')
   expect(uncovered('o2', { restored: [12, 13], unrestored: [], untaken: [] })).toBe('no issue was covered and issues #12 and #13 keep the pass each had before')

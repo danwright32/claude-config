@@ -334,6 +334,8 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
     writesLeft?: number
     // The one conditional write the store refuses, counted from the next: 1 is the next one.
     writeFailsAt?: number
+    // The store refusing every conditional delete.
+    deleteFails?: boolean
     // A store that answers a versioned read with no version, as an engine without them would.
     noVersions?: boolean
   } = { kitFails: [], unreadable: [], writes: {}, pipeline: {}, helper: {}, prs: {}, headFails: [] }
@@ -395,6 +397,7 @@ export const treeWorld = ($: unknown, on: On, init: Init = {}) => {
   }
   const storeDelete = (e: { key: string; ifVersion?: number }) => {
     if (e.ifVersion === undefined) return undefined
+    if (tctl.deleteFails) return { deny: 'the store could not remove the entry' }
     if (ver(e.key) !== e.ifVersion) return { value: { isDeleted: false, version: ver(e.key) } }
     delete store[e.key]
     delete versions[e.key]
